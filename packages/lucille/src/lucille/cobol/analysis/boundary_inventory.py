@@ -7,7 +7,7 @@ PROCEDURE DIVISION and emits one :class:`Boundary` per mockable statement
 using the same `(category, key)` convention lucille mock's own ``mock_surface``
 module uses -- the two are independent walks over the same AST that must
 agree on keys, not a shared implementation (the dependency direction is
-lucille mock -> lucille cobol, never the reverse; see that module's own
+lu mock -> lu cobol, never the reverse; see that module's own
 docstring in ``lucille.mock``).
 
 Each boundary's record/field layout is resolved through a
@@ -496,7 +496,7 @@ _EXEC_NAME_CHARS = frozenset(
 
 def _prefix_ends_on_name(prefix: str, text: str) -> bool:
     """`prefix` starts `text` and ends where `text`'s name ends too: the rule
-    lucille mock matches an EXEC key by, so `FETCH C1` is no prefix of
+    lu mock matches an EXEC key by, so `FETCH C1` is no prefix of
     `FETCH C10 ...` but `READ A` is one of `READ A(X)`."""
     if not text.startswith(prefix):
         return False

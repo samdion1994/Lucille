@@ -1,4 +1,4 @@
-# The LegacyLens change-impact oracle runner: `lucille mock runner` with a
+# The LegacyLens change-impact oracle runner: `lu mock runner` with a
 # native GnuCOBOL 3.2 toolchain, no Docker-in-Docker. It claims baseline and
 # compare jobs from the backend's runner API and runs them; the backend
 # itself never compiles COBOL. See design/mock/2026-11-01-runner-design.md.

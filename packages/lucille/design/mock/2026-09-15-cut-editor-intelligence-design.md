@@ -1,6 +1,6 @@
 # `.cut` completion, hover, and quick fixes (2026-09-15)
 
-**Repos:** lucille mock CLI (this repo, new server-side surface) and
+**Repos:** lu mock CLI (this repo, new server-side surface) and
 `mocky-mock-vscode` (consumer -- its own `src/`/`docs/design` are
 gitignored in that repo, per its `.gitignore:6`, so its side of this
 design is tracked here instead, following the same cross-repo pattern
@@ -26,8 +26,8 @@ program's own boundary names, in their head, or keep the reference docs
 open in a second window.
 
 Everything a completion/hover provider would need is already computed
-server-side by `lucille mock collect --cut --json` (suite/case structure)
-and, for program-specific boundary names, `lucille mock lint`/`generate`'s
+server-side by `lu mock collect --cut --json` (suite/case structure)
+and, for program-specific boundary names, `lu mock lint`/`generate`'s
 own analysis of the paired `.cbl` -- none of it currently exposed as a
 stable, purpose-built JSON contract for editor tooling to consume.
 
@@ -62,14 +62,14 @@ stable, purpose-built JSON contract for editor tooling to consume.
 
 ## Design
 
-### 1. New lucille mock CLI surface: `collect --boundaries`
+### 1. New lu mock CLI surface: `collect --boundaries`
 
-`lucille mock collect` today only reports suite/case structure. Add
+`lu mock collect` today only reports suite/case structure. Add
 `--boundaries` (combinable with `--json`, required with it since
 boundary listing has no human-readable console mode planned):
 
 ```
-lucille mock collect PROG.cbl --cut PROG.cut --json --boundaries
+lu mock collect PROG.cbl --cut PROG.cut --json --boundaries
 ```
 
 emits everything `collect --json` already does, plus a `boundaries`
@@ -79,17 +79,17 @@ reachable in the program, each with `category`, `key`, `paragraph`,
 already exposed by lucille cobol's `BoundaryInventoryAnalyzer.call_args`
 (`.okf/mock/analysis.md`, re-surfaced through `mock_surface` per
 `.okf/mock/analysis.md`'s own cross-reference). This is a read of data
-`lucille mock generate`/`lint` already compute internally
+`lu mock generate`/`lint` already compute internally
 (`src/lucille/mock/analysis/mock_surface.py`'s `analyze()`); `--boundaries`
 exposes it as a stable contract rather than requiring a scaffold to be
 generated and diffed.
 
-### 2. `lucille mock explain <CODE>`: one source of truth for refusal text
+### 2. `lu mock explain <CODE>`: one source of truth for refusal text
 
 New subcommand:
 
 ```
-$ lucille mock explain UNSUPPORTED_DECLARATIVES
+$ lu mock explain UNSUPPORTED_DECLARATIVES
 UNSUPPORTED_DECLARATIVES
   A DECLARATIVES block exists in the program. USE procedures run on I/O
   conditions outside any PERFORM/GO TO edge, so the reachability gate
@@ -103,8 +103,8 @@ UNSUPPORTED_DECLARATIVES
 `src/lucille/mock/analysis/refusal/_types.py`, populated from the same
 explanatory text `.okf/mock/analysis.md`'s refusal table already carries in
 prose -- this makes that table's text executable/queryable instead of
-documentation-only. `lucille mock lint`'s own console output can append
-"run 'lucille mock explain <CODE>' for details" once this lands.
+documentation-only. `lu mock lint`'s own console output can append
+"run 'lu mock explain <CODE>' for details" once this lands.
 
 ### 3. mocky-mock-vscode: completion provider
 
@@ -148,10 +148,10 @@ language `cut`:
 - Hovering a refusal code referenced in a `*>` comment (some authored
   `.cut` files reference a refusal code in a comment explaining a
   workaround, per convention in the example suite): shell out to
-  `lucille mock explain <CODE> --json` for the tooltip text, so the
+  `lu mock explain <CODE> --json` for the tooltip text, so the
   explanation lives in one place rather than being duplicated into the
   extension.
-- Hovering `*> STUB EXPECT <name>`: "Placeholder for `lucille mock run
+- Hovering `*> STUB EXPECT <name>`: "Placeholder for `lu mock run
   --record-expectations` to fill in. See docs/2026-08-04-record-
   expectations-design.md."
 
@@ -185,7 +185,7 @@ its `suggested_fix` field on `lint --format json` output.
 1. `collect --boundaries` (Design section 1).
 2. `suggested_fix` on `lint --format json` (already planned in
    `2026-09-15-actionable-refusals-and-fill-design.md`).
-3. `lucille mock explain <CODE>` subcommand + `REFUSAL_EXPLANATIONS` table
+3. `lu mock explain <CODE>` subcommand + `REFUSAL_EXPLANATIONS` table
    (Design section 2).
 
 **mocky-mock-vscode, after the above ships:**
@@ -197,7 +197,7 @@ its `suggested_fix` field on `lint --format json` output.
    `extension.ts`'s `activate()`.
 3. `src/hover/cutHoverProvider.ts`, backed by a small static map for
    tally/capture pattern recognition (regex against the naming
-   convention) plus `lucille mock explain --json` for refusal-code hovers.
+   convention) plus `lu mock explain --json` for refusal-code hovers.
 4. `src/linting/lintOutput.ts`: extend the parsed finding shape with
    `suggested_fix`.
 5. `src/linting/lintCodeActionProvider.ts` + registration.
@@ -214,7 +214,7 @@ its `suggested_fix` field on `lint --format json` output.
 ## Testing plan
 
 - This repo: unit tests for `collect --boundaries`'s JSON shape,
-  `lucille mock explain`'s exit code for an unknown code (non-zero, lists
+  `lu mock explain`'s exit code for an unknown code (non-zero, lists
   valid codes) and known code (zero, prints the table entry).
 - `mocky-mock-vscode`: existing test patterns in that repo are mostly
   pure-function unit tests against fixture strings
@@ -231,7 +231,7 @@ its `suggested_fix` field on `lint --format json` output.
   type `MOCK READ ` and confirm only `INV-FILE` (the program's real file
   name) is suggested, hover a `UT-READ-INV-FILE-TALLY` reference and
   confirm the tooltip, trigger a known `UNMOCKED_*` finding and confirm
-  the Quick Fix inserts the exact same text `lucille mock generate --fill`
+  the Quick Fix inserts the exact same text `lu mock generate --fill`
   would.
 
 ## Backward compatibility

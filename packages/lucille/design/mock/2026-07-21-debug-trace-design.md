@@ -95,7 +95,7 @@ Tally *counts* are not reported separately: they are the number of `MOCK`
 events for a label, derived by the consumer.
 
 **Why trace-mode only.** The extra DISPLAY is emitted only when tracing is
-requested, so a normal `lucille mock run` produces byte-identical spliced output
+requested, so a normal `lu mock run` produces byte-identical spliced output
 and stdout to today. This requires threading a `trace: bool` through
 `splice_program` → `build_site_dispatch`.
 
@@ -182,7 +182,7 @@ consumes it, and it is versioned so they can move independently.
 - Register a third profile on the existing controller in
   `src/testing/testController.ts`: `vscode.TestRunProfileKind.Debug`
   (Run and Coverage already exist), giving the debug icon on each `TESTCASE`.
-- The profile runs `lucille mock run … --case <name> --trace-json <tmp>` —
+- The profile runs `lu mock run … --case <name> --trace-json <tmp>` —
   `--case` is mandatory here, both to satisfy the CLI refusal and because it is
   what makes the trace meaningful.
 - New `src/testing/traceReport.ts` parses and validates the contract, mirroring
@@ -190,8 +190,8 @@ consumes it, and it is versioned so they can move independently.
 - Rendering: the executed path highlighted against the original `.cbl`, plus
   the mock timeline in order.
 
-**Graceful degradation is required.** An installed `lucille mock` predating
-`--trace-json` must produce a clear "your lucille mock is too old for debug"
+**Graceful degradation is required.** An installed `lu mock` predating
+`--trace-json` must produce a clear "your lu mock is too old for debug"
 message, never a crash or a silent empty view. Precedent:
 `discoverSuites` already falls back when the CLI is too old for `collect`.
 Stale globally-`uv tool install`-ed CLIs are a known live hazard in this

@@ -1,7 +1,7 @@
 # docs/ index
 
 **Start with [`.okf/mock/index.md`](../../.okf/mock/index.md).** The `.okf/mock/` bundle is
-the living description of how lucille mock works. The files here are dated
+the living description of how lu mock works. The files here are dated
 records: designs, audits and sweeps, each true on the day it was written.
 
 The table below gives each doc's **current** status, checked against the
@@ -69,7 +69,7 @@ update the row instead of editing the old doc's header.
 | [2026-11-02-real-dynamic-call-design](2026-11-02-real-dynamic-call-design.md) | Dynamic CALL to a real program | implemented |
 | [2026-11-06-branch-coverage-design](2026-11-06-branch-coverage-design.md) | `run --branch-coverage` | implemented |
 | [2026-11-06-real-files-and-job-runs-design](2026-11-06-real-files-and-job-runs-design.md) | `USE REAL FILE`, `job` | implemented |
-| [2026-11-26-floorplan-mock-picker-design](2026-11-26-floorplan-mock-picker-design.md) | `lucille mock dependencies`, `generate --real-file`, the floorplan's "Unit test with mocks" panel | implemented (2026-11-26) |
+| [2026-11-26-floorplan-mock-picker-design](2026-11-26-floorplan-mock-picker-design.md) | `lu mock dependencies`, `generate --real-file`, the floorplan's "Unit test with mocks" panel | implemented (2026-11-26) |
 | [superpowers/specs/2026-08-11-lucille-mock-ai-skills-design](superpowers/specs/2026-08-11-mockymock-ai-skills-design.md) | Packaged AI skills | implemented |
 | [superpowers/specs/2026-08-16-scenario-generation-skill-design](superpowers/specs/2026-08-16-scenario-generation-skill-design.md) | Scenario-generation skill | implemented |
 | [archive/2026-07-29-integration-testing-direction-design](archive/2026-07-29-integration-testing-direction-design.md) | REAL-boundary direction | superseded by the 2026-11-01 real-call and 2026-11-06 real-files designs |
@@ -96,7 +96,7 @@ previous one's findings.
 | [2026-08-12-framework-audit](2026-08-12-framework-audit.md) | framework audit |
 | [2026-08-10-framework-audit-and-roadmap](2026-08-10-framework-audit-and-roadmap.md) | audit and roadmap |
 | [2026-08-01-silent-gaps-audit-followup](2026-08-01-silent-gaps-audit-followup.md) | silent-gaps follow-up |
-| [2026-07-08-cobol-parser-corpus-sweep](2026-07-08-cobol-parser-corpus-sweep.md) | lucille cobol corpus sweep |
+| [2026-07-08-cobol-parser-corpus-sweep](2026-07-08-cobol-parser-corpus-sweep.md) | lu cobol corpus sweep |
 | [corpus-sweep-report](corpus-sweep-report.md) | corpus sweep output |
 | [2026-07-07-audit-report](2026-07-07-audit-report.md) | audit |
 | [2026-07-06-real-world-readiness-audit](2026-07-06-real-world-readiness-audit.md) | readiness audit |

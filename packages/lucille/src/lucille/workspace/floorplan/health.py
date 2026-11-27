@@ -1,4 +1,4 @@
-"""The map's Health panel: what the scan (and, with ``--lint``, lucille cobol
+"""The map's Health panel: what the scan (and, with ``--lint``, lu cobol
 lint) found worth a look.
 
 Each issue follows floorplan's shape: ``id``, ``kind``, ``severity``
@@ -136,7 +136,7 @@ def _parse_issue(files: Iterable[ScanFile], fine: set[int]) -> _Issue | None:
         f"{len(broken)} member(s) could not be read completely",
         "lucille could not parse these members in full, so their calls, copies "
         "and data use may be missing from the map.",
-        "Look at the lucille scan errors for these members and tell me whether "
+        "Look at the lu scan errors for these members and tell me whether "
         "each is a real syntax problem, a missing copybook or a dialect lucille "
         "does not handle yet. Do not change the source.",
     )
@@ -202,7 +202,7 @@ def _dynamic_issue(scan: ScanData, by_id: dict[int, ScanFile]) -> _Issue | None:
         "The program to call is held in a data item whose value the scan could "
         "not work out, so these calls are missing from the map.",
         "For each dynamic CALL listed, find which programs the variable can "
-        "name (lucille cobol analyze dynamic-calls helps) and tell me.",
+        "name (lu cobol analyze dynamic-calls helps) and tell me.",
     )
     for link in links:
         issue.add(by_id[link.source_id].path, f"CALL {link.target_name}", link.line)
@@ -214,7 +214,7 @@ LintFn = Callable[[str, str], list[tuple[str, str, str, int | None]]]
 
 
 def cobol_lint(path: str, text: str) -> list[tuple[str, str, str, int | None]]:
-    """lucille cobol lint's findings for one program, read without its
+    """lu cobol lint's findings for one program, read without its
     copybooks; [] when it does not parse."""
     from lucille.cobol import api as cobol_api
 
@@ -255,8 +255,8 @@ def _lint_issues(scan: ScanData, root: Path, lint: LintFn) -> list[_Issue]:
                     "lint",
                     LINT_SEVERITY[severity],
                     f"Lint: {rule}",
-                    f"lucille cobol lint's {rule} rule.",
-                    f"Run lucille cobol lint --rules {rule} on the programs listed "
+                    f"lu cobol lint's {rule} rule.",
+                    f"Run lu cobol lint --rules {rule} on the programs listed "
                     "and fix what it reports, one program at a time.",
                 )
             elif LINT_SEVERITY[severity] == "high":

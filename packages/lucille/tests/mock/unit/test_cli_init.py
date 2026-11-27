@@ -1,4 +1,4 @@
-"""design/mock/2026-09-15-init-command-design.md: lucille mock init."""
+"""design/mock/2026-09-15-init-command-design.md: lu mock init."""
 
 from pathlib import Path
 
@@ -44,7 +44,7 @@ def test_init_without_docker_scaffolds_but_does_not_attempt_run(
     assert out_cut.is_file()
     assert "*> STUB EXPECT" in out_cut.read_text()  # --with-data, not filled in
     assert "Docker isn't available" in out
-    assert "lucille mock doctor" in out
+    assert "lu mock doctor" in out
     assert run_calls == []  # run was never attempted
 
 
@@ -71,7 +71,7 @@ def test_init_with_docker_ready_scaffolds_and_records(tmp_path, capsys, monkeypa
     assert run_calls[0].cut == str(out_cut)
     assert run_calls[0].record_expectations is True
     assert "Docker isn't available" not in out
-    assert f"run 'lucille mock run {_ORDRPROC_CBL} --cut {out_cut}'" in out
+    assert f"run 'lu mock run {_ORDRPROC_CBL} --cut {out_cut}'" in out
 
 
 def test_init_propagates_run_failure_exit_code(tmp_path, monkeypatch, capsys):

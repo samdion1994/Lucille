@@ -83,5 +83,5 @@ runs:
       if: ${{ steps.lint.outputs.status != '0' }}
       shell: bash
       run: |
-        echo "lucille jcl lint exited ${{ steps.lint.outputs.status }}; see the report above." >&2
+        echo "lu jcl lint exited ${{ steps.lint.outputs.status }}; see the report above." >&2
         exit 1

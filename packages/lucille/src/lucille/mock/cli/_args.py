@@ -93,7 +93,7 @@ def add_copybook_path(
     parser: argparse.ArgumentParser, help: str | None = None
 ) -> argparse.Action:
     """`--copybook-path DIR`, repeatable, `[]` when not given (as in
-    `lucille cobol`): an empty list means "use the config's list"."""
+    `lu cobol`): an empty list means "use the config's list"."""
     from lucille.core.cli_flags import add_search_path
 
     action = add_search_path(parser, "--copybook-path", what="copybooks")

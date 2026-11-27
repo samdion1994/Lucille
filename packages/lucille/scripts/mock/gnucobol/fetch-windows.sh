@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches the GnuCOBOL tree for Windows that `lucille mock setup` downloads, so
+# Fetches the GnuCOBOL tree for Windows that `lu mock setup` downloads, so
 # tests run natively on Windows with no Docker (lucille.mock.runtime.
 # native_toolchain runs it). Ported from the mocky-mock VS Code extension,
 # whose win32-x64 vsix bundles the same tree.
@@ -14,7 +14,7 @@
 # GnuCOBOL 3.2 (32-bit, gcc 9.2, with gcov and gdb, Berkeley DB for indexed
 # files, GMP, cJSON; no libxml2). Unlike the Linux tree it carries its own C
 # compiler, so a Windows user needs nothing else installed. It keeps config/,
-# copy/ and extras/ at the root rather than under share/gnucobol/; lucille mock
+# copy/ and extras/ at the root rather than under share/gnucobol/; lu mock
 # looks in both places.
 #
 # Needs curl and 7z (p7zip; preinstalled on GitHub's ubuntu runners).

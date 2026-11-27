@@ -251,7 +251,7 @@ def test_write_batch_falls_back_to_utf8_with_chcp(tmp_path: Path) -> None:
     code page cannot spell takes (#412): a UTF-8 file that switches cmd to
     code page 65001 around the command and back, keeping its exit code."""
     target = tmp_path / "q.cmd"
-    command = '@lucille floorplan query "C:\\Users\\Jos\u00e9\\\u5730\u56f3" %*'
+    command = '@lu floorplan query "C:\\Users\\Jos\u00e9\\\u5730\u56f3" %*'
     agents.write_batch(target, command + "\r\n")
     data = target.read_bytes()
     lines = data.decode("utf-8").split("\r\n")

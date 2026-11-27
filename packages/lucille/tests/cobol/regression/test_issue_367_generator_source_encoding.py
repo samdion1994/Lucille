@@ -75,9 +75,9 @@ def program(request, tmp_path: Path) -> Path:
 
 
 def _exit(monkeypatch, capsys, *argv: str) -> tuple[int, str, str]:
-    # The cobol entry point's names for `lucille cobol generate data / decode /
+    # The cobol entry point's names for `lu cobol generate data / decode /
     # fixtures` and `check records`: gen-data, decode, gen-fixtures, compare.
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", "--no-config", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", "--no-config", *argv])
     code = 0
     try:
         main()

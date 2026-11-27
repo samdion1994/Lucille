@@ -1,9 +1,9 @@
-# Interface Contract: lucille mock ↔ lucille.cobol
+# Interface Contract: lu mock ↔ lucille.cobol
 
-lucille mock depends on lucille.cobol; lucille.cobol has no knowledge of mockymock.
-This documents exactly which lucille.cobol exports lucille mock relies on, so a
+lu mock depends on lucille.cobol; lucille.cobol has no knowledge of mockymock.
+This documents exactly which lucille.cobol exports lu mock relies on, so a
 lucille.cobol change that breaks one of these is a breaking change for
-lucille mock too.
+lu mock too.
 
 - `lucille.cobol.parse_cobol(source: str, filename: str) -> ParseResult`
   - `.ast: CobolProgram | None`, `.success: bool`, `.errors: list[ParseError]`,
@@ -27,21 +27,21 @@ lucille mock too.
   `lucille.mock.dsl.fixture_bundle.FieldSpec` declares a **subset** of them as
   dataclass fields — the 15 from `name` through `redefines` — and
   `_load_field_spec` drops every serialized key it does not declare. So the
-  contract here is "these keys keep their name and meaning", not "lucille mock
+  contract here is "these keys keep their name and meaning", not "lu mock
   has a field for each one".
 
-  As of lucille cobol 2026-09-05 the serialized shape also carries
+  As of lu cobol 2026-09-05 the serialized shape also carries
   `storage_size` (the item's real byte width, as opposed to `size`, which
   counts PICTURE character positions and differs for every non-DISPLAY
   `USAGE`), `sign_clause`, `synchronized`, and `occurs_depending_on`. All
   four are **additive** and none is mirrored locally: `bundle_version` stayed
-  `1`, the loader ignores them, and nothing here had to change. lucille mock has
+  `1`, the loader ignores them, and nothing here had to change. lu mock has
   no use for them today — it splices `MOVE <literal> TO <field>` and lets
   GnuCOBOL do the packing, so it never needs byte widths. A future consumer
   that writes record images would have to add `storage_size` to that
   dataclass first, and should read it rather than `size`.
 - `lucille.cobol.preprocess.normalize_fixed_format(lines: list[str]) -> str`
-  — lucille mock splices THIS output, not the original file. See Global
+  — lu mock splices THIS output, not the original file. See Global
   Constraints in the implementation plan for why.
 - `lucille.cobol.CobolProgram.get_division(name: str) -> CobolDivision | None`
 - `lucille.cobol.models.program.CobolDivision.paragraphs: list[CobolParagraph]`
@@ -173,7 +173,7 @@ lucille mock too.
   (CICS EIB declared-name check); `lucille.cobol.generators.data.layout_offsets.compute_program_data_items`
   (`CAPTURE` layout facts, `UT-CAP-` sizing); `lucille.cobol.generators.DataGeneratorOptions`;
   `lucille.cobol.config.load_project_config` / `ConfigError` (soft-imported, `lucille.toml`);
-  `lucille.cobol.cli.parse.main` (`lucille cobol analyze`, in-process).
+  `lucille.cobol.cli.parse.main` (`lu cobol analyze`, in-process).
 - `lucille.cobol.models.program.CobolProgram.get_entry_statements() -> list[EntryStatement]`
   — every `ENTRY` statement in the program; each has `.entry_name: str | None`
   and `.location.line`. Used by `analysis.linkage.linkage_plan` to detect the
@@ -196,7 +196,7 @@ lucille mock too.
 
 - `lucille.cobol.models.statements.io.IOOpenStatement.file_names: list[str]`
   and `IOCloseStatement.file_names: list[str]` — OPEN/CLOSE mock keys match
-  against any listed file. **Requires lucille cobol at or after PR #68**
+  against any listed file. **Requires lu cobol at or after PR #68**
   (`fix/open-multi-mode-file-capture`, merged to `main` 2026-07-05): before
   it, `OPEN INPUT A OUTPUT B` silently dropped every file after the second
   mode keyword, so `MOCK OPEN B` could never match.

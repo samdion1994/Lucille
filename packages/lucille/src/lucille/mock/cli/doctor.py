@@ -1,7 +1,7 @@
-"""`lucille mock doctor`: a terminal-native, one-shot readiness report.
+"""`lu mock doctor`: a terminal-native, one-shot readiness report.
 
 Reuses `lucille.mock.runtime.status.probe()` verbatim -- the same read-only
-Docker/GnuCOBOL probe `lucille mock dashboard` already serves over HTTP --
+Docker/GnuCOBOL probe `lu mock dashboard` already serves over HTTP --
 and adds three more checks that probe has no reason to own: the lucille
 version the COBOL parser comes from, which project
 config file (if any) this invocation would load, and which AI assistant
@@ -9,7 +9,7 @@ mode that config puts the packaged skill in. See
 design/mock/2026-09-15-doctor-command-design.md.
 
 Never builds an image, starts a container, or otherwise mutates
-anything -- `doctor` only ever suggests running `lucille mock setup`,
+anything -- `doctor` only ever suggests running `lu mock setup`,
 never runs it.
 """
 
@@ -50,7 +50,7 @@ def _check_cobol_parser() -> Check:
 
     return Check(
         id="cobol_parser",
-        label="lucille cobol",
+        label="lu cobol",
         state=OK,
         detail=f"importable, {version}",
     )
@@ -131,7 +131,7 @@ def _check_ai_mode() -> Check:
 
 def gather_full_status() -> DoctorReport:
     """The toolchain probe plus doctor's own three checks. Never raises for
-    an unreachable daemon or missing lucille cobol -- those show up as
+    an unreachable daemon or missing lu cobol -- those show up as
     `DOWN`/`WARN` checks, not exceptions; a `ConfigError` from a
     malformed config file is likewise turned into a `DOWN` check here
     rather than propagated, since `doctor` itself must never crash on a
@@ -141,7 +141,7 @@ def gather_full_status() -> DoctorReport:
     toolchain = probe()
     extra = (_check_cobol_parser(), _check_config_file(), _check_ai_mode())
     # Ready means nothing is DOWN. A WARN (a stopped container, a stale
-    # image) is something `lucille mock setup` or
+    # image) is something `lu mock setup` or
     # the next `run` sorts out on its own, not a failure the user must
     # fix first -- see design/mock/2026-09-15-doctor-command-design.md, "Exit
     # code": WARN -> 0. `probe()`'s own `ready` is stricter (it also
@@ -175,15 +175,15 @@ def format_doctor_text(report: DoctorReport) -> str:
     if report.ready:
         if any(c.state != OK for c in report.all_checks()):
             lines.append(
-                "lucille mock doctor: ready (with warnings -- see the [WARN] "
+                "lu mock doctor: ready (with warnings -- see the [WARN] "
                 "check(s) above)."
             )
         else:
-            lines.append("lucille mock doctor: ready.")
+            lines.append("lu mock doctor: ready.")
     else:
         lines.append(
-            "lucille mock doctor: not ready -- fix the [FAIL] check(s) above, "
-            "then re-run 'lucille mock doctor' or 'lucille mock setup'."
+            "lu mock doctor: not ready -- fix the [FAIL] check(s) above, "
+            "then re-run 'lu mock doctor' or 'lu mock setup'."
         )
     return "\n".join(lines)
 

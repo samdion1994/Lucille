@@ -2,9 +2,9 @@
 text and attributes each one to the ordinary (non-PROVIDER) TESTCASE it
 falls inside, by that case's runtime case id.
 
-This is a raw-text scanner, not a grammar addition: `lucille mock collect`
+This is a raw-text scanner, not a grammar addition: `lu mock collect`
 parses `.cut` files with no matching `.cbl` at all (see `.okf/cli.md`), and
-a stub comment only matters to `lucille mock run --record-expectations` -- one
+a stub comment only matters to `lu mock run --record-expectations` -- one
 caller, not the shared `parse_cut()` path every subcommand relies on. See
 design/mock/2026-08-04-record-expectations-design.md for the full design.
 

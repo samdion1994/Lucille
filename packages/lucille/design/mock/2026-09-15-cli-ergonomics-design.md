@@ -34,10 +34,10 @@ remove.
 - A per-project config file supplies `copybook_path`, `seed`, and
   `timeout` so they don't need repeating on every invocation, with CLI
   flags always overriding the file.
-- `lucille mock run`/`lint` with no `program` argument discover and run
+- `lu mock run`/`lint` with no `program` argument discover and run
   every `.cut` file under the current directory (or a configured test
   root), reporting one aggregate result.
-- `lucille mock setup --help` and the top-level `--help` explain what they
+- `lu mock setup --help` and the top-level `--help` explain what they
   do and group commands by how often they're used.
 
 ## Non-goals
@@ -72,7 +72,7 @@ directory-discovery below), resolution happens per discovered `.cut`.
 
 Symmetrically, if `program` is given but `--cut` is not, look for
 `<program-stem>.cut` next to it before falling back to the existing "cut
-is required" error -- this makes `lucille mock run ORDRPROC.cbl` alone work
+is required" error -- this makes `lu mock run ORDRPROC.cbl` alone work
 when `ORDRPROC.cut` sits beside it, matching the extension's other
 direction (`resolveCutPath`, `cutDiscovery.ts:181`).
 
@@ -132,7 +132,7 @@ When `program` and `--cut` are both omitted:
 
 ### 4. Help text and `setup --help`
 
-- `setup_parser.add_argument(...)` currently has none (`lucille mock setup
+- `setup_parser.add_argument(...)` currently has none (`lu mock setup
   --help` prints only `-h`). Add `--rebuild` (force image rebuild even if
   cached) and document the two things `setup` actually does today
   (`docker_toolchain.ensure_toolchain`'s build + container-start steps)
@@ -140,7 +140,7 @@ When `program` and `--cut` are both omitted:
   the missing documentation is the actual bug, not missing functionality.
 - Group the top-level subcommand list in `build_parser()`'s epilog (argparse
   doesn't support subparser groups natively, so this is a formatted
-  `epilog=` block, consistent with how `lucille mock --help` already reads):
+  `epilog=` block, consistent with how `lu mock --help` already reads):
   **Everyday**: `run`, `generate`, `lint`, `collect`. **Diagnosing a
   failure**: `debug`, `analyze`, `dashboard`. **Advanced**: `mutate`,
   `export`, `fixtures`, `skills`, `setup`.
@@ -178,7 +178,7 @@ When `program` and `--cut` are both omitted:
 - Unit: `discovery.py`, `config.py` as above (Docker-free, `tests/mock/unit/`).
 - Unit: `_apply_config_defaults` precedence (flag beats config beats
   default) with a fake `argparse.Namespace`.
-- Integration (Docker-gated, `tests/mock/integration/`): `lucille mock run` with
+- Integration (Docker-gated, `tests/mock/integration/`): `lu mock run` with
   no `--cut` against `examples/mock/ordrproc/` (sibling inference), and
   against a tmp copy of `examples/mock/real-world/` with a `lucille.toml`
   supplying `copybook_path` (config file replaces the flag from the
@@ -186,7 +186,7 @@ When `program` and `--cut` are both omitted:
   guard for Finding 5 in `docs/mock/2026-09-05-project-deep-audit.md` (shipped
   examples the gate currently refuses only because the flag was never
   passed).
-- Full corpus sweep: `lucille mock lint` with directory discovery over
+- Full corpus sweep: `lu mock lint` with directory discovery over
   `examples/mock/` should produce the same pass/fail set as looping the
   existing single-pair invocation over every example by hand.
 

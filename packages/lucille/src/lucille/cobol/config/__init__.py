@@ -4,7 +4,7 @@ One file per project, read by every lucille tool. See
 `lucille.cobol.config.project` for the schema, `lucille.core.config` for discovery,
 and `design/cobol/project-config.md` for the user-facing reference. The old
 ``cobol.yml`` reader lives in `lucille.core._legacy_yaml`, used only by
-``lucille config migrate``.
+``lu config migrate``.
 
     from lucille.cobol.config import load_project_config
 

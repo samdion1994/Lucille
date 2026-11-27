@@ -1,7 +1,7 @@
 """What is kept next to the map between builds, folded into each build.
 
 - ``custom-flows.json``: flows asked for from the served map's Ask bar
-  (``lucille floorplan serve`` saves them), steps as stable refs (``n:``,
+  (``lu floorplan serve`` saves them), steps as stable refs (``n:``,
   ``f:``, ``route:TRAN <id>``, ``sym:<path>#<name>``); steps that no
   longer resolve are dropped.
 - ``health-dismissed.json``: Health issues marked "not a problem" on the
@@ -14,7 +14,7 @@
   Recent work task.
 - ``.cache/described.json``: each described member's sha256 and
   description when the description was written or last reviewed. A member
-  that changed since is *stale*: the build warns, and ``lucille floorplan
+  that changed since is *stale*: the build warns, and ``lu floorplan
   describe`` lists it again once and marks it reviewed.
 """
 
@@ -313,7 +313,7 @@ def stale_descriptions(
 
 def mark_reviewed(out: Path, paths: list[str], now: dict[str, str]) -> None:
     """Accept the descriptions of *paths* as they stand for the current
-    source (``lucille floorplan describe`` listed them for review)."""
+    source (``lu floorplan describe`` listed them for review)."""
     raw = read_json(out / DESCRIBED)
     record: dict[str, Any] = raw if isinstance(raw, dict) else {}
     for path in paths:

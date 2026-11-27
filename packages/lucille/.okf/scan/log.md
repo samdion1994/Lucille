@@ -30,11 +30,11 @@
 
 ## 2026-11-24 -- ProgressLine on the API
 
-* [index.md](index.md): `lucille.scan.api` exports `ProgressLine`, so `lucille floorplan build` shows the scan's progress line.
+* [index.md](index.md): `lucille.scan.api` exports `ProgressLine`, so `lu floorplan build` shows the scan's progress line.
 
 ## 2026-11-24 -- entry points and call trees from the backend
 
-* [index.md](index.md): `lucille entry-points` and `lucille call-tree` port the LandParty backend's entry point detector (batch jobs running application code, CSD transactions, CICS programs, IMS message programs, MQ listeners) and its load module walk over the scan database (`entry_points.py`, `call_tree.py`, `map_cli.py`). The scan records each COBOL program's `cics` / `ims` / `mq` traits (`traits.py`, `files.traits_json`) and stores every entry point and its flow (`flows.py`: `entry_points`, `flow_nodes`, view `entry_point_members`; the summary prints the counts); schema version 3.
+* [index.md](index.md): `lu entry-points` and `lu call-tree` port the LandParty backend's entry point detector (batch jobs running application code, CSD transactions, CICS programs, IMS message programs, MQ listeners) and its load module walk over the scan database (`entry_points.py`, `call_tree.py`, `map_cli.py`). The scan records each COBOL program's `cics` / `ims` / `mq` traits (`traits.py`, `files.traits_json`) and stores every entry point and its flow (`flows.py`: `entry_points`, `flow_nodes`, view `entry_point_members`; the summary prints the counts); schema version 3.
 
 ## 2026-11-24 -- the PROC loader chain from lucille.jcl (R2c)
 
@@ -62,7 +62,7 @@
 
 ## 2026-11-24 -- progress line
 
-* [index.md](index.md): `lucille scan` shows a percent-complete line on stderr while it runs (`progress.py`, `scan_repository(progress=...)`), so a long scan does not look stuck; `--no-progress` turns it off. Worker results are collected as they finish (`as_completed`) so the count moves steadily. A closed stderr disables the line instead of stopping the scan, and a pool that breaks part way never counts past the total.
+* [index.md](index.md): `lu scan` shows a percent-complete line on stderr while it runs (`progress.py`, `scan_repository(progress=...)`), so a long scan does not look stuck; `--no-progress` turns it off. Worker results are collected as they finish (`as_completed`) so the count moves steadily. A closed stderr disables the line instead of stopping the scan, and a pool that breaks part way never counts past the total.
 
 ## 2026-11-24 -- review fixes: locality, extensionless members, recovery
 
@@ -97,4 +97,4 @@
 
 ## 2026-11-22
 
-* **New bundle** ([index.md](index.md)): `lucille.scan` and `lucille scan <repo> [--db FILE]`, phase 1 of moving the LandParty backend's relationship extraction into lucille. Discovery, COBOL (CALL, CICS LINK/XCTL/LOAD, COPY, EXEC SQL INCLUDE) and JCL (EXEC PGM, EXEC PROC with in-stream / scanned / bundled PROC expansion, INCLUDE MEMBER, DD datasets, IKJEFT01 RUN PROGRAM, DFSRRC00 PARM) extraction, name resolution, a SQLite database rebuilt per run. `.importlinter`: a `scan` layer between `mock` and `cobol` and a `scan-public` contract. Coverage floor 90.
+* **New bundle** ([index.md](index.md)): `lucille.scan` and `lu scan <repo> [--db FILE]`, phase 1 of moving the LandParty backend's relationship extraction into lucille. Discovery, COBOL (CALL, CICS LINK/XCTL/LOAD, COPY, EXEC SQL INCLUDE) and JCL (EXEC PGM, EXEC PROC with in-stream / scanned / bundled PROC expansion, INCLUDE MEMBER, DD datasets, IKJEFT01 RUN PROGRAM, DFSRRC00 PARM) extraction, name resolution, a SQLite database rebuilt per run. `.importlinter`: a `scan` layer between `mock` and `cobol` and a `scan-public` contract. Coverage floor 90.

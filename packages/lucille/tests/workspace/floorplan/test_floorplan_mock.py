@@ -108,7 +108,7 @@ def test_generate_keeps_the_picked_ones_real(
     done = _post(server, "/api/mock/generate", body)
     assert done["ok"], done
     assert done["command"] == (
-        "lucille mock generate cbl/ORDMAIN.cbl --extra-copybook-path cpy "
+        "lu mock generate cbl/ORDMAIN.cbl --extra-copybook-path cpy "
         "--real cbl/ORDCALC.cbl"
     )
     cut = built / done["cutFile"]
@@ -116,7 +116,7 @@ def test_generate_keeps_the_picked_ones_real(
     assert 'USE REAL CALL "ORDCALC"' in text
     assert 'MOCK CALL "NOWHERE"' in text
     assert done["testCases"] >= 1
-    assert done["lint"].startswith("lucille mock lint cbl/ORDMAIN.cbl --cut ")
+    assert done["lint"].startswith("lu mock lint cbl/ORDMAIN.cbl --cut ")
     # Again: the suite is there, and Overwrite (force) replaces it.
     again = _post(server, "/api/mock/generate", body)
     assert again["exists"] is True and not again["ok"]

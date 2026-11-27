@@ -4,7 +4,7 @@
 dataset an earlier step's DD names. :func:`resolve_backward_reference` finds
 that DD and, when its own DSN is a backward reference (``DSN=*.STEP.DD``, or
 ``*.DD`` for a DD coded before it in the same step), follows the chain to the
-dataset at its end. ``lucille jcl deps`` and ``lucille scan`` both resolve
+dataset at its end. ``lu jcl deps`` and ``lu scan`` both resolve
 ``PGM=`` with it.
 
 ``DSN=*.STEP.DD`` (or ``*.DD``) on a DD names the dataset of the DD it points

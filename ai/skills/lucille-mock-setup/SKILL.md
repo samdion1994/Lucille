@@ -1,6 +1,6 @@
 ---
 name: lucille-mock-setup
-description: Use when someone wants a COBOL repository or VS Code workspace set up for lucille mock and its VS Code extension ("set up lucille mock here", "configure the lucille mock extension", "where do my copybooks go", "the extension can't find my copybooks", "get this repo ready for COBOL unit tests"). Inspects the repo, asks the developer for what it cannot work out (copybook folders, source and test folders, toolchain, AI mode), writes lucille.toml and .vscode/settings.json, and proves the setup by resolving every program's copybooks.
+description: Use when someone wants a COBOL repository or VS Code workspace set up for lu mock and its VS Code extension ("set up lu mock here", "configure the lu mock extension", "where do my copybooks go", "the extension can't find my copybooks", "get this repo ready for COBOL unit tests"). Inspects the repo, asks the developer for what it cannot work out (copybook folders, source and test folders, toolchain, AI mode), writes lucille.toml and .vscode/settings.json, and proves the setup by resolving every program's copybooks.
 ---
 
 <!--
@@ -17,15 +17,15 @@ extension's settings live in another repository, so check them by hand
 when its package.json changes.
 -->
 
-# Setting up a repository for lucille mock
+# Setting up a repository for lu mock
 
 The goal: the developer opens the repo in VS Code, clicks **New Test Suite**
 on any program, and it works. No `UNRESOLVED_COPYBOOK`, suites land where
 they expect, and the toolchain is ready to run them.
 
 Almost everything lives in **one file, `lucille.toml` at the repository
-root**. The `lucille mock` CLI, the lucille mock VS Code extension (through the
-CLI it spawns), `lucille cobol` and the COBOL Analyzer extension all read it,
+root**. The `lu mock` CLI, the lu mock VS Code extension (through the
+CLI it spawns), `lu cobol` and the COBOL Analyzer extension all read it,
 so one answer to "where are the copybooks" serves every tool, in the editor,
 in a terminal and in CI. `.vscode/settings.json` only holds what is about
 this editor (toolchain, lint on save, parallel runs). Do not put copybook
@@ -69,7 +69,7 @@ lists combine").
 7. **Prove it.** The job ends with the check in step 5 passing from a
    plain terminal, or with a list of exactly what still fails and why.
 
-`lucille mock skills mode` changes how often you check in on test-writing
+`lu mock skills mode` changes how often you check in on test-writing
 work; this setup always asks, because every answer is a fact about the
 developer's repository that you cannot know.
 
@@ -79,12 +79,12 @@ From the repository root (`git rev-parse --show-toplevel`, else the open
 folder):
 
 ```bash
-lucille mock --version && lucille mock doctor          # CLI, toolchain, config file in effect, AI mode
+lu mock --version && lu mock doctor          # CLI, toolchain, config file in effect, AI mode
 ls lucille.toml cobol.yml cobol.yaml mockymock.toml zapp.yml zapp.yaml .vscode/settings.json 2>/dev/null
 grep -n "tool.lucille\|tool.mockymock" pyproject.toml 2>/dev/null
 ```
 
-**No `lucille mock` on PATH?** The VS Code extension bundles one. It is
+**No `lu mock` on PATH?** The VS Code extension bundles one. It is
 `<extensions dir>/lanparty.mockymock-vscode-<version>/bin/mockymock`
 (`mockymock.exe` on Windows), where the extensions dir is
 `~/.vscode/extensions` (`%USERPROFILE%\.vscode\extensions` on Windows,
@@ -101,9 +101,9 @@ build output and anything `.gitignore`d:
   `.dclgen`, `.inc` files, or extension-less members, or named like
   `copybooks`, `copybook`, `copylib`, `copy`, `cpy`, `dclgen`, `include`.
 - **Members the programs need**: the names after `COPY` and
-  `EXEC SQL INCLUDE` in the programs. Skip `SQLCA` (lucille mock
+  `EXEC SQL INCLUDE` in the programs. Skip `SQLCA` (lu mock
   generates it) and the CICS members `DFHAID`/`DFHBMSCA` (shipped with
-  lucille mock); `DFHEIBLK`/`DFHCOMMAREA` are not copybooks.
+  lu mock); `DFHEIBLK`/`DFHCOMMAREA` are not copybooks.
 - **Existing suites**: `*.cut` files, and where they live relative to the
   programs.
 - **Existing settings**: `cobolAnalyzer.copybookPaths` or `mockymock.*` in
@@ -116,7 +116,7 @@ question, e.g.:
 
 ```
 Found 42 programs (src/batch, src/online), 310 copybooks in copylib/ and
-db2/dclgen/, no lucille.toml, no suites yet. lucille mock 0.15.0 (bundled with
+db2/dclgen/, no lucille.toml, no suites yet. lu mock 0.15.0 (bundled with
 the VS Code extension), GnuCOBOL bundled, gcc found, Docker not running.
 I'll ask about 4 things, then write lucille.toml and .vscode/settings.json.
 ```
@@ -147,7 +147,7 @@ says so.
    `shared/copy` to `[cobol.project]`'s `copybook_path`? Nothing else
    changes"), not "may I change lucille.toml". If the answer is still no,
    write the full list as `copybook_path` in its `[mock]` table (it
-   overrides `[cobol.project]` for lucille mock only) and say that lucille
+   overrides `[cobol.project]` for lu mock only) and say that lucille
    cobol will not see the extra folder. Do not fall back to editor-only settings (rule 6).
 2. **Where the programs live** -> `source_root` in `[mock]`. Only needed
    when the programs are not under `src/` (or the repository root).
@@ -161,13 +161,13 @@ says so.
    with the extension on Linux and Windows (needs `gcc` on Linux) and Docker
    elsewhere (macOS). `docker` runs every test in a locked-down container.
    In a terminal the CLI prefers native too: it needs a GnuCOBOL 3.2 or
-   later `cobc` on PATH (macOS: `brew install gnucobol`). `lucille mock setup`
+   later `cobc` on PATH (macOS: `brew install gnucobol`). `lu mock setup`
    cannot download one yet (this lucille pins no GnuCOBOL build); it says so
    and names what to install. `LUCILLE_MOCK_TOOLCHAIN=docker`
    (worth it in CI) and `LUCILLE_MOCK_GNUCOBOL_HOME` change that; tell them,
    do not set them.
 5. **AI assistant mode** -> `ai_mode` in `[mock]`: `hands-on`, `guided`
-   (default) or `hands-off` (the `lucille mock` skill's `reference/modes.md`).
+   (default) or `hands-off` (the `lu mock` skill's `reference/modes.md`).
    A default in the plan, unless the developer already said how hands-on
    they want an assistant to be.
 6. **Optional editor settings**, one line in the plan: lint `.cut` files on
@@ -180,7 +180,7 @@ says so.
 
 Things you do not ask about: `mockymock.executablePath` (leave it empty so
 the bundled CLI matches the extension, unless they already use a
-different build), and anything about the LegacyLens `lucille mock runner`,
+different build), and anything about the LegacyLens `lu mock runner`,
 which is not part of an editor setup (see the end of
 `reference/settings.md` if they ask).
 
@@ -226,7 +226,7 @@ ai_mode = "guided"
   keys in `reference/settings.md` are allowed (an unknown key is an error,
   not ignored).
 - **The repository still has `cobol.yml`, `mockymock.toml` or
-  `[tool.mockymock]`**: those are no longer read. Run `lucille config migrate`
+  `[tool.mockymock]`**: those are no longer read. Run `lu config migrate`
   (it writes `lucille.toml` from them and leaves the old files for the
   developer to delete), then merge into the result.
 - **`.vscode/settings.json` already sets `mockymock.copybookPaths` or
@@ -241,27 +241,27 @@ ai_mode = "guided"
 
 ## Step 4: toolchain
 
-A terminal `lucille mock doctor` checks the GnuCOBOL the CLI would use: the
+A terminal `lu mock doctor` checks the GnuCOBOL the CLI would use: the
 one in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2 or later `cobc`
 on PATH (an older or pre-release `-dev`/`-rc` one is ignored), else a
-tree `lucille mock setup` downloaded, where it can (Docker with `LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto`
+tree `lu mock setup` downloaded, where it can (Docker with `LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto`
 when none of those is usable or downloadable). Its `GnuCOBOL` line says
 which, and its `Toolchain` line says why that backend was chosen.
 
 - **No GnuCOBOL yet** (terminal): say they need GnuCOBOL 3.2 or later with
   `cobc` on PATH (`brew install gnucobol` on macOS; on Linux a 3.2 package
   or a build from source, since Ubuntu 24.04's 3.1 is refused), or Docker
-  with `LUCILLE_MOCK_TOOLCHAIN=docker`. `lucille mock setup` does not download
+  with `LUCILLE_MOCK_TOOLCHAIN=docker`. `lu mock setup` does not download
   one yet; it checks what is there.
 - **GnuCOBOL, no `gcc`** (Linux, macOS): say they need a C compiler
   (`sudo apt install gcc` or their distribution's equivalent;
   `xcode-select --install` on macOS).
 - **Docker chosen or needed, daemon down**: say so. In VS Code the status
-  bar item starts Docker Desktop for them; `lucille mock setup` builds the
+  bar item starts Docker Desktop for them; `lu mock setup` builds the
   image and starts the container from a terminal. Ask before running
-  `lucille mock setup` yourself: it builds a Docker image.
-- In VS Code, **lucille mock: Check Setup (CLI and Docker)** runs the same
-  checks and puts the result in the status bar (`✓ lucille mock` when ready).
+  `lu mock setup` yourself: it builds a Docker image.
+- In VS Code, **lu mock: Check Setup (CLI and Docker)** runs the same
+  checks and puts the result in the status bar (`✓ lu mock` when ready).
 
 Creating and linting suites need neither, so a toolchain problem does not
 block step 5.
@@ -271,9 +271,9 @@ block step 5.
 Run from the repository root, so the CLI picks up the new `lucille.toml`:
 
 ```bash
-lucille mock doctor                       # [ OK] config file -> the lucille.toml you wrote
-lucille mock fixtures src/pay/PAY.cbl     # per program: exit 0, or a refusal naming what is missing
-lucille mock suites src/pay/PAY.cbl       # where New Test Suite will write its suite
+lu mock doctor                       # [ OK] config file -> the lucille.toml you wrote
+lu mock fixtures src/pay/PAY.cbl     # per program: exit 0, or a refusal naming what is missing
+lu mock suites src/pay/PAY.cbl       # where New Test Suite will write its suite
 ```
 
 Run `fixtures` on every program (up to about 50; beyond that, one per
@@ -292,7 +292,7 @@ collect the failures:
 Finish with a short report:
 
 ```
-lucille mock is set up.
+lu mock is set up.
   lucille.toml               copybooks: copylib, db2/dclgen; programs: src; suites: tests
   .vscode/settings.json   toolchain: auto
   copybooks               42 of 42 programs resolve every COPY

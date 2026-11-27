@@ -27,7 +27,7 @@ def _program(body: str, data: str = "") -> str:
 
 
 def _run_main(monkeypatch: pytest.MonkeyPatch, *argv: str) -> int:
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", "--no-config", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", "--no-config", *argv])
     try:
         main()
     except SystemExit as exc:
@@ -183,7 +183,7 @@ def test_health_subcommand_caveats_a_not_found_member_issue_897(
     books = tmp_path / "cb"
     books.mkdir()
     path = _write(tmp_path, "A.cbl", PROGRAM_2)
-    argv = ["lucille cobol", "health", str(path), "--copybook-path", str(books)]
+    argv = ["lu cobol", "health", str(path), "--copybook-path", str(books)]
     monkeypatch.setattr("sys.argv", [*argv, "--no-config"])
     main()
     report = json.loads(capsys.readouterr().out)

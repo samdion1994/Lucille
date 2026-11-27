@@ -1,4 +1,4 @@
-"""What ``lucille.cobol.jcl`` adds on top of the ``lucille jcl`` package.
+"""What ``lucille.cobol.jcl`` adds on top of the ``lu jcl`` package.
 
 The JCL itself is read by ``lucille.jcl``; these tests pin the adapter's own
 behaviour: procedure libraries, several jobs per deck, recovering from a card

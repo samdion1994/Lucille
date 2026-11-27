@@ -1,14 +1,14 @@
 ---
 type: Integration Contract
 title: Backend Adapter Contract
-description: Stability contract between lucille jcl and backend/src/parsers/jcl/parser.py (JCLLegacyParser); changes to listed attributes are breaking changes.
+description: Stability contract between lu jcl and backend/src/parsers/jcl/parser.py (JCLLegacyParser); changes to listed attributes are breaking changes.
 tags: [integration, backend, contract, vendoring]
 timestamp: 2026-10-29T00:00:00Z
 ---
 
 # Overview
 
-lucille jcl is **not installed from PyPI**. It is vendored into `backend/_vendor/jcl-parser/`. Changes must be manually synced:
+lu jcl is **not installed from PyPI**. It is vendored into `backend/_vendor/jcl-parser/`. Changes must be manually synced:
 
 ```bash
 rm -rf ../backend/_vendor/jcl-parser/lucille.jcl && cp -r src/lucille/jcl/ ../backend/_vendor/jcl-parser/lucille.jcl

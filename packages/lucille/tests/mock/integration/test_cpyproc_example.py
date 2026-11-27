@@ -98,7 +98,7 @@ def test_expansion_turns_copybook_paragraph_into_ordinary_perform_target():
 
 
 def test_generate_scaffolds_testcase_for_copybook_paragraph(tmp_path: Path):
-    """`lucille mock generate` groups boundary sites by paragraph name after
+    """`lu mock generate` groups boundary sites by paragraph name after
     copybook expansion, so it discovers CALC-DISCOUNT's own CALL boundary
     the same way it would for a paragraph typed directly in the program."""
     output = tmp_path / "CPYPROC.cut"

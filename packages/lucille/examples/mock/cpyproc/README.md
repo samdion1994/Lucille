@@ -26,11 +26,11 @@ apply to a copybook-sourced paragraph exactly as they would to a local one.
 Run it:
 
 ```bash
-lucille mock run examples/cpyproc/CPYPROC.cbl --cut examples/cpyproc/CPYPROC.cut --copybook-path examples/cpyproc/copybooks
+lu mock run examples/cpyproc/CPYPROC.cbl --cut examples/cpyproc/CPYPROC.cut --copybook-path examples/cpyproc/copybooks
 ```
 
 Without `--copybook-path`, this refuses with `UNRESOLVED_COPYBOOK` before any
 splicing is attempted — same fail-closed behavior as every other copybook
 example, whether the copybook holds data or procedure logic.
 
-Try `lucille mock generate examples/cpyproc/CPYPROC.cbl --copybook-path examples/cpyproc/copybooks` on a copy of this program with no `.cut` file: the scaffolder groups boundary sites by paragraph name *after* expansion, so it proposes a `TESTCASE "CALC-DISCOUNT boundaries: ..."` with `PERFORM CALC-DISCOUNT` and a placeholder `MOCK CALL "DISCRATE"` — it finds the copybook's own paragraph the same way it finds any other.
+Try `lu mock generate examples/cpyproc/CPYPROC.cbl --copybook-path examples/cpyproc/copybooks` on a copy of this program with no `.cut` file: the scaffolder groups boundary sites by paragraph name *after* expansion, so it proposes a `TESTCASE "CALC-DISCOUNT boundaries: ..."` with `PERFORM CALC-DISCOUNT` and a placeholder `MOCK CALL "DISCRATE"` — it finds the copybook's own paragraph the same way it finds any other.

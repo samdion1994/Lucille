@@ -57,7 +57,7 @@ class TestSubcommandRegistrationInvariant:
     """`_SUBCOMMANDS` is a hand-maintained copy of the registered subparser
     names, and `main()` silently misreads any name missing from it: the
     backward-compatibility shim decides the name is a *filename* and prepends
-    "parse", so `lucille cobol analyze redundancy foo.cbl` fails with
+    "parse", so `lu cobol analyze redundancy foo.cbl` fails with
     "File not found: redundancy".
 
     Every subcommand so far has been guarded by its own one-line membership
@@ -106,7 +106,7 @@ class TestSubcommandsRegistered:
 
 class TestRedundancySubcommand:
     def test_shape(self, capsys) -> None:
-        with patch("sys.argv", ["lucille cobol", "redundancy", _SIMPLE, "--compact"]):
+        with patch("sys.argv", ["lu cobol", "redundancy", _SIMPLE, "--compact"]):
             main()
         data = json.loads(capsys.readouterr().out)
         assert data["source_file"] == _SIMPLE
@@ -126,12 +126,12 @@ class TestRedundancySubcommand:
         a score and a summary, and drops the digests entirely."""
         path = _write(tmp_path, "A.cbl", _program("PROGA", "ONLY-PARA"))
 
-        with patch("sys.argv", ["lucille cobol", "health", path, "--compact"]):
+        with patch("sys.argv", ["lu cobol", "health", path, "--compact"]):
             main()
         health = json.loads(capsys.readouterr().out)
         assert "paragraph_fingerprints" not in json.dumps(health)
 
-        with patch("sys.argv", ["lucille cobol", "redundancy", path, "--compact"]):
+        with patch("sys.argv", ["lu cobol", "redundancy", path, "--compact"]):
             main()
         redundancy = json.loads(capsys.readouterr().out)
         assert len(redundancy["paragraph_fingerprints"]) == 1
@@ -143,7 +143,7 @@ class TestRedundancySubcommand:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "redundancy",
                 path,
                 "--compact",
@@ -166,7 +166,7 @@ class TestRedundancySubcommand:
             with patch(
                 "sys.argv",
                 [
-                    "lucille cobol",
+                    "lu cobol",
                     cmd,
                     str(tmp_path / "P.cbl"),
                     "--copybook-path",
@@ -220,7 +220,7 @@ class TestScanSubcommand:
             _write(tmp_path, "B.cbl", _program("PROGB", "OTHER-NAME")),
         ]
         with patch(
-            "sys.argv", ["lucille cobol", "scan", *paths, "--compact", "--workers", "1"]
+            "sys.argv", ["lu cobol", "scan", *paths, "--compact", "--workers", "1"]
         ):
             main()
         data = json.loads(capsys.readouterr().out)
@@ -236,7 +236,7 @@ class TestScanSubcommand:
         missing = str(tmp_path / "gone.cbl")
         with patch(
             "sys.argv",
-            ["lucille cobol", "scan", good, missing, "--compact", "--workers", "1"],
+            ["lu cobol", "scan", good, missing, "--compact", "--workers", "1"],
         ):
             # The report is still written; the run exits 2 like batch (#325).
             with pytest.raises(SystemExit) as exc:
@@ -256,7 +256,7 @@ class TestScanSubcommand:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 *paths,
                 "--clones",
@@ -278,7 +278,7 @@ class TestScanSubcommand:
     ) -> None:
         path = _write(tmp_path, "A.cbl", _program("PROGA", "ONLY-PARA"))
         with patch(
-            "sys.argv", ["lucille cobol", "scan", path, "--compact", "--workers", "1"]
+            "sys.argv", ["lu cobol", "scan", path, "--compact", "--workers", "1"]
         ):
             main()
         data = json.loads(capsys.readouterr().out)
@@ -289,7 +289,7 @@ class TestScanSubcommand:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 path,
                 "--analyzer",
@@ -311,7 +311,7 @@ class TestScanSubcommand:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 str(tmp_path / "P.cbl"),
                 "--copybook-path",
@@ -337,7 +337,7 @@ class TestScanSubcommand:
         path = _write(tmp_path, "A.cbl", _program("PROGA", "ONLY-PARA"))
         with patch(
             "sys.argv",
-            ["lucille cobol", "scan", path, "--analyzer", "nope", "--compact"],
+            ["lu cobol", "scan", path, "--analyzer", "nope", "--compact"],
         ):
             with pytest.raises(SystemExit) as exit_info:
                 main()
@@ -350,7 +350,7 @@ class TestScanSubcommand:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 "--glob",
                 str(tmp_path / "*.cbl"),
@@ -368,13 +368,13 @@ class TestScanSubcommand:
         path = _write(tmp_path, "A.cbl", _program("PROGA", "ONLY-PARA"))
         with patch(
             "sys.argv",
-            ["lucille cobol", "scan", path, path, "--compact", "--workers", "1"],
+            ["lu cobol", "scan", path, path, "--compact", "--workers", "1"],
         ):
             main()
         assert json.loads(capsys.readouterr().out)["summary"]["file_count"] == 1
 
     def test_no_input_fails_with_guidance(self, capsys) -> None:
-        with patch("sys.argv", ["lucille cobol", "scan", "--compact"]):
+        with patch("sys.argv", ["lu cobol", "scan", "--compact"]):
             with pytest.raises(SystemExit) as exit_info:
                 main()
         assert exit_info.value.code != 0
@@ -399,7 +399,7 @@ class TestScanFilesFrom:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 "--files-from",
                 str(listing),
@@ -421,7 +421,7 @@ class TestScanFilesFrom:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 "--files-from",
                 str(listing),
@@ -445,7 +445,7 @@ class TestScanFilesFrom:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 "--files-from",
                 str(listing),
@@ -470,7 +470,7 @@ class TestScanFilesFrom:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 explicit,
                 "--files-from",
@@ -491,7 +491,7 @@ class TestScanFilesFrom:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 "--files-from",
                 str(listing),
@@ -509,7 +509,7 @@ class TestScanFilesFrom:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "scan",
                 "--files-from",
                 str(tmp_path / "nope.txt"),
@@ -544,7 +544,7 @@ class TestScanSourceFormat:
         return _write(tmp_path, "TAGGED.cbl", "\n".join(lines) + "\n")
 
     def _scan(self, path: str, capsys, *extra: str) -> dict:
-        argv = ["lucille cobol", "scan", path, "--analyzer", "dead-code"]
+        argv = ["lu cobol", "scan", path, "--analyzer", "dead-code"]
         argv += ["--compact", "--workers", "1", *extra]
         with patch("sys.argv", argv):
             main()

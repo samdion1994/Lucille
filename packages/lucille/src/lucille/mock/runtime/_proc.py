@@ -1,5 +1,5 @@
 """Child processes for the toolchains: run one with its output capped,
-and make sure none outlives lucille mock.
+and make sure none outlives lu mock.
 
 Both toolchains use these (the native one runs cobc and the test binary
 directly; the Docker one runs `docker exec`), so they live here rather
@@ -229,7 +229,7 @@ def _not_kept_note(dropped: int) -> str:
     if not dropped:
         return ""
     return (
-        f"lucille mock: the binary printed {dropped} more bytes of output than "
+        f"lu mock: the binary printed {dropped} more bytes of output than "
         f"the {STDOUT_CAPTURE_BYTES // (1024 * 1024)} MiB kept; past that "
         f"only the test driver's own lines were kept\n"
     )
@@ -278,7 +278,7 @@ def _run(
 
 #: The cobc / test binary children running now. Each runs in its own
 #: session (so a timeout can kill its whole tree), which also means a
-#: SIGTERM or SIGKILL sent to lucille mock never reaches them: when the
+#: SIGTERM or SIGKILL sent to lu mock never reaches them: when the
 #: oracle runner timed a suite out, HUGE01's cobc and gcc kept running for
 #: 20 minutes with 9 GB of memory (stress test 2026-11-02).
 _ACTIVE: set[subprocess.Popen[Any]] = set()
@@ -294,8 +294,8 @@ def kill_active_children() -> None:
 def install_termination_handler() -> None:
     """On SIGTERM (or SIGHUP), kill the running children's trees and exit
     143: the oracle runner terminates a suite that overran its timeout
-    this way. Only for the real command line (`lucille mock`, `python -m
-    lucille mock`), never a library caller's process."""
+    this way. Only for the real command line (`lu mock`, `python -m
+    lu mock`), never a library caller's process."""
     if sys.platform == "win32":
         return
 

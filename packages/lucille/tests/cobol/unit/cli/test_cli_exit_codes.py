@@ -1,4 +1,4 @@
-"""lucille cobol: closed pipes, decode framing, exit codes and DD maps."""
+"""lu cobol: closed pipes, decode framing, exit codes and DD maps."""
 
 import json
 import os
@@ -25,14 +25,14 @@ ENTERPRISE = REPO_ROOT / "tests/cobol" / "samples" / "enterprise"
 
 
 def test_closed_stdout_pipe_exits_quietly(tmp_path: Path) -> None:
-    # `lucille cobol parse ... | head` printed a BrokenPipeError traceback.
+    # `lu cobol parse ... | head` printed a BrokenPipeError traceback.
     src = ENTERPRISE / "BATCHSEQ.cbl"
     env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
     code, stderr = run_with_stdout_closed(
         [
             sys.executable,
             "-c",
-            "import sys; sys.argv[0] = 'lucille cobol'; "
+            "import sys; sys.argv[0] = 'lu cobol'; "
             "from lucille.cobol.cli.parse import main; main()",
             "--no-config",
             "batch",
@@ -106,7 +106,7 @@ def test_cli_decode_frames_at_lrecl_issue_362(tmp_path, capsys):
     data.write_bytes(DATA)
     saved = sys.argv
     sys.argv = [
-        "lucille cobol",
+        "lu cobol",
         "decode",
         str(data),
         "--copybook",
@@ -139,7 +139,7 @@ GOOD = """\
 
 
 def _run(argv: list[str], capsys) -> tuple[int, str, str]:
-    with patch.object(sys, "argv", ["lucille cobol", "--no-config", *argv]):
+    with patch.object(sys, "argv", ["lu cobol", "--no-config", *argv]):
         try:
             main()
             code = 0
@@ -215,7 +215,7 @@ def test_field_impact_stops_at_the_sort_with_a_caveat_issue_339(
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "field-impact",
             "WS-AMT",
@@ -258,7 +258,7 @@ def _cli(monkeypatch, capsys, tmp_path, *argv: str) -> tuple[int, dict, str]:
     path = tmp_path / "j1.jcl"
     path.write_text(DECK)
     monkeypatch.setattr(
-        sys, "argv", ["lucille cobol", "--no-config", "jcl", str(path), *argv]
+        sys, "argv", ["lu cobol", "--no-config", "jcl", str(path), *argv]
     )
     code = 0
     try:

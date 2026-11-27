@@ -15,7 +15,7 @@ item listed below with its saved copy.
 Covered items are exactly the ones `splicer.reset` covers: every
 top-level (01/77) WORKING-STORAGE and LOCAL-STORAGE item, each FD/SD's
 longest record, and LINKAGE items neutralized into WORKING-STORAGE --
-plus the blocks lucille mock synthesizes (the CICS DFHEIBLK, DLIDIB and the
+plus the blocks lu mock synthesizes (the CICS DFHEIBLK, DLIDIB and the
 generated SQLCA), which `reset` clears too.
 Top-level REDEFINES items are skipped (their storage is the redefined
 item's, which is saved), as are elementary top-level FILLERs (not
@@ -32,7 +32,7 @@ exact:
   the group's end, restoring copies back exactly the group's own bytes.
   An upper bound (not an exact size) is deliberate: it only has to be big
   enough, so it can't be wrong in the dangerous direction across
-  lucille cobol versions whose size arithmetic differed.
+  lu cobol versions whose size arithmetic differed.
 - Elementary item with an editing PICTURE (alphanumeric-, national- or
   numeric-edited): the same group byte copy. A MOVE into an edited item
   re-applies its editing mask to the sender's already-edited text, so a
@@ -88,7 +88,7 @@ class StateSnapshot:
     restore_lines: list[str] = field(default_factory=list)
 
 
-# Groups lucille mock splices in after parsing, so `_state_items` never sees
+# Groups lu mock splices in after parsing, so `_state_items` never sees
 # them, with an upper bound of their size (DFHEIBLK is about 90 bytes,
 # DLIDIB 40, SQLCA 136): see splicer.cics_eib and splicer.sqlca.
 SYNTHESIZED_GROUP_BYTES = {"DFHEIBLK": 128, "DLIDIB": 64, "SQLCA": 256}
@@ -105,7 +105,7 @@ def plan_snapshot(
     when everything can). Callers must refuse when problems is non-empty:
     a partially restored state is a silently wrong test.
 
-    `synthesized_groups` names the blocks lucille mock itself adds after
+    `synthesized_groups` names the blocks lu mock itself adds after
     parsing (DFHEIBLK, DLIDIB, SQLCA; keys of SYNTHESIZED_GROUP_BYTES).
     They are reset before every case like any other storage, so without a
     snapshot entry a BEFORE-ALL that set EIBCALEN or SQLCODE was wiped

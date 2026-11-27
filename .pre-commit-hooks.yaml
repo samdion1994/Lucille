@@ -16,7 +16,7 @@
 - id: cobol-lint
   name: cobol-lint
   description: Lint the staged COBOL programs with lucille.
-  entry: lucille cobol lint --format text
+  entry: lu cobol lint --format text
   args: [--fail-on, error]
   language: python
   additional_dependencies: [./packages/lucille]
@@ -28,7 +28,7 @@
 - id: cobol-lint-changed
   name: cobol-lint (changed programs and their copybooks)
   description: Lint every COBOL program changed since HEAD, plus the programs that COPY a changed copybook.
-  entry: lucille cobol lint --format text --changed-since HEAD
+  entry: lu cobol lint --format text --changed-since HEAD
   args: [--fail-on, error]
   language: python
   additional_dependencies: [./packages/lucille]
@@ -41,7 +41,7 @@
 - id: cobol-check
   name: cobol-check (broken references)
   description: Flag COBOL and JCL references the staged change breaks (missing copybooks, undefined names, CALL mismatches, missing PROCs, programs and DDs).
-  entry: lucille cobol check edits
+  entry: lu cobol check edits
   args: [--fail-on, error]
   language: python
   additional_dependencies: [./packages/lucille]
@@ -53,7 +53,7 @@
 - id: jcl-lint
   name: jcl-lint
   description: Lint z/OS JCL with lucille's JCL lint rules.
-  entry: lucille jcl lint
+  entry: lu jcl lint
   language: python
   additional_dependencies: [./packages/lucille]
   files: \.(jcl|JCL|prc|PRC|proc|PROC|jcllib)$

@@ -232,7 +232,7 @@ class TestScanCache:
         program, books, cache = _layout(tmp_path)
         out = tmp_path / "out.json"
         argv = [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "scan",
             str(program),

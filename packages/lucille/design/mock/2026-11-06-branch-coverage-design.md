@@ -1,13 +1,13 @@
 # Paragraph and branch coverage of a suite run: design
 
-Date: 2026-11-06. Code: `src/lucille/mock/report/branch_coverage.py`, `lucille mock run --branch-coverage FILE`.
+Date: 2026-11-06. Code: `src/lucille/mock/report/branch_coverage.py`, `lu mock run --branch-coverage FILE`.
 
 
 **Question it answers:** which paragraphs and which branches of each program did the recorded integration tests actually run, per program and per application?
 
-**How it is measured (mocky-mock).** `lucille mock run --branch-coverage FILE` compiles the suite with GnuCOBOL's statement trace (`-ftraceall`, the same trace `run --trace` uses) and reads the whole trace of every case, instead of gcov. The trace works on every GnuCOBOL 3.x (gcov needs `cobc --coverage`, which 3.1 lacks), and it records the *order* statements ran in, which is what tells an IF's false outcome apart from its true one.
+**How it is measured (mocky-mock).** `lu mock run --branch-coverage FILE` compiles the suite with GnuCOBOL's statement trace (`-ftraceall`, the same trace `run --trace` uses) and reads the whole trace of every case, instead of gcov. The trace works on every GnuCOBOL 3.x (gcov needs `cobc --coverage`, which 3.1 lacks), and it records the *order* statements ran in, which is what tells an IF's false outcome apart from its true one.
 
-* **Paragraphs:** every paragraph of the program (from the lucille cobol AST) and whether the trace entered it.
+* **Paragraphs:** every paragraph of the program (from the lu cobol AST) and whether the trace entered it.
 * **Branches:** for every `IF`, a true and a false outcome; for every `EVALUATE`, one outcome per `WHEN` group, `WHEN OTHER`, or "no WHEN matched" when there is no OTHER. An outcome is covered when the statement traced right after the IF (after the EVALUATE's WHEN tests) is the first statement of that branch. A branch with no statement of its own (an empty ELSE, a `WHEN` whose body is only `NEXT SENTENCE`) is decided by elimination when it can be, and listed as not measurable otherwise. Nothing is guessed.
 * **Statements:** statement lines run / statement lines in the program.
 * Real subprograms linked into a load-module suite (`USE REAL CALL`) are measured too, each under its own program id. Line numbers are the original file's (copybook lines name the copybook).
@@ -24,7 +24,7 @@ The JSON (`version: 1`) lists each program's totals and every paragraph and bran
 
 ## Implementation notes
 
-* `branch_coverage.program_points(ast, lines)` walks the PROCEDURE DIVISION of the lucille cobol AST: every paragraph, every statement line, every `IF` (first statement of THEN and of ELSE) and every `EVALUATE` (first statement of each WHEN group and of OTHER).
+* `branch_coverage.program_points(ast, lines)` walks the PROCEDURE DIVISION of the lu cobol AST: every paragraph, every statement line, every `IF` (first statement of THEN and of ELSE) and every `EVALUATE` (first statement of each WHEN group and of OTHER).
 * The trace is the one `run --trace` reads (`COB_TRACE_FORMAT '%P|%S|%L'`); `TraceEntry.program` (the `%P` field) splits a load-module trace per program.
 * Lines go instrumented -> normalized (`coverage.build_normalized_line_map`) -> original (`build_normalized_to_original_map` or the expansion's source map), so a branch is reported at its line in the file the user edits.
 * A branch is *not measurable* (listed, never counted either way) when two statements of the same kind share a line, or when THEN and ELSE (or two WHEN bodies) start on the same line: the trace cannot tell them apart.
@@ -33,7 +33,7 @@ The JSON (`version: 1`) lists each program's totals and every paragraph and bran
 
 ## Unreachable points (2026-11-07)
 
-A gap means either "no test reached it yet" or "nothing ever will". `report/unreachable.py` tells them apart with lucille cobol's `InputDependenceAnalyzer` (lucille cobol 3.7+; with an older one every point stays a plain gap):
+A gap means either "no test reached it yet" or "nothing ever will". `report/unreachable.py` tells them apart with lucille cobol's `InputDependenceAnalyzer` (lu cobol 3.7+; with an older one every point stays a plain gap):
 
 * An IF / EVALUATE whose operands, and the decisions it runs under, no input reaches (nothing a mock returns, no FILE STATUS, ACCEPT, LINKAGE item or setup `MOVE`) goes the same way on every run from the program's entry point. An outcome the measured run never took is unreachable, and so is the code reachable only through it: the self-checking FAIL branch of a NIST CCVS85 program. Reason: "decided by the program's own data: no input can change it".
 * Code no PERFORM, GO TO or fall-through reaches at all is unreachable whatever the cases do. Reason: "no PERFORM, GO TO or fall-through reaches it".
@@ -42,4 +42,4 @@ A gap means either "no test reached it yet" or "nothing ever will". `report/unre
 
 ## Limits
 
-Coverage is of what the suite ran. A branch can be reached and still be wrong; mutation testing (`lucille mock mutate`) is the check for that.
+Coverage is of what the suite ran. A branch can be reached and still be wrong; mutation testing (`lu mock mutate`) is the check for that.

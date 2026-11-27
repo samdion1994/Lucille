@@ -109,7 +109,7 @@ def test_pyproject_without_the_table_is_passed_over(tmp_path):
 def test_an_old_cobol_yml_is_not_read(tmp_path):
     (tmp_path / "cobol.yml").write_text("project:\n  seed: 1\n")
     assert load_project_config(tmp_path) == ProjectConfig()
-    with pytest.raises(ConfigError, match="lucille config migrate"):
+    with pytest.raises(ConfigError, match="lu config migrate"):
         load_project_config(path=tmp_path / "cobol.yml")
 
 

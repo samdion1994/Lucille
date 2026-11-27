@@ -20,7 +20,7 @@ from lucille.mock.dsl.generator.keys import (
 )
 from lucille.mock.model import MockCategory
 
-#: The fixed scenario family whose failure path lucille cobol (3.1+) leaves
+#: The fixed scenario family whose failure path lu cobol (3.1+) leaves
 #: uncounted on purpose: the program's error path may skip the READ loop or
 #: the CLOSE, so only the failed boundary's own count is known.
 _ERROR_STATUS_SCENARIO_PREFIX = "error status:"
@@ -32,7 +32,7 @@ _FILE_STATUS_SCENARIO = re.compile(r"^file status \w{2}:", re.IGNORECASE)
 
 
 def _is_failure_path_scenario(name: str) -> bool:
-    """Whether a scenario injects a failing status, so that lucille cobol
+    """Whether a scenario injects a failing status, so that lu cobol
     leaves the counts after it uncounted on purpose and no per-site count
     may be restored (`_with_site_call_counts`)."""
     return name.lower().startswith(_ERROR_STATUS_SCENARIO_PREFIX) or bool(
@@ -40,19 +40,19 @@ def _is_failure_path_scenario(name: str) -> bool:
     )
 
 
-#: The lucille cobol note on a keyed READ whose key it cannot know; a
+#: The lu cobol note on a keyed READ whose key it cannot know; a
 #: keyed READ mock keeps the key the program asked for instead.
 _UNKNOWN_READ_KEY_NOTE = "the record key it reads by has no value known"
 
 
 def _with_site_lines(bundle: FixtureBundle, surface: MockSurface) -> FixtureBundle:
-    """`bundle` with each fixture's `line` moved onto the line lucille mock
+    """`bundle` with each fixture's `line` moved onto the line lu mock
     sees for the same site, when the two disagree.
 
     The passes below find a fixture's site by line (`site.line ==
     fixture.line`: the AT END that adds the end-of-file read, the READ
     form, the OPEN mode, the DL/I function). A bundle built from another
-    copybook expansion (`--fixtures` from a separate lucille cobol run, a
+    copybook expansion (`--fixtures` from a separate lu cobol run, a
     copylib laid out differently) numbers every line after a COPY
     differently, so no site matched and a READ ... AT END loop got the row
     count without its end-of-file read (10 where the program reads 11).
@@ -234,10 +234,10 @@ def _with_site_call_counts(
     """`bundle` with one `call_count` per fixture (per call site) for every
     mocked (category, key) the bundle gave none.
 
-    Before 3.1, lucille cobol counted every fixture: 1 for a CALL or a
+    Before 3.1, lu cobol counted every fixture: 1 for a CALL or a
     status-only boundary, and the row count (plus the call that hits end of
     file, when the statement has AT END) for one that is fed rows. Since
-    3.1 (lucille cobol #363) it writes one count per (category, key), and
+    3.1 (lu cobol #363) it writes one count per (category, key), and
     only when control flow makes it exact. `generate` does that exactness
     analysis itself, per case and entry (`_conditional_call_count_keys`),
     and adds counts the bundle cannot know (the extra MQGET or DL/I call
@@ -261,7 +261,7 @@ def _with_site_call_counts(
                 kind="call_count",
                 ref=f"{fixture.category}:{fixture.key}",
                 value=_site_call_count(fixture, surface),
-                note="one per call site, restored by lucille mock",
+                note="one per call site, restored by lu mock",
             )
             for fixture in scenario.fixtures
             if f"{fixture.category}:{fixture.key}" not in counted
@@ -273,7 +273,7 @@ def _with_site_call_counts(
 
 
 def _site_call_count(fixture: BoundaryFixture, surface: MockSurface) -> int:
-    """The count lucille cobol before 3.1 gave one fixture (see
+    """The count lu cobol before 3.1 gave one fixture (see
     `_with_site_call_counts`)."""
     if fixture.direction == "STATUS_ONLY" or fixture.category in (
         MockCategory.CALL.value,
@@ -330,7 +330,7 @@ def _failing_code(verb: str, condition: str) -> str | None:
 def _with_error_outcomes(bundle: FixtureBundle, surface: MockSurface) -> FixtureBundle:
     """`bundle` with each "error status" scenario's failure in its fixtures.
 
-    lucille cobol names a scenario after the failure it targets (`error
+    lu cobol names a scenario after the failure it targets (`error
     status: CALL RATESUB ON EXCEPTION`, `error status: DELETE TFIL INVALID
     KEY`) but writes the failing status only where the statement has a
     status field: a file's FILE STATUS. A CALL has none, nor has a file
@@ -339,10 +339,10 @@ def _with_error_outcomes(bundle: FixtureBundle, surface: MockSurface) -> Fixture
     dropped it as identical to an earlier case. Here each fixture of the
     named boundary that reports success gets the failure: in its own status
     field when it has one, else in `UT-MOCK-STATUS`, the outcome a mock body
-    sets for a statement without one. A scenario where lucille cobol already
+    sets for a statement without one. A scenario where lu cobol already
     failed one of those fixtures (the one site of several it targets) is
     left as it is. A boundary the bundle gives no fixture at all (a WRITE or
-    REWRITE: what it sends out is the program's, so lucille cobol only
+    REWRITE: what it sends out is the program's, so lu cobol only
     stubs it) gets one carrying just the failure, at its first site."""
     scenarios = []
     for scenario in bundle.scenarios:
@@ -366,7 +366,7 @@ def _with_error_outcomes(bundle: FixtureBundle, surface: MockSurface) -> Fixture
             for fixture in targeted
             for code_ in fixture.status.values()
         ):
-            # lucille cobol gave the failure to the site it targets (one of
+            # lu cobol gave the failure to the site it targets (one of
             # several of the key): the other sites keep succeeding.
             scenarios.append(scenario)
             continue
@@ -394,8 +394,8 @@ def _with_error_outcomes(bundle: FixtureBundle, surface: MockSurface) -> Fixture
 
 def _with_accept_keys(bundle: FixtureBundle) -> FixtureBundle:
     """`bundle` with every ACCEPT fixture and expectation keyed on the
-    target's data-name, as lucille mock keys the site (issue #311):
-    lucille cobol keys it on the whole target (`FLD OF REC-B`, `WS-ENT ( WS-I
+    target's data-name, as lu mock keys the site (issue #311):
+    lu cobol keys it on the whole target (`FLD OF REC-B`, `WS-ENT ( WS-I
     )`), which no `MOCK ACCEPT` line can spell. Two fixtures that now share
     a key (`ACCEPT FLD OF REC-A` and `OF REC-B`) keep the first: one MOCK
     answers both sites; their call counts are summed downstream."""

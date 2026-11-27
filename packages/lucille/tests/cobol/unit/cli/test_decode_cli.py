@@ -1,4 +1,4 @@
-"""Tests for the ``lucille cobol generate decode`` and ``dclgen-check`` subcommands."""
+"""Tests for the ``lu cobol generate decode`` and ``dclgen-check`` subcommands."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _run(argv: list[str]) -> None:
     import sys
 
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         main()
     finally:

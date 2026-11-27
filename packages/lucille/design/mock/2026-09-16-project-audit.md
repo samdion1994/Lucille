@@ -13,7 +13,7 @@ against a real worktree at the prior audit's commit; where it is about CI
 it was read off the actual job steps. Commands and outputs are quoted
 inline so each finding can be re-checked in one step.
 
-Environment: Linux, Python 3.11.15, `lucille cobol` **1.8.4** from PyPI
+Environment: Linux, Python 3.11.15, `lu cobol` **1.8.4** from PyPI
 (the newest that exists there), **no Docker daemon** — so
 `tests/mock/integration/` (38 files, 36 of them `@requires_docker`) could not be
 exercised. Everything below is from the Docker-free tier.
@@ -21,10 +21,10 @@ exercised. Everything below is from the Docker-free tier.
 **Headline:** the last audit's two shipped-to-users defects are fixed —
 `--version` is correct and `main` is green again. What replaced them is a
 subtler version of the same failure: the project now depends, in shipped
-code and in 42 of its own tests, on a `lucille cobol` release that has
+code and in 42 of its own tests, on a `lu cobol` release that has
 never been published. One consequence is live for every user of the
 released package — **placing a `lucille.toml` anywhere above the working
-directory makes every `lucille mock` command exit 1**, and the remedy the
+directory makes every `lu mock` command exit 1**, and the remedy the
 error names cannot be followed, because the version it asks for does not
 exist on PyPI.
 
@@ -41,8 +41,8 @@ try:
     from lucille.cobol.config import load_project_config
 except ImportError as exc:  # pragma: no cover - depends on installed version
     raise ConfigError(
-        f"lucille mock: {path} needs a lucille cobol that can read it "
-        f"(>= 1.10). Upgrade with 'pip install -U lucille cobol', or "
+        f"lu mock: {path} needs a lu cobol that can read it "
+        f"(>= 1.10). Upgrade with 'pip install -U lu cobol', or "
         f"move these settings into a lucille.toml."
     ) from exc
 ```
@@ -58,7 +58,7 @@ $ python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('htt
 
 The failure is not confined to projects that opted into the new file. The
 config search walks *up* from the working directory, so a `lucille.toml`
-written for one of the other two tools in the family — the `lucille cobol`
+written for one of the other two tools in the family — the `lu cobol`
 CLI, or the COBOL Analyzer extension, which is the entire point of a
 *universal* config — takes the whole CLI down from any subdirectory:
 
@@ -68,15 +68,15 @@ lucille.toml  lucille.toml  sub/
 $ cd sub
 
 # with a valid lucille.toml and no lucille.toml above it
-$ lucille mock lint INVUPDT.cbl
-lucille mock lint: no problems found.
+$ lu mock lint INVUPDT.cbl
+lu mock lint: no problems found.
 $ echo $?
 0
 
 # identical, except a lucille.toml now sits in the parent
-$ lucille mock lint INVUPDT.cbl
-lucille mock: /tmp/cfgtest/lucille.toml needs a lucille cobol that can read it
-(>= 1.10). Upgrade with 'pip install -U lucille cobol', or move these
+$ lu mock lint INVUPDT.cbl
+lu mock: /tmp/cfgtest/lucille.toml needs a lu cobol that can read it
+(>= 1.10). Upgrade with 'pip install -U lu cobol', or move these
 settings into a lucille.toml.
 $ echo $?
 1
@@ -84,12 +84,12 @@ $ echo $?
 
 Three things compound here:
 
-1. **The remedy is impossible.** `pip install -U lucille cobol` resolves to
+1. **The remedy is impossible.** `pip install -U lu cobol` resolves to
    `1.8.4` and always will until a `1.10.0` is published. A user who
    follows the instruction exactly sees nothing change.
-2. **There is no escape hatch.** The sibling `lucille cobol` CLI takes
+2. **There is no escape hatch.** The sibling `lu cobol` CLI takes
    `--config FILE` and `--no-config` on either side of the subcommand;
-   `lucille mock` has neither, at top level or per subcommand. There is no
+   `lu mock` has neither, at top level or per subcommand. There is no
    way to tell it to ignore a `lucille.toml` it cannot read.
 3. **A working `lucille.toml` does not rescue it.** The tool-specific
    file is supposed to override the universal one key by key, and the
@@ -98,7 +98,7 @@ Three things compound here:
    settings are all present, in a file the tool fully understands, and it
    still refuses.
 
-`lucille mock doctor` does not warn about this either; on the same tree it
+`lu mock doctor` does not warn about this either; on the same tree it
 reports `[ OK] config file — none found (using built-in defaults)`, because
 the probe runs before the read that throws.
 
@@ -136,14 +136,14 @@ Broken down by reason:
 | tests | skip reason | waiting on |
 |---:|---|---|
 | 23 | `CobolProgram.program_attributes` absent | unreleased (landed 2026-09-15, after 1.9.0) |
-| 19 | installed lucille cobol predates `lucille.cobol.config` | unreleased (landed 2026-09-16) |
+| 19 | installed lu cobol predates `lucille.cobol.config` | unreleased (landed 2026-09-16) |
 | 4 | no Report Writer nodes | `1.9.0` — cut, never published (Finding 4) |
 | 2 | no structured XML PARSE clauses | `1.9.0` — cut, never published |
 | 1 | no Communication nodes | `1.9.0` — cut, never published |
 | 1 | no `ChainStatement` | `1.9.0` — cut, never published |
 | 1 | sibling legacy-application repo absent | environmental, fine |
 
-So **42 tests are gated on lucille cobol releases that do not exist**, and
+So **42 tests are gated on lu cobol releases that do not exist**, and
 8 more on a release that exists as a git tag but never reached PyPI.
 
 The gates themselves are honest — each names what it needs and why, and
@@ -153,9 +153,9 @@ job that runs tests is `cobol-parser-compat`, and by design it installs the
 *published* parser:
 
 ```yaml
-- name: Install dependencies (published lucille cobol from PyPI)
+- name: Install dependencies (published lu cobol from PyPI)
   run: pip install -r requirements-dev.txt
-- name: Run unit tests against the published lucille cobol
+- name: Run unit tests against the published lu cobol
   run: python -m pytest tests/unit -v
 ```
 
@@ -173,7 +173,7 @@ run in any environment that CI can reach.
 
 ### Fix
 
-Add one CI job that installs lucille cobol from the sibling repo's `main`
+Add one CI job that installs lu cobol from the sibling repo's `main`
 (or the newest pre-release) and runs the same unit tier. It costs ~11s and
 turns 42 dormant tests into a real gate — and it is the job that would
 have caught Finding 1 before the merge, since the `lucille.toml` path is
@@ -187,20 +187,20 @@ permanent.
 
 ---
 
-## Finding 3 — `doctor` reports the wrong lucille cobol version (MEDIUM, confirmed)
+## Finding 3 — `doctor` reports the wrong lu cobol version (MEDIUM, confirmed)
 
-`lucille mock doctor` is the command a user runs to find out why something
+`lu mock doctor` is the command a user runs to find out why something
 does not work. On a clean install of the newest published parser it
 reports a version that is two patch releases stale:
 
 ```console
-$ pip show lucille cobol | head -2
-Name: lucille cobol
+$ pip show lu cobol | head -2
+Name: lu cobol
 Version: 1.8.4
 
-$ lucille mock doctor
+$ lu mock doctor
 ...
-[  OK] lucille cobol         importable, 1.8.0
+[  OK] lu cobol         importable, 1.8.0
 ```
 
 `cli/doctor.py:58` reads the module attribute:
@@ -213,7 +213,7 @@ and the published `1.8.4` wheel carries `__version__ = "1.8.0"`:
 
 ```console
 $ python -c "import lucille.cobol, importlib.metadata as md; \
-  print(lucille.cobol.__version__, md.version('lucille cobol'))"
+  print(lucille.cobol.__version__, md.version('lu cobol'))"
 1.8.0 1.8.4
 ```
 
@@ -222,7 +222,7 @@ defect as this project's Finding 1 last month — and it was fixed upstream
 on 2026-09-10 (`10bbc5c`, which added the `x-release-please-version`
 marker). But that fix landed *after* `1.8.4` was published, and no release
 has been published since (Finding 4), so **every installable version of
-lucille cobol misreports itself**, and `doctor` repeats it.
+lu cobol misreports itself**, and `doctor` repeats it.
 
 The consequence is not cosmetic given Findings 1 and 2: a user is told to
 upgrade to `>= 1.10`, checks `doctor` to see where they stand, and is told
@@ -237,7 +237,7 @@ from what `pip` installed:
 
 ```python
 import importlib.metadata as md
-version = md.version("lucille cobol")   # falls back to __version__ if absent
+version = md.version("lu cobol")   # falls back to __version__ if absent
 ```
 
 Keep the `__version__` read as a fallback for a source checkout that is
@@ -247,7 +247,7 @@ already in the wild.
 
 ---
 
-## Finding 4 — lucille cobol 1.9.0 was released on GitHub but never published to PyPI (MEDIUM, confirmed; root cause upstream)
+## Finding 4 — lu cobol 1.9.0 was released on GitHub but never published to PyPI (MEDIUM, confirmed; root cause upstream)
 
 `v1.9.0` is tagged and has a GitHub Release dated 2026-09-05. PyPI's
 newest is `1.8.4`, dated 2026-09-01:
@@ -268,7 +268,7 @@ comment describes the same gap in prose:
 
 > The Report Writer categories (INITIATE/GENERATE/TERMINATE), the
 > INVOKE/CHAIN/Communication-Module refusals and the XML PARSE flow edge
-> need the lucille cobol release carrying its 2026-09-02 statement-coverage
+> need the lu cobol release carrying its 2026-09-02 statement-coverage
 > and REPORT SECTION work
 
 That release exists. It just is not installable, so the floor cannot be
@@ -319,7 +319,7 @@ still stubbed to `Any`. The divergence is exactly as reported:
 $ mypy src/lucille/mock/     # no lucille.cobol installed — what CI does
 Success: no issues found in 64 source files
 
-$ mypy src/lucille/mock/     # lucille cobol 1.8.4 installed — what a contributor does
+$ mypy src/lucille/mock/     # lu cobol 1.8.4 installed — what a contributor does
 src/lucille/mock/cli/main.py:136: error: "object" not callable  [operator]
 src/lucille/mock/cli/main.py:138: error: "object" not callable  [operator]
 src/lucille/mock/cli/main.py:809: error: "object" not callable  [operator]
@@ -463,7 +463,7 @@ project.
    This is the only finding here that is broken for users of the released
    package today, and it is triggered by a file the tool family actively
    encourages people to write. Add `--config`/`--no-config` while in there.
-2. **Add a CI job that runs the unit tier against lucille cobol `main`**
+2. **Add a CI job that runs the unit tier against lu cobol `main`**
    (Finding 2). ~11s, and it is the gate that would have caught Finding 1
    pre-merge. It converts 42 unreachable tests into a live signal.
 3. **Chase the `1.9.0` PyPI publish upstream** (Finding 4) — most likely a
@@ -498,7 +498,7 @@ project.
 Last audit's pattern was *a guard existed, was correct, and was not
 running*. This one is narrower and sharper: **the project's most important
 dependency edge is the one thing nothing tests.** `cobol-parser-compat`
-verifies lucille mock against the published parser; nothing verifies it
+verifies lu mock against the published parser; nothing verifies it
 against the parser it is actually being written for. So code lands that
 cannot work on any installable version (Finding 1), 42 tests go dormant
 without anyone noticing (Finding 2), a wrong version string propagates

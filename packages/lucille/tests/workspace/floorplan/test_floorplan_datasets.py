@@ -120,7 +120,7 @@ def test_a_dataset_gets_the_copybook_and_layout_of_its_fd(graph: dict) -> None:
     assert person["fields"][4]["filler"] is True
     assert layout["sample"]["csv"].startswith("CUST-ID,CUST-TYPE,CUST-DATA,CUST-BAL\n")
     assert layout["command"] == (
-        "lucille cobol generate data cbl/CUSTUPD.cbl --record CUST-REC -n 100 "
+        "lu cobol generate data cbl/CUSTUPD.cbl --record CUST-REC -n 100 "
         "--copybook-path cpy"
     )
 

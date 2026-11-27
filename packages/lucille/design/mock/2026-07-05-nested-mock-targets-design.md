@@ -61,7 +61,7 @@ plus all scope-token lines (from the lexer), excluding tokens inside
 `EXEC ... END-EXEC` ranges (embedded SQL/CICS text may contain WHEN/ELSE/
 END-... words). A nested statement's span runs from its start line to the
 line before the next boundary. Strict layout preconditions (below) make
-the span provably safe or the site stays refused. Local to lucille mock,
+the span provably safe or the site stays refused. Local to lu mock,
 incremental, fail-closed.
 
 **B. Replace nested statements with a one-line `PERFORM UT-MOCK-n` to an
@@ -167,5 +167,5 @@ the replacement's last line, preserving the enclosing sentence exactly.
   a nested unmocked EXEC trap.
 - Unit (`test_dsl_generator`): scaffold covers spliceable nested sites.
 - Integration: a fixture program with nested CALL + nested EXEC SQL
-  through `lucille mock run` end-to-end (compile + execute in Docker),
+  through `lu mock run` end-to-end (compile + execute in Docker),
   asserting PASS and tally verification.

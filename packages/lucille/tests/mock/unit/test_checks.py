@@ -153,7 +153,7 @@ def test_precompiler_directives_stripped_before_lines_reach_the_compiler(tmp_pat
     source, always preceding IDENTIFICATION DIVISION) parse fine as far as
     lucille.cobol's AST is concerned -- CobolParser.parse() blanks them out
     internally -- but `result.lines` is what the splicer edits and what
-    `lucille mock run` eventually writes as the instrumented source for
+    `lu mock run` eventually writes as the instrumented source for
     GnuCOBOL to compile. Left un-stripped here, they would survive into that
     file verbatim and cobc can reject options/syntax it doesn't recognize."""
     cbl = tmp_path / "PRECHK.cbl"

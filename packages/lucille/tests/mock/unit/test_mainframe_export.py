@@ -374,7 +374,7 @@ def test_continuation_preserves_a_trailing_period_and_escaped_quotes():
 
 
 def test_continuation_handles_an_apostrophe_delimited_literal():
-    """lucille mock generates only `"` literals, but a `.cut` MOCK body or a
+    """lu mock generates only `"` literals, but a `.cut` MOCK body or a
     preserved line of the original program may use `'`."""
     line = (
         "           MOVE '***** DEBUT WORKING-STORAGE DTBC7D01 ******' "

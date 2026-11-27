@@ -1,5 +1,5 @@
 """Unit tests for the `*> STUB EXPECT` raw-text scanner backing
-`lucille mock run --record-expectations`. See
+`lu mock run --record-expectations`. See
 design/mock/2026-08-04-record-expectations-design.md."""
 
 from lucille.mock.dsl.parser import parse_cut

@@ -1,4 +1,4 @@
-"""`lucille mock app diff` on a real compiler: examples/appflow in a git work
+"""`lu mock app diff` on a real compiler: examples/appflow in a git work
 tree, a program edited and not committed. The command names the one dataset
 the edit changes and leaves the work tree as it was; the hook hands the same
 answer to Claude."""

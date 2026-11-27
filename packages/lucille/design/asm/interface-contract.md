@@ -1,4 +1,4 @@
-# Backend Integration Contract — lucille asm
+# Backend Integration Contract — lu asm
 
 This document describes exactly what `backend/src/parsers/hlasm/parser.py` (the `HlasmLegacyParser` adapter) calls into `lucille.asm`, and what shapes it expects back.
 
@@ -189,7 +189,7 @@ Attributes the adapter accesses on each item in `program.dependencies`:
 
 ## Integration Method
 
-`lucille asm` is an **editable install** (`pip install -e ../hlasm-parser`). Changes to `src/lucille/asm/` propagate immediately to the backend — no copy step needed. Unlike `lucille cobol` and `lucille jcl`, there is no vendored copy.
+`lu asm` is an **editable install** (`pip install -e ../hlasm-parser`). Changes to `src/lucille/asm/` propagate immediately to the backend — no copy step needed. Unlike `lu cobol` and `lu jcl`, there is no vendored copy.
 
 ---
 

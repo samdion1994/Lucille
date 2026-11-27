@@ -100,19 +100,19 @@ class TestJsonOut:
 
 class TestVersionFlag:
     def test_version_flag_exits(self, capsys):
-        with patch("sys.argv", ["lucille cobol", "--version"]):
+        with patch("sys.argv", ["lu cobol", "--version"]):
             with pytest.raises(SystemExit) as exc_info:
                 main()
         assert exc_info.value.code == 0
 
     def test_version_flag_output_contains_version(self, capsys):
-        with patch("sys.argv", ["lucille cobol", "--version"]):
+        with patch("sys.argv", ["lu cobol", "--version"]):
             with pytest.raises(SystemExit):
                 main()
         # argparse writes --version to stdout
         captured = capsys.readouterr()
         output = captured.out + captured.err
-        assert "lucille cobol" in output
+        assert "lu cobol" in output
         assert __version__ in output
 
 
@@ -428,7 +428,7 @@ class TestCmdDataItems:
 class TestOutputFlag:
     def test_parse_output_to_file(self, tmp_path, capsys):
         out_file = str(tmp_path / "ast.json")
-        with patch("sys.argv", ["lucille cobol", "parse", _SIMPLE, "-o", out_file]):
+        with patch("sys.argv", ["lu cobol", "parse", _SIMPLE, "-o", out_file]):
             main()
         assert Path(out_file).exists()
         data = json.loads(Path(out_file).read_text())
@@ -438,7 +438,7 @@ class TestOutputFlag:
 
     def test_tokenize_output_to_file(self, tmp_path, capsys):
         out_file = str(tmp_path / "tokens.json")
-        with patch("sys.argv", ["lucille cobol", "tokenize", _SIMPLE, "-o", out_file]):
+        with patch("sys.argv", ["lu cobol", "tokenize", _SIMPLE, "-o", out_file]):
             main()
         assert Path(out_file).exists()
         data = json.loads(Path(out_file).read_text())
@@ -448,7 +448,7 @@ class TestOutputFlag:
 
     def test_dead_code_output_to_file(self, tmp_path, capsys):
         out_file = str(tmp_path / "dead.json")
-        with patch("sys.argv", ["lucille cobol", "dead-code", _SIMPLE, "-o", out_file]):
+        with patch("sys.argv", ["lu cobol", "dead-code", _SIMPLE, "-o", out_file]):
             main()
         assert Path(out_file).exists()
         data = json.loads(Path(out_file).read_text())
@@ -458,7 +458,7 @@ class TestOutputFlag:
         out_file = str(tmp_path / "flow.json")
         with patch(
             "sys.argv",
-            ["lucille cobol", "program-flow", _SIMPLE, "-o", out_file],
+            ["lu cobol", "program-flow", _SIMPLE, "-o", out_file],
         ):
             main()
         assert Path(out_file).exists()
@@ -467,7 +467,7 @@ class TestOutputFlag:
 
     def test_analyze_output_to_file(self, tmp_path, capsys):
         out_file = str(tmp_path / "analyze.json")
-        with patch("sys.argv", ["lucille cobol", "analyze", _DYNAMIC, "-o", out_file]):
+        with patch("sys.argv", ["lu cobol", "analyze", _DYNAMIC, "-o", out_file]):
             main()
         assert Path(out_file).exists()
         data = json.loads(Path(out_file).read_text())
@@ -491,7 +491,7 @@ class TestBatchGlob:
         (tmp_path / "a.cbl").write_text(cobol)
         (tmp_path / "b.cbl").write_text(cobol)
         pattern = str(tmp_path / "*.cbl")
-        with patch("sys.argv", ["lucille cobol", "batch", "--glob", pattern]):
+        with patch("sys.argv", ["lu cobol", "batch", "--glob", pattern]):
             main()
         out = capsys.readouterr().out
         data = json.loads(out)
@@ -500,7 +500,7 @@ class TestBatchGlob:
 
     def test_glob_no_match_warns_and_fails(self, tmp_path, capsys):
         pattern = str(tmp_path / "*.cbl")  # empty dir
-        with patch("sys.argv", ["lucille cobol", "batch", "--glob", pattern]):
+        with patch("sys.argv", ["lu cobol", "batch", "--glob", pattern]):
             with pytest.raises(SystemExit):
                 main()
         err = capsys.readouterr().err
@@ -520,7 +520,7 @@ class TestBatchGlob:
         # a.cbl appears both explicitly and via glob; dedup should give 2 files
         with patch(
             "sys.argv",
-            ["lucille cobol", "batch", explicit, "--glob", pattern],
+            ["lu cobol", "batch", explicit, "--glob", pattern],
         ):
             main()
         out = capsys.readouterr().out
@@ -543,7 +543,7 @@ class TestBatchGlob:
         # Pass absolute path explicitly AND expand it via glob – should deduplicate
         with patch(
             "sys.argv",
-            ["lucille cobol", "batch", abs_path, "--glob", pattern],
+            ["lu cobol", "batch", abs_path, "--glob", pattern],
         ):
             main()
         out = capsys.readouterr().out
@@ -561,7 +561,7 @@ class TestBatchGlob:
         for name in ("c.cbl", "a.cbl", "b.cbl"):
             (tmp_path / name).write_text(cobol)
         pattern = str(tmp_path / "*.cbl")
-        with patch("sys.argv", ["lucille cobol", "batch", "--glob", pattern]):
+        with patch("sys.argv", ["lu cobol", "batch", "--glob", pattern]):
             main()
         out = capsys.readouterr().out
         data = json.loads(out)
@@ -569,7 +569,7 @@ class TestBatchGlob:
         assert paths == sorted(paths)
 
     def test_batch_no_files_fails(self, capsys):
-        with patch("sys.argv", ["lucille cobol", "batch"]):
+        with patch("sys.argv", ["lu cobol", "batch"]):
             with pytest.raises(SystemExit):
                 main()
 
@@ -609,7 +609,7 @@ class TestNewSubcommandsRegistered:
         ],
     )
     def test_subcommand_via_main(self, subcmd, capsys):
-        with patch("sys.argv", ["lucille cobol", subcmd, _SIMPLE]):
+        with patch("sys.argv", ["lu cobol", subcmd, _SIMPLE]):
             main()
         out = capsys.readouterr().out
         data = json.loads(out)
@@ -648,7 +648,7 @@ class TestJsonOutCompactFile:
 class TestExpandOutput:
     def test_expand_output_to_file(self, tmp_path, capsys):
         out_file = str(tmp_path / "expand.json")
-        with patch("sys.argv", ["lucille cobol", "expand", _SIMPLE, "-o", out_file]):
+        with patch("sys.argv", ["lu cobol", "expand", _SIMPLE, "-o", out_file]):
             main()
         assert Path(out_file).exists()
         data = json.loads(Path(out_file).read_text())
@@ -657,7 +657,7 @@ class TestExpandOutput:
         assert capsys.readouterr().out == ""
 
     def test_expand_output_to_stdout_by_default(self, capsys):
-        with patch("sys.argv", ["lucille cobol", "expand", _SIMPLE]):
+        with patch("sys.argv", ["lu cobol", "expand", _SIMPLE]):
             main()
         out = capsys.readouterr().out
         assert json.loads(out)  # valid JSON on stdout
@@ -673,7 +673,7 @@ class TestBatchOutput:
         out_file = str(tmp_path / "batch.json")
         with patch(
             "sys.argv",
-            ["lucille cobol", "batch", _SIMPLE, _DYNAMIC, "-o", out_file],
+            ["lu cobol", "batch", _SIMPLE, _DYNAMIC, "-o", out_file],
         ):
             main()
         assert Path(out_file).exists()
@@ -695,7 +695,7 @@ class TestBatchOutput:
         pattern = str(tmp_path / "*.cbl")
         with patch(
             "sys.argv",
-            ["lucille cobol", "batch", "--glob", pattern, "-o", out_file],
+            ["lu cobol", "batch", "--glob", pattern, "-o", out_file],
         ):
             main()
         assert Path(out_file).exists()
@@ -722,7 +722,7 @@ class TestBatchGlobRecursive:
         (tmp_path / "root.cbl").write_text(cobol)
         (sub / "nested.cbl").write_text(cobol)
         pattern = str(tmp_path / "**" / "*.cbl")
-        with patch("sys.argv", ["lucille cobol", "batch", "--glob", pattern]):
+        with patch("sys.argv", ["lu cobol", "batch", "--glob", pattern]):
             main()
         out = capsys.readouterr().out
         data = json.loads(out)
@@ -741,7 +741,7 @@ class TestBatchGlobRecursive:
         pat_cob = str(tmp_path / "*.cob")
         with patch(
             "sys.argv",
-            ["lucille cobol", "batch", "--glob", pat_cbl, "--glob", pat_cob],
+            ["lu cobol", "batch", "--glob", pat_cbl, "--glob", pat_cob],
         ):
             main()
         out = capsys.readouterr().out
@@ -768,7 +768,7 @@ class TestNewSubcommandsOutputSilent:
     )
     def test_stdout_silent_when_output_flag_used(self, subcmd, tmp_path, capsys):
         out_file = str(tmp_path / f"{subcmd}.json")
-        with patch("sys.argv", ["lucille cobol", subcmd, _SIMPLE, "-o", out_file]):
+        with patch("sys.argv", ["lu cobol", subcmd, _SIMPLE, "-o", out_file]):
             main()
         assert capsys.readouterr().out == ""
         assert Path(out_file).exists()

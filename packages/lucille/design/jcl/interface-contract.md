@@ -1,4 +1,4 @@
-# Backend Integration Contract — lucille jcl
+# Backend Integration Contract — lu jcl
 
 This document describes exactly what `backend/src/parsers/jcl/parser.py` (the `JCLLegacyParser` adapter) calls into `lucille.jcl`, and what shapes it expects back.
 

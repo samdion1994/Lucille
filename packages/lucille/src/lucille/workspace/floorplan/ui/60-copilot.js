@@ -1,4 +1,4 @@
-// lucille: when `lucille floorplan serve --engine copilot` answers the Ask bar, name GitHub Copilot
+// lucille: when `lu floorplan serve --engine copilot` answers the Ask bar, name GitHub Copilot
 // where floorplan's viewer (which knows Claude Code and Codex) says Claude Code: the engine tag,
 // its tooltip, the sign-in and install hints, the failure line and the flow form. Answers and map
 // text are left alone, even where they mention Claude.

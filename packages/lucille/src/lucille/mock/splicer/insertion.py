@@ -198,7 +198,7 @@ def comment_out_comment_entries(lines: list[str]) -> list[str]:
     / `INSTALLATION.` / ... followed by free text in Area B, NIST SG101A's
     `FEDERAL COMPILER TESTING CENTER.`) turned into `*>` comments, line for
     line. A fixed-format compiler ends a comment-entry at the next Area A
-    word; in the free-form source lucille mock compiles, cobc read the text
+    word; in the free-form source lu mock compiles, cobc read the text
     as code. A continuation line is one indented deeper than its header,
     up to the first that is not; only the IDENTIFICATION DIVISION (before
     the first other DIVISION header) is looked at."""

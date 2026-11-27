@@ -53,7 +53,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
     code = 0
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         try:
             main()
         except SystemExit as exc:

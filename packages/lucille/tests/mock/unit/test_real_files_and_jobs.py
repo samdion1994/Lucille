@@ -249,7 +249,7 @@ TESTCASE "happy path"
         MOVE "A" TO SQ-REC
     END-MOCK
     PERFORM OPEN-FILES THRU CCVS-999999
-    *> CHARACTERIZATION: recorded by lucille mock run --record-expectations
+    *> CHARACTERIZATION: recorded by lu mock run --record-expectations
     EXPECT SQ-REC TO BE "A"
     VERIFY OPEN PRINT-FILE WAS CALLED 1 TIMES
     VERIFY OPEN SQ-FS1 OUTPUT WAS CALLED 1 TIMES
@@ -474,7 +474,7 @@ def test_manifest_with_jobs_only(tmp_path: Path):
 def test_generate_takes_real_files(tmp_path: Path):
     (tmp_path / "src").mkdir()
     args = _generate_args(
-        tmp_path, "lucille mock generate src/P.cbl --real-files --scenarios all"
+        tmp_path, "lu mock generate src/P.cbl --real-files --scenarios all"
     )
     assert args == ["generate", "src/P.cbl", "--real-files", "--scenarios", "all"]
 
@@ -656,7 +656,7 @@ def test_found_record_mock_subscripts_and_qualifies() -> None:
 
 
 def test_entry_output_written_through_redefines(tmp_path) -> None:
-    # lucille cobol#907, mocky-mock's top-up half.
+    # lu cobol#907, mocky-mock's top-up half.
     program = tmp_path / "SUBR.cbl"
     program.write_text(REDEFINED_RC, encoding="utf-8")
     layout = _entry_parameter_layout(str(program), None)

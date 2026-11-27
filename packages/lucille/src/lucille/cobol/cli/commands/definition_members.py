@@ -1,6 +1,6 @@
 """The definition members ``check dclgen --ddl`` and ``analyze ims-dli --psb``
 read: COBOL checks against the DB2 DDL and the IMS PSB, read through
-``lucille.defs`` (the ``lucille defs`` command itself is ``lucille.workspace``'s)."""
+``lucille.defs`` (the ``lu defs`` command itself is ``lucille.workspace``'s)."""
 
 from __future__ import annotations
 

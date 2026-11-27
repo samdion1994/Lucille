@@ -1,5 +1,5 @@
-"""design/mock/2026-09-15-cut-editor-intelligence-design.md: `lucille mock collect
---boundaries` and `lucille mock explain`."""
+"""design/mock/2026-09-15-cut-editor-intelligence-design.md: `lu mock collect
+--boundaries` and `lu mock explain`."""
 
 import json
 from pathlib import Path
@@ -113,7 +113,7 @@ def test_explain_list_shows_every_code(capsys):
 
 
 def test_explain_no_code_and_no_list_shows_every_code(capsys):
-    """Bare `lucille mock explain` (no code, no --list) is treated the same
+    """Bare `lu mock explain` (no code, no --list) is treated the same
     as --list -- there's nothing else useful it could do."""
     exit_code = main(["explain"])
     out = capsys.readouterr().out

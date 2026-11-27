@@ -15,7 +15,7 @@ before it". A file the revision does not have is copied as it is on
 disk: a suite written since then runs against the old program, which is
 the baseline wanted.
 
-See .okf/cli.md ("lucille mock affected").
+See .okf/cli.md ("lu mock affected").
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ class AffectedResult:
 
     changed: list[Path]
     suites: list[SuiteDeps] = field(default_factory=list)
-    #: Changed programs no suite covers (candidates for `lucille mock init`).
+    #: Changed programs no suite covers (candidates for `lu mock init`).
     uncovered_programs: list[Path] = field(default_factory=list)
     #: Suites whose program could not be resolved (skipped).
     unpaired: list[tuple[Path, str]] = field(default_factory=list)

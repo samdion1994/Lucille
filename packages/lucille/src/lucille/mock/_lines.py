@@ -15,7 +15,7 @@ from pathlib import Path
 class SourceEncodingError(ValueError):
     """A `.cbl` / `.cut` input that is not valid UTF-8.
 
-    lucille mock refuses rather than guessing a legacy code page: the spliced
+    lu mock refuses rather than guessing a legacy code page: the spliced
     copy is written back as UTF-8 and compiled, so a cp1252 `é` inside a
     `PIC X` literal would silently become two bytes and change the field's
     length (the copybook path refuses a lossy decode the same way, as
@@ -28,7 +28,7 @@ class SourceEncodingError(ValueError):
         self.offset = exc.start
         super().__init__(
             f"{path} is not valid UTF-8 (byte 0x{exc.object[exc.start]:02x} at "
-            f"offset {exc.start}); lucille mock reads COBOL sources and .cut "
+            f"offset {exc.start}); lu mock reads COBOL sources and .cut "
             f"files as UTF-8 -- convert the file first, e.g. "
             f"`iconv -f cp1252 -t utf-8 {path}` for a Windows code-page source"
         )

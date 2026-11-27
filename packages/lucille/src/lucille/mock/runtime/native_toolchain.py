@@ -4,13 +4,13 @@
 asks for the hardened container (`docker_toolchain.py`); no command
 imports it directly. The GnuCOBOL it runs is, in order:
 
-1. the tree named by `LUCILLE_MOCK_GNUCOBOL_HOME` (the lucille mock VS Code
+1. the tree named by `LUCILLE_MOCK_GNUCOBOL_HOME` (the lu mock VS Code
    extension points it at the tree it bundles);
 2. a `cobc` on PATH (Homebrew, a distribution package, a hand build), used
    as installed -- but only a GnuCOBOL 3.2 or later release
    (`MIN_PATH_VERSION`): an older one, a pre-release (`3.2-dev`), or one
    whose `--version` cannot be read, is ignored;
-3. the tree `lucille mock setup` downloaded (`gnucobol_download.py`: a pinned
+3. the tree `lu mock setup` downloaded (`gnucobol_download.py`: a pinned
    GnuCOBOL 3.2 for Linux x64 and Windows), which `ensure_toolchain` also
    fetches the first time a command needs a compiler -- never while a
    qualifying cobc is on PATH.
@@ -21,7 +21,7 @@ it means a working install never costs a ~100 MB download (or fails a run
 offline because one could not happen). A tree downloaded before cobc was
 installed stays on disk as the fallback for a cobc later removed or
 downgraded. To force the pinned tree, point `LUCILLE_MOCK_GNUCOBOL_HOME` at
-it (`<toolchains>/gnucobol/<release>/gnucobol`; `lucille cache info` shows
+it (`<toolchains>/gnucobol/<release>/gnucobol`; `lu cache info` shows
 where the toolchains folder is).
 
 A tree (1 and 3) is laid out like an installed GnuCOBOL prefix:
@@ -57,7 +57,7 @@ only guard kept is the timeout, which kills the binary's whole process
 group. That is the same trust a developer extends to `cobc -x && ./prog`
 on their own program, which is what the extension's users are doing.
 The MCP server's runners use the same default (decided on 2026-11-21,
-#62): an agent served by `lucille mcp` in a checkout can compile and run
+#62): an agent served by `lu mcp` in a checkout can compile and run
 that checkout's COBOL natively, and the README's "Any MCP client" section
 says so and names `LUCILLE_MOCK_TOOLCHAIN=docker` for untrusted repositories.
 """
@@ -154,8 +154,8 @@ _COBC_DIALECT_FLAGS: tuple[str, ...] = ("-free", "-std=mvs")
 #: stderr text this module writes when the toolchain, not the program,
 #: failed -- read by `mutate` the way it reads docker's own errors.
 NATIVE_FAILURE_MARKERS: tuple[str, ...] = (
-    "lucille mock: could not run cobc",
-    "lucille mock: cobc timed out",
+    "lu mock: could not run cobc",
+    "lu mock: cobc timed out",
     "GnuCOBOL toolchain missing",
 )
 
@@ -306,7 +306,7 @@ class PathCobc:
     def rejection(self) -> str:
         """Why this cobc is not used, and how to fix that."""
         return (
-            f"the cobc on PATH is {self.describe()}, but lucille mock needs "
+            f"the cobc on PATH is {self.describe()}, but lu mock needs "
             f"GnuCOBOL {MIN_PATH_VERSION_TEXT} or later: upgrade it, set "
             f"{HOME_ENV} to a GnuCOBOL {MIN_PATH_VERSION_TEXT} tree, or set "
             f"LUCILLE_MOCK_TOOLCHAIN=docker"
@@ -352,7 +352,7 @@ def home_source(home: Path) -> str:
     if os.environ.get(HOME_ENV, "").strip():
         return HOME_ENV
     if home == gnucobol_download.installed_home():
-        return "downloaded by lucille mock setup"
+        return "downloaded by lu mock setup"
     return "cobc on PATH"
 
 
@@ -376,7 +376,7 @@ def _missing_message() -> str:
     from lucille.mock.runtime import gnucobol_download
 
     if gnucobol_download.asset() is not None:
-        how = "run `lucille mock setup` to download GnuCOBOL"
+        how = "run `lu mock setup` to download GnuCOBOL"
     else:
         how = gnucobol_download.unsupported_reason()
     rejected = _rejected_path_cobc()
@@ -414,7 +414,7 @@ def install(force: bool = False) -> Path:
     from lucille.mock.runtime import gnucobol_download
 
     def log(line: str) -> None:
-        print(f"lucille mock: {line}", file=sys.stderr, flush=True)
+        print(f"lu mock: {line}", file=sys.stderr, flush=True)
 
     if os.environ.get(HOME_ENV, "").strip():
         return _require_home()
@@ -507,7 +507,7 @@ def _cobc_info(home: Path) -> dict[str, str]:
     )
     if result.returncode != 0:
         raise ToolchainNotAvailableError(
-            f"lucille mock: could not run cobc --info:\n{result.stderr.strip()}"
+            f"lu mock: could not run cobc --info:\n{result.stderr.strip()}"
         )
     info: dict[str, str] = {}
     for line in result.stdout.splitlines():
@@ -573,12 +573,10 @@ def cobc_version(timeout: int = 30) -> str:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ToolchainNotAvailableError(
-            f"lucille mock: could not run cobc: {exc}"
-        ) from exc
+        raise ToolchainNotAvailableError(f"lu mock: could not run cobc: {exc}") from exc
     if result.returncode != 0:
         raise ToolchainNotAvailableError(
-            f"lucille mock: could not run cobc --version:\n{result.stderr.strip()}"
+            f"lu mock: could not run cobc --version:\n{result.stderr.strip()}"
         )
     return result.stdout.splitlines()[0] if result.stdout else "unknown"
 
@@ -652,13 +650,9 @@ def compile_source(
     try:
         result = _run(cmd, cwd=source_path.parent, env=env, timeout=600, text=True)
     except subprocess.TimeoutExpired:
-        return CompileResult(
-            False, None, "", "lucille mock: cobc timed out after 600s\n"
-        )
+        return CompileResult(False, None, "", "lu mock: cobc timed out after 600s\n")
     except OSError as exc:
-        return CompileResult(
-            False, None, "", f"lucille mock: could not run cobc: {exc}\n"
-        )
+        return CompileResult(False, None, "", f"lu mock: could not run cobc: {exc}\n")
     success = result.returncode == 0 and binary_path.exists()
     return CompileResult(
         success=success,
@@ -747,7 +741,7 @@ def _trace_target(trace_path: Path | None) -> Iterator[_TraceTarget]:
             fifo.__exit__(None, None, None)
             if fifo.error is not None:
                 target.notes.append(
-                    f"lucille mock: {fifo.error}; the trace kept may be incomplete\n"
+                    f"lu mock: {fifo.error}; the trace kept may be incomplete\n"
                 )
         return
     target.env["COB_TRACE_FILE"] = str(trace_path)
@@ -782,7 +776,7 @@ def _cut_back(path: Path, keep: int) -> None:
 
 def _trace_cap_note() -> str:
     return (
-        f"lucille mock: the execution trace passed "
+        f"lu mock: the execution trace passed "
         f"{TRACE_DISK_LIMIT // (1024 * 1024 * 1024)} GiB on disk, so the "
         f"binary was stopped there (on Windows the trace cannot be cut as it "
         f"is written; only its first {TRACE_BYTE_CAP // (1024 * 1024)} MiB "
@@ -826,7 +820,7 @@ def _run_traced(
             stderr=(
                 _coerce_output(exc.stderr)
                 + _not_kept_note(getattr(exc, "not_kept", 0))
-                + f"lucille mock: binary timed out after {timeout_seconds}s "
+                + f"lu mock: binary timed out after {timeout_seconds}s "
                 f"(a mocked CALL may have removed a loop's terminating "
                 f"condition, producing an infinite loop)\n"
             ),
@@ -835,7 +829,7 @@ def _run_traced(
         return ExecutionResult(
             NOT_FOUND_EXIT_CODE,
             "",
-            f"lucille mock: could not run {binary_path}: {exc}\n",
+            f"lu mock: could not run {binary_path}: {exc}\n",
         )
     return ExecutionResult(
         exit_code=_shell_exit(exit_code),
@@ -870,7 +864,7 @@ def run_gcov(source_path: Path) -> GcovResult:
             success=False,
             gcov_text="",
             stderr=(
-                "lucille mock: no coverage data produced (the binary did not "
+                "lu mock: no coverage data produced (the binary did not "
                 "exit normally, so its coverage-dump handler never ran)\n"
             ),
         )
@@ -888,7 +882,7 @@ def run_gcov(source_path: Path) -> GcovResult:
         )
     except (OSError, subprocess.TimeoutExpired, ToolchainNotAvailableError) as exc:
         return GcovResult(
-            success=False, gcov_text="", stderr=f"lucille mock: gcov failed: {exc}\n"
+            success=False, gcov_text="", stderr=f"lu mock: gcov failed: {exc}\n"
         )
     if result.returncode != 0:
         return GcovResult(success=False, gcov_text="", stderr=result.stderr)
@@ -897,7 +891,7 @@ def run_gcov(source_path: Path) -> GcovResult:
         return GcovResult(
             success=False,
             gcov_text="",
-            stderr=f"lucille mock: gcov did not produce {gcov_path.name}\n",
+            stderr=f"lu mock: gcov did not produce {gcov_path.name}\n",
         )
     return GcovResult(
         success=True, gcov_text=gcov_path.read_text(encoding="utf-8"), stderr=""

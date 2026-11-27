@@ -578,7 +578,7 @@ def _capture_lines_by_key(
     program: Any, surface: MockSurface, lines: list[str] | None = None
 ) -> dict[tuple[MockCategory, str], list[str]]:
     """`CAPTURE ARG <n> INTO <target>` lines for every CALL/DYNCALL boundary
-    whose arguments lucille mock can safely synthesize storage for.
+    whose arguments lu mock can safely synthesize storage for.
 
     Asserting on what a mocked `CALL` actually RECEIVED is usually the most
     interesting assertion in a test, and `CAPTURE ARG` has supported it
@@ -839,7 +839,7 @@ def _unstring_layouts(program: Any) -> dict[str, tuple[str, list[str]]]:
 
 def _delimiter_literal(text: str) -> str | None:
     """The characters an UNSTRING delimiter operand stands for, or None
-    when it names a data item or figurative constant. lucille cobol 3.1
+    when it names a data item or figurative constant. lu cobol 3.1
     keeps a literal's quotes (`'"|"'`); earlier releases stripped them,
     so an unquoted operand made only of punctuation is read as that
     literal too."""

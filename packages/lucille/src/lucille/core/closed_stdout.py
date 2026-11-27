@@ -1,4 +1,4 @@
-"""A closed stdout (``lucille ... | head``) ends a command quietly.
+"""A closed stdout (``lu ... | head``) ends a command quietly.
 
 The reader going away raises :class:`BrokenPipeError` on POSIX, and
 ``OSError(EINVAL)`` with no file name (or ``BrokenPipeError``) on Windows. A

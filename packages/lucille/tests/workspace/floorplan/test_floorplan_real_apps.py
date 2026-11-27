@@ -1,4 +1,4 @@
-"""lucille floorplan on what real applications (AWS CardDemo) hold: transactions
+"""lu floorplan on what real applications (AWS CardDemo) hold: transactions
 a job's in-stream DFHCSDUP input defines, more long transaction walks than
 flows, a dataset several programs lay out, and the map's wording."""
 

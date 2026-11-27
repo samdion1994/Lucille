@@ -1,4 +1,4 @@
-"""CLI behavior tests for `lucille mock export` (Docker-free, mirrors
+"""CLI behavior tests for `lu mock export` (Docker-free, mirrors
 tests/unit/test_cli.py's style)."""
 
 from pathlib import Path
@@ -14,7 +14,7 @@ def test_export_missing_inputs_fail_cleanly(tmp_path, capsys):
     )
     out = capsys.readouterr().out
     assert exit_code == 1
-    assert "lucille mock export: no such file" in out
+    assert "lu mock export: no such file" in out
 
 
 def test_export_writes_default_output_next_to_program(tmp_path, capsys):
@@ -155,7 +155,7 @@ def test_export_reports_refused_static_checks_and_writes_nothing(tmp_path, capsy
     exit_code = main(["export", str(cbl), "--cut", str(cut)])
     out = capsys.readouterr().out
     assert exit_code == 1
-    assert "lucille mock export: refused (" in out
+    assert "lu mock export: refused (" in out
     assert not (tmp_path / "BAD.mainframe.cbl").exists()
 
 
@@ -166,7 +166,7 @@ def _column_overflow_program(tmp_path, mock_body):
     routinely overflows once restore_fixed_format_columns's own 7-space
     prefix is added on top -- the routinely-reachable COLUMN_OVERFLOW
     path, reached from user-authored text rather than from lucille mock's own
-    generated DISPLAY boilerplate. `lucille mock lint` reports no problems on
+    generated DISPLAY boilerplate. `lu mock lint` reports no problems on
     either pair below (neither is a static-check refusal)."""
     cbl = tmp_path / "PROG.cbl"
     cbl.write_text(

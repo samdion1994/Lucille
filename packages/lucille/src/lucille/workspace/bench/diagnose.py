@@ -1,4 +1,4 @@
-"""Coverage, resolution, snapshot, and recommendation builders for ``lucille bench``."""
+"""Coverage, resolution, snapshot, and recommendation builders for ``lu bench``."""
 
 from __future__ import annotations
 

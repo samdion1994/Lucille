@@ -20,11 +20,11 @@ def test_a_group_word_lists_its_verbs(
 ) -> None:
     assert main([*group.split(), "--help"]) == 0
     out, err = capsys.readouterr()
-    assert out.startswith(f"usage: lucille {group} <verb>")
+    assert out.startswith(f"usage: lu {group} <verb>")
     assert verb.split(" ", 1)[1] in out
     assert err == ""
     assert main(group.split()) == 2
-    assert capsys.readouterr().out.startswith(f"usage: lucille {group} <verb>")
+    assert capsys.readouterr().out.startswith(f"usage: lu {group} <verb>")
 
 
 @pytest.mark.parametrize("group", ["cobol check", "jcl check"])
@@ -36,4 +36,4 @@ def test_a_group_word_with_an_unknown_verb_says_so(
     assert out == ""
     word = group.split()[1]
     assert f"unknown verb '{word} nope.cbl'" in err
-    assert f"run `lucille {group} --help`" in err
+    assert f"run `lu {group} --help`" in err

@@ -1,4 +1,4 @@
-# lucille mock — Mainframe (z/OS) Export Command Design
+# lu mock — Mainframe (z/OS) Export Command Design
 
 Date: 2026-08-03
 Status: proposed
@@ -17,7 +17,7 @@ executes in this build today, even under GnuCOBOL.
 
 This matters for what a new "copy to the mainframe" command can honestly
 promise. It cannot mean "test the program for real against DB2/CICS on
-z/OS" — lucille mock has no path from fake mock data to real DB2 rows or CICS
+z/OS" — lu mock has no path from fake mock data to real DB2 rows or CICS
 transactions. It *can* mean "compile and run this same mock-only build
 under the real IBM Enterprise COBOL compiler instead of GnuCOBOL," which
 validates exactly the gap `docs/mock/2026-07-06-real-world-readiness-audit.md`'s
@@ -30,7 +30,7 @@ this is the target (not the real-I/O reading, and not both).
 ## Scope
 
 **In scope:**
-- A new Docker-free CLI subcommand, `lucille mock export`, that runs the same
+- A new Docker-free CLI subcommand, `lu mock export`, that runs the same
   parse → static-checks → splice → driver-insert pipeline `run` uses
   (`_cmd_run` steps 2–13 per `.okf/mock/cli.md`), stopping before any Docker
   step, and writes the result to a chosen file instead of a throwaway
@@ -74,7 +74,7 @@ this is the target (not the real-I/O reading, and not both).
 ### Pipeline
 
 ```
-lucille mock export <program> --cut PATH [-o/--output PATH]
+lu mock export <program> --cut PATH [-o/--output PATH]
                   [--copybook-path DIR ...] [--case NAME ...] [--tag TAG ...]
    │
    ├─ run_static_checks(..., preserve_compiler_directives=True)   (no Docker)
@@ -236,7 +236,7 @@ simpler shape (a one-shot action, not a per-test-case one):
    `resolveCblPath` convention (`cutDiscovery.ts:157-160`); if the active
    editor doesn't resolve to a known pair, quick-pick among the suites the
    Test Explorer has already discovered.
-2. Run `lucille mock export <cbl> --cut <cut> --copybook-path <configured
+2. Run `lu mock export <cbl> --cut <cut> --copybook-path <configured
    paths from mockymock.copybookPaths> -o <path>`.
 3. On success: open the written file in a new editor tab, plus an info
    message (mirrors `checkEnvironment`'s "success needs its own feedback"
@@ -276,7 +276,7 @@ simpler shape (a one-shot action, not a per-test-case one):
 
 ## Docs to update after implementation
 
-- `.okf/mock/cli.md` — new `## lucille mock export` subcommand section, in the
+- `.okf/mock/cli.md` — new `## lu mock export` subcommand section, in the
   same style as the other seven; update the overview's subcommand list and
   ASCII pipeline diagram.
 - `.okf/mock/index.md` — link the CLI doc's updated description if the summary

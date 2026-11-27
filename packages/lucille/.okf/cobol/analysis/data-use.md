@@ -133,7 +133,7 @@ by upper-case name.
 ### Per-statement I/O facts: `io_facts.py`
 
 The one place that reads, from the AST, which file, SQL table or CICS file a
-statement touches. `CRUDMatrixGenerator`, `lucille scan` (`scan/cobol_sql.py`,
+statement touches. `CRUDMatrixGenerator`, `lu scan` (`scan/cobol_sql.py`,
 `scan/cobol_data.py`, through `lucille.cobol.api`) and the MCP
 `codebase_index.cics_file_uses()` format these facts and keep their own row
 shapes; none reads OPEN modes, SQL targets or `FILE(...)` from the nodes
@@ -402,7 +402,7 @@ Known gap, shared with the GLOBAL path: a method-local item that shadows an
 instance item still credits the instance item. See
 `TestObjectOrientedUnitData`.
 
-CLI: `lucille cobol analyze unused-variables` — see [cli.md](../cli.md). Like every single-file
+CLI: `lu cobol analyze unused-variables` — see [cli.md](../cli.md). Like every single-file
 analyzer it analyzes a program whose COPY member is missing without that
 member (named on stderr; `--strict-copybooks` fails instead), so items such a
 member declares are simply absent from the report.

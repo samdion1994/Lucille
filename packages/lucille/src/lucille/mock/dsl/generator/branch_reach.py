@@ -1,6 +1,6 @@
 """A generated branch scenario asserts it reached the arm it is named for.
 
-lucille cobol names a branch scenario after the IF / EVALUATE arms it seeds
+lu cobol names a branch scenario after the IF / EVALUATE arms it seeds
 data for and lists them in its intent (`targets branch arm
 UPDATE-DB@60:5/ELSE`), but every VERIFY the scaffold writes counts a
 boundary, the same whichever arm ran: a scenario whose data cannot reach
@@ -14,8 +14,8 @@ Each targeted arm now gets a probe (`analysis.flow_probes`):
   WAS PERFORMED AT LEAST ONCE`, when that paragraph's header is alone on its
   line.
 
-Only for a scenario lucille cobol verified (its data provably drives the
-arm). lucille cobol can be wrong about that (NIST IC203A: an arm testing a
+Only for a scenario lu cobol verified (its data provably drives the
+arm). lu cobol can be wrong about that (NIST IC203A: an arm testing a
 value the mocked CALL hands back), and then the check fails, as it should.
 `run --record-expectations` -- how a generated suite is filled and made
 green -- turns such a failed check (each ends in `REACH_CHECK_MARK`) into a

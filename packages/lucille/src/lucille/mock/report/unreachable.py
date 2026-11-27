@@ -2,7 +2,7 @@
 
 A coverage gap means one of two things: a test has not reached the code
 yet, or nothing ever will. lucille cobol's `InputDependenceAnalyzer`
-(lucille cobol 4.0+) tells them apart. It finds every IF / EVALUATE whose
+(lu cobol 4.0+) tells them apart. It finds every IF / EVALUATE whose
 answer no input can change -- nothing a mock returns, no FILE STATUS, no
 ACCEPT, no LINKAGE item, no setup MOVE reaches its operands or the
 decisions it runs under -- so every run from the program's entry point
@@ -19,7 +19,7 @@ BEFORE-ALL / AFTER-ALL that runs program code, drops to the static claims
 too. An outcome a run took is never reported. Otherwise only code no PERFORM, GO TO or fall-through
 reaches at all is reported, which holds whatever the cases do.
 
-Exact by construction, or absent: an older lucille cobol, an analysis that
+Exact by construction, or absent: an older lu cobol, an analysis that
 gives up, or an outcome the trace could not attribute all leave the point a
 plain gap.
 """
@@ -237,7 +237,7 @@ def reused_storage(suite: Any) -> str | None:
 
 def classify(ast: Any, points: ProgramPoints, suite: Any) -> Unreachable | None:
     """The unreachable points of the program `points` measured, or None when
-    lucille cobol cannot tell (the analysis gave up)."""
+    lu cobol cannot tell (the analysis gave up)."""
     from lucille.cobol.api import InputDependenceAnalyzer
 
     performs, moves, flow = suite_entries(suite)

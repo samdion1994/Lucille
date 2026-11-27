@@ -1,6 +1,6 @@
-"""The shared verb words of ``lucille cobol`` and the cobol command each runs.
+"""The shared verb words of ``lu cobol`` and the cobol command each runs.
 
-``lucille cobol analyze dead-code FILE`` is cobol's ``dead-code FILE``;
+``lu cobol analyze dead-code FILE`` is cobol's ``dead-code FILE``;
 ``parse`` of several files or a directory is ``batch``, ``preprocess
 --expand`` is ``expand`` and ``analyze [NAME] --tree DIR`` is ``scan``. The
 words are matched longest first. :func:`lucille.cobol.api.main` reads them;
@@ -24,8 +24,8 @@ class Verb:
     command: str
     help: str = ""
     hidden: bool = False
-    #: A ``lucille <verb>`` of its own (``lucille config``), not listed under
-    #: ``lucille cobol``.
+    #: A ``lu <verb>`` of its own (``lu config``), not listed under
+    #: ``lu cobol``.
     top_level: bool = False
 
 
@@ -125,7 +125,7 @@ VERBS: tuple[Verb, ...] = (
         "CICS CSD/BMS, DB2 DDL, IMS DBD/PSB/ACBGEN definitions",
         top_level=True,
     ),
-    # `lucille jcl analyze programs`: the step-to-program map needs COBOL.
+    # `lu jcl analyze programs`: the step-to-program map needs COBOL.
     _v("jcl", "jcl", "Step to COBOL program and DD map", hidden=True, top_level=True),
     # The same, as `lucille` routes it, so its usage line names the lucille verb.
     _v(
@@ -137,7 +137,7 @@ VERBS: tuple[Verb, ...] = (
     ),
 )
 
-#: One line about ``lucille cobol``, for the group help.
+#: One line about ``lu cobol``, for the group help.
 DESCRIPTION = "COBOL: parse, lint, analyze, check, generate"
 
 

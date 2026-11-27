@@ -19,7 +19,7 @@ unbound memory.
 Confirmed live against the real `lucille-cobc` GnuCOBOL 3.2 container: a
 minimal repro of this shape compiles cleanly and then **crashes at runtime
 with SIGSEGV (exit 139, "attempt to reference invalid memory address")**.
-`docs/mock/corpus-sweep-report.md`'s static sweep (`lucille mock generate`) does not
+`docs/mock/corpus-sweep-report.md`'s static sweep (`lu mock generate`) does not
 catch this — it only measures parse/whole-program-refusal/unmockable-boundary
 signals, none of which fire for these 5 programs today; the crash is a
 runtime-only gap the sweep's own "next steps" section flagged as untested.
@@ -80,7 +80,7 @@ change needed):
   a textual check before ever commenting it out.
 - Across the 6 CBLTDLI-calling corpus programs, exactly the 5 named above
   have both a named `ENTRY` and a non-empty `LINKAGE SECTION`; `LOANPMT`
-  (the 6th) has neither. No fixture or example anywhere in lucille mock today
+  (the 6th) has neither. No fixture or example anywhere in lu mock today
   has *any* `LINKAGE SECTION`, so this change has zero regression surface
   against the existing passing corpus.
 - No program anywhere in the corpus declares `PROCEDURE DIVISION USING`
@@ -189,7 +189,7 @@ directly, and one test case now exercises the real entry point end-to-end.
   comments out).
 - Integration (`Verify (integration/Docker)`, `@requires_docker`): the new
   `examples/mock/real-world/ACCTPRG` example runs green end-to-end through
-  `lucille mock run` — proving the SIGSEGV is gone and the program is
+  `lu mock run` — proving the SIGSEGV is gone and the program is
   genuinely testable, not just non-crashing.
 
 ### Docs sync

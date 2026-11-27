@@ -1,4 +1,4 @@
-"""The ``lucille jcl`` command line: one entry point for every verb.
+"""The ``lu jcl`` command line: one entry point for every verb.
 
 :func:`main` reads the shared verb words itself (``parse``, ``analyze
 [NAME]``, ``show``, ``lint``, ``check syntax``, ``deps``) and hands the rest to
@@ -157,8 +157,8 @@ def _run(argv: list[str], prog: str) -> int:
     return run_query(rest, verb_prog, verb.query, verb.flags)
 
 
-def main(argv: Sequence[str] | None = None, prog: str = "lucille jcl") -> int:
-    """Run ``lucille jcl`` with *argv* (default: ``sys.argv[1:]``); *prog* is the
+def main(argv: Sequence[str] | None = None, prog: str = "lu jcl") -> int:
+    """Run ``lu jcl`` with *argv* (default: ``sys.argv[1:]``); *prog* is the
     command name usage lines print. Returns the exit code."""
     try:
         return _run(list(sys.argv[1:] if argv is None else argv), prog)

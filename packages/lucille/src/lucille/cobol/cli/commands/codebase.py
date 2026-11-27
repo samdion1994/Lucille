@@ -51,9 +51,9 @@ def _build_scan_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze --tree src/*.cbl\n"
-            "  lucille cobol analyze --tree --glob 'src/**/*.cbl' --workers 8\n"
-            "  lucille cobol analyze --tree --glob 'src/**/*.cbl' --analyzer health --clones\n"
+            "  lu cobol analyze --tree src/*.cbl\n"
+            "  lu cobol analyze --tree --glob 'src/**/*.cbl' --workers 8\n"
+            "  lu cobol analyze --tree --glob 'src/**/*.cbl' --analyzer health --clones\n"
             "\n"
             "Unlike running an analyzer once per file, the parse and the\n"
             "analysis both happen inside a worker and only the reports come\n"
@@ -277,9 +277,9 @@ def _build_diff_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze diff old/PROG.cbl new/PROG.cbl\n"
-            "  lucille cobol analyze diff old/PROG.cbl new/PROG.cbl --format text\n"
-            "  lucille cobol analyze diff old/PROG.cbl new/PROG.cbl --rename-threshold 1.0"
+            "  lu cobol analyze diff old/PROG.cbl new/PROG.cbl\n"
+            "  lu cobol analyze diff old/PROG.cbl new/PROG.cbl --format text\n"
+            "  lu cobol analyze diff old/PROG.cbl new/PROG.cbl --rename-threshold 1.0"
         ),
     )
     p.add_argument("old", help="Path to the old version of the COBOL source")
@@ -390,10 +390,10 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze codebase-graph ./src\n"
-            "  lucille cobol analyze codebase-graph ./src --copybook-path ./copybooks\n"
-            "  lucille cobol analyze codebase-graph ./src --format mermaid -o graph.mmd\n"
-            "  lucille cobol analyze codebase-graph a.cbl b.cbl --format dot"
+            "  lu cobol analyze codebase-graph ./src\n"
+            "  lu cobol analyze codebase-graph ./src --copybook-path ./copybooks\n"
+            "  lu cobol analyze codebase-graph ./src --format mermaid -o graph.mmd\n"
+            "  lu cobol analyze codebase-graph a.cbl b.cbl --format dot"
         ),
     )
     p.add_argument(
@@ -514,9 +514,9 @@ def _build_copybook_impact_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze copybook-impact CUSTREC ./src "
+            "  lu cobol analyze copybook-impact CUSTREC ./src "
             "--copybook-path ./copybooks\n"
-            "  lucille cobol analyze copybook-impact CUSTREC.CPY prog1.cbl prog2.cbl"
+            "  lu cobol analyze copybook-impact CUSTREC.CPY prog1.cbl prog2.cbl"
         ),
     )
     p.add_argument("member", help="Copybook member name, file name or path")
@@ -571,10 +571,10 @@ def _build_call_check_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol check calls ./src\n"
-            "  lucille cobol check calls ./src --copybook-path ./copybooks "
+            "  lu cobol check calls ./src\n"
+            "  lu cobol check calls ./src --copybook-path ./copybooks "
             "--fail-on error\n"
-            "  lucille cobol check calls CALLER.cbl SUBPGM.cbl --format text\n"
+            "  lu cobol check calls CALLER.cbl SUBPGM.cbl --format text\n"
             "\n"
             "Exit codes:\n"
             "  0  the run completed (findings or not)\n"
@@ -714,8 +714,8 @@ def _build_unused_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze unused ./src --copybook-path ./copybooks --jcl ./jcl\n"
-            "  lucille cobol analyze unused ./src --copybook-path ./copybooks --format text\n"
+            "  lu cobol analyze unused ./src --copybook-path ./copybooks --jcl ./jcl\n"
+            "  lu cobol analyze unused ./src --copybook-path ./copybooks --format text\n"
             "\n"
             "For unreachable paragraphs inside one program, use dead-code."
         ),

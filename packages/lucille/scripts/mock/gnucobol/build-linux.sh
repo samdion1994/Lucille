@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the relocatable GnuCOBOL 3.2 tree for Linux x64 that
-# `lucille mock setup` downloads, so tests run natively with no Docker install
+# `lu mock setup` downloads, so tests run natively with no Docker install
 # (lucille.mock.runtime.native_toolchain runs it; gnucobol_download.py fetches
 # it). Ported from the mocky-mock VS Code extension, which bundles the same
 # tree in its linux-x64 vsix.
@@ -22,7 +22,7 @@
 # Why everything is relocatable without patching binaries: cobc and libcob
 # bake absolute install paths in, but each one has an environment override
 # (COB_CONFIG_DIR, COB_COPY_DIR, COB_CFLAGS, COB_LDFLAGS, COB_LIBS,
-# COB_LIBRARY_PATH, and the loader's library path) and lucille mock sets all of
+# COB_LIBRARY_PATH, and the loader's library path) and lu mock sets all of
 # them from the tree's location at run time.
 set -euo pipefail
 
@@ -52,12 +52,12 @@ fi
 tar -xf "$TARBALL" -C "$WORK"
 SRC="$WORK/gnucobol-${VERSION}"
 # The prefix is a placeholder: nothing reads it once the tree is moved,
-# because lucille mock overrides every path it names (see above).
+# because lu mock overrides every path it names (see above).
 PREFIX=/opt/lucille-gnucobol
 
 # Indexed files are Berkeley DB, as in Debian's gnucobol package the Docker
 # image uses, so an ORGANIZATION INDEXED program behaves the same in both.
-# Screen I/O (curses), XML and JSON are left out: nothing lucille mock runs
+# Screen I/O (curses), XML and JSON are left out: nothing lu mock runs
 # drives a terminal, and leaving them out keeps the tree's own library
 # dependencies to GMP and Berkeley DB.
 (
@@ -105,7 +105,7 @@ for doc in /usr/share/doc/libgmp10*/copyright /usr/share/doc/libdb5.3*/copyright
   [ -f "$doc" ] && cp "$doc" "$TREE/licenses/$(basename "$(dirname "$doc")")-copyright"
 done
 cat >"$TREE/README.txt" <<EOF
-GnuCOBOL ${VERSION}, downloaded by \`lucille mock setup\` so tests run without
+GnuCOBOL ${VERSION}, downloaded by \`lu mock setup\` so tests run without
 Docker. cobc is GPL-3.0-or-later; libcob is LGPL-3.0-or-later; GMP is
 LGPL-3.0-or-later / GPL-2.0-or-later; Berkeley DB 5.3 is under the Sleepycat
 license. Their texts are in licenses/.
@@ -119,7 +119,7 @@ https://sources.debian.org/src/db5.3/ (or: apt-get source gmp db5.3).
 EOF
 
 # A smoke test from the tree's new location, with the same environment
-# lucille mock sets: compile, run, and read coverage back.
+# lu mock sets: compile, run, and read coverage back.
 SMOKE="$WORK/smoke"
 mkdir -p "$SMOKE"
 cat >"$SMOKE/SMOKE.cbl" <<'EOF'

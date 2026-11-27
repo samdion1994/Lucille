@@ -4,7 +4,7 @@ The README promises one working example per subcommand and per public entry
 point. This test builds the project the README describes (``src/``,
 ``copybooks/``, ``jcl/``, ``proclib/``, ``old/``, ``defs/`` and a
 ``lucille.toml``) from the repo's own sample sources, then runs each
-``lucille ...`` line of every ``bash`` block and each ``python`` block
+``lu ...`` line of every ``bash`` block and each ``python`` block
 there, in order (later examples read files earlier ones wrote). A README edit
 that adds a command example is checked with no change here; one that names a
 new sample file needs that file added to :func:`_build_project`.
@@ -45,7 +45,7 @@ def _examples() -> list[tuple[str, str]]:
             continue
         for line in block.splitlines():
             command = line.split("  #")[0].strip()
-            if command.startswith("lucille "):
+            if command.startswith("lu "):
                 out.append(("bash", command))
     return out
 
@@ -119,7 +119,7 @@ def _git_repo(root: Path) -> bool:
 
 
 def _needs_jcl(command: str) -> bool:
-    return command.startswith("lucille jcl analyze programs ") or "--jcl" in command
+    return command.startswith("lu jcl analyze programs ") or "--jcl" in command
 
 
 def _argv(args: str, cwd: Path) -> list[str]:

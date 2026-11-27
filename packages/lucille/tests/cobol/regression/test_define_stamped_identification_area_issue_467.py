@@ -150,7 +150,7 @@ def test_the_expansion_path_ignores_the_identification_area() -> None:
 
 
 def _cli(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
-    with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+    with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
         main()
     captured = capsys.readouterr()
     return captured.out, captured.err

@@ -518,7 +518,7 @@ never raises, truncated to 48 chars; `summarize_arm(statements)` gives the
 first statement's summary (`None` for an empty arm). `BranchArm.summary` holds
 it for THEN/ELSE/WHEN/WHEN OTHER (`to_dict()` only when non-None); the
 flowcharts render it instead of the bare keyword (see generators.md).
-Clause fidelity matters because `lucille cobol analyze diff` compares this text: `SET x
+Clause fidelity matters because `lu cobol analyze diff` compares this text: `SET x
 UP BY v` / `DOWN BY v` / `TO FALSE` are rendered as written, ADD/SUBTRACT take
 their sources from `source_operands` and append ` GIVING ...`, MULTIPLY /
 DIVIDE ... GIVING render `MULTIPLY x BY y GIVING z` / `DIVIDE x {INTO|BY} y
@@ -614,7 +614,7 @@ Finds recursion-driven infinite-loop risks. Two mechanisms, both surfaced as
 
 Exported from both `lucille.cobol.analysis` and the top-level `lucille.cobol`
 package, same as `DeadCodeAnalyzer`/`ProgramFlowAnalyzer`. CLI:
-`lucille cobol check recursion <file.cbl>` (see cli.md).
+`lu cobol check recursion <file.cbl>` (see cli.md).
 
 ## ComplexityAnalyzer
 
@@ -682,7 +682,7 @@ Pinned by
 `_BOOL_WORD_RE` (the AND/OR count behind `extended_complexity`) skips the OR
 of a word operator's `OR EQUAL`.
 
-CLI: `lucille cobol analyze complexity <file.cbl>` (see cli.md).
+CLI: `lu cobol analyze complexity <file.cbl>` (see cli.md).
 
 ## RedundancyAnalyzer
 
@@ -835,10 +835,10 @@ groups: a paragraph too small to be meaningful redundancy inside one program
 is no more meaningful across two, and emitting every three-line paragraph in
 a 5,000-file shop would dominate a scan's output.
 
-CLI: `lucille cobol analyze redundancy <file.cbl> [--min-clone-statements N]` for the
+CLI: `lu cobol analyze redundancy <file.cbl> [--min-clone-statements N]` for the
 full report (the only surface that exposes the fingerprints), and embedded in
-`lucille cobol analyze <file.cbl>`'s `redundancy_summary` as before. Across
-files: `lucille cobol analyze --tree --clones` (see cli.md and batch.md).
+`lu cobol analyze <file.cbl>`'s `redundancy_summary` as before. Across
+files: `lu cobol analyze --tree --clones` (see cli.md and batch.md).
 
 ## TechnicalDebtAnalyzer
 
@@ -909,7 +909,7 @@ incoming edge (it has no self-reference special case), so such a paragraph
 surfaces via its `unreachable`/`no-escape recursion cycle` reasons instead;
 confirmed empirically, not assumed, while writing this module's own tests.
 
-CLI: `lucille cobol analyze <file.cbl>` (see cli.md).
+CLI: `lu cobol analyze <file.cbl>` (see cli.md).
 
 ## InputDependenceAnalyzer
 

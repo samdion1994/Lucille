@@ -1,4 +1,4 @@
-"""The top-level ``lucille cobol --help`` screen and command-name suggestions.
+"""The top-level ``lu cobol --help`` screen and command-name suggestions.
 
 argparse lists subcommands as one flat block in registration order, which at
 40+ commands buries the three a new user needs. The top-level parser prints
@@ -140,11 +140,11 @@ Which command answers your question:
 
 QUICK_START = """\
 Quick start:
-  lucille cobol parse PROG.cbl --copybook-path ./copybooks -o prog.json
-  lucille cobol lint src/*.cbl --format text --fail-on error
-  lucille cobol analyze dead-code PROG.cbl
-  lucille cobol analyze copybook-impact CUSTREC src/ --copybook-path ./copybooks
-  lucille cobol <command> --help        every flag of one command, with examples"""
+  lu cobol parse PROG.cbl --copybook-path ./copybooks -o prog.json
+  lu cobol lint src/*.cbl --format text --fail-on error
+  lu cobol analyze dead-code PROG.cbl
+  lu cobol analyze copybook-impact CUSTREC src/ --copybook-path ./copybooks
+  lu cobol <command> --help        every flag of one command, with examples"""
 
 EXIT_CODES = """\
 Exit codes:
@@ -159,11 +159,11 @@ DEFAULTS = """\
 Defaults:
   A lucille.toml (or lucille.toml) in the current directory or a parent supplies
   copybook paths, defines and per-command defaults; flags always win.
-  See it with 'lucille config'; skip it with --no-config."""
+  See it with 'lu config'; skip it with --no-config."""
 
 
 def overview_text() -> str:
-    """The grouped command list shown by ``lucille cobol --help``."""
+    """The grouped command list shown by ``lu cobol --help``."""
     width = max(len(name) for _, cmds in COMMAND_GROUPS for name, _ in cmds)
     lines: list[str] = ["Commands:"]
     for title, commands in COMMAND_GROUPS:
@@ -180,7 +180,7 @@ def suggest_command(word: str, known: frozenset[str] | set[str]) -> str | None:
 
 
 class TopLevelParser(argparse.ArgumentParser):
-    """``lucille cobol`` itself: the subcommand list is printed grouped.
+    """``lu cobol`` itself: the subcommand list is printed grouped.
 
     Only the help screen changes. The subparsers action keeps every choice
     (``tools/okf_check.py`` reads them to generate the CLI table), it is
@@ -223,7 +223,7 @@ class SubcommandParser(argparse.ArgumentParser):
     """One subcommand's parser: argparse's own help, plus the config flags.
 
     ``add_subparsers`` makes each subparser an instance of the *top-level*
-    parser's class by default, so every ``lucille cobol X --help`` printed
+    parser's class by default, so every ``lu cobol X --help`` printed
     the whole command overview in place of X's own epilog (its examples,
     the MCP server's tool list).
     """
@@ -234,7 +234,7 @@ class SubcommandParser(argparse.ArgumentParser):
         )
 
 
-#: What ``lucille cobol``'s ``add_subparsers`` returns, and every
+#: What ``lu cobol``'s ``add_subparsers`` returns, and every
 #: ``_build_*_parser`` takes.
 Subparsers: TypeAlias = "argparse._SubParsersAction[SubcommandParser]"
 

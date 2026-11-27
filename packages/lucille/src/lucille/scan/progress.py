@@ -43,7 +43,7 @@ def percent(phase: str, done: int, total: int) -> int:
 
 
 class ProgressLine:
-    """A :data:`ProgressFn` writing ``lucille scan: 45% extracting (340/745
+    """A :data:`ProgressFn` writing ``lu scan: 45% extracting (340/745
     files)`` to *stream*. On a terminal the line is rewritten in place (at
     most every *interval* seconds); elsewhere a line is written each time
     the percentage passes another ten."""
@@ -51,7 +51,7 @@ class ProgressLine:
     def __init__(
         self,
         stream: TextIO | None = None,
-        prog: str = "lucille scan",
+        prog: str = "lu scan",
         interval: float = 0.1,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:

@@ -7,14 +7,14 @@ fails with a message that neither says the flag exists nor suggests
 anything useful:
 
 ```
-$ lucille mock lint examples/real-world/ACCTMNT/ACCTMNT.cbl --cut ACCTMNT.cut
-lucille mock lint: copybook expansion failed: Copybook 'ACCTMAST' not found
+$ lu mock lint examples/real-world/ACCTMNT/ACCTMNT.cbl --cut ACCTMNT.cut
+lu mock lint: copybook expansion failed: Copybook 'ACCTMAST' not found
 in search paths: examples/real-world/ACCTMNT. Did you mean: ACCTMNT?
 ```
 
 Two independent bugs compound into one bad first impression:
 
-1. **lucille mock never points lucille cobol's copybook search at the
+1. **lu mock never points lucille cobol's copybook search at the
    `copybooks/` directory every one of its own examples uses**
    (`examples/real-world/*/copybooks/*.cpy`, per
    `examples/real-world/README.md:22-23`, which tells the human to pass
@@ -37,7 +37,7 @@ Neither bug is specific to `ACCTMNT` -- the same survey found it on all
 
 ## Goals
 
-- `lucille mock` finds copybooks in the conventional places (a `copybooks/`
+- `lu mock` finds copybooks in the conventional places (a `copybooks/`
   sibling directory, and the program's own directory) with no flag
   needed, for the common case that motivated `--copybook-path` in the
   first place.
@@ -65,12 +65,12 @@ effective_paths = [
 
 filtered to directories that actually exist, and deduplicated
 preserving order (`dict.fromkeys` over resolved absolute paths). This is
-additive to the search list lucille cobol already receives, not a
+additive to the search list lu cobol already receives, not a
 replacement -- an explicit `--copybook-path` still searches first and a
 `copybooks/` directory that doesn't exist is silently skipped, so a
 program with no copybooks pays no cost.
 
-This one change, with no lucille cobol fix needed, makes `lucille mock lint`/`run`
+This one change, with no lu cobol fix needed, makes `lu mock lint`/`run`
 work on every `examples/mock/real-world/` program with zero flags -- closing
 Finding 5 of `docs/mock/2026-09-05-project-deep-audit.md` (shipped examples
 refused by the gate while the README claims they pass) at the same time,
@@ -81,13 +81,13 @@ where the README's own instructions say it must be."
 
 Independent of the default-directory change (defense in depth for a
 program whose copybooks live somewhere else entirely): catch the
-resolution failure at the `lucille mock` CLI boundary --
+resolution failure at the `lu mock` CLI boundary --
 `copybook_expander`'s exception already carries the searched-paths list
 and any suggestions (`_normalize.py:136-145`) -- and append one line
-lucille mock controls directly:
+lu mock controls directly:
 
 ```
-lucille mock lint: copybook expansion failed: Copybook 'ACCTMAST' not found
+lu mock lint: copybook expansion failed: Copybook 'ACCTMAST' not found
 in search paths: examples/real-world/ACCTMNT, examples/real-world/ACCTMNT/copybooks.
 Did you mean: ...?
     Pass its location with --copybook-path <dir> (repeatable), or add a
@@ -97,19 +97,19 @@ Did you mean: ...?
 
 This wraps the upstream exception's message rather than replacing it, so
 lucille cobol's own text (search paths actually tried, any valid
-suggestion) stays visible; lucille mock only appends the actionable next
+suggestion) stays visible; lu mock only appends the actionable next
 step, in the same `_check_input_files`-style boundary used for other
 early, friendly CLI errors (`src/lucille/mock/cli/main.py`'s `_check_input_files`
 pattern).
 
-### Upstream in lucille cobol: stop suggesting non-copybook files
+### Upstream in lu cobol: stop suggesting non-copybook files
 
 Tracked as a coordinated but separately-landed fix in
 `Landparty/cobol-parser`, since it is a one-line, narrowly-scoped
-correction to shared logic lucille mock does not own:
+correction to shared logic lu mock does not own:
 
 `suggest_similar_copybooks` should restrict its candidate pool to files
-whose extension marks them as copybooks, not "any file lucille cobol
+whose extension marks them as copybooks, not "any file lu cobol
 would accept as a copybook body if you pointed it at one by name" (the
 current `""` catch-all extension exists so a copybook *without* an
 extension resolves as a member -- that's a legitimate resolution
@@ -123,7 +123,7 @@ resolves, only what gets suggested when nothing does. A `.cbl`/`.cob`
 file sitting in a copybook search directory (the exact `ACCTMNT.cbl`
 case) then never surfaces as a "did you mean."
 
-Since this repo consumes lucille cobol as a versioned dependency, the
+Since this repo consumes lu cobol as a versioned dependency, the
 lucille-mock-side changes above ship independently and do not block on the
 upstream fix landing; lucille mock's own message-wrapping (previous section)
 degrades gracefully either way, since it appends to whatever suggestion
@@ -162,10 +162,10 @@ text upstream provides rather than parsing or validating it.
    needed for copybooks that live somewhere other than `copybooks/` or
    the program's own directory).
 7. `.okf/mock/integration.md` and `.okf/mock/log.md`: document the new default
-   search behavior and link the upstream lucille cobol issue/PR for the
+   search behavior and link the upstream lu cobol issue/PR for the
    suggestion-pool fix.
 
-## Implementation steps (lucille cobol repo, coordinated)
+## Implementation steps (lu cobol repo, coordinated)
 
 1. `src/lucille/cobol/preprocess/path_resolver.py`: add
    `suggestion_extensions` parameter to `get_available_copybooks`
@@ -185,7 +185,7 @@ text upstream provides rather than parsing or validating it.
 ## Testing plan
 
 Covered inline in each Implementation steps section above. The end-to-end
-acceptance check for this whole design is: `lucille mock lint` (no
+acceptance check for this whole design is: `lu mock lint` (no
 `--copybook-path`) against every `examples/real-world/*/` program exits 0
 (or with only expected `UNMOCKED_*`/refusal findings unrelated to
 copybook resolution), and no did-you-mean suggestion in the corpus ever

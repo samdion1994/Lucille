@@ -1,4 +1,4 @@
-"""Integration tests level 3: run a whole JCL job (`lucille mock job`).
+"""Integration tests level 3: run a whole JCL job (`lu mock job`).
 
 See design/mock/2026-11-06-real-files-and-job-runs-design.md.
 """

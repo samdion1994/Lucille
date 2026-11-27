@@ -1,7 +1,7 @@
-"""The lucille mock MCP tools, as plain methods over a root folder.
+"""The lu mock MCP tools, as plain methods over a root folder.
 
 Nothing here imports the MCP SDK, so every tool is unit-testable without the
-``[mcp]`` extra. Each tool runs one ``lucille mock`` subcommand in a child
+``[mcp]`` extra. Each tool runs one ``lu mock`` subcommand in a child
 process rooted at the folder the server serves, and returns a plain dict:
 the command it ran, its exit status and what that status means, the
 command's JSON report when it writes one, and the tail of its console
@@ -84,7 +84,7 @@ def _repeat(flag: str, values: Sequence[str] | None) -> list[str]:
 
 
 class MockyTools:
-    """Every lucille mock tool the MCP server exposes, bound to one root."""
+    """Every lu mock tool the MCP server exposes, bound to one root."""
 
     def __init__(self, root: str | Path, timeout: int = DEFAULT_TIMEOUT) -> None:
         self.root = Path(root).resolve()
@@ -142,13 +142,13 @@ class MockyTools:
                     kill_tree(proc)
                     proc.communicate()
                     raise MockyToolError(
-                        f"lucille mock {command} was cancelled; its run was stopped"
+                        f"lu mock {command} was cancelled; its run was stopped"
                     )
                 if time.monotonic() >= deadline:
                     kill_tree(proc)
                     proc.communicate()
                     raise MockyToolError(
-                        f"lucille mock {command} ran past {self.timeout}s; narrow it "
+                        f"lu mock {command} ran past {self.timeout}s; narrow it "
                         "(one program, one job, fewer cases)"
                     )
         return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
@@ -180,7 +180,7 @@ class MockyTools:
                     **_new_process_group(),
                 )
             except OSError as exc:
-                raise MockyToolError(f"lucille mock could not start: {exc}") from exc
+                raise MockyToolError(f"lu mock could not start: {exc}") from exc
             done = self._wait(command, proc)
             report: Any = None
             if report_flag and report_file.is_file():
@@ -196,7 +196,7 @@ class MockyTools:
             except json.JSONDecodeError:
                 report = None
         result: dict[str, Any] = {
-            "command": "lucille mock " + " ".join(argv),
+            "command": "lu mock " + " ".join(argv),
             "exit_code": done.returncode,
             "outcome": EXIT_MEANINGS.get(command, {}).get(
                 done.returncode, "see output"

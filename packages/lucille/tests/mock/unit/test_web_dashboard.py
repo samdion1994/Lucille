@@ -302,7 +302,7 @@ def test_root_serves_the_page_and_assets(dashboard):
     code, headers, body = _get(f"{dashboard}/")
     assert code == 200
     assert headers["Content-Type"] == "text/html; charset=utf-8"
-    assert b"<title>lucille mock" in body
+    assert b"<title>lu mock" in body
 
     for name, content_type in (
         ("app.js", "text/javascript; charset=utf-8"),

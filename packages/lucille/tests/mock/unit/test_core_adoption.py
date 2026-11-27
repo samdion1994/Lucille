@@ -1,4 +1,4 @@
-"""lucille mock uses lucille.core's shared helpers instead of its own copies."""
+"""lu mock uses lucille.core's shared helpers instead of its own copies."""
 
 from __future__ import annotations
 

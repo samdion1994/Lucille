@@ -6,7 +6,7 @@
 ## The problem
 
 The packaged Claude Code skill (`src/lucille/mock/cli/skills/lucille-mock/`, what
-`lucille mock skills install` copies out) prescribes exactly one working
+`lu mock skills install` copies out) prescribes exactly one working
 style. Since the 2026-09-16 paragraph-first rewrite it tells an assistant
 to narrate before and after every command, report where things stand each
 loop iteration, and stop and ask at four checkpoints (overwriting a
@@ -16,7 +16,7 @@ whole-program pass, parking a red paragraph).
 That is the right default and the wrong universal. Two populations it
 fails:
 
-- A developer who has never run lucille mock against a program they didn't
+- A developer who has never run lu mock against a program they didn't
   write wants *more* supervision than that — they want to see the command
   before it runs, and the `MOCK` block before it lands in the file.
 - A developer who has done this twenty times and wants a suite for
@@ -58,7 +58,7 @@ Four things hold in `hands-off` exactly as in `hands-on`
    this session (plain `generate` overwrites silently; `--fill`/`-o`
    exist for this).
 3. Never turn a suspected program bug into a passing assertion.
-4. Never act outside the lucille mock loop on the developer's behalf (git,
+4. Never act outside the lu mock loop on the developer's behalf (git,
    installs, deletions).
 
 Rule 3 is the one "hands-off" is most likely to be read as licensing,
@@ -94,13 +94,13 @@ mode set two directories up in a monorepo root is otherwise a surprise.
 ## The command
 
 ```bash
-lucille mock skills mode [--set MODE] [--json]
+lu mock skills mode [--set MODE] [--json]
 ```
 
 A leaf under `skills` rather than a sixteenth top-level subcommand:
 `skills` is already the AI-facing surface of the CLI (`skills install`
 puts the skill on disk; `skills mode` says how it behaves), and grouping
-them keeps `lucille mock --help` readable.
+them keeps `lu mock --help` readable.
 
 Without flags it prints the active mode, where it came from, the dial
 with the active notch marked, that mode's contract in full, the floor,
@@ -113,7 +113,7 @@ without keeping a copy that drifts).
 `--set` persists the mode. Three cases:
 
 - **An existing `lucille.toml`** is edited in place, line-based, so
-  comments and key order survive. `tomllib` is read-only and lucille mock
+  comments and key order survive. `tomllib` is read-only and lu mock
   takes no TOML-*writing* dependency for the sake of one key; the file's
   schema is a flat table (every unknown key, including a `[table]`
   header, is already a `ConfigError`), so the scan is sound.
@@ -147,7 +147,7 @@ pins, in a subprocess, that building the parser doesn't import the module.
   section (the table, the floor, and the pointer to the reference), and
   its existing narration contract is relabeled as `guided`'s baseline
   with the other two modes' deltas stated where the checkpoints are
-  listed. Step 0 of the workflow runs `lucille mock skills mode`.
+  listed. Step 0 of the workflow runs `lu mock skills mode`.
 - `reference/modes.md` is the mode contract in full: each mode's
   narration/decides/asks, a worked `hands-on` exchange, the shape of a
   `hands-off` final report (including a parked-paragraph entry), the

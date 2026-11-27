@@ -7,7 +7,7 @@ half of the same problem).
 
 ## The gap
 
-`lucille mock generate --with-data --scenarios branches|all` emits one TESTCASE
+`lu mock generate --with-data --scenarios branches|all` emits one TESTCASE
 per `PlannedScenario`, named for the branch arm the scenario targets --
 `"210000-TRAITER: WHEN WS060-FICH-EXT-TYPE-P-BAL-F"`. Nothing in the generated
 `.cut` asserts that running it actually reaches that arm.
@@ -34,7 +34,7 @@ produced exactly this: a green test case exercising the wrong branch.
   into the arm. An arm reachable only through a correlation between two
   records still gets a scenario named for it.
 
-All three had to be found by reading `lucille mock run --trace` output and
+All three had to be found by reading `lu mock run --trace` output and
 checking which paragraphs were actually hit.
 
 ## The lever we already have
@@ -84,6 +84,6 @@ class, and it does not depend on resolving 1 and 2 perfectly.
 
 Until this lands, treat a passing `--scenarios branches|all` run as evidence
 that the program *ran*, not that each scenario exercised its named branch.
-Confirm branch coverage with `lucille mock run ... --trace` and read the actual
+Confirm branch coverage with `lu mock run ... --trace` and read the actual
 paragraph names, particularly for any arm whose reachability depends on more
 than the current record's own fields.

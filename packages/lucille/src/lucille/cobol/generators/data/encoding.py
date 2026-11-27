@@ -3,7 +3,7 @@
 Everything else in this package works in *display* form -- a CSV cell holds
 ``72436.21`` whether the field behind it is ``PIC 9(7)V99`` or
 ``PIC S9(7)V99 COMP-3``.  That is the right currency for a CSV, and for
-lucille mock (which splices ``MOVE <literal> TO <field>`` and lets the compiler
+lu mock (which splices ``MOVE <literal> TO <field>`` and lets the compiler
 do the packing).  It is the wrong currency the moment someone wants the
 *record image*: the actual bytes a program would ``READ``, or a dataset
 uploaded to z/OS.  A ``COMP-3`` amount is five bytes of packed nibbles, not

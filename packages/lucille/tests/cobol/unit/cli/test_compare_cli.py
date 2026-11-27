@@ -1,4 +1,4 @@
-"""Tests for the ``lucille cobol check records`` subcommand.
+"""Tests for the ``lu cobol check records`` subcommand.
 
 Every fixture is written by the record encoder from hand-picked rows, so each
 file is a real EBCDIC record image -- COMP-3 included -- the same kind of file
@@ -38,7 +38,7 @@ ROWS = [
 
 def _run(argv: list[str]) -> int:
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         main()
     except SystemExit as exc:

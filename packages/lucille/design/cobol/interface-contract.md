@@ -1,10 +1,10 @@
-# Backend Integration Contract — lucille cobol
+# Backend Integration Contract — lu cobol
 
 This document describes exactly what two external consumers call into `lucille.cobol`, and what shapes they expect back. Change these APIs or their return shapes in `lucille.cobol` and the consumer breaks.
 
 1. **`backend/src/parsers/cobol/parser.py`** (the `CobolLegacyParser` adapter) — the LegacyLens backend service. See "Entry Points Called by the Adapter" through "File Extensions Handled" below.
-2. **`lucille.mock`'s generators surface** (`lucille mock generate --with-data` / `lucille mock fixtures`) — see "Generators Surface (lucille.mock)" near the end of this document.
-3. **MCP clients** of `lucille mcp` (AI agents) — see "MCP Surface" at the end of this document.
+2. **`lucille.mock`'s generators surface** (`lu mock generate --with-data` / `lu mock fixtures`) — see "Generators Surface (lucille.mock)" near the end of this document.
+3. **MCP clients** of `lu mcp` (AI agents) — see "MCP Surface" at the end of this document.
 
 <!-- okf:external CobolLegacyParser ParserResult program_structure CopybookResolver parse_content UnsupportedBundleVersionError -- backend adapter and lucille.mock names, not this package's -->
 
@@ -150,7 +150,7 @@ graph = LineageGraph(reports, join_edges=state["edges"],
   takes `summary_limit` (default `DEFAULT_SUMMARY_LIMIT`, 10,000); past it
   `summary` stops, a caveat says so and `statistics.summary_truncated` is
   true.
-- `jobs_from_sources` needs lucille jcl importable; it raises `ImportError`
+- `jobs_from_sources` needs lu jcl importable; it raises `ImportError`
   otherwise.
 
 ### 5. Exception type
@@ -279,8 +279,8 @@ Error message prefixes the backend uses to classify failures: `EMPTY_CONTENT`, `
 
 ## Generators Surface (lucille.mock)
 
-Unlike the backend adapter above, `lucille.mock`'s `lucille mock generate
---with-data` and `lucille mock fixtures` subcommands call the **generators**
+Unlike the backend adapter above, `lucille.mock`'s `lu mock generate
+--with-data` and `lu mock fixtures` subcommands call the **generators**
 package directly, not the parser/analyzer entry points sections 1-5
 describe. This section pins that surface. The canonical, exhaustive schema
 for the `FixtureBundle` shape this surface returns lives in
@@ -305,7 +305,7 @@ bundle = generator.generate_with_scenarios_from_file(
 )
 
 bundle.to_dict()   # dict -- consumed by lucille.mock.cli.commands.generate and .fixtures
-bundle.to_json()   # str  -- printed verbatim as `lucille mock fixtures`'s entire stdout output
+bundle.to_json()   # str  -- printed verbatim as `lu mock fixtures`'s entire stdout output
 # Both take bundle_version=1 for the version 1 shape (the default is 2).
 ```
 
@@ -314,8 +314,8 @@ bundle.to_json()   # str  -- printed verbatim as `lucille mock fixtures`'s entir
 | `lucille.cobol.generators.ProgramFixtureGenerator` | constructor; optionally takes a `DataGeneratorOptions` |
 | `lucille.cobol.generators.DataGeneratorOptions` | `rows=` is the only field lucille.mock ever overrides (from its own `--rows` flag; only passed when given, so the generator's own default otherwise applies) |
 | `ProgramFixtureGenerator.generate_with_scenarios_from_file(path, *, copybook_paths=None, callee_paths=None, mode="happy", seed=None) -> FixtureBundle` | the single entry point both lucille.mock subcommands call; lucille.mock only ever passes `copybook_paths`, `mode`, `seed` — `callee_paths` exists for other callers and defaults to `None` |
-| `FixtureBundle.to_dict() -> dict` | input to `lucille mock generate --with-data`'s bundle→surface join |
-| `FixtureBundle.to_json() -> str` | `lucille mock fixtures`'s entire stdout output |
+| `FixtureBundle.to_dict() -> dict` | input to `lu mock generate --with-data`'s bundle→surface join |
+| `FixtureBundle.to_json() -> str` | `lu mock fixtures`'s entire stdout output |
 | `dict["bundle_version"]` | **the gate**: lucille.mock raises its own `UnsupportedBundleVersionError` and refuses to consume the bundle (stderr + exit 1) the moment this isn't a version it reads, rather than guess at a schema that may have changed meaning underneath it. **Now `2` by default (2026-11-11)**: a lucille.mock that reads only `1` refuses a default bundle until it is updated; until then it can call `to_dict(bundle_version=1)` / `to_json(bundle_version=1)`, or turn a version 2 dict back into version 1 with `lucille.cobol.generators.expand_shared_fixtures()` |
 | `dict["fixtures"]` (version 2) | every distinct `BoundaryFixture` once, by id (`CATEGORY:KEY`, `CATEGORY:KEY#2`, ...); each scenario's `"fixtures"` is the list of ids it uses, in order. The fixture dicts themselves are unchanged from version 1 |
 | `BoundaryFixture` keys `"category"`, `"key"`, `"direction"`, `"layout"`, `"sequence"`, `"terminal"`, `"status"` (also carries `"line"`, `"paragraph"`, `"provenance"`, `"unresolved"`, and under copybook expansion an optional `"origin"` `{file, line}` on disk, which lucille mock's loader reads into memory but does not join on) | joined against lucille mock's own `mock_surface.BoundarySite`s uniformly by `(category, key)`, including SQL/CICS/DLI — for those, `key` holds a normalized shortest-unique-prefix of the EXEC statement's text (lucille mock's surface records no stable identifier-style key for those sites), computed independently by the same prefix rule on both sides so they land on the same string. See `design/cobol/fixture-bundle-schema.md`'s `BoundaryFixture` table for every key's full type and meaning. |
@@ -385,7 +385,7 @@ emitting corrupted `.cut` data.
 
 ## MCP Surface
 
-`lucille mcp` (`src/lucille/workspace/agent/`, added 2026-10-15) serves tools to MCP
+`lu mcp` (`src/lucille/workspace/agent/`, added 2026-10-15) serves tools to MCP
 clients: AI agents in Claude Code, Claude desktop, Cursor and similar. The
 same tools are callable without the SDK as `lucille.workspace.agent.CobolTools`
 methods returning the same dicts. User guide: `design/cobol/mcp-server.md`.
@@ -457,7 +457,7 @@ the file.
 Two outputs already give on-disk columns, so a consumer should not add the
 offset again:
 
-- `lucille cobol lint`: `origin.column` in JSON and the `file:line:column:` in
+- `lu cobol lint`: `origin.column` in JSON and the `file:line:column:` in
   text (#301). `location.column` stays the analyzer's count.
 - The MCP tools' `{"file", "line", "column"}` locations.
 

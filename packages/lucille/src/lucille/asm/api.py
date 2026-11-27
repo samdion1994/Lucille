@@ -38,8 +38,8 @@ LIMITS = (
 )
 
 
-def main(argv: Sequence[str], prog: str = "lucille asm") -> int:
-    """Run the ``lucille asm`` command line *argv* and return its exit code:
+def main(argv: Sequence[str], prog: str = "lu asm") -> int:
+    """Run the ``lu asm`` command line *argv* and return its exit code:
     0 success, 1 output with recovered parse errors (collect-all), 2 a usage
     error, a missing file or a parse with no AST (and ``lint`` /
     ``analyze``, not yet supported). ``--help`` returns 0; nothing raises
@@ -55,7 +55,7 @@ def main(argv: Sequence[str], prog: str = "lucille asm") -> int:
 
 
 def command_help() -> dict[str, str]:
-    """``{verb: one-line help}`` of the verbs ``lucille asm`` lists."""
+    """``{verb: one-line help}`` of the verbs ``lu asm`` lists."""
     from .cli import COMMAND_HELP
 
     return dict(COMMAND_HELP)

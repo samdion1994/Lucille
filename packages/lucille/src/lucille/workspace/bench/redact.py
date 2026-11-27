@@ -1,4 +1,4 @@
-"""Privacy-safe redaction for sharing ``lucille bench`` scorecards."""
+"""Privacy-safe redaction for sharing ``lu bench`` scorecards."""
 
 from __future__ import annotations
 

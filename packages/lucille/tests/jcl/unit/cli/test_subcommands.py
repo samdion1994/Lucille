@@ -1,4 +1,4 @@
-"""lucille jcl: detect, metrics, lint, datasets, SQL, analyze and paths."""
+"""lu jcl: detect, metrics, lint, datasets, SQL, analyze and paths."""
 
 from __future__ import annotations
 

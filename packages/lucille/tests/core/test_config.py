@@ -169,7 +169,7 @@ class TestDiscovery:
 
     def test_legacy_hint(self, tmp_path: Path) -> None:
         (tmp_path / "cobol.yml").write_text("project: {}\n")
-        assert "lucille config migrate" in (config.legacy_config_hint(tmp_path) or "")
+        assert "lu config migrate" in (config.legacy_config_hint(tmp_path) or "")
         (tmp_path / "lucille.toml").write_text("")
         assert config.legacy_config_hint(tmp_path) is None
 
@@ -201,9 +201,7 @@ def test_migrate_command_unwritable_value_is_exit_2(
         return {"project": {"when": object()}}
 
     argv = [str(tmp_path), "--dry-run"]
-    assert (
-        config.migrate_command(argv, "lucille config migrate", read_yaml=read_yaml) == 2
-    )
+    assert config.migrate_command(argv, "lu config migrate", read_yaml=read_yaml) == 2
     assert "cannot write" in capsys.readouterr().err
 
 

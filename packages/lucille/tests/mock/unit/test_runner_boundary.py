@@ -7,7 +7,7 @@ two rules, pinned here so the boundary cannot erode silently:
 
 * nothing in the testing CLI imports it, except the `runner` subcommand's
   own lazy import;
-* it reaches the rest of lucille mock only through the `lucille mock` command
+* it reaches the rest of lu mock only through the `lu mock` command
   line it runs as a subprocess, plus the few leaf helpers listed below.
 
 Splitting it into its own distribution then needs no untangling.
@@ -24,7 +24,7 @@ RUNNER = PACKAGE / "runner"
 #: Modules outside `lucille.mock.runner` that may import it.
 ALLOWED_IMPORTERS = {"lucille.mock.cli.main", "lucille.mock.cli.commands.runner"}
 
-#: lucille mock modules (outside the runner) the runner may import.
+#: lu mock modules (outside the runner) the runner may import.
 ALLOWED_DEPENDENCIES = {"lucille.mock", "lucille.mock.runtime._proc"}
 
 

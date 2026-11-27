@@ -2,32 +2,32 @@
 Command-line interface for lucille.jcl.
 
 Usage:
-    lucille jcl analyze FILE                              Show job summary (FILE "-" is stdin)
-    lucille jcl analyze steps FILE                        List all steps
-    lucille jcl analyze procs FILE [PROCNAME]             List/detail procedures
-    lucille jcl analyze procs FILE --explode              Show procedure expansion audit
-    lucille jcl analyze procs FILE --list-available       List PROCs in --proc-path libraries
-    lucille jcl show FILE STEP                         Show step details
-    lucille jcl show FILE STEP.DDNAME                  Show a specific DD statement
-    lucille jcl show FILE DDNAME                       Show all DDs with that name
-    lucille jcl parse FILE                       Full parse result as JSON
-    lucille jcl check syntax FILE                   Validate the JCL
-    lucille jcl analyze detect FILE                       Detect file type (JCL/PROC/UNKNOWN)
-    lucille jcl analyze metrics FILE                      Structural metrics for the job
-    lucille jcl lint FILE [--format sarif]        Run lint rules against the job
-    lucille jcl lint --list-rules                       List all available lint rule codes
-    lucille jcl parse --json-schema                     JSON Schema of the --json output
-    lucille jcl analyze datasets FILE                     Dataset lifecycle analysis
-    lucille jcl analyze sql FILE                          SQL/DB2 detection
-    lucille jcl analyze utilities FILE [STEPNAME]           Program profile analysis
-    lucille jcl analyze paths FILE                        RC feasibility path analysis
-    lucille jcl analyze DIR [lineage] [dot|mermaid]       Cross-job dataset lineage
-    lucille jcl lint DIR [--format sarif]         Lint every job of a directory
-    lucille jcl check syntax DIR [--format sarif]   Validate every file of a directory
+    lu jcl analyze FILE                              Show job summary (FILE "-" is stdin)
+    lu jcl analyze steps FILE                        List all steps
+    lu jcl analyze procs FILE [PROCNAME]             List/detail procedures
+    lu jcl analyze procs FILE --explode              Show procedure expansion audit
+    lu jcl analyze procs FILE --list-available       List PROCs in --proc-path libraries
+    lu jcl show FILE STEP                         Show step details
+    lu jcl show FILE STEP.DDNAME                  Show a specific DD statement
+    lu jcl show FILE DDNAME                       Show all DDs with that name
+    lu jcl parse FILE                       Full parse result as JSON
+    lu jcl check syntax FILE                   Validate the JCL
+    lu jcl analyze detect FILE                       Detect file type (JCL/PROC/UNKNOWN)
+    lu jcl analyze metrics FILE                      Structural metrics for the job
+    lu jcl lint FILE [--format sarif]        Run lint rules against the job
+    lu jcl lint --list-rules                       List all available lint rule codes
+    lu jcl parse --json-schema                     JSON Schema of the --json output
+    lu jcl analyze datasets FILE                     Dataset lifecycle analysis
+    lu jcl analyze sql FILE                          SQL/DB2 detection
+    lu jcl analyze utilities FILE [STEPNAME]           Program profile analysis
+    lu jcl analyze paths FILE                        RC feasibility path analysis
+    lu jcl analyze DIR [lineage] [dot|mermaid]       Cross-job dataset lineage
+    lu jcl lint DIR [--format sarif]         Lint every job of a directory
+    lu jcl check syntax DIR [--format sarif]   Validate every file of a directory
 
 Lint reads the [jcl.lint] table of the nearest lucille.toml (or
 --config) and honours ``//* jcl-lint: disable=CODE`` comments; the separate
-``lucille jcl lint PATH...`` command lints several files at once.
+``lu jcl lint PATH...`` command lints several files at once.
 """
 
 from __future__ import annotations
@@ -111,7 +111,7 @@ from .utils import (
 )
 
 #: The program name in usage lines; ``lucille`` sets the verb the user typed.
-PROG = "lucille jcl"
+PROG = "lu jcl"
 
 #: What ``--fail-on`` is when neither it nor the lint config sets it.
 DEFAULT_FAIL_ON = "warning"
@@ -124,7 +124,7 @@ class _Out:
 
     json: bool = False
     indent: int = 2
-    prog: str = "lucille jcl analyze"
+    prog: str = "lu jcl analyze"
 
     def emit(self, document: Any, fmt: str = "json") -> None:
         emit(document, fmt, indent=self.indent)
@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entry point. Returns exit code.
 
     An operating-system error (``FILE`` is a directory, unreadable, ...) is
-    reported as ``lucille jcl: error: ...`` on stderr with exit code 2, not a
+    reported as ``lu jcl: error: ...`` on stderr with exit code 2, not a
     traceback. Exit codes (``lucille.core.exit_codes``): 0 clean, 1 findings
     (validation or lint findings at ``--fail-on``, dataset / SQL findings,
     directory files not parsed), 2 a usage, file or parse error or a name the
@@ -186,7 +186,7 @@ def _main(
     # run to FILE/query before the flag and then rejects "steps".
     arg_parser = _build_arg_parser(prog)
     if not argv:
-        # A bare `lucille jcl` used to print only "the following arguments
+        # A bare `lu jcl` used to print only "the following arguments
         # are required: FILE"; show the queries and examples instead.
         arg_parser.print_help()
         return USAGE
@@ -287,7 +287,7 @@ def _is_step_or_dd_name(job: Job, token: str) -> bool:
     )
 
 
-#: The query words ``lucille jcl analyze FILE <word>`` understands, for typo hints.
+#: The query words ``lu jcl analyze FILE <word>`` understands, for typo hints.
 _QUERY_WORDS = (
     "steps",
     "procs",
@@ -322,13 +322,13 @@ queries (the words after FILE):
   (--glob picks them). FILE '-' reads the JCL from stdin.
 
 examples:
-  lucille jcl analyze PAYROLL.jcl
-  lucille jcl analyze steps PAYROLL.jcl --explode --proc-path ./proclib
-  lucille jcl show PAYROLL.jcl STEP010.SYSIN
-  lucille jcl lint PAYROLL.jcl --fail-on info
-  lucille jcl check syntax PAYROLL.jcl --format json
-  lucille jcl analyze lineage jobs/ mermaid > lineage.mmd
-  lucille jcl lint jobs/*.jcl --format sarif -o jcl.sarif   (several files, for CI)
+  lu jcl analyze PAYROLL.jcl
+  lu jcl analyze steps PAYROLL.jcl --explode --proc-path ./proclib
+  lu jcl show PAYROLL.jcl STEP010.SYSIN
+  lu jcl lint PAYROLL.jcl --fail-on info
+  lu jcl check syntax PAYROLL.jcl --format json
+  lu jcl analyze lineage jobs/ mermaid > lineage.mmd
+  lu jcl lint jobs/*.jcl --format sarif -o jcl.sarif   (several files, for CI)
 
 exit codes:
   0  success, nothing found
@@ -452,7 +452,7 @@ def _parse_file(path: Path | str, proc_path: Sequence[str] | None) -> Job:
     except (JCLSyntaxError, JCLValidationError, JCLStructureError):
         # A PROCLIB member with no PROC statement opens with an EXEC: read
         # it as a procedure named after the file, with its own line
-        # numbers, as lucille jcl lint and DIR lint already do (#234).
+        # numbers, as lu jcl lint and DIR lint already do (#234).
         from .checks import _bare_member_job
 
         file = Path(path)
@@ -548,7 +548,7 @@ def _run_query(job: Job, args: argparse.Namespace, source: Path | str) -> int:
         return usage_error(
             out.prog,
             "'lineage' reads a directory of jobs, not one file: pass the "
-            "folder that holds them (e.g. lucille jcl analyze lineage jobs/)",
+            "folder that holds them (e.g. lu jcl analyze lineage jobs/)",
         )
 
     return _cmd_step_or_dd(job, query, out)
@@ -556,7 +556,7 @@ def _run_query(job: Job, args: argparse.Namespace, source: Path | str) -> int:
 
 def _cmd_procs(job: Job, args: argparse.Namespace, subquery: str | None) -> int:
     out: _Out = args.out
-    # lucille jcl analyze procs FILE PROCNAME  — single proc detail
+    # lu jcl analyze procs FILE PROCNAME  — single proc detail
     if subquery:
         proc = job.get_procedure(subquery)
         if proc is None:
@@ -566,10 +566,10 @@ def _cmd_procs(job: Job, args: argparse.Namespace, subquery: str | None) -> int:
         else:
             _print_proc_detail(proc)
         return OK
-    # lucille jcl analyze procs FILE --list-available
+    # lu jcl analyze procs FILE --list-available
     if args.list_available:
         return _cmd_list_available(args, job)
-    # lucille jcl analyze procs FILE [--explode]
+    # lu jcl analyze procs FILE [--explode]
     if args.explode:
         if out.json:
             out.emit(_explosion_audit_to_dict(job))
@@ -630,9 +630,7 @@ def _not_found_hint(job: Job, query: str) -> str | None:
     # a lowercase one a misspelt query word first.
     name_hint = "Did you mean: " + ", ".join(close) + "?" if close else None
     word_hint = (
-        f"Did you mean the query '{words[0]}'? (see 'lucille jcl --help')"
-        if words
-        else None
+        f"Did you mean the query '{words[0]}'? (see 'lu jcl --help')" if words else None
     )
     if query == query.upper():
         return name_hint or word_hint
@@ -640,7 +638,7 @@ def _not_found_hint(job: Job, query: str) -> str | None:
 
 
 def _cmd_directory(path: Path, args: argparse.Namespace) -> int:
-    """``lucille jcl analyze DIR [lineage [dot|mermaid]]``: cross-job dataset lineage;
+    """``lu jcl analyze DIR [lineage [dot|mermaid]]``: cross-job dataset lineage;
     ``DIR lint`` and ``DIR --validate`` check every file."""
     bad_glob = glob_pattern_error(args.glob)
     if bad_glob is not None:
@@ -666,7 +664,7 @@ def _cmd_directory(path: Path, args: argparse.Namespace) -> int:
 
 
 def _cmd_lineage(path: Path, args: argparse.Namespace, fmt: str) -> int:
-    """``lucille jcl analyze DIR lineage [dot|mermaid]``, printed in *fmt*."""
+    """``lu jcl analyze DIR lineage [dot|mermaid]``, printed in *fmt*."""
     if fmt not in ("text", "dot", "mermaid"):
         return usage_error(args.prog, f"unknown lineage format: {fmt}")
     stream = load_job_stream(path, **_discovery(args))

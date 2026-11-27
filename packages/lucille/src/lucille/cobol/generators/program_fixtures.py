@@ -481,7 +481,7 @@ class ProgramFixtureGenerator:
         Before, a program with no targetable arm (every arm unreachable,
         fed by a field no boundary writes, or comparing two fields) got a
         bundle with zero scenarios -- asking for more coverage yielded
-        less, and a consumer like lucille mock had nothing to scaffold.
+        less, and a consumer like lu mock had nothing to scaffold.
 
         *ast* may be a :class:`~lucille.cobol.analysis.context.ProgramContext`;
         either way the cross-reference and flow graph are built once for
@@ -1109,7 +1109,7 @@ class ProgramFixtureGenerator:
 
         Never invents a placeholder name: a MOVE to a name that doesn't
         exist in the program's DATA DIVISION fails to compile downstream
-        (lucille mock splices this straight into generated COBOL). Checks
+        (lu mock splices this straight into generated COBOL). Checks
         `boundary.status_field` first (resolved by BoundaryInventoryAnalyzer
         from an explicit `FILE STATUS IS` clause), then falls back to
         `index.file_facts(...)` (a second, independent resolution path) --

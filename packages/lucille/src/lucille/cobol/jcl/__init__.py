@@ -7,10 +7,10 @@ datasets its DD names point at, which program each job step runs, what
 is in the COBOL source, so none of it is knowable from the rest of this
 library -- a ``SELECT INV-FILE ASSIGN TO INVFILE`` says only ``INVFILE``.
 
-The JCL itself is read by the ``lucille jcl`` package (``lucille.jcl``),
+The JCL itself is read by the ``lu jcl`` package (``lucille.jcl``),
 part of the lucille distribution; this package converts its
 model into the shapes below and adds the ``ddname -> dataset`` bindings.  The
-models and bindings import without ``lucille jcl``; parsing needs it.
+models and bindings import without ``lu jcl``; parsing needs it.
 
     >>> from lucille.cobol.jcl import parse_jcl, resolve_dd_bindings
     >>> result = parse_jcl(text, proc_paths=["proclib/"])

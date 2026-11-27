@@ -8,7 +8,7 @@ Two backends share one module-level interface (`ensure_toolchain`,
 
 * `native_toolchain` -- GnuCOBOL on the host, the default: the tree in
   `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2+ `cobc` on PATH, else
-  the one `lucille mock setup` downloads;
+  the one `lu mock setup` downloads;
 * `docker_toolchain` -- the hardened `lucille-cobc-<tag>` container (one per
   lucille version).
 
@@ -17,7 +17,7 @@ default). `auto` is native whenever the native backend can work here: a
 GnuCOBOL is found (`LUCILLE_MOCK_GNUCOBOL_HOME`, a GnuCOBOL 3.2+ `cobc` on
 PATH, or the downloaded tree) or this lucille pins a tree it can download for
 this platform (`gnucobol_download.asset()`). A cobc on PATH older than 3.2
-does not count. `decision()` also says why, for `lucille mock doctor`.
+does not count. `decision()` also says why, for `lu mock doctor`.
 Only otherwise is it Docker, as it was for everyone before 2026-11-20; so
 a lucille with no pinned hashes behaves exactly like the old default instead
 of pointing at a download that cannot succeed. Commands call `active()` at run time
@@ -78,7 +78,7 @@ def decision() -> Selection:
         ignored = f"; ignored {found.describe()}{found.shortfall()}"
     if gnucobol_download.installed_home() is not None:
         return Selection(
-            "native", f"auto: GnuCOBOL downloaded by lucille mock setup{ignored}"
+            "native", f"auto: GnuCOBOL downloaded by lu mock setup{ignored}"
         )
     if gnucobol_download.asset() is not None:
         return Selection(

@@ -1,4 +1,4 @@
-"""`lucille mock affected`: run the suites an edit can break.
+"""`lu mock affected`: run the suites an edit can break.
 
 Finds every suite whose files (the `.cut`, its program, the copybooks
 the program COPYs, `USE REAL CALL` programs) include a changed file,
@@ -10,7 +10,7 @@ is counted but not blamed on the edit.
 `--hook` reads a Claude Code PostToolUse event on stdin: an edit that
 breaks a case exits 2 with the failures on stderr (Claude reads them and
 fixes the edit), and a clean run hands Claude a one-line summary. See
-project/affected.py and .okf/cli.md ("lucille mock affected").
+project/affected.py and .okf/cli.md ("lu mock affected").
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def _run_suite(
     copybook_paths: list[str],
     config: list[str] | None = None,
 ) -> SuiteRun:
-    """`lucille mock run PROGRAM --cut CUT --json` in a child process, with
+    """`lu mock run PROGRAM --cut CUT --json` in a child process, with
     *config* as its `--config` words (default: this process's choice)."""
     from lucille.mock.project.config import config_argv
 
@@ -102,12 +102,12 @@ def _run_suite(
         doc = json.loads(proc.stdout)
     except json.JSONDecodeError:
         tail = (proc.stdout + proc.stderr).strip().splitlines()[-3:]
-        result.problems.append("lucille mock run failed: " + " | ".join(tail))
+        result.problems.append("lu mock run failed: " + " | ".join(tail))
         return result
     for report in doc.get("reports") or []:
         for case in report.get("cases") or []:
             name = str(case.get("name"))
-            if name == "lucille mock run" and case.get("line") is None:
+            if name == "lu mock run" and case.get("line") is None:
                 continue  # the synthetic case for a suite that never ran
             result.cases += 1
             result.ran = True
@@ -199,7 +199,7 @@ def _toolchain_problem() -> str | None:
 
 
 def _cmd_affected(args: argparse.Namespace) -> int:
-    """`lucille mock affected [FILE ...] [--since REF] [--hook] [--list]`.
+    """`lu mock affected [FILE ...] [--since REF] [--hook] [--list]`.
     As a hook, its own crash must never block the agent: exit 1 shows the
     error to the user only."""
     if not args.hook:
@@ -208,7 +208,7 @@ def _cmd_affected(args: argparse.Namespace) -> int:
         return _affected(args)
     except Exception as exc:  # noqa: BLE001 -- a hook never blocks on its own bug
         print(
-            f"lucille mock affected --hook: {type(exc).__name__}: {exc}",
+            f"lu mock affected --hook: {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
         return FINDINGS
@@ -225,7 +225,7 @@ def _affected(args: argparse.Namespace) -> int:
     changed = _changed_files(args, root)
     if changed is None:
         print(
-            "lucille mock affected: not a git work tree; name the changed files",
+            "lu mock affected: not a git work tree; name the changed files",
             file=sys.stderr,
         )
         return FINDINGS
@@ -233,7 +233,7 @@ def _affected(args: argparse.Namespace) -> int:
         if args.json:
             emit({"version": 1, "changed": [], "suites": []}, indent=0)
         elif not args.hook:
-            print("lucille mock affected: no changed programs, copybooks or suites")
+            print("lu mock affected: no changed programs, copybooks or suites")
         return OK
 
     copybook_paths = resolved_copybook_paths(
@@ -251,9 +251,7 @@ def _affected(args: argparse.Namespace) -> int:
 
     problem = _toolchain_problem()
     if problem is not None:
-        message = (
-            f"lucille mock affected: suites not run, no GnuCOBOL toolchain: {problem}"
-        )
+        message = f"lu mock affected: suites not run, no GnuCOBOL toolchain: {problem}"
         if args.json:
             emit({"version": 1, "error": message}, indent=0)
         else:
@@ -351,9 +349,9 @@ def _print_list(args: Any, root: Any, found: Any, suites: Any, skipped: Any) -> 
     for deps in suites + skipped:
         print(f"{_rel(deps.cut, root)} -> {_rel(deps.program, root)}")
     for program in found.uncovered_programs:
-        print(f"lucille mock affected: no suite covers {_rel(program, root)}")
+        print(f"lu mock affected: no suite covers {_rel(program, root)}")
     if not suites and not found.uncovered_programs:
-        print("lucille mock affected: no suite depends on the changed files")
+        print("lu mock affected: no suite depends on the changed files")
     return OK
 
 
@@ -431,13 +429,13 @@ def _report(
     if found.uncovered_programs:
         names = ", ".join(_rel(p, root) for p in found.uncovered_programs)
         uncovered = (
-            f"no lucille mock suite covers {names}, so its behaviour is unchecked; "
-            "`lucille mock init PROGRAM.cbl` writes one with recorded expectations"
+            f"no lu mock suite covers {names}, so its behaviour is unchecked; "
+            "`lu mock init PROGRAM.cbl` writes one with recorded expectations"
         )
 
     if new:
         lines = [
-            f"lucille mock affected: after the change to {edited}, "
+            f"lu mock affected: after the change to {edited}, "
             f"{sum(len(r.failures) or 1 for r in new)} test case(s) that passed "
             "before now fail:",
         ]
@@ -456,13 +454,13 @@ def _report(
     if passed:
         verdict = "no new failures" if pre_existing else "all pass"
         summary = (
-            f"lucille mock affected: ran {len(passed)} suite(s) covering {edited} "
+            f"lu mock affected: ran {len(passed)} suite(s) covering {edited} "
             f"({sum(r.cases for r in passed)} case(s)): {verdict}"
         )
     elif runs:
-        summary = f"lucille mock affected: no suite covering {edited} could run"
+        summary = f"lu mock affected: no suite covering {edited} could run"
     else:
-        summary = f"lucille mock affected: no suite depends on {edited}"
+        summary = f"lu mock affected: no suite depends on {edited}"
     parts = [summary, *notes] + ([uncovered] if uncovered else [])
     text = "; ".join(parts)
     if args.hook:
@@ -484,7 +482,7 @@ def _report(
 def register_affected(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock affected` to the top-level parser."""
+    """Add `lu mock affected` to the top-level parser."""
     parser = subparsers.add_parser(
         "affected",
         help="Run the suites a change to programs or copybooks can break",
@@ -498,10 +496,10 @@ def register_affected(
         ),
         epilog=(
             "examples:\n"
-            "  lucille mock affected                    # working-tree changes vs HEAD\n"
-            "  lucille mock affected copy/CUSTREC.cpy   # one changed copybook\n"
-            "  lucille mock affected --list             # which suites, without running\n"
-            "  lucille mock affected --hook             # Claude Code PostToolUse hook\n"
+            "  lu mock affected                    # working-tree changes vs HEAD\n"
+            "  lu mock affected copy/CUSTREC.cpy   # one changed copybook\n"
+            "  lu mock affected --list             # which suites, without running\n"
+            "  lu mock affected --hook             # Claude Code PostToolUse hook\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

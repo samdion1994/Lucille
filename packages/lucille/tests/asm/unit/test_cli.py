@@ -65,9 +65,7 @@ class TestParse:
 
     def test_unwritable_output(self, program, tmp_path, capsys):
         assert api.main(["parse", str(program), "-o", str(tmp_path)]) == 2
-        assert capsys.readouterr().err.startswith(
-            "lucille asm parse: error: cannot write"
-        )
+        assert capsys.readouterr().err.startswith("lu asm parse: error: cannot write")
 
     def test_negative_indent_is_rejected(self, program, capsys):
         assert api.main(["parse", str(program), "--indent", "-1"]) == 2
@@ -77,7 +75,7 @@ class TestParse:
         missing = tmp_path / "none.asm"
         assert api.main(["parse", str(missing)]) == 2
         assert capsys.readouterr().err == (
-            f"lucille asm parse: error: file not found: {missing}\n"
+            f"lu asm parse: error: file not found: {missing}\n"
         )
 
     def test_failed_parse_exits_two(self, program, monkeypatch, capsys):
@@ -92,7 +90,7 @@ class TestParse:
         assert api.main(["parse", str(program)]) == 2
         out = capsys.readouterr()
         assert out.out == ""
-        assert out.err.startswith(f"lucille asm parse: error: {program}: ")
+        assert out.err.startswith(f"lu asm parse: error: {program}: ")
         assert "boom" in out.err
 
 
@@ -121,7 +119,7 @@ class TestErrorRecovery:
         targets = {d["target"] for d in deps}
         assert "SUBPGM" not in targets
         assert {"OTHER", "MYCOPY"} <= targets
-        assert out.err.startswith(f"lucille asm {verb}: error: {program}: ")
+        assert out.err.startswith(f"lu asm {verb}: error: {program}: ")
         assert "Parser error: bad statement; statement skipped" in out.err
 
     def test_fail_fast(self, program, failing_call, capsys):
@@ -173,9 +171,9 @@ class TestDeps:
         # The library warning comes first; the program's COPY MYCOPY then
         # warns as a member not found.
         assert out.err == (
-            f"lucille asm deps: warning: --macro-path {typo} "
+            f"lu asm deps: warning: --macro-path {typo} "
             "is not an existing directory\n"
-            f"lucille asm deps: warning: {program}: "
+            f"lu asm deps: warning: {program}: "
             "COPY MYCOPY at line 4 not expanded: member not found in the library\n"
         )
 
@@ -189,12 +187,12 @@ class TestDeps:
         assert api.main(argv) == 1
         err = capsys.readouterr().err
         message = (
-            f"lucille asm parse: warning: --macro-path {program} "
+            f"lu asm parse: warning: --macro-path {program} "
             "is not an existing directory\n"
         )
         # Once per entry; the program, given twice, warns of its COPY twice.
         missing = (
-            f"lucille asm parse: warning: {program}: "
+            f"lu asm parse: warning: {program}: "
             "COPY MYCOPY at line 4 not expanded: member not found in the library\n"
         )
         assert err == message + missing * 2
@@ -208,9 +206,9 @@ class TestDeps:
         monkeypatch.setenv("HLASM_MACLIB_PATH", os.pathsep.join([str(good), str(typo)]))
         assert api.main(["deps", str(program)]) == 1
         assert capsys.readouterr().err == (
-            f"lucille asm deps: warning: $HLASM_MACLIB_PATH entry {typo} "
+            f"lu asm deps: warning: $HLASM_MACLIB_PATH entry {typo} "
             "is not an existing directory\n"
-            f"lucille asm deps: warning: {program}: "
+            f"lu asm deps: warning: {program}: "
             "COPY MYCOPY at line 4 not expanded: member not found in the library\n"
         )
 
@@ -239,29 +237,29 @@ class TestDeps:
         data = json.loads(out.out)
         assert {"PROGZ", "MISSING"} <= {d["target"] for d in data["dependencies"]}
         assert data["warnings"] == [message]
-        assert out.err == f"lucille asm deps: warning: {src}: {message}\n"
+        assert out.err == f"lu asm deps: warning: {src}: {message}\n"
 
 
 class TestNotSupported:
     @pytest.mark.parametrize("verb", ["lint", "analyze"])
     @pytest.mark.parametrize("extra", [[], ["x.asm"], ["--help"], ["--anything"]])
     def test_exit_two(self, verb, extra, capsys):
-        assert api.main([verb, *extra], prog="lucille asm") == 2
+        assert api.main([verb, *extra], prog="lu asm") == 2
         out = capsys.readouterr()
         assert out.out == ""
-        assert out.err == f"lucille asm {verb}: error: not yet supported for HLASM\n"
+        assert out.err == f"lu asm {verb}: error: not yet supported for HLASM\n"
 
 
 class TestUsage:
     def test_help_returns_zero(self, capsys):
         assert api.main(["--help"]) == 0
-        assert capsys.readouterr().out.startswith("usage: lucille asm ")
+        assert capsys.readouterr().out.startswith("usage: lu asm ")
 
     @pytest.mark.parametrize("verb", ["parse", "deps"])
     def test_verb_help(self, verb, capsys):
         assert api.main([verb, "--help"]) == 0
         out = capsys.readouterr().out
-        assert out.startswith(f"usage: lucille asm {verb} ")
+        assert out.startswith(f"usage: lu asm {verb} ")
         for flag in (
             "--macro-path",
             "--format",
@@ -273,7 +271,7 @@ class TestUsage:
 
     def test_no_verb_is_a_usage_error(self, capsys):
         assert api.main([]) == 2
-        assert "usage: lucille asm" in capsys.readouterr().err
+        assert "usage: lu asm" in capsys.readouterr().err
 
     def test_unknown_verb(self, capsys):
         assert api.main(["nope"]) == 2
@@ -319,8 +317,8 @@ class TestWarnings:
             "1 statement(s) after END were ignored",
         ]
         assert captured.err == (
-            f"lucille asm deps: warning: {unexpanded}: {_NOT_EXPANDED}\n"
-            f"lucille asm deps: warning: {unexpanded}: "
+            f"lu asm deps: warning: {unexpanded}: {_NOT_EXPANDED}\n"
+            f"lu asm deps: warning: {unexpanded}: "
             "1 statement(s) after END were ignored\n"
         )
 
@@ -328,9 +326,7 @@ class TestWarnings:
         assert api.main(["parse", str(unexpanded)]) == 1
         captured = capsys.readouterr()
         assert json.loads(captured.out)["warnings"][0] == _NOT_EXPANDED
-        assert f"lucille asm parse: warning: {unexpanded}: {_NOT_EXPANDED}" in (
-            captured.err
-        )
+        assert f"lu asm parse: warning: {unexpanded}: {_NOT_EXPANDED}" in (captured.err)
 
     def test_clean_file_has_empty_warnings_and_exits_zero(self, program, capsys):
         assert api.main(["deps", str(program)]) == 0
@@ -373,9 +369,7 @@ class TestUnreadableFile:
         assert api.main([verb, str(program), str(bad)]) == 2
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.startswith(
-            f"lucille asm {verb}: error: cannot read {bad}: "
-        )
+        assert captured.err.startswith(f"lu asm {verb}: error: cannot read {bad}: ")
         assert "Permission denied" in captured.err
         assert "Traceback" not in captured.err
 
@@ -418,4 +412,4 @@ class TestSourceDecodeWarnings:
         assert message.startswith(f"'{path}' has no record separators")
         assert "316 characters" in message
         # #485: the message names the file, so no "<file>: " prefix repeats it.
-        assert captured.err == f"lucille asm {verb}: warning: {message}\n"
+        assert captured.err == f"lu asm {verb}: warning: {message}\n"

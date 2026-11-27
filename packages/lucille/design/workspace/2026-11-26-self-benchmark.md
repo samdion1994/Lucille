@@ -1,11 +1,11 @@
-# `lucille bench`: Enterprise Self-Benchmark Design
+# `lu bench`: Enterprise Self-Benchmark Design
 
 Status: accepted, 2026-11-26.
 
 ## Goal
 
 Enterprise mainframe teams rarely share proprietary COBOL, JCL, PL/I, or HLASM
-checkouts externally. `lucille bench <repo>` gives those teams a single,
+checkouts externally. `lu bench <repo>` gives those teams a single,
 zero-network, strictly read-only command they can run inside an air-gapped
 environment (from source or from the standalone Nuitka executable) to evaluate
 `lucille` on their own codebase in minutes.
@@ -31,7 +31,7 @@ It answers four adoption questions in one pass:
 ## Command Line Contract
 
 ```text
-lucille bench <repo> [--format text|markdown|json] [--out FILE]
+lu bench <repo> [--format text|markdown|json] [--out FILE]
                    [--redact] [--quick] [--floorplan DIR] [--keep-db FILE]
                    [--jobs N] [--suffix-only] [--no-progress]
 ```
@@ -138,6 +138,6 @@ When `--redact` is passed, `redact_report()` transforms the finished
 * `src/lucille/workspace/bench/` (`model.py`, `metrics.py`, `diagnose.py`,
   `runner.py`, `redact.py`, `render.py`, `cli.py`, `__init__.py`).
 * Exported to the CLI controller via `lucille.workspace.api.bench_main`.
-* Routed as top-level command `lucille bench` in `lucille.cli`.
+* Routed as top-level command `lu bench` in `lucille.cli`.
 * Covered by `tests/cli/golden_commands.tsv`, `tests/cli/test_e2e_commands.py`,
   `tests/workspace/bench/`, `.okf/workspace/index.md`, and `docs/general/`.

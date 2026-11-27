@@ -16,7 +16,7 @@ in the same WHEN clause -- and the following WHEN clause(s) entirely --
 got misparsed as flat, top-level paragraph statements instead of staying
 nested inside the EVALUATE.
 
-Observed on GLRECON.cbl (legacy-application corpus) via lucille mock: a
+Observed on GLRECON.cbl (legacy-application corpus) via lu mock: a
 mocked WRITE statement immediately followed by "WHEN +100" (no period
 between them, both inside WHEN 0's body) had its splice span swallow the
 WHEN clause header, because the AST no longer reported the WRITE and the

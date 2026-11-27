@@ -4,11 +4,11 @@ interface (issue #275).
 A subprogram reads its input from, and returns its result through, the
 items its caller passes. The fixture bundle models only boundaries (CALL,
 file, SQL, CICS, DLI, ACCEPT), so a scaffold for such a program used to set
-no input and assert nothing. lucille cobol can now generate the parameters
+no input and assert nothing. lu cobol can now generate the parameters
 itself (`ProgramFixtureGenerator(entry_parameters=True)`: a value row per
 scenario, a stub per field the program writes, and branch scenarios on the
 parameters). `fixture_generator` asks for that when the installed
-lucille cobol supports it; `add_entry_parameters` gives an older one's
+lu cobol supports it; `add_entry_parameters` gives an older one's
 bundle the same shape for every scenario, without the branch targeting,
 and tops up the stubs a newer one's misses.
 """
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 def fixture_generator(rows: int | None) -> Any:
     """A `ProgramFixtureGenerator` that generates the entry parameters
-    itself when the installed lucille cobol knows the keyword."""
+    itself when the installed lu cobol knows the keyword."""
     from lucille.cobol.api import DataGeneratorOptions, ProgramFixtureGenerator
 
     options = DataGeneratorOptions(rows=rows) if rows is not None else None
@@ -42,14 +42,14 @@ def add_entry_parameters(
 ) -> dict[str, Any]:
     """Give every scenario of `bundle` (a `FixtureBundle.to_dict()`) an
     `entry_parameters` fixture and a `stub` expectation per USING field the
-    program writes, the shape newer lucille cobol releases emit themselves.
+    program writes, the shape newer lu cobol releases emit themselves.
     A scenario that already has its fixture keeps it and only gets the
     stubs it lacks: lucille cobol's own (3.1) misses a field written only
     through its level-88s (`SET LK-NEG TO TRUE`). Best effort: a program
     the layout index or xref cannot read keeps the bundle unchanged."""
     try:
         parameters = _entry_parameter_layout(program_path, copybook_paths)
-    except Exception:  # noqa: BLE001 -- older lucille cobol, unreadable layout
+    except Exception:  # noqa: BLE001 -- older lu cobol, unreadable layout
         logger.debug(
             "cannot lay out the ENTRY parameters of %s", program_path, exc_info=True
         )
@@ -127,7 +127,7 @@ def _written_through_redefines(
     index: Any, names: list[str], written: set[str]
 ) -> set[str]:
     """Names of USING fields the program writes through a REDEFINES of them
-    (lucille cobol#907): `MOVE '0000' TO LK-RC-X` with `LK-RC-X REDEFINES
+    (lu cobol#907): `MOVE '0000' TO LK-RC-X` with `LK-RC-X REDEFINES
     LK-RC`, or a move to `01 LK-ALIAS REDEFINES LK-TOTAL`. Each written
     item's byte range marks the elementary items of the USING record it
     overlaps; an ambiguous offset is left out."""

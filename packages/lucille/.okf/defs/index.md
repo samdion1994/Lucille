@@ -35,7 +35,7 @@ Or call one parser directly: `parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`,
 `parse_psb`, `parse_acb`. `link_ims(members)` cross-checks IMS reports
 ([IMS cross-check](#ims-cross-check-link_ims)).
 
-On the command line, `lucille defs FILE [--kind csd|bms|ddl|dbd|psb|acb]
+On the command line, `lu defs FILE [--kind csd|bms|ddl|dbd|psb|acb]
 [--strict]` prints `{"source_file", **report.to_dict(), "caveats"}` (for `dbd`, `psb`
 and `acb`, `//` and `/*` records are blanked first, so a gen job reads as its
 SYSIN; `caveats` sums the warnings up: "N DELETE or REMOVE statement(s) not
@@ -43,7 +43,7 @@ applied ...: what they delete or remove is still listed" for the CSD reader's
 unapplied DELETE / REMOVE warnings, "N statement(s) not read or out of place
 ...; what they define is not in this report" for the rest, #496) (exit 2 when no kind
 is detected, 1 with `--strict` when there are warnings;
-`lucille.workspace`'s `cli/defs.py`, run inside the cobol command line, which owns the shared output flags; see [../workspace/index.md](../workspace/index.md)). `lucille defs --link FILE...
+`lucille.workspace`'s `cli/defs.py`, run inside the cobol command line, which owns the shared output flags; see [../workspace/index.md](../workspace/index.md)). `lu defs --link FILE...
 [--kind dbd|psb|acb] [--strict]` reads every file as an IMS member (detected;
 without `--kind`, every file is read by the DBD, PSB and ACBGEN parsers alike
 after its `//` and `/*` records are blanked, and each that finds something is

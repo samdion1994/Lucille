@@ -34,7 +34,7 @@ mcp = ["mcp>=1.10,<2"]
 profiling = ["psutil>=5.9"]
 
 [project.scripts]
-lucille = "lucille.cli:run"
+lu = "lucille.cli:run"
 
 [project.urls]
 Repository = "https://github.com/Landparty/lucille"

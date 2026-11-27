@@ -857,7 +857,7 @@ def _no_home_but_the_download(monkeypatch) -> None:
 
 
 def test_setup_with_a_tree_in_place_drops_a_stale_sentinel(release, monkeypatch):
-    """S1 (c) through `lucille mock setup` / `ensure_toolchain`: the tree in
+    """S1 (c) through `lu mock setup` / `ensure_toolchain`: the tree in
     place goes through `install`'s no-op return, which drops it."""
     from lucille.mock.runtime import native_toolchain
 
@@ -902,7 +902,7 @@ def test_the_doctor_and_dashboard_probe_writes_nothing(release, monkeypatch):
             writes.setattr(owner, name, no_write)
         assert native_toolchain.gnucobol_home() == home
         source = native_toolchain.home_source(home)
-        assert source == "downloaded by lucille mock setup"
+        assert source == "downloaded by lu mock setup"
         assert native_toolchain._relocated(home)
         assert dl.installed_home() == home
     assert (home / dl._VERIFIED).is_file()

@@ -15,7 +15,7 @@ says why it is there. Most of the debt is in the **verification
 plumbing**, not the code. Several guards exist but don't check what they
 look like they check:
 
-- The unit tier **fails to collect** on the lucille cobol version in the
+- The unit tier **fails to collect** on the lu cobol version in the
   lockfile.
 - mypy passes in CI only because CI doesn't install the dependency whose
   types it should check.
@@ -31,10 +31,10 @@ source commits.
 
 | # | Item | Category | I | R | E | Score |
 |---|------|----------|---|---|---|-------|
-| 1 | Unit tier fails collection on locked lucille cobol 3.1.1 | Test | 4 | 5 | 1 | **45** |
-| 2 | lucille cobol floor `>=1.7.7` is never tested; 14 compat shims carried for it | Dependency | 3 | 4 | 1 | **35** |
+| 1 | Unit tier fails collection on locked lu cobol 3.1.1 | Test | 4 | 5 | 1 | **45** |
+| 2 | lu cobol floor `>=1.7.7` is never tested; 14 compat shims carried for it | Dependency | 3 | 4 | 1 | **35** |
 | 3 | Docker integration and cross-platform tiers have no CI home (4 Windows failures today) | Test / Infra | 3 | 5 | 2 | **32** |
-| 4 | CI mypy can't see lucille cobol types: 26 hidden errors | Code / Infra | 3 | 4 | 2 | **28** |
+| 4 | CI mypy can't see lu cobol types: 26 hidden errors | Code / Infra | 3 | 4 | 2 | **28** |
 | 5 | Lint tools unpinned in CI; ruff and black both configured | Dependency / Infra | 2 | 2 | 1 | **20** |
 | 6 | `cli/main.py`: 6,779 lines, `build_parser` alone is 1,263 | Code / Arch | 5 | 3 | 4 | **16** |
 | 7 | `dsl/generator.py`: 5,402 lines, 136 top-level functions | Code / Arch | 5 | 3 | 4 | **16** |
@@ -46,11 +46,11 @@ source commits.
 
 ---
 
-### 1. Unit tier fails collection on the locked lucille cobol (45)
+### 1. Unit tier fails collection on the locked lu cobol (45)
 
 `tests/unit/test_open_modes.py:13` does an unguarded
 `from lucille.cobol.analysis.constraints import StatementSite`. That name
-doesn't exist in lucille cobol 3.1.1, the version `uv.lock` resolves and
+doesn't exist in lu cobol 3.1.1, the version `uv.lock` resolves and
 the latest on PyPI. Line 28 of the file tries to skip when `open_modes` is
 missing, but the import fails before the skip can run, so pytest **stops
 the whole `tests/mock/unit` run** with one collection error. The file came in
@@ -58,7 +58,7 @@ with `d3ff8aa` (generate: mock OPEN per mode).
 
 - **Why it matters:** `cobol-parser-compat` is the only CI job that runs
   tests, and it runs exactly `pytest tests/unit` against PyPI
-  lucille cobol. So it should currently be red, and every other unit-test
+  lu cobol. So it should currently be red, and every other unit-test
   signal is hidden until it's fixed. I couldn't confirm the CI status
   because `gh` isn't authenticated here.
 - **Fix (≈15 min):** use `pytest.importorskip`, or wrap the import in
@@ -68,7 +68,7 @@ with `d3ff8aa` (generate: mock OPEN per mode).
 
 ### 2. Untested dependency floor and the shims it requires (35)
 
-`pyproject.toml` declares `lucille cobol>=1.7.7,!=1.8.2,<4`, which spans
+`pyproject.toml` declares `lu cobol>=1.7.7,!=1.8.2,<4`, which spans
 three major versions. Every environment (the lockfile, CI, local) installs
 3.1.1. The comment block that justifies the range is 40 lines long and
 growing. Supporting the old floor costs 14 `ImportError`/`AttributeError`
@@ -78,7 +78,7 @@ tests gated on `requires_universal_config`. Nothing exercises the fallback
 paths, so they are dead code in practice and broken code in theory.
 
 - **Why it matters:** users on 1.7.x-2.x get paths nobody has run. Each
-  new lucille cobol feature adds another shim and another paragraph to the
+  new lu cobol feature adds another shim and another paragraph to the
   comment.
 - **Fix (≈half a day):** raise the floor to the oldest version actually
   tested (3.1), delete the shims and their skip markers, and replace the
@@ -108,7 +108,7 @@ audit to report it.
     just a test bug.
   - `test_step_suite_keeps_one_case_and_declares_the_files`: the generated
     `USE REAL FILE ... FROM` path is missing. It looks like a path
-    separator problem in `lucille mock job`.
+    separator problem in `lu mock job`.
   - `test_docker_exec_output_is_read_in_bounded_memory`: the test expects
     `\n` and gets `\r\n`.
   - `test_client_speaks_the_runner_api`: the test expects an HTTP 401 and
@@ -132,7 +132,7 @@ callable" ×7, `CobolProgram` arg-type mismatches, missing attributes.
 `analysis/mock_surface.py` (3) and `runtime/native_toolchain.py` (3) are
 the worst.
 
-- **Why it matters:** the boundary with lucille cobol is the most fragile
+- **Why it matters:** the boundary with lu cobol is the most fragile
   edge in the project, as items 1 and 2 show, and it's the one place the
   type checker is switched off. `py.typed` also promises downstream users
   annotations that aren't checked.
@@ -250,7 +250,7 @@ doesn't collect and the integration tier never runs.
 
 **Phase 2: close the dependency seam (next 1-2 weeks, ≈1-2 days).** Items
 2 and 4. Decide the floor, delete the shims, and turn mypy on against the
-real lucille cobol. Add item 9 while the matrix is open.
+real lu cobol. Add item 9 while the matrix is open.
 
 **Phase 3: split the hotspots (ongoing, one slice per feature PR).** Items
 6, 7 and 10. Rule: *a PR that adds a subcommand or a generator family
@@ -263,7 +263,7 @@ the cost over the work that already touches those files.
 
 All four phases are done on branch `claude/tech-debt-repo-4cc261`. Final
 state of that branch: ruff check and ruff format are clean, mypy is clean
-on 153 files against the real lucille cobol, and `tests/mock/unit` is **3430
+on 153 files against the real lu cobol, and `tests/mock/unit` is **3430
 passed, 21 skipped, 0 failed**, with 87.43% coverage. The integration tier
 collects all 275 tests, but it was not run, because there is no Docker
 daemon on the audit machine; it now runs nightly in CI.
@@ -273,7 +273,7 @@ daemon on the audit machine; it now runs nightly in CI.
 | 1 | Unit tier collection error | Fixed. The `StatementSite` probe is guarded, and the one assertion that needs unreleased parser behaviour skips. |
 | 2 | Untested floor, version shims | Floor raised to `>=3.1.1,<4`. The shims are deleted from `mock_surface`, `config`, `_lines` and `test_report`, along with the always-true test probes. Probes stay only for behaviour newer than any published release. The nightly `cobol-parser-range` job runs both ends of the range. |
 | 3 | No CI home for integration and cross-platform | `unit` runs on every push/PR (ubuntu 3.11-3.14, windows, macos), and `integration` runs nightly. All four Windows failures are fixed. One was a **real bug**: on Windows, a timed-out runner job killed only the direct child, so the compiler kept running. It now uses `taskkill /T`, and the test's liveness check no longer kills the process it probes. |
-| 4 | CI mypy blind to lucille cobol | The lint job installs from the lockfile. The 26 errors are fixed with no new `type: ignore`. Three of them were real `None`-AST crash paths, in `generate`, `checks` and `job` steps. |
+| 4 | CI mypy blind to lu cobol | The lint job installs from the lockfile. The 26 errors are fixed with no new `type: ignore`. Three of them were real `None`-AST crash paths, in `generate`, `checks` and `job` steps. |
 | 5 | Unpinned lint tools, two formatters | CI installs with `uv sync --locked`. black is replaced by `ruff format` (45 files reformatted). |
 | 6 | `cli/main.py` god module | Down from 6,779 to 1,698 lines. Commands now live in `cli/commands/` (18 modules) and shared helpers in `cli/_common.py`. An AST comparison confirmed no definition changed (one deliberate exception: `_cmd_init` imports `build_parser` lazily). `--help` output for all 25 parsers is byte-identical. `build_parser` itself stayed whole. |
 | 7 | `dsl/generator.py` | Now the `dsl/generator/` package: 14 modules, the largest 854 lines, no import cycles. All 177 definitions are AST-identical. Existing import paths still work through re-exports. |

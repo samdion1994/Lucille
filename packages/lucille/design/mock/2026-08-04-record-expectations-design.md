@@ -1,4 +1,4 @@
-# lucille mock — `run --record-expectations` (golden/characterization mode)
+# lu mock — `run --record-expectations` (golden/characterization mode)
 
 Date: 2026-08-04
 Status: proposed
@@ -27,10 +27,10 @@ three tiers (`src/lucille/cobol/generators/program_fixtures.py`,
   fold refuses to guess at (a loop-computed total, a value read from a
   mocked `CALL`'s OUT parameter, ...). lucille cobol's own plan is explicit
   that these become "a `*>` comment, never as a live assertion" — the
-  generator that will consume this bundle (lucille mock `generate
-  --with-data`, lucille cobol Phase 8 / this repo's own next phase) is
+  generator that will consume this bundle (lu mock `generate
+  --with-data`, lu cobol Phase 8 / this repo's own next phase) is
   expected to emit each tier-3 stub as an inert comment next to where a
-  real `EXPECT` would go, precisely because lucille cobol has no way to know
+  real `EXPECT` would go, precisely because lu cobol has no way to know
   the right value and asserting a wrong one is worse than asserting
   nothing.
 
@@ -43,12 +43,12 @@ right now, so future changes are checked against that recording (the same
 shape as Jest's `--updateSnapshot` or Python's `syrupy`, applied to COBOL
 boundary behavior instead of object trees).
 
-`lucille mock run --record-expectations` closes it: run the suite once,
+`lu mock run --record-expectations` closes it: run the suite once,
 capture the real runtime value behind every still-open stub in the
 `.cut` file, and rewrite the file with those stubs turned into real
 `EXPECT` lines. It is intentionally the **only** piece of this that lives
-in lucille mock — lucille cobol's plan says so explicitly ("Keep it out of
-lucille cobol entirely"), because turning an *observed* value into an
+in lu mock — lucille cobol's plan says so explicitly ("Keep it out of
+lu cobol entirely"), because turning an *observed* value into an
 *asserted* one is a test-authoring decision about a `.cut` file, not
 something the static generator should ever do on its own.
 
@@ -59,7 +59,7 @@ something the static generator should ever do on its own.
   an ordinary `*>` comment (parses today with zero grammar changes — the
   DSL parser already ignores `*>` lines outside a `MOCK` body), carrying
   just enough structure for this feature's own text scanner to find it.
-- `lucille mock run --record-expectations`: runs the exact same
+- `lu mock run --record-expectations`: runs the exact same
   parse → splice → compile → run pipeline `run` already does (no new
   refusal rules, no new compile mode), with one addition — every stub
   comment inside an ordinary (non-`PROVIDER`) `TESTCASE` gets a matching
@@ -106,7 +106,7 @@ something the static generator should ever do on its own.
 - Re-recording a value that already has a real `EXPECT` line, whether that
   line was hand-written or produced by an earlier `--record-expectations`
   run. To refresh a recorded value, regenerate the stub (re-run
-  `lucille mock generate --with-data`, or hand-delete the `EXPECT` line and
+  `lu mock generate --with-data`, or hand-delete the `EXPECT` line and
   replace it with a `*> STUB EXPECT ...` comment) and record again. A
   finer-grained `--force`/`--update` mode is a plausible fast-follow, not
   needed for v1's core value (turning silence into a checked assertion at
@@ -151,7 +151,7 @@ TESTCASE "CALC-TOTALS boundaries: CALL DISCOUNT"
 
 ### Why a raw-text scanner, not a grammar addition
 
-`lucille mock collect --cut PATH` parses a `.cut` file with no `.cbl` argument
+`lu mock collect --cut PATH` parses a `.cut` file with no `.cbl` argument
 at all (`.okf/mock/cli.md`), and every other subcommand shares one `parse_cut()`
 → `MockTestSuite` path. Teaching the grammar about stub comments would mean
 either giving `MockTestCase` a new field every consumer (`collect`, `lint`,
@@ -352,7 +352,7 @@ output, coverage, and trace all behave exactly as they do for a plain
 `run`; recording is a side channel, not a replacement mode):
 
 ```
-lucille mock run: --record-expectations: recorded 2, skipped 1
+lu mock run: --record-expectations: recorded 2, skipped 1
   recorded WS-NET-TOTAL (line 42) = 145.50
   recorded WS-DISCOUNT-CODE (line 43) = 5
   skipped WS-DEBUG-COUNTER (line 61): case crashed before reaching the record point
@@ -369,7 +369,7 @@ subset of stubs shouldn't fail a CI job over the ones it didn't touch.
 ### CLI
 
 ```
-lucille mock run <program> --cut PATH --record-expectations [... existing run flags]
+lu mock run <program> --cut PATH --record-expectations [... existing run flags]
 ```
 
 One new `store_true` flag on the existing `run` subcommand (not a new

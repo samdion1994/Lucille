@@ -3,8 +3,8 @@
 :func:`lint_paths` and :func:`validate_paths` take files and directories and
 return one :class:`FileReport` per file; :func:`reports_to_sarif`,
 :func:`reports_to_dict` and :func:`format_reports` render them.  The
-``lucille jcl lint`` console script (:func:`lint_main`) is built on them, as are
-``lucille jcl lint DIR`` and ``lucille jcl check syntax DIR``.
+``lu jcl lint`` console script (:func:`lint_main`) is built on them, as are
+``lu jcl lint DIR`` and ``lu jcl check syntax DIR``.
 """
 
 from __future__ import annotations
@@ -391,7 +391,7 @@ def write_output(text: str, output: str | None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# lucille jcl lint
+# lu jcl lint
 # ---------------------------------------------------------------------------
 
 
@@ -471,7 +471,7 @@ def _build_lint_parser(prog: str | None = None) -> argparse.ArgumentParser:
 
 
 #: The program name in usage lines; ``lucille`` sets it.
-LINT_PROG = "lucille jcl lint"
+LINT_PROG = "lu jcl lint"
 
 
 def render_reports(
@@ -499,7 +499,7 @@ def emit_or_error(
 
 
 def lint_main(argv: list[str] | None = None, prog: str | None = None) -> int:
-    """``lucille jcl lint PATH...``: lint files and directories (exit 0/1; 2 on a
+    """``lu jcl lint PATH...``: lint files and directories (exit 0/1; 2 on a
     bad configuration, a missing path, or nothing to lint). *prog* names the
     command in usage lines (default :data:`LINT_PROG`)."""
     parser = _build_lint_parser(prog)

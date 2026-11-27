@@ -1,15 +1,15 @@
-# `lucille cobol analyze`: one program
+# `lu cobol analyze`: one program
 
 Analyzers that look at a single program.
 
 [Back to the COBOL index](README.md) · [All commands](../README.md)
 
-## `lucille cobol analyze`
+## `lu cobol analyze`
 
 Runs every single-program analyzer and prints a short report with a grade.
 
 ```bash
-lucille cobol analyze tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-31:
@@ -54,12 +54,12 @@ lucille cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze dead-code`
+## `lu cobol analyze dead-code`
 
 Finds paragraphs and sections that nothing can reach.
 
 ```bash
-lucille cobol analyze dead-code tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze dead-code tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-29:
@@ -86,12 +86,12 @@ lucille cobol analyze dead-code tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol analyze unused-variables`
+## `lu cobol analyze unused-variables`
 
 Finds data items that are declared but never used.
 
 ```bash
-lucille cobol analyze unused-variables tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze unused-variables tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
@@ -130,12 +130,12 @@ lucille cobol analyze unused-variables tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze program-flow`
+## `lu cobol analyze program-flow`
 
 Shows the paragraphs of a program and which ones call (`PERFORM`) which.
 
 ```bash
-lucille cobol analyze program-flow tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze program-flow tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-29:
@@ -176,12 +176,12 @@ lucille cobol analyze program-flow tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze complexity`
+## `lu cobol analyze complexity`
 
 Measures how complex each paragraph is (cyclomatic complexity and similar counts).
 
 ```bash
-lucille cobol analyze complexity tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze complexity tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 29-32:
@@ -223,12 +223,12 @@ lucille cobol analyze complexity tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze redundancy`
+## `lu cobol analyze redundancy`
 
 Combines the dead-code and unused-variable results into one cleanup list.
 
 ```bash
-lucille cobol analyze redundancy tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze redundancy tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
@@ -267,12 +267,12 @@ lucille cobol analyze redundancy tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze io-sequence`
+## `lu cobol analyze io-sequence`
 
 Checks that files are opened before they are read or written, and closed afterwards.
 
 ```bash
-lucille cobol analyze io-sequence tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze io-sequence tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 29:
@@ -300,12 +300,12 @@ lucille cobol analyze io-sequence tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol analyze dynamic-calls`
+## `lu cobol analyze dynamic-calls`
 
 Lists every `CALL` and says whether the target is a literal or a variable.
 
 ```bash
-lucille cobol analyze dynamic-calls tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze dynamic-calls tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 40:
@@ -330,12 +330,12 @@ lucille cobol analyze dynamic-calls tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol analyze language-env`
+## `lu cobol analyze language-env`
 
 Reports use of IBM Language Environment services (`CEE...` calls).
 
 ```bash
-lucille cobol analyze language-env tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze language-env tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Output:**
@@ -355,12 +355,12 @@ lucille cobol analyze language-env tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol analyze ims-dli`
+## `lu cobol analyze ims-dli`
 
 Reports IMS DL/I database calls (`CBLTDLI`, `EXEC DLI`) in a program.
 
 ```bash
-lucille cobol analyze ims-dli tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze ims-dli tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Output:**
@@ -378,12 +378,12 @@ lucille cobol analyze ims-dli tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol analyze data-items`
+## `lu cobol analyze data-items`
 
 Lists the data items of a program with their level, picture and size.
 
 ```bash
-lucille cobol analyze data-items tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze data-items tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
@@ -426,12 +426,12 @@ lucille cobol analyze data-items tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze signature`
+## `lu cobol analyze signature`
 
 Shows how a program is called: its `USING` parameters and which ones it never touches.
 
 ```bash
-lucille cobol analyze signature tests/cobol/samples/lineage/SUBPGM.cbl
+lu cobol analyze signature tests/cobol/samples/lineage/SUBPGM.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/SUBPGM.cbl`](../../tests/cobol/samples/lineage/SUBPGM.cbl), lines 6-11:
@@ -473,12 +473,12 @@ lucille cobol analyze signature tests/cobol/samples/lineage/SUBPGM.cbl
 ...
 ```
 
-## `lucille cobol analyze xref`
+## `lu cobol analyze xref`
 
 Builds a cross-reference of every name and where it is defined and used.
 
 ```bash
-lucille cobol analyze xref tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze xref tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 24-26:
@@ -519,12 +519,12 @@ lucille cobol analyze xref tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze business-rules`
+## `lu cobol analyze business-rules`
 
 Extracts the business rules (conditions and calculations) as plain entries.
 
 ```bash
-lucille cobol analyze business-rules tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze business-rules tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-33:
@@ -567,12 +567,12 @@ lucille cobol analyze business-rules tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol analyze lineage`
+## `lu cobol analyze lineage`
 
 Traces where one field gets its value and where its value goes.
 
 ```bash
-lucille cobol analyze lineage tests/cobol/samples/lineage/WRITER.cbl --field WS-FEE
+lu cobol analyze lineage tests/cobol/samples/lineage/WRITER.cbl --field WS-FEE
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-38:
@@ -620,12 +620,12 @@ lucille cobol analyze lineage tests/cobol/samples/lineage/WRITER.cbl --field WS-
 ...
 ```
 
-## `lucille cobol analyze diff`
+## `lu cobol analyze diff`
 
 Compares two versions of a program by behaviour: what changed, not which lines moved.
 
 ```bash
-lucille cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/samples/lineage/READER.cbl
+lu cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/samples/lineage/READER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 2:
@@ -668,12 +668,12 @@ lucille cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/sa
 ...
 ```
 
-## `lucille cobol analyze le-info`
+## `lu cobol analyze le-info`
 
 Shows the call signature of an IBM Language Environment service or COBOL intrinsic function (a built-in reference, no file needed).
 
 ```bash
-lucille cobol analyze le-info CEEDAYS
+lu cobol analyze le-info CEEDAYS
 ```
 
 **Output:**

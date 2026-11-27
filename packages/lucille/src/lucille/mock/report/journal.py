@@ -1,10 +1,10 @@
 """The assistant's step journal: what was done, why, and what came of it.
 
-`lucille mock report` can recompute everything a tool decides (which cases
+`lu mock report` can recompute everything a tool decides (which cases
 pass, which mutants survive), but not what the assistant that built the
 suite decided along the way -- which paragraph it started with, why it
 parked one, which business rule an EXPECT came from. The `cobol-test`
-skill records each of those as one JSON line with `lucille mock journal`,
+skill records each of those as one JSON line with `lu mock journal`,
 and the report shows them as a timeline next to its own computed steps.
 
 One JSON object per line, appended, never rewritten:
@@ -33,7 +33,7 @@ class JournalError(Exception):
 
 def default_journal_path(cut_path: Path) -> Path:
     """`.lucille/<cut stem>.journal.jsonl` next to the `.cut`: one
-    journal per suite, found by `lucille mock report` without any flag (see
+    journal per suite, found by `lu mock report` without any flag (see
     `report.artifacts`; a journal still at its old place next to the
     `.cut` keeps being used)."""
     from lucille.mock.report.artifacts import journal_path
@@ -88,7 +88,7 @@ _ENTRY_FIELDS = ("step", "summary", "status", "command", "decision")
 
 
 def parse_batch(text: str) -> list[dict[str, Any]]:
-    """Entries for `lucille mock journal --from`: a JSON array of objects, or
+    """Entries for `lu mock journal --from`: a JSON array of objects, or
     one object per line (the journal's own format; its `time` is kept, and
     an entry without one gets the append time). Every entry is checked
     before any is written, so a bad line appends nothing rather than half a

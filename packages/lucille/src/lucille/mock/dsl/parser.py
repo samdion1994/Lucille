@@ -344,7 +344,7 @@ def _plain_blanks(line: str) -> str:
     regexes read them as blanks, but a MOCK body line is spliced
     verbatim, and cobc does not: `MOVE<NBSP>7 TO WS-B` passed lint and
     then failed the compile ("'MOVE 7' is not defined"), reported as a
-    lucille mock bug. Inside a literal the character is data and is kept."""
+    lu mock bug. Inside a literal the character is data and is kept."""
     if line.isascii():
         return line
     out: list[str] = []
@@ -870,7 +870,7 @@ _COBOL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 
 def _upper_cobol_name(name: str) -> str:
     """A paragraph or section name as the analysis knows it. COBOL names are
-    case-insensitive and lucille cobol upper-cases paragraph and section
+    case-insensitive and lu cobol upper-cases paragraph and section
     names, so `PERFORM read-one` must find `READ-ONE` (issue #164) -- the
     same rule bare MOCK/VERIFY keys already follow. Anything that is not a
     plain COBOL word (a `{Column}` token, which `_reject_name_placeholder`
@@ -1359,7 +1359,7 @@ class _CutParser:
         if unknown_resp:
             raise CutParseError(
                 f"line {line_no}: DFHRESP({unknown_resp[0]}) is not a "
-                f"CICS response condition lucille mock knows -- use a "
+                f"CICS response condition lu mock knows -- use a "
                 f"condition name from the EIBRESP table (NORMAL, "
                 f"NOTFND, ENDFILE, ...) or the numeric RESP value"
             )

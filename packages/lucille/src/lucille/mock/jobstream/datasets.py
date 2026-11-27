@@ -6,7 +6,7 @@ mock generate --real-files`: with `scenarios="all"` every scenario's records one
 after another (both arms of each IF the program tests on its input, the
 values either side of each comparison, the smallest and largest values the
 PICTUREs allow, plus the happy path's random records); with `"happy"` only
-the happy path's random records. Used by `lucille mock datasets` and by `app
+the happy path's random records. Used by `lu mock datasets` and by `app
 init` (the module's outside datasets).
 """
 
@@ -60,7 +60,7 @@ def program_files(
     scenarios: str = "all",
 ) -> ProgramFiles:
     """Generate every sequential file `source` reads (see the module
-    docstring). `command` is the lucille mock CLI, run in-process."""
+    docstring). `command` is the lu mock CLI, run in-process."""
     from lucille.mock.analysis.dependencies import ddname_of_assign
     from lucille.mock.jobstream.runner import _quiet
 
@@ -97,7 +97,7 @@ def program_files(
             code = _quiet(command, argv)
         if code != 0:
             last = [line for line in log.getvalue().splitlines() if line.strip()]
-            out.error = last[-1] if last else f"lucille mock generate exited {code}"
+            out.error = last[-1] if last else f"lu mock generate exited {code}"
             return out
         found: dict[str, list[tuple[int, Path]]] = {}
         for path in (Path(tmp) / "data").rglob("*.dat"):
@@ -155,7 +155,7 @@ def dd_open_modes(source: Path, copybook_paths: list[Path]) -> dict[str, set[str
 @dataclass
 class WrittenDataset:
     name: str  # the file written (a DSN, or a DD name for a program)
-    how: str  # all | branches | happy (lucille cobol scenarios) | lines
+    how: str  # all | branches | happy (lu cobol scenarios) | lines
     size: int  # bytes
     source: str  # the program, or the step that reads it first
 

@@ -212,7 +212,7 @@ PROCESS OPT
 
 
 def _run_cli(argv: list[str]) -> None:
-    with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+    with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
         main()
 
 

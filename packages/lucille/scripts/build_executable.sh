@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Builds a single-file, source-free `lucille` executable with Nuitka.
+# Builds a single-file, source-free `lu` executable with Nuitka.
 #
-# Compiles every lucille language and lucille mock straight to machine code in
+# Compiles every lucille language and lu mock straight to machine code in
 # one pass (Nuitka follows the import graph), so the end user gets one
 # binary and never runs pip/uv against the private repository. It takes the
-# same arguments as the `lucille` console script (`lucille mock run ...`,
-# `lucille cobol analyze ...`).
+# same arguments as the `lu` console script (`lu mock run ...`,
+# `lu cobol analyze ...`).
 #
 # Every non-.py file the package resolves via Path(__file__) needs its own
 # --include-data-* flag: Nuitka does not read the wheel's file list, so a

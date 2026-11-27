@@ -2,7 +2,7 @@
 
 **Produced by:** `lucille.cobol.generators.ProgramFixtureGenerator` (`generate`,
 `generate_with_scenarios`, and their `_from_file` counterparts) — backs the
-`lucille cobol generate fixtures` CLI subcommand.
+`lu cobol generate fixtures` CLI subcommand.
 **Consumed by:** lucille mock's `generate --with-data` (Phase 8 of the
 `gen-fixtures` program-scoped test-data initiative; see
 [`design/cobol/plans/2026-08-02-program-data-generation-design.md`](plans/2026-08-02-program-data-generation-design.md)).
@@ -607,7 +607,7 @@ holds for `Scenario.verification` (2026-09-04), which is absent entirely in
 `mode="happy"`, and for `Scenario.entry_parameters` (2026-10-21), absent
 unless `entry_parameters=True`. A consumer
 that only reads keys it knows about is unaffected by a bundle produced by a
-newer `lucille.cobol` gaining one more key. Phase 8 (lucille mock integration)
+newer `lucille.cobol` gaining one more key. Phase 8 (lu mock integration)
 checks `bundle_version` before consuming a bundle and fails closed on an
 unrecognized value rather than guessing at a schema that changed underneath
 it — this is the reason the field exists at all rather than being inferred

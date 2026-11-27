@@ -1,4 +1,4 @@
-# lucille mock AI skills — design
+# lu mock AI skills — design
 
 **Date:** 2026-08-11
 **Status:** approved for planning
@@ -9,10 +9,10 @@ lucille mock's `.cut` DSL and CLI are documented (README, `docs/mock/options-ref
 `.okf/mock/`), but nothing packages that knowledge for an AI coding assistant to
 use directly. Two distinct audiences want this:
 
-1. **End users** — COBOL developers who install lucille mock (`uv tool install
+1. **End users** — COBOL developers who install lu mock (`uv tool install
    git+https://...`) and want Claude Code to help write `.cut` test files,
    run them, and interpret refusals/failures.
-2. **lucille mock contributors** — people changing lucille mock's own source, who
+2. **lu mock contributors** — people changing lucille mock's own source, who
    want Claude Code oriented into the `.okf/mock/` knowledge bundle and its
    load-bearing gotchas before touching the splicer/DSL/CLI internals.
 
@@ -65,7 +65,7 @@ rather than a new top-level `src/lucille/mock/skills/` — setuptools'
 `[tool.setuptools.package-data]` only applies glob patterns under a
 package it actually discovered (one with `__init__.py`), and a new
 directory with no `__init__.py` of its own wouldn't be found by
-`packages.find`'s `include = ["lucille mock*"]`. This mirrors how the
+`packages.find`'s `include = ["lu mock*"]`. This mirrors how the
 Dockerfile (`src/lucille/mock/runtime/docker/`) and dashboard assets
 (`src/lucille/mock/web/static/`) are packaged: a plain data subdirectory nested
 under a real package.
@@ -102,7 +102,7 @@ back on.
 ### CLI subcommand
 
 ```
-lucille mock skills install [--project] [--force]
+lu mock skills install [--project] [--force]
 ```
 
 New `src/lucille/mock/cli/skills_cmd.py`, wired into `cli/main.py` via the
@@ -115,7 +115,7 @@ every other `_cmd_*`.
 - **`--project`:** write to `./.claude/skills/mockymock` instead, so a team
   can commit it for shared use.
 - **`--force`:** required to overwrite an existing target; without it, the
-  command refuses with `lucille mock skills install: <path> already exists;
+  command refuses with `lu mock skills install: <path> already exists;
   use --force to overwrite` and exits 1 — fail-closed, consistent with
   lucille mock's stated design goal, and it won't silently clobber a user's
   local edits to the installed copy.
@@ -131,10 +131,10 @@ every other `_cmd_*`.
 ### Docs to update
 
 - README: new `## AI assistant skill` section near Installation,
-  describing `lucille mock skills install`.
+  describing `lu mock skills install`.
 - `docs/mock/options-reference.md`: new `skills` entry in the subcommand list
   and table (now twelve subcommands).
-- `.okf/mock/cli.md`: new `## lucille mock skills` subsection documenting the flow,
+- `.okf/mock/cli.md`: new `## lu mock skills` subsection documenting the flow,
   plus a `log.md` entry.
 
 ### Testing
@@ -151,7 +151,7 @@ Unit test (mirroring `tests/mock/unit/test_cli_dashboard.py`'s style) covering:
 
 ## Out of scope
 
-- No `lucille mock skills uninstall`/`list` — a single `install` command is
+- No `lu mock skills uninstall`/`list` — a single `install` command is
   enough for v1; removal is `rm -rf` on a path the install command already
   printed.
 - No auto-install on first `run`/`generate` — writing outside the project

@@ -7,15 +7,15 @@ do it*.
 Find out which mode you're in before you start, once per session:
 
 ```bash
-lucille mock skills mode
+lu mock skills mode
 ```
 
 It prints the active mode, where it came from (a project config file, or
 the built-in default), and the same contract this file describes.
-`lucille mock doctor` reports it too, on the `AI assistant mode` line -- so
+`lu mock doctor` reports it too, on the `AI assistant mode` line -- so
 if you're already running `doctor` in step 0, you have it.
 
-`lucille mock skills mode --json` is the machine-readable form, if you'd
+`lu mock skills mode --json` is the machine-readable form, if you'd
 rather parse it than read it.
 
 ## The three modes
@@ -34,7 +34,7 @@ you bring back to the developer.
 
 The developer is at the keyboard and wants to see each step before it
 happens. Typical when the COBOL is unfamiliar, the program is
-production-critical, or they're learning lucille mock by watching.
+production-critical, or they're learning lu mock by watching.
 
 - **Before every command and every edit**: say what it is, which
   paragraph it's for, and what you expect to learn. Then wait.
@@ -56,7 +56,7 @@ Next: 2000-POST-PAYMENT (inserts the DL/I payment segment when a claim
 was found). I'd like to run it on its own to see what the ISRT does with
 an empty mock body:
 
-    lucille mock run CLAIMSEG.cbl --cut CLAIMSEG.cut \
+    lu mock run CLAIMSEG.cbl --cut CLAIMSEG.cut \
       --case "2000-POST-PAYMENT boundaries: dli"
 
 Go ahead?
@@ -129,7 +129,7 @@ or quietly decide. These four hold in `hands-off` exactly as they do in
 1. **Never edit the `.cbl` program under test.** The suite is the
    deliverable; the program is the developer's.
 2. **Never overwrite a `.cut` containing cases you didn't write this
-   session.** `generate` and `lucille mock init` both refuse an existing
+   session.** `generate` and `lu mock init` both refuse an existing
    `.cut` without `--force`; don't reach for `--force` on the developer's
    behalf -- use `generate --fill <cut>` to add missing mocks to a file
    in progress, or `-o <new file>` to generate beside it.
@@ -138,7 +138,7 @@ or quietly decide. These four hold in `hands-off` exactly as they do in
    finding, not a value to paste into an `EXPECT`. In `hands-off` you
    don't stop for it -- but you don't guess either: park it, with both
    numbers, and leave the case red.
-4. **Never act outside the lucille mock loop on the developer's behalf** --
+4. **Never act outside the lu mock loop on the developer's behalf** --
    git commits, pushes, deleting files, installing tooling.
 
 Rule 3 is the one people get wrong when they hear "hands-off". Hands-off
@@ -152,12 +152,12 @@ I'll read it later") -- honor it for the session, and offer to persist
 it:
 
 ```bash
-lucille mock skills mode --set hands-off
+lu mock skills mode --set hands-off
 ```
 
 That writes `ai_mode = "hands-off"` to the project's `lucille.toml`
 (creating it if there isn't one), so the next session starts in the same
-mode without being told again. If the project configures lucille mock
+mode without being told again. If the project configures lu mock
 through `pyproject.toml`'s `[tool.lucille.mock]` instead, the command
 refuses rather than writing a `lucille.toml` that would shadow that
 table -- it prints the one line to add, and the developer or you can add

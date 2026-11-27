@@ -1,5 +1,5 @@
-"""lucille.scan entry points and call trees (``lucille entry-points`` and
-``lucille call-tree``), on a small repository written into a temporary
+"""lucille.scan entry points and call trees (``lu entry-points`` and
+``lu call-tree``), on a small repository written into a temporary
 directory: batch jobs, CSD transactions, CICS programs, IMS message programs
 and MQ listeners, as the LandParty backend's entry point detector finds them."""
 

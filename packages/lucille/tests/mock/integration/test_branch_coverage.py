@@ -1,4 +1,4 @@
-"""`lucille mock run --branch-coverage`: paragraph, IF / EVALUATE outcome and
+"""`lu mock run --branch-coverage`: paragraph, IF / EVALUATE outcome and
 statement coverage read from the whole run's GnuCOBOL trace."""
 
 import json
@@ -55,7 +55,7 @@ def test_every_case_counts_and_each_outcome_is_attributed(tmp_path: Path, capsys
     assert program["branches"]["total"] == 9
     assert program["branches"]["covered"] == 8
     # NEVER-PARA's statement: uncovered, and marked as code nothing reaches
-    # (report.unreachable, which needs lucille cobol 4.0's analyzer).
+    # (report.unreachable, which needs lu cobol 4.0's analyzer).
     uncovered = {s["line"]: s for s in program["statements"]["uncovered"]}
     assert uncovered[38]["unreachable"].startswith("no PERFORM")
     never = next(p for p in program["paragraphs"]["items"] if p["name"] == "NEVER-PARA")

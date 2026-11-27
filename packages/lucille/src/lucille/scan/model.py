@@ -164,7 +164,7 @@ class ScannedFile:
     #: its incremental-scan context covers.
     reads: tuple[str, ...] = ()
     #: How a program is started (``lucille.scan.traits``): ``cics``, ``ims``,
-    #: ``mq``; what ``lucille entry-points`` reads.
+    #: ``mq``; what ``lu entry-points`` reads.
     traits: dict[str, Any] = field(default_factory=dict)
     #: A COBOL program's business rules, counts and complexity
     #: (``lucille.scan.rules``), stored in ``business_rules`` and

@@ -12,7 +12,7 @@ program never pays for field lineage:
 * ``lineage`` -- every unit's field-flow report, joined into one
   :class:`~lucille.cobol.analysis.lineage_graph.LineageGraph` through CALL
   arguments and DB2 columns, and through datasets when the root holds JCL
-  and lucille jcl is installed.
+  and lu jcl is installed.
 * ``health`` -- every unit's health grade, and the duplicated paragraphs
   that span programs.
 

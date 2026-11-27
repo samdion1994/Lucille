@@ -18,7 +18,7 @@ subprogram's own data (`WS-CUST`, `WS-LIMIT` in ORDVAL; `WS-COMPCODE` in
 ORDPUB).
 
 ```bash
-lucille mock run examples/ordmod/ORDMAIN.cbl --cut examples/ordmod/ORDMAIN.cut \
+lu mock run examples/ordmod/ORDMAIN.cbl --cut examples/ordmod/ORDMAIN.cut \
     --copybook-path examples/ordmod
 ```
 

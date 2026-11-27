@@ -52,8 +52,8 @@ def _build_parse_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol parse program.cbl\n"
-            "  lucille cobol parse program.cbl --errors --stats -o ast.json"
+            "  lu cobol parse program.cbl\n"
+            "  lu cobol parse program.cbl --errors --stats -o ast.json"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -199,9 +199,9 @@ def _build_batch_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol parse a.cbl b.cbl c.cbl\n"
-            "  lucille cobol parse --glob 'src/**/*.cbl' --workers 4\n"
-            "  lucille cobol parse --glob 'src/**/*.cbl' --copybook-path copy/"
+            "  lu cobol parse a.cbl b.cbl c.cbl\n"
+            "  lu cobol parse --glob 'src/**/*.cbl' --workers 4\n"
+            "  lu cobol parse --glob 'src/**/*.cbl' --copybook-path copy/"
         ),
     )
     p.add_argument(
@@ -273,7 +273,7 @@ def _cmd_batch(args: argparse.Namespace) -> None:
     # Combine explicit file args with --glob expansions.
     # Each glob's results are sorted so output order is deterministic
     # regardless of filesystem traversal order.
-    # A directory stands for every COBOL program under it (`lucille cobol
+    # A directory stands for every COBOL program under it (`lu cobol
     # parse DIR`), in sorted order.
     file_list: list[str] = []
     for arg in args.files:
@@ -442,8 +442,8 @@ def _build_tokenize_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol tokenize program.cbl\n"
-            "  lucille cobol tokenize program.cbl --free-form"
+            "  lu cobol tokenize program.cbl\n"
+            "  lu cobol tokenize program.cbl --free-form"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -462,7 +462,7 @@ def _cmd_tokenize(args: argparse.Namespace) -> None:
     dialect = _DIALECT_MAP[args.dialect]
 
     # Unified pipeline (M6): fixed-format source is normalized and lexed
-    # free-form exactly like `lucille cobol parse`, with comment lines
+    # free-form exactly like `lu cobol parse`, with comment lines
     # preserved as COMMENT tokens. Lexer errors are ignored here, matching
     # the previous behavior of this subcommand (best-effort token dump).
     tokens, errors, _warnings = _tokenize_source(
@@ -505,8 +505,8 @@ def _build_preprocess_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol preprocess program.cbl\n"
-            "  lucille cobol preprocess program.cbl --define DEBUG"
+            "  lu cobol preprocess program.cbl\n"
+            "  lu cobol preprocess program.cbl --define DEBUG"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -598,8 +598,8 @@ def _build_expand_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Example:\n"
-            "  lucille cobol preprocess --expand program.cbl --copybook-path ./copybooks\n"
-            "  lucille cobol preprocess --expand program.cbl --copybook-path ./cpy --source-map"
+            "  lu cobol preprocess --expand program.cbl --copybook-path ./copybooks\n"
+            "  lu cobol preprocess --expand program.cbl --copybook-path ./cpy --source-map"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")

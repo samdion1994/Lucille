@@ -1,4 +1,4 @@
-"""``lucille scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only]
+"""``lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only]
 [--no-progress]``: the scanner's command line."""
 
 from __future__ import annotations
@@ -140,8 +140,8 @@ def format_summary(summary: ScanSummary) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None, prog: str = "lucille scan") -> int:
-    """Run ``lucille scan``; 0 when the database was written, 2 for a usage
+def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
+    """Run ``lu scan``; 0 when the database was written, 2 for a usage
     error or a database that cannot be written."""
     try:
         args = _parser(prog).parse_args(argv)

@@ -26,12 +26,12 @@ class TestMain:
         assert _out(capsys)["program_name"] == "P"
 
     def test_help_returns_zero_with_prog(self, capsys):
-        assert api.main(["parse", "--help"], prog="lucille pl1") == 0
-        assert capsys.readouterr().out.startswith("usage: lucille pl1 parse ")
+        assert api.main(["parse", "--help"], prog="lu pl1") == 0
+        assert capsys.readouterr().out.startswith("usage: lu pl1 parse ")
 
     def test_usage_error_returns_two(self, capsys):
         assert api.main(["parse"]) == 2
-        assert "usage: lucille pl1 parse" in capsys.readouterr().err
+        assert "usage: lu pl1 parse" in capsys.readouterr().err
 
     def test_unknown_verb_returns_two(self, capsys):
         assert api.main(["nope"]) == 2
@@ -49,9 +49,9 @@ class TestMain:
 class TestProgName:
     @pytest.mark.parametrize("verb", ["parse", "deps", "tokenize", "batch"])
     def test_verb_in_prog_is_not_repeated(self, verb, capsys):
-        assert api.main([verb, "--help"], prog=f"lucille pl1 {verb}") == 0
+        assert api.main([verb, "--help"], prog=f"lu pl1 {verb}") == 0
         usage = capsys.readouterr().out.splitlines()[0]
-        assert usage.startswith(f"usage: lucille pl1 {verb} ")
+        assert usage.startswith(f"usage: lu pl1 {verb} ")
         assert f"{verb} {verb}" not in usage
 
     def test_other_prog_kept(self, capsys):
@@ -137,7 +137,7 @@ class TestParseDirectory:
     ):
         # "-o DIR" names the output, not a directory to scan.
         assert api.main(["parse", str(source), "-o", str(tmp_path)]) == 2
-        assert "lucille pl1 parse: error: cannot write" in capsys.readouterr().err
+        assert "lu pl1 parse: error: cannot write" in capsys.readouterr().err
 
     def test_deps_of_a_directory_is_not_batch(self, tmp_path, capsys):
         assert api.main(["deps", str(tmp_path)]) == 2

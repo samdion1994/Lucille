@@ -16,7 +16,7 @@ Environment (all optional):
   ``build_shop.py`` when unset.
 * ``EVAL_MODEL`` (default ``claude-sonnet-5-5``), ``EVAL_JUDGE``
   (``claude-opus-5-5``), ``EVAL_REPS`` (3), ``EVAL_PAR`` (6),
-  ``EVAL_ARMS`` (``mcp,raw``), ``EVAL_MCP_ARGS`` (extra ``lucille mcp``
+  ``EVAL_ARMS`` (``mcp,raw``), ``EVAL_MCP_ARGS`` (extra ``lu mcp``
   flags, e.g. ``--tools all``).
 
 The deterministic half of the same answer keys -- what the tools
@@ -120,7 +120,7 @@ def _run_one(task: dict[str, Any], arm: str, rep: int, shop: Path) -> None:
             str(shop),
             *os.environ.get("EVAL_MCP_ARGS", "").split(),
         ]
-        config = {"mcpServers": {"cobol": {"command": "lucille cobol", "args": args}}}
+        config = {"mcpServers": {"cobol": {"command": "lu cobol", "args": args}}}
         handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, dir=OUT)
         with handle:
             json.dump(config, handle)

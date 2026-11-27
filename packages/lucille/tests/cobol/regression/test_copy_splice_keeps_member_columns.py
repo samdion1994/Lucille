@@ -11,7 +11,7 @@ what its author wrote. Two consequences, both silent:
 ``01`` in Area A (columns 8-11) came out with that ``01`` in Area B, by as
 many columns as the ``COPY`` was indented. The expansion still parses (the
 parser reads columns 8-72 and does not enforce Area A), but the listing
-``lucille cobol preprocess --expand`` prints -- and that the COBOL Analyzer extension shows
+``lu cobol preprocess --expand`` prints -- and that the COBOL Analyzer extension shows
 as "Expanded Source" and writes with "Save Expanded Source As..." -- is no
 longer valid fixed-format source to hand to a compiler.
 

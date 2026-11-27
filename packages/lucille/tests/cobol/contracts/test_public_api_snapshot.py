@@ -1,6 +1,6 @@
 """The public surface of lucille.cobol for the other languages is pinned here.
 
-`lucille.cobol.api` and `lucille.cobol.ast` are what lucille mock (and any other
+`lucille.cobol.api` and `lucille.cobol.ast` are what lu mock (and any other
 language) may import from cobol. A change to either `__all__` is an API
 change: update the list below in the same commit, on purpose.
 """

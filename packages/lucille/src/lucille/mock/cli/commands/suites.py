@@ -1,4 +1,4 @@
-"""`lucille mock suites`: which program each suite tests, and where a new one goes."""
+"""`lu mock suites`: which program each suite tests, and where a new one goes."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from lucille.mock.cli._common import _layout
 
 
 def _cmd_suites(args: argparse.Namespace) -> int:
-    """`lucille mock suites [PROGRAM] [--name NAME] [--json]`: which program
+    """`lu mock suites [PROGRAM] [--name NAME] [--json]`: which program
     every suite tests (and by which lookup rule), or with PROGRAM, that
     program's suites plus where a new one would go. Docker-free and
     parse-free; the VS Code extension pairs files with this rather than
@@ -37,7 +37,7 @@ def _cmd_suites(args: argparse.Namespace) -> int:
     if args.program is not None:
         program = Path(args.program)
         if not program.is_file():
-            message = f"lucille mock suites: no such file: {program}"
+            message = f"lu mock suites: no such file: {program}"
             if args.json:
                 emit({**payload, "error": message}, indent=0)
             else:
@@ -56,8 +56,8 @@ def _cmd_suites(args: argparse.Namespace) -> int:
             for suite in suites:
                 print(suite)
             if not suites:
-                print(f"lucille mock suites: {program} has no suites yet")
-            print(f"lucille mock suites: a new suite would go to {new_path}")
+                print(f"lu mock suites: {program} has no suites yet")
+            print(f"lu mock suites: a new suite would go to {new_path}")
         return OK
 
     rows: list[dict[str, str | None]] = []
@@ -88,7 +88,7 @@ def _cmd_suites(args: argparse.Namespace) -> int:
 def register_suites(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock suites` to the top-level parser."""
+    """Add `lu mock suites` to the top-level parser."""
     suites_parser = subparsers.add_parser(
         "suites",
         help="List which program each .cut suite tests (no Docker)",

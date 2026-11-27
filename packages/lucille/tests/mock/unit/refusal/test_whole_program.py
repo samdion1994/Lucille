@@ -35,7 +35,7 @@ def test_whole_program_check_flags_parse_errors():
 # (procedure_recovery.py's UNSUPPORTED_VERBS). RECOVER is used here to
 # keep this test's fail-closed-on-any-warning behavior under real coverage
 # rather than silently degrading to a no-op precondition failure -- and
-# it warns identically on every lucille cobol release this project
+# it warns identically on every lu cobol release this project
 # supports, so the test is version-independent.
 UNSUPPORTED_VERB_SOURCE = """\
        IDENTIFICATION DIVISION.
@@ -118,7 +118,7 @@ def test_out_of_line_perform_varying_parses_correctly():
 
 
 # Multi-program compilation units parse into ast.contained_programs with a
-# summary warning. Since 2026-11-03 lucille mock tests the outermost unit of
+# summary warning. Since 2026-11-03 lu mock tests the outermost unit of
 # nested/stacked PROGRAM-IDs (`flow_targets.detach_contained_programs`); an
 # object-oriented class still refuses.
 MULTI_PROGRAM_SOURCE = """\

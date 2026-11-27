@@ -1,13 +1,13 @@
 """Prose explanations for every refusal code this package can emit.
 
-Backs `lucille mock explain <CODE>` (see
+Backs `lu mock explain <CODE>` (see
 design/mock/2026-09-15-cut-editor-intelligence-design.md) and, transitively, the
 `mocky-mock-vscode` extension's refusal-code hover (which shells out to
 `explain --json`). Kept in one place so the explanation text a user reads
 from the CLI and the one an editor tooltip shows can never drift apart.
 
 Coverage is partial *and reported*, the same posture
-`dialects/le_signatures.py` uses in the sibling lucille cobol repo: a code
+`dialects/le_signatures.py` uses in the sibling lu cobol repo: a code
 this dict has no entry for is a real gap, surfaced by `explain` naming it
 as "not catalogued" rather than silently returning nothing that looks the
 same as "this code doesn't exist." `_UNCATALOGUED_CODES_ARE_A_BUG` in
@@ -113,7 +113,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     "CSV_ROWS_INVALID": (
         'A FROM CSV "<file>" line in a MOCK ... ROWS block names a CSV '
-        "file lucille mock cannot turn into rows as written: the file is "
+        "file lu mock cannot turn into rows as written: the file is "
         "missing or empty, its header (first row) names a field the "
         "program does not declare, a row has more or fewer cells than the "
         "header, or a cell does not fit its field -- text longer than the "
@@ -184,7 +184,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     # --- Structural / whole-program refusals: no mock category exists for
     # these constructs at all.
     "UNSUPPORTED_DECLARATIVES": (
-        "The program's DECLARATIVES hold a USE procedure lucille mock cannot "
+        "The program's DECLARATIVES hold a USE procedure lu mock cannot "
         "run under mocks: USE BEFORE REPORTING (Report Writer GENERATE is "
         "mocked whole, so it would never run), or a USE AFTER EXCEPTION "
         "naming no file or open mode it can place. USE AFTER EXCEPTION/ERROR "
@@ -194,7 +194,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "production run."
     ),
     "UNSUPPORTED_ALTER": (
-        "The program ALTERs a paragraph lucille mock cannot restore between "
+        "The program ALTERs a paragraph lu mock cannot restore between "
         "test cases: one that is not a single plain GO TO, or a GO TO with "
         "no target and no paragraph after it. Other ALTERs run real, and "
         "every case starts with the GO TOs as written."
@@ -210,12 +210,12 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     "UNSUPPORTED_NESTED_PROGRAM": (
         "The compilation unit holds an object-oriented CLASS-ID with its "
-        "FACTORY/OBJECT/METHOD-ID units, which lucille mock does not test. "
+        "FACTORY/OBJECT/METHOD-ID units, which lu mock does not test. "
         "Nested and stacked PROGRAM-IDs are tested through the outermost "
         "program, with a CALL to a contained program mocked like any CALL."
     ),
     "UNSUPPORTED_CICS_MACRO": (
-        "A DFHVALUE(...) macro call, or a DFHRESP(...) call lucille mock "
+        "A DFHVALUE(...) macro call, or a DFHRESP(...) call lu mock "
         "could not expand, sits in ordinary COBOL (outside any EXEC block). "
         "DFHRESP(<condition>) on one line is expanded to its EIBRESP number "
         "automatically; what refuses is DFHVALUE (no built-in CVDA table), "
@@ -225,13 +225,13 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     "UNSUPPORTED_CICS_DFHCOMMAREA": (
         "DFHCOMMAREA is referenced in the program's text but has no "
-        "matching LINKAGE SECTION declaration lucille mock can find -- its "
+        "matching LINKAGE SECTION declaration lu mock can find -- its "
         "size/layout is unknowable, so no storage can be synthesized for "
         "it, however unreachable its references are. Declare DFHCOMMAREA "
         "properly in the LINKAGE SECTION."
     ),
     "UNSUPPORTED_LINKAGE_LAYOUT": (
-        "A LINKAGE SECTION item lucille mock needs to synthesize storage for "
+        "A LINKAGE SECTION item lu mock needs to synthesize storage for "
         "(to satisfy a CALL/ENTRY parameter) has a layout lucille mock's "
         "linkage plan cannot resolve. See the message for the specific "
         "item and layout problem."
@@ -245,7 +245,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "A PERFORM ... THRU range (in the test case's own PERFORM line, "
         "or inside the program itself) could not be safely expanded: the "
         "endpoint names 0 or more than 1 paragraph/section, or the range "
-        "runs backwards. lucille mock refuses rather than guess which slice "
+        "runs backwards. lu mock refuses rather than guess which slice "
         "of the PROCEDURE DIVISION is meant."
     ),
     "UNSUPPORTED_TERMINATOR_LAYOUT": (
@@ -260,7 +260,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     "UNSUPPORTED_NESTED_MOCK_TARGET": (
         "A MOCK directive matches a statement nested inside an IF/"
-        "EVALUATE/inline PERFORM body that lucille mock cannot safely "
+        "EVALUATE/inline PERFORM body that lu mock cannot safely "
         "splice (no validated replacement span exists for it) -- "
         "splicing it could swallow a block terminator and corrupt "
         "control flow. Move the statement to the top level of its "
@@ -281,11 +281,11 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "take the system default action, usually an abend), the command is "
         "written with RESP or NOHANDLE (HANDLE does not apply -- set the "
         "RESP field in the mock body instead), or the program uses PUSH/POP "
-        "HANDLE, whose runtime stack lucille mock does not model."
+        "HANDLE, whose runtime stack lu mock does not model."
     ),
     "UNSUPPORTED_CICS_HANDLE": (
         "An EXEC CICS HANDLE CONDITION or IGNORE CONDITION could not be "
-        "read. lucille mock emulates it (spliced to CONTINUE, its labels "
+        "read. lu mock emulates it (spliced to CONTINUE, its labels "
         "followed when a mock raises a condition), so one it cannot read "
         "can neither be emulated nor dropped without changing control flow."
     ),
@@ -305,7 +305,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "CUST-ID OF CUST-REC."
     ),
     "UNSUPPORTED_SOURCE_FORMAT": (
-        "The program is free-format COBOL. lucille mock edits and compiles "
+        "The program is free-format COBOL. lu mock edits and compiles "
         "fixed-format source only (code in columns 8-72), so a free-format "
         "program would be cut apart before cobc ever saw it. Convert the "
         "program to fixed format to test it."
@@ -330,7 +330,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "DELETE / START / CALL whose AT END / INVALID KEY / ON EXCEPTION "
         "(or NOT ...) bodies cannot be re-run after the mock: one holds "
         "GOBACK, STOP RUN, EXIT PROGRAM, ALTER, NEXT SENTENCE, CANCEL or "
-        "another boundary statement, a clause lucille mock cannot guard "
+        "another boundary statement, a clause lu mock cannot guard "
         "(AT END-OF-PAGE), a nested conditional phrase not closed by its "
         "own END-<verb>, or an IF left open before the next clause. "
         "Splicing the mock replaces the whole statement, so every body "
@@ -345,14 +345,14 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     "UNSUPPORTED_INVOKE": (
         "An INVOKE method call on an object reference is an external "
-        "dependency lucille mock has no mock category for (object-oriented "
-        "COBOL is outside the GnuCOBOL toolchain lucille mock compiles "
+        "dependency lu mock has no mock category for (object-oriented "
+        "COBOL is outside the GnuCOBOL toolchain lu mock compiles "
         "with). Isolate the paragraph with MOCK PARAGRAPH, or PERFORM a "
         "caller whose flow never reaches it."
     ),
     "UNSUPPORTED_CHAIN": (
         "CHAIN transfers control to another program without returning (a "
-        "Micro Focus extension). lucille mock cannot mock it the way it "
+        "Micro Focus extension). lu mock cannot mock it the way it "
         "mocks CALL, since nothing after it in the test case would run. "
         "Isolate the paragraph with MOCK PARAGRAPH, or PERFORM a caller "
         "whose flow never reaches it."
@@ -360,12 +360,12 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     "UNSUPPORTED_COMMUNICATION": (
         "SEND/RECEIVE/ENABLE/DISABLE/PURGE go through the COBOL-85 "
         "Communication Module's message control system -- an external "
-        "message queue lucille mock has no mock category for. Isolate the "
+        "message queue lu mock has no mock category for. Isolate the "
         "paragraph with MOCK PARAGRAPH, or PERFORM a caller whose flow "
         "never reaches it."
     ),
     "UNSUPPORTED_STOP_LITERAL": (
-        "STOP <literal> waits for the operator on the console. lucille mock "
+        "STOP <literal> waits for the operator on the console. lu mock "
         "answers it at once (the statement becomes CONTINUE), except "
         "inside another boundary statement's clause body (a CALL's ON "
         "EXCEPTION, a READ's AT END). Move it out of the clause, or "
@@ -374,12 +374,12 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     "UNSUPPORTED_SCREEN_DISPLAY": (
         "A screen DISPLAY (AT, LINE, COLUMN, attributes, UPON CRT) would "
         "switch GnuCOBOL to screen mode and hide the test results. "
-        "lucille mock answers it with CONTINUE, except inside another "
+        "lu mock answers it with CONTINUE, except inside another "
         "boundary statement's clause body. Move it out of the clause, or "
         "isolate the paragraph with MOCK PARAGRAPH."
     ),
     "UNSUPPORTED_STATEMENT": (
-        "lucille mock does not model this statement at all: it is neither a "
+        "lu mock does not model this statement at all: it is neither a "
         "known pass-through (touches nothing outside the program) nor a "
         "mockable boundary, so its effects cannot be verified or mocked -- "
         "fail closed rather than assume it is side-effect free. Isolate "
@@ -389,11 +389,11 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     "UNSUPPORTED_PHANTOM_PARAGRAPH": (
         "A paragraph is named exactly END-ADD/END-SUBTRACT/END-MULTIPLY/"
         "END-DIVIDE/END-COMPUTE -- reserved arithmetic scope-terminator "
-        "words the pinned lucille cobol version fails to consume as their "
+        "words the pinned lu cobol version fails to consume as their "
         "statement's own scope terminator when written alone on a line, "
         "instead parsing them as paragraph names and silently reparenting "
         "every following statement. This is a defense-in-depth guard for "
-        "an upstream lucille cobol limitation, not something to work "
+        "an upstream lu cobol limitation, not something to work "
         "around in the .cut file -- rename the paragraph if it is "
         "genuinely meant as one, or wait for the upstream fix."
     ),
@@ -408,7 +408,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     # --- Per-directive / per-test-case authoring mistakes.
     "AMBIGUOUS_MOCK": (
         "Two or more MOCK directives in this test case match the same "
-        "physical boundary site. lucille mock fails closed rather than "
+        "physical boundary site. lu mock fails closed rather than "
         "guess which one you meant -- make the directives' keys "
         "unambiguous (a more specific file/CALL name, or a longer SQL/"
         "CICS/DLI text prefix)."
@@ -455,7 +455,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     "AMBIGUOUS_PARAGRAPH": (
         "A paragraph this test case can reach shares its name with a "
         "paragraph in another SECTION. COBOL resolves such a name by "
-        "section, but lucille mock resolves paragraphs by name alone, so it "
+        "section, but lu mock resolves paragraphs by name alone, so it "
         "cannot tell which body runs or which boundaries the case "
         "reaches -- a CALL only the other body makes would run for real. "
         "Refused rather than guessed; rename the paragraphs so each name "
@@ -471,7 +471,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "A PERFORM/GO TO target, or an XML PARSE PROCESSING PROCEDURE, "
         "names something the reachability analysis cannot resolve to a "
         "real paragraph or section (an unparsed target, or a construct "
-        "the pinned lucille cobol release only keeps as text). Fails "
+        "the pinned lu cobol release only keeps as text). Fails "
         "closed rather than guess the control-flow edge."
     ),
     "UNRESOLVED_FLOW_MOCK_TARGET": (
@@ -492,7 +492,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     "UNSAVABLE_BEFORE_ALL_STATE": (
         "The .cut has BEFORE-ALL steps, so every test case must start from "
-        "the state those steps leave behind -- lucille mock saves each "
+        "the state those steps leave behind -- lu mock saves each "
         "WORKING-STORAGE, LOCAL-STORAGE and record item right after "
         "BEFORE-ALL and restores it before each case. The named item "
         "cannot be saved exactly: a group holding an OCCURS ... DEPENDING "
@@ -503,7 +503,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "state."
     ),
     "COLUMN_OVERFLOW": (
-        "lucille mock export could not fit an instrumented line within "
+        "lu mock export could not fit an instrumented line within "
         "column 72, the fixed-format limit a mainframe compiler enforces "
         "-- most often a MOCK body statement, which is re-indented when "
         "it is spliced in. Shorten that statement in the .cut (split it, "
@@ -511,9 +511,9 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     ),
     # --- Whole-program parse/expansion gates (not per-test-case).
     "PARSE_ERROR": (
-        "lucille cobol reported one or more hard parse errors on the "
+        "lu cobol reported one or more hard parse errors on the "
         "program -- the AST could not be built at all. Fix the reported "
-        "syntax errors in the COBOL source; lucille mock cannot analyze or "
+        "syntax errors in the COBOL source; lu mock cannot analyze or "
         "test a program that doesn't parse."
     ),
     "PARSE_WARNING": (
@@ -521,7 +521,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "reports dropped statements -- the AST is missing content, so "
         "any scaffold or reachability analysis built from it would "
         "silently miss boundaries. Usually caused by an unresolved COPY "
-        "or an unsupported construct upstream in lucille cobol."
+        "or an unsupported construct upstream in lu cobol."
     ),
     "EXPANSION_WARNING": (
         "Copybook expansion produced a lossy decode (an encoding warning "
@@ -566,8 +566,8 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "code too. Put the EXEC block on its own line(s)."
     ),
     "UNSUPPORTED_SQL_WHENEVER": (
-        "An EXEC SQL WHENEVER is not in a form lucille mock can emulate. "
-        "WHENEVER is a precompiler declaration: lucille mock replaces it and "
+        "An EXEC SQL WHENEVER is not in a form lu mock can emulate. "
+        "WHENEVER is a precompiler declaration: lu mock replaces it and "
         "puts the precompiler's own `IF SQLCODE ... GO TO <paragraph>` "
         "check after every later mocked SQL statement, for SQLERROR, "
         "SQLWARNING and NOT FOUND with CONTINUE or GO TO <paragraph>. Any "

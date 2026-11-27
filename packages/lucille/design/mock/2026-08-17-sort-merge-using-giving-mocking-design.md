@@ -1,4 +1,4 @@
-# lucille mock — SORT/MERGE Mocking (USING/GIVING file form + RELEASE/RETURN)
+# lu mock — SORT/MERGE Mocking (USING/GIVING file form + RELEASE/RETURN)
 
 Date: 2026-08-17
 Status: implemented
@@ -25,7 +25,7 @@ three shapes with three very different mockability stories:
    statement — structurally identical to READ/WRITE/OPEN/etc. It reads
    named FDs in and writes named FDs out; nothing else in the program
    supplies records to it mid-flight. Fits the existing per-site
-   `EVALUATE UT-CURRENT-CASE` dispatch lucille mock already uses for every
+   `EVALUATE UT-CURRENT-CASE` dispatch lu mock already uses for every
    other file-op boundary — no new mocking model needed.
 2. **Pure procedure form** (SORT only — `INPUT PROCEDURE ... OUTPUT
    PROCEDURE ...`, no `USING`/`GIVING` at all): touches no physical file.
@@ -43,7 +43,7 @@ three shapes with three very different mockability stories:
 3. **Mixed form** (`USING ... OUTPUT PROCEDURE ...` or `INPUT PROCEDURE
    ... GIVING ...`): touches one physical file AND runs a procedure.
    Neither whole-statement replacement (would skip the procedure's other
-   logic) nor leaving it real (would touch a physical file lucille mock has
+   logic) nor leaving it real (would touch a physical file lu mock has
    no mechanism to seed/read) is safe. This shape remains genuinely
    unsupported.
 
@@ -91,7 +91,7 @@ SORT/MERGE always was.
   mixed-form site still refuses the whole test case on its own account
   regardless, so extending the edge there too is conservative, not just
   convenient.
-- `lucille mock generate` scaffolds `MOCK SORT`/`MOCK MERGE`/`MOCK RELEASE`/
+- `lu mock generate` scaffolds `MOCK SORT`/`MOCK MERGE`/`MOCK RELEASE`/
   `MOCK RETURN` stubs for these sites (via `FILE_OP_CATEGORIES`
   membership in `dsl/generator.py`) instead of reporting them as
   unsupported.
@@ -108,7 +108,7 @@ SORT/MERGE always was.
   GIVING ...`). Stays `category=None`, label `"SORT/MERGE"`,
   `UNSUPPORTED_SORT_MERGE`.
 - Simulating the actual sort/merge algorithm, or seeding/reading real
-  physical USING/GIVING files on disk. lucille mock never touches real files
+  physical USING/GIVING files on disk. lu mock never touches real files
   for ANY mocked statement (see `.okf/mock/runtime.md`'s sandbox model) — this
   feature doesn't change that. A `.cut` author who mocks `MOCK SORT
   <sd-name>` replaces the ENTIRE statement, same as any other file-op
@@ -160,7 +160,7 @@ intercepted.
 
 **Seed/read real physical files instead of full-statement replacement
 (for the plain file form).** Considered and rejected for this pass:
-lucille mock has no existing mechanism to write host-controlled file content
+lu mock has no existing mechanism to write host-controlled file content
 into the sandbox before a run or read it back after (every other mocked
 statement is a pure in-process WORKING-STORAGE/EVALUATE replacement, never
 touching disk) — building that would be new sandbox-lifecycle machinery,

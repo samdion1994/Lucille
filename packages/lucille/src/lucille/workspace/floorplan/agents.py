@@ -3,7 +3,7 @@
 Each question (or requested flow) runs the agent's command-line tool once,
 non-interactively, in the repository, on the person's own account, with the
 same read-only limits: it may read and search files and run
-``lucille floorplan query`` on this map, nothing else (no edits, no web, no MCP
+``lu floorplan query`` on this map, nothing else (no edits, no web, no MCP
 servers). An :class:`Agent` builds that command line, and its :class:`Reader`
 turns the tool's JSON-lines output into the Ask bar's ``progress`` lines and
 its ``answer`` or ``failure``.
@@ -157,11 +157,11 @@ def where(repo: Path, path: Path) -> str:
 
 
 def lucille_command(repo: Path | None = None) -> list[str]:
-    """The command that runs lucille: ``lucille`` on the PATH (:func:`find_program`:
+    """The command that runs lucille: ``lu`` on the PATH (:func:`find_program`:
     never from the current folder or *repo*), else this program when it is the
     built ``lucille`` binary, else this Python with ``-P -m lucille`` (-P: a
     planted module in the repository is never imported)."""
-    found = find_program("lucille", repo)
+    found = find_program("lu", repo)
     if found:
         return [found]
     if "__compiled__" in globals():  # the Nuitka binary
@@ -175,7 +175,7 @@ def path_reaches_repo(repo: Path) -> bool:
     written as a plain absolute path (blanks or quotes around it; bash takes
     those literally) or resolves inside *repo*. bash, sh and zsh search empty
     and relative entries against the current folder, PowerShell relative
-    ones, so a planted ``lucille`` / ``lucille.cmd`` would run (#477)."""
+    ones, so a planted ``lu`` / ``lu.cmd`` would run (#477)."""
     try:
         root = repo.resolve()
     except (OSError, RuntimeError):
@@ -194,7 +194,7 @@ def path_reaches_repo(repo: Path) -> bool:
 def _shell_command(argv: list[str]) -> str:
     """*argv* for the agent's shell (Claude Code's Bash tool runs bash, Git
     Bash on Windows). On Windows the program's path takes forward slashes:
-    ``C:/x/lucille.exe`` needs no quoting, so bash and PowerShell both run it
+    ``C:/x/lu.exe`` needs no quoting, so bash and PowerShell both run it
     as written (PowerShell cannot run a quoted path without ``&``)."""
     if os.name == "nt" and argv:
         argv = [Path(argv[0]).as_posix(), *argv[1:]]
@@ -209,8 +209,8 @@ def query_command(repo: Path, out: Path, db: Path | None = None) -> str:
     the PATH outside it and no PATH entry names the current folder or a
     folder inside it (:func:`path_reaches_repo`). Otherwise it names the
     absolute command, :func:`lucille_command`."""
-    bare = find_program("lucille", repo) is not None and not path_reaches_repo(repo)
-    exe = "lucille" if bare else _shell_command(lucille_command(repo))
+    bare = find_program("lu", repo) is not None and not path_reaches_repo(repo)
+    exe = "lu" if bare else _shell_command(lucille_command(repo))
     scan = f"--db {shlex.quote(where(repo, db))} " if db else ""
     return f"{exe} floorplan query {scan}{shlex.quote(where(repo, out))}"
 
@@ -511,7 +511,7 @@ class CopilotAgent(Agent):
             return
         scan = f"--db {shlex.quote(db)} " if db else ""
         file.write_text(
-            "#!/bin/sh\n# lucille floorplan serve: lets GitHub Copilot query this map\n"
+            "#!/bin/sh\n# lu floorplan serve: lets GitHub Copilot query this map\n"
             f'exec {shlex.join(lucille)} floorplan query {scan}{shlex.quote(out)} "$@"\n',
             encoding="utf-8",
         )

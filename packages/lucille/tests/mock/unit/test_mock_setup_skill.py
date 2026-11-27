@@ -49,8 +49,8 @@ def test_skill_names_the_files_it_writes_and_the_checks_it_runs():
         ".vscode/settings.json",
         "mockymock.toolchain",
         "UNRESOLVED_COPYBOOK",
-        "lucille mock fixtures",
-        "lucille mock suites",
+        "lu mock fixtures",
+        "lu mock suites",
         "reference/settings.md",
     ):
         assert needle in text, needle

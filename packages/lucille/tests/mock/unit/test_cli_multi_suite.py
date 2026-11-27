@@ -1,5 +1,5 @@
 """Several suites per program, and suites under tests/: the PROGRAM line,
-the four-step program lookup, default_suite_path, and `lucille mock suites`.
+the four-step program lookup, default_suite_path, and `lu mock suites`.
 See src/lucille/mock/project/discovery.py and
 design/mock/2026-10-14-multi-suite-layout-design.md."""
 

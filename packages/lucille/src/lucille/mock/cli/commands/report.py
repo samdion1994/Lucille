@@ -1,4 +1,4 @@
-"""`lucille mock report`: every check on one program/.cut pair, joined into one report."""
+"""`lu mock report`: every check on one program/.cut pair, joined into one report."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from lucille.mock.cli._common import _apply_config_to_args, _resolve_program_and
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    """Join every check lucille mock and lucille cobol can make on one
+    """Join every check lu mock and lu cobol can make on one
     program/.cut pair into a single report -- the steps taken, a
     verification level per test case, and the findings -- written as JSON
     and/or a self-contained HTML page. See report/test_report.py."""
@@ -24,7 +24,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     from lucille.mock.report.journal import default_journal_path
     from lucille.mock.report.test_report import ReportOptions, build_report
 
-    pair = _resolve_program_and_cut("lucille mock report", args)
+    pair = _resolve_program_and_cut("lu mock report", args)
     if pair is None:
         return FINDINGS
     source_path, cut_path = pair
@@ -32,7 +32,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     # `not 0 <= x <= 100`, not `x < 0 or x > 100`: NaN fails every
     # comparison, so it passed the old check and gated nothing.
     if not 0 <= args.mutation_threshold <= 100:
-        print("lucille mock report: --mutation-threshold must be between 0 and 100")
+        print("lu mock report: --mutation-threshold must be between 0 and 100")
         return FINDINGS
     journal = Path(args.journal) if args.journal else default_journal_path(cut_path)
     options = ReportOptions(
@@ -68,16 +68,16 @@ def _cmd_report(args: argparse.Namespace) -> int:
     )
     for step in report["steps"]:
         print(
-            f"lucille mock report: [{step['status']:>7}] {step['title']}: {step['summary']}"
+            f"lu mock report: [{step['status']:>7}] {step['title']}: {step['summary']}"
         )
     summary = report["summary"]
     findings = summary["findings"]
     print(
-        f"lucille mock report: {findings['high']} high, {findings['medium']} medium, "
+        f"lu mock report: {findings['high']} high, {findings['medium']} medium, "
         f"{findings['low']} low finding(s)"
     )
-    print(f"lucille mock report: wrote {html_path}")
-    print(f"lucille mock report: wrote {json_path}")
+    print(f"lu mock report: wrote {html_path}")
+    print(f"lu mock report: wrote {json_path}")
     failed = summary["failed"] or summary.get("runFailed")
     return FINDINGS if failed or summary["levels"].get("none") else OK
 
@@ -85,7 +85,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
 def register_report(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock report` to the top-level parser."""
+    """Add `lu mock report` to the top-level parser."""
     report_parser = subparsers.add_parser(
         "report",
         help=(

@@ -1,9 +1,9 @@
 """Lint gate (Phase 8 step 6 of the gen-fixtures initiative): every `.cut`
-`lucille mock generate --with-data` produces for the examples corpus must
-pass `lucille mock lint` -- a generator that emits a refusable `.cut` is
+`lu mock generate --with-data` produces for the examples corpus must
+pass `lu mock lint` -- a generator that emits a refusable `.cut` is
 worse than none. See
 design/cobol/plans/2026-08-02-program-data-generation-implementation.md's Phase 8
-step 6 (lucille cobol repo) and `dsl.generator.scaffold_cut`'s own
+step 6 (lu cobol repo) and `dsl.generator.scaffold_cut`'s own
 docstring.
 
 Docker-free by design (`run_static_checks` never imports
@@ -114,5 +114,5 @@ def test_generated_cut_passes_lint(rel_path, copybook_dirs, mode, tmp_path):
     result = run_static_checks(program_path, cut_path, copybook_paths)
     assert result.ok, (
         f"{rel_path} (mode={mode}) generated a .cut that fails "
-        f"lucille mock lint:\n" + "\n".join(result.problems)
+        f"lu mock lint:\n" + "\n".join(result.problems)
     )

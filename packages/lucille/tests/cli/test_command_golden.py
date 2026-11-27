@@ -75,7 +75,7 @@ def _help(path: str) -> tuple[int, str]:
 
 
 def _usage_prog(text: str) -> str:
-    """``usage: lucille cobol parse`` from the usage line, without the flags."""
+    """``usage: lu cobol parse`` from the usage line, without the flags."""
     for line in text.splitlines():
         if line.startswith("usage:"):
             words = []
@@ -117,7 +117,7 @@ def test_external_callers_flags_exist(path: str) -> None:
     code, out = _help(path)
     assert code == 0
     missing = [flag for flag in EXTERNAL[path] if flag not in out]
-    assert not missing, f"lucille {path} lost flags its callers pass: {missing}"
+    assert not missing, f"lu {path} lost flags its callers pass: {missing}"
 
 
 def test_cobol_module_entry_point_used_by_the_lint_action() -> None:

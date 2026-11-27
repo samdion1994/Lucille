@@ -1,4 +1,4 @@
-"""Execution engine for the ``lucille bench`` self-benchmark command."""
+"""Execution engine for the ``lu bench`` self-benchmark command."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ def _transitive_dependents(con: sqlite3.Connection, copybook_id: int) -> list[in
 def _run_cold_scan(
     options: BenchOptions, work_db: Path
 ) -> tuple[ScanSummary, ColdScanMetrics, FileStats]:
-    line = None if options.no_progress else ProgressLine(prog="lucille bench")
+    line = None if options.no_progress else ProgressLine(prog="lu bench")
     timer = PhaseTimer(inner=line)
     t0 = time.perf_counter()
     try:
@@ -400,7 +400,7 @@ def _run_floorplan_probe(
         out_dir.mkdir(parents=True, exist_ok=True)
         ignore = out_dir / ".gitignore"
         if not ignore.exists():
-            ignore.write_text("# lucille floorplan output\n*\n", encoding="utf-8")
+            ignore.write_text("# lu floorplan output\n*\n", encoding="utf-8")
         (out_dir / "graph.json").write_text(
             json.dumps(fp_graph, ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8",

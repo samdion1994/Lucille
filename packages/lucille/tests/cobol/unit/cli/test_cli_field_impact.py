@@ -1,4 +1,4 @@
-"""lucille cobol: field impact across JCL bindings and SORT steps."""
+"""lu cobol: field impact across JCL bindings and SORT steps."""
 
 import json
 import sys
@@ -23,7 +23,7 @@ GDG_JOB = """\
 
 
 def _main(monkeypatch, *argv: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", "--no-config", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", "--no-config", *argv])
     main()
 
 
@@ -123,7 +123,7 @@ def test_field_impact_joins_through_a_proc_referback_issue_565(
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "field-impact",
             "WS-AMT",
@@ -169,7 +169,7 @@ def test_field_impact_reaches_the_second_run_program_issue_584(
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "field-impact",
             "WS-AMT",
@@ -218,7 +218,7 @@ def _impact(monkeypatch, capsys, tmp_path: Path, jcl: str) -> dict:
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "field-impact",
             "WS-AMT",

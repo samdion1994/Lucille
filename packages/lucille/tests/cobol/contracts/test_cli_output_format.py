@@ -40,7 +40,7 @@ def _format_action(sub: argparse.ArgumentParser) -> argparse.Action | None:
 
 def _run(argv: list[str], capsys) -> tuple[str, str, int]:
     code = 0
-    with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+    with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
         try:
             main()
         except SystemExit as exit_:

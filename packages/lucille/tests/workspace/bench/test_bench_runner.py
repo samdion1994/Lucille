@@ -1,4 +1,4 @@
-"""End-to-end runner tests for ``lucille bench``."""
+"""End-to-end runner tests for ``lu bench``."""
 
 from __future__ import annotations
 

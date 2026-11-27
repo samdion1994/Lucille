@@ -4,22 +4,22 @@ Commands that work on any language or on the project as a whole.
 
 [Back to the Top-level commands index](README.md) · [All commands](../README.md)
 
-## `lucille init`
+## `lu init`
 
 Writes `AGENTS.md` and `CLAUDE.md` that point an AI assistant at the right lucille commands for a checkout. `--dry-run` shows what it would write.
 
 ```bash
-lucille init --root examples/mock/custprog --dry-run
+lu init --root examples/mock/custprog --dry-run
 ```
 
 **Output:**
 
 ````text
 --- would write AGENTS.md
-<!-- lucille init: start -->
-## COBOL analysis: run lucille cobol first
+<!-- lu init: start -->
+## COBOL analysis: run lu cobol first
 
-This checkout has COBOL programs. Answer questions about them with `lucille cobol` (and `lucille jcl`) before reading sou...
+This checkout has COBOL programs. Answer questions about them with `lu cobol` (and `lu jcl`) before reading sou...
 
 Which command answers which question:
 
@@ -32,13 +32,13 @@ Which command answers which question:
 ...
 ````
 
-## `lucille config`
+## `lu config`
 
 Shows which `lucille.toml` the current folder uses and the settings read from it.
 
 ```bash
 cd examples/cobol/config
-lucille config
+lu config
 ```
 
 **Output:**
@@ -48,12 +48,12 @@ Config file: packages/lucille/pyproject.toml
 Schema version: 1
 ```
 
-## `lucille config migrate`
+## `lu config migrate`
 
 Converts old per-language config files (`cobol.yml`, ...) to one `lucille.toml`. `--dry-run` prints the result.
 
 ```bash
-lucille config migrate examples/cobol/config --dry-run
+lu config migrate examples/cobol/config --dry-run
 ```
 
 **Input:** [`examples/cobol/config/cobol.yml`](../../examples/cobol/config/cobol.yml), lines 1-2:
@@ -66,13 +66,13 @@ copybook_paths:
 **Output:**
 
 ```text
-# Migrated by `lucille config migrate` from: cobol.yml
+# Migrated by `lu config migrate` from: cobol.yml
 
 [cobol]
 copybook_paths = ["copy"]
 ```
 
-## `lucille cache`
+## `lu cache`
 
 Shows and clears what lucille keeps for you outside any checkout: the MCP
 facts cache, a scan cache, lucille mock's GnuCOBOL download and its generated
@@ -83,7 +83,7 @@ kept under 2 GiB together (`$LUCILLE_CACHE_MAX_BYTES`), the least recently
 used going first.
 
 ```bash
-lucille cache info
+lu cache info
 ```
 
 **Output** (on Linux, nothing cached yet):
@@ -97,12 +97,12 @@ lucille state: ~/.cache/lucille
 cache limit: 2.0 GiB (cache/ areas, LUCILLE_CACHE_MAX_BYTES)
 ```
 
-`lucille cache info --json` prints the same as JSON. `lucille cache clear`
+`lu cache info --json` prints the same as JSON. `lu cache clear`
 removes the caches (they are rebuilt on demand); `--area NAME` clears one
 area, and `--all` also removes the toolchains and plugins, which are slow to
 rebuild.
 
-## `lucille defs`
+## `lu defs`
 
 Reads CICS CSD and BMS, DB2 DDL and IMS DBD/PSB/ACBGEN definition files and prints them as JSON.
 With `--link`, it reads several IMS members (DBDs, PSBs, ACBGEN control
@@ -111,11 +111,11 @@ SENFLD against the DBD, `KEYLEN=`, `PROCSEQ=` indexes, logical and index DBD
 sources, and what each ACBGEN `BUILD` builds (`--strict` exits 1 on any finding):
 
 ```bash
-lucille defs --link tests/defs/samples/ims/*.dbd tests/defs/samples/ims/ORDPSB.psb tests/defs/samples/ims/ACBGEN.acb
+lu defs --link tests/defs/samples/ims/*.dbd tests/defs/samples/ims/ORDPSB.psb tests/defs/samples/ims/ACBGEN.acb
 ```
 
 ```bash
-lucille defs tests/defs/samples/BANKCSD.csd
+lu defs tests/defs/samples/BANKCSD.csd
 ```
 
 **Input:** [`tests/defs/samples/BANKCSD.csd`](../../tests/defs/samples/BANKCSD.csd), lines 1-6:
@@ -157,18 +157,18 @@ DEFINE TRANSACTION(ACUP) GROUP(BANKGRP) PROGRAM(ACCTUPD)
 ...
 ```
 
-## `lucille ask`
+## `lu ask`
 
 Answers a plain-English question about a code folder by picking and running the right analyzer.
 
 ```bash
-lucille ask where does WS-FEE come from --root tests/cobol/samples/lineage
+lu ask where does WS-FEE come from --root tests/cobol/samples/lineage
 ```
 
 **Output:**
 
 ```text
-$ lucille cobol analyze change-scope WS-FEE --root . --format text
+$ lu cobol analyze change-scope WS-FEE --root . --format text
 change-scope WS-FEE
 ===================
 field: WS-FEE
@@ -190,12 +190,12 @@ Caveats (what could not be checked):
     every one of them; pass copybook to keep one member's declaration
 ```
 
-## `lucille scan`
+## `lu scan`
 
 Records a repository's connections in a SQLite database: COBOL, copybooks, JCL, PL/I, HLASM, REXX and the CICS, DB2 and IMS definitions, with every call, include, job step, dataset, table and transaction between them. A name with several candidate files resolves to the nearest one.
 
 ```bash
-lucille scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
+lu scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
 ```
 
 **Output:**
@@ -211,12 +211,12 @@ database: oraclemix.db
 
 `--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count.
 
-## `lucille floorplan`
+## `lu floorplan`
 
 Draws an interactive map of a checkout: programs, copybooks, jobs and definitions grouped into parts, the calls, includes and job steps between them, and the tables, datasets and IMS databases they use. The page is self-contained; open it in a browser. Without `--out` the map goes to `<repo>/floorplan/`.
 
 ```bash
-lucille floorplan build examples/mock/oraclemix/src --out /tmp/oraclemix-map --no-progress
+lu floorplan build examples/mock/oraclemix/src --out /tmp/oraclemix-map --no-progress
 ```
 
 **Output** (the last lines):
@@ -233,18 +233,18 @@ map: /tmp/oraclemix-map/index.html
 The map opens in one of three modes, switched at the top of the page: **Analyst** (business areas, screens and jobs to follow, datasets in plain names, and the business rules each program checks, in the words of its own messages), **Developer** (members, technical detail, what each program calls, copies and reads or writes with its line numbers, its cyclomatic complexity, and Health) and **Architect** (an architecture diagram: numbered lanes for CICS, IMS TM and MQ, batch jobs and shared copybooks, columns from what starts work through the programs to the data they keep and what goes out, links typed as control, reads, writes or messages, and a CICS file whose dataset the checkout cannot prove drawn dashed with the reason; click a part to light up what it touches, export it as SVG or PNG. Its Cards view is the board of the online areas, the batch schedules, the datasets and databases both use, the interfaces (data that comes in or goes out, MQ, file transfers), and the biggest programs with their complexity). Rules and complexity come from the scan, which stores them for every COBOL program in its `business_rules` and `program_metrics` tables. `--mode analyst|developer|architect` picks the one it opens in (default: from `architecture.json`'s audience, else analyst); each viewer's last choice is kept in their browser. On the served map, the Ask bar's starter questions and the wording of its answers follow the mode.
 
 ```bash
-lucille floorplan build . --mode architect
+lu floorplan build . --mode architect
 ```
 
-`lucille floorplan serve REPO` serves the built map on 127.0.0.1 with what a file copy cannot do: the Ask bar (answered by the Claude Code CLI or the GitHub Copilot CLI on your account, read-only, in the repository), saved flows, and reload when the map is built again. `lucille floorplan describe` writes worksheets for naming members; `lucille floorplan query` is what the Ask bar's agent runs.
+`lu floorplan serve REPO` serves the built map on 127.0.0.1 with what a file copy cannot do: the Ask bar (answered by the Claude Code CLI or the GitHub Copilot CLI on your account, read-only, in the repository), saved flows, and reload when the map is built again. `lu floorplan describe` writes worksheets for naming members; `lu floorplan query` is what the Ask bar's agent runs.
 
-## `lucille entry-points`
+## `lu entry-points`
 
-Lists the batch jobs and online transactions a `lucille scan` database records: JCL jobs that execute a program (a job running only utilities such as IDCAMS or SORT counts, its programs then those utilities), CSD transactions, CICS programs no transaction starts or whose opening paragraph has CICS start-up code (an EIBCALEN or DFHCOMMAREA test, RECEIVE, RETURN TRANSID), IMS message programs, MQ listeners, and the `ENTRY 'name'` statements right after PROCEDURE DIVISION (`program_entry`; DLITCBL marks IMS DL/I batch).
+Lists the batch jobs and online transactions a `lu scan` database records: JCL jobs that execute a program (a job running only utilities such as IDCAMS or SORT counts, its programs then those utilities), CSD transactions, CICS programs no transaction starts or whose opening paragraph has CICS start-up code (an EIBCALEN or DFHCOMMAREA test, RECEIVE, RETURN TRANSID), IMS message programs, MQ listeners, and the `ENTRY 'name'` statements right after PROCEDURE DIVISION (`program_entry`; DLITCBL marks IMS DL/I batch).
 
 ```bash
-lucille scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
-lucille entry-points --db oraclemix.db
+lu scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
+lu entry-points --db oraclemix.db
 ```
 
 **Output:**
@@ -265,19 +265,19 @@ mq_listener       MQLSN      MQLSN  (MQLSN.cbl)
 
 `--kind K` keeps one kind (repeatable); `--format json` prints each entry point's kind, name, path, programs and detail.
 
-`lucille scan` already stores the same entry points and their flows in the database (tables `entry_points` and `flow_nodes`, view `entry_point_members`), so other tools can query them with SQL, for example every entry point that reaches a copybook:
+`lu scan` already stores the same entry points and their flows in the database (tables `entry_points` and `flow_nodes`, view `entry_point_members`), so other tools can query them with SQL, for example every entry point that reaches a copybook:
 
 ```sql
 SELECT e.kind, e.name FROM entry_point_members m
 JOIN entry_points e ON e.id = m.entry_point_id WHERE m.name = 'CUSTREC';
 ```
 
-## `lucille call-tree`
+## `lu call-tree`
 
-Maps everything a job or transaction reaches from a `lucille scan` database: the programs, REXX execs and copybooks it runs, calls and includes (followed), and the PROCs, datasets, files, tables, IMS segments, CICS files, MQ / DL/I calls and utilities they name. NAME is a job name, a TRANSID or a program; `--all` maps every entry point.
+Maps everything a job or transaction reaches from a `lu scan` database: the programs, REXX execs and copybooks it runs, calls and includes (followed), and the PROCs, datasets, files, tables, IMS segments, CICS files, MQ / DL/I calls and utilities they name. NAME is a job name, a TRANSID or a program; `--all` maps every entry point.
 
 ```bash
-lucille call-tree ACCTJOB --db oraclemix.db
+lu call-tree ACCTJOB --db oraclemix.db
 ```
 
 **Output:**
@@ -305,18 +305,18 @@ batch_job ACCTJOB  (ACCTJOB.jcl)
 
 `--summary` prints only the lists at the end, `--depth N` stops the walk after N levels, `--format json` prints the tree and the lists. Delete `oraclemix.db` afterwards.
 
-## `lucille bench`
+## `lu bench`
 
 Runs a read-only, offline self-benchmark on a mainframe checkout: measures cold and incremental scan speed, memory footprint, query and map latency, parse coverage by language and encoding, reference resolution, and top missing dependencies (`--redact` strips paths, member names, and diagnostic samples for safe sharing).
 
 ```bash
-lucille bench examples/mock/oraclemix/src --quick --no-progress --jobs 1
+lu bench examples/mock/oraclemix/src --quick --no-progress --jobs 1
 ```
 
 **Output:**
 
 ```text
-lucille bench -- examples/mock/oraclemix/src
+lu bench -- examples/mock/oraclemix/src
 Generated: 2026-11-26T19:56:00+00:00 | Mode: quick | lucille 1.0.0 | Python 3.14.7 | Windows AMD64 (16 CPU, jobs=1)
 
 Cold scan:
@@ -346,7 +346,7 @@ Estate snapshot: entry_points=12 (batch_job=6, cics_program=2, ims_transaction=1
 ...
 ```
 
-## `lucille mcp`
+## `lu mcp`
 
 Starts the MCP server (the COBOL questions and the mock runners) so an AI assistant can call lucille as tools. It speaks JSON-RPC on stdin/stdout.
 
@@ -355,7 +355,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | lucille mcp --root tests/cobol/samples/lineage --no-mock --no-warm-up
+  | lu mcp --root tests/cobol/samples/lineage --no-mock --no-warm-up
 ```
 
 **Output:**

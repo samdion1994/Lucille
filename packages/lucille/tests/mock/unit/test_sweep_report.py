@@ -50,12 +50,12 @@ def _snap(**programs):
 
 def test_clean_run_has_no_blockers_but_keeps_boundaries():
     stdout = (
-        "lucille mock generate: wrote 2 test case(s) -> X.cut\n"
-        "lucille mock generate: 2 boundary point(s) detected that are not "
+        "lu mock generate: wrote 2 test case(s) -> X.cut\n"
+        "lu mock generate: 2 boundary point(s) detected that are not "
         "mockable (test cases reaching them will be refused):\n"
         "  - CALL in paragraph 'A' (line 12)\n"
         "  - nested READ in paragraph 'B' (line 20) -- inside AT END\n"
-        "lucille mock generate: done\n"
+        "lu mock generate: done\n"
     )
     result = classify_output("X.cbl", 0, stdout)
     assert not result.blocked
@@ -64,10 +64,10 @@ def test_clean_run_has_no_blockers_but_keeps_boundaries():
 
 def test_refusal_codes_are_counted_per_code():
     stdout = (
-        'lucille mock generate: .cut line 4: TESTCASE "a" refused '
+        'lu mock generate: .cut line 4: TESTCASE "a" refused '
         "(UNSUPPORTED_TERMINATOR_LAYOUT): STOP RUN\n"
-        "lucille mock generate: refused (UNSUPPORTED_TERMINATOR_LAYOUT): again\n"
-        "lucille mock generate: refused (UNMOCKED_CALL): CALL 'X'\n"
+        "lu mock generate: refused (UNSUPPORTED_TERMINATOR_LAYOUT): again\n"
+        "lu mock generate: refused (UNMOCKED_CALL): CALL 'X'\n"
     )
     result = classify_output("X.cbl", 1, stdout)
     assert result.blockers == {
@@ -84,19 +84,19 @@ def test_refusal_lines_on_a_clean_exit_are_not_blockers():
 
 def test_parse_errors_missing_copybook_and_empty_scaffold():
     assert classify_output(
-        "X", 1, "lucille mock generate: 3 parse error(s):\n  line 1: bad\n"
+        "X", 1, "lu mock generate: 3 parse error(s):\n  line 1: bad\n"
     ).blockers == {PARSE_ERROR: 3}
     copybook = (
-        "lucille mock generate: Copybook 'GTTLBI0A' not found\n"
+        "lu mock generate: Copybook 'GTTLBI0A' not found\n"
         "    Pass its location with --copybook-path <dir> (repeatable), or ...\n"
     )
     assert classify_output("X", 1, copybook).blockers == {UNRESOLVED_COPYBOOK: 1}
-    empty = "lucille mock generate: no test case to write -- no paragraph ...\n"
+    empty = "lu mock generate: no test case to write -- no paragraph ...\n"
     assert classify_output("X", 1, empty).blockers == {NO_TEST_CASE: 1}
 
 
 def test_unrecognised_failure_is_other_with_its_first_line():
-    result = classify_output("X", 1, "\nlucille mock generate: something new\n")
+    result = classify_output("X", 1, "\nlu mock generate: something new\n")
     assert result.blockers == {OTHER: 1}
     assert result.detail == "something new"
 
@@ -384,7 +384,7 @@ def test_in_process_crash_is_recorded(corpus, monkeypatch):
 
 
 def test_missing_copybook_with_a_search_path_tallies_as_unresolved(corpus, tmp_path):
-    # With --copybook-path, generate fails with the lucille cobol error and
+    # With --copybook-path, generate fails with the lu cobol error and
     # the --copybook-path hint instead of the refusal code: same category.
     (entry,) = corpus_sweep.discover_corpus(
         [corpus / "NEEDCPY.CBL"], [tmp_path / "copy"]

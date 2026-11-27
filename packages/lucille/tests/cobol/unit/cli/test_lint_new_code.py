@@ -77,7 +77,7 @@ def _git(cwd: Path, *args: str) -> None:
 
 
 def _run(*argv: str) -> int:
-    with patch("sys.argv", ["lucille cobol", "lint", *argv]):
+    with patch("sys.argv", ["lu cobol", "lint", *argv]):
         try:
             main()
         except SystemExit as exc:
@@ -377,6 +377,6 @@ version = 1
 scope = "all"
 """)
         monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["lucille cobol", "config", "--json"]):
+        with patch("sys.argv", ["lu cobol", "config", "--json"]):
             main()
         assert json.loads(capsys.readouterr().out)["lint"]["scope"] == ["all"]

@@ -1,4 +1,4 @@
-"""`lucille mock lint`: static checks of a .cut file (or a directory of them)."""
+"""`lu mock lint`: static checks of a .cut file (or a directory of them)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 def _lint_directory(
     args: argparse.Namespace, cut_files: list[Path] | None = None
 ) -> int:
-    """`lucille mock lint` with neither a program nor --cut given: discover
+    """`lu mock lint` with neither a program nor --cut given: discover
     every .cut file under the test root and lint each against its
     sibling program. See _run_directory's docstring -- same approach,
     reusing _cmd_lint's own single-pair path unchanged."""
@@ -43,7 +43,7 @@ def _lint_directory(
     if cut_files is None:
         cut_files = discover_cut_files(test_root)
     if not cut_files:
-        print(f"lucille mock lint: no .cut files found under {test_root}")
+        print(f"lu mock lint: no .cut files found under {test_root}")
         return FINDINGS
 
     exit_code = OK
@@ -88,7 +88,7 @@ def _lint_directory(
         exit_code = _cmd_lint(sub_args) or exit_code
 
     for reason in unresolved:
-        print(f"lucille mock lint: {reason}")
+        print(f"lu mock lint: {reason}")
     missing = [
         f"no TESTCASE named {name!r} in any suite"
         for name in case_names
@@ -99,14 +99,14 @@ def _lint_directory(
         if tag not in matched_tags
     ]
     for problem in missing:
-        print(f"lucille mock lint: {problem}")
+        print(f"lu mock lint: {problem}")
     skipped_note = (
         f", {not_selected} suite(s) without a selected TESTCASE skipped"
         if not_selected
         else ""
     )
     print(
-        f"lucille mock lint: {ran} suite(s) checked, {len(unresolved)} .cut "
+        f"lu mock lint: {ran} suite(s) checked, {len(unresolved)} .cut "
         f"file(s) skipped (no program found){skipped_note}"
     )
     if ran == 0 or missing or _report_broken_claims("lint", broken_claims):
@@ -146,7 +146,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     if (several := _several_suites(args)) is not None:
         return _lint_directory(args, several)
 
-    pair = _resolve_program_and_cut("lucille mock lint", args)
+    pair = _resolve_program_and_cut("lu mock lint", args)
     if pair is None:
         return FINDINGS
     source_path, cut_path = pair
@@ -162,12 +162,12 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         tag_names=getattr(args, "tag", None),
     )
     for note in result.notes:
-        print(f"lucille mock lint: {note}")
+        print(f"lu mock lint: {note}")
     for problem in result.problems:
         if problem.startswith("  "):
             print(problem)
         else:
-            print(f"lucille mock lint: {problem}")
+            print(f"lu mock lint: {problem}")
     suite = result.suite
     if suite is None:
         # A refusal stopped the checks before they parsed the .cut file;
@@ -191,14 +191,14 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         pass  # an unreadable .cut is already reported as a problem
     _record_json_suite(args, source_path, cut_path, result, warnings)
     for warning in warnings:
-        print(f"lucille mock lint: {warning}")
+        print(f"lu mock lint: {warning}")
     if warnings:
-        print(f"lucille mock lint: {len(warnings)} warning(s).")
+        print(f"lu mock lint: {len(warnings)} warning(s).")
     if result.problems:
         problem_count = sum(1 for p in result.problems if not p.startswith("  "))
-        print(f"lucille mock lint: {problem_count} problem(s) found.")
+        print(f"lu mock lint: {problem_count} problem(s) found.")
         return FINDINGS
-    print("lucille mock lint: no problems found.")
+    print("lu mock lint: no problems found.")
     return OK
 
 
@@ -235,7 +235,7 @@ def _record_json_suite(
 def register_lint(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock lint` to the top-level parser."""
+    """Add `lu mock lint` to the top-level parser."""
     lint_parser = subparsers.add_parser(
         "lint",
         help=(

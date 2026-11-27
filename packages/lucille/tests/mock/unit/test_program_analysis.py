@@ -1,5 +1,5 @@
-"""lucille.mock.report.program_analysis: the lucille cobol analysis section of
-`lucille mock report` -- health, complexity, call graph, lint, duplicates,
+"""lucille.mock.report.program_analysis: the lu cobol analysis section of
+`lu mock report` -- health, complexity, call graph, lint, duplicates,
 interface and data cross-reference -- and how it degrades when an analyzer
 raises."""
 

@@ -1,5 +1,5 @@
 """Lint in CI: TOML config, inline suppressions, rules 006/009/010,
-multi-file SARIF, ``lucille jcl lint`` and ``lucille jcl lint DIR / --validate``."""
+multi-file SARIF, ``lu jcl lint`` and ``lu jcl lint DIR / --validate``."""
 
 from __future__ import annotations
 
@@ -531,7 +531,7 @@ class TestChecks:
 
 
 # ---------------------------------------------------------------------------
-# lucille jcl lint
+# lu jcl lint
 # ---------------------------------------------------------------------------
 
 
@@ -608,7 +608,7 @@ class TestJclLint:
 
 
 # ---------------------------------------------------------------------------
-# lucille jcl CLI
+# lu jcl CLI
 # ---------------------------------------------------------------------------
 
 

@@ -340,8 +340,8 @@ def test_helpers() -> None:
 
 
 def test_usage_error(capsys) -> None:
-    assert flags.usage_error("lucille jcl lint", "file not found: X") == 2
-    assert capsys.readouterr().err == "lucille jcl lint: error: file not found: X\n"
+    assert flags.usage_error("lu jcl lint", "file not found: X") == 2
+    assert capsys.readouterr().err == "lu jcl lint: error: file not found: X\n"
 
 
 def test_git_revision_refuses_an_option_like_value() -> None:

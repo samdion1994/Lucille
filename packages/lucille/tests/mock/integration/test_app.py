@@ -1,4 +1,4 @@
-"""`lucille mock app` on a real compiler: examples/appflow's two jobs (a COBOL
+"""`lu mock app` on a real compiler: examples/appflow's two jobs (a COBOL
 step with DB2 and a CALL mocked from app.toml, a program with no source
 stubbed, a SORT through a PROC, a report) run in lineage order and match the
 recorded datasets; an edited mock changes the first job's output."""

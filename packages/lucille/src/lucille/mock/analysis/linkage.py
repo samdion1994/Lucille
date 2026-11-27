@@ -674,7 +674,7 @@ def omitted_argument_warnings(
         warnings.append(
             f"warning ({OMITTED_ARGUMENT}): {where}line {test.line}: {what}. "
             f"The program's branch for an omitted argument cannot be reached "
-            f"by any TESTCASE; lucille mock has no way yet to omit a LINKAGE "
+            f"by any TESTCASE; lu mock has no way yet to omit a LINKAGE "
             f"parameter"
         )
     return warnings

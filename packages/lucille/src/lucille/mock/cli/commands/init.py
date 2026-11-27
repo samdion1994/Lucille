@@ -1,4 +1,4 @@
-"""`lucille mock init`: generate --with-data + run --record-expectations in one."""
+"""`lu mock init`: generate --with-data + run --record-expectations in one."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from lucille.mock.cli.commands.run import _cmd_run
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
-    """`lucille mock init PROG.cbl`: compose the existing `generate
+    """`lu mock init PROG.cbl`: compose the existing `generate
     --with-data` + `run --record-expectations` path into one command, so
     a first scaffold has real, golden-recorded assertions instead of
     empty mock bodies -- and degrade honestly (no Docker attempt, a
@@ -45,25 +45,25 @@ def _cmd_init(args: argparse.Namespace) -> int:
     from lucille.mock.runtime.status import OK as STATUS_OK
 
     source_path = Path(args.program)
-    if not _check_input_files("lucille mock init", source_path):
+    if not _check_input_files("lu mock init", source_path):
         return FINDINGS
 
     output_path = _default_output(args, source_path)
     if source_path.suffix.lower() == ".cut" or output_path.resolve() == (
         source_path.resolve()
     ):
-        # `lucille mock init X.cut` would otherwise be told X.cut "already
+        # `lu mock init X.cut` would otherwise be told X.cut "already
         # exists, pass --force" -- and --force would then parse the .cut
         # as COBOL and overwrite it with the result.
         print(
-            f"lucille mock init: {source_path} is the .cut file, not the COBOL "
+            f"lu mock init: {source_path} is the .cut file, not the COBOL "
             f"program -- pass the program (e.g. "
             f"{source_path.with_suffix('.cbl')})"
         )
         return FINDINGS
     if output_path.exists() and not args.force:
         print(
-            f"lucille mock init: {output_path} already exists -- pass --force "
+            f"lu mock init: {output_path} already exists -- pass --force "
             f"to overwrite it, or --output to write somewhere else"
         )
         return FINDINGS
@@ -92,9 +92,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     for path in extra_copybook_paths:
         generate_argv += ["--extra-copybook-path", path]
 
-    print(
-        f"lucille mock init: scaffolding {output_path} from {source_path} (--with-data)"
-    )
+    print(f"lu mock init: scaffolding {output_path} from {source_path} (--with-data)")
     generate_args = build_parser().parse_args(generate_argv)
     generate_args._config = config
     exit_code = _cmd_generate(generate_args)
@@ -106,7 +104,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             "Note: branch-targeted scenarios are not yet verified to reach "
             "their named arm -- see "
             "design/mock/2026-09-04-scenario-branch-verification.md. Confirm with "
-            "'lucille mock run ... --trace' for anything security- or "
+            "'lu mock run ... --trace' for anything security- or "
             "correctness-critical."
         )
 
@@ -119,11 +117,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
     docker_up = daemon.state == STATUS_OK if daemon is not None else report.ready
     if not docker_up:
         print(
-            "lucille mock init: Docker isn't available, so I generated a "
+            "lu mock init: Docker isn't available, so I generated a "
             "suite with real test data but could not run it to record "
-            f"expected values. Run 'lucille mock run {source_path} --cut "
+            f"expected values. Run 'lu mock run {source_path} --cut "
             f"{output_path} --record-expectations' once Docker is set up "
-            "(see 'lucille mock doctor')."
+            "(see 'lu mock doctor')."
         )
         return OK
 
@@ -141,10 +139,10 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
     if not report.ready:
         print(
-            "lucille mock init: the GnuCOBOL toolchain isn't set up yet -- "
+            "lu mock init: the GnuCOBOL toolchain isn't set up yet -- "
             "building it first (one time; this can take a few minutes)"
         )
-    print(f"lucille mock init: running {output_path} to record expected values")
+    print(f"lu mock init: running {output_path} to record expected values")
     run_args = build_parser().parse_args(run_argv)
     run_args._config = config
     run_exit_code = _cmd_run(run_args)
@@ -157,20 +155,19 @@ def _cmd_init(args: argparse.Namespace) -> int:
         empty = _warn_asserting_nothing("init", cut_text, stubs_count=False)
         if case_count and empty == case_count:
             print(
-                f"lucille mock init: {output_path} was written, but none of its "
+                f"lu mock init: {output_path} was written, but none of its "
                 f"test cases asserts anything -- add an EXPECT on what the "
                 f"program writes before relying on it"
             )
             return FINDINGS
         print(
-            f"lucille mock init: next, run 'lucille mock run {source_path} "
-            f"--cut {output_path}'"
+            f"lu mock init: next, run 'lu mock run {source_path} --cut {output_path}'"
         )
     else:
         print(
-            f"lucille mock init: {output_path} was written, but recording its "
+            f"lu mock init: {output_path} was written, but recording its "
             f"expected values failed (see above) -- fix that, then run "
-            f"'lucille mock run {source_path} --cut {output_path} "
+            f"'lu mock run {source_path} --cut {output_path} "
             f"--record-expectations'"
         )
     return run_exit_code
@@ -179,7 +176,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def register_init(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock init` to the top-level parser."""
+    """Add `lu mock init` to the top-level parser."""
     init_parser = subparsers.add_parser(
         "init",
         help=(

@@ -1,15 +1,15 @@
-# `lucille jcl analyze`
+# `lu jcl analyze`
 
 Analyzers for a job (or, for `lineage`, a folder of jobs). The sample job is [`FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl).
 
 [Back to the JCL index](README.md) · [All commands](../README.md)
 
-## `lucille jcl analyze`
+## `lu jcl analyze`
 
 Runs the analyzers on one job and prints a combined summary.
 
 ```bash
-lucille jcl analyze examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 1-4:
@@ -34,12 +34,12 @@ Steps:  3
   STEP030  PGM=READER           DDs: 2
 ```
 
-## `lucille jcl analyze steps`
+## `lu jcl analyze steps`
 
 Lists the steps of a job with the program each one runs.
 
 ```bash
-lucille jcl analyze steps examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze steps examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), line 2:
@@ -62,12 +62,12 @@ lucille jcl analyze steps examples/jcl/lineage/FEEJOB.jcl
   STEP030  PGM=READER           DDs: 2
 ```
 
-## `lucille jcl analyze procs`
+## `lu jcl analyze procs`
 
 Lists the procedures (`PROC`) defined inline in a job.
 
 ```bash
-lucille jcl analyze procs examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze procs examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Output:**
@@ -76,12 +76,12 @@ lucille jcl analyze procs examples/jcl/lineage/FEEJOB.jcl
 (no inline procedures)
 ```
 
-## `lucille jcl analyze detect`
+## `lu jcl analyze detect`
 
 Tells whether a file is JCL (it prints the detected language).
 
 ```bash
-lucille jcl analyze detect examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze detect examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Output:**
@@ -90,12 +90,12 @@ lucille jcl analyze detect examples/jcl/lineage/FEEJOB.jcl
 JCL
 ```
 
-## `lucille jcl analyze metrics`
+## `lu jcl analyze metrics`
 
 Counts the parts of a job: steps, DD statements, utilities and so on.
 
 ```bash
-lucille jcl analyze metrics examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze metrics examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Output:**
@@ -119,12 +119,12 @@ lucille jcl analyze metrics examples/jcl/lineage/FEEJOB.jcl
   cyclomatic_score          1
 ```
 
-## `lucille jcl analyze datasets`
+## `lu jcl analyze datasets`
 
 Lists the datasets a job reads and writes, with the disposition of each.
 
 ```bash
-lucille jcl analyze datasets examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze datasets examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 3-4:
@@ -152,12 +152,12 @@ PROD.TRAN.DAILY(0)
   OPEN_SHARED  STEP010    line    3  (dd=INFILE  status=SHR)
 ```
 
-## `lucille jcl analyze sql`
+## `lu jcl analyze sql`
 
 Finds SQL statements run by the job (for example by `DSNTEP2` or `IKJEFT01`).
 
 ```bash
-lucille jcl analyze sql examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze sql examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Output:**
@@ -166,12 +166,12 @@ lucille jcl analyze sql examples/jcl/lineage/FEEJOB.jcl
 (no SQL detected)
 ```
 
-## `lucille jcl analyze utilities`
+## `lu jcl analyze utilities`
 
 Lists the IBM utilities a job runs (`SORT`, `IEBGENER`, `IDCAMS` ...) and their control cards.
 
 ```bash
-lucille jcl analyze utilities examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze utilities examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 5-11:
@@ -196,12 +196,12 @@ lucille jcl analyze utilities examples/jcl/lineage/FEEJOB.jcl
     note: output: PROD.FEE.SUMMARY(+1)
 ```
 
-## `lucille jcl analyze paths`
+## `lu jcl analyze paths`
 
 Shows the return-code paths through a job (`COND`, `IF`/`THEN`) and reports steps that can never run.
 
 ```bash
-lucille jcl analyze paths examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze paths examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Output:**
@@ -210,12 +210,12 @@ lucille jcl analyze paths examples/jcl/lineage/FEEJOB.jcl
 (no feasibility issues found)
 ```
 
-## `lucille jcl analyze lineage`
+## `lu jcl analyze lineage`
 
 Reads a folder of jobs, follows the datasets one job passes to the next, and prints the run order.
 
 ```bash
-lucille jcl analyze examples/jcl/lineage
+lu jcl analyze examples/jcl/lineage
 ```
 
 **Input:** [`examples/jcl/lineage/ZZPROD.jcl`](../../examples/jcl/lineage/ZZPROD.jcl), line 3:
@@ -248,12 +248,12 @@ External inputs (read, written by no job):
   PROD.TRAN.DAILY
 ```
 
-## `lucille jcl analyze programs`
+## `lu jcl analyze programs`
 
 Maps each step to the program it runs and to its DD statements.
 
 ```bash
-lucille jcl analyze programs examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze programs examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), line 2:

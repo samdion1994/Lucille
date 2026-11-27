@@ -409,7 +409,7 @@ def test_facts_takes_every_name(shop: Path, capsys: pytest.CaptureFixture[str]) 
 
 
 def test_progress_for_a_quoted_db(shop: Path) -> None:
-    command = "lucille floorplan query --db '/a b/scan.db' floorplan facts CUSTF"
+    command = "lu floorplan query --db '/a b/scan.db' floorplan facts CUSTF"
     assert agents.describe_tool("Bash", {"command": command}, shop.parent) == (
         "Looking up CUSTF in the scan"
     )

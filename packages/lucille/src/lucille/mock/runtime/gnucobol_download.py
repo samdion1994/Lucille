@@ -1,6 +1,6 @@
 """Download the pinned GnuCOBOL tree the native toolchain runs.
 
-`lucille mock setup` (and the first command that needs a compiler) fetches a
+`lu mock setup` (and the first command that needs a compiler) fetches a
 relocatable GnuCOBOL tree for this platform from a lucille GitHub release,
 checks its SHA-256 against the value pinned here, and unpacks it into
 `<toolchains>/gnucobol/<release>/gnucobol` (:mod:`lucille.core.state`, #66).
@@ -180,7 +180,7 @@ def unsupported_reason() -> str:
     if sys.platform == "darwin":
         return (
             "there is no downloadable GnuCOBOL for macOS: install it with "
-            "`brew install gnucobol` (lucille mock finds cobc on PATH)"
+            "`brew install gnucobol` (lu mock finds cobc on PATH)"
         )
     return (
         f"there is no downloadable GnuCOBOL for {sys.platform} "
@@ -585,7 +585,7 @@ def _os_error_message(root: Path, exc: OSError) -> str:
     message = f"could not install GnuCOBOL in {root}: {exc}"
     if exc.errno in (errno.EACCES, errno.EPERM) or getattr(exc, "winerror", None) == 5:
         message += (
-            " -- something is using files in that folder (a running `lucille "
+            " -- something is using files in that folder (a running `lu "
             "mock` command, a VS Code test run, an antivirus scan): close it "
             "and retry"
         )

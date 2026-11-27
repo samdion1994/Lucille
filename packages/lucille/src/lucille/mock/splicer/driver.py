@@ -7,7 +7,7 @@ automatically (PROCEDURE DIVISION execution starts at the first paragraph
 after the header, and the driver paragraphs come first).
 
 `build_driver`'s optional `record_targets` param (case index -> data-names)
-backs `lucille mock run --record-expectations`: see
+backs `lu mock run --record-expectations`: see
 design/mock/2026-08-04-record-expectations-design.md and
 `lucille.mock.dsl.stub_expectations`. Omitted or empty, it changes
 nothing -- ordinary `run` output is unaffected.
@@ -111,7 +111,7 @@ def _display_lines(indent: str, text: str, tail: str = "") -> list[str]:
     the user's own text and has no length limit: written into one DISPLAY
     literal, a long one pushed the line past cobc -free's 512 bytes, cobc
     truncated it and the instrumented program failed to compile with
-    errors that blamed lucille mock."""
+    errors that blamed lu mock."""
     operands = _display_operands(text)
     if len(operands) == 1:
         return [f"{indent}DISPLAY {operands[0]}{tail}"]

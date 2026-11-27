@@ -18,8 +18,8 @@ The mode lives in the project config file (`ai_mode` in the `[mock]` table
 of `lucille.toml`, or `[tool.lucille.mock]` in `pyproject.toml`), so it is
 per-repo and survives across sessions -- a team that wants the assistant
 to check in on every change commits that, and every session honors it
-without being told again. `lucille mock skills mode` reads it back (and
-`--set` writes it); `lucille mock doctor` reports it alongside the config
+without being told again. `lu mock skills mode` reads it back (and
+`--set` writes it); `lu mock doctor` reports it alongside the config
 file it came from.
 
 This module is stdlib-only and imports nothing from the rest of
@@ -44,7 +44,7 @@ HANDS_ON = "hands-on"
 GUIDED = "guided"
 HANDS_OFF = "hands-off"
 
-# Ordered most-supervised first; `lucille mock skills mode` prints them in
+# Ordered most-supervised first; `lu mock skills mode` prints them in
 # this order, so it reads as a dial rather than an unordered set.
 MODES = (HANDS_ON, GUIDED, HANDS_OFF)
 
@@ -60,7 +60,7 @@ class ModeContract:
 
     Four separate fields rather than one prose blob because each is
     consumed on its own: `summary` in `doctor`'s one-line detail and the
-    mode list, the other three as the body of `lucille mock skills mode`
+    mode list, the other three as the body of `lu mock skills mode`
     and of `reference/modes.md`'s table.
     """
 
@@ -154,7 +154,7 @@ ALWAYS_ASK = (
     "Turning a suspected program bug into a passing assertion. Report the "
     "expected and actual values and leave it open, in every mode -- "
     "hands-off means you do not stop, not that you guess.",
-    "Anything outside the lucille mock loop on the developer's behalf: git "
+    "Anything outside the lu mock loop on the developer's behalf: git "
     "commits, pushes, deleting files, installing tooling.",
 )
 
@@ -363,13 +363,13 @@ def _wrap(text: str, label: str = "", indent: str = "  ") -> list[str]:
 
 
 def format_mode_report(resolved: ResolvedMode) -> str:
-    """The human-readable body of `lucille mock skills mode`: the dial with
+    """The human-readable body of `lu mock skills mode`: the dial with
     the active notch marked, the active mode's contract in full, the
     floor, and how to change it. One screen -- an assistant reads this
     at the start of a session and a developer reads it to find out what
     they've delegated."""
     lines = [
-        f"lucille mock skills mode: {resolved.mode}  ({resolved.origin})",
+        f"lu mock skills mode: {resolved.mode}  ({resolved.origin})",
         "",
     ]
     width = max(len(name) for name in MODES)
@@ -389,7 +389,7 @@ def format_mode_report(resolved: ResolvedMode) -> str:
         lines += _wrap(item, "- ")
     lines += [
         "",
-        f"Change it: lucille mock skills mode --set <{'|'.join(MODES)}>",
+        f"Change it: lu mock skills mode --set <{'|'.join(MODES)}>",
         f'           (or {CONFIG_KEY} = "<mode>" in [mock] of lucille.toml, which is '
         f"what --set writes)",
     ]

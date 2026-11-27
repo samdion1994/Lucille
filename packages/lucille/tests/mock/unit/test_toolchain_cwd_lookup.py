@@ -1,6 +1,6 @@
-"""No program lookup in lucille mock searches the current folder. On Windows
+"""No program lookup in lu mock searches the current folder. On Windows
 shutil.which searches it before PATH, even with path=, so a cobc.cmd or
-gcov.cmd in the project lucille mock runs from would run."""
+gcov.cmd in the project lu mock runs from would run."""
 
 from __future__ import annotations
 

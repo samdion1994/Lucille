@@ -1,4 +1,4 @@
-"""`lucille mock affected` end to end on the custprog example in a git repo:
+"""`lu mock affected` end to end on the custprog example in a git repo:
 an edit that changes a result is reported, a failure that predates the
 edit is not blamed on it."""
 

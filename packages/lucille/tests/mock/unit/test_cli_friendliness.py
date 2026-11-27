@@ -1,4 +1,4 @@
-"""First-run friendliness of the lucille mock CLI: help, typos, stray
+"""First-run friendliness of the lu mock CLI: help, typos, stray
 arguments and toolchain errors."""
 
 import argparse
@@ -23,7 +23,7 @@ def test_every_command_is_in_exactly_one_help_group():
 
 def test_top_level_help_lists_commands_once():
     text = build_parser().format_help()
-    assert "usage: lucille mock <command> [options]" in text
+    assert "usage: lu mock <command> [options]" in text
     assert "{setup,init" not in text
     assert "Quick start:" in text
     assert "LUCILLE_MOCK_GNUCOBOL_HOME" in text
@@ -37,7 +37,7 @@ def test_bare_invocation_prints_help_and_exits_2(capsys):
 def test_subcommand_usage_names_the_subcommand(capsys):
     with pytest.raises(SystemExit):
         build_parser().parse_args(["run", "--help"])
-    assert capsys.readouterr().out.startswith("usage: lucille mock run ")
+    assert capsys.readouterr().out.startswith("usage: lu mock run ")
 
 
 def test_mistyped_command_gets_a_suggestion(capsys):
@@ -56,7 +56,7 @@ def test_unrelated_word_gets_no_suggestion(capsys):
 def test_stray_cut_argument_points_at_the_cut_flag(capsys):
     assert main(["run", "PROG.cbl", "PROG.cut"]) == 2
     err = capsys.readouterr().err
-    assert "usage: lucille mock run" in err
+    assert "usage: lu mock run" in err
     assert "use --cut PROG.cut" in err
 
 

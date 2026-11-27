@@ -75,6 +75,6 @@ def test_left_over_cases_rerun_by_position_and_reach_the_saved_result(
     assert exit_code == 1, out
     expected = [("same", "crashed"), ("same", "passed"), ("other", "failed")]
     assert _statuses(report) == expected
-    # `lucille mock report` reuses the saved result: it used to keep the
+    # `lu mock report` reuses the saved result: it used to keep the
     # cases the rerun ran as not run.
     assert _statuses(tmp_path / ".lucille" / "LOOPER.run.json") == expected

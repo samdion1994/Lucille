@@ -1,4 +1,4 @@
-"""lucille cobol: strict bundles, shared readers, DD concatenations and warnings."""
+"""lu cobol: strict bundles, shared readers, DD concatenations and warnings."""
 
 import json
 import sys
@@ -112,7 +112,7 @@ class TestStrictRefusesTheBundleIssue509:
         monkeypatch.setattr(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "--no-config",
                 "gen-fixtures",
                 str(path),
@@ -137,7 +137,7 @@ class TestStrictRefusesTheBundleIssue509:
         monkeypatch.setattr(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "--no-config",
                 "gen-fixtures",
                 str(path),
@@ -174,7 +174,7 @@ def latin1(tmp_path: Path) -> Path:
 
 
 def _run_2(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         try:
             main()
         except SystemExit as exc:
@@ -281,7 +281,7 @@ def _dd_map(
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "jcl",
             str(path),
@@ -335,7 +335,7 @@ def test_cli_warns_on_stderr_issue_526(tmp_path, capsys, monkeypatch) -> None:
     path.write_text(COPYBOOK)
     monkeypatch.setattr(
         "sys.argv",
-        ["lucille cobol", "gen-data", str(path), "--rows", "3", "--unique", "NOPE"],
+        ["lu cobol", "gen-data", str(path), "--rows", "3", "--unique", "NOPE"],
     )
     main()
     assert "warning: unique field NOPE matches no generated field" in (

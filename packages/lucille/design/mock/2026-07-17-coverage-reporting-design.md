@@ -1,4 +1,4 @@
-# lucille mock — Coverage Reporting Design
+# lu mock — Coverage Reporting Design
 
 Date: 2026-07-17
 Status: implemented (docs/archive/plans/2026-07-17-coverage-reporting.md).
@@ -17,8 +17,8 @@ tells a `.cut` author which lines/paragraphs a suite actually exercised —
 gaps in a hand-written suite are invisible. Separately, only 3 of the 17
 real-world programs in the sibling `legacy-application/cobol/` corpus
 (`ACCTPRG`, `DEPTMQP`, `DEPTMQC`) have ever been proven to actually compile
-and run end-to-end through lucille mock; the other 14 are only known to pass
-`lucille mock generate`'s parse-and-analyze stage (`docs/mock/corpus-sweep-report.md`,
+and run end-to-end through lu mock; the other 14 are only known to pass
+`lu mock generate`'s parse-and-analyze stage (`docs/mock/corpus-sweep-report.md`,
 2026-07-17 re-sweep), which is not the same as a real Docker/GnuCOBOL
 compile+execute.
 
@@ -113,7 +113,7 @@ integration test pins 76.30%/907 lines as its expected, verified value).
 
 ## What "100%" means here (per user decision)
 
-Some code is structurally unreachable through lucille mock by design —
+Some code is structurally unreachable through lu mock by design —
 `SORT`/`MERGE`/`RELEASE`/`RETURN`, `DECLARATIVES`, `ALTER`, and paragraphs
 behind a `GO TO`-reachable or otherwise-unsupported terminator are refused
 outright (`docs/mock/2026-07-06-real-world-readiness-audit.md`, Finding 3 and
@@ -155,7 +155,7 @@ same splice/compile/execute pipeline `run` already has, just with an extra
 compile flag and a post-execution step):
 
 ```
-lucille mock run <program.cbl> --cut <suite.cut> --coverage [--coverage-out PATH]
+lu mock run <program.cbl> --cut <suite.cut> --coverage [--coverage-out PATH]
 ```
 
 ### `runtime/docker_toolchain.py`
@@ -204,12 +204,12 @@ lucille mock run <program.cbl> --cut <suite.cut> --coverage [--coverage-out PATH
 - **Docker/gcov unavailable**: `gcov` is already present in the
   `lucille-cobc` image (confirmed: Debian's `gcc` package includes it) —
   no new image/Dockerfile change needed. If `docker exec ... gcov` itself
-  fails, print a clear `lucille mock run: coverage: gcov failed: <stderr>` and
+  fails, print a clear `lu mock run: coverage: gcov failed: <stderr>` and
   continue reporting the normal pass/fail result (coverage is additive,
   never blocks the pass/fail exit code).
 - **No `.gcda` produced** (binary killed by the timeout's SIGKILL before
   its `atexit` gcov-dump handler ran): detect the missing file and print
-  `lucille mock run: coverage: no coverage data produced (binary did not exit
+  `lu mock run: coverage: no coverage data produced (binary did not exit
   normally)` instead of a confusing parse failure.
 - **`--coverage` without `--coverage-out`**: fine, console-only.
 - **Compile failure**: unaffected — coverage instrumentation only matters

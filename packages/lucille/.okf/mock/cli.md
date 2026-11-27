@@ -8,39 +8,39 @@ timestamp: 2026-11-26T12:00:00Z
 
 # Overview
 
-`src/lucille/mock/cli/main.py` is the single argparse-based entry point (`prog="lucille mock"`,
+`src/lucille/mock/cli/main.py` is the single argparse-based entry point (`prog="lu mock"`,
 `--version` from `lucille.mock.__version__`). It registers 24 subcommands —
 `setup`, `init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `collect`, `dependencies`, `suites`, `affected`, `explain`, `dashboard`, `doctor`, `export`, `skills`, `report`, `journal`, `clean`, `runner`, `job`, `app`, `datasets` (`cli/parser.py`) — each wired via `set_defaults(func=...)` and
 dispatched from `main()`. All heavy imports (`lucille.cobol`, `lucille.mock.analysis`,
 `lucille.mock.splicer`, `lucille.mock.runtime`, `lucille.mock.dsl`, `lucille.mock.report`,
 `lucille.mock.debug`, `lucille.mock.web`) are
 deferred into each `_cmd_*` function body rather than imported at module top —
-so `lucille mock --version` / `--help` stay fast and don't require Docker or a
+so `lu mock --version` / `--help` stay fast and don't require Docker or a
 parser install to resolve.
 
 ```
-lucille mock setup     -> runtime.docker_toolchain only (build image, start container)
-lucille mock init      -> _cmd_generate(--with-data) then _cmd_run(--record-expectations), reentrant  (records iff the Docker daemon is up; run builds a missing toolchain image -- vscode#103)
-lucille mock generate  -> parse -> analysis.mock_surface -> dsl.generator  (no Docker)
-lucille mock fixtures  -> parse -> lucille.cobol.ProgramFixtureGenerator -> JSON on stdout  (no Docker, no lucille mock analysis at all)
-lucille mock run       -> engine.checks (static) -> splicer -> runtime -> report
-lucille mock debug     -> engine.checks (static) -> splicer -> runtime (debug=True) -> debug.adapter (DAP over stdio)
-lucille mock mutate    -> mutation.operators (no Docker with --list) -> mutation.runner (per-mutant: engine.checks -> splicer -> runtime) -> mutation.report
-lucille mock lint      -> engine.checks only  (no Docker, structural guarantee)
-lucille mock collect   -> dsl.parser only  (no Docker, no .cbl needed; --boundaries also parses program via analysis.mock_surface)
-lucille mock dependencies -> parse -> analysis.mock_surface -> analysis.dependencies  (no Docker; the served floorplan map runs it)
-lucille mock explain   -> analysis.refusal.REFUSAL_EXPLANATIONS only  (no Docker, no parsing at all)
-lucille mock dashboard -> web.server (loopback HTTP) -> runtime.status.probe()  (read-only Docker)
-lucille mock doctor    -> cli.doctor -> runtime.status.probe() + cobol-parser/config/ai_mode checks  (no Docker mutation, no HTTP)
-lucille cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no Docker, pure pass-through)
-lucille mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
-lucille mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
+lu mock setup     -> runtime.docker_toolchain only (build image, start container)
+lu mock init      -> _cmd_generate(--with-data) then _cmd_run(--record-expectations), reentrant  (records iff the Docker daemon is up; run builds a missing toolchain image -- vscode#103)
+lu mock generate  -> parse -> analysis.mock_surface -> dsl.generator  (no Docker)
+lu mock fixtures  -> parse -> lucille.cobol.ProgramFixtureGenerator -> JSON on stdout  (no Docker, no lu mock analysis at all)
+lu mock run       -> engine.checks (static) -> splicer -> runtime -> report
+lu mock debug     -> engine.checks (static) -> splicer -> runtime (debug=True) -> debug.adapter (DAP over stdio)
+lu mock mutate    -> mutation.operators (no Docker with --list) -> mutation.runner (per-mutant: engine.checks -> splicer -> runtime) -> mutation.report
+lu mock lint      -> engine.checks only  (no Docker, structural guarantee)
+lu mock collect   -> dsl.parser only  (no Docker, no .cbl needed; --boundaries also parses program via analysis.mock_surface)
+lu mock dependencies -> parse -> analysis.mock_surface -> analysis.dependencies  (no Docker; the served floorplan map runs it)
+lu mock explain   -> analysis.refusal.REFUSAL_EXPLANATIONS only  (no Docker, no parsing at all)
+lu mock dashboard -> web.server (loopback HTTP) -> runtime.status.probe()  (read-only Docker)
+lu mock doctor    -> cli.doctor -> runtime.status.probe() + cobol-parser/config/ai_mode checks  (no Docker mutation, no HTTP)
+lu cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no Docker, pure pass-through)
+lu mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
+lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
                        project.ai_mode (mode: reads/writes the config file's ai_mode key)
-lucille mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute/--mutate re-invoke run/mutate as subprocesses) -> report.html_report
-lucille mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
-lucille mock clean     -> report.artifacts (removes .lucille/ reports and saved results)
-lucille mcp       -> lucille.mcp.mock (MCP SDK, stdio) -> each tool a child `lucille mock <cmd>` run in --root; plus lucille.mcp.cobol's tools in-process
-lucille mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration-test jobs, runs `run --record-baseline/--baseline` or `--record-expectations` + `--json-report` per suite as child processes)
+lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute/--mutate re-invoke run/mutate as subprocesses) -> report.html_report
+lu mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
+lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results)
+lu mcp       -> lucille.mcp.mock (MCP SDK, stdio) -> each tool a child `lu mock <cmd>` run in --root; plus lucille.mcp.cobol's tools in-process
+lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration-test jobs, runs `run --record-baseline/--baseline` or `--record-expectations` + `--json-report` per suite as child processes)
 ```
 
 ## Module layout (2026-11-09)
@@ -105,7 +105,7 @@ monkeypatches a function a command calls patches the command's module
 `lucille.mock.cli.commands.run._cmd_run_suite`), not `main`.
 
 If no argument at all is given, `main()` prints help and returns 2 (a usage
-error, as `lucille cobol` and `lucille jcl` do).
+error, as `lu cobol` and `lu jcl` do).
 
 **Help and first-run behaviour (2026-11-05).** `build_parser()` builds a
 `_TopLevelParser`: `--help` prints the commands once, grouped
@@ -125,12 +125,12 @@ as written) and replaces argparse's upper-cased dest metavars with `FILE`,
   usage error with `(to name the test file, use --cut PROG.cut)`
   (`_parse_command_line`);
 * a `ToolchainNotAvailableError` no command caught (`LUCILLE_MOCK_TOOLCHAIN=bogus`)
-  is one `lucille mock <command>: ...` line, exit 1, not a traceback.
+  is one `lu mock <command>: ...` line, exit 1, not a traceback.
 
 The Docker-not-running message (`docker_toolchain._DAEMON_HINT`) also points
 at the native backend (install GnuCOBOL 3.2+ so `cobc` is on PATH, or set
-`LUCILLE_MOCK_GNUCOBOL_HOME`; unset `LUCILLE_MOCK_TOOLCHAIN`) and `lucille mock
-doctor`. `lucille mock setup` itself downloads the pinned GnuCOBOL tree under
+`LUCILLE_MOCK_GNUCOBOL_HOME`; unset `LUCILLE_MOCK_TOOLCHAIN`) and `lu mock
+doctor`. `lu mock setup` itself downloads the pinned GnuCOBOL tree under
 the native backend only where `gnucobol_download.asset()` has a hash (none
 yet: `RELEASE_PUBLISHED = False`, so today it checks what is there and
 `unsupported_reason()` says what to install), and
@@ -143,7 +143,7 @@ re-downloads or rebuilds.
 `design/mock/2026-09-16-universal-yaml-config-design.md`.
 
 1. **`lucille.toml`** / **`lucille.toml`** -- the universal project config the
-   whole tool family reads (this CLI, `lucille cobol`, the COBOL Analyzer
+   whole tool family reads (this CLI, `lu cobol`, the COBOL Analyzer
    extension). Its `project:` section supplies the settings shared with every
    other tool (`copybook_path`, `seed`); its `mockymock:` section supplies
    this CLI's own (`test_root`, `ai_mode`, `copybook_aliases`,
@@ -166,7 +166,7 @@ winner.
 
 The YAML parsing and the `project:` schema are **lucille cobol's**
 (`lucille.cobol.config.load_project_config`), soft-imported: that module lands
-in lucille cobol 1.10 (on its `main`; no tagged release through v1.9.0
+in lu cobol 1.10 (on its `main`; no tagged release through v1.9.0
 carries it as of 2026-10-04), the dependency floor here is deliberately not raised
 for it, and a project with a `lucille.toml` on an older parser gets a
 `ConfigError` naming the version to install. The discovery walk itself is
@@ -182,7 +182,7 @@ decision to make for the user.
 
 ## Shared flags (2026-11-21)
 
-The flags `lucille mock` shares with the other languages come from
+The flags `lu mock` shares with the other languages come from
 `lucille.core.cli_flags`, through `cli/_args.py`'s `add_format` and
 `add_copybook_path` and `parser.py`'s `_add_config_flags`:
 
@@ -259,7 +259,7 @@ config-overridable); `seed = true` is rejected (bool is an int subclass),
 and an `ai_mode` outside `ai_mode.MODES` is rejected naming the valid set
 rather than falling back to the default.
 `test_root` is resolved relative to the config file that declares it, like
-`copybook_path`, so `lucille mock run` from a subdirectory scans the same
+`copybook_path`, so `lu mock run` from a subdirectory scans the same
 suites as from the project root.
 
 `run`/`debug`/`lint`/`mutate`/`export` no longer require both `program` and
@@ -313,7 +313,7 @@ folder, else cwd), `tests_dir` (`test_root` if a file set it, else
 `<root>/tests`) and `source_root` (new config key, default `<root>/src` when it exists, else root).
 `find_suites(program)` is the reverse direction (scans the root, plus the
 tests folder when `test_root` points outside the root -- `project_cut_files`,
-shared with `lucille mock suites`, issue #294: `generate` writes new suites
+shared with `lu mock suites`, issue #294: `generate` writes new suites
 there -- plus the program's own folder when it lies outside the root); `resolve_cut_path` errors
 naming the suites when there are several, except that `run`/`lint
 PROG.cbl` hand several suites to `_run_directory`/`_lint_directory`
@@ -329,7 +329,7 @@ outside the source root -- and `--name` picks the topic. `--name`
 (generate, init, suites) is validated by the argparse `type=`
 `_suite_name` (#336): one word of `[A-Za-z0-9_-]+`, so a `/`, `\`, `..`,
 `.` or empty NAME exits 2 before any path is built.
-`lucille mock suites [PROGRAM] [--name] [--json]` (`_cmd_suites`) prints the
+`lu mock suites [PROGRAM] [--name] [--json]` (`_cmd_suites`) prints the
 pairing with the rule that matched, or for one program its suites and
 `newSuitePath`; Docker-free and parse-free, it is what the VS Code
 extension pairs files with. `_programs_by_stem` is `lru_cache`d per
@@ -347,7 +347,7 @@ in a searched directory (one level) whose extension is in
 .dcl .dclgen .inc .txt` and none) but that the search would miss, plus
 each explicit `copybook_aliases` entry (`GTTLBI0A = "export/m0042.txt"`,
 relative to its config file after `~` and `$VAR`/`${VAR}` expansion, as
-lucille cobol does for `project.copybook_path`; must exist; wins over an
+lu cobol does for `project.copybook_path`; must exist; wins over an
 automatic match). A `copybook_path` in lucille mock's own config is expanded
 the same way (`config._expanded`), and so are `test_root` and
 `source_root`.
@@ -360,7 +360,7 @@ by member, path, size and mtime, so an unchanged copylib is staged once;
 files are hard-linked or copied, never symlinked (lucille cobol's
 traversal check rejects a link that resolves outside its directory), and a
 `<digest>.sources` manifest beside it lists the files it came from (UTF-8,
-#412), which `lucille mock clean` reads. Being
+#412), which `lu mock clean` reads. Being
 last, a real `GTTLBI0A.cpy` anywhere earlier still wins, and every
 consumer of `args.copybook_path` sees the alias with no change of its own.
 A staging failure (`OSError`) prints a warning and leaves the list as it
@@ -399,7 +399,7 @@ non-copybook file) is `Landparty/cobol-parser`'s own change.
 
 # Subcommands
 
-## `lucille mock setup [--rebuild]`
+## `lu mock setup [--rebuild]`
 
 Orchestrates only `lucille.mock.runtime.docker_toolchain`:
 
@@ -413,8 +413,8 @@ Orchestrates only `lucille.mock.runtime.docker_toolchain`:
    version's run may be using it. On a shared Docker daemon the message
    says they may belong to another user or checkout.
 
-On `DockerNotAvailableError`, prints `lucille mock setup: <exc>` and exits 1.
-Optional in normal workflows: `lucille mock run` calls `ensure_toolchain()` itself,
+On `DockerNotAvailableError`, prints `lu mock setup: <exc>` and exits 1.
+Optional in normal workflows: `lu mock run` calls `ensure_toolchain()` itself,
 so `setup` exists mainly for a fast up-front check / CI warm-up.
 
 `--rebuild` is the only way to force a fresh image build when the
@@ -425,7 +425,7 @@ the same tag and the stale-container check compares tags — see
 removal left every later compile in the old toolchain. To *inspect*
 readiness without building or starting anything, use `doctor` instead.
 
-## `lucille mock init <program> [-o/--output PATH] [--seed N] [--scenarios happy|branches|all] [--copybook-path DIR ...] [--force]` (2026-09-15)
+## `lu mock init <program> [-o/--output PATH] [--seed N] [--scenarios happy|branches|all] [--copybook-path DIR ...] [--force]` (2026-09-15)
 
 Composes `generate --with-data` + `run --record-expectations` into one
 step, so a first scaffold has real generated data and recorded expected
@@ -460,7 +460,7 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
 
 See `design/mock/2026-09-15-init-command-design.md`.
 
-## `lucille mock affected [FILE ...] [--since REF] [--hook] [--list] [--no-baseline] [--max-suites N] [--timeout S] [--copybook-path DIR ...] [--json]` (2026-11-17)
+## `lu mock affected [FILE ...] [--since REF] [--hook] [--list] [--no-baseline] [--max-suites N] [--timeout S] [--copybook-path DIR ...] [--json]` (2026-11-17)
 
 Runs the suites a change can break, so an edit gets a pass or fail the
 moment it is made. Two halves:
@@ -520,7 +520,7 @@ Exit codes: 0 no new failures, 1 new failures (or not in git with no FILE,
 or no toolchain), 2 new failures with `--hook` (stderr, which Claude Code
 hands back to the model). A clean `--hook` run prints a PostToolUse
 `additionalContext` summary ("ran N suite(s) ... all pass") and the
-`lucille mock init` hint for an uncovered program; any exception inside
+`lu mock init` hint for an uncovered program; any exception inside
 `--hook` is exit 1, so the hook never blocks on its own bug.
 `--max-suites` (default 8) caps the runs per invocation.
 
@@ -539,11 +539,11 @@ The cobol-testing plugin runs it after every Edit/Write/MultiEdit/Bash:
 `ai/plugins/cobol-testing/hooks/hooks.json` (packaged as `lucille/_data/plugin_hooks/hooks.json`, named by the repo
 plugin.json's `hooks` key; `skills plugin` copies it to the export's
 default `hooks/hooks.json`). The command line does nothing when
-`LUCILLE_MOCK_AFFECTED_HOOK=off` or `lucille mock` is not on PATH. The same
-file's `UserPromptSubmit` entry runs `lucille mock app diff --hook` (see
-"lucille mock app diff"), off with `LUCILLE_MOCK_APP_DIFF_HOOK=off`.
+`LUCILLE_MOCK_AFFECTED_HOOK=off` or `lu mock` is not on PATH. The same
+file's `UserPromptSubmit` entry runs `lu mock app diff --hook` (see
+"lu mock app diff"), off with `LUCILLE_MOCK_APP_DIFF_HOOK=off`.
 
-## `lucille mock dependencies <program> [--copybook-path DIR ...] [--extra-copybook-path DIR ...] [--json]` (2026-11-26)
+## `lu mock dependencies <program> [--copybook-path DIR ...] [--extra-copybook-path DIR ...] [--json]` (2026-11-26)
 
 `cli/commands/dependencies.py`. What a program depends on, grouped per
 thing rather than per statement, and whether `generate` can keep each real:
@@ -577,7 +577,7 @@ missing program or a parse failure is a JSON error with `--json`. The
 served floorplan map runs it as a child (`lucille.workspace.floorplan.mocks`).
 Design:
 [design/mock/2026-11-26-floorplan-mock-picker-design.md](../../design/mock/2026-11-26-floorplan-mock-picker-design.md).
-## `lucille mock generate <program> [-o/--output PATH] [--copybook-path DIR ...] [--with-data | --per-paragraph] [--fixtures PATH] [--seed N] [--scenarios happy|branches|all] [--rows N] [--placeholder CATEGORY:KEY ...] [--real SUBPROGRAM.cbl ...] [--real-files | --real-file FILE ...] [--fill CUT_FILE] [--force]`
+## `lu mock generate <program> [-o/--output PATH] [--copybook-path DIR ...] [--with-data | --per-paragraph] [--fixtures PATH] [--seed N] [--scenarios happy|branches|all] [--rows N] [--placeholder CATEGORY:KEY ...] [--real SUBPROGRAM.cbl ...] [--real-files | --real-file FILE ...] [--fill CUT_FILE] [--force]`
 
 `--real SUBPROGRAM.cbl` (repeatable, 2026-11-01): a load-module suite.
 `dsl/module_suite.py` rewrites the scaffold: each `MOCK CALL` of a real
@@ -631,7 +631,7 @@ to fall back to a placeholder with a key-mismatch warning); a BIDIRECTIONAL
 argument also gets the generator's own `stub`, an OUT-only one only the
 stub. Literal / figurative / `OMITTED` / `LENGTH OF` / `ADDRESS OF` /
 `FUNCTION` arguments have their note dropped (nothing to generate, as in
-lucille cobol 3.1); reference modification, several subscripts, a table
+lu cobol 3.1); reference modification, several subscripts, a table
 nested in the element, or a column clash keep the note. Each fill prints a
 `note:` line on stderr.
 
@@ -647,7 +647,7 @@ says so instead (`_reword_notes`).
 **A subprogram's USING parameters are its interface (2026-10-21, issue
 #275).** `dsl/entry_parameters.py`: `fixture_generator()` builds
 `ProgramFixtureGenerator(entry_parameters=True)` when the installed
-lucille cobol knows the keyword (it then also targets branches on the
+lu cobol knows the keyword (it then also targets branches on the
 parameters); otherwise `add_entry_parameters()` gives every scenario of the
 bundle dict the same `entry_parameters` fixture (category `ENTRY`, one
 PICTURE-valid row over the USING items' elementary fields) plus a `stub`
@@ -655,7 +655,7 @@ expectation per LINKAGE field xref says the program writes (a level-88
 xref files as written -- `SET LK-NEG TO TRUE` -- counts for its
 conditional variable, resolved through the layout index), without the
 branch targeting. It runs on a native bundle too, adding only the stubs it
-lacks: lucille cobol 3.1's own list misses a field written only through its
+lacks: lu cobol 3.1's own list misses a field written only through its
 88s. A field under an OCCURS gets one stub per occurrence
 (`LK-TAB.LK-ENT.LK-AMT(2)`, `_stub_ref`), and a native bundle's bare stub
 on a table element is replaced by those (#474); `run --record-expectations`
@@ -663,7 +663,7 @@ also skips any bare `*> STUB EXPECT` on an item declared only inside a table
 (`stub_expectations.skip_unsubscripted_table_stubs` over
 `dsl.pictures.table_fields`) before the driver is built, since an
 unsubscripted DISPLAY does not compile. A CICS program's DFHCOMMAREA and the EIB fields its branch paths test
-are kept (since 2026-11-02; lucille cobol makes them inputs of a CICS
+are kept (since 2026-11-02; lu cobol makes them inputs of a CICS
 program): `without_cics_parameters` is gone, and `add_entry_parameters`
 still leaves both out of a USING list it builds itself. A byte no source
 character spells (`X'F3'` for EIBAID) is written as a hex literal
@@ -724,12 +724,12 @@ Flow (`_cmd_generate`):
    message, exit 1, no traceback).
 2. Flag-only validation, before any file is read (unify-with-data Task 4):
    every `--placeholder` value must contain a `:` (`CATEGORY:KEY`) or exit
-   1 with `lucille mock generate: --placeholder must be CATEGORY:KEY, got
+   1 with `lu mock generate: --placeholder must be CATEGORY:KEY, got
    <repr>` on stderr; the category half is uppercased, the key half kept
    exactly as given (`category.upper(), key` — matches a bundle fixture's
    own case-sensitive key, since the bundle's `category` string is always
    uppercase already). `--rows N` combined with `--fixtures PATH` exits 1
-   with `lucille mock generate: --rows is not valid together with
+   with `lu mock generate: --rows is not valid together with
    --fixtures -- that bundle's row count is already baked in; use --rows
    with --with-data's self-generating path instead` on stderr — that
    bundle's row counts are already fixed by whoever generated the JSON.
@@ -745,14 +745,14 @@ Flow (`_cmd_generate`):
    is honored rather than treated as falsy), then
    `.generate_with_scenarios_from_file(program, mode=args.scenarios,
    seed=args.seed, copybook_paths=...)` on it directly (no subprocess —
-   lucille mock calls the Python API) and loads its `.to_dict()` output the
+   lu mock calls the Python API) and loads its `.to_dict()` output the
    same way. A bundle with zero
    scenarios (possible for `--scenarios branches|all` on a program with no
    branch arms; `happy` always produces exactly one) refuses with a
    printed message and exit 1 — nothing to scaffold a TESTCASE from.
 4. If any `--placeholder` pairs were given, warn (not refuse) on stderr
    for each one that matched no fixture anywhere in the resolved bundle's
-   scenarios: `lucille mock generate: warning: --placeholder CATEGORY:KEY
+   scenarios: `lu mock generate: warning: --placeholder CATEGORY:KEY
    matched no fixture` — command still exits 0 for this alone; a
    deliberate improvement over the parked `feature/generate-with-data`
    branch's own silent no-op on the same case.
@@ -765,8 +765,8 @@ Flow (`_cmd_generate`):
    let it traceback instead of exiting 1 cleanly — `_cmd_fixtures` below
    already had the same guard). Each command prints the exception under
    its own prefix, not a shared one: `generate` prints
-   `lucille mock generate: {exc}` (this step); `fixtures` prints
-   `lucille mock fixtures: {exc}` to stderr (see below); `run`/`lint`/
+   `lu mock generate: {exc}` (this step); `fixtures` prints
+   `lu mock fixtures: {exc}` to stderr (see below); `run`/`lint`/
    `debug`/`export`/`mutate`, sharing `run_static_checks`, print
    `copybook expansion failed: {exc}` (see that step under `run` below).
    Then use the expanded source from then on. `check_expansion_warnings(expansion)`
@@ -779,7 +779,7 @@ Flow (`_cmd_generate`):
    an incomplete AST would silently miss boundaries.
 7. `check_unresolved_copybooks(raw_source)` — a **refusal** check run even
    though the program parsed; any reason printed as
-   `lucille mock generate: refused (<code>): <message>` and exit 1.
+   `lu mock generate: refused (<code>): <message>` and exit 1.
 8. `analyze(result.ast)` -> `mock_surface` (the boundary-site inventory).
 9. `normalize_fixed_format` the source, then `annotate_nested_sites` +
    `collect_scope_map` to mark which nested boundary statements are
@@ -805,7 +805,7 @@ Flow (`_cmd_generate`):
     `_refuse_unusable_scaffold` runs `run_static_checks` on the file just
     written. Any refusal that is not `UNMOCKED_*` (e.g.
     `UNSUPPORTED_TERMINATOR_LAYOUT`, `UNSUPPORTED_NESTED_MOCK_TARGET`) is
-    printed as `lucille mock generate: .cut line N: TESTCASE "..." refused
+    printed as `lu mock generate: .cut line N: TESTCASE "..." refused
     (<code>): <message>` (or the program-level `refused (<code>)` line),
     followed by a stderr note that the file was written but `lint` refuses
     it, and generate exits 1 (#231 — it used to exit 0 on a case its own
@@ -838,9 +838,9 @@ when the bundle had scenarios but none became a TESTCASE. A plain
 `generate` on a program with nothing to mock still writes an empty suite
 and exits 0.
 
-## `lucille mock fixtures <program> [--scenarios happy|branches|all] [--seed N] [--rows N] [--copybook-path DIR ...]`
+## `lu mock fixtures <program> [--scenarios happy|branches|all] [--seed N] [--rows N] [--copybook-path DIR ...]`
 
-Prints a lucille cobol `FixtureBundle` (scenarios, generated mock data,
+Prints a lu cobol `FixtureBundle` (scenarios, generated mock data,
 expectations) as JSON on stdout, for editor integrations (the VS Code
 tree view consumes this) rather than for scaffolding a `.cut` directly —
 that is `generate --with-data`'s job. Unlike every other subcommand,
@@ -852,7 +852,7 @@ on exit 0 without stripping any banner text.
 
 Flow (`_cmd_fixtures`):
 
-1. `program` must exist, or `lucille mock fixtures: no such file: <path>` on
+1. `program` must exist, or `lu mock fixtures: no such file: <path>` on
    stderr, exit 1.
 2. If `--copybook-path` given (repeatable), `expand_copybooks` runs on the
    raw source first (any exception printed verbatim to stderr, exit 1) —
@@ -866,7 +866,7 @@ Flow (`_cmd_fixtures`):
    internally — that duplicate work is the price of a correctness gate
    rather than one that merely happens to work.
 3. `parse_cobol` the (possibly expanded) source; on failure, print
-   `lucille mock fixtures: N parse error(s):` plus each error to stderr, exit
+   `lu mock fixtures: N parse error(s):` plus each error to stderr, exit
    1. Needed because `ProgramFixtureGenerator` itself only raises when the
    AST comes back `None` entirely (missing file, an unresolved copybook
    under strict mode) — a source that merely fails to parse (bad syntax,
@@ -879,10 +879,10 @@ Flow (`_cmd_fixtures`):
    `is not None` deliberately, so `--rows 0` is honored), then
    `.generate_with_scenarios_from_file(program, copybook_paths=...,
    mode=args.scenarios, seed=args.seed)` — any exception printed verbatim
-   to stderr as `lucille mock fixtures: <exc>`, exit 1.
-5. `print(bundle.to_json(bundle_version=1))` to stdout, exit 0: the version 1 shape (fixtures inline in each scenario) the VS Code tree view reads, although lucille cobol 4.0 writes version 2 (a shared `fixtures` table) by default.
+   to stderr as `lu mock fixtures: <exc>`, exit 1.
+5. `print(bundle.to_json(bundle_version=1))` to stdout, exit 0: the version 1 shape (fixtures inline in each scenario) the VS Code tree view reads, although lu cobol 4.0 writes version 2 (a shared `fixtures` table) by default.
 
-## `lucille mock run <program> --cut PATH [--junit-xml PATH] [--json-report PATH] [--case NAME ...] [--tag TAG ...] [--copybook-path DIR ...] [--keep-sandbox] [--verbose] [--coverage] [--coverage-out PATH] [--coverage-json PATH] [--coverage-fail-under PERCENT] [--trace] [--trace-json PATH] [--timeout S] [--record-expectations] [--record-baseline FILE] [--baseline FILE] [--baseline-json FILE]`
+## `lu mock run <program> --cut PATH [--junit-xml PATH] [--json-report PATH] [--case NAME ...] [--tag TAG ...] [--copybook-path DIR ...] [--keep-sandbox] [--verbose] [--coverage] [--coverage-out PATH] [--coverage-json PATH] [--coverage-fail-under PERCENT] [--trace] [--trace-json PATH] [--timeout S] [--record-expectations] [--record-baseline FILE] [--baseline FILE] [--baseline-json FILE]`
 
 The full pipeline: parse, analyze, refuse-or-splice, compile in Docker, run,
 report. This is the only subcommand requiring the GnuCOBOL container.
@@ -1039,13 +1039,13 @@ Flags beyond the pipeline inputs:
 
 Flow (`_cmd_run`), in strict order (each step's ordering is load-bearing):
 
-0. `_check_input_files("lucille mock run", program, cut)` — both paths must
-   exist; each missing one prints a clean `lucille mock run: no such file:`
+0. `_check_input_files("lu mock run", program, cut)` — both paths must
+   exist; each missing one prints a clean `lu mock run: no such file:`
    line and the command exits 1 **before** `ensure_toolchain()` runs, so a
    typo'd path never pays for (or tracebacks after) a multi-minute image
    build.
 1. `docker_toolchain.ensure_toolchain()` — brings the container up if needed
-   (so `lucille mock setup` is optional before `run`); also recreates the
+   (so `lu mock setup` is optional before `run`); also recreates the
    container when its image tag is stale (see [runtime](runtime.md)).
    `DockerNotAvailableError` -> print and exit 1.
 2. Read `program`, apply `--copybook-path` expansion same as `generate`
@@ -1075,7 +1075,7 @@ Flow (`_cmd_run`), in strict order (each step's ordering is load-bearing):
    span is held back for step 5b too.
 5. Parse the `.cut` file: `parse_cut(cut_path.read_text())` -> `suite`.
    `CutParseError` is caught and printed as
-   `lucille mock run: invalid .cut file <path>: <line-numbered message>`,
+   `lu mock run: invalid .cut file <path>: <line-numbered message>`,
    exit 1 — never a raw traceback.
 5b. Held-back paragraph-scoped refusals resolve against
    `union_executed_paragraphs(ast, suite)` — the union of every SELECTED
@@ -1166,7 +1166,7 @@ Flow (`_cmd_run`), in strict order (each step's ordering is load-bearing):
     #238); exit 0 otherwise -> `None`.
     `format_console(suite_result, crash_detail=...)` is printed always;
     then, if `executed.stderr` is non-empty, it is printed under a
-    `lucille mock run: binary stderr:` header — this is how run_binary's
+    `lu mock run: binary stderr:` header — this is how run_binary's
     exit-124 infinite-loop hint and libcob runtime aborts reach the user.
     `format_junit_xml(suite_result, crash_detail=...)` is written to
     `--junit-xml` if given. `--record-expectations` only: right after the
@@ -1183,7 +1183,7 @@ Flow (`_cmd_run`), in strict order (each step's ordering is load-bearing):
     never change this; see the design doc's "Best-effort, cumulative
     reporting" section for why.
 
-## `lucille mock debug <program> --cut PATH --case NAME --dap-stdio [--copybook-path DIR ...]`
+## `lu mock debug <program> --cut PATH --case NAME --dap-stdio [--copybook-path DIR ...]`
 
 Starts an interactive Debug Adapter Protocol (DAP) session for a single
 test case — breakpoints, stepping, a synthesized COBOL call stack, and
@@ -1339,7 +1339,7 @@ Not yet verified (flagged in the design doc, not blocking v1): group
 items, `OCCURS` tables, `REDEFINES` in `variable_map.py`; deeper
 `PERFORM`/`PERFORM THRU`/`GO TO` control flow in `call_stack.py`.
 
-## `lucille mock mutate <program> --cut PATH [--copybook-path DIR ...] [--list] [--timeout S] [--jobs N] [--no-coverage-gate] [--json-report PATH] [--fail-under PCT]`
+## `lu mock mutate <program> --cut PATH [--copybook-path DIR ...] [--list] [--timeout S] [--jobs N] [--no-coverage-gate] [--json-report PATH] [--fail-under PCT]`
 
 Mutation testing (see design/mock/2026-07-29-mutation-testing-design.md).
 `--list` prints the generated mutants and exits — pure
@@ -1419,7 +1419,7 @@ bare "binary exited N" message, instead of citing the exit code even when
 it was 0 and the real cause was one of those three. Console output
 streams one line per mutant, then lists
 survivors with a `-`/`+` diff, then breaks the stillborn mutants down by
-WHY they were stillborn -- `checks` (a lucille mock static gate rejected the
+WHY they were stillborn -- `checks` (a lu mock static gate rejected the
 mutated program before any compiler ran, often an equivalent mutant) vs
 `compile` (GnuCOBOL rejected it, so that line was never probed at all) --
 and finally the score (killed+timeouts over scored). That breakdown exists
@@ -1513,7 +1513,7 @@ EXPECT names it or a group holding it, or `lucille.cobol.analysis.xref`
 finds it read by a statement other than its own ADD/SUBTRACT update and
 DISPLAY (MOVE, condition, CALL argument, ...). A counter that is only
 incremented and DISPLAYed is a missing assertion first -- seeding alone
-would not kill it -- so it gets no hint and `lucille mock report` files it as
+would not kill it -- so it gets no hint and `lu mock report` files it as
 `missing-assertion`; it used to be labelled untestable. On any xref error, the
 field counts as observed and the hint stays. The statement must also run
 at most once per case (`_may_run_more_than_once`, issue #203): an
@@ -1527,7 +1527,7 @@ is first mapped through `StaticCheckResult.source_location_map` (issue
 the loop check never matched). The verdict and score
 are unchanged -- seeding the field is how the author kills it -- but the
 console prints a `!` line under the diff plus a count, `--json-report`
-carries a per-mutant `hint`, and `lucille mock report` files it as
+carries a per-mutant `hint`, and `lu mock report` files it as
 `untestable-mutant` instead of `missing-assertion`. Coverage-gated
 survivors never get one (no test reaches them).
 
@@ -1565,7 +1565,7 @@ percentage, compared exactly (`MutationOutcome.score_below`, as fractions:
 under `--fail-under 58`). Every baseline/mutant run's `StaticCheckResult.notes` (a
 paragraph-scoped `PARSE_WARNING`/`UNRESOLVED_COPYBOOK` waived rather than
 refused — [analysis](analysis.md)) is collected (union, first-seen order,
-deduped) and printed as `lucille mock mutate: <note>` lines before the
+deduped) and printed as `lu mock mutate: <note>` lines before the
 outcome — this path compiles doctored source (a waived COPY's line
 commented out) exactly like `run` does, so it keeps the same
 never-silent guarantee. Boundary statements (mocked) and terminators (rewritten by
@@ -1575,25 +1575,25 @@ every line of the block, not just the `EXEC` line (`generate_mutants`
 tracks the open block): an SQL `WHEN BALANCE > 1000` or a CICS
 `SET(ADDRESS OF X)` inside it would otherwise be an unkillable survivor.
 
-## `lucille mock lint <program> --cut PATH [--copybook-path DIR ...]`
+## `lu mock lint <program> --cut PATH [--copybook-path DIR ...]`
 
 Runs `run_static_checks` and nothing else: every refusal `run` would print,
 with zero Docker dependency. `_cmd_lint` never imports
 `lucille.mock.runtime.docker_toolchain` (structural guarantee, tested by
-`tests/mock/unit/test_checks.py`). Output: one `lucille mock lint: <problem>` line
+`tests/mock/unit/test_checks.py`). Output: one `lu mock lint: <problem>` line
 per problem plus a `N problem(s) found.` summary, exit 1; or
-`lucille mock lint: no problems found.`, exit 0. Built for editors (the VS Code
+`lu mock lint: no problems found.`, exit 0. Built for editors (the VS Code
 extension publishes these as diagnostics), pre-commit hooks, and CI lanes
 without a daemon.
 
 **Warnings (2026-10-14).** `checks.no_assertion_warnings(suite)` adds one
-`lucille mock lint: warning (NO_ASSERTION): .cut line N: TESTCASE "X" asserts
+`lu mock lint: warning (NO_ASSERTION): .cut line N: TESTCASE "X" asserts
 nothing ...` line per TESTCASE with no EXPECT/VERIFY
 (`MockTestCase.assertion_count == 0`; PROVIDER rows sharing a header line
 report once), then `N warning(s).`. `_cmd_lint` passes the `.cut` text too
 (`no_assertion_warnings(suite, cut_text)`), so a case whose block holds
 `*> STUB EXPECT` comments (`checks.stub_case_lines`) reads `asserts nothing
-yet -- its N ... comment(s) become EXPECTs when you run lucille mock run
+yet -- its N ... comment(s) become EXPECTs when you run lu mock run
 --record-expectations`. `generate` leaves those cases out of its own
 "assert nothing" warning (`stubs_count=True`) and names them in a second
 line, `_note_pending_stubs` ("N test case(s) have no EXPECT yet, only
@@ -1631,7 +1631,7 @@ registers and harness words). It is the program's bug, not the `.cut`'s,
 which cobc would otherwise report against a sandbox copy. It is a warning,
 since the xref cannot see every declaration, and there are no findings at
 all while an unexpanded COPY remains above PROCEDURE DIVISION.
-`lucille cobol analyze lint` is lucille cobol's own lint and still has no such
+`lu cobol analyze lint` is lucille cobol's own lint and still has no such
 rule.
 
 **Unknown data-names (issue #204, 2026-10-16).** `run_static_checks` step
@@ -1674,12 +1674,12 @@ than one group (one copybook COPYed twice with REPLACING, say) and not
 qualified enough, or qualified (`OF`/`IN`) by a group it is not inside
 (`cut_names.data_item_paths`, the enclosing group names per declaration).
 Before it, lint passed and the compile failed with "ambiguous; needs
-qualification", reported as a lucille mock bug. Loose like the rest: skipped
+qualification", reported as a lu mock bug. Loose like the rest: skipped
 for a source holding more than one PROGRAM-ID, for a qualifier that is not a
 data item (an FD name), and for a word the harness or a special register
 also defines.
 
-## `lucille mock collect [program] --cut PATH [--json] [--boundaries] [--copybook-path DIR ...]`
+## `lu mock collect [program] --cut PATH [--json] [--boundaries] [--copybook-path DIR ...]`
 
 Parses the `.cut` file only (no `.cbl`, no Docker) and lists the suite and
 test cases with 1-based line numbers and tags. `--json` emits the
@@ -1714,7 +1714,7 @@ all. Requires both `--json` and `program` (checked before any parsing);
 requesting it without either is a plain usage error, not a refusal. See
 design/mock/2026-09-15-cut-editor-intelligence-design.md.
 
-## `lucille mock explain [CODE] [--list] [--json]` (2026-09-15)
+## `lu mock explain [CODE] [--list] [--json]` (2026-09-15)
 
 One shared source of truth for what a refusal code means:
 `analysis.refusal.REFUSAL_EXPLANATIONS` (`_explanations.py`) is a
@@ -1736,13 +1736,13 @@ empty result, same "partial and reported" posture lucille cobol's
 refusal-code hover via `explain --json`. See
 design/mock/2026-09-15-cut-editor-intelligence-design.md.
 
-## `lucille mock dashboard [--port N] [--no-browser] [--reports-dir DIR]`
+## `lu mock dashboard [--port N] [--no-browser] [--reports-dir DIR]`
 
 Serves the static status page on `127.0.0.1` (host not configurable) until
 Ctrl-C, opening a browser unless `--no-browser`. Unlike `setup`, it is
 **read-only** — it calls `runtime.status.probe()`, never
 `ensure_toolchain()`, so a polling page can't trigger image builds. A taken
-port yields `lucille mock dashboard: could not serve on ...` and exit 1.
+port yields `lu mock dashboard: could not serve on ...` and exit 1.
 `--reports-dir` (default: cwd) is where the test-results panel looks for
 `*.report.html`; it is passed to `serve(reports_root=...)` as a `Path`, or
 `None`. Full details in [dashboard](dashboard.md).
@@ -1751,7 +1751,7 @@ port yields `lucille mock dashboard: could not serve on ...` and exit 1.
 `web.server.DEFAULT_PORT` inside `_cmd_dashboard`, deliberately: reading
 the constant at parser-build time would import `web.server` ->
 `runtime.status` -> `runtime.docker_toolchain` (which reads the Dockerfile
-at import to compute `IMAGE`) on every `lucille mock --help`. See the Gotchas
+at import to compute `IMAGE`) on every `lu mock --help`. See the Gotchas
 below.
 
 ## `lint` / `generate` / `run --json` (2026-11-14)
@@ -1779,11 +1779,11 @@ How it is wired, so a new command can join:
   `{code, message, detail, fix}`: `refused (CODE): msg` gives the code,
   an indented `Add to <target>:` line starts the fix (its lines lose the
   4-space prefix `engine/checks.py` adds), other indented lines are
-  `detail`. With a `lucille mock <cmd>: ` prefix (captured output) only
+  `detail`. With a `lu mock <cmd>: ` prefix (captured output) only
   refusal lines count; a failed exit with none falls back to the
   command's own lines, except a `run` that produced reports, whose
   failures are test results. The exception to that exception is the
-  synthetic `"lucille mock run"` case (`line: null`) that
+  synthetic `"lu mock run"` case (`line: null`) that
   `_write_failure_reports` writes for a suite that never ran a case (an
   invalid `.cut`, a compile failure): `_setup_failure_problems` lists its
   failure as a problem too, keeping the report, and skips one that repeats
@@ -1799,7 +1799,7 @@ Not covered: `analyze` (already prints lucille cobol's JSON), and the
 older `collect`/`suites`/`doctor`/`skills --json` shapes, left as they are
 because the VS Code extension parses them.
 
-## `lucille mock doctor [--json]` (2026-09-15)
+## `lu mock doctor [--json]` (2026-09-15)
 
 The terminal-native counterpart to `dashboard`: one readiness report, no
 browser, no HTTP server, no toolchain mutation. `_cmd_doctor` is a thin
@@ -1830,16 +1830,16 @@ check to be `ok`. Full write-up, including the check-state table it shares
 with the dashboard, lives in [dashboard](dashboard.md); the design doc is
 design/mock/2026-09-15-doctor-command-design.md.
 
-## `lucille cobol analyze [lucille.cobol-args...]`
+## `lu cobol analyze [lucille.cobol-args...]`
 
 The only subcommand that's a pure pass-through: it forwards straight to
 lucille cobol's own CLI (`dead-code`, `program-flow`, `io-sequence`,
 `move-type-check`, `linkage-check`, `language-env`, `ims-dli`, `analyze`,
 `gen-data`, `data-items`), not `lucille.mock.analysis`. `cobolparser_args` is declared with
-`nargs=argparse.REMAINDER`, so every token after `lucille cobol analyze` —
-including anything that looks like a lucille mock flag — belongs to
-lucille cobol, never to this parser. `_cmd_analyze` monkeypatches
-`sys.argv` to `["lucille cobol", *args.cobolparser_args]` (restored in a
+`nargs=argparse.REMAINDER`, so every token after `lu cobol analyze` —
+including anything that looks like a lu mock flag — belongs to
+lu cobol, never to this parser. `_cmd_analyze` monkeypatches
+`sys.argv` to `["lu cobol", *args.cobolparser_args]` (restored in a
 `finally`) because `lucille.cobol.cli.parse.main()` takes no `argv`
 parameter and reads `sys.argv[1:]` directly — the standard idiom for
 delegating to an argparse CLI that doesn't accept one, safe here because
@@ -1847,14 +1847,14 @@ the CLI is single-threaded and sequential. Its `SystemExit.code` is
 returned as-is when it's already an `int`, else 1. No Docker.
 
 This is the route the VS Code extension's **"Generate Data from Copybook"**
-action takes (`lucille cobol analyze gen-data <file> --rows 10`, built in that
+action takes (`lu cobol analyze gen-data <file> --rows 10`, built in that
 repo's `src/generateData/generateDataRunner.ts`). Because the passthrough is
-unguarded, every `gen-data` flag is available without a lucille mock change —
+unguarded, every `gen-data` flag is available without a lu mock change —
 including lucille cobol's record-image formats added 2026-09-05:
 
 ```bash
-lucille cobol analyze gen-data CUSTOMER.cpy --format hex          # annotated bytes
-lucille cobol analyze gen-data CUSTOMER.cpy --format record \
+lu cobol analyze gen-data CUSTOMER.cpy --format hex          # annotated bytes
+lu cobol analyze gen-data CUSTOMER.cpy --format record \
     --charset ebcdic -o CUSTOMER.BIN                           # a z/OS-bound image
 ```
 
@@ -1865,7 +1865,7 @@ annotated with each field's offset and length, as *text* — so unlike
 extension does with the CLI's stdout. See lucille cobol's `.okf/mock/cli.md` and
 `.okf/generators.md`.
 
-## `lucille mock export <program> --cut PATH [-o/--output PATH] [--copybook-path DIR ...] [--case NAME ...] [--tag TAG ...]`
+## `lu mock export <program> --cut PATH [-o/--output PATH] [--copybook-path DIR ...] [--case NAME ...] [--tag TAG ...]`
 
 Writes the instrumented source to a file after running the same parse → static-checks → splice
 pipeline as `run`, but without Docker or any GnuCOBOL step. The output is adjusted for compilation
@@ -1926,7 +1926,7 @@ Each earlier pass's problems are discarded: every pass reports the lines it decl
 re-examines exactly those. Only a line NO pass can fit is reported — a single word too long for Area B
 (61 characters), a second literal on the line (ambiguous), or a `CBL`/`PROCESS` directive (read before
 continuation rules apply). Then `export` refuses
-(`lucille mock export: refused (COLUMN_OVERFLOW): ...`) and writes nothing. A full-line `*>` comment is
+(`lu mock export: refused (COLUMN_OVERFLOW): ...`) and writes nothing. A full-line `*>` comment is
 exempt in every pass: columns 73+ are the identification field and are never compiled.
 
 **The refusal names where the line came from** (`SourceAttribution`, 2026-09-04). It used to append a
@@ -1941,7 +1941,7 @@ lucille-mock-generated instrumentation rather than blamed on either.
 Full design, including empirical validation of the wrapping algorithm and the three adjustments, lives in
 [design/mock/2026-08-03-mainframe-export-command-design.md](../../design/mock/2026-08-03-mainframe-export-command-design.md).
 
-## `lucille mock skills install [--project] [--force] [--skill NAME ...] [--target claude|copilot|all]`
+## `lu mock skills install [--project] [--force] [--skill NAME ...] [--target claude|copilot|all]`
 
 Copies the packaged agent skills (`SKILL_NAMES`: `lucille-mock`,
 `cobol-analysis`, `cobol-test`, `lucille-mock-setup`, `lucille-floorplan`, each under the repository root's `ai/skills/<name>/`,
@@ -2005,7 +2005,7 @@ requires every `reference/` file to be linked from `SKILL.md`: an added
 reference file that nothing points at is a test failure, not a silent
 orphan.
 
-## `lucille mock report <program> [--cut PATH] [-o/--output PATH] [--json-report PATH] [--copybook-path DIR ...] [--execute] [--mutate] [--run-json PATH] [--coverage-json PATH] [--mutation-json PATH] [--journal PATH] [--scenarios happy|branches|all|none] [--seed N] [--timeout S] [--mutation-threshold PCT]` (2026-10-04)
+## `lu mock report <program> [--cut PATH] [-o/--output PATH] [--json-report PATH] [--copybook-path DIR ...] [--execute] [--mutate] [--run-json PATH] [--coverage-json PATH] [--mutation-json PATH] [--journal PATH] [--scenarios happy|branches|all|none] [--seed N] [--timeout S] [--mutation-threshold PCT]` (2026-10-04)
 
 One self-contained HTML page (default `.lucille/<cut stem>.report.html`
 next to the `.cut`, one per suite -- issues #192, #353;
@@ -2026,7 +2026,7 @@ first look for results `run` (whole suite, no `--case`/`--tag`) and
 `mutate` (complete outcomes only) saved in `.lucille/` and reuse them
 while `report.artifacts.fresh_result` says they were computed from the same
 program, `.cut`, copybook directories (name/size/mtime of each file) and
-lucille mock version (issue #352); the step summary says it reused them.
+lu mock version (issue #352); the step summary says it reused them.
 `--rerun` (`ReportOptions.reuse=False`) always runs. A reused run with no
 saved coverage leaves the coverage step `skipped` with that reason. Without any of them the report is
 static: lint (`engine.checks.run_static_checks`), flow, rules, scenarios,
@@ -2040,10 +2040,10 @@ one does not). The JSON is always written, to `--json` or else beside
 the HTML (`html_path.with_suffix(".json")`, so
 `.lucille/<cut stem>.report.json` by default; 2026-10-25, the field run
 found the two in different folders).
-`--scenarios none` skips the lucille cobol `ProgramFixtureGenerator`
+`--scenarios none` skips the lu cobol `ProgramFixtureGenerator`
 step (slow on large programs).
 
-## `lucille mock journal --step NAME --summary TEXT [--cut PATH | --file PATH] [--status ok|warn|fail|skipped|info] [--command TEXT] [--decision TEXT]` (2026-10-04)
+## `lu mock journal --step NAME --summary TEXT [--cut PATH | --file PATH] [--status ok|warn|fail|skipped|info] [--command TEXT] [--decision TEXT]` (2026-10-04)
 
 Appends one JSON line to the assistant's step journal
 (`report/journal.py`): what the `cobol-test` skill did, why, and what came
@@ -2072,9 +2072,9 @@ way and the console says so. A journal written before `generate` used to
 land beside the typed path while `report` read the one beside the suite.
 Several suites, or a path that is neither, exits 1.
 
-## `lucille mock clean [PROGRAM.cbl | PROGRAM.cut | DIR] [--all] [--dry-run]` (2026-10-22)
+## `lu mock clean [PROGRAM.cbl | PROGRAM.cut | DIR] [--all] [--dry-run]` (2026-10-22)
 
-Issue #353. Every artifact lucille mock writes for a suite lives in one
+Issue #353. Every artifact lu mock writes for a suite lives in one
 folder, `.lucille/` next to the `.cut`, named `<cut stem>.<kind>`
 (`report/artifacts.py`'s `KINDS`: `report.html`, `report.json`,
 `run.json`, `coverage.json`, `mutation.json`, `journal.jsonl`, and
@@ -2099,7 +2099,7 @@ A staging directory with no manifest, or one that is not UTF-8 (written in
 the locale encoding before #412), is removed by any `clean`; one being
 built (`.building-*`) never is (2026-10-29).
 
-## `lucille mock skills plugin [DIRECTORY] [--force]` (2026-10-04)
+## `lu mock skills plugin [DIRECTORY] [--force]` (2026-10-04)
 
 Writes the `cobol-testing` plugin as a self-contained **local
 marketplace** (`project.skills.export_plugin`), default
@@ -2120,7 +2120,7 @@ only when its marketplace.json names `lucille-local` -- a mistyped path
 is never `rmtree`d. From a clone, `/plugin marketplace add <repo>` works
 directly off the root marketplace, whose entries are the plugin manifests.
 
-## `lucille mock skills mode [--set MODE] [--json]` (2026-09-16)
+## `lu mock skills mode [--set MODE] [--json]` (2026-09-16)
 
 Shows (or persists) the **AI assistant mode** — how much the packaged
 skill checks in with the developer while it builds a suite. Three modes
@@ -2155,7 +2155,7 @@ The floor (`ALWAYS_ASK`) is the load-bearing half: a mode changes how
 often the assistant checks in, never what it may destroy or quietly
 decide. Editing the `.cbl`, overwriting a `.cut` it didn't write, turning
 a suspected program bug into a passing assertion, and acting outside the
-lucille mock loop stay asked-about in `hands-off` too. Pinned by
+lu mock loop stay asked-about in `hands-off` too. Pinned by
 `tests/mock/unit/test_mock_skill_content.py` on the packaged skill's side
 and `tests/mock/unit/test_ai_mode.py` on the CLI's.
 
@@ -2165,12 +2165,12 @@ and `tests/mock/unit/test_ai_mode.py` on the CLI's.
 The deferred-import rule above is about `main()`'s hot path, but
 `build_parser` runs on *every* invocation including `--help`/`--version`,
 so an import there is strictly worse than one at module top would be for a
-single command. `lucille mock dashboard` regressed this once by importing
+single command. `lu mock dashboard` regressed this once by importing
 `web.server` for a port default;
 `tests/unit/test_cli_dashboard.py::test_building_the_parser_does_not_import_the_docker_toolchain`
 now pins it in a subprocess.
 
-**`lucille mock skills mode --set` deliberately doesn't use `choices=MODES`.**
+**`lu mock skills mode --set` deliberately doesn't use `choices=MODES`.**
 `argparse`'s `choices` would need `lucille.mock.project.ai_mode` imported inside
 `build_parser()`, which the rule above forbids. The valid set is spelled
 out in the flag's help text and validated inside `_cmd_skills_mode`
@@ -2197,7 +2197,7 @@ restores `choices=` also restores the import.
 - [coverage](coverage.md)
 - [dashboard](dashboard.md)
 
-## `lucille mock runner` (LegacyLens change-impact oracle worker)
+## `lu mock runner` (LegacyLens change-impact oracle worker)
 
 `_cmd_runner` -> `src/lucille/mock/runner/`:
 
@@ -2218,7 +2218,7 @@ restores `choices=` also restores the import.
   unreachable backend, stops on 401/503, `--once` returns when the queue
   is empty).
 * Each suite: when the pack has no `.cut` (a first baseline), the
-  manifest's `generate` command is run — only `lucille mock generate PROGRAM
+  manifest's `generate` command is run — only `lu mock generate PROGRAM
   [--scenarios happy|branches|all] [--real PATH]...`, every path checked to stay inside the pack — with
   `-o CUT --force --copybook-path`. Then `run PROGRAM --cut CUT
   --copybook-path` with `--record-baseline .oracle-results/E.json`
@@ -2243,7 +2243,7 @@ restores `choices=` also restores the import.
   `recorded` / `error`. The
   payload also carries `log`: the job's timeline.
 * `runner/logs.py` (2026-11-02) — `JobLog(job_id)`: each step of a job
-  (`job claimed`, `environment` — lucille mock and Python versions, platform,
+  (`job claimed`, `environment` — lu mock and Python versions, platform,
   `LUCILLE_MOCK_TOOLCHAIN`, `cobc --version` — `pack downloaded`, `pack
   unpacked`, `manifest read`, per suite `suite started` / `generate
   finished` / `run finished` / `suite finished` or `suite failed` with
@@ -2260,16 +2260,16 @@ restores `choices=` also restores the import.
   a line callback (tests); without one the loop's messages go to the logger.
 * Container: `docker/mock/runner/Dockerfile` (debian trixie GnuCOBOL 3.2, native
   toolchain through a linked tree at `/opt/gnucobol`, non-root user,
-  entrypoint `lucille mock runner`). Design: design/mock/2026-11-01-runner-design.md.
+  entrypoint `lu mock runner`). Design: design/mock/2026-11-01-runner-design.md.
 
-## `lucille mock job JCL --data DIR [--src DIR ...] [--expected DIR] [--record] [--generate-inputs] [--rows N] [--copybook-path DIR ...] [--proclib DIR ...] [--seed N] [--timeout S] [--json-report FILE] [--work-dir DIR] [--keep]` (2026-11-06)
+## `lu mock job JCL --data DIR [--src DIR ...] [--expected DIR] [--record] [--generate-inputs] [--rows N] [--copybook-path DIR ...] [--proclib DIR ...] [--seed N] [--timeout S] [--json-report FILE] [--work-dir DIR] [--keep]` (2026-11-06)
 
 `_cmd_job` -> `jobstream.runner.run_job_stream`. Integration tests level 3:
 the job's steps run in order over one set of datasets. COBOL steps are
 generated, reduced to one case with every DD-bound sequential file real
 (`step_suite`), and run in process; IEFBR14 / IEBGENER / SORT are emulated
 (`jobstream/utilities.py`); `COND=` / `IF` are evaluated on the real return
-codes (`jobstream/conditions.py`: `((4,LT,S1),EVEN)` / `(EVEN,(...))` lists, a test on a step a condition bypassed is ignored as on z/OS (the runner keeps `bypassed`), `|` is OR and a lone `¬` NOT in IF, #436; `NG` / `¬>` / `^>` are LE and `NL` / `¬<` / `^<` GE, as in lucille.jcl, #263). SORT splits newline-terminated data on newlines whatever the DCB LRECL says (GnuCOBOL LINE SEQUENTIAL; a key past a short line reads blanks), uses LRECL chunks only for data with no newline framing, and refuses data that is neither (#441). Inside a PROC an unqualified step name in `COND=` / `IF` means the step of the same invocation (`B.PS2`'s `PS1` is `B.PS1`, not a job-level `PS1` or `A.PS1`; `step_runs(..., step=)`); a name matching several steps is a gap that says it is ambiguous. IF accepts `ABEND = TRUE` / `stepname.ABEND = FALSE` / `stepname.RUN = TRUE` (`EQ` too, and `¬=` / `NE` for the negation, #464); SORT and OPTION take `SKIPREC=n` / `STOPAFT=n`, applied to the input records before the sort or copy (#463; on MERGE a gap), `EQUALS` / `NOEQUALS` / `SIZE=En|Un` / `FILSZ=En|Un` / `CKPT` are ignored, an exact `SIZE=n` (records read: SKIPREC'd ones count, STOPAFT stops the read) or `FILSZ=n` (records sorted) that does not match ends the step with RC 16 and DFSORT's ICE047A text, nothing written to SORTOUT (`utilities.SortTerminated`) and any other operand after `FIELDS=(...)` is a gap; `ABENDCC` / `stepname.ABENDCC = Sxxx` counts as an abend test for the post-abend guard and is false when the step (bare: every step) did not abend, a gap otherwise, since the runner keeps no abend code. A step that codes `COND=` inside an IF/THEN/ELSE runs only when both allow it: lucille cobol 4.0 keeps them apart (`JobStep.if_condition`, `JobStep.cond`; `condition` still holds only the `COND=`), and the runner decides the IF first, then the `COND=` (`runner._conditions`). IF ranks AND and OR equally, left to right, as the z/OS MVS JCL Reference and `lucille.jcl` do: `A | B & C` is `(A | B) & C` (#225). An IF operand that can no longer change the answer (the right of an AND already false, of an OR already true) is read but not evaluated, as on z/OS, so a step named there that never ran is no gap. A file the program opens EXTEND or I-O (`RealFilePlan.opens_existing`) is staged with the dataset's current records whatever its DISP, and DISP=MOD then does not prepend them again (`_write_output(holds_existing=)`). An omitted normal disposition is DELETE for NEW and KEEP for OLD/SHR/MOD, KEEP on a `&&` temporary being PASS, so a passed temporary survives a bare `DISP=SHR` reader. Exit 0 passed / recorded, 1 failed, 3
+codes (`jobstream/conditions.py`: `((4,LT,S1),EVEN)` / `(EVEN,(...))` lists, a test on a step a condition bypassed is ignored as on z/OS (the runner keeps `bypassed`), `|` is OR and a lone `¬` NOT in IF, #436; `NG` / `¬>` / `^>` are LE and `NL` / `¬<` / `^<` GE, as in lucille.jcl, #263). SORT splits newline-terminated data on newlines whatever the DCB LRECL says (GnuCOBOL LINE SEQUENTIAL; a key past a short line reads blanks), uses LRECL chunks only for data with no newline framing, and refuses data that is neither (#441). Inside a PROC an unqualified step name in `COND=` / `IF` means the step of the same invocation (`B.PS2`'s `PS1` is `B.PS1`, not a job-level `PS1` or `A.PS1`; `step_runs(..., step=)`); a name matching several steps is a gap that says it is ambiguous. IF accepts `ABEND = TRUE` / `stepname.ABEND = FALSE` / `stepname.RUN = TRUE` (`EQ` too, and `¬=` / `NE` for the negation, #464); SORT and OPTION take `SKIPREC=n` / `STOPAFT=n`, applied to the input records before the sort or copy (#463; on MERGE a gap), `EQUALS` / `NOEQUALS` / `SIZE=En|Un` / `FILSZ=En|Un` / `CKPT` are ignored, an exact `SIZE=n` (records read: SKIPREC'd ones count, STOPAFT stops the read) or `FILSZ=n` (records sorted) that does not match ends the step with RC 16 and DFSORT's ICE047A text, nothing written to SORTOUT (`utilities.SortTerminated`) and any other operand after `FIELDS=(...)` is a gap; `ABENDCC` / `stepname.ABENDCC = Sxxx` counts as an abend test for the post-abend guard and is false when the step (bare: every step) did not abend, a gap otherwise, since the runner keeps no abend code. A step that codes `COND=` inside an IF/THEN/ELSE runs only when both allow it: lu cobol 4.0 keeps them apart (`JobStep.if_condition`, `JobStep.cond`; `condition` still holds only the `COND=`), and the runner decides the IF first, then the `COND=` (`runner._conditions`). IF ranks AND and OR equally, left to right, as the z/OS MVS JCL Reference and `lucille.jcl` do: `A | B & C` is `(A | B) & C` (#225). An IF operand that can no longer change the answer (the right of an AND already false, of an OR already true) is read but not evaluated, as on z/OS, so a step named there that never ran is no gap. A file the program opens EXTEND or I-O (`RealFilePlan.opens_existing`) is staged with the dataset's current records whatever its DISP, and DISP=MOD then does not prepend them again (`_write_output(holds_existing=)`). An omitted normal disposition is DELETE for NEW and KEEP for OLD/SHR/MOD, KEEP on a `&&` temporary being PASS, so a passed temporary survives a bare `DISP=SHR` reader. Exit 0 passed / recorded, 1 failed, 3
 incomplete (a gap). Needs `lucille.cobol.jcl` (the `jcl` extra), which the
 runner image installs.
 
@@ -2279,7 +2279,7 @@ tests jobs pass `--branch-coverage` (suite `coverage`, the whole document: its
 `traceCut` says the trace passed the cap and the counts stop there), generate suites
 marked `"level": 2` with `--real-files` (suite `files`: the data and golden
 files the `.cut` names, base64) and run the manifest's `jobs` with
-`lucille mock job --generate-inputs` (job `report` and `files`).
+`lu mock job --generate-inputs` (job `report` and `files`).
 
 The job runner also takes, from `JobOptions` (2026-11-17, for `app run`):
 `carry` (a folder every surviving non-temporary dataset is written back to
@@ -2312,7 +2312,7 @@ Before, `DSN=../X` was carried next to the catalog and `DSN=/abs` replaced
 the folder outright, for writes and for the delete of a dataset the job
 deleted.
 
-## `lucille mock app init [ROOT]` / `lucille mock app run [APP.toml] [--record]` (2026-11-17)
+## `lu mock app init [ROOT]` / `lu mock app run [APP.toml] [--record]` (2026-11-17)
 
 `cli/commands/app.py` -> `jobstream/app.py`. A whole batch application
 module, run as one. `map_application` walks ROOT (or `--jcl` / `--src` /
@@ -2338,7 +2338,7 @@ source (the job runner's `--generate-inputs`), `"lines"` otherwise (numbered
 placeholder lines, LRECL wide). Results: written, read by no other job.
 Per program with source: steps, DB2 tables (`ExecSQLStatement.tables`) and
 the resource MOCKs (SQL, CICS, DLI, CALL, MQ, ACCEPT; `resource_mocks`) of the
-first case of `lucille mock generate --seed N --real <subprograms>`, i.e. exactly
+first case of `lu mock generate --seed N --real <subprograms>`, i.e. exactly
 what the job runner's step suite would carry. Per step program with no source
 and not emulated: a `[[stub]]` copying the step's input DDs to each output
 dataset (or `empty`). A SORT / IEBGENER step `utility_gap` says the runner
@@ -2357,7 +2357,7 @@ that gaps does not stop the next (a dataset it should have written then
 gaps its reader). Report: each job's report plus `name` and `new_datasets`,
 `generated_inputs`, `first_failure` (the first job not passed / recorded),
 `verdict` (incomplete > failed > passed / recorded). Exit 0 / 1 / 3 as
-`lucille mock job`. The CLI hands `args._cli_main` (set by `cli.main.main`) to
+`lu mock job`. The CLI hands `args._cli_main` (set by `cli.main.main`) to
 the runner instead of importing `cli.main` (no new import cycle).
 
 Checked 2026-11-17 on all 18 parser-eval job streams (copied out of the
@@ -2522,7 +2522,7 @@ CBSTM03A reads its four VSAM files through CBSTM03B; a file name two of
 them declare stays with the first). parser-eval's 12 module tasks, the
 runner alone: see log.md.
 
-## `lucille mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
+## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 
 `cli/commands/app.py` (`_cmd_app_diff`) -> `jobstream/app_diff.py`
 (`app_diff`, `format_app_diff`). Copies the git top (with `.git`) to
@@ -2554,13 +2554,13 @@ nothing printed. On parser-eval's 12 CardDemo module tasks the hook alone,
 fed the task prompt, is 12/12 exact at about 27 s a task; without the
 prompt's job order (dependency order) it is 7/12.
 
-## `lucille mock datasets TARGET... [-o DIR]` (2026-11-18)
+## `lu mock datasets TARGET... [-o DIR]` (2026-11-18)
 
 `cli/commands/datasets.py` -> `jobstream/datasets.py` (`program_files`,
 `write_program_datasets`) and `jobstream/app.py` (`write_job_datasets`, which
 needs `map_application`; it lives there so `datasets` does not import `app`).
 `program_files(source, command, scenarios="all"|"branches"|"happy")` runs
-`lucille mock generate --scenarios S --rows N --real-files` in a temp folder and
+`lu mock generate --scenarios S --rows N --real-files` in a temp folder and
 joins each read file's `data/<PROG>/<n>-<FILE>.dat` in scenario order, keyed by
 FD / SELECT name, with the DD each ASSIGN names (`ddname_of_assign`).
 For COBOL targets: one file per read file, named by DD. For JCL files or
@@ -2570,9 +2570,9 @@ first reader's `program_files` (one generate per program) or
 `placeholder_lines` when the first reader is a utility, has no source or has
 no file for that DD (with a note). Existing files are kept unless `--force`.
 `--random` is `scenarios="happy"`. Exit 0 written, 1 nothing written, 2 bad
-arguments (missing target, COBOL and JCL mixed, no lucille jcl for JCL).
+arguments (missing target, COBOL and JCL mixed, no lu jcl for JCL).
 
-## `lucille mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
+## `lu mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
 
 An MCP server on stdin/stdout, so agents outside Claude Code (Cursor, GitHub
 Copilot, Codex) can drive the runners. Needs the `[mcp]` extra

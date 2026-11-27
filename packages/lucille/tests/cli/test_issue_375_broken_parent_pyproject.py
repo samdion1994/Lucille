@@ -1,5 +1,5 @@
 """#375: a broken pyproject.toml with no [tool.lucille] in a parent folder is
-not a lucille config, so it must not make COBOL commands exit 2."""
+not a lu config, so it must not make COBOL commands exit 2."""
 
 import subprocess
 import sys

@@ -67,7 +67,7 @@ def test_gen_data_view_flag(
     book = tmp_path / "CUSTREC.cpy"
     book.write_text(CUSTREC)
     args = ["gen-data", str(book), "-n", "2", "--seed", "1", "--view", "CUST-PERSON"]
-    monkeypatch.setattr("sys.argv", ["lucille cobol", *args])
+    monkeypatch.setattr("sys.argv", ["lu cobol", *args])
     try:
         cli_main()
     except SystemExit as exc:

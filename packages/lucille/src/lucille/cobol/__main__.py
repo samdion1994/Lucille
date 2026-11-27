@@ -1,4 +1,4 @@
-"""Allow running lucille cobol as ``python -m lucille.cobol``."""
+"""Allow running lu cobol as ``python -m lucille.cobol``."""
 
 from lucille.cobol.cli import main
 

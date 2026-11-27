@@ -152,7 +152,7 @@ def test_gated_survivors_are_scored_like_any_other(monkeypatch, tmp_path):
 
 
 def test_a_coverage_only_compile_failure_is_re_run_plain(monkeypatch, tmp_path):
-    """`--coverage` is a different compile from the one `lucille mock run`
+    """`--coverage` is a different compile from the one `lu mock run`
     performs. It must never be the reason a green suite is called red."""
     _fake_docker(monkeypatch)
     monkeypatch.setattr(runner, "generate_mutants", lambda source: [_mutant(5)])

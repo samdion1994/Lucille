@@ -1,7 +1,7 @@
 // lucille: the Datasets view. Pick a dataset (from the header menu, a program, a copybook or the
 // Datasets part) to see the copybook that lays out its records, the record's byte map (every field
 // placed, one tab per REDEFINES), and mock records generated from that layout. Data comes from
-// graph.datasets (lucille.workspace.floorplan.datasets); generating needs `lucille floorplan serve`.
+// graph.datasets (lucille.workspace.floorplan.datasets); generating needs `lu floorplan serve`.
 (() => {
   const SC = window.Floorplan;
   if (!SC) return;
@@ -117,7 +117,7 @@
       </div>
       ${rec.redefines ? `<div class="ds-note">${through ? `Generated through ${h(through)}: pick another view above to change it.` : 'Generated as declared: pick a REDEFINES view above to generate through it.'}</div>` : ''}
       <div class="actions"><button class="btn primary" data-ds-gen ${view.busy ? 'disabled' : ''}>${view.busy ? 'Generating…' : `Generate ${h(rec.name)} records`}</button></div>`
-      : `<div class="ds-note">Generate more from the command line, or run <b>lucille floorplan serve</b> to generate from this view:</div><div class="ds-cmd"><code>${h(cmd)}</code><button class="btn soft" data-ds-copy>Copy</button></div>`;
+      : `<div class="ds-note">Generate more from the command line, or run <b>lu floorplan serve</b> to generate from this view:</div><div class="ds-cmd"><code>${h(cmd)}</code><button class="btn soft" data-ds-copy>Copy</button></div>`;
     let out = '';
     if (view.out?.error) out = `<div class="ds-note" style="color:var(--bad, #c0503a)">${h(view.out.error)}</div>`;
     else if (view.out?.text != null) out = `${view.out.format === 'csv' ? csvTable(view.out.text) : `<pre class="ds-src">${h(view.out.text.slice(0, 60000))}</pre>`}<div class="actions"><button class="btn soft" data-ds-dl>Download</button><span class="ds-note">Seed ${h(String(view.out.seed))}</span></div>`;

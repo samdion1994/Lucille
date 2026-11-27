@@ -1,4 +1,4 @@
-"""`lucille mock export`: a self-contained, mainframe-ready test program."""
+"""`lu mock export`: a self-contained, mainframe-ready test program."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
         restore_fixed_format_columns,
     )
 
-    pair = _resolve_program_and_cut("lucille mock export", args)
+    pair = _resolve_program_and_cut("lu mock export", args)
     if pair is None:
         return FINDINGS
     source_path, cut_path = pair
@@ -56,13 +56,13 @@ def _cmd_export(args: argparse.Namespace) -> int:
     if checked.real_programs:
         from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
 
-        print(f"lucille mock export: {REAL_CALL_UNSUPPORTED}")
+        print(f"lu mock export: {REAL_CALL_UNSUPPORTED}")
         return FINDINGS
     for note in checked.notes:
-        print(f"lucille mock export: {note}")
+        print(f"lu mock export: {note}")
     if checked.unmodelled_rebinds:
         print(
-            f"lucille mock export: warning: `SET ADDRESS OF` on "
+            f"lu mock export: warning: `SET ADDRESS OF` on "
             f"{', '.join(checked.unmodelled_rebinds)} is not modelled in the "
             f"export -- `run` keeps it as a real rebind with BASED, which IBM "
             f"Enterprise COBOL does not have, so the export redirects it to a "
@@ -83,7 +83,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
             if problem.startswith("  "):
                 print(problem)
             else:
-                print(f"lucille mock export: {problem}")
+                print(f"lu mock export: {problem}")
         return FINDINGS
 
     result = checked.parse_result
@@ -129,7 +129,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     )
     if overflow_problems:
         for problem in overflow_problems:
-            print(f"lucille mock export: refused (COLUMN_OVERFLOW): {problem}")
+            print(f"lu mock export: refused (COLUMN_OVERFLOW): {problem}")
         return FINDINGS
 
     header = build_provenance_header(
@@ -146,7 +146,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return FINDINGS
 
     print(
-        f"lucille mock export: wrote mainframe-compilable source "
+        f"lu mock export: wrote mainframe-compilable source "
         f"({len(suite.test_cases)} test case(s)) -> {output_path}"
     )
     _report_unsupported_boundaries(surface, "export", checked.source_location_map)
@@ -156,7 +156,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
 def register_export(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock export` to the top-level parser."""
+    """Add `lu mock export` to the top-level parser."""
     export_parser = subparsers.add_parser(
         "export",
         help=(

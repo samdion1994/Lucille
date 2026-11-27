@@ -1,6 +1,6 @@
 """Docker-backed GnuCOBOL toolchain.
 
-lucille mock is Docker-only by design (decision 2026-07-04): compilation and
+lu mock is Docker-only by design (decision 2026-07-04): compilation and
 execution both happen inside a persistent `lucille-cobc-<tag>` container so
 that a correctly configured cobc is guaranteed (no COB_CONFIG_DIR issues)
 and compiled binaries never execute on the host (no Windows Smart App
@@ -43,7 +43,7 @@ _DOCKER_CONTEXT = Path(__file__).resolve().parent / "docker"
 # lets that shell exfiltrate over the network, fork-bomb, or exhaust memory,
 # and tamper with other concurrent runs' sandboxes under the shared /work
 # mount. These `docker run` flags defang it with controls that are portable
-# across the Linux and Windows Docker Desktop hosts lucille mock targets:
+# across the Linux and Windows Docker Desktop hosts lu mock targets:
 #
 #   --network none                    no outbound network -> no exfiltration
 #   --pids-limit <n>                  fork-bomb ceiling
@@ -173,13 +173,13 @@ def to_container_path(host_path: Path, work_root: Path = WORK_ROOT) -> str:
 
 
 _DAEMON_HINT = (
-    "Docker is required: lucille mock compiles and runs COBOL inside a "
+    "Docker is required: lu mock compiles and runs COBOL inside a "
     "GnuCOBOL container. Start Docker Desktop (or the docker service) "
     "and re-run. No Docker? Compile with GnuCOBOL on this machine instead: "
     "install GnuCOBOL 3.2 or later so cobc is on PATH (or point "
     "LUCILLE_MOCK_GNUCOBOL_HOME at a GnuCOBOL tree) and unset "
-    "LUCILLE_MOCK_TOOLCHAIN; where this lucille can download one, 'lucille mock "
-    "setup' does it. 'lucille mock doctor' checks either setup."
+    "LUCILLE_MOCK_TOOLCHAIN; where this lucille can download one, 'lu mock "
+    "setup' does it. 'lu mock doctor' checks either setup."
 )
 
 
@@ -313,12 +313,12 @@ def _create_container(
 def ensure_toolchain(force_rebuild: bool = False) -> None:
     """Bring the toolchain up: daemon reachable, image built, container
     running *and created from the current image*. Idempotent; called by
-    both `lucille mock setup` and every `lucille mock run` (so the container is
+    both `lu mock setup` and every `lu mock run` (so the container is
     restarted if it died, and recreated if docker/Dockerfile changed --
     the content-hash tag in IMAGE only helps if a stale container is not
     silently reused).
 
-    `force_rebuild` (only ever passed by `lucille mock setup --rebuild`,
+    `force_rebuild` (only ever passed by `lu mock setup --rebuild`,
     never by the implicit per-run call) rebuilds even when an image
     already exists for the current content-hash tag, with `--no-cache
     --pull` so a change in the *base* image (not just this repo's
@@ -411,12 +411,12 @@ def other_containers(timeout: int = 30) -> list[str]:
 #: writes to stderr when the toolchain itself failed rather than the COBOL
 #: it was asked to compile or run. A compile or run carrying one of these
 #: says nothing about the program, so a caller that scores verdicts
-#: (`lucille mock mutate`) must not read it as one (issue #347).
+#: (`lu mock mutate`) must not read it as one (issue #347).
 DOCKER_FAILURE_MARKERS: tuple[str, ...] = (
     "Error response from daemon",
     "Cannot connect to the Docker daemon",
     "No such container",
-    "lucille mock: could not run docker exec",
+    "lu mock: could not run docker exec",
     "the docker daemon may be wedged",
 )
 
@@ -583,7 +583,7 @@ def compile_source(
             binary_path=None,
             stdout="",
             stderr=(
-                f"lucille mock: docker exec cobc timed out after 600s "
+                f"lu mock: docker exec cobc timed out after 600s "
                 f"(the docker daemon may be wedged): {exc}\n"
             ),
         )
@@ -592,7 +592,7 @@ def compile_source(
             success=False,
             binary_path=None,
             stdout="",
-            stderr=f"lucille mock: could not run docker exec: {exc}\n",
+            stderr=f"lu mock: could not run docker exec: {exc}\n",
         )
     success = result.returncode == 0 and binary_path.exists()
     return CompileResult(
@@ -761,7 +761,7 @@ def run_binary(
             stderr=(
                 _coerce_output(exc.stderr)
                 + _not_kept_note(getattr(exc, "not_kept", 0))
-                + f"lucille mock: docker exec did not return within "
+                + f"lu mock: docker exec did not return within "
                 f"{host_timeout}s (container-side timeout is "
                 f"{timeout_seconds}s; the docker daemon may be wedged)\n"
             ),
@@ -770,12 +770,12 @@ def run_binary(
         return ExecutionResult(
             exit_code=NOT_FOUND_EXIT_CODE,
             stdout="",
-            stderr=f"lucille mock: could not run docker exec: {exc}\n",
+            stderr=f"lu mock: could not run docker exec: {exc}\n",
         )
     stderr = _LIBXML_VERSION_WARNING_RE.sub("", _coerce_output(result.stderr))
     if result.returncode == TIMEOUT_EXIT_CODE:
         stderr += (
-            f"lucille mock: binary timed out after {timeout_seconds}s "
+            f"lu mock: binary timed out after {timeout_seconds}s "
             f"(a mocked CALL may have removed a loop's terminating "
             f"condition, producing an infinite loop)\n"
         )
@@ -811,7 +811,7 @@ def run_gcov(source_path: Path) -> GcovResult:
             success=False,
             gcov_text="",
             stderr=(
-                "lucille mock: no coverage data produced (the binary did not "
+                "lu mock: no coverage data produced (the binary did not "
                 "exit normally, so its coverage-dump handler never ran)\n"
             ),
         )
@@ -839,7 +839,7 @@ def run_gcov(source_path: Path) -> GcovResult:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return GcovResult(
-            success=False, gcov_text="", stderr=f"lucille mock: gcov failed: {exc}\n"
+            success=False, gcov_text="", stderr=f"lu mock: gcov failed: {exc}\n"
         )
     if result.returncode != 0:
         return GcovResult(success=False, gcov_text="", stderr=result.stderr)
@@ -848,7 +848,7 @@ def run_gcov(source_path: Path) -> GcovResult:
         return GcovResult(
             success=False,
             gcov_text="",
-            stderr=f"lucille mock: gcov did not produce {gcov_path.name}\n",
+            stderr=f"lu mock: gcov did not produce {gcov_path.name}\n",
         )
     return GcovResult(
         success=True, gcov_text=gcov_path.read_text(encoding="utf-8"), stderr=""

@@ -62,7 +62,7 @@ class TestOutput:
 
     def test_batch_cannot_write(self, source, tmp_path, capsys):
         assert api.main(["batch", str(tmp_path), "-o", str(tmp_path)]) == 2
-        assert "lucille pl1 batch: error: cannot write" in capsys.readouterr().err
+        assert "lu pl1 batch: error: cannot write" in capsys.readouterr().err
 
     def test_negative_indent_is_rejected(self, source, capsys):
         assert api.main(["parse", str(source), "--indent", "-1"]) == 2
@@ -79,14 +79,14 @@ class TestMessages:
         missing = tmp_path / "none.pli"
         assert api.main([verb, str(missing)]) == 2
         assert capsys.readouterr().err == (
-            f"lucille pl1 {verb}: error: file not found: {missing}\n"
+            f"lu pl1 {verb}: error: file not found: {missing}\n"
         )
 
     def test_missing_directory(self, tmp_path, capsys):
         missing = tmp_path / "none"
         assert api.main(["batch", str(missing)]) == 2
         assert capsys.readouterr().err == (
-            f"lucille pl1 batch: error: directory not found: {missing}\n"
+            f"lu pl1 batch: error: directory not found: {missing}\n"
         )
 
     def test_parse_dir_names_the_verb_typed(self, tmp_path, capsys, monkeypatch):
@@ -95,7 +95,7 @@ class TestMessages:
         monkeypatch.setattr(cli, "_parse_member", lambda *a: "denied")
         (tmp_path / "a.pli").write_text("x", encoding="utf-8")
         assert api.main(["parse", str(tmp_path)]) == 2
-        assert "lucille pl1 parse: error: cannot read a.pli: denied" in (
+        assert "lu pl1 parse: error: cannot read a.pli: denied" in (
             capsys.readouterr().err
         )
 
@@ -241,14 +241,14 @@ class TestConfig:
         )
         assert api.main(argv) == 2
         err = capsys.readouterr().err
-        assert err.startswith(f"lucille pl1 {argv[0]}: error: ")
+        assert err.startswith(f"lu pl1 {argv[0]}: error: ")
         assert message in err
 
     def test_missing_config_file(self, source, tmp_path, capsys):
         assert (
             api.main(["deps", str(source), "--config", str(tmp_path / "no.toml")]) == 2
         )
-        assert capsys.readouterr().err.startswith("lucille pl1 deps: error: ")
+        assert capsys.readouterr().err.startswith("lu pl1 deps: error: ")
 
     def test_bad_margins_flag(self, source, capsys):
         assert api.main(["deps", str(source), "--margins", "9,2"]) == 2
@@ -279,7 +279,7 @@ class TestUnreadableFile:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err.startswith(
-            f"lucille pl1 tokenize: error: cannot read {source}: "
+            f"lu pl1 tokenize: error: cannot read {source}: "
         )
         assert "Permission denied" in captured.err
 
@@ -296,7 +296,7 @@ class TestUnreadableFile:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err == (
-            f"lucille pl1 {verb}: error: cannot read {source}: "
+            f"lu pl1 {verb}: error: cannot read {source}: "
             f"[Errno 13] Permission denied: {str(source)!r}\n"
         )
 

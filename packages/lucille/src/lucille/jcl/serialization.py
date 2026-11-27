@@ -11,8 +11,8 @@ change of shape without importing this library.
 Versioning: adding an optional key is a minor bump (``1.0`` -> ``1.1``);
 renaming, removing or retyping a key is a major bump (``1.x`` -> ``2.0``).
 
-The ``lucille jcl parse FILE`` output is ``job_to_dict(job)``, and
-``lucille jcl parse --json-schema`` prints :data:`JOB_JSON_SCHEMA`.
+The ``lu jcl parse FILE`` output is ``job_to_dict(job)``, and
+``lu jcl parse --json-schema`` prints :data:`JOB_JSON_SCHEMA`.
 """
 
 from __future__ import annotations
@@ -292,7 +292,7 @@ def _array_of(ref: str) -> dict[str, Any]:
 JOB_JSON_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": f"https://github.com/Landparty/lucille/schema/job-{SCHEMA_VERSION}.json",
-    "title": "lucille jcl Job",
+    "title": "lu jcl Job",
     **_obj(
         {
             "schema_version": {"const": SCHEMA_VERSION},

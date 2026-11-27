@@ -1,4 +1,4 @@
-"""lucille mock job: the emulated utilities (SORT, IDCAMS, IEBGENER) and their control statements."""
+"""lu mock job: the emulated utilities (SORT, IDCAMS, IEBGENER) and their control statements."""
 
 from pathlib import Path
 from types import SimpleNamespace

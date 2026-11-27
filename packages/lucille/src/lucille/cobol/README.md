@@ -1,4 +1,4 @@
-# lucille cobol
+# lu cobol
 
 A COBOL parser for Python with an IBM Enterprise COBOL focus. It turns COBOL
 source into a traversable AST (JSON export, error recovery, copybook
@@ -43,7 +43,7 @@ dependencies. Optional extras:
 
 | Extra | Adds |
 |---|---|
-| `mcp` | `lucille mcp`, the MCP server ([design/cobol/mcp-server.md](../../../design/cobol/mcp-server.md)) |
+| `mcp` | `lu mcp`, the MCP server ([design/cobol/mcp-server.md](../../../design/cobol/mcp-server.md)) |
 | `profiling` | timing and memory metrics for `--profile` |
 
 JCL, PL/I and assembler support are part of the core install. lucille is not
@@ -52,7 +52,7 @@ on PyPI; the repository is private, so the git install needs GitHub access.
 To get the CLI on your `PATH` without a project virtualenv:
 
 ```bash
-uv tool install lucille cobol
+uv tool install lu cobol
 uv tool install --editable .   # from a clone, picking up code changes
 ```
 
@@ -64,7 +64,7 @@ and nothing is compiled on install.
 The repository is also a Claude Code plugin marketplace. The plugin brings
 the `cobol-analysis` skill (which command answers which question, and how
 to read caveats and evidence), the MCP server, and a hook that runs
-`lucille cobol check edits` after every edit to a program, copybook or JCL member
+`lu cobol check edits` after every edit to a program, copybook or JCL member
 and hands the agent back any reference the edit broke, there or in the
 programs and jobs it reaches. Both run through `uvx`, so nothing but
 [uv](https://docs.astral.sh/uv/) needs installing:
@@ -79,7 +79,7 @@ clients: see [design/cobol/mcp-server.md](../../../design/cobol/mcp-server.md). 
 `cobol` plugin is listed in the repository root's `.claude-plugin/marketplace.json`.
 
 [design/cobol/ai-agents.md](../../../design/cobol/ai-agents.md) is the full guide to using AI agents
-with lucille cobol, lucille jcl and lucille mock: setup for Claude Code (both
+with lu cobol, lu jcl and lu mock: setup for Claude Code (both
 plugins and their hooks) and for Cursor, Copilot and Codex (MCP), which
 command answers which question, the recommended workflows, and what the
 benchmarks show.
@@ -88,10 +88,10 @@ benchmarks show.
 ## Quick start
 
 ```bash
-lucille cobol parse src/ORDPOST.cbl --copybook-path copybooks -o ordpost.json
-lucille cobol lint src/*.cbl --format text --fail-on error
-lucille cobol --help                  # every command, grouped by task
-lucille cobol lint --help             # every flag of one command, with examples
+lu cobol parse src/ORDPOST.cbl --copybook-path copybooks -o ordpost.json
+lu cobol lint src/*.cbl --format text --fail-on error
+lu cobol --help                  # every command, grouped by task
+lu cobol lint --help             # every flag of one command, with examples
 ```
 
 ```python
@@ -106,7 +106,7 @@ for error in result.errors:
 
 ## Every command, with an example
 
-`lucille cobol` has <!-- okf:gen cli-subcommand-count -->54<!-- /okf:gen -->
+`lu cobol` has <!-- okf:gen cli-subcommand-count -->54<!-- /okf:gen -->
 subcommands, one per analyzer or generator. Every one picks its output the
 same way: `--format json` (or just `--json`) for JSON, `--format text` for a
 readable rendering, plus any format of its own (`sarif`, `mermaid`, `csv`,
@@ -116,7 +116,7 @@ indentation. Every JSON result carries a top-level `caveats` list (what could
 not be checked), and every text result ends with the same `Caveats (what
 could not be checked):` block. Commands that print source, records or an AST
 (`parse`, `batch`, `tokenize`, `expand`, `gen-data`, `decode`,
-`gen-fixtures`) have no text format. `lucille cobol <command> --help` lists
+`gen-fixtures`) have no text format. `lu cobol <command> --help` lists
 all its flags with more examples. The full flag reference is the generated table in
 [.okf/cli.md](../../../.okf/cobol/cli.md#subcommand-reference).
 
@@ -167,15 +167,15 @@ and, on any command, `--config FILE` / `--no-config`.
 | `tokenize` | The lexer's token stream |
 
 ```bash
-lucille cobol parse src/ORDPOST.cbl -o ordpost.json
-lucille cobol parse src/ORDPOST.cbl --find-type CallStatement
-lucille cobol parse --glob 'src/*.cbl' --workers 4 -o asts.json
-lucille cobol preprocess --expand src/ORDPOST.cbl --source-map
-lucille cobol preprocess src/ORDPOST.cbl --define DEBUG
-lucille cobol tokenize src/ORDPOST.cbl
+lu cobol parse src/ORDPOST.cbl -o ordpost.json
+lu cobol parse src/ORDPOST.cbl --find-type CallStatement
+lu cobol parse --glob 'src/*.cbl' --workers 4 -o asts.json
+lu cobol preprocess --expand src/ORDPOST.cbl --source-map
+lu cobol preprocess src/ORDPOST.cbl --define DEBUG
+lu cobol tokenize src/ORDPOST.cbl
 ```
 
-`lucille cobol parse src/ORDPOST.cbl`, with no command, is `parse`.
+`lu cobol parse src/ORDPOST.cbl`, with no command, is `parse`.
 
 ### Lint and CI
 
@@ -187,32 +187,32 @@ lucille cobol tokenize src/ORDPOST.cbl
 | `config` | The `lucille.toml` in effect, and where it came from |
 
 ```bash
-lucille cobol lint src/ORDPOST.cbl --format text
-lucille cobol lint src/*.cbl --format text --min-severity warning --fail-on error
-lucille cobol lint --glob 'src/**/*.cbl' --rule dead-code --rule move-type-check
-lucille cobol lint src/ORDRPT.cbl src/ORDEDIT.cbl --rule truncation --rule file-status --format text
-lucille cobol lint src/ORDPOST.cbl --callee-path src --format text   # also checks each CALL against its callee
-lucille cobol lint --changed-since origin/main --format github --fail-on error
-lucille cobol check edits --format text                    # what the uncommitted edits broke
-lucille cobol check edits --since origin/main --format github
-lucille cobol lint --new-code-since origin/main --scope call-check=all --format github --fail-on error
-lucille cobol lint src/*.cbl --format sarif -o lint.sarif
-lucille cobol lint --glob 'src/**/*.cbl' --write-baseline lint-baseline.json
-lucille cobol lint --glob 'src/**/*.cbl' --baseline lint-baseline.json --fail-on warning
-lucille cobol analyze --tree --glob 'src/*.cbl' --analyzer health --clones --cache-dir .cache
-lucille cobol analyze --tree src/*.cbl --format sarif -o scan.sarif
-lucille config
+lu cobol lint src/ORDPOST.cbl --format text
+lu cobol lint src/*.cbl --format text --min-severity warning --fail-on error
+lu cobol lint --glob 'src/**/*.cbl' --rule dead-code --rule move-type-check
+lu cobol lint src/ORDRPT.cbl src/ORDEDIT.cbl --rule truncation --rule file-status --format text
+lu cobol lint src/ORDPOST.cbl --callee-path src --format text   # also checks each CALL against its callee
+lu cobol lint --changed-since origin/main --format github --fail-on error
+lu cobol check edits --format text                    # what the uncommitted edits broke
+lu cobol check edits --since origin/main --format github
+lu cobol lint --new-code-since origin/main --scope call-check=all --format github --fail-on error
+lu cobol lint src/*.cbl --format sarif -o lint.sarif
+lu cobol lint --glob 'src/**/*.cbl' --write-baseline lint-baseline.json
+lu cobol lint --glob 'src/**/*.cbl' --baseline lint-baseline.json --fail-on warning
+lu cobol analyze --tree --glob 'src/*.cbl' --analyzer health --clones --cache-dir .cache
+lu cobol analyze --tree src/*.cbl --format sarif -o scan.sarif
+lu config
 ```
 
 ```text
-$ lucille cobol lint src/ORDPOST.cbl --format text
+$ lu cobol lint src/ORDPOST.cbl --format text
 src/ORDPOST.cbl:54:8: warning [dead-code] paragraph 9000-OLD-RECALC can never be reached
 src/ORDPOST.cbl:56:8: warning [dead-code] paragraph 9100-OLD-AUDIT can never be reached
 2 finding(s): 0 error, 2 warning, 0 info (17 rule(s) ran)
 ```
 
 ```text
-$ lucille cobol lint src/ORDRPT.cbl src/ORDEDIT.cbl --rule truncation --rule file-status --format text
+$ lu cobol lint src/ORDRPT.cbl src/ORDEDIT.cbl --rule truncation --rule file-status --format text
 src/ORDRPT.cbl:35:12: warning [truncation] MOVE WS-TOTAL (signed 11 integer + 2 decimal digits) TO RPT-TOTAL (signed 10 integer + 2 decimal digits) loses high-order digits
 src/ORDRPT.cbl:36:12: warning [truncation] MOVE WS-FEES (signed 7 integer + 2 decimal digits) TO RPT-FEES (signed 6 integer + 2 decimal digits) loses high-order digits
 src/ORDEDIT.cbl:7:12: warning [file-status] file ORDER-IN declares FILE STATUS WS-IN-STAT, but the program never tests it: a failed OPEN, READ or WRITE goes unnoticed
@@ -330,33 +330,33 @@ writes one report.
 | `diff` | What changed in behavior between two versions (reformatting is no change) |
 
 ```bash
-lucille cobol analyze dead-code src/ORDPOST.cbl
-lucille cobol analyze unused-variables src/ORDPOST.cbl --exclude-copybook-variables
-lucille cobol analyze program-flow src/ORDPOST.cbl --format mermaid -o flow.mmd
-lucille cobol check recursion src/ORDPOST.cbl
-lucille cobol analyze complexity src/ORDPOST.cbl
-lucille cobol analyze src/ORDPOST.cbl
-lucille cobol analyze redundancy src/ORDPOST.cbl --min-clone-statements 5
-lucille cobol analyze io-sequence src/ORDPOST.cbl
-lucille cobol check move-types src/ORDPOST.cbl
-lucille cobol check linkage src/POSTDOM.cbl
-lucille cobol check sql-cics src/DB2BATCH.cbl
-lucille cobol check dclgen src/DB2BATCH.cbl
-lucille cobol check dclgen src/ACCTUPD.cbl --ddl defs/BANKDDL.ddl
-lucille cobol analyze dynamic-calls src/ORDPOST.cbl
-lucille cobol analyze language-env src/LESERV.cbl
-lucille cobol analyze ims-dli src/IMSMPP.cbl
-lucille cobol analyze ims-dli src/CUSTUPD.cbl --psb defs/CUSTPSB.psb
-lucille cobol analyze data-items copybooks/ORDREC.cpy
-lucille cobol analyze signature src/POSTDOM.cbl
-lucille cobol analyze xref src/ORDPOST.cbl
-lucille cobol analyze business-rules src/ORDVAL.cbl --format text
-lucille cobol analyze lineage src/ORDPOST.cbl --field ORD-AMT --format text
-lucille cobol analyze diff old/ORDPOST.cbl src/ORDPOST.cbl --format text
+lu cobol analyze dead-code src/ORDPOST.cbl
+lu cobol analyze unused-variables src/ORDPOST.cbl --exclude-copybook-variables
+lu cobol analyze program-flow src/ORDPOST.cbl --format mermaid -o flow.mmd
+lu cobol check recursion src/ORDPOST.cbl
+lu cobol analyze complexity src/ORDPOST.cbl
+lu cobol analyze src/ORDPOST.cbl
+lu cobol analyze redundancy src/ORDPOST.cbl --min-clone-statements 5
+lu cobol analyze io-sequence src/ORDPOST.cbl
+lu cobol check move-types src/ORDPOST.cbl
+lu cobol check linkage src/POSTDOM.cbl
+lu cobol check sql-cics src/DB2BATCH.cbl
+lu cobol check dclgen src/DB2BATCH.cbl
+lu cobol check dclgen src/ACCTUPD.cbl --ddl defs/BANKDDL.ddl
+lu cobol analyze dynamic-calls src/ORDPOST.cbl
+lu cobol analyze language-env src/LESERV.cbl
+lu cobol analyze ims-dli src/IMSMPP.cbl
+lu cobol analyze ims-dli src/CUSTUPD.cbl --psb defs/CUSTPSB.psb
+lu cobol analyze data-items copybooks/ORDREC.cpy
+lu cobol analyze signature src/POSTDOM.cbl
+lu cobol analyze xref src/ORDPOST.cbl
+lu cobol analyze business-rules src/ORDVAL.cbl --format text
+lu cobol analyze lineage src/ORDPOST.cbl --field ORD-AMT --format text
+lu cobol analyze diff old/ORDPOST.cbl src/ORDPOST.cbl --format text
 ```
 
 ```text
-$ lucille cobol analyze diff old/ORDPOST.cbl src/ORDPOST.cbl --format text
+$ lu cobol analyze diff old/ORDPOST.cbl src/ORDPOST.cbl --format text
 PROGRAM ORDPOST -> ORDPOST
 3 changes
 
@@ -383,22 +383,22 @@ procedure:
 | `defs` | A CICS CSD, BMS map, DB2 DDL, IMS DBD or PSB member as JSON (kind detected, or `--kind`) |
 
 ```bash
-lucille cobol analyze codebase-graph src/ --format mermaid -o graph.mmd
-lucille cobol analyze copybook-impact ORDREC src/
-lucille cobol analyze unused src/ --copybook-path copybooks --jcl jcl/ --format text
-lucille cobol check calls src/ --format text --fail-on error
-lucille cobol analyze field-impact ORD-AMT src/ --jcl jcl/ --format text
-lucille cobol analyze field-impact --dataset PROD.ORD.HISTORY src/ --jcl jcl/ --format text
-lucille cobol check widen ORD-CUST-ID src/ --to '9(10)' --jcl jcl/ --format text
-lucille jcl analyze programs jcl/ORDNIGHT.jcl --bindings
-lucille jcl analyze programs jcl/ORDNIGHT.jcl --dd-map
-lucille defs defs/BANKCSD.csd
-lucille defs defs/CUSTPSB.psb --strict
-lucille defs defs/BANKDDL.ddl --kind ddl
+lu cobol analyze codebase-graph src/ --format mermaid -o graph.mmd
+lu cobol analyze copybook-impact ORDREC src/
+lu cobol analyze unused src/ --copybook-path copybooks --jcl jcl/ --format text
+lu cobol check calls src/ --format text --fail-on error
+lu cobol analyze field-impact ORD-AMT src/ --jcl jcl/ --format text
+lu cobol analyze field-impact --dataset PROD.ORD.HISTORY src/ --jcl jcl/ --format text
+lu cobol check widen ORD-CUST-ID src/ --to '9(10)' --jcl jcl/ --format text
+lu jcl analyze programs jcl/ORDNIGHT.jcl --bindings
+lu jcl analyze programs jcl/ORDNIGHT.jcl --dd-map
+lu defs defs/BANKCSD.csd
+lu defs defs/CUSTPSB.psb --strict
+lu defs defs/BANKDDL.ddl --kind ddl
 ```
 
 ```text
-$ lucille cobol check widen ORD-CUST-ID src/ --to '9(10)' --jcl jcl/ --format text
+$ lu cobol check widen ORD-CUST-ID src/ --to '9(10)' --jcl jcl/ --format text
 ORD-CUST-ID -> PIC 9(10)
   ORDEDIT:ORD-REC.ORD-CUST-ID  PIC 9(8) (8 bytes) -> PIC 9(10) (10 bytes)
   ...
@@ -423,18 +423,18 @@ records on both sides.
 | `gen-fixtures` | A test bundle for a whole program: one scenario per branch, the data each file, CALL, SQL or CICS boundary supplies, and what to assert |
 
 ```bash
-lucille cobol generate data copybooks/ORDREC.cpy --rows 100 --seed 7 -o orders.csv
-lucille cobol generate data copybooks/ORDREC.cpy --rows 100 --seed 7 --format record --charset ebcdic -o expected.dat
-lucille cobol generate data copybooks/ORDREC.cpy --rows 99 --seed 7 --format record --charset ebcdic -o actual.dat
-lucille cobol generate decode expected.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --max-records 5
-lucille cobol check records expected.dat actual.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --key ORD-ID
-lucille cobol generate fixtures src/ORDPOST.cbl --list-boundaries
-lucille cobol generate fixtures src/ORDPOST.cbl --scenarios all --seed 7 -o bundle.json
-lucille cobol generate fixtures src/ORDPOST.cbl --scenarios branches --format csv-dir -o fixtures/
+lu cobol generate data copybooks/ORDREC.cpy --rows 100 --seed 7 -o orders.csv
+lu cobol generate data copybooks/ORDREC.cpy --rows 100 --seed 7 --format record --charset ebcdic -o expected.dat
+lu cobol generate data copybooks/ORDREC.cpy --rows 99 --seed 7 --format record --charset ebcdic -o actual.dat
+lu cobol generate decode expected.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --max-records 5
+lu cobol check records expected.dat actual.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --key ORD-ID
+lu cobol generate fixtures src/ORDPOST.cbl --list-boundaries
+lu cobol generate fixtures src/ORDPOST.cbl --scenarios all --seed 7 -o bundle.json
+lu cobol generate fixtures src/ORDPOST.cbl --scenarios branches --format csv-dir -o fixtures/
 ```
 
 ```text
-$ lucille cobol check records expected.dat actual.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --key ORD-ID
+$ lu cobol check records expected.dat actual.dat --copybook copybooks/ORDREC.cpy --charset ebcdic --key ORD-ID
 compare ORD-REC (view ORD-REC), key ORD-ID, comparing values
 expected: 100 records, actual: 99 records
 matched 99, changed 0, missing 1, extra 0
@@ -464,11 +464,11 @@ current directory), and what could not be checked listed under caveats.
 | `jobs-running` | Every JCL step that runs a program, with its DD -> dataset bindings (needs `lucille.jcl`) |
 
 ```bash
-lucille cobol analyze slice src/ACCTUPD.cbl BALANCE --copybook-path copybooks
-lucille cobol analyze brief src/ACCTUPD.cbl --follow-calls
-lucille cobol analyze callers-of ACCTUPD
-lucille cobol analyze find-statements --verb 'EXEC CICS LINK'
-lucille cobol analyze jobs-running ACCTUPD --json
+lu cobol analyze slice src/ACCTUPD.cbl BALANCE --copybook-path copybooks
+lu cobol analyze brief src/ACCTUPD.cbl --follow-calls
+lu cobol analyze callers-of ACCTUPD
+lu cobol analyze find-statements --verb 'EXEC CICS LINK'
+lu cobol analyze jobs-running ACCTUPD --json
 ```
 
 ### Reference and integrations
@@ -478,15 +478,15 @@ lucille cobol analyze jobs-running ACCTUPD --json
 | `le-info` | The signature of an LE callable service or intrinsic function, from the built-in catalogue |
 
 The read-only MCP server that gives AI agents these analyzers is the
-top-level `lucille mcp` command (needs the `[mcp]` extra), not a `lucille cobol`
+top-level `lu mcp` command (needs the `[mcp]` extra), not a `lu cobol`
 subcommand.
 
 ```bash
-lucille cobol analyze le-info CEEDAYS
-lucille cobol analyze le-info NUMVAL-C
-lucille cobol analyze le-info --kind service
-claude mcp add cobol -- lucille mcp --root /path/to/checkout
-copilot mcp add cobol -- lucille mcp --root /path/to/checkout
+lu cobol analyze le-info CEEDAYS
+lu cobol analyze le-info NUMVAL-C
+lu cobol analyze le-info --kind service
+claude mcp add cobol -- lu mcp --root /path/to/checkout
+copilot mcp add cobol -- lu mcp --root /path/to/checkout
 ```
 
 The MCP server's tools answer "what is this program", "what is this field and
@@ -784,7 +784,7 @@ print([f.message for f in check_against_psb(custupd, psb).findings])  # ims-dli 
 `parse_definitions` detects the kind itself and also reads CICS CSD
 (`DEFINE PROGRAM/TRANSACTION/FILE ...`), BMS maps, and IMS DBD and PSB
 sources (`parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`, `parse_psb` for
-one kind). `lucille defs FILE` prints the same reports as JSON, and
+one kind). `lu defs FILE` prints the same reports as JSON, and
 `dclgen-check --ddl` / `ims-dli --psb` check a program against them. Sample
 sources are in
 [tests/defs/samples/](../../../tests/defs/samples/).
@@ -837,7 +837,7 @@ through the whole stack in the test suite; the matrix is in
 | The `gen-fixtures` bundle format | [design/cobol/fixture-bundle-schema.md](../../../design/cobol/fixture-bundle-schema.md) |
 | Every subcommand and flag | [.okf/cli.md](../../../.okf/cobol/cli.md) |
 | How the library works, area by area | [.okf/index.md](../../../.okf/cobol/index.md) |
-| What the backend and lucille mock rely on | [interface-contract.md](../../../design/cobol/interface-contract.md) |
+| What the backend and lu mock rely on | [interface-contract.md](../../../design/cobol/interface-contract.md) |
 | What changed in each release | [CHANGELOG.md](../../../design/cobol/CHANGELOG.md) |
 | Everything under `design/cobol/`, including design plans | [design/cobol/README.md](../../../design/cobol/README.md) |
 

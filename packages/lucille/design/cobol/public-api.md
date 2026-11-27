@@ -40,7 +40,7 @@ Importable, documented in the OKF topic named, and covered by semver:
 | `lucille.cobol.models`, `lucille.cobol.models.walk` | AST node classes; `all_paragraphs`, `section_paragraphs`, `own_statements`, `walk_statements` | [`.okf/cobol/ast-models.md`](../../.okf/cobol/ast-models.md) |
 | `lucille.cobol.layout` | record layout: `compute_record_layout`, `ProgramLayoutIndex`, `FieldSpec`, copybook record parsing | [`.okf/cobol/generators/record-data.md`](../../.okf/cobol/generators/record-data.md) |
 | `lucille.cobol.generators` | flowcharts, copybook data, decode / compare, `ProgramFixtureGenerator` and the fixture bundle | [`.okf/cobol/generators.md`](../../.okf/cobol/generators.md) |
-| `lucille.defs` (formerly the cobol `definitions` subpackage, removed in 2.0.0), `lucille.cobol.jcl` | CICS CSD / BMS, DB2 DDL, IMS DBD / PSB; JCL through lucille jcl | [`.okf/defs/index.md`](../../.okf/defs/index.md), [`.okf/cobol/jcl.md`](../../.okf/cobol/jcl.md) |
+| `lucille.defs` (formerly the cobol `definitions` subpackage, removed in 2.0.0), `lucille.cobol.jcl` | CICS CSD / BMS, DB2 DDL, IMS DBD / PSB; JCL through lu jcl | [`.okf/defs/index.md`](../../.okf/defs/index.md), [`.okf/cobol/jcl.md`](../../.okf/cobol/jcl.md) |
 | `lucille.cobol.preprocess` | `expand_copybooks`, the copybook models and errors, `normalize_fixed_format` | [`.okf/cobol/preprocessing.md`](../../.okf/cobol/preprocessing.md) |
 | `lucille.cobol.parser`, `lucille.cobol.lexer`, `lucille.cobol.batch`, `lucille.cobol.portfolio` (formerly lucille.cobol.scan, removed in 2.0.0) | the modules behind the facade's parsing, lexing, batch and scan names | [`.okf/cobol/parser.md`](../../.okf/cobol/parser.md), [`.okf/cobol/batch.md`](../../.okf/cobol/batch.md) |
 
@@ -88,7 +88,7 @@ the preprocess and copybook_expander names parse_cobol_with_expansion and
 warn_dropped_debug_lines (use `lucille.cobol.parser`), the cobol definitions
 subpackage and its ddl, ims, csd and bms modules (use `lucille.defs`), and
 parse_yaml / YamlError on the cobol api and config modules (no public
-replacement: `lucille config migrate` reads cobol.yml itself).
+replacement: `lu config migrate` reads cobol.yml itself).
 
 These old paths still work:
 

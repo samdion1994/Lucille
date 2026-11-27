@@ -22,7 +22,7 @@ from lucille.mock.splicer.orchestrator import splice_program
 from tests.cobol._builders import FAIL_FAST, parse
 
 # Issue #195: `EXEC SQL WHENEVER` is a precompiler declaration, not a
-# runtime SQL boundary. lucille mock emulates it -- the declaration is spliced
+# runtime SQL boundary. lu mock emulates it -- the declaration is spliced
 # to CONTINUE and the `IF SQLCODE ... GO TO` check DB2 generates follows
 # every later SQL dispatch -- instead of asking for a mock that clobbers
 # SQLCODE and loses the GO TO.

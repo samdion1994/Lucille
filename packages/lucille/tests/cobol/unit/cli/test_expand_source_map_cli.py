@@ -44,13 +44,13 @@ def library(tmp_path):
 
 
 def _run_json(capsys, *argv):
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         main()
     return json.loads(capsys.readouterr().out)
 
 
 def _run_text(capsys, *argv):
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         main()
     return capsys.readouterr().out
 

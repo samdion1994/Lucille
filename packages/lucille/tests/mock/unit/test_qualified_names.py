@@ -134,7 +134,7 @@ def test_combined_condition_with_a_text_operand_stays_textual() -> None:
 # tests/integration/test_cut_suite_language.py). An EXPECT / MOVE
 # name declared in two groups (one copybook COPYed twice with REPLACING) and
 # not qualified, or qualified by a group it is not in, passed lint; cobc then
-# rejected the driver ("ambiguous; needs qualification") and lucille mock blamed
+# rejected the driver ("ambiguous; needs qualification") and lu mock blamed
 # itself.
 from pathlib import Path
 

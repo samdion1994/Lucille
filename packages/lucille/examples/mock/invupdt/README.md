@@ -33,5 +33,5 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lucille mock run examples/invupdt/INVUPDT.cbl --cut examples/invupdt/INVUPDT.cut
+lu mock run examples/invupdt/INVUPDT.cbl --cut examples/invupdt/INVUPDT.cut
 ```

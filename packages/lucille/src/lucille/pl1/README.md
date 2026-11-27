@@ -1,4 +1,4 @@
-# lucille pl1
+# lu pl1
 
 Python library for parsing IBM PL/1 mainframe source into an AST. Extracts CALL, FETCH and %INCLUDE/%COPY dependencies, PROCEDURE and ENTRY declarations, and the IF/DO/SELECT nesting context of every call. (BEGIN blocks, DECLARE, ON conditions and embedded SQL are not parsed yet — see [`.okf/pl1/gotchas.md`](../../../.okf/pl1/gotchas.md).)
 
@@ -29,9 +29,9 @@ if result.success:
 CLI:
 
 ```bash
-lucille pl1 parse prog.pli              # parse and output JSON
-lucille pl1 deps prog.pli               # dependency list only
-lucille pl1 --indent 4 parse prog.pli   # JSON indentation
+lu pl1 parse prog.pli              # parse and output JSON
+lu pl1 deps prog.pli               # dependency list only
+lu pl1 --indent 4 parse prog.pli   # JSON indentation
 ```
 
 ## Commands

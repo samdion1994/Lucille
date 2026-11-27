@@ -1,4 +1,4 @@
-"""``lucille cobol`` as a function: :func:`main` (``lucille.cobol.api.main``)
+"""``lu cobol`` as a function: :func:`main` (``lucille.cobol.api.main``)
 takes the shared verb words (:mod:`.verbs`) and returns the exit code, and
 :func:`command_help` lists them for the ``lucille`` help."""
 
@@ -17,7 +17,7 @@ from . import verbs
 if TYPE_CHECKING:
     from .parse import CommandBuilder
 
-PROG = "lucille cobol"
+PROG = "lu cobol"
 
 
 def _exit_code(call: Callable[[], int | None]) -> int:
@@ -46,7 +46,7 @@ def _subcommand_helps(parser: argparse.ArgumentParser) -> dict[str, str]:
 def command_help(
     commands: Mapping[str, CommandBuilder] | None = None,
 ) -> dict[str, str]:
-    """``{verb words: one-line help}`` of every verb ``lucille cobol`` lists
+    """``{verb words: one-line help}`` of every verb ``lu cobol`` lists
     (not the hidden ones, nor ``config``/``ask``/``init``/``defs``, which are
     ``lucille`` verbs of their own). *commands* fills the parser's slots
     (:data:`~lucille.cobol.cli.parse.COMMAND_SLOTS`) as for :func:`main`."""
@@ -106,10 +106,10 @@ def main(
     prog: str = PROG,
     commands: Mapping[str, CommandBuilder] | None = None,
 ) -> int:
-    """Run ``lucille cobol`` with *argv* (the words after *prog*) and return
+    """Run ``lu cobol`` with *argv* (the words after *prog*) and return
     its exit code. A verb's usage line reads ``{prog} {verb words}``; the
     ``lucille`` verbs (``config``, ``ask``, ``init``, ``defs``) are reached with
-    ``prog="lucille"``. *commands* are the builders of the commands cobol's
+    ``prog="lu"``. *commands* are the builders of the commands cobol's
     parser holds a slot for (:func:`lucille.workspace.api.cobol_commands`);
     None loads them from ``lucille.workspace`` by name."""
     argv = list(argv)

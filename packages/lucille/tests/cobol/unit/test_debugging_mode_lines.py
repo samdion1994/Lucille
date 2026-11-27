@@ -204,7 +204,7 @@ def test_debug_line_numbers_skips_free_format_lines() -> None:
 
 
 def _run(argv: list[str], capsys) -> str:
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         try:
             main()
         except SystemExit as exc:
@@ -472,7 +472,7 @@ def test_cli_field_impact_passes_debug_lines(copy_program, capsys) -> None:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "field-impact",
                 "WS-CNT",
                 str(copy_program),

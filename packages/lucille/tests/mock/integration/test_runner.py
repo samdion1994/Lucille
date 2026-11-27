@@ -1,4 +1,4 @@
-"""`lucille mock runner` end to end on a LegacyLens-shaped pack of the ordmod
+"""`lu mock runner` end to end on a LegacyLens-shaped pack of the ordmod
 load module: a baseline job scaffolds the suite and records it, then a
 compare job with the frozen .cut catches a change in a nested subprogram."""
 
@@ -16,7 +16,7 @@ from tests.mock.integration._docker import requires_docker
 ORDMOD_DIR = Path(__file__).parent.parent.parent.parent / "examples/mock" / "ordmod"
 ROOT = "ORDMAIN-integration-tests"
 GENERATE = (
-    "lucille mock generate src/ORDMAIN.cbl --real src/ORDVAL.cbl "
+    "lu mock generate src/ORDMAIN.cbl --real src/ORDVAL.cbl "
     "--real src/ORDPUB.cbl --real src/ORDLOG.cbl"
 )
 

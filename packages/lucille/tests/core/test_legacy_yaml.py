@@ -1,5 +1,5 @@
 """Tests for `lucille.core._legacy_yaml`, the stdlib-only YAML subset reader
-that `lucille config migrate` reads `cobol.yml` with.
+that `lu config migrate` reads `cobol.yml` with.
 
 Covers:
 - The shapes a config file actually uses: nested block mappings, block

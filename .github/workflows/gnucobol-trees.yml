@@ -1,6 +1,6 @@
 name: gnucobol-trees
 
-# Builds the relocatable GnuCOBOL trees `lucille mock setup` downloads (the
+# Builds the relocatable GnuCOBOL trees `lu mock setup` downloads (the
 # native toolchain, lucille.mock.runtime.native_toolchain) and attaches them to
 # a GitHub release named after the tag: gnucobol-<version>-<build>, e.g.
 # gnucobol-3.2-1. The release also carries SHA256SUMS and the GnuCOBOL source
@@ -104,7 +104,7 @@ jobs:
           case "$TAG" in gnucobol-*) ;; *) echo "::error::tag $TAG is not gnucobol-*"; exit 1 ;; esac
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --target "$GITHUB_SHA" --latest=false --title "GnuCOBOL trees ($TAG)" \
-            --notes "Relocatable GnuCOBOL trees downloaded by \`lucille mock setup\`. Not a lucille release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
+            --notes "Relocatable GnuCOBOL trees downloaded by \`lu mock setup\`. Not a lucille release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
       - name: Upload
         run: |
           gh release upload "$TAG" --clobber assets/gnucobol-3.2-linux-x64.tar.gz \

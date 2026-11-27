@@ -1,11 +1,11 @@
 """Statements whose GnuCOBOL result may differ from IBM Enterprise COBOL's.
 
-lucille mock runs the program under GnuCOBOL (`-std=mvs`), which is the right
+lu mock runs the program under GnuCOBOL (`-std=mvs`), which is the right
 everyday oracle -- a real compile and a real run -- but not IBM Enterprise
 COBOL. A small, well-known set of constructs behaves differently between
 the two, and a test that touches one has only been proven on GnuCOBOL.
-`lucille mock export`'s provenance header lists those gaps in prose; this
-module finds them in a specific program, so `lucille mock report` can say
+`lu mock export`'s provenance header lists those gaps in prose; this
+module finds them in a specific program, so `lu mock report` can say
 *which* test cases they touch instead of disclaiming every case equally.
 
 Fail-honest in the same spirit as the refusal gate: it flags, it never
@@ -329,7 +329,7 @@ def find_dialect_risks(
 
         if kind in {"SORT", "MERGE"}:
             add("SORT_COLLATION", MEDIUM, line, kind, f"{kind} statement")
-        # lucille cobol flags SEARCH ALL in the statement's metadata; a
+        # lu cobol flags SEARCH ALL in the statement's metadata; a
         # substring test over the whole SEARCH matched any serial SEARCH
         # naming WS-SMALL-K or displaying 'ALLOWED' (#453).
         metadata = data.get("metadata") or {}

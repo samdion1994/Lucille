@@ -1,4 +1,4 @@
-"""`lucille mock report`: one document saying what a test suite proves.
+"""`lu mock report`: one document saying what a test suite proves.
 
 Every other subcommand answers one question (does it lint, does it pass,
 which mutants survive). This one runs or reads all of them for one
@@ -8,11 +8,11 @@ step, ending in a verdict per test case:
 1. environment   -- toolchain, versions, AI assistant mode
 2. understand    -- paragraphs, entry points, dead code, complexity
 3. rules         -- business rules (lucille cobol's BusinessRuleExtractor)
-3b. analysis     -- every other lucille cobol analyzer: health, complexity,
+3b. analysis     -- every other lu cobol analyzer: health, complexity,
                     call graph, lint, duplicates, interface, data xref
                     (report/program_analysis.py)
 4. inventory     -- test cases, their PERFORM targets, assertion labels
-5. lint          -- the static refusal gate (`lucille mock lint`)
+5. lint          -- the static refusal gate (`lu mock lint`)
 6. scenarios     -- branch-arm coverage the fixture generator can reach
 7. run           -- pass/fail per case (`run --json-report`)
 8. coverage      -- executed lines of the original .cbl
@@ -36,7 +36,7 @@ Verification levels (per test case, the highest one reached in order):
 * L3 dialect-checked -- no high/medium dialect risk is reachable from its
                  PERFORM target
 * L4 mainframe-confirmed -- never computed here: it needs the same test
-                 run on z/OS (`lucille mock export`), which is outside what
+                 run on z/OS (`lu mock export`), which is outside what
                  this machine can observe
 """
 
@@ -208,7 +208,7 @@ def _orig(program: _Program, line: int | None) -> int | None:
     return program.line_map.get(line)
 
 
-#: lucille cobol rejoins EXEC tokens with spaces the source never had:
+#: lu cobol rejoins EXEC tokens with spaces the source never had:
 #: `SEGMENT ( CLAIM-SEG )` reads back as `SEGMENT (CLAIM-SEG)`.
 _EXEC_PAREN_SPACING_RE = re.compile(r"(?<=\()\s+|\s+(?=\))")
 
@@ -401,7 +401,7 @@ def _summarize_toolchain(env: Step, toolchain: dict[str, Any] | None) -> None:
         env.status = "warn"
         env.summary = (
             "GnuCOBOL toolchain not ready: only static steps can run "
-            "here. `lucille mock doctor` says what is missing."
+            "here. `lu mock doctor` says what is missing."
         )
 
 
@@ -412,7 +412,7 @@ def _complexity_by_procedure(program: _Program) -> dict[str, dict[str, Any]]:
 
         for proc in ComplexityAnalyzer().analyze(program.ast).to_dict()["procedures"]:
             complexity[proc["name"]] = proc
-    except Exception:  # noqa: BLE001 -- older lucille cobol: no complexity
+    except Exception:  # noqa: BLE001 -- older lu cobol: no complexity
         logger.debug("complexity analysis failed", exc_info=True)
         complexity = {}
     return complexity
@@ -631,7 +631,7 @@ class _ReportBuild:
             details["aiMode"] = _ai_mode()
             env.details = details
             _summarize_toolchain(env, toolchain)
-            env.command = "lucille mock doctor"
+            env.command = "lu mock doctor"
         self.steps.append(env)
 
     # 2. Understand -------------------------------------------------------
@@ -640,7 +640,7 @@ class _ReportBuild:
         understand = Step(
             "understand",
             "Understand the program",
-            command=f"lucille cobol analyze program-flow {self.program_rel}",
+            command=f"lu cobol analyze program-flow {self.program_rel}",
         )
         with _Timer(understand):
             program, reason = _parse_program(self.options)
@@ -688,7 +688,7 @@ class _ReportBuild:
         rules_step = Step(
             "rules",
             "Extract business rules",
-            command=f"lucille cobol analyze business-rules {self.program_rel}",
+            command=f"lu cobol analyze business-rules {self.program_rel}",
         )
         with _Timer(rules_step):
             if self.program is None:
@@ -721,8 +721,7 @@ class _ReportBuild:
             "analysis",
             "Analyze the program",
             command=(
-                f"lucille cobol analyze {self.program_rel}; "
-                f"lucille cobol lint {self.program_rel}"
+                f"lu cobol analyze {self.program_rel}; lu cobol lint {self.program_rel}"
             ),
         )
         with _Timer(analysis_step):
@@ -771,7 +770,7 @@ class _ReportBuild:
                     inventory, summarize_labels(labelled), orphan_labels
                 )
         inventory.command = (
-            f"lucille mock collect {self.program_rel} --cut {self.cut_rel} --json"
+            f"lu mock collect {self.program_rel} --cut {self.cut_rel} --json"
         )
         self.steps.append(inventory)
 
@@ -870,9 +869,7 @@ class _ReportBuild:
         lint = Step(
             "lint",
             "Check the suite statically",
-            command=(
-                f"lucille mock lint {self.program_rel} --cut {self.cut_rel}{self.cb}"
-            ),
+            command=(f"lu mock lint {self.program_rel} --cut {self.cut_rel}{self.cb}"),
         )
         with _Timer(lint):
             from lucille.mock.engine.checks import run_static_checks
@@ -913,7 +910,7 @@ class _ReportBuild:
             "scenarios",
             "Check which branch arms the automatic generator alone can reach",
             command=(
-                f"lucille mock fixtures {self.program_rel} "
+                f"lu mock fixtures {self.program_rel} "
                 f"--scenarios {self.options.scenarios}{self.cb}"
             ),
         )
@@ -973,7 +970,7 @@ class _ReportBuild:
             "run",
             "Run the suite under GnuCOBOL",
             command=(
-                f"lucille mock run {self.program_rel} --cut {self.cut_rel}{self.cb} "
+                f"lu mock run {self.program_rel} --cut {self.cut_rel}{self.cb} "
                 f"--json-report RUN.json --coverage-json COVERAGE.json"
             ),
         )
@@ -1012,7 +1009,7 @@ class _ReportBuild:
             )
             self.coverage_json = saved_coverage[0] if saved_coverage else None
             self.reused_note = (
-                f" Reused the saved result of `lucille mock run` ({saved_run[1]}); "
+                f" Reused the saved result of `lu mock run` ({saved_run[1]}); "
                 "the program, suite and copybooks are unchanged. Pass --rerun "
                 "to run again."
             )
@@ -1059,7 +1056,7 @@ class _ReportBuild:
             run_step.status = "skipped"
             run_step.summary = (
                 "Not run: pass --execute (needs Docker) or --run-json "
-                "from an earlier `lucille mock run --json-report`."
+                "from an earlier `lu mock run --json-report`."
             )
 
     def _match_run(self, run_report: dict[str, Any]) -> None:
@@ -1076,7 +1073,7 @@ class _ReportBuild:
                     None,
                 )
             if matched is None:
-                # No TESTCASE of that name: `run`'s synthetic "lucille mock
+                # No TESTCASE of that name: `run`'s synthetic "lu mock
                 # run" entry for a failure before any case started (a compile
                 # error). Dropping it read a suite that never compiled as an
                 # ok run (issue #260).
@@ -1129,8 +1126,8 @@ class _ReportBuild:
         elif self.reused_note:
             coverage_step.status = "skipped"
             coverage_step.summary = (
-                "Not measured: the saved `lucille mock run` result was not a "
-                "--coverage run. Run `lucille mock run --coverage` (or report "
+                "Not measured: the saved `lu mock run` result was not a "
+                "--coverage run. Run `lu mock run --coverage` (or report "
                 "--execute --rerun) to include it."
             )
         else:
@@ -1169,7 +1166,7 @@ class _ReportBuild:
             "mutation",
             "Test the tests with mutation",
             command=(
-                f"lucille mock mutate {self.program_rel} --cut {self.cut_rel}"
+                f"lu mock mutate {self.program_rel} --cut {self.cut_rel}"
                 f"{self.cb} --json-report MUTATION.json"
             ),
         )
@@ -1194,7 +1191,7 @@ class _ReportBuild:
         if saved_mutation is not None:
             self.mutation_json = saved_mutation[0]
             self.mutation_reused = (
-                " Reused the saved result of `lucille mock mutate` "
+                " Reused the saved result of `lu mock mutate` "
                 f"({saved_mutation[1]}); pass --rerun to mutate again."
             )
             mutation_step.details["reused"] = str(saved_mutation[0])

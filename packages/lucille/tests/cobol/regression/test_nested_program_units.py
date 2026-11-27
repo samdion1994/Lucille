@@ -119,7 +119,7 @@ class TestLintCoversEveryUnit:
 
 class TestProgramSelectionCLI:
     def _run(self, capsys, *argv):
-        with patch("sys.argv", ["lucille cobol", *argv]):
+        with patch("sys.argv", ["lu cobol", *argv]):
             main()
         return json.loads(capsys.readouterr().out)
 
@@ -162,7 +162,7 @@ class TestProgramSelectionCLI:
     ):
         with patch(
             "sys.argv",
-            ["lucille cobol", "dead-code", nested_file, "--program", "GHOST"],
+            ["lu cobol", "dead-code", nested_file, "--program", "GHOST"],
         ):
             with pytest.raises(SystemExit):
                 main()
@@ -232,7 +232,7 @@ class TestCopybookProvenanceCoversEveryUnit:
         with patch(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "lint",
                 str(library / "NESTED.cbl"),
                 "--copybook-path",

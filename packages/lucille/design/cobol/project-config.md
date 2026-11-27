@@ -7,9 +7,9 @@ Every lucille command reads the same file, each its own tables:
 
 | Reader | Tables |
 |------|-------|
-| `lucille cobol`, `lucille config`, `lucille mcp` | `[cobol]` (`version`), `[cobol.project]`, `[cobol.data]`, `[cobol.lint]`, `[cobol.limits]` |
-| `lucille jcl lint` | `[jcl.lint]` |
-| `lucille mock` | `[cobol.project]`'s `copybook_path` and `seed`, then `[mock]` |
+| `lu cobol`, `lu config`, `lu mcp` | `[cobol]` (`version`), `[cobol.project]`, `[cobol.data]`, `[cobol.lint]`, `[cobol.limits]` |
+| `lu jcl lint` | `[jcl.lint]` |
+| `lu mock` | `[cobol.project]`'s `copybook_path` and `seed`, then `[mock]` |
 | COBOL Analyzer (VS Code) | `[cobol.project]`'s `copybook_path`, and passes the file to the CLI it spawns |
 
 ```toml
@@ -41,14 +41,14 @@ test_root = "tests"
 With that in place:
 
 ```bash
-lucille cobol lint PROG.cbl             # copybooks found, warnings filtered, CI gate on errors
-lucille cobol generate data CUST.cpy    # EBCDIC, big-endian, seed 42
-lucille mock run PROG.cbl               # same copybooks, same seed, suites under tests/
+lu cobol lint PROG.cbl             # copybooks found, warnings filtered, CI gate on errors
+lu cobol generate data CUST.cpy    # EBCDIC, big-endian, seed 42
+lu mock run PROG.cbl               # same copybooks, same seed, suites under tests/
 ```
 
 The old `cobol.yml` (and `cobol.yaml`), `mockymock.toml` and the
 `[tool.jcl-parser]` / `[tool.mockymock]` tables of `pyproject.toml` are no
-longer read. `lucille config migrate [DIR]` writes a `lucille.toml` from them
+longer read. `lu config migrate [DIR]` writes a `lucille.toml` from them
 (`--dry-run` prints it instead); delete the old files afterwards. A command
 that finds only an old file says so on stderr.
 
@@ -62,13 +62,13 @@ at the filesystem root (or after 32 levels). Having no config file anywhere
 is the ordinary case and is not an error.
 
 Paths inside the file are resolved **against the file's own directory**, not
-against your current directory, so `lucille cobol lint` run from `src/batch/`
+against your current directory, so `lu cobol lint` run from `src/batch/`
 searches the same copybook libraries as one run from the project root.
 A leading `~` and `$VAR` / `${VAR}` are expanded first, the way your shell
 expands them in `--copybook-path ~/cpy`, so `~/copybooks` and
 `$SHOP_ROOT/copybooks` mean what they say (an unset variable is left as
 written). A `copybook_path`, `callee_path` or `proc_path` entry that is not an existing
-directory is never dropped silently: `lucille config` marks it
+directory is never dropped silently: `lu config` marks it
 `(not an existing directory)` (and `--json` lists it under
 `missing_directories`), and every command that uses that setting prints a
 one-line `warning:` naming it on stderr.
@@ -77,8 +77,8 @@ Two flags override the search, and may appear on either side of the
 subcommand:
 
 ```bash
-lucille cobol --config ./ci/lucille.toml lint PROG.cbl   # use exactly this file
-lucille cobol lint PROG.cbl --no-config                # ignore any config file
+lu cobol --config ./ci/lucille.toml lint PROG.cbl   # use exactly this file
+lu cobol lint PROG.cbl --no-config                # ignore any config file
 ```
 
 Both are recognised only spelled out in full: an abbreviation such as
@@ -88,8 +88,8 @@ subcommand.
 To see what is actually in effect:
 
 ```bash
-lucille config          # the file, and only the settings it changes
-lucille config --json
+lu config          # the file, and only the settings it changes
+lu config --json
 ```
 
 ## Precedence
@@ -118,7 +118,7 @@ rather than read under the wrong rules.
 |-----|------|-------|
 | `copybook_path` | string or list | `--copybook-path` |
 | `callee_path` | string or list | `--callee-path` (`generate fixtures`) |
-| `proc_path` | string or list | `--proc-path` (`analyze field-impact`, `check widen`, `lucille jcl analyze programs`), and the folders the MCP server expands a job's cataloged `EXEC` PROCs from; searched in order, first match wins |
+| `proc_path` | string or list | `--proc-path` (`analyze field-impact`, `check widen`, `lu jcl analyze programs`), and the folders the MCP server expands a job's cataloged `EXEC` PROCs from; searched in order, first match wins |
 | `source_format` | `"auto"` \| `"fixed"` \| `"free"` | `--source-format` |
 | `debug_lines` | `true` \| `false` | `--debug-lines` / `--no-debug-lines` (compile fixed-format `D`-in-column-7 lines as code) |
 | `dialect` | `"ibm-enterprise"` | `--dialect` |
@@ -229,13 +229,13 @@ They are loaded into `ProjectConfig.limits` and are the values the library's
 
 ### `[cobol.analyzer]`, `[jcl.lint]` and `[mock]`
 
-`[cobol.analyzer]` belongs to the COBOL Analyzer extension: `lucille cobol`
+`[cobol.analyzer]` belongs to the COBOL Analyzer extension: `lu cobol`
 checks that it is a table and otherwise carries it through untouched.
 `[jcl.lint]` holds the JCL lint rules (`select`, `ignore`, `severity`,
 `critical-datasets`, `system-hlqs`, `fail-on`); see the JCL lint docs.
 `[mock]` holds lucille mock's own keys (`test_root`, `source_root`, `ai_mode`,
 `copybook_aliases`, ...), which override `[cobol.project]`'s `copybook_path`
-and `seed` for lucille mock; see lucille mock's options reference.
+and `seed` for lu mock; see lucille mock's options reference.
 
 ## What is deliberately *not* configurable
 

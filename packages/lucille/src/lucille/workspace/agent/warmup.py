@@ -1,6 +1,6 @@
 """Build the workspace indexes in the background, before the first question.
 
-Plain threading over :mod:`lucille.workspace.agent`; no MCP SDK. ``lucille mcp``
+Plain threading over :mod:`lucille.workspace.agent`; no MCP SDK. ``lu mcp``
 calls :func:`warm_indexes` when it starts serving.
 """
 

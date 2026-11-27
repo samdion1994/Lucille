@@ -20,7 +20,7 @@ tools and the helpers only they use, :mod:`.common` what several share:
 * :mod:`.overview` -- ``codebase_overview``
 * :mod:`.analysis` -- ``lint``, ``business_rules``, ``diff_programs``
 * :mod:`.data` -- ``decode_record``, ``gen_fixtures``
-* :mod:`.floorplan_map` -- ``floorplan_map`` (the map ``lucille floorplan
+* :mod:`.floorplan_map` -- ``floorplan_map`` (the map ``lu floorplan
   build`` wrote)
 * :mod:`.maintenance` -- ``check_changes``, ``unused_code``, ``ask`` (each
   runs the CLI subcommand in a child process)

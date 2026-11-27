@@ -454,7 +454,7 @@ class TestCheckFiles:
         )
 
         def run(*argv: str) -> int:
-            monkeypatch.setattr(sys, "argv", ["lucille cobol", "call-check", *argv])
+            monkeypatch.setattr(sys, "argv", ["lu cobol", "call-check", *argv])
             try:
                 main()
             except SystemExit as exc:
@@ -475,7 +475,7 @@ class TestCheckFiles:
         )
 
         def run(*argv: str) -> int:
-            monkeypatch.setattr(sys, "argv", ["lucille cobol", "call-check", *argv])
+            monkeypatch.setattr(sys, "argv", ["lu cobol", "call-check", *argv])
             try:
                 main()
             except SystemExit as exc:

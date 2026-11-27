@@ -56,7 +56,7 @@ def test_happy_path_answers_resp_and_resp2_normal(tmp_path) -> None:
 
 
 def test_a_branch_scenario_keeps_the_resp_it_pinned(tmp_path) -> None:
-    # `WHEN 0`, not `WHEN DFHRESP(NORMAL)`: from lucille cobol 3.1 a computed
+    # `WHEN 0`, not `WHEN DFHRESP(NORMAL)`: from lu cobol 3.1 a computed
     # WHEN selector leaves the whole EVALUATE untargeted (no WHEN OTHER
     # scenario at all), where 3.0 planned WHEN OTHER around it.
     cbl = READ_CBL.replace("WHEN DFHRESP(NORMAL)", "WHEN 0")

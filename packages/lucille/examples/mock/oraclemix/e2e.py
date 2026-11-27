@@ -1,7 +1,7 @@
 """Drive the LegacyLens change-impact oracle end to end over this sample.
 
 Uploads src/ to a backend, records a baseline of every load module through
-`lucille mock runner`, then uploads each folder of edits/ in turn and prints
+`lu mock runner`, then uploads each folder of edits/ in turn and prints
 the verdict of every module. Before rounds 3, 4 and 5 the previous round is
 accepted (a new baseline is recorded), so each round is compared on its own.
 

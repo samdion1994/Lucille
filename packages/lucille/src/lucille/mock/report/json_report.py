@@ -1,4 +1,4 @@
-"""Machine-readable JSON run report (`lucille mock run --json-report`).
+"""Machine-readable JSON run report (`lu mock run --json-report`).
 
 Where the JUnit XML formatter targets CI collectors, this report targets
 editor integrations (the VS Code extension): it carries everything the XML

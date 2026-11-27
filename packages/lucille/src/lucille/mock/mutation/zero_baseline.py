@@ -214,7 +214,7 @@ _MAGNITUDE_USAGES = frozenset(
 
 
 def keeps_magnitude(item: object) -> bool:
-    """Whether `item`'s usage (inherited from its group, as lucille cobol
+    """Whether `item`'s usage (inherited from its group, as lu cobol
     records it) stores |n| when a negative n lands in it unsigned."""
     usage = str(getattr(item, "usage", None) or "DISPLAY").upper()
     return usage in _MAGNITUDE_USAGES

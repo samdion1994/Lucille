@@ -82,7 +82,7 @@ def run_capturing_args(argv: list[str], command: str):
         captured["args"] = args
 
     with patch(f"lucille.cobol.cli.commands.{module}._cmd_{command}", fake):
-        with patch("sys.argv", ["lucille cobol", *argv]):
+        with patch("sys.argv", ["lu cobol", *argv]):
             main()
     return captured["args"]
 
@@ -214,7 +214,7 @@ def test_config_flag_works_after_the_subcommand_too(project, tmp_path):
 
 
 def test_config_path_is_not_mistaken_for_a_source_file(project, tmp_path):
-    # main() rewrites `lucille cobol FILE` as `lucille cobol parse FILE` when
+    # main() rewrites `lu cobol FILE` as `lu cobol parse FILE` when
     # the first positional is not a subcommand. If --config's argument were
     # still in argv at that point, it would be taken for the source file.
     other = tmp_path / "lucille.toml"
@@ -224,16 +224,14 @@ def test_config_path_is_not_mistaken_for_a_source_file(project, tmp_path):
 
 
 def test_config_and_no_config_together_is_an_error(project):
-    with patch(
-        "sys.argv", ["lucille cobol", "--no-config", "--config", "x", "lint", "P"]
-    ):
+    with patch("sys.argv", ["lu cobol", "--no-config", "--config", "x", "lint", "P"]):
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 2
 
 
 def test_config_without_a_path_is_an_error(project):
-    with patch("sys.argv", ["lucille cobol", "lint", "PROG.cbl", "--config"]):
+    with patch("sys.argv", ["lu cobol", "lint", "PROG.cbl", "--config"]):
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 2
@@ -262,7 +260,7 @@ def test_abbreviated_config_flags_are_rejected(project, capsys, spelling, side):
         else ["lint", "PROG.cbl", *spelling]
     )
     with patch("lucille.cobol.cli.commands.lint._cmd_lint") as cmd:
-        with patch("sys.argv", ["lucille cobol", *argv]):
+        with patch("sys.argv", ["lu cobol", *argv]):
             with pytest.raises(SystemExit) as exc:
                 main()
     assert exc.value.code == 2
@@ -292,7 +290,7 @@ def test_options_that_cannot_mean_config_pass_through(arg):
 
 
 def test_missing_explicit_config_file_is_a_clean_error(project, capsys):
-    with patch("sys.argv", ["lucille cobol", "--config", "nope.yml", "lint", "P"]):
+    with patch("sys.argv", ["lu cobol", "--config", "nope.yml", "lint", "P"]):
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 2
@@ -303,7 +301,7 @@ def test_malformed_config_fails_closed_naming_the_file(project, capsys):
     # Never a silent fallback to built-in defaults: the user would be
     # running with a config they believe is in effect and isn't.
     (project / "lucille.toml").write_text('[cobol.project]\ncopybook-path = ["x"]\n')
-    with patch("sys.argv", ["lucille cobol", "lint", "PROG.cbl"]):
+    with patch("sys.argv", ["lu cobol", "lint", "PROG.cbl"]):
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 2
@@ -322,7 +320,7 @@ def test_config_is_a_registered_subcommand():
 
 
 def test_config_subcommand_reports_the_file_and_its_settings(project, capsys):
-    with patch("sys.argv", ["lucille cobol", "config"]):
+    with patch("sys.argv", ["lu cobol", "config"]):
         main()
     out = capsys.readouterr().out
     assert str(project / "lucille.toml") in out
@@ -331,7 +329,7 @@ def test_config_subcommand_reports_the_file_and_its_settings(project, capsys):
 
 
 def test_config_subcommand_json_omits_unset_keys(project, capsys):
-    with patch("sys.argv", ["lucille cobol", "config", "--json"]):
+    with patch("sys.argv", ["lu cobol", "config", "--json"]):
         main()
     payload = json.loads(capsys.readouterr().out)
     assert payload["config_file"] == str(project / "lucille.toml")
@@ -343,13 +341,13 @@ def test_config_subcommand_json_omits_unset_keys(project, capsys):
 
 def test_config_subcommand_says_so_when_no_file_exists(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    with patch("sys.argv", ["lucille cobol", "config"]):
+    with patch("sys.argv", ["lu cobol", "config"]):
         main()
     assert "No lucille.toml found" in capsys.readouterr().out
 
 
 def test_config_subcommand_under_no_config_reports_nothing_in_effect(project, capsys):
-    with patch("sys.argv", ["lucille cobol", "config", "--no-config"]):
+    with patch("sys.argv", ["lu cobol", "config", "--no-config"]):
         main()
     assert "No lucille.toml found" in capsys.readouterr().out
 
@@ -369,7 +367,7 @@ def typo_project(tmp_path, monkeypatch):
 
 
 def test_config_subcommand_marks_a_missing_directory(typo_project, capsys):
-    with patch("sys.argv", ["lucille cobol", "config"]):
+    with patch("sys.argv", ["lu cobol", "config"]):
         main()
     out = capsys.readouterr().out
     assert f"{typo_project / 'copybokos'}  (not an existing directory)" in out
@@ -377,14 +375,14 @@ def test_config_subcommand_marks_a_missing_directory(typo_project, capsys):
 
 
 def test_config_subcommand_json_lists_missing_directories(typo_project, capsys):
-    with patch("sys.argv", ["lucille cobol", "config", "--json"]):
+    with patch("sys.argv", ["lu cobol", "config", "--json"]):
         main()
     payload = json.loads(capsys.readouterr().out)
     assert payload["missing_directories"] == [str(typo_project / "copybokos")]
 
 
 def test_config_json_has_no_missing_key_when_all_exist(project, capsys):
-    with patch("sys.argv", ["lucille cobol", "config", "--json"]):
+    with patch("sys.argv", ["lu cobol", "config", "--json"]):
         main()
     assert "missing_directories" not in json.loads(capsys.readouterr().out)
 

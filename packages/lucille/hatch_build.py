@@ -1,7 +1,7 @@
 """Copy the repository's ``ai/`` skills and plugin hooks into the build.
 
 ``ai/skills/`` and ``ai/plugins/cobol-testing/hooks/`` at the repository root
-are the only copies in git. ``lucille mock skills install`` and ``lucille mock
+are the only copies in git. ``lu mock skills install`` and ``lu mock
 skills plugin`` read them from the package, so a wheel or sdist built from a
 checkout carries them at ``lucille/_data/skills`` and
 ``lucille/_data/plugin_hooks``. An editable install leaves them where they

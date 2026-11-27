@@ -1,4 +1,4 @@
-"""lucille scan on REXX execs: CALL and function calls, host commands by
+"""lu scan on REXX execs: CALL and function calls, host commands by
 environment (TSO, LINKMVS, ISPEXEC, DSNREXX), TSO ALLOCATE and SUBMIT, and
 the JCL steps that run an exec (IKJEFT01, IRXJCL) or a program (BPXBATCH)."""
 

@@ -1,6 +1,6 @@
 """The cobol-testing plugin: the four packaged skills, the marketplace
 entry that exposes them, and the CLI reference the
-`lucille mock` skill hand-maintains (pinned against argparse here so a new
+`lu mock` skill hand-maintains (pinned against argparse here so a new
 flag cannot ship undocumented to the assistant)."""
 
 import argparse
@@ -44,8 +44,8 @@ def test_cobol_test_teaches_the_contract():
         "*> INTENT:",
         "*> CHARACTERIZATION:",
         "Never edit the program under test",
-        "lucille mock journal",
-        "lucille mock report",
+        "lu mock journal",
+        "lu mock report",
         "--execute",
         "--mutate",
     ):
@@ -142,9 +142,7 @@ def test_every_cli_flag_is_in_the_skill_reference():
     subparsers = next(
         a for a in parser._actions if isinstance(a, argparse._SubParsersAction)
     )
-    missing = [
-        name for name in subparsers.choices if f"lucille mock {name}" not in text
-    ]
+    missing = [name for name in subparsers.choices if f"lu mock {name}" not in text]
     missing += [
         f"{command} {option}"
         for command, option in _option_strings(parser, "")

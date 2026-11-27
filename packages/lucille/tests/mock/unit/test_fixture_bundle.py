@@ -161,7 +161,7 @@ def test_unsupported_bundle_version_raises():
 
 
 def _version_2(bundle):
-    """MINIMAL_BUNDLE in lucille cobol 4.0's shape: a shared `fixtures` table."""
+    """MINIMAL_BUNDLE in lu cobol 4.0's shape: a shared `fixtures` table."""
     [scenario] = bundle["scenarios"]
     [fixture] = scenario["fixtures"]
     return dict(
@@ -298,7 +298,7 @@ def test_null_program_name_is_preserved():
 
 
 def test_missing_optional_fields_default_sensibly():
-    """A future additive key lucille mock doesn't know about yet must not
+    """A future additive key lu mock doesn't know about yet must not
     break parsing (see the schema doc's "consumer only reads keys it
     knows about" compatibility policy) -- and conversely, an OLDER/minimal
     bundle missing an optional key (e.g. no `unresolved` list at the

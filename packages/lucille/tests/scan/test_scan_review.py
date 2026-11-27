@@ -1,4 +1,4 @@
-"""lucille scan: EXEC PROC steps without names or with repeated names, PROC
+"""lu scan: EXEC PROC steps without names or with repeated names, PROC
 members without a PROC statement, DB2 catalog tables, the standard IMS entry
 name, and a COBOL parser that raises."""
 

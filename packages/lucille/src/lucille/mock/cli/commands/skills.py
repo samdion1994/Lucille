@@ -1,4 +1,4 @@
-"""`lucille mock skills install|plugin|mode`."""
+"""`lu mock skills install|plugin|mode`."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _cmd_skills_install(args: argparse.Namespace) -> int:
     unknown = [n for n in names if n not in SKILL_NAMES]
     if unknown:
         print(
-            f"lucille mock skills install: unknown skill(s) {', '.join(unknown)} "
+            f"lu mock skills install: unknown skill(s) {', '.join(unknown)} "
             f"(expected: {', '.join(SKILL_NAMES)})"
         )
         return FINDINGS
@@ -45,7 +45,7 @@ def _cmd_skills_install(args: argparse.Namespace) -> int:
         if occupied:
             for target in occupied:
                 print(
-                    f"lucille mock skills install: {target} already exists; "
+                    f"lu mock skills install: {target} already exists; "
                     f"use --force to overwrite"
                 )
             return FINDINGS
@@ -53,13 +53,13 @@ def _cmd_skills_install(args: argparse.Namespace) -> int:
         try:
             install_skill(target, force=args.force, name=name)
         except SkillTargetExistsError as exc:
-            print(f"lucille mock skills install: {exc}")
+            print(f"lu mock skills install: {exc}")
             return FINDINGS
-        print(f"lucille mock skills install: installed -> {target}")
+        print(f"lu mock skills install: installed -> {target}")
     tools = " / ".join(TARGET_LABELS[a] for a in assistants)
     print(
-        f"lucille mock skills install: start a new {tools} session to pick up "
-        "the skills; ask it to set up this repository for lucille mock "
+        f"lu mock skills install: start a new {tools} session to pick up "
+        "the skills; ask it to set up this repository for lu mock "
         "(lucille-mock-setup), or to test a COBOL program (cobol-test)."
     )
     return OK
@@ -84,16 +84,16 @@ def _cmd_skills_plugin(args: argparse.Namespace) -> int:
     try:
         plugin_dir = export_plugin(target, version=__version__, force=args.force)
     except PluginTargetError as exc:
-        print(f"lucille mock skills plugin: {exc}")
+        print(f"lu mock skills plugin: {exc}")
         return FINDINGS
-    print(f"lucille mock skills plugin: wrote {PLUGIN_NAME} {__version__} -> {target}")
-    print("lucille mock skills plugin: in Claude Code, run:")
+    print(f"lu mock skills plugin: wrote {PLUGIN_NAME} {__version__} -> {target}")
+    print("lu mock skills plugin: in Claude Code, run:")
     print(f"  /plugin marketplace add {target}")
     print(f"  /plugin install {PLUGIN_NAME}@{LOCAL_MARKETPLACE_NAME}")
     print(
-        "lucille mock skills plugin: or load it for one session with "
+        "lu mock skills plugin: or load it for one session with "
         f"`claude --plugin-dir {plugin_dir}`. Re-run with --force after "
-        "upgrading lucille mock, then `/plugin marketplace update "
+        "upgrading lu mock, then `/plugin marketplace update "
         f"{LOCAL_MARKETPLACE_NAME}`."
     )
     return OK
@@ -120,7 +120,7 @@ def _cmd_skills_mode(args: argparse.Namespace) -> int:
     try:
         config = load_config()
     except ConfigError as exc:
-        print(f"lucille mock skills mode: {exc}")
+        print(f"lu mock skills mode: {exc}")
         return FINDINGS
 
     if args.set is not None:
@@ -133,16 +133,16 @@ def _cmd_skills_mode(args: argparse.Namespace) -> int:
             validate(args.set)
             written = write_mode(args.set, config)
         except ModeError as exc:
-            print(f"lucille mock skills mode: {exc}")
+            print(f"lu mock skills mode: {exc}")
             return FINDINGS
         try:
             config = load_config()
         except ConfigError as exc:
             print(
-                f"lucille mock skills mode: wrote {written}, but it no longer parses: {exc}"
+                f"lu mock skills mode: wrote {written}, but it no longer parses: {exc}"
             )
             return FINDINGS
-        print(f"lucille mock skills mode: {args.set} -> {written}")
+        print(f"lu mock skills mode: {args.set} -> {written}")
 
     resolved = resolve_mode(config)
     if args.json:
@@ -157,14 +157,14 @@ def _cmd_skills_mode(args: argparse.Namespace) -> int:
 def register_skills(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock skills` to the top-level parser."""
+    """Add `lu mock skills` to the top-level parser."""
     skills_parser = subparsers.add_parser(
         "skills",
         help="Manage the packaged agent skills (Claude Code, GitHub Copilot)",
     )
     skills_subparsers = skills_parser.add_subparsers(dest="skills_command")
 
-    # Bare `lucille mock skills` (no subcommand) must print THIS parser's
+    # Bare `lu mock skills` (no subcommand) must print THIS parser's
     # usage, not fall through to main()'s top-level-help fallback -- the
     # user typed a valid subcommand and needs its own options, not all
     # twelve commands (2026-08-12 audit Finding 14).
@@ -225,7 +225,7 @@ def register_skills(
     skills_plugin_parser.add_argument(
         "directory",
         nargs="?",
-        help="Where to write it (default: claude-plugin in the lucille plugins folder; `lucille cache info` shows it)",
+        help="Where to write it (default: claude-plugin in the lucille plugins folder; `lu cache info` shows it)",
     )
     skills_plugin_parser.add_argument(
         "--force",

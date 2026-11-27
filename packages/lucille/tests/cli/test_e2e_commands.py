@@ -78,7 +78,7 @@ def test_no_clobber_keeps_an_existing_output(
 
 @dataclass(frozen=True)
 class Case:
-    """``lucille <path> <args>`` run in ``<workspace>/<cwd>``: it exits *code*
+    """``lu <path> <args>`` run in ``<workspace>/<cwd>``: it exits *code*
     and its stdout + stderr contain *expect*. ``{ws}`` in an argument is the
     workspace. *before* runs first (each a full ``lucille`` argv), and *creates*
     must exist afterwards (relative to *cwd*)."""
@@ -119,7 +119,7 @@ MAKE_RECORDS = (
 #: ones driven as child processes or against a stub (``SPECIAL``).
 CASES: dict[str, Case] = {
     # -- cobol ------------------------------------------------------------
-    "cobol": Case((), 2, "usage: lucille cobol <verb>"),
+    "cobol": Case((), 2, "usage: lu cobol <verb>"),
     "cobol parse": Case((W,), 0, '"node_type": "Program"'),
     "cobol preprocess": Case((W,), 0, "PROGRAM-ID. WRITER."),
     "cobol tokenize": Case((W,), 0, '"tokens"'),
@@ -169,7 +169,7 @@ CASES: dict[str, Case] = {
         ("IN-AMT", LIN, "--jcl", LIN), 0, '"start_found": true'
     ),
     "cobol analyze le-info": Case(("CEEDAYS",), 0, "CEEDAYS"),
-    "cobol check": Case((), 2, "usage: lucille cobol check <verb>"),
+    "cobol check": Case((), 2, "usage: lu cobol check <verb>"),
     "cobol check recursion": Case((W,), 0, PROGRAM_WRITER),
     "cobol check move-types": Case((W,), 0, PROGRAM_WRITER),
     "cobol check linkage": Case(("{ws}/lin/SUBPGM.cbl",), 0, '"program_id": "SUBPGM"'),
@@ -190,7 +190,7 @@ CASES: dict[str, Case] = {
         "files are equal",
         before=(MAKE_RECORDS,),
     ),
-    "cobol generate": Case((), 2, "usage: lucille cobol generate <verb>"),
+    "cobol generate": Case((), 2, "usage: lu cobol generate <verb>"),
     "cobol generate data": Case(
         ("{ws}/copy/CUSTOMER.cpy", "--rows", "2", "--seed", "1"),
         0,
@@ -204,7 +204,7 @@ CASES: dict[str, Case] = {
     ),
     "cobol generate fixtures": Case((W, "--seed", "1"), 0, '"bundle_version"'),
     # -- jcl --------------------------------------------------------------
-    "jcl": Case((), 2, "usage: lucille jcl <verb>"),
+    "jcl": Case((), 2, "usage: lu jcl <verb>"),
     "jcl parse": Case((FEEJOB,), 0, '"name": "FEEJOB"'),
     "jcl analyze": Case((FEEJOB,), 0, "Job: FEEJOB"),
     "jcl analyze steps": Case((FEEJOB,), 0, "STEP010 PGM=WRITER"),
@@ -224,23 +224,23 @@ CASES: dict[str, Case] = {
     "jcl analyze programs": Case((FEEJOB,), 0, '"WRITER"'),
     "jcl show": Case((FEEJOB,), 0, "Job: FEEJOB"),
     "jcl lint": Case((FEEJOB,), 0, "JCL-LINT-004"),
-    "jcl check": Case((), 2, "usage: lucille jcl check <verb>"),
+    "jcl check": Case((), 2, "usage: lu jcl check <verb>"),
     "jcl check syntax": Case((FEEJOB,), 0, "OK - no errors found."),
     "jcl deps": Case((FEEJOB,), 0, '"job": "FEEJOB"'),
     # -- pl1 --------------------------------------------------------------
-    "pl1": Case((), 2, "usage: lucille pl1 <verb>"),
+    "pl1": Case((), 2, "usage: lu pl1 <verb>"),
     "pl1 parse": Case(("{ws}/mixed/PAYDRV.pli",), 0, '"program_name": "PAYDRV"'),
     "pl1 deps": Case(("{ws}/mixed/PAYDRV.pli",), 0, '"PAYCALC"'),
     "pl1 tokenize": Case(("{ws}/mixed/PAYDRV.pli",), 0, "IDENTIFIER 2:2 'PAYDRV'"),
     # -- asm --------------------------------------------------------------
-    "asm": Case((), 2, "usage: lucille asm <verb>"),
+    "asm": Case((), 2, "usage: lu asm <verb>"),
     "asm parse": Case(("{ws}/mixed/DATERTN.asm",), 0, '"program_name": "DATERTN"'),
     "asm deps": Case(("{ws}/mixed/DATERTN.asm",), 0, '"program_name": "DATERTN"'),
     # Reserved verbs: a usage error until HLASM has a linter and analyzers.
     "asm lint": Case(("{ws}/mixed/DATERTN.asm",), 2, "not yet supported for HLASM"),
     "asm analyze": Case(("{ws}/mixed/DATERTN.asm",), 2, "not yet supported for HLASM"),
     # -- mock -------------------------------------------------------------
-    "mock": Case((), 2, "usage: lucille mock <verb>"),
+    "mock": Case((), 2, "usage: lu mock <verb>"),
     "mock init": Case(
         ("CUSTPROG.cbl", "-o", "NEW.cut", "--seed", "1"),
         0,
@@ -371,7 +371,7 @@ CASES: dict[str, Case] = {
         " file_io_manifest 3, reads_file 5, reads_table 1, sorts_file 1, writes_file 2, writes_table 1",
         creates=("scan.db",),
     ),
-    "floorplan": Case((), 2, "usage: lucille floorplan"),
+    "floorplan": Case((), 2, "usage: lu floorplan"),
     "floorplan build": Case(
         (LIN, "--out", "{ws}/fp", "--no-progress"),
         0,
@@ -498,16 +498,12 @@ def test_command_runs_end_to_end(
     capsys.readouterr()
     code = main([*path.split(), *_expand(case.args, ws)])
     out, err = capsys.readouterr()
-    assert code == case.code, (
-        f"lucille {path}: exit {code}\n{out[-2000:]}\n{err[-2000:]}"
-    )
+    assert code == case.code, f"lu {path}: exit {code}\n{out[-2000:]}\n{err[-2000:]}"
     # Compared with runs of whitespace collapsed: column alignment is not
     # what these runs pin.
     said = " ".join((out + err).split())
     want = " ".join(case.expect.split())
-    assert said == want if case.exact else want in said, (
-        f"lucille {path}:\n{out}\n{err}"
-    )
+    assert said == want if case.exact else want in said, f"lu {path}:\n{out}\n{err}"
     for created in case.creates:
         assert (cwd / created).is_file(), created
 

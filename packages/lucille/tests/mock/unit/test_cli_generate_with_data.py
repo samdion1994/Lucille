@@ -1,4 +1,4 @@
-"""CLI behavior tests for `lucille mock generate --with-data`'s `--rows` and
+"""CLI behavior tests for `lu mock generate --with-data`'s `--rows` and
 `--placeholder` flags (Task 4 of the unify-with-data reconciliation plan,
 design/mock/archive/plans/2026-08-04-unify-with-data-plan.md). Companion to
 tests/unit/test_dsl_generator_bundle.py (which drives `scaffold_cut`
@@ -234,7 +234,7 @@ def test_rows_negative_is_rejected(tmp_path, capsys):
     assert rc == 1
     assert not out.exists()
     err = capsys.readouterr().err
-    assert "lucille mock generate: --rows must be >= 0, got -1" in err
+    assert "lu mock generate: --rows must be >= 0, got -1" in err
 
 
 def test_rows_with_fixtures_file_is_rejected(tmp_path, capsys):
@@ -456,7 +456,7 @@ _ENTERPRISE_DIR = (
 def test_known_unmockable_sites_do_not_raise_the_key_mismatch_warning(tmp_path, capsys):
     """VSAMKSDS (READ/REWRITE/DELETE nested in a clause body) and BATCHSEQ
     (a READ nested in a clause body, `ACCEPT X FROM DATE YYYYMMDD`) only
-    differ from their bundles by sites lucille mock already lists as not
+    differ from their bundles by sites lu mock already lists as not
     mockable, so the "should not happen" warning stays quiet.
 
     Both happy paths reach a site nested inside another boundary's clause

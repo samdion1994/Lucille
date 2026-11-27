@@ -1,4 +1,4 @@
-"""Facts from the ``lucille scan`` database, for the served map's Ask bar.
+"""Facts from the ``lu scan`` database, for the served map's Ask bar.
 
 The map (``graph.json``) is a drawing made from the scan; the scan database
 itself says, row by row, which member calls, copies, runs, reads or writes
@@ -11,7 +11,7 @@ and three once). So the Ask bar leans on the scan three ways:
   spells (programs, jobs, transactions, files, datasets, tables) are looked
   up before the agent starts, and what the scan says about them goes into
   its instructions;
-- **one named lookup** (:meth:`ScanFacts.about`, ``lucille floorplan query
+- **one named lookup** (:meth:`ScanFacts.about`, ``lu floorplan query
   <map> facts NAME``) the agent may run for any other name;
 - **checks** (:meth:`ScanFacts.check`): each relationship an answer states
   (``{subject, relation, object}``) is looked up afterwards and reported as
@@ -180,7 +180,7 @@ class ScanError(ValueError):
 
 
 class ScanFacts:
-    """Read-only lookups in one ``lucille scan`` database."""
+    """Read-only lookups in one ``lu scan`` database."""
 
     def __init__(self, db: Path, names: Names | None = None) -> None:
         """Open *db* read-only; *names*: the scan's names when already read
@@ -198,8 +198,8 @@ class ScanFacts:
         if missing:
             self.con.close()
             raise ScanError(
-                f"{db} is not a lucille scan this version reads (missing "
-                f"{', '.join(missing)}): scan again with lucille floorplan build"
+                f"{db} is not a lu scan this version reads (missing "
+                f"{', '.join(missing)}): scan again with lu floorplan build"
             )
         self.flows = bool(
             self.con.execute(

@@ -1,4 +1,4 @@
-# lucille mock — `BEFORE-EACH`/`BEFORE-ALL` Scoping and `FILE-STATUS` Sugar
+# lu mock — `BEFORE-EACH`/`BEFORE-ALL` Scoping and `FILE-STATUS` Sugar
 
 Date: 2026-07-20
 Status: proposed
@@ -41,7 +41,7 @@ conversation for why those were rejected):
 **Explicitly out of scope** (considered, deferred):
 - `MOCK WRITE` / `MOCK REWRITE` for the `FILE-STATUS` feature. Those key
   on the *record* name, not the file name; resolving record → owning FD →
-  file name needs DATA DIVISION record-ownership analysis lucille mock
+  file name needs DATA DIVISION record-ownership analysis lu mock
   doesn't do today. A real gap, but a separate, harder project.
 - `MOVE`/`PERFORM`/`EXPECT`/`VERIFY` inside `BEFORE-EACH`/`BEFORE-ALL` —
   only `MOCK` blocks are shared. Matches the Cobol Check wiki's own
@@ -139,7 +139,7 @@ Confirmed directly against `lucille.cobol`'s AST (not assumed): a `SELECT`
 clause's `FILE STATUS IS <field>` becomes a `SelectStatement.file_status`
 attribute, keyed by `SelectStatement.file_name`, reachable via
 `program.get_division("ENVIRONMENT")`'s `INPUT-OUTPUT` section's
-`FILE-CONTROL` paragraph statements. lucille mock doesn't read the
+`FILE-CONTROL` paragraph statements. lu mock doesn't read the
 `ENVIRONMENT` division at all today (`mock_surface.py` only walks
 `PROCEDURE`) — this is new analysis, not a repurposed existing map.
 

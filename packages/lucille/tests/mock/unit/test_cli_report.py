@@ -1,4 +1,4 @@
-"""`lucille mock report`: CLI wiring, output files and exit codes. Docker-free
+"""`lu mock report`: CLI wiring, output files and exit codes. Docker-free
 (results are passed with --run-json, as an assistant that already ran the
 suite would)."""
 

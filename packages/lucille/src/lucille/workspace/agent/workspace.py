@@ -546,7 +546,7 @@ class Workspace:
         self.facts_store: Any = None
         #: A program larger than this on disk is never read or parsed: a
         #: tool call on it fails, and the indexes record it as failed (#42).
-        #: None for no cap (the library default; ``lucille mcp`` sets one).
+        #: None for no cap (the library default; ``lu mcp`` sets one).
         self.max_file_bytes: int | None = None
         #: Resolved files of a directory with given suffixes, by directory
         #: stamp: a walk resolves only what changed since the last one (#57).

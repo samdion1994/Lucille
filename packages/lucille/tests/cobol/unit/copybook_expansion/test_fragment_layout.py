@@ -113,7 +113,7 @@ LEADING = (
 
 
 def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
-    with patch.object(sys, "argv", ["lucille cobol", "--no-config", *argv]):
+    with patch.object(sys, "argv", ["lu cobol", "--no-config", *argv]):
         try:
             main()
             code = 0

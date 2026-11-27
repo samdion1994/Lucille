@@ -22,7 +22,7 @@ from lucille.cobol.cli.parse import main
 
 
 def _run_main(argv: list[str]) -> None:
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         main()
 
 

@@ -1,4 +1,4 @@
-# lucille mock: real subprogram CALLs (`USE REAL CALL`)
+# lu mock: real subprogram CALLs (`USE REAL CALL`)
 
 Date: 2026-11-01
 Status: implemented. This is phase 1 of
@@ -109,7 +109,7 @@ One suite is still one binary, entered through one program.
 
 ## `generate --real`
 
-`lucille mock generate PAYMAIN.cbl --real PAYCALC.cbl` scaffolds the entry
+`lu mock generate PAYMAIN.cbl --real PAYCALC.cbl` scaffolds the entry
 program as usual (data-driven by default), then `dsl/module_suite.py`:
 
 - drops each `MOCK CALL "PAYCALC"` block, and the lines naming the CAPTURE

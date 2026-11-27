@@ -5,7 +5,7 @@ consumed it as a complete value and left the repeated literal behind as an
 unparsed token — `05 FILLER PIC X(133) VALUE ALL '='.` produced
 value_clause="ALL" plus an "Unparsed token '='" content-drop warning.
 
-These matter downstream: lucille mock refuses any program whose parse reports
+These matter downstream: lu mock refuses any program whose parse reports
 a warning (PARSE_WARNING, fail-closed), so a corpus program using the
 common `VALUE ALL '='` report-separator idiom could not be mocked at all.
 The returned string must also round-trip as legal COBOL, because

@@ -1,4 +1,4 @@
-"""What the floorplan reads from a ``lucille scan`` database."""
+"""What the floorplan reads from a ``lu scan`` database."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-# lucille jcl
+# lu jcl
 
 Python library for parsing IBM z/OS JCL (Job Control Language) into structured `Job`, `Step`, and `DD` objects. Supports PROC expansion, validation, lint rules, SQL detection, and dataset lifecycle analysis.
 
@@ -37,15 +37,15 @@ print(job.to_json(indent=2))  # schema: lucille.jcl.JOB_JSON_SCHEMA
 CLI:
 
 ```bash
-lucille jcl analyze steps FILE          # list all steps
-lucille jcl check syntax FILE     # validate JCL
-lucille jcl lint FILE           # run lint rules
-lucille jcl parse FILE         # full parse result as JSON (job.to_dict())
-lucille jcl parse --json-schema       # JSON Schema of that document
-lucille jcl analyze DIR                 # cross-job dataset lineage of a directory of jobs
-lucille jcl analyze lineage DIR mermaid # ... as a Mermaid graph (or `dot`)
-lucille jcl lint DIR --format sarif    # lint every job of a directory, as SARIF
-lucille jcl lint jobs/ --fail-on warning --format sarif -o jcl.sarif   # CI / pre-commit
+lu jcl analyze steps FILE          # list all steps
+lu jcl check syntax FILE     # validate JCL
+lu jcl lint FILE           # run lint rules
+lu jcl parse FILE         # full parse result as JSON (job.to_dict())
+lu jcl parse --json-schema       # JSON Schema of that document
+lu jcl analyze DIR                 # cross-job dataset lineage of a directory of jobs
+lu jcl analyze lineage DIR mermaid # ... as a Mermaid graph (or `dot`)
+lu jcl lint DIR --format sarif    # lint every job of a directory, as SARIF
+lu jcl lint jobs/ --fail-on warning --format sarif -o jcl.sarif   # CI / pre-commit
 ```
 
 ### Lint in CI
@@ -113,9 +113,9 @@ Full reference: [`.okf/jcl/index.md`](../../../.okf/jcl/index.md). Contributors:
 Changes are listed in `packages/lucille/CHANGELOG.md` (release-please), [`design/jcl/CHANGELOG.md`](../../../design/jcl/CHANGELOG.md) (the old jcl-parser releases) and, until 2026-11-25, [`.okf/jcl/log.md`](../../../.okf/jcl/log.md).
 
 Using an AI coding agent on a COBOL and JCL checkout: the guide [Using AI coding agents with
-lucille cobol, lucille jcl and mocky-mock](https://github.com/Landparty/lucille/blob/main/docs/ai-agents.md)
+lu cobol, lu jcl and mocky-mock](https://github.com/Landparty/lucille/blob/main/docs/ai-agents.md)
 covers setup (Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex), when an agent should
-run `lucille jcl analyze lineage DIR` and the other commands, and what the benchmarks show.
+run `lu jcl analyze lineage DIR` and the other commands, and what the benchmarks show.
 
 ## License
 

@@ -1,4 +1,4 @@
-# lucille mock v2 — Mock All Boundaries
+# lu mock v2 — Mock All Boundaries
 
 **Status:** Implemented on branch `mock-all-boundaries`.
 **Date:** 2026-07-05
@@ -43,7 +43,7 @@ to compile under GnuCOBOL.
 `MOCK MQ` is deliberately thin sugar: mainframe MQ is invoked through static
 `CALL 'MQPUT' USING …` etc., so MQ mocking **is** CALL mocking. The alias
 exists so `.cut` files read at the right level of intent, and so
-`lucille mock generate` can label MQ boundaries distinctly. The known MQ API
+`lu mock generate` can label MQ boundaries distinctly. The known MQ API
 names (`MQCONN`, `MQOPEN`, `MQGET`, `MQPUT`, `MQPUT1`, `MQCLOSE`, `MQDISC`,
 `MQCMIT`, `MQBACK`, …) are flagged in the mock surface.
 

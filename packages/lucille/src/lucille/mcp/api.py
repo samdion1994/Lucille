@@ -1,4 +1,4 @@
-"""The ``lucille mcp`` command: run the MCP server on stdin/stdout.
+"""The ``lu mcp`` command: run the MCP server on stdin/stdout.
 
 The parser and help need no ``[mcp]`` extra; the server modules, which import
 the SDK, load only when the server starts. Exit codes: 0 after a clean
@@ -17,7 +17,7 @@ from typing import Any
 
 from lucille.workspace import agent
 
-PROG = "lucille mcp"
+PROG = "lu mcp"
 
 
 class _UsageError(Exception):
@@ -41,7 +41,7 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=prog,
         # --config / --no-config only in full: an abbreviation such as
-        # --conf or --no-c is an error, as lucille cobol always made it.
+        # --conf or --no-c is an error, as lu cobol always made it.
         allow_abbrev=False,
         description=(
             "Run a Model Context Protocol server on stdin/stdout, answering "
@@ -57,10 +57,10 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
         epilog=(
             "Tools (--tools picks groups or names; auto is core, plus jcl when "
             "the root holds JCL):\n" + _tool_list() + "\n\nExamples:\n"
-            "  lucille mcp --root /path/to/checkout\n"
-            "  lucille mcp --root . --config ci/lucille.toml --tools all\n"
-            "  claude mcp add cobol -- lucille mcp --root /path/to/checkout\n"
-            "  copilot mcp add cobol -- lucille mcp --root /path/to/checkout"
+            "  lu mcp --root /path/to/checkout\n"
+            "  lu mcp --root . --config ci/lucille.toml --tools all\n"
+            "  claude mcp add cobol -- lu mcp --root /path/to/checkout\n"
+            "  copilot mcp add cobol -- lu mcp --root /path/to/checkout"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -119,7 +119,7 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
         metavar="DIR",
         help="Where per-file facts are kept between server starts, so a "
         "restarted server parses only what changed (default: the facts "
-        "folder `lucille cache info` lists)",
+        "folder `lu cache info` lists)",
     )
     p.add_argument(
         "--no-disk-cache",
@@ -327,7 +327,7 @@ def main(
     *,
     prepare_process: bool = False,
 ) -> int:
-    """Run ``lucille mcp`` with *argv* (default: ``sys.argv[1:]``).
+    """Run ``lu mcp`` with *argv* (default: ``sys.argv[1:]``).
 
     *prepare_process* is for a real command line that did not come through
     the ``lucille`` console script (``python -m lucille.mcp``): it installs the

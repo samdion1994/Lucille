@@ -1,4 +1,4 @@
-"""Pin the exact FixtureBundle surface lucille mock consumes (Phase 8)."""
+"""Pin the exact FixtureBundle surface lu mock consumes (Phase 8)."""
 
 import json
 

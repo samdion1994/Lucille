@@ -88,7 +88,7 @@ def _add_workspace_args(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar="DIR",
         help="Where per-file facts are kept between runs, shared with "
-        "`lucille mcp` (default: the facts folder `lucille cache info` lists)",
+        "`lu mcp` (default: the facts folder `lu cache info` lists)",
     )
     p.add_argument(
         "--no-disk-cache",
@@ -267,9 +267,9 @@ def _build_slice_parser(subparsers: Subparsers) -> None:
         "on the way and the ports (files, DB2 columns, CALL arguments) the "
         "values enter or leave by.",
         [
-            "lucille cobol analyze slice PROG.cbl WS-TOTAL",
-            "lucille cobol analyze slice PROG.cbl 'CUST-ID OF CUST-REC' --forward",
-            "lucille cobol analyze slice src/PROG.cbl WS-TOTAL --root . --json",
+            "lu cobol analyze slice PROG.cbl WS-TOTAL",
+            "lu cobol analyze slice PROG.cbl 'CUST-ID OF CUST-REC' --forward",
+            "lu cobol analyze slice src/PROG.cbl WS-TOTAL --root . --json",
         ],
     )
     p.add_argument("file", help="Source file")
@@ -322,9 +322,9 @@ def _build_brief_parser(subparsers: Subparsers) -> None:
         "the same PROGRAM-ID. A PL/I or assembler file: its calls and "
         "includes.",
         [
-            "lucille cobol analyze brief PROG.cbl",
-            "lucille cobol analyze brief PROG.cbl --follow-calls",
-            "lucille cobol analyze brief src/PROG.cbl --root . --json",
+            "lu cobol analyze brief PROG.cbl",
+            "lu cobol analyze brief PROG.cbl --follow-calls",
+            "lu cobol analyze brief src/PROG.cbl --root . --json",
         ],
     )
     p.add_argument("file", help="Source file")
@@ -365,8 +365,8 @@ def _build_callers_of_parser(subparsers: Subparsers) -> None:
         "in batch or under IMS, and the load modules a link-edit deck binds "
         "it into.",
         [
-            "lucille cobol analyze callers-of 2000-READ-INPUT PROG.cbl",
-            "lucille cobol analyze callers-of CUSTUPD --root src",
+            "lu cobol analyze callers-of 2000-READ-INPUT PROG.cbl",
+            "lu cobol analyze callers-of CUSTUPD --root src",
         ],
     )
     p.add_argument("name", help="Paragraph, section or PROGRAM-ID")
@@ -405,8 +405,8 @@ def _build_where_from_parser(subparsers: Subparsers) -> None:
         "and tables, each hit with its path from the field. trail_ends are "
         "the ultimate sources.",
         [
-            "lucille cobol analyze where-from WS-TOTAL PROG.cbl",
-            "lucille cobol analyze where-from CUST-BALANCE --root src --depth 1",
+            "lu cobol analyze where-from WS-TOTAL PROG.cbl",
+            "lu cobol analyze where-from CUST-BALANCE --root src --depth 1",
         ],
     )
     p.add_argument("field", help="Data item ('X OF Y' when the name repeats)")
@@ -459,9 +459,9 @@ def _build_find_statements_parser(subparsers: Subparsers) -> None:
         "With --operand (a data item, file or DB2 table), programs_by_role "
         "counts the programs that change it and those that only read it.",
         [
-            "lucille cobol analyze find-statements --verb 'EXEC CICS LINK'",
-            "lucille cobol analyze find-statements --operand CUST-BALANCE --role write",
-            "lucille cobol analyze find-statements PROG.cbl --verb WRITE --paragraph 3000-OUT",
+            "lu cobol analyze find-statements --verb 'EXEC CICS LINK'",
+            "lu cobol analyze find-statements --operand CUST-BALANCE --role write",
+            "lu cobol analyze find-statements PROG.cbl --verb WRITE --paragraph 3000-OUT",
         ],
     )
     p.add_argument(
@@ -529,10 +529,10 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         "any program's (CURR-AMT). What breaks at the new size is "
         "widen-check's job.",
         [
-            "lucille cobol analyze change-scope CUST-BAL --root .",
-            "lucille cobol analyze change-scope ':P:-AMT' --copybook-path copy",
-            "lucille cobol analyze change-scope 'AUD-DATE OF ACCT-REC' --json",
-            "lucille cobol analyze change-scope CUST-FICO-CREDIT-SCORE --copybook CVCUS01Y",
+            "lu cobol analyze change-scope CUST-BAL --root .",
+            "lu cobol analyze change-scope ':P:-AMT' --copybook-path copy",
+            "lu cobol analyze change-scope 'AUD-DATE OF ACCT-REC' --json",
+            "lu cobol analyze change-scope CUST-FICO-CREDIT-SCORE --copybook CVCUS01Y",
         ],
     )
     p.add_argument(
@@ -580,8 +580,8 @@ def _build_dataset_users_parser(subparsers: Subparsers) -> None:
         "steps' SQL and the COBOL programs whose EXEC SQL uses it. Needs the "
         "lucille.jcl.",
         [
-            "lucille cobol analyze dataset-users PROD.PAY.MASTER",
-            "lucille cobol analyze dataset-users 'PROD.PAY.**' --root jcl-and-src",
+            "lu cobol analyze dataset-users PROD.PAY.MASTER",
+            "lu cobol analyze dataset-users 'PROD.PAY.**' --root jcl-and-src",
         ],
     )
     p.add_argument("dataset", help="Dataset name; z/OS wildcards %%, *, ** allowed")
@@ -609,8 +609,8 @@ def _build_jobs_running_parser(subparsers: Subparsers) -> None:
         "by step (datasets read and written, SORT / IDCAMS control cards, "
         "which step feeds which). Needs lucille.jcl.",
         [
-            "lucille cobol analyze jobs-running PAYCALC",
-            "lucille cobol analyze jobs-running PAYCALC --follow-calls --json",
+            "lu cobol analyze jobs-running PAYCALC",
+            "lu cobol analyze jobs-running PAYCALC --follow-calls --json",
         ],
     )
     p.add_argument("program", help="Program name, as PGM= names it")

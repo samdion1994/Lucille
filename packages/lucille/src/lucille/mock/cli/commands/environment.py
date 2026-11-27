@@ -1,4 +1,4 @@
-"""`lucille mock setup`, `doctor` and `dashboard`: the toolchain/status commands."""
+"""`lu mock setup`, `doctor` and `dashboard`: the toolchain/status commands."""
 
 from __future__ import annotations
 
@@ -19,16 +19,16 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         toolchain.ensure_toolchain(force_rebuild=args.rebuild)
         version = toolchain.cobc_version()
     except toolchain.ToolchainNotAvailableError as exc:
-        print(f"lucille mock setup: {exc}")
+        print(f"lu mock setup: {exc}")
         return FINDINGS
     if toolchain.CONTAINER == "native":
         home = toolchain.gnucobol_home()
         print(
-            f"lucille mock setup: GnuCOBOL at {home} "
+            f"lu mock setup: GnuCOBOL at {home} "
             f"({toolchain.home_source(home)}) ready ({version})"
         )
     else:
-        print(f"lucille mock setup: container {toolchain.CONTAINER} ready ({version})")
+        print(f"lu mock setup: container {toolchain.CONTAINER} ready ({version})")
         _report_other_containers(toolchain)
     return OK
 
@@ -39,7 +39,7 @@ def _report_other_containers(toolchain: Any) -> None:
     others = toolchain.other_containers()
     if others:
         print(
-            "lucille mock setup: other lucille versions' toolchain containers are "
+            "lu mock setup: other lucille versions' toolchain containers are "
             f"still here: {', '.join(others)}. On a shared Docker daemon they "
             "may belong to another user or checkout. Remove one with "
             "`docker rm -f <name>` once no run of that version is going"
@@ -61,7 +61,7 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
     except OSError as exc:
         # Almost always "address already in use" -- a second dashboard, or
         # something else on the port. Actionable message, not a traceback.
-        print(f"lucille mock dashboard: could not serve on {server.HOST}:{port}: {exc}")
+        print(f"lu mock dashboard: could not serve on {server.HOST}:{port}: {exc}")
         return FINDINGS
     return OK
 
@@ -86,7 +86,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 def register_setup(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock setup` to the top-level parser."""
+    """Add `lu mock setup` to the top-level parser."""
     setup_parser = subparsers.add_parser(
         "setup",
         help="Check for GnuCOBOL and download it where this lucille can (or, with Docker selected, build its container)",
@@ -96,14 +96,14 @@ def register_setup(
             "tree in LUCILLE_MOCK_GNUCOBOL_HOME if set, else a GnuCOBOL 3.2 or "
             "later cobc already on PATH (macOS: brew install gnucobol; nothing "
             "is downloaded then), else a pinned GnuCOBOL 3.2 that setup "
-            "downloads into the lucille toolchains folder (`lucille cache info`; Linux x64 and Windows; the Windows "
+            "downloads into the lucille toolchains folder (`lu cache info`; Linux x64 and Windows; the Windows "
             "one carries its own C compiler). With "
             "LUCILLE_MOCK_TOOLCHAIN=docker it builds the GnuCOBOL image instead "
             "and starts the long-lived lucille-cobc-<tag> container (one per "
             "lucille version), naming any other versions' containers it finds. "
             "Safe to re-run: a current GnuCOBOL, image or container is left "
             "alone. See "
-            "'lucille mock doctor' to check readiness without changing anything."
+            "'lu mock doctor' to check readiness without changing anything."
         ),
     )
     setup_parser.add_argument(
@@ -121,13 +121,13 @@ def register_setup(
 def register_dashboard(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock dashboard` to the top-level parser."""
+    """Add `lu mock dashboard` to the top-level parser."""
     dashboard_parser = subparsers.add_parser(
         "dashboard",
         help=(
             "Serve a local web page showing whether Docker and the "
             "GnuCOBOL toolchain are up (read-only; does not build or start "
-            "anything), the 'lucille mock report' test results found under "
+            "anything), the 'lu mock report' test results found under "
             "the current directory, and whether the cobol-testing skills "
             "are installed for Claude Code and GitHub Copilot (with a button to install them)"
         ),
@@ -137,7 +137,7 @@ def register_dashboard(
         type=int,
         # Resolved in _cmd_dashboard rather than here: importing
         # web.server for its DEFAULT_PORT would pull runtime.docker_toolchain
-        # (and its Dockerfile read) into every `lucille mock --help`, breaking
+        # (and its Dockerfile read) into every `lu mock --help`, breaking
         # this module's deferred-import rule. test_cli_dashboard.py pins the
         # literal below against web.server.DEFAULT_PORT.
         default=None,
@@ -152,7 +152,7 @@ def register_dashboard(
         "--reports-dir",
         default=None,
         help=(
-            "Where to look for 'lucille mock report' HTML pages "
+            "Where to look for 'lu mock report' HTML pages "
             "(*.report.html; default: the current directory)"
         ),
     )
@@ -162,21 +162,21 @@ def register_dashboard(
 def register_doctor(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock doctor` to the top-level parser."""
+    """Add `lu mock doctor` to the top-level parser."""
     doctor_parser = subparsers.add_parser(
         "doctor",
         help=(
             "Terminal-native readiness report (Docker/GnuCOBOL toolchain, "
-            "lucille cobol, config file) -- read-only, never builds or "
+            "lu cobol, config file) -- read-only, never builds or "
             "starts anything"
         ),
         description=(
-            "Reuses the same read-only probe 'lucille mock dashboard' serves "
-            "over HTTP, plus two checks of its own: whether lucille cobol "
+            "Reuses the same read-only probe 'lu mock dashboard' serves "
+            "over HTTP, plus two checks of its own: whether lu cobol "
             "is importable, and which project config file (if any) this "
             "invocation would load. Exits 0 when everything checked is "
             "ready, 1 otherwise. Never mutates anything -- suggests "
-            "'lucille mock setup', never runs it."
+            "'lu mock setup', never runs it."
         ),
     )
     add_format(doctor_parser, "Machine-readable output for scripting")

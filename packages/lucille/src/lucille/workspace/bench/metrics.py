@@ -1,4 +1,4 @@
-"""Timing, file-measurement, and memory-footprint helpers for ``lucille bench``."""
+"""Timing, file-measurement, and memory-footprint helpers for ``lu bench``."""
 
 from __future__ import annotations
 
