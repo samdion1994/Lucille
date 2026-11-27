@@ -28,7 +28,7 @@ from lucille.mock._state import ensure_migrated, plugins_dir
 _HERE = Path(__file__).resolve().parent
 #: The repository root of a checkout (``src/lucille/mock/cli`` -> up six).
 _REPO = _HERE.parents[5] if len(_HERE.parents) > 5 else _HERE
-#: ``lucille/_data`` in a wheel, sdist or the Nuitka binary.
+#: ``lucille/_data`` in a wheel or sdist.
 _DATA = _HERE.parents[1] / "_data"
 
 

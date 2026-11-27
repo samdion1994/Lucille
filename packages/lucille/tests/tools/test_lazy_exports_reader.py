@@ -1,5 +1,5 @@
-"""R16: lazy exports go through lucille.core.lazy, and the Nuitka binary
-carries every module they import by name."""
+"""R16: lazy exports go through lucille.core.lazy, and every map they take
+is a literal the reader in tools/lazy_exports_reader.py can follow."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ SRC = PACKAGE / "src"
 
 def _module() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
-        "lazy_modules", PACKAGE / "packaging" / "lazy_modules.py"
+        "lazy_exports_reader", PACKAGE / "tools" / "lazy_exports_reader.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -39,26 +39,6 @@ DECLARING = sorted({_declaring_module(t.path) for t in TARGETS})
 def test_every_map_is_readable() -> None:
     assert PROBLEMS == []
     assert len(DECLARING) >= 6
-
-
-def test_flags_cover_every_target_module() -> None:
-    flags = _module().flags(SRC)
-    assert flags == sorted(set(flags))
-    assert {f.removeprefix("--include-module=") for f in flags} == {
-        t.module for t in TARGETS
-    }
-    # One of each kind: a package root, an if-chain turned map.
-    assert "--include-module=lucille.cobol.parser" in flags
-    assert "--include-module=lucille.cobol.analysis.dead_code" in flags
-
-
-def test_build_script_passes_the_flags() -> None:
-    script = (PACKAGE / "scripts" / "build_executable.sh").read_text()
-    # Captured into a variable first, so `set -e` stops the build when the
-    # reader fails (a failure inside `< <(...)` goes unnoticed).
-    assert 'LAZY_OUT="$(python packaging/lazy_modules.py)"' in script
-    assert '"${LAZY_FLAGS[@]}"' in script
-    assert "< <(python packaging" not in script
 
 
 def _read_one(tmp_path: Path, source: str) -> tuple[list, list[str]]:

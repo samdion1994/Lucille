@@ -536,7 +536,7 @@ read-only shell command costs one git call. Outside git a Bash event does
 nothing (it cannot tell what changed) and an Edit still runs.
 
 The cobol-testing plugin runs it after every Edit/Write/MultiEdit/Bash:
-`ai/plugins/cobol-testing/hooks/hooks.json` (packaged as `lucille/_data/plugin_hooks/hooks.json`, named by the repo
+`ai/plugins/cobol-testing/hooks/hooks.json` (packaged in the wheel or sdist as `lucille/_data/plugin_hooks/hooks.json`, named by the repo
 plugin.json's `hooks` key; `skills plugin` copies it to the export's
 default `hooks/hooks.json`). The command line does nothing when
 `LUCILLE_MOCK_AFFECTED_HOOK=off` or `lu mock` is not on PATH. The same

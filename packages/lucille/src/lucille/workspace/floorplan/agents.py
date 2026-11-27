@@ -179,14 +179,12 @@ def where(repo: Path, path: Path) -> str:
 
 def lucille_command(repo: Path | None = None) -> list[str]:
     """The command that runs lucille: ``lu`` on the PATH (:func:`find_program`:
-    never from the current folder or *repo*), else this program when it is the
-    built ``lucille`` binary, else this Python with ``-P -m lucille`` (-P: a
-    planted module in the repository is never imported)."""
+    never from the current folder or *repo*), else this Python with
+    ``-P -m lucille`` (-P: a planted module in the repository is never
+    imported)."""
     found = find_program("lu", repo)
     if found:
         return [found]
-    if "__compiled__" in globals():  # the Nuitka binary
-        return [sys.executable]
     return [sys.executable, "-P", "-m", "lucille"]
 
 
