@@ -21,12 +21,12 @@ source="$root/packages/lucille"
 if command -v uvx >/dev/null 2>&1 && [ -f "$source/pyproject.toml" ]; then
   set -- uvx --quiet --from "$source" lu
 elif command -v lu >/dev/null 2>&1; then
-  set -- lucille
+  set -- lu
 else
   exit 0
 fi
 
-# uvx can fail where lucille on PATH works (offline before its first build, a
+# uvx can fail where lu on PATH works (offline before its first build, a
 # proxy): try that one then.
 if ! "$@" ask --hook 2>/dev/null && [ "$1" = uvx ] && command -v lu >/dev/null 2>&1; then
   lu ask --hook 2>/dev/null || true

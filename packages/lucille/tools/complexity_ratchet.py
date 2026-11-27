@@ -4,8 +4,8 @@
 ruff's McCabe check (``C901``) enforces one limit, ``max-complexity`` in
 ``[tool.ruff.lint.mccabe]`` of ``pyproject.toml`` (12). Hundreds of functions
 in ``src/lucille`` were written before the gate covered every language, so this
-ratchet runs the check over ``src`` (and the build scripts ``hatch_build.py``
-and ``packaging/``) on its own and compares the result with
+ratchet runs the check over ``src`` (and the build script ``hatch_build.py``)
+on its own and compares the result with
 ``complexity-baseline.txt``, one ``path::qualname complexity`` line per
 function over the limit:
 
@@ -50,7 +50,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = PACKAGE_ROOT / "complexity-baseline.txt"
 PYPROJECT = PACKAGE_ROOT / "pyproject.toml"
 # Checked when present under the root (tests use a root holding only src).
-TARGETS = ("src", "hatch_build.py", "packaging")
+TARGETS = ("src", "hatch_build.py")
 DEFAULT_LIMIT = 12
 
 # "`name` is too complex (13 > 12)"

@@ -5,8 +5,8 @@ ruff's ``BLE001`` (blind except) finds every ``except Exception`` or
 ``except BaseException`` that neither re-raises nor logs with
 ``logging.exception``. Many of those are fine: they log at debug, warn, keep
 the error in a caveat or a report, or hand it back to the caller. This
-ratchet runs ``BLE001`` over ``src`` (and the build scripts ``hatch_build.py``
-and ``packaging/``) on its own, keeps the handlers that do none of that (the
+ratchet runs ``BLE001`` over ``src`` (and the build script ``hatch_build.py``)
+on its own, keeps the handlers that do none of that (the
 *silent* ones), and compares the count per function with
 ``silent-except-baseline.txt``, one ``path::qualname count`` line per
 function (``<module>`` for a handler outside any function):
@@ -67,7 +67,7 @@ from complexity_ratchet import (  # noqa: E402
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = PACKAGE_ROOT / "silent-except-baseline.txt"
 # Checked when present under the root (tests use a root holding only src).
-TARGETS = ("src", "hatch_build.py", "packaging")
+TARGETS = ("src", "hatch_build.py")
 MODULE = "<module>"
 
 # Calls that make a handler visible: logger methods, warnings.warn, print.

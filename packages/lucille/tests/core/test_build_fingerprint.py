@@ -69,10 +69,7 @@ def test_a_checkout_hashes_its_sources(monkeypatch: pytest.MonkeyPatch) -> None:
         fp.build_fingerprint.cache_clear()
 
 
-def test_build_info_source_round_trips(tmp_path: Path, capsys) -> None:
+def test_build_info_source_round_trips(tmp_path: Path) -> None:
     namespace: dict[str, object] = {}
     exec(fp.build_info_source("build-123"), namespace)
     assert namespace["BUILD_FINGERPRINT"] == "build-123"
-    assert fp.main() == 0
-    out = capsys.readouterr().out
-    assert 'BUILD_FINGERPRINT = "build-' in out

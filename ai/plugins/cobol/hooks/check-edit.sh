@@ -26,9 +26,9 @@ source="$root/packages/lucille"
 if command -v uvx >/dev/null 2>&1 && [ -f "$source/pyproject.toml" ]; then
   set -- uvx --quiet --from "$source" lu
 elif command -v lu >/dev/null 2>&1; then
-  set -- lucille
+  set -- lu
 else
-  echo "lucille check hook: neither uvx (with the plugin's lucille source) nor lucille is on PATH; edit not checked" >&2
+  echo "lucille check hook: neither uvx (with the plugin's lucille source) nor lu is on PATH; edit not checked" >&2
   exit 1
 fi
 
@@ -36,7 +36,7 @@ errors=$(mktemp "${TMPDIR:-/tmp}/cobol-check.XXXXXX") || exit 1
 trap 'rm -f "$errors"' EXIT
 printf '%s' "$event" | "$@" cobol check edits --hook 2>"$errors"
 status=$?
-# uvx can fail where lucille on PATH works (offline before its first build, a
+# uvx can fail where lu on PATH works (offline before its first build, a
 # proxy): a failure that is not the check's own findings tries that one.
 if [ "$status" -ne 0 ] && [ "$1" = uvx ] && command -v lu >/dev/null 2>&1 \
   && ! { [ "$status" -eq 2 ] && grep -q '^lu cobol check edits:' "$errors"; }; then

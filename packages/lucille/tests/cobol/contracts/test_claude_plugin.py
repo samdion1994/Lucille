@@ -192,6 +192,48 @@ def test_plugin_hooks_run_the_plugins_own_lucille(tmp_path: Path, name: str) -> 
     assert source.resolve() == (REPO / "packages/lucille").resolve()
 
 
+@pytest.mark.parametrize("name", ["check-edit.sh", "ask-prompt.sh"])
+def test_plugin_hooks_fall_back_to_lu_on_path(tmp_path: Path, name: str) -> None:
+    """Without uvx the hooks run ``lu`` from PATH (the command was renamed from
+    ``lucille``; a fallback that still ran ``lucille`` checked nothing)."""
+    import os
+    import shutil
+    import subprocess
+
+    if shutil.which("sh") is None:  # pragma: no cover - Windows without sh
+        pytest.skip("no POSIX shell")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    record = tmp_path / "lu-args"
+    shim = bin_dir / "lu"
+    shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\nexit 0\n')
+    shim.chmod(0o755)
+    # No uvx: only the tools the hooks use.
+    for tool in ("sh", "cat", "dirname", "grep", "mktemp", "rm"):
+        found = shutil.which(tool)
+        if found:
+            (bin_dir / tool).symlink_to(found)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("COBOL_") and k != "CLAUDE_PLUGIN_ROOT"
+    }
+    program = tmp_path / "A.cbl"
+    program.write_text("       IDENTIFICATION DIVISION.\n")
+    result = subprocess.run(
+        ["sh", str(REPO / "ai/plugins/cobol/hooks" / name)],
+        input=json.dumps({"tool_input": {"file_path": str(program)}}),
+        capture_output=True,
+        text=True,
+        env={**env, "PATH": str(bin_dir)},
+        check=False,
+    )
+    assert "lucille: not found" not in result.stderr
+    assert record.exists(), "the hook did not run lu"
+    expected = "cobol" if name == "check-edit.sh" else "ask"
+    assert record.read_text().splitlines()[0] == expected
+
+
 def _cache_key_globs() -> list[str]:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())
     keys = data.get("tool", {}).get("uv", {}).get("cache-keys", [])

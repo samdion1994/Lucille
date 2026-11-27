@@ -5,9 +5,9 @@ git checkout, so a cache keyed on the version kept serving facts computed
 by older analyzer code. Every on-disk cache keys on :func:`build_fingerprint`
 instead:
 
-* a wheel, sdist build or the Nuitka binary carries ``lucille/_build_info.py``
-  with ``BUILD_FINGERPRINT``, a hash of the source files' contents written
-  at build time (``hatch_build.py``, ``scripts/build_executable.sh``);
+* a wheel or sdist build carries ``lucille/_build_info.py`` with
+  ``BUILD_FINGERPRINT``, a hash of the source files' contents written at
+  build time (``hatch_build.py``);
 * a source install (an editable checkout) hashes the package's ``.py``
   files' paths, sizes and modification times once per process, a few
   milliseconds: any edit or pull starts the caches afresh.
@@ -84,14 +84,3 @@ def build_info_source(fingerprint: str) -> str:
         "\n"
         f'BUILD_FINGERPRINT = "{fingerprint}"\n'
     )
-
-
-def main() -> int:
-    """Print a ``_build_info.py`` for the source tree (the Nuitka script
-    writes it into ``src/lucille`` before compiling)."""
-    print(build_info_source("build-" + content_fingerprint()), end="")
-    return 0
-
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())

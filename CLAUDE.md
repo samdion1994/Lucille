@@ -86,10 +86,9 @@ packages/lucille/
   tools/                   shared scripts: mypy_ratchet.py, complexity_ratchet.py,
                            silent_except_ratchet.py,
                            okf_staleness_check.py (+ okf_maps/), okf_check.py,
-                           coverage_floors.py,
+                           coverage_floors.py, lazy_exports_reader.py,
                            mcp_surface.py (the MCP tools/list golden)
   hatch_build.py           copies ai/skills and the cobol-testing hooks into builds
-  packaging/, scripts/build_executable.sh   the one Nuitka `lu` binary
 ```
 
 `src/lucille/__init__.py` holds `__version__`; every subpackage re-exports it.
