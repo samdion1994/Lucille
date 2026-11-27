@@ -96,7 +96,12 @@ Also `cli/_project_config.py` (the `lucille.toml` → argv merge),
 `COMMAND_GROUPS`, listed flat by `grouped_command_names()`, rendered by
 `TopLevelParser.format_help()` instead of
 argparse's flat `{parse,batch,...}` block), then a quick start, the exit
-codes and where defaults come from. Every registered subcommand must sit in
+codes and where defaults come from. `python -m lucille.cobol --help` prints
+`QUESTIONS` first ("Which command answers your question"), each command
+spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol check widen`,
+`lu jcl analyze`, `lu ask`), never cobol's own command names, since agents
+copy the line (`lu init` puts the same table in AGENTS.md);
+`test_question_command_tables.py` runs every one under `lu`. Every registered subcommand must sit in
 exactly one group (`tests/cobol/unit/cli/test_cli_help_overview.py`), so a new one
 needs a line there too. `<name> --help` shows flags,
 defaults and runnable examples: subparsers are built with
