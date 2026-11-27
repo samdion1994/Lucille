@@ -1,4 +1,0 @@
-﻿[
-  {"tool": "jobs_running", "arguments": {"program": "PAYUPD"}},
-  {"final": "jobs_running(PAYUPD) reports one job: PAYJOB1, step UPDSTEP (JCL/PAYJOB1.jcl:3). That step reads HR.EMPMASTER through DD EMPIN (JCL/PAYJOB1.jcl:5) and writes FIN.PAYFILE.NEW through DD PAYFILE (JCL/PAYJOB1.jcl:6)."}
-]

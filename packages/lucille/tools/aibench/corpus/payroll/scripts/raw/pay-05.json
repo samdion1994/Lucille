@@ -1,6 +1,0 @@
-[
-  {"tool": "list_files", "arguments": {}},
-  {"tool": "grep", "arguments": {"pattern": "LIMIT"}},
-  {"tool": "read_file", "arguments": {"path": "COBOL/PAYCALC.cbl", "start_line": 14, "max_lines": 20}},
-  {"final": "When LS-EMP-SALARY is greater than 100000 (COBOL/PAYCALC.cbl:20), CHECK-LIMIT sets the overflow flag to 'Y' and performs AUDIT-TRAIL, which flips the audit switch (COBOL/PAYCALC.cbl:22, COBOL/PAYCALC.cbl:26). At or below the limit the flag is set to 'N' (COBOL/PAYCALC.cbl:24)."}
-]

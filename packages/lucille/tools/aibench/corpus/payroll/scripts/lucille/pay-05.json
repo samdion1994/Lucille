@@ -1,4 +1,0 @@
-﻿[
-  {"tool": "read_procedure", "arguments": {"file": "COBOL/PAYCALC.cbl", "name": "CHECK-LIMIT"}},
-  {"final": "CHECK-LIMIT (COBOL/PAYCALC.cbl:19): when LS-EMP-SALARY is greater than 100000 (COBOL/PAYCALC.cbl:20) it moves 'Y' to LS-OVER-FLAG and performs AUDIT-TRAIL (COBOL/PAYCALC.cbl:22); otherwise the flag is set to 'N' (COBOL/PAYCALC.cbl:24). AUDIT-TRAIL flips the audit switch (COBOL/PAYCALC.cbl:26)."}
-]

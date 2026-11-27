@@ -1,4 +1,0 @@
-﻿[
-  {"tool": "dataset_users", "arguments": {"dataset": "FIN.PAYFILE.NEW"}},
-  {"final": "dataset_users for FIN.PAYFILE.NEW says by_access: write [PAYUPD], read [PAYMAIN]; both uses come through JCL/PAYJOB1.jcl, where UPDSTEP (PGM=PAYUPD, JCL/PAYJOB1.jcl:3) writes the dataset and RPTSTEP (PGM=PAYMAIN, JCL/PAYJOB1.jcl:9) reads it. Writers: PAYUPD. Readers only: PAYMAIN."}
-]

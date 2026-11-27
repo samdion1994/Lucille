@@ -1,6 +1,0 @@
-# lucille config for the aibench demo corpus.
-[cobol]
-version = 1
-
-[cobol.project]
-copybook_path = ["COPY"]
