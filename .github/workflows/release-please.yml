@@ -11,8 +11,11 @@ name: release-please
 # release-please--branches--main branch) before merging, or give the action
 # a GitHub App / fine-grained token through its `token:` input.
 #
-# bootstrap-sha in release-please-config.json is main after #92: the version
-# string says 1.0.0 up to there, and the first release collects what follows.
+# bootstrap-sha in release-please-config.json is Lucille's first commit (the
+# zlens snapshot, 87b0297): the first release collects every commit after it.
+# The commit that set it carries a `Release-As: 1.0.0` trailer, which pins
+# that first release to 1.0.0 (the breaking rename commits would otherwise
+# make it 2.0.0). A trailer applies once, unlike `release-as` in the config.
 
 on:
   push:
