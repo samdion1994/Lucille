@@ -13,7 +13,7 @@ language = "jcl"
 
 [[source]]
 id = "jcl-parser-real-world"
-local = "tests/fixtures/real_world"
+local = "tests/jcl/fixtures/real_world"
 licence = "Unlicense"   # pulled verbatim from github.com/metalbobinou/JCL-examples
 dialect = "zos"
 programs = ["*.jcl"]
@@ -28,7 +28,7 @@ programs = ["**/*.jcl", "**/*.JCL"]
 
 [[source]]
 id = "jcl-parser-samples"
-local = "tests/fixtures/sample_jcl"
+local = "tests/jcl/fixtures/sample_jcl"
 licence = "AGPL-3.0-or-later"
 dialect = "zos"
 programs = ["*.jcl"]
@@ -37,7 +37,7 @@ programs = ["*.jcl"]
 
 [[source]]
 id = "jcl-parser-proclibs"
-local = "tests/fixtures/proclibs"
+local = "tests/jcl/fixtures/proclibs"
 licence = "AGPL-3.0-or-later"
 dialect = "zos"
 programs = ["**/*.jcl"]

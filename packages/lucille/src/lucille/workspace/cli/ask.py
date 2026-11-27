@@ -68,6 +68,12 @@ _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7
 
 MARK_START = "<!-- lu init: start -->"
 MARK_END = "<!-- lu init: end -->"
+#: Markers an earlier tool's ``init`` wrote (cobol-parser, zlens): their block
+#: is replaced the same way, so a migrated checkout keeps one block.
+LEGACY_MARKS: tuple[tuple[str, str], ...] = (
+    ("<!-- cobol-parser init: start -->", "<!-- cobol-parser init: end -->"),
+    ("<!-- zlens init: start -->", "<!-- zlens init: end -->"),
+)
 
 
 # -- what the checkout declares ---------------------------------------------
@@ -525,10 +531,13 @@ def routing_block(checkout: Checkout) -> str:
 
 
 def _merge(existing: str, block: str) -> str:
-    if MARK_START in existing and MARK_END in existing:
-        head, rest = existing.split(MARK_START, 1)
-        tail = rest.split(MARK_END, 1)[1].lstrip("\n")
-        return head + block + (("\n" + tail) if tail else "")
+    """*existing* with its marked block (``lu init``'s, else one an earlier
+    tool's ``init`` wrote) replaced by *block*, or *block* appended."""
+    for start, end in ((MARK_START, MARK_END), *LEGACY_MARKS):
+        if start in existing and end in existing:
+            head, rest = existing.split(start, 1)
+            tail = rest.split(end, 1)[1].lstrip("\n")
+            return head + block + (("\n" + tail) if tail else "")
     sep = "" if not existing else ("\n" if existing.endswith("\n") else "\n\n")
     return existing + sep + block
 

@@ -178,7 +178,7 @@ def test_init_writes_and_refreshes(
     assert "wrote AGENTS.md" in out and "wrote CLAUDE.md" in out
     claude = (shop / "CLAUDE.md").read_text()
     assert claude.startswith("# House rules\n\nBe nice.\n\n" + agent.MARK_START)
-    assert "reach X src/ --jcl jcl/ --dataset INPUT.DSN" in claude
+    assert "lu cobol analyze reach X src/ --jcl jcl/ --dataset INPUT.DSN" in claude
     assert "Copybooks: `copy/`" in claude
     assert "lu jcl analyze lineage jcl   (--json" in claude
     assert 'copybook_path = ["copy"]' in (shop / "lucille.toml").read_text()
@@ -192,6 +192,23 @@ def test_init_writes_and_refreshes(
     assert agents.startswith("intro\n" + agent.MARK_START)
     assert agents.endswith(agent.MARK_END + "\n\noutro\n")
     assert "\nold\n" not in agents
+
+
+@pytest.mark.parametrize("tool", ["cobol-parser", "zlens"])
+def test_init_replaces_an_earlier_tools_block(
+    tool: str, shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A checkout set up with cobol-parser's (or zlens's) ``init`` keeps one
+    block: the old one is replaced in place, not left beside a new one."""
+    (shop / "AGENTS.md").write_text(
+        f"intro\n<!-- {tool} init: start -->\nstale\n<!-- {tool} init: end -->\noutro\n"
+    )
+    _run(["init", "--file", "AGENTS.md"], capsys, shop)
+    agents = (shop / "AGENTS.md").read_text()
+    assert agents.startswith("intro\n" + agent.MARK_START)
+    assert agents.endswith(agent.MARK_END + "\n\noutro\n")
+    assert "stale" not in agents and f"{tool} init" not in agents
+    assert agents.count(agent.MARK_START) == 1
 
 
 def test_init_writes_copilot_instructions_into_a_new_folder(
