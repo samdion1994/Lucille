@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
 import shutil
 import stat
 import sys
 from pathlib import Path
 
-from lucille.core.paths import find_executable
+import pytest
+
+from lucille.core import paths
+from lucille.core.paths import find_executable, windows_system_program
 
 _NAME = "lucilleprog"
 
@@ -96,3 +100,56 @@ def test_a_name_with_a_folder_part_is_looked_up_as_given(tmp_path, monkeypatch):
     assert _same(find_executable(str(tmp_path / "bin" / _NAME)), real)
     monkeypatch.chdir(tmp_path)
     assert _same(find_executable(os.path.join("bin", _NAME)), real)
+
+
+def test_windows_system_program_is_under_system32():
+    found = windows_system_program("taskkill")
+    assert ntpath.isabs(found)
+    assert ntpath.basename(found) == "taskkill.exe"
+    assert ntpath.basename(ntpath.dirname(found)).lower() == "system32"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="GetSystemDirectoryW")
+@pytest.mark.parametrize("root", [".", "Windows", "repo"])
+def test_windows_system_program_ignores_a_planted_systemroot(
+    tmp_path, monkeypatch, root
+):
+    # %SystemRoot% "." or a folder of the checkout would name its taskkill.exe
+    (tmp_path / "repo" / "System32").mkdir(parents=True)
+    (tmp_path / "repo" / "System32" / "taskkill.exe").write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    real = windows_system_program("taskkill")
+    planted = str(tmp_path / "repo") if root == "repo" else root
+    monkeypatch.setenv("SystemRoot", planted)
+    found = windows_system_program("taskkill")
+    assert found == real
+    assert os.path.isfile(found)
+    assert not Path(found).resolve().is_relative_to(tmp_path.resolve())
+
+
+def test_windows_system_program_falls_back_to_an_absolute_systemroot(monkeypatch):
+    monkeypatch.setattr(paths, "_system_directory", lambda: None)
+    monkeypatch.setenv("SystemRoot", "D:\\WinRoot")
+    assert windows_system_program("taskkill") == r"D:\WinRoot\System32\taskkill.exe"
+
+
+@pytest.mark.parametrize("root", [None, "", ".", "Windows", "\\Windows", "C:Windows"])
+def test_windows_system_program_fallback_refuses_a_relative_systemroot(
+    monkeypatch, root
+):
+    monkeypatch.setattr(paths, "_system_directory", lambda: None)
+    if root is None:
+        monkeypatch.delenv("SystemRoot", raising=False)
+    else:
+        monkeypatch.setenv("SystemRoot", root)
+    assert windows_system_program("taskkill") == r"C:\Windows\System32\taskkill.exe"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a drive-letter current folder")
+def test_windows_system_program_fallback_refuses_a_systemroot_in_the_current_folder(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(paths, "_system_directory", lambda: None)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "repo"))
+    assert windows_system_program("taskkill") == r"C:\Windows\System32\taskkill.exe"

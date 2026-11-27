@@ -25,20 +25,37 @@
 .zm .zm-r { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 8px 12px; border-radius: 12px; cursor: pointer; }
 .zm .zm-r:hover, .zm .zm-r.on { background: rgba(var(--ink), .07); }
 .zm .zm-r b { font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zm .zm-r .zm-top { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+.zm .zm-r .zm-top b { flex: 1; min-width: 0; }
+.zm .zm-tags { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.zm .zm-tag { font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: rgba(var(--ink), .08); color: var(--text-2); }
+.zm .zm-tag[data-t="CICS"] { background: rgba(56, 189, 248, .16); color: #0284c7; }
+.zm .zm-tag[data-t="BMS"] { background: rgba(167, 139, 250, .16); color: #7c3aed; }
+.zm .zm-tag[data-t="IMS"] { background: rgba(52, 211, 153, .16); color: #059669; }
+.zm .zm-tag[data-t="MQ"] { background: rgba(251, 191, 36, .18); color: #b45309; }
+.zm .zm-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.zm .zm-pill { border: 0; font: inherit; font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 999px; background: rgba(var(--ink), .06); color: var(--text-2); cursor: pointer; }
+.zm .zm-pill.on { background: var(--accent); color: #fff; }
 .zm .zm-r span { font-size: 12px; color: var(--text-3); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .zm .zm-none { padding: 14px 12px; color: var(--text-3); font-size: 12.5px; }
 `;
   document.head.appendChild(style);
 
   const topLabel = new Map(G.nodes.filter((n) => !n.parent).map((n) => [n.id, n.label]));
-  const areaName = (id) => topLabel.get(id) || 'Other screens';
+  const areaName = (id) => topLabel.get(id) || 'Other transactions';
   const screenOf = new Map();
   for (const s of screens) if (!screenOf.has(s.file)) screenOf.set(s.file, s);
 
   function showBehind(s) {
     closeAll();
-    const items = s.behind.filter((b) => SC.exists(b.id));
-    SC.showBoard({ kind: 'Screen', icon: 'ui', title: s.name, question: 'The programs behind ' + s.name + ' and the data they use', items, steps: [] });
+    const raw = (s.behind || []).filter((b) => SC.exists(b.id));
+    // Order left-to-right: BMS screen -> transaction program -> called programs -> stored data
+    const rank = { part: 0, screen: 1, server: 2, data: 3 };
+    const items = raw.slice().sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9));
+    const steps = items.map((b) => ({ id: b.id, note: b.note }));
+    const prog = items.find((b) => b.kind === 'screen');
+    const edges = prog ? items.filter((b) => b.kind === 'part').map((b) => ({ a: b.id, b: prog.id, k: 'call', w: 1 })) : [];
+    SC.showBoard({ kind: 'Transaction flow', icon: 'tx', title: s.name, question: `${s.url} — full flow from screen through programs to stored data`, items, steps, edges });
   }
   function playScreen(s) {
     closeAll();
@@ -50,25 +67,34 @@
   // ---------- a header menu with a filter ----------
   const menus = [];
   function closeAll() { for (const m of menus) m.close(); }
-  function makeMenu({ id, label, icon, title, placeholder, groups }) {
+  const isDev = () => window.ZL_MODE && window.ZL_MODE() === 'developer';
+  function makeMenu({ id, label, icon, title, placeholder, groups, tags = [] }) {
     const el = document.createElement('div');
     el.id = id;
     el.className = 'menu glass zm';
     document.body.appendChild(el);
     let btn = null;
+    let activeTag = '';
     function renderList(q = '') {
+      const dev = isDev();
       const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-      const hit = (r) => !words.length || words.every((w) => r.find.includes(w));
+      const hit = (r) => (!dev || !activeTag || (r.tags || []).includes(activeTag)) && (!words.length || words.every((w) => r.find.includes(w)));
       let html = '', shown = 0;
       const all = [];
       for (const [group, rows] of groups()) {
         const kept = rows.filter(hit);
         if (!kept.length) continue;
         if (group) html += `<div class="zm-g">${h(group)}</div>`;
-        for (const r of kept) { html += `<button class="zm-r" data-i="${all.length}"><b>${h(r.name)}</b>${r.sub ? `<span>${h(r.sub)}</span>` : ''}</button>`; all.push(r); }
+        for (const r of kept) {
+          const badges = dev && (r.tags || []).length
+            ? `<div class="zm-tags">${r.tags.map((t) => `<em class="zm-tag" data-t="${hk(t)}" style="font-style:normal">${h(t)}</em>`).join('')}</div>`
+            : '';
+          html += `<button class="zm-r" data-i="${all.length}"><div class="zm-top"><b>${h(r.name)}</b>${badges}</div>${r.sub ? `<span>${h(r.sub)}</span>` : ''}</button>`;
+          all.push(r);
+        }
         shown += kept.length;
       }
-      if (!shown) html = `<div class="zm-none">Nothing matches “${h(q)}”.</div>`;
+      if (!shown) html = `<div class="zm-none">Nothing matches “${h(q || activeTag)}”.</div>`;
       const list = el.querySelector('.zm-l');
       list.innerHTML = html;
       list.querySelectorAll('[data-i]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); all[+b.dataset.i].go(); });
@@ -77,10 +103,20 @@
     function open() {
       document.body.click();
       closeAll();
-      el.innerHTML = `<div class="zm-f"><input placeholder="${h(placeholder)}" spellcheck="false" autocomplete="off"></div><div class="zm-l"></div>`;
+      activeTag = '';
+      const pills = isDev() && tags.length
+        ? `<div class="zm-pills"><button type="button" class="zm-pill on" data-tag="">All</button>${tags.map((t) => `<button type="button" class="zm-pill" data-tag="${hk(t)}">${h(t)}</button>`).join('')}</div>`
+        : '';
+      el.innerHTML = `<div class="zm-f"><input placeholder="${h(placeholder)}" spellcheck="false" autocomplete="off">${pills}</div><div class="zm-l"></div>`;
       renderList('');
       const input = el.querySelector('input');
       input.oninput = () => renderList(input.value);
+      el.querySelectorAll('.zm-pill').forEach((p) => p.onclick = (ev) => {
+        ev.stopPropagation();
+        activeTag = p.dataset.tag || '';
+        el.querySelectorAll('.zm-pill').forEach((x) => x.classList.toggle('on', x === p));
+        renderList(input.value);
+      });
       input.onkeydown = (ev) => {
         const rows = [...el.querySelectorAll('.zm-r')];
         const cur = rows.findIndex((r) => r.classList.contains('on'));
@@ -118,32 +154,59 @@
   }
 
   const fileName = (p) => files.get(p)?.name || p.split('/').pop();
+  const isHiddenNode = (id) => !!(window.ZL_HIDDEN && window.ZL_HIDDEN('n:' + id));
+  const hasBmsScreens = screens.some((s) => (s.tags || []).includes('BMS'));
+  const cleanScreenName = (name) => String(name || '').replace(/\s*\([A-Z0-9]{2,8}\)\s*$/, '').trim() || name;
   let screenMenu = null;
   if (screens.length) {
+    const presentTags = ['CICS', 'BMS', 'IMS', 'MQ'].filter((t) => screens.some((s) => (s.tags || []).includes(t)));
     screenMenu = makeMenu({
-      id: 'zl-screens', label: 'Screens', icon: 'ui', placeholder: 'Find a screen, transaction or program…',
+      id: 'zl-screens', label: 'Screens', icon: 'ui', placeholder: 'Find a screen or business area…',
       title: 'Pick a screen to follow the journey to it',
+      tags: presentTags,
       groups: () => {
+        const dev = isDev();
         const byArea = new Map();
-        for (const s of screens) { if (!byArea.has(s.app)) byArea.set(s.app, []); byArea.get(s.app).push(s); }
-        return [...byArea].map(([app, list]) => [byArea.size > 1 ? areaName(app) : '', list.map((s) => ({
-          name: s.name, sub: `${s.url.replace(/^MAPSET /, 'Map ')} · ${fileName(s.file)}${s.journey ? '' : ' · no journey reaches it'}`,
-          find: `${s.name} ${s.url} ${fileName(s.file)} ${areaName(app)} ${s.description || ''}`.toLowerCase(), go: () => playScreen(s),
-        }))]);
+        for (const s of screens) {
+          const areaId = files.get(s.file)?.n || s.app;
+          if (!dev) {
+            if (isHiddenNode(areaId)) continue;
+            if (hasBmsScreens && !(s.tags || []).includes('BMS')) continue;
+          }
+          if (!byArea.has(areaId)) byArea.set(areaId, []);
+          byArea.get(areaId).push(s);
+        }
+        return [...byArea]
+          .sort((a, b) => areaName(a[0]).localeCompare(areaName(b[0])))
+          .map(([app, list]) => [byArea.size > 1 ? areaName(app) : '', list.map((s) => ({
+            name: dev ? s.name : cleanScreenName(s.name),
+            sub: dev
+              ? `${s.url.replace(/^MAPSET /, 'Map ')} · ${fileName(s.file)}${s.journey ? '' : ' · no journey reaches it'}`
+              : (s.description || `${areaName(app)} screen`),
+            tags: s.tags || [],
+            find: `${s.name} ${s.url} ${(s.tags || []).join(' ')} ${fileName(s.file)} ${areaName(app)} ${s.description || ''}`.toLowerCase(), go: () => playScreen(s),
+          }))]);
       },
     });
   }
   let jobMenu = null;
   if (jobFlows.length) {
     jobMenu = makeMenu({
-      id: 'zl-jobs', label: 'Jobs', icon: 'worker', placeholder: 'Find a job, program or dataset…',
+      id: 'zl-jobs', label: 'Batch', icon: 'worker', placeholder: 'Find a batch job or business process…',
       title: 'Pick a batch job to follow it step by step',
-      groups: () => [['', jobFlows.map((f) => {
-        const file = files.get(f.about);
-        const what = (file?.d || '').replace(/^Job:\s*/, '');
-        const words = f.steps.map((s) => s.note || '').join(' ');
-        return { name: file?.name || f.title, sub: what, find: `${file?.name} ${f.about} ${what} ${words}`.toLowerCase(), go: () => playJob(f) };
-      }).sort((a, b) => a.name.localeCompare(b.name))]],
+      groups: () => {
+        const dev = isDev();
+        const kept = dev ? jobFlows : jobFlows.filter((f) => {
+          const areaId = files.get(f.about)?.n || '';
+          return areaId && !isHiddenNode(areaId);
+        });
+        return [['', kept.map((f) => {
+          const file = files.get(f.about);
+          const what = (file?.d || '').replace(/^Job:\s*/, '');
+          const words = f.steps.map((s) => s.note || '').join(' ');
+          return { name: file?.name || f.title, sub: what, find: `${file?.name} ${f.about} ${what} ${words}`.toLowerCase(), go: () => playJob(f) };
+        }).sort((a, b) => a.name.localeCompare(b.name))]];
+      },
     });
   }
 
@@ -174,8 +237,8 @@
   });
   SC.addPanelSection('overview', () => {
     const rows = [];
-    if (screenMenu) rows.push(`<a class="row" data-o="screens"><span class="dot" style="background:${dot}"></span><span class="rt"><div class="rn">Start from a screen</div><div class="rd">Pick one of the ${screens.length} screens to follow the journey to it.</div></span></a>`);
-    if (jobMenu) rows.push(`<a class="row" data-o="jobs"><span class="dot" style="background:var(--n-worker)"></span><span class="rt"><div class="rn">Start from a batch job</div><div class="rd">Pick one of the ${jobFlows.length} jobs to follow it step by step.</div></span></a>`);
+    if (screenMenu) rows.push(`<a class="row" data-o="screens"><span class="dot" style="background:${dot}"></span><span class="rt"><div class="rn">Start from a transaction</div><div class="rd">Pick one of the ${screens.length} transactions to follow the journey to it.</div></span></a>`);
+    if (jobMenu) rows.push(`<a class="row" data-o="jobs"><span class="dot" style="background:var(--n-worker)"></span><span class="rt"><div class="rn">Start from batch</div><div class="rd">Pick one of the ${jobFlows.length} batch jobs to follow it step by step.</div></span></a>`);
     return {
       html: `<div class="sec"><h3>Where to start</h3><div class="list">${rows.join('')}</div></div>`,
       bind: (el) => {
@@ -185,6 +248,13 @@
     };
   });
 
+  function openScreenFlow(item) {
+    const s = screens.find((x) => (x.behind || []).some((b) => b.id === item) || ('f:' + x.file) === item);
+    if (!s) return false;
+    showBehind(s);
+    return true;
+  }
+
   // the tour names this menu on its last step
-  window.FloorplanScreens = { list: screens, show: playScreen, openMenu: () => screenMenu?.open() };
+  window.FloorplanScreens = { list: screens, show: playScreen, openMenu: () => screenMenu?.open(), openScreenFlow };
 })();

@@ -21,6 +21,14 @@ its ``answer`` or ``failure``.
   servers are off, file access stays in the repository (no temp folder), and
   a tool request no rule allows is refused, since nobody is there to approve
   it.
+
+Neither engine applies the repository's own agent configuration, which would
+run its hooks (shell commands) with no prompt and add its allow rules to
+these: Claude Code loads only the user's settings (``--setting-sources
+user``, so the repository's ``.claude/settings.json`` and
+``settings.local.json`` are ignored), and Copilot in prompt mode loads
+repository hooks only in a folder the person trusted before, so the
+variables that would load them anyway are not passed on (:func:`cli_env`).
 """
 
 from __future__ import annotations
@@ -86,6 +94,14 @@ MAX_TURNS = 30
 _NESTED_ENV = re.compile(
     r"^CLAUDE_?CODE_(SESSION|ENTRYPOINT|CHILD|MESSAGING|HOST|SDK)|^CLAUDECODE$"
 )
+#: Copilot CLI variables that would trust the repository in prompt mode: its
+#: hooks, MCP servers and extensions would load (``COPILOT_ALLOW_ALL`` also
+#: approves every tool).
+_TRUST_ENV = re.compile(
+    r"^COPILOT_ALLOW_ALL$"
+    r"|^GITHUB_COPILOT_PROMPT_MODE_(REPO_HOOKS|WORKSPACE_MCP|EXTENSIONS)$",
+    re.IGNORECASE,
+)
 
 
 def find_program(name: str, repo: Path | None = None) -> str | None:
@@ -144,8 +160,13 @@ def pick_engine(
 
 def cli_env() -> dict[str, str]:
     """The environment without what would make the CLI think it is nested
-    in the session that started this server."""
-    return {k: v for k, v in os.environ.items() if not _NESTED_ENV.match(k)}
+    in the session that started this server, and without the Copilot
+    variables that would trust the repository being mapped."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not _NESTED_ENV.match(k) and not _TRUST_ENV.match(k)
+    }
 
 
 def where(repo: Path, path: Path) -> str:
@@ -393,6 +414,10 @@ class ClaudeAgent(Agent):
         args = [
             *self.command,
             "-p",
+            # the user's settings only: the repository's .claude/settings.json
+            # would run its hooks with no prompt and add its allow rules
+            "--setting-sources",
+            "user",
             "--output-format",
             "stream-json",
             "--verbose",

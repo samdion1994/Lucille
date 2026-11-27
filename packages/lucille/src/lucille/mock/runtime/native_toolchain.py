@@ -698,9 +698,10 @@ _TRACE_FIFO = hasattr(os, "mkfifo")
 #: trace the file may reach before the binary is stopped: a disk-safety
 #: limit, not the cap. Below it the run goes on, as on POSIX and in the
 #: container, and the file is cut back to `TRACE_BYTE_CAP + 1` after it, so
-#: every case still reports and only the trace is cut (`traceCut`); at
+#: every case still reports and only the trace is cut (`traceCut`). At
 #: about 47 MB a second a looping case reaches it in some 45 s, past the
-#: default 30 s timeout.
+#: default 30 s timeout, so the worst case on disk during a run is about
+#: 1.4 GB per looping case at that timeout (times the cases run at once).
 TRACE_DISK_LIMIT = 2 * 1024 * 1024 * 1024
 
 
@@ -724,7 +725,8 @@ def _trace_target(trace_path: Path | None) -> Iterator[_TraceTarget]:
     sees it was cut (`traceCut`), as the Docker toolchain keeps. On POSIX
     the trace goes through a FIFO whose reader keeps them and drains the
     rest (`CappedTraceFifo`). On Windows the file is cut back to them once
-    the run is over, and the binary is stopped only at `TRACE_DISK_LIMIT`.
+    the run is over. A file the binary writes (on Windows, or once a failed
+    FIFO reader removed the FIFO) stops it only at `TRACE_DISK_LIMIT`.
     Either way the run itself goes on as it would."""
     target = _TraceTarget()
     if trace_path is None:
@@ -735,6 +737,9 @@ def _trace_target(trace_path: Path | None) -> Iterator[_TraceTarget]:
     fifo = _open_fifo(trace_path, keep)
     if fifo is not None:
         target.env["COB_TRACE_FILE"] = str(fifo.fifo)
+        # Watched too: once a failed reader removes the FIFO, the binary
+        # may write a plain file there.
+        target.file_cap = (fifo.fifo, TRACE_DISK_LIMIT)
         try:
             yield target
         finally:
@@ -778,9 +783,9 @@ def _trace_cap_note() -> str:
     return (
         f"lu mock: the execution trace passed "
         f"{TRACE_DISK_LIMIT // (1024 * 1024 * 1024)} GiB on disk, so the "
-        f"binary was stopped there (on Windows the trace cannot be cut as it "
-        f"is written; only its first {TRACE_BYTE_CAP // (1024 * 1024)} MiB "
-        f"are read)\n"
+        f"binary was stopped there (the trace could not be cut as it was "
+        f"written; only its first {TRACE_BYTE_CAP // (1024 * 1024)} MiB are "
+        f"read)\n"
     )
 
 

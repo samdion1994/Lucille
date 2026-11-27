@@ -34,7 +34,11 @@ from lucille.workspace.floorplan.architecture import (
     Descriptions,
     assign_files,
 )
-from lucille.workspace.floorplan.areas import Area, business_areas
+from lucille.workspace.floorplan.areas import (
+    Area,
+    business_areas,
+    extend_areas_with_batch,
+)
 from lucille.workspace.floorplan.batch import (
     BatchModel,
     build_batch,
@@ -90,7 +94,7 @@ PARTS = {
     ),
     "online": Part(
         "online",
-        "Online screens and transactions",
+        "Transactions",
         "ui",
         "CICS definitions and BMS maps: the transactions people start and the "
         "screens they see.",
@@ -110,11 +114,17 @@ PARTS = {
         "library",
         "Shared record layouts and code that programs COPY in.",
     ),
-    "definitions": Part(
-        "definitions",
-        "Database definitions",
+    "db2_databases": Part(
+        "db2_databases",
+        "DB2 databases",
         "data",
-        "DB2 DDL and IMS DBD/PSB members describing the data.",
+        "DB2 DDL definitions describing the tables and databases.",
+    ),
+    "ims_databases": Part(
+        "ims_databases",
+        "IMS databases",
+        "data",
+        "IMS DBD and PSB definitions describing the databases and segments.",
     ),
     "other": Part("other", "Other members", "config", "Members of no other kind."),
 }
@@ -128,9 +138,9 @@ _PART_OF_KIND = {
     "program": "programs",
     "exec": "scripts",
     "copybook": "copybooks",
-    "ddl": "definitions",
-    "dbd": "definitions",
-    "psb": "definitions",
+    "ddl": "db2_databases",
+    "dbd": "ims_databases",
+    "psb": "ims_databases",
 }
 
 #: Outside parts: id -> (label, summary).
@@ -728,14 +738,15 @@ def _assign(
         if f.path not in owner:
             by_part[part_of(f)].append(f)
     for part_id in PARTS:
+        all_members = [f for f in files if part_of(f) == part_id]
         members = by_part.get(part_id)
-        if not members:
+        if not members and not (areas and all_members):
             continue
         part = PARTS[part_id]
-        paths = [f.path for f in members]
+        paths = [f.path for f in (members or [])]
         nodes.append((part.id, None, part.label, part.kind, part.summary, paths))
         owner.update((p, part.id) for p in paths)
-        for child, (label, child_paths) in _children(part_id, members).items():
+        for child, (label, child_paths) in _children(part_id, members or []).items():
             summary = f"{len(child_paths)} members of {part.label.lower()}."
             nodes.append((child, part.id, label, "feature", summary, child_paths))
             owner.update((p, child) for p in child_paths)
@@ -867,9 +878,9 @@ def _what_it_does(graph: dict[str, Any], files: list[ScanFile]) -> str:
         return f"{said}, mapped from a lu scan. {graph['project']['summary']}"
     listed = ", ".join(areas[:-1]) + f" and {areas[-1]}" if len(areas) > 1 else areas[0]
     return (
-        f"{said}. The online work falls into {len(areas)} areas: {listed}. "
-        "Each box on this first screen is one of them; batch jobs, copybooks "
-        "and data definitions sit beside them."
+        f"{said}. The work falls into {len(areas)} business areas: {listed}. "
+        "Each box on this first screen is a business area; the data stores they "
+        "read and update sit beside them."
     )
 
 
@@ -885,6 +896,22 @@ def _project(scan: ScanData, files: list[ScanFile]) -> dict[str, Any]:
         "summary": f"{listed or 'No members'}, mapped from a lu scan.",
         "entrypoints": jobs[:10],
     }
+
+
+def _add_tech_stats(
+    nodes: list[dict[str, Any]],
+    files: list[ScanFile],
+    loc: dict[str, int],
+    lang: dict[str, str],
+) -> None:
+    """Attach ``techStats`` to technical nodes whose files moved to areas."""
+    tech_paths: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        tech_paths[part_of(f)].append(f.path)
+    for node in nodes:
+        all_paths = tech_paths.get(node["id"])
+        if all_paths and len(all_paths) != node["stats"]["files"]:
+            node["techStats"] = _stats(all_paths, loc, lang)
 
 
 def build_graph(
@@ -912,6 +939,7 @@ def build_graph(
     builder.file_links()
     model = build_batch(scan, base)
     builder.dataset_links(model)
+    _add_bms_links(builder, scan, base)
     words = _words(scan, base, model)
     if arch is None:
         owner, raw_nodes = _assign(scan.files, _areas(scan, base, builder, words))
@@ -923,6 +951,8 @@ def build_graph(
         _node(i, parent, label, kind, summary, _stats(paths, loc, lang))
         for i, parent, label, kind, summary, paths in raw_nodes
     ]
+    if arch is None:
+        _add_tech_stats(nodes, scan.files, loc, lang)
     used = builder.links.ends()
     for ext_id, (label, summary) in OUTSIDE.items():
         if f"n:{ext_id}" in used or builder.stores.get(ext_id):
@@ -964,6 +994,7 @@ def build_graph(
         graph["datasets"] = build_datasets(scan, base, builder.by_id, _dataset, notes)
     graph["meta"]["mode"] = default_mode(mode, arch.audience if arch else None)
     graph["code"] = build_code(scan)
+    graph["devres"] = _devres(scan, base)
     graph["rules"], complexity = build_rules(scan)
     if 0 < scan.version < 4:
         notes.append(
@@ -976,19 +1007,240 @@ def build_graph(
     return graph
 
 
+def _add_bms_links(builder: _Builder, scan: ScanData, root: Path) -> None:
+    """Link each BMS screen map to the program(s) sending it, so screens
+    connect directly to their backing programs in Analyst and Developer views."""
+    defined, sends = mapsets(scan, root)
+    for prog_path, names in sends.items():
+        for name in names:
+            bms_path = defined.get(name)
+            if bms_path and bms_path != prog_path:
+                builder.links.add(f"f:{bms_path}", f"f:{prog_path}", "call", name=name)
+
+
+_IMS_FIELD_TYPE = {
+    "C": "Character",
+    "P": "Packed decimal",
+    "X": "Hexadecimal",
+    "F": "Fullword binary",
+    "H": "Halfword binary",
+    "Z": "Zoned decimal",
+}
+_SQL_LEN_RE = re.compile(r"\((\d+)(?:,\s*(\d+))?\)")
+
+
+def _sql_byte_len(data_type: str) -> int:
+    upper = data_type.upper()
+    if "TIMESTAMP" in upper:
+        return 26
+    if "DATE" in upper:
+        return 10
+    if "TIME" in upper:
+        return 8
+    if "SMALLINT" in upper:
+        return 2
+    if "BIGINT" in upper:
+        return 8
+    if "INT" in upper:
+        return 4
+    m = _SQL_LEN_RE.search(upper)
+    if m:
+        n = int(m.group(1))
+        return (n // 2) + 1 if "DEC" in upper or "NUM" in upper else max(1, n)
+    return 8
+
+
+def _read_def_text(root: Path | None, rel: str) -> str:
+    if root is None:
+        return ""
+    path = root / rel
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _psb_views_by_seg(
+    scan: ScanData, root: Path | None
+) -> dict[str, list[dict[str, Any]]]:
+    if root is None:
+        return {}
+    from lucille.defs import api as defs_api
+
+    by_seg: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for f in scan.files:
+        if f.kind != "psb":
+            continue
+        text = _read_def_text(root, f.path)
+        if not text:
+            continue
+        parsed = defs_api.parse_psb(text)
+        for psb in parsed.psbs:
+            psb_name = psb.name or f.name or Path(f.path).stem
+            for pcb in psb.pcbs:
+                for seg in pcb.sensitive_segments:
+                    by_seg[seg.name.upper()].append(
+                        {
+                            "psb": psb_name,
+                            "dbd": pcb.dbdname or "",
+                            "procopt": seg.procopt or pcb.procopt or "",
+                            "fields": [
+                                {"n": sf.name, "start": sf.start or 0}
+                                for sf in seg.fields
+                            ],
+                        }
+                    )
+    return by_seg
+
+
+def _dbd_schemas(
+    text: str, rel: str, psb_views: dict[str, list[dict[str, Any]]]
+) -> dict[str, dict[str, Any]]:
+    if not text:
+        return {}
+    from lucille.defs import api as defs_api
+
+    parsed = defs_api.parse_dbd(text)
+    out: dict[str, dict[str, Any]] = {}
+    for db in parsed.databases:
+        for seg in db.segments:
+            fields = [
+                {
+                    "off": max(0, (fld.start or 1) - 1),
+                    "len": fld.bytes or 0,
+                    "n": fld.name,
+                    "type": _IMS_FIELD_TYPE.get(
+                        (fld.type or "C").upper(), fld.type or "C"
+                    ),
+                    "key": bool(fld.sequence),
+                    "unique": bool(fld.unique),
+                }
+                for fld in seg.fields
+            ]
+            out[seg.name.upper()] = {
+                "kind": "ims",
+                "source": rel,
+                "database": db.name,
+                "parent": seg.parent or "",
+                "bytes": seg.bytes or 0,
+                "fields": fields,
+                "psbs": psb_views.get(seg.name.upper(), []),
+                "text": text[:6000],
+            }
+    return out
+
+
+def _ddl_schemas(text: str, rel: str) -> dict[str, dict[str, Any]]:
+    if not text:
+        return {}
+    from lucille.defs import api as defs_api
+
+    parsed = defs_api.parse_ddl(text)
+    out: dict[str, dict[str, Any]] = {}
+    for tbl in parsed.tables:
+        pk_set = {k.upper() for k in tbl.primary_key}
+        cols = [
+            {
+                "pos": col.position,
+                "n": col.name,
+                "type": col.data_type,
+                "nullable": col.nullable,
+                "pk": col.name.upper() in pk_set,
+                "len": _sql_byte_len(col.data_type),
+            }
+            for col in tbl.columns
+        ]
+        out[tbl.name.upper()] = {
+            "kind": "db2",
+            "source": rel,
+            "pk": list(tbl.primary_key),
+            "columns": cols,
+            "text": text[:6000],
+        }
+    return out
+
+
+def _devres(scan: ScanData, root: Path | None = None) -> list[dict[str, Any]]:
+    """The IMS segments and DB2 tables the definition members declare, with
+    their DBD/PSB or DDL field layouts for the database drill-downs."""
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    psb_views = _psb_views_by_seg(scan, root)
+    for f in scan.files:
+        if f.kind == "dbd":
+            schemas = _dbd_schemas(_read_def_text(root, f.path), f.path, psb_views)
+            for name in f.defines.get("ims_segment", []):
+                if ("ims", name) in seen:
+                    continue
+                seen.add(("ims", name))
+                db = f.name or Path(f.path).stem
+                entry: dict[str, Any] = {
+                    "kind": "ims_segment",
+                    "parent": "ims_databases",
+                    "name": name,
+                    "summary": f"IMS segment of database {db} ({f.path}).",
+                    "file": f.path,
+                }
+                if name.upper() in schemas:
+                    entry["schema"] = schemas[name.upper()]
+                out.append(entry)
+        elif f.kind == "ddl":
+            schemas = _ddl_schemas(_read_def_text(root, f.path), f.path)
+            for name in f.defines.get("table", []):
+                if ("db2", name) in seen or name.upper().startswith("SYSIBM."):
+                    continue
+                seen.add(("db2", name))
+                entry = {
+                    "kind": "db2_table",
+                    "parent": "db2_databases",
+                    "name": name,
+                    "summary": f"DB2 table defined in {f.path}.",
+                    "file": f.path,
+                }
+                if name.upper() in schemas:
+                    entry["schema"] = schemas[name.upper()]
+                out.append(entry)
+    return out
+
+
 def _areas(scan: ScanData, root: Path, builder: _Builder, words: _Words) -> list[Area]:
-    """The business areas of the online programs (``areas.py``)."""
+    """The business areas of the online programs, plus batch jobs and
+    non-screen programs grouped by execution, purpose, or shared data."""
     defined, sends = mapsets(scan, root)
     senders = {
         p: [defined[m] for m in names if m in defined] for p, names in sends.items()
     }
     programs = {f.path for f in scan.files if f.kind == "program"}
     calls: dict[str, set[str]] = defaultdict(set)
+    exec_links: dict[str, set[str]] = defaultdict(set)
+    exec_programs: set[str] = set()
+    data_links: dict[str, set[str]] = defaultdict(set)
     for row in builder.links.as_json():
-        a, b = row["a"][2:], row["b"][2:]
-        if row["k"] == "call" and a in programs and b in programs and a != b:
-            calls[a].add(b)
-    return business_areas(senders, calls, words.titles, words.purposes)
+        a, b = row["a"], row["b"]
+        if a.startswith("f:") and b.startswith("f:"):
+            fa, fb = a[2:], b[2:]
+            if fa != fb:
+                if row["k"] == "call" and fa in programs and fb in programs:
+                    calls[fa].add(fb)
+                if row["k"] == "call" and fb in programs:
+                    exec_programs.add(fa)
+                if row["k"] in ("call", "import"):
+                    exec_links[fa].add(fb)
+                    exec_links[fb].add(fa)
+        elif a.startswith("f:") and b.startswith("n:ext.") and row["k"] == "data":
+            data_links[a[2:]].add(b)
+    areas = business_areas(senders, calls, words.titles, words.purposes)
+    candidates = sorted(
+        f.path
+        for f in scan.files
+        if f.kind == "program"
+        or (f.kind in ("job", "proc") and f.path in exec_programs)
+    )
+    return extend_areas_with_batch(
+        areas, candidates, exec_links, words.purposes, data_links
+    )
 
 
 def _files(
@@ -1020,6 +1272,8 @@ def _files(
             "d": _describe(f, out_kinds[f.path], words),
             "auto": not words.about(f.path),
         }
+        if owner[f.path].startswith("area."):
+            entry["tn"] = part_of(f)
         symbols = _symbols(f, by_source[f.id])
         if symbols:
             entry["s"] = symbols

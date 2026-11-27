@@ -13,6 +13,7 @@ from unittest import mock
 
 import pytest
 
+from lucille.mock.runtime import docker_toolchain
 from lucille.mock.runtime.docker_toolchain import (
     CONTAINER,
     IMAGE,
@@ -21,6 +22,14 @@ from lucille.mock.runtime.docker_toolchain import (
     ensure_toolchain,
     to_container_path,
 )
+
+
+@pytest.fixture(autouse=True)
+def _docker_cli(monkeypatch):
+    """docker as a plain name, so the argv checks below hold with and
+    without Docker installed; test_toolchain_cwd_lookup.py checks the real
+    lookup (#482)."""
+    monkeypatch.setattr(docker_toolchain, "_docker_program", lambda: "docker")
 
 
 def test_constants_have_the_agreed_names():
@@ -618,6 +627,38 @@ def test_race_adoption_runs_again_when_the_winner_s_create_failed(tmp_path):
     run_calls = [c for c in calls if c[:2] == ["docker", "run"]]
     assert len(run_calls) == 2
     assert IMAGE in run_calls[1]
+
+
+def test_a_recreate_after_a_stale_race_winner_is_not_run_again(tmp_path):
+    """The recreate that replaces a stale-image winner does not get a
+    rerun of its own, so a lost race costs at most three `docker run`s."""
+    runs = []
+    inspects = []
+
+    def fake_run(argv, **kwargs):
+        if argv[:2] == ["docker", "inspect"]:
+            inspects.append(argv)
+            if len(inspects) == 2:  # the first race's winner: another image
+                return _completed(argv, stdout="true lucille-gnucobol:deadbeef\n")
+            return _completed(argv, returncode=1, stderr="No such object")
+        if argv[:2] == ["docker", "run"]:
+            runs.append(argv)
+            return _completed(argv, returncode=125, stderr="name already in use")
+        return _completed(argv)
+
+    with (
+        mock.patch(
+            "lucille.mock.runtime.docker_toolchain.subprocess.run", side_effect=fake_run
+        ),
+        mock.patch(
+            "lucille.mock.runtime.docker_toolchain.WORK_ROOT", tmp_path / "work"
+        ),
+        mock.patch("lucille.mock.runtime.docker_toolchain.time.sleep"),
+        pytest.raises(DockerNotAvailableError, match="already in use"),
+    ):
+        ensure_toolchain()
+
+    assert len(runs) == 2  # the lost race, then the recreate; no third
 
 
 def test_race_adoption_gives_up_when_no_container_appears(tmp_path):
@@ -1424,7 +1465,6 @@ def test_docker_exec_output_is_read_in_bounded_memory(monkeypatch) -> None:
 
 
 # Regression: bug hunt round 11.
-from lucille.mock.runtime import docker_toolchain
 
 # --- run_binary: non-UTF-8 and CR bytes in the program's stdout ---------------
 

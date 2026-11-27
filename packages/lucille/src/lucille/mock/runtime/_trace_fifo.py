@@ -95,12 +95,14 @@ class CappedTraceFifo:
         self._close()
 
     def _close(self) -> None:
+        # Removed before its ends close: an open of the path from here on
+        # makes a plain file rather than wait for a reader that is gone.
+        self.fifo.unlink(missing_ok=True)
         with self._fds:
             for fd in (self._read_fd, self._keeper):
                 if fd >= 0:
                     os.close(fd)
             self._read_fd = self._keeper = -1
-        self.fifo.unlink(missing_ok=True)
 
     def _read(self) -> None:
         try:
@@ -112,8 +114,16 @@ class CappedTraceFifo:
             )
             self._close()
         finally:
-            if self._out is not None:
-                self._out.close()
+            self._finish()
+
+    def _finish(self) -> None:
+        if self._out is None:
+            return
+        try:
+            self._out.close()  # flushes: a full disk shows here
+        except OSError as exc:
+            if self.error is None:
+                self.error = f"could not write the trace to {self.path} ({exc})"
 
     def _drain(self) -> None:
         while not (self._done.is_set() and time.monotonic() > self._give_up):

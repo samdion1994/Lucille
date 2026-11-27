@@ -368,6 +368,7 @@ def test_run_binary_watches_the_trace_for_the_disk_limit(
     assert result.stdout == "__LUCILLE__ CASE 001 START\n"
     assert result.stderr.startswith("oops\n")
     assert "2 GiB on disk, so the binary was stopped there" in result.stderr
+    assert "Windows" not in result.stderr
 
 
 def test_without_a_fifo_a_trace_under_the_cap_is_left_whole(
@@ -398,3 +399,77 @@ def test_an_untraced_run_has_no_cap(native, monkeypatch, tmp_path: Path) -> None
     assert "COB_TRACE_FILE" not in seen["env"] or (
         seen["env"]["COB_TRACE_FILE"] == os.environ.get("COB_TRACE_FILE")
     )
+
+
+# -- review follow-ups: the FIFO path is watched too ------------------------
+
+
+@posix
+def test_a_head_whose_close_fails_is_named(monkeypatch, tmp_path: Path, writer) -> None:
+    """A full disk may show only when the head is flushed on close."""
+
+    class Full:
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def close(self) -> None:
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "open", lambda self, mode="r": Full())
+    capped = CappedTraceFifo(tmp_path / "RUN.trace", 1000)
+    with capped as fifo:
+        done = subprocess.run(
+            [sys.executable, str(writer), "5000", fifo], timeout=60, check=False
+        )
+    assert done.returncode == 3
+    assert capped.error is not None
+    assert capped.error.startswith(f"could not write the trace to {capped.path}")
+    assert "No space left on device" in capped.error
+
+
+@posix
+def test_run_binary_watches_the_fifo_path_for_the_disk_limit(
+    native, monkeypatch, tmp_path: Path
+) -> None:
+    seen = {}
+
+    def run(cmd, *, cwd, env, timeout, file_cap):
+        seen.update(env=env, file_cap=file_cap)
+        return 0, b"", b"", 0
+
+    monkeypatch.setattr(native_toolchain, "_run_capped", run)
+    trace = tmp_path / "STUB.trace"
+    native_toolchain.run_binary(tmp_path / "STUB", trace_path=trace)
+    fifo = Path(seen["env"]["COB_TRACE_FILE"])
+    assert fifo.name == "STUB.trace.fifo"
+    assert seen["file_cap"] == (fifo, native_toolchain.TRACE_DISK_LIMIT)
+
+
+@posix
+def test_a_failed_reader_s_plain_file_is_stopped_at_the_disk_limit(
+    native, monkeypatch, tmp_path: Path, writer
+) -> None:
+    """The reader fails before the binary opens the FIFO: the plain file
+    the binary then writes in its place is watched like a Windows trace,
+    and removed after the run."""
+    monkeypatch.setattr(native_toolchain, "TRACE_DISK_LIMIT", 2_000_000)
+    monkeypatch.setattr(
+        CappedTraceFifo, "_drain", lambda self: (_ for _ in ()).throw(OSError("EIO"))
+    )
+    enter = CappedTraceFifo.__enter__
+
+    def enter_then_fail(self) -> str:
+        fifo = enter(self)
+        self._thread.join(5)  # the reader is gone before the binary starts
+        return fifo
+
+    monkeypatch.setattr(CappedTraceFifo, "__enter__", enter_then_fail)
+    trace = tmp_path / "STUB.trace"
+    binary = _stub_binary(tmp_path, writer, -1)
+    started = time.monotonic()
+    result = native_toolchain.run_binary(binary, timeout_seconds=60, trace_path=trace)
+    assert time.monotonic() - started < 30
+    assert result.exit_code == 137
+    assert "GiB on disk, so the binary was stopped there" in result.stderr
+    assert "the trace reader stopped (OSError: EIO)" in result.stderr
+    assert not (tmp_path / "STUB.trace.fifo").exists()

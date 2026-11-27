@@ -7,7 +7,10 @@
   if (!SC) return;
   const G = SC.graph;
   const datasets = (G.datasets || []).filter((d) => d && d.name);
-  if (!datasets.length) return;
+  const imsNodes = (G.nodes || []).filter((n) => n && n.id.startsWith('ext.ims.'));
+  const db2Nodes = (G.nodes || []).filter((n) => n && n.id.startsWith('ext.db2.'));
+  const devres = (G.devres || []).filter((r) => r && r.name);
+  if (!datasets.length && !imsNodes.length && !db2Nodes.length && !devres.length) return;
   const { h, hk } = SC;
   const SERVER = window.FLOORPLAN_SERVER;
   const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
@@ -20,6 +23,16 @@
 #ds-menu .ds-r { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 9px 12px; border-radius: 12px; cursor: pointer; }
 #ds-menu .ds-r:hover, #ds-menu .ds-r.on { background: rgba(var(--ink), .07); }
 #ds-menu .ds-r b { font-weight: 500; display: block; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ds-menu .ds-top { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+#ds-menu .ds-top b { flex: 1; min-width: 0; }
+#ds-menu .ds-tag { flex-shrink: 0; font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: rgba(var(--ink), .08); color: var(--text-2); }
+#ds-menu .ds-tag[data-t="Dataset"] { background: rgba(56, 189, 248, .16); color: #0284c7; }
+#ds-menu .ds-tag[data-t="VSAM"] { background: rgba(167, 139, 250, .16); color: #7c3aed; }
+#ds-menu .ds-tag[data-t="IMS"] { background: rgba(52, 211, 153, .16); color: #059669; }
+#ds-menu .ds-tag[data-t="DB2"] { background: rgba(251, 191, 36, .18); color: #b45309; }
+#ds-menu .ds-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+#ds-menu .ds-pill { border: 0; font: inherit; font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 999px; background: rgba(var(--ink), .06); color: var(--text-2); cursor: pointer; }
+#ds-menu .ds-pill.on { background: var(--accent); color: #fff; }
 #ds-menu .ds-r span { font-size: 11.5px; color: var(--text-3); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #ds-menu .ds-none { padding: 14px 12px; color: var(--text-3); font-size: 12.5px; }
 .ds-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
@@ -61,7 +74,7 @@
   const typeOf = (f) => [f.pic ? 'PIC ' + f.pic : '', f.use || ''].filter(Boolean).join(' ') || (f.cat || '');
   const fileName = (p) => p.split('/').pop();
   const fileRow = (p, extra = '') => SC.exists('f:' + p)
-    ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:var(--n-service)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
+    ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:${SC.colorOf(SC.info('f:' + p))}"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
     : `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span></div>`;
 
   // ---------- the dataset panel ----------
@@ -199,22 +212,68 @@
   document.body.appendChild(menu);
   let btn = null;
   const sub = (d) => d.layouts.length ? `${d.layouts[0].source.member ? 'copybook ' + d.layouts[0].source.member : 'FD ' + d.layouts[0].fd} · ${d.layouts[0].records[0].length} bytes` : 'no record layout found';
+  const VSAM_RE = /(?:^|\.)(?:VSAM|KSDS|ESDS|RRDS|LDS|AIX|PATH)(?:\.|$)/i;
+  const resources = [
+    ...datasets.map((d) => ({
+      id: 'ds:' + d.name,
+      name: d.name,
+      tag: VSAM_RE.test(d.name) ? 'VSAM' : 'Dataset',
+      sub: sub(d),
+      go: () => showDataset(d),
+    })),
+    ...devres.map((r) => ({
+      id: `n:dr.${r.kind}.${r.name}`,
+      name: r.name,
+      tag: r.kind === 'ims_segment' ? 'IMS' : 'DB2',
+      sub: r.summary || (r.kind === 'ims_segment' ? 'IMS segment' : 'DB2 table'),
+      go: () => { closeMenu(); SC.reveal(`n:dr.${r.kind}.${r.name}`); },
+    })),
+    ...imsNodes.filter((n) => !devres.some((r) => r.kind === 'ims_segment' && r.name === n.label)).map((n) => ({
+      id: 'n:' + n.id,
+      name: n.label,
+      tag: 'IMS',
+      sub: n.summary || 'IMS database / segment',
+      go: () => { closeMenu(); SC.reveal('n:' + n.id); },
+    })),
+    ...db2Nodes.filter((n) => !devres.some((r) => r.kind === 'db2_table' && r.name === n.label)).map((n) => ({
+      id: 'n:' + n.id,
+      name: n.label,
+      tag: 'DB2',
+      sub: n.summary || 'DB2 table',
+      go: () => { closeMenu(); SC.reveal('n:' + n.id); },
+    })),
+  ];
+  const resById = new Map(resources.map((r) => [r.id, r]));
+  const presentTags = ['Dataset', 'VSAM', 'IMS', 'DB2'].filter((t) => resources.some((r) => r.tag === t));
+  let activeTag = '';
 
   function renderList(q = '') {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const hit = (d) => !words.length || words.every((w) => `${d.name} ${sub(d)}`.toLowerCase().includes(w));
-    const rows = datasets.filter(hit).slice(0, 200);
+    const hit = (r) => (!activeTag || r.tag === activeTag) && (!words.length || words.every((w) => `${r.name} ${r.tag} ${r.sub}`.toLowerCase().includes(w)));
+    const rows = resources.filter(hit).slice(0, 200);
     const list = menu.querySelector('.ds-l');
-    list.innerHTML = rows.length ? rows.map((d) => `<button class="ds-r" data-dsm="${h(d.name)}"><b>${h(d.name)}</b><span>${h(sub(d))}</span></button>`).join('') : `<div class="ds-none">No dataset matches “${h(q)}”.</div>`;
-    list.querySelectorAll('[data-dsm]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); showDataset(byName.get(b.dataset.dsm)); });
+    list.innerHTML = rows.length
+      ? rows.map((r) => `<button class="ds-r" data-dsm="${hk(r.id)}"><div class="ds-top"><b>${h(r.name)}</b><em class="ds-tag" data-t="${hk(r.tag)}" style="font-style:normal">${h(r.tag)}</em></div><span>${h(r.sub)}</span></button>`).join('')
+      : `<div class="ds-none">No resource matches “${h(q || activeTag)}”.</div>`;
+    list.querySelectorAll('[data-dsm]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); resById.get(b.dataset.dsm)?.go(); });
     list.querySelector('.ds-r')?.classList.add('on');
   }
   function openMenu() {
     document.body.click();
-    menu.innerHTML = '<div class="ds-f"><input id="ds-q" placeholder="Find a dataset…" spellcheck="false" autocomplete="off"></div><div class="ds-l"></div>';
+    activeTag = '';
+    const pills = presentTags.length
+      ? `<div class="ds-pills"><button type="button" class="ds-pill on" data-tag="">All</button>${presentTags.map((t) => `<button type="button" class="ds-pill" data-tag="${hk(t)}">${h(t)}</button>`).join('')}</div>`
+      : '';
+    menu.innerHTML = `<div class="ds-f"><input id="ds-q" placeholder="Find a dataset, VSAM, IMS or DB2 resource…" spellcheck="false" autocomplete="off">${pills}</div><div class="ds-l"></div>`;
     renderList('');
     const input = menu.querySelector('#ds-q');
     input.oninput = () => renderList(input.value);
+    menu.querySelectorAll('.ds-pill').forEach((p) => p.onclick = (ev) => {
+      ev.stopPropagation();
+      activeTag = p.dataset.tag || '';
+      menu.querySelectorAll('.ds-pill').forEach((x) => x.classList.toggle('on', x === p));
+      renderList(input.value);
+    });
     input.onkeydown = (ev) => {
       const rows = [...menu.querySelectorAll('.ds-r')];
       const cur = rows.findIndex((r) => r.classList.contains('on'));
@@ -239,7 +298,7 @@
   }
   function closeMenu() { menu.classList.remove('open'); }
   const isOpen = () => menu.classList.contains('open');
-  btn = SC.addHeaderButton({ id: 'datasets-btn', label: 'Datasets', icon: 'data', title: 'Pick a dataset to see its record layout and generate mock records', onClick: () => (isOpen() ? closeMenu() : openMenu()) });
+  btn = SC.addHeaderButton({ id: 'datasets-btn', label: 'Resources', icon: 'data', title: 'Pick a dataset, VSAM file, IMS segment or DB2 table', onClick: () => (isOpen() ? closeMenu() : openMenu()) });
   window.addEventListener('pointerdown', (ev) => { if (isOpen() && !menu.contains(ev.target) && !btn.contains(ev.target)) closeMenu(); }, true);
   window.addEventListener('keydown', (ev) => {
     if (!isOpen()) return;
@@ -248,11 +307,63 @@
   }, true);
   window.addEventListener('resize', () => { if (isOpen()) place(); });
 
+  const devresById = new Map(devres.map((r) => [`n:dr.${r.kind}.${r.name}`, r]));
+  const sqlColor = (t) => {
+    const u = String(t || '').toUpperCase();
+    if (/DEC|NUM|INT|FLOAT|DOUBLE/.test(u)) return '#2f9e72';
+    if (/DATE|TIME/.test(u)) return '#8a6fd1';
+    return '#4f8fd6';
+  };
+  const imsColor = (f) => f.key ? '#c07a2c' : f.filler ? '#8a8a8a' : '#2f9e72';
+  function devresSchemaHTML(r) {
+    const sc = r && r.schema;
+    if (!sc) return '';
+    if (sc.kind === 'db2' && (sc.columns || []).length) {
+      const cols = sc.columns;
+      const total = Math.max(cols.reduce((s, c) => s + (c.len || 4), 0), 1);
+      const bar = cols.map((c) => `<span style="flex:${c.len || 4} 0 0;background:${sqlColor(c.type)}" title="${h(`${c.n}  ${c.type}${c.pk ? ' · PRIMARY KEY' : ''}${c.nullable ? '' : ' · NOT NULL'}`)}">${(c.len || 4) * 260 / total > 26 ? h(c.n) : ''}</span>`).join('');
+      const rows = cols.map((c) => `<tr><td>${c.pos}</td><td class="n"><span class="ds-sw" style="background:${sqlColor(c.type)}"></span>${h(c.n)}</td><td>${h(c.type)}</td><td>${c.pk ? 'PK' : c.nullable ? 'NULL' : 'NOT NULL'}</td></tr>`).join('');
+      const pkNote = (sc.pk || []).length ? ` · PK: ${sc.pk.join(', ')}` : '';
+      return `<div class="sec"><h3>Table format <span class="c">${cols.length} columns${h(pkNote)}</span></h3>
+        <div class="ds-bar">${bar}</div>
+        <div class="ds-wrap"><table class="ds-t"><thead><tr><th>#</th><th>Column</th><th>Type</th><th>Key / Null</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+        + (sc.text ? `<div class="sec"><h3>DDL definition</h3><pre class="ds-src">${h(sc.text)}</pre></div>` : '');
+    }
+    if (sc.kind === 'ims') {
+      const totalBytes = sc.bytes || (sc.fields || []).reduce((m, f) => Math.max(m, (f.off || 0) + (f.len || 0)), 0) || 1;
+      const segs = [];
+      let cur = 0;
+      const sorted = (sc.fields || []).slice().sort((a, b) => (a.off || 0) - (b.off || 0));
+      for (const f of sorted) {
+        if ((f.off || 0) > cur) segs.push({ off: cur, len: f.off - cur, n: '(data)', type: 'Unmapped bytes', filler: true });
+        segs.push(f);
+        cur = Math.max(cur, (f.off || 0) + (f.len || 0));
+      }
+      if (cur < totalBytes) segs.push({ off: cur, len: totalBytes - cur, n: '(segment data)', type: 'Unkeyed segment bytes', filler: true });
+      const bar = segs.map((f) => `<span style="flex:${Math.max(f.len || 1, 1)} 0 0;background:${imsColor(f)}" title="${h(`${f.n}  ${f.type}  bytes ${(f.off || 0) + 1}–${(f.off || 0) + (f.len || 0)}`)}">${(f.len || 1) * 260 / totalBytes > 28 ? h(f.n) : ''}</span>`).join('');
+      const rows = segs.map((f) => `<tr class="${f.filler ? 'f' : ''}"><td>${(f.off || 0) + 1}</td><td>${f.len || ''}</td><td class="n"><span class="ds-sw" style="background:${imsColor(f)}"></span>${h(f.n)}${f.key ? (f.unique ? ' (SEQ, U)' : ' (SEQ)') : ''}</td><td>${h(f.type)}</td></tr>`).join('');
+      const parentInfo = sc.parent ? ` · parent ${sc.parent}` : ' · root segment';
+      const psbs = (sc.psbs || []).length
+        ? `<div class="sec"><h3>PSB views <span class="c">${sc.psbs.length}</span></h3><div class="ds-wrap"><table class="ds-t"><thead><tr><th>PSB</th><th>PROCOPT</th><th>Sensitive fields</th></tr></thead><tbody>${sc.psbs.map((p) => `<tr><td class="n">${h(p.psb)}</td><td>${h(p.procopt || '—')}</td><td>${p.fields.length ? h(p.fields.map((x) => x.n).join(', ')) : 'All fields'}</td></tr>`).join('')}</tbody></table></div></div>`
+        : '';
+      return `<div class="sec"><h3>Segment format <span class="c">${totalBytes} bytes${h(parentInfo)}</span></h3>
+        <div class="ds-bar">${bar}</div><div class="ds-scale"><span>1</span><span>${totalBytes}</span></div>
+        <div class="ds-wrap"><table class="ds-t"><thead><tr><th>Pos</th><th>Len</th><th>Field</th><th>Type</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+        + psbs
+        + (sc.text ? `<div class="sec"><h3>DBD definition</h3><pre class="ds-src">${h(sc.text)}</pre></div>` : '');
+    }
+    return '';
+  }
+
   // ---------- sections on other panels ----------
   const dsRow = (d) => `<a class="row" data-ds="${h(d.name)}"><span class="dot" style="background:var(--n-data)"></span><span class="rt"><div class="rn" style="font-family:var(--mono);font-size:12.5px">${h(d.name)}</div><div class="rd">${h(sub(d))}</div></span></a>`;
   const bindDs = (el) => el?.querySelectorAll('[data-ds]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); showDataset(byName.get(a.dataset.ds)); }));
   SC.addPanelSection('item', (id) => {
     if (typeof id !== 'string') return null;
+    if (devresById.has(id)) {
+      const html = devresSchemaHTML(devresById.get(id));
+      return html ? { html, top: true } : null;
+    }
     let list = [];
     const node = id.startsWith('n:') ? G.nodes.find((n) => 'n:' + n.id === id) : null;
     if (id === 'n:ext.datasets') list = datasets;

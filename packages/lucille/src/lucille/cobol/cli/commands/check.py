@@ -45,6 +45,7 @@ from typing import Any
 
 from lucille.core.cli_flags import git_revision, is_option_like
 from lucille.core.exit_codes import FAIL_ON_CHOICES
+from lucille.core.paths import find_executable
 from lucille.core.severity import Severity
 from lucille.core.source_io import read_source
 
@@ -90,9 +91,14 @@ class CheckError(Exception):
 
 
 def _git(args: Sequence[str], cwd: str, *, input_bytes: bytes | None = None) -> bytes:
+    # An absolute path: a bare "git" is also looked up in the current folder
+    # (CreateProcess on Windows) and in empty or relative PATH entries.
+    git = find_executable("git", exclude=[Path(cwd)])
+    if git is None:
+        raise CheckError("git is not installed or not on PATH")
     try:
         done = subprocess.run(
-            ["git", *args],
+            [git, *args],
             cwd=cwd,
             input=input_bytes,
             capture_output=True,

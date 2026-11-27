@@ -19,6 +19,7 @@ did not run in either tree is reported, never guessed.
 
 from __future__ import annotations
 
+import errno
 import json
 import re
 import shutil
@@ -32,6 +33,7 @@ from typing import Any
 from lucille.cobol.api import COPYBOOK_SUFFIXES as COBOL_COPYBOOK_SUFFIXES
 from lucille.cobol.api import SOURCE_SUFFIXES as COBOL_SOURCE_SUFFIXES
 from lucille.core.cli_flags import is_option_like
+from lucille.core.paths import find_executable
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
 
@@ -73,9 +75,23 @@ class AppDiff:
         }
 
 
+def _git_program(cwd: Path) -> str:
+    """The absolute path of git, found on PATH outside the current folder
+    and *cwd*: a bare "git" would also be looked up there. Raises
+    FileNotFoundError, as running a missing git would."""
+    git = find_executable("git", exclude=[cwd])
+    if git is None:
+        raise FileNotFoundError(errno.ENOENT, "git is not on PATH", "git")
+    return git
+
+
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False
+        [_git_program(cwd), *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -126,7 +142,7 @@ def restore_base(tree: Path, base: str, keep: list[Path]) -> str | None:
         if env is None:
             return f"git checkout {base} failed: no git index under {tree}"
         done = subprocess.run(
-            ["git", "checkout", "--no-overlay", "-q", base, "--", "."],
+            [_git_program(tree), "checkout", "--no-overlay", "-q", base, "--", "."],
             cwd=str(tree),
             capture_output=True,
             text=True,
