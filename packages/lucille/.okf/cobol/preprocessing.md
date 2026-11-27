@@ -1307,7 +1307,7 @@ must stay inside; the containment test is `lucille.core.paths.is_within_director
 the `PathTraversalError` messages stay cobol's). Tier-2 hits use `_validate_indexed_result` (any configured
 directory, else `PathTraversalError`) because `entry.is_file()` follows
 symlinks. The `..` guard is per path segment, so `weird..name.cpy` is fine.
-Audit finding H6 (`design/cobol/CHANGELOG.md`); pinned by
+Audit finding H6; pinned by
 `tests/cobol/regression/test_open_findings_high_regressions.py::TestH6PathResolverContainment`.
 
 **Suggestions**: `suggest_similar_copybooks` uses `suggestion_extensions`

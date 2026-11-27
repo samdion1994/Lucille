@@ -16,8 +16,7 @@ conditions on boundary-fed fields into solvable constraints
 (`ConstraintExtractor().extract(ast, index, report)` + `domains.solve()`), and
 Phase 7 derives exact expectations (`ConstantFolder().fold(...)` for
 `field_equals`, `count_invocations(...)` for `call_count`). All of them take a
-Phase 1 `ProgramLayoutIndex`. Design:
-`design/cobol/plans/2026-08-02-program-data-generation-design.md`; output shape:
+Phase 1 `ProgramLayoutIndex`. Output shape:
 `design/cobol/fixture-bundle-schema.md`. The rule throughout is "exact by
 construction, or absent": an analysis that cannot be sure reports nothing (or
 an `unsupported` / `unresolved` note), never a guess.
@@ -33,8 +32,7 @@ an `unsupported` / `unresolved` note), never a guess.
 
 ## BoundaryInventoryAnalyzer
 
-Phase 2 of program-scoped test-data generation (the `gen-fixtures` initiative
--- see `design/cobol/plans/2026-08-02-program-data-generation-design.md` and
+Phase 2 of program-scoped test-data generation (see
 `.okf/cobol/generators.md`'s `ProgramLayoutIndex` section, Phase 1). Walks the
 PROCEDURE DIVISION and emits one `Boundary` per mockable statement, using the
 same `(category, key)` convention lucille mock's own `mock_surface` module uses
@@ -265,8 +263,7 @@ attributes through `ClauseAttr`, never a string of their own. Pinned by
 
 ## ConstraintExtractor and domains.solve
 
-Phase 4 of program-scoped test-data generation (the `gen-fixtures` initiative
--- see `design/cobol/plans/2026-08-02-program-data-generation-design.md`). Walks
+Phase 4 of program-scoped test-data generation. Walks
 IF/EVALUATE/SEARCH conditions and PERFORM UNTIL loop guards and, for every
 operand that resolves (via Phase 1's `ProgramLayoutIndex`) to a field a
 boundary actually feeds (per Phase 2's `BoundaryReport`), emits a
@@ -894,8 +891,7 @@ cleaning pass that recombines `NOT`-prefixed operators. Without that, `IF WS-X
 
 ## ConstantFolder
 
-Phase 7 tier 2 of the `gen-fixtures` initiative (see
-`design/cobol/plans/2026-08-02-program-data-generation-design.md`): a single forward
+Phase 7 tier 2 of `gen-fixtures`: a single forward
 walk of a program's entry paragraph chain, seeded by one scenario's own
 mock-supplied inputs, that tracks which data items hold a knowable literal
 value after a MOVE or a simple arithmetic/COMPUTE statement. Wired into
@@ -1322,9 +1318,6 @@ characters, `X'41'` is `A`), and `_is_literal_operand` accepts one (#331).
   which wires these analyses into a `FixtureBundle`
 * `design/cobol/fixture-bundle-schema.md` -- the `Expectation` shapes `call_count` /
   `field_equals` / `stub` produce
-* `design/cobol/plans/2026-08-02-program-data-generation-design.md` and its
-  implementation plan -- the 9-phase `gen-fixtures` plan (this file covers
-  Phases 2, 4 and 7)
 * [flow.md](flow.md) -- `ProgramFlowAnalyzer`, whose branch nodes the
   constraints join on `(line, column)`
 * [../parser.md](../parser.md) -- `_conditions.py`, EVALUATE selectors, SEARCH

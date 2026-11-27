@@ -8,8 +8,7 @@ timestamp: 2026-11-24T00:00:00Z
 
 # Program Fixtures
 
-The `gen-fixtures` initiative's generator side (design:
-`design/cobol/plans/2026-08-02-program-data-generation-design.md`). Phase 1
+Phase 1
 `ProgramLayoutIndex` resolves a program's FD/record/field names to layout
 facts; Phase 3 `ProgramFixtureGenerator` turns it plus Phase 2's
 `BoundaryReport` ([analysis.md](../analysis.md)) into a `FixtureBundle`;
@@ -271,8 +270,7 @@ the internal `_build_fixture`/`_build_call_fixture`/`_status_dict` helpers:
   exists. The flat `witnesses` dict cannot express a branch reachable only
   when a record correlates with the one before it; `ScenarioPlanner` fills
   `row_witnesses` for such an arm (see [Cross-record
-  correlation](#cross-record-correlation)). Design:
-  [docs/plans/2026-09-04-cross-record-correlation-design.md](../../../design/cobol/plans/2026-09-04-cross-record-correlation-design.md).
+  correlation](#cross-record-correlation)).
 * **Sequence length** — `override.sequence_constraints` (matched by
   `(category, key)`) overrides a READ boundary's row count, e.g. the "empty
   input" family's `length=0`. Falls back to `--rows` (READ) / `1` (everything
@@ -994,7 +992,4 @@ conjuncts must hold simultaneously) and lands in `coverage.missed` with
 * [cli.md](../cli.md) — `gen-fixtures`
 * [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md) —
   the full `FixtureBundle` JSON shape, key by key, with a worked example
-* `design/cobol/plans/2026-08-02-program-data-generation-design.md` and
-  `design/cobol/plans/2026-08-02-program-data-generation-implementation.md` — the
-  9-phase plan (Phases 2 and 4 live in [analysis.md](../analysis.md))
 * [history](../history/generators.md) — archived dated notes

@@ -157,8 +157,6 @@ Layout, markers, fixtures and the per-directory breakdown: `.okf/cobol/tests.md`
 
 lucille.cobol ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI runs only lint on push and PR (tests on manual dispatch, see CI/CD above); run the commands above before pushing.
 
-`design/cobol/CHANGELOG.md` is the history of the old `cobol-parser` releases, kept for reference.
-
 ## Code Style and Conventions
 
 - **Formatter and linter**: ruff, one config for the whole package (line length 88, target py311; E501 ignored)

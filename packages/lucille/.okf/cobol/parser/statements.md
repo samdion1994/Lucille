@@ -150,8 +150,7 @@ must stop at a boundary *without consuming it*. The rules:
    ... END-READ`; an out-of-line `PERFORM p UNTIL d` inside `IF ... END-IF`) and
    consume its own (see `parse_size_error_clauses(end_keyword=)`). An unconsumed
    own terminator followed by a period is read as a phantom paragraph.
-5. **Paragraph headers are boundaries (H9, an audit finding recorded in
-   `design/cobol/CHANGELOG.md`).** An ordinary paragraph name is not a
+5. **Paragraph headers are boundaries (audit finding H9).** An ordinary paragraph name is not a
    verb, and `IDENTIFIER .` is grammatically both "last operand of an
    unterminated statement" and "next paragraph header".
    `looks_like_paragraph_boundary()` decides like COBOL does: the identifier

@@ -724,7 +724,7 @@ and `tests/cobol/unit/analysis/move_type_checker/test_operand_forms.py::TestPict
 `FIGURATIVE`) increments it; a caller that wants a real all-clear must check
 `not violations and unresolved_count == 0`, since MOVEs on undeclared
 identifiers (an unexpanded copybook) otherwise read exactly like checked,
-compatible ones (audit finding H5, recorded in `design/cobol/CHANGELOG.md`). Pinned by
+compatible ones (audit finding H5). Pinned by
 `tests/cobol/regression/test_open_findings_high_regressions.py::TestH5MoveTypeCheckerUnresolvedCount`.
 
 **`_is_non_integer_picture` is `decimal_digits > 0`**, the one canonical field:

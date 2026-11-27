@@ -244,7 +244,7 @@ Run: `lu mock run ORDRPROC.cbl --cut ORDRPROC.cut`
 
 The first `EXEC CICS` worked example -- closes the real-world-readiness
 audit's Finding 5 row that CICS was "classified but never proven, no
-example, absent from corpus" (see `design/mock/2026-07-06-real-world-readiness-audit.md`).
+example, absent from corpus".
 A CICS customer-inquiry transaction: `EXEC CICS READ` looks up a customer,
 a plain-COBOL paragraph flags a low balance, `EXEC CICS RETURN` ends the
 transaction.

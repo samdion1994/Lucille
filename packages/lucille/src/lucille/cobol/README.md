@@ -838,7 +838,6 @@ through the whole stack in the test suite; the matrix is in
 | Every subcommand and flag | [.okf/cli.md](../../../.okf/cobol/cli.md) |
 | How the library works, area by area | [.okf/index.md](../../../.okf/cobol/index.md) |
 | What the backend and lu mock rely on | [interface-contract.md](../../../design/cobol/interface-contract.md) |
-| What changed in each release | [CHANGELOG.md](../../../design/cobol/CHANGELOG.md) |
 | Everything under `design/cobol/`, including design plans | [design/cobol/README.md](../../../design/cobol/README.md) |
 
 The `.okf/cobol/` folder is the reference documentation: one topic file per area

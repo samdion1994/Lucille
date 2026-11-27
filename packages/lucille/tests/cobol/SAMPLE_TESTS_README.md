@@ -4,9 +4,9 @@
 
 This directory contains comprehensive tests for all COBOL sample programs. The tests are organized into three categories:
 
-- **Integration Tests** (`integration/test_sample_programs.py`) - End-to-end parsing tests for complete sample programs
-- **Unit Tests** (`unit/test_sample_features.py`) - Tests for specific COBOL language features
-- **Contract Tests** (`contracts/test_sample_api_contracts.py`) - API stability and backward compatibility tests
+- **Integration Tests** (`tests/cobol/integration/test_sample_programs.py`) - End-to-end parsing tests for complete sample programs
+- **Unit Tests** (`tests/cobol/unit/test_sample_features.py`) - Tests for specific COBOL language features
+- **Contract Tests** (`tests/cobol/contracts/test_sample_api_contracts.py`) - API stability and backward compatibility tests
 
 ## Sample Files Tested
 
@@ -50,53 +50,53 @@ The following 18 COBOL sample files are covered by these tests:
 
 ### Run All Sample Tests
 ```bash
-python -m pytest tests/integration/test_sample_programs.py tests/unit/test_sample_features.py tests/contracts/test_sample_api_contracts.py -v
+python -m pytest tests/cobol/integration/test_sample_programs.py tests/cobol/unit/test_sample_features.py tests/cobol/contracts/test_sample_api_contracts.py -v --no-cov
 ```
 
 ### Or use the test runner script
 ```bash
-python tests/test_all_samples.py
+python tests/cobol/test_all_samples.py
 ```
 
 ### Run with Coverage
 ```bash
-python tests/test_all_samples.py coverage
+python tests/cobol/test_all_samples.py coverage
 ```
 
 ### Run Specific Categories
 ```bash
 # Basic features
-python tests/test_all_samples.py category basic
+python tests/cobol/test_all_samples.py category basic
 
 # File operations
-python tests/test_all_samples.py category files
+python tests/cobol/test_all_samples.py category files
 
 # Control flow and arithmetic
-python tests/test_all_samples.py category control
+python tests/cobol/test_all_samples.py category control
 
 # String operations
-python tests/test_all_samples.py category strings
+python tests/cobol/test_all_samples.py category strings
 
 # IBM extensions
-python tests/test_all_samples.py category ibm
+python tests/cobol/test_all_samples.py category ibm
 
 # Advanced features
-python tests/test_all_samples.py category advanced
+python tests/cobol/test_all_samples.py category advanced
 
 # Error recovery
-python tests/test_all_samples.py category errors
+python tests/cobol/test_all_samples.py category errors
 
 # API contracts
-python tests/test_all_samples.py category contracts
+python tests/cobol/test_all_samples.py category contracts
 ```
 
 ### Run Individual Test Files
 ```bash
 # Integration tests
-python -m pytest tests/integration/test_sample_programs.py -v
+python -m pytest tests/cobol/integration/test_sample_programs.py -v --no-cov
 
 # Unit tests
-python -m pytest tests/unit/test_sample_features.py -v
+python -m pytest tests/cobol/unit/test_sample_features.py -v --no-cov
 
 # Contract tests
 python -m pytest tests/contracts/test_sample_api_contracts.py -v

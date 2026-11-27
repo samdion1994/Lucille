@@ -11,8 +11,7 @@ timestamp: 2026-11-24T00:00:00Z
 <!-- okf:external add_tool FastMCP Prompt from_function -->
 
 `lu mcp --root DIR` serves COBOL analysis tools to AI agents over
-the Model Context Protocol, on stdin/stdout. Design and later phases:
-`design/cobol/plans/2026-10-15-mcp-server-design.md`; user guide:
+the Model Context Protocol, on stdin/stdout. User guide:
 `design/cobol/mcp-server.md`. Start with `CobolTools` in `src/lucille/workspace/agent/tools/__init__.py`.
 
 `lucille.workspace.agent` (`src/lucille/workspace/agent/__init__.py`) is the only module
