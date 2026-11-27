@@ -699,6 +699,20 @@ and ignores `env=`, so the tree's own `gcov.exe` / `gdb.exe` were not found
 `run_gcov` ("gcov is not on PATH"), not a bare `gcov` spawn, which
 CreateProcess would also look up in the current folder.
 
+**git, docker and taskkill by absolute path (#482).** The other programs
+lucille mock starts are spawned by full path too: `docker_toolchain._docker_program`
+(every `docker` command: `_docker`, compile, run, gcov, gdb) and git in
+`project/affected.py` and `jobstream/app_diff.py` (`_git_program`) through
+`find_executable` (git with its working folder excluded), `taskkill` from
+System32 (`lucille.core.paths.windows_system_program`). A bare name handed to
+`subprocess` is looked up in the current folder (CreateProcess on Windows)
+and in `.`, empty or relative PATH entries everywhere, so a `git.exe` or
+`docker.exe` in the checkout would run. Not found is what a missing program
+already was for each caller: `affected` gets None, `app_diff` a
+FileNotFoundError, `_docker` and `start_gdb_session` raise
+DockerNotAvailableError, compile / run / gcov return a failed result ("docker
+is not on PATH").
+
 **Windows tree.** Verified 2026-10-25 with the build the Chocolatey
 `gnucobol` package (3.2.0.20240515) downloads: Arnold Trembley's 32-bit MinGW
 GC32-BDB (gcc 9.2, gcov, gdb, BDB, GMP, cJSON; no libxml2). It keeps

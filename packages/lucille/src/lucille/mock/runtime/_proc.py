@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from lucille.core.paths import windows_system_program
+
 #: Seconds `kill_tree` gives `taskkill /T` before killing the process alone.
 _TASKKILL_TIMEOUT = 10
 
@@ -326,7 +328,7 @@ def kill_tree(proc: subprocess.Popen[Any]) -> None:
     if sys.platform == "win32":
         try:
             subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                [windows_system_program("taskkill"), "/F", "/T", "/PID", str(proc.pid)],
                 capture_output=True,
                 check=False,
                 timeout=_TASKKILL_TIMEOUT,

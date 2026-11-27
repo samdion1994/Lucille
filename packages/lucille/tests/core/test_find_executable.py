@@ -8,7 +8,7 @@ import stat
 import sys
 from pathlib import Path
 
-from lucille.core.paths import find_executable
+from lucille.core.paths import find_executable, windows_system_program
 
 _NAME = "lucilleprog"
 
@@ -96,3 +96,17 @@ def test_a_name_with_a_folder_part_is_looked_up_as_given(tmp_path, monkeypatch):
     assert _same(find_executable(str(tmp_path / "bin" / _NAME)), real)
     monkeypatch.chdir(tmp_path)
     assert _same(find_executable(os.path.join("bin", _NAME)), real)
+
+
+def test_windows_system_program_is_under_system32(monkeypatch):
+    root = os.path.join(os.sep, "WinRoot")
+    monkeypatch.setenv("SystemRoot", root)
+    assert windows_system_program("taskkill") == os.path.join(
+        root, "System32", "taskkill.exe"
+    )
+
+
+def test_windows_system_program_without_systemroot(monkeypatch):
+    monkeypatch.delenv("SystemRoot", raising=False)
+    found = windows_system_program("taskkill")
+    assert found.endswith("taskkill.exe") and "System32" in found

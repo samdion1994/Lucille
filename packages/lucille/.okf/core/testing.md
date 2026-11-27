@@ -12,7 +12,7 @@ timestamp: 2026-11-26
 (`find_executable`: a program in the current folder is not found, with the
 `shutil.which` premise checked on Windows; the current folder named on `PATH`,
 empty, relative and excluded entries skipped; quoted entries; a name with a
-folder part as given), `test_discovery.py`,
+folder part as given; `windows_system_program` under System32), `test_discovery.py`,
 `test_config.py` (including the `lucille.config` shim; `dump_toml` on
 non-ASCII keys and `None` values, #75; `migrate_command` runs
 through the controller in `tests/cli/test_controller.py`), `test_legacy_yaml.py`

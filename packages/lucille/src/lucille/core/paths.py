@@ -8,7 +8,12 @@ import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
-__all__ = ["find_executable", "is_within_directory", "library_dir_within"]
+__all__ = [
+    "find_executable",
+    "is_within_directory",
+    "library_dir_within",
+    "windows_system_program",
+]
 
 
 def is_within_directory(path: Path, anchor: Path) -> bool:
@@ -78,3 +83,12 @@ def find_executable(
         if where != cwd and not any(where.is_relative_to(s) for s in skipped):
             return os.path.abspath(found)
     return None
+
+
+def windows_system_program(name: str) -> str:
+    """The absolute path of the Windows program *name* (``taskkill``) in
+    ``%SystemRoot%\\System32``, never looked up on PATH: a bare name handed
+    to ``subprocess`` would also be searched for in the current folder (by
+    CreateProcess) and in empty or relative PATH entries."""
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return os.path.join(root, "System32", f"{name}.exe")

@@ -5,6 +5,7 @@ so a taskkill that is missing, denied or stuck must not leave it alive."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -25,6 +26,7 @@ class _FakeProc:
 @pytest.fixture
 def windows(monkeypatch):
     monkeypatch.setattr(_proc.sys, "platform", "win32")
+    monkeypatch.setenv("SystemRoot", os.path.join(os.sep, "Windows"))
 
 
 @pytest.mark.parametrize(
@@ -48,7 +50,10 @@ def test_the_process_is_killed_whatever_taskkill_did(monkeypatch, windows, failu
     proc = _FakeProc()
     native_toolchain.kill_tree(proc)  # type: ignore[arg-type]
 
-    assert calls[0][0] == ["taskkill", "/F", "/T", "/PID", "4242"]
+    # From System32 by absolute path: a bare name is also looked up in the
+    # current folder and in relative PATH entries (#482).
+    taskkill = os.path.join(os.sep, "Windows", "System32", "taskkill.exe")
+    assert calls[0][0] == [taskkill, "/F", "/T", "/PID", "4242"]
     assert calls[0][1]["timeout"] == _proc._TASKKILL_TIMEOUT
     assert proc.killed
 
