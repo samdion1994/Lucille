@@ -443,8 +443,10 @@ Windows containers and cannot build the Linux image.
 write their trace as fast as they can: through the FIFO (POSIX only) the
 head is kept, the writer is never cut off and keeps its exit status, a
 short trace is kept whole, a looping one times out with its head, a head
-that cannot be written is named and the rest drained, a reader that fails
-closes the pipe rather than block the binary; the file-size watch (every
+that cannot be written (or closed) is named and the rest drained, a reader
+that fails closes the pipe rather than block the binary, and the plain file
+a binary writes once a failed reader removed the FIFO is stopped at
+`TRACE_DISK_LIMIT` (patched small) and removed; the file-size watch (every
 platform) stops the writer at its limit, lets a short file through and
 still times out; without a FIFO (`_TRACE_FIFO` off, or `mkfifo` failing)
 run_binary lets a long trace run to the end, cuts it back after a run or
