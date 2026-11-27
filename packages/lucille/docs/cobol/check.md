@@ -9,18 +9,40 @@ Checks that report problems a compiler would not catch.
 Finds `PERFORM`/`GO TO` cycles and self-calling `CALL`s that could loop forever.
 
 ```bash
-lu cobol check recursion tests/cobol/samples/lineage/WRITER.cbl
+lu cobol check recursion examples/cobol/cobol/CM101M.CBL
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
-  "risks": [],
+  "source_file": "examples/cobol/cobol/CM101M.CBL",
+  "program_id": "CM101M",
+  "risks": [
+    {
+      "mechanism": "GOTO",
+      "severity": "MEDIUM",
+      "explanation": "LOG-MSG -> LOG-MSG forms a GO TO cycle, but at least one paragraph in the loop (or in a loop it shares paragraphs with) also has another way out (a branch to a paragraph outside them, or a program-terminating statement) -- confirm that path is actually reachable before ruling out an infinite loop.",
+      "procedures": [
+        "LOG-MSG"
+      ],
+      "has_escape": true
+    },
+    {
+      "mechanism": "MIXED",
+      "severity": "MEDIUM",
+      "explanation": "LOG-INIT -> LOG-MSG -> LOG-MSG-01 -> LOG-INIT forms a PERFORM/GO TO cycle...",
+      "procedures": [
+        "LOG-INIT",
+        "LOG-MSG",
+        "LOG-MSG-01"
+      ],
+      "has_escape": true
+    },
+...
+  ],
   "summary": {
-    "risk_count": 0,
+    "risk_count": 5,
     "high_severity_count": 0
   },
   "caveats": []
@@ -32,31 +54,40 @@ lu cobol check recursion tests/cobol/samples/lineage/WRITER.cbl
 Checks that the source and target of each `MOVE` are compatible kinds of data (for example, text moved into a number).
 
 ```bash
-lu cobol check move-types tests/cobol/samples/lineage/WRITER.cbl
+lu cobol check move-types examples/mock/real-world/INTCALC/INTCALC.cbl
 ```
 
-**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 35-38:
+**Input:** [`examples/mock/real-world/INTCALC/INTCALC.cbl`](../../examples/mock/real-world/INTCALC/INTCALC.cbl), line 239:
 
 ```cobol
-           MOVE CORRESPONDING WS-REC TO OUT-REC
-           MOVE WS-ACCT TO OUT-ACCT
-           MOVE WS-AMT TO OUT-AMT
-           MOVE WS-FEE TO OUT-FEE
+           MOVE HV-STMT-CYCLE TO WS-STMT-DAY
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
+  "source_file": "examples/mock/real-world/INTCALC/INTCALC.cbl",
+  "program_id": "INTCALC",
   "error_count": 0,
-  "warning_count": 0,
-  "unresolved_count": 0,
+  "warning_count": 1,
+  "unresolved_count": 5,
   "unresolved_function_count": 0,
-  "violations": [],
-  "caveats": []
-}
+  "violations": [
+    {
+      "kind": "WARNING",
+      "source": "HV-STMT-CYCLE",
+      "target": "WS-STMT-DAY",
+      "source_category": "ALPHANUMERIC",
+      "target_category": "NUMERIC",
+      "location": {
+        "line": 239,
+        "column": 5
+      },
+      "message": "Suspicious MOVE: moving ALPHANUMERIC item 'HV-STMT-CYCLE' to NUMERIC item 'WS-STMT-DAY' may lose data or cause runtime error"
+    }
+  ],
+...
 ```
 
 ## `lu cobol check linkage`
@@ -281,6 +312,39 @@ lu cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
       "program": "WRITER",
       "qualified_name": "WS-FEE",
 ...
+    }
+  ],
+  "programs": ["READER", "SUBPGM", "WRITER"],
+  "summary": {"findings": 6, "error": 2, "warning": 2, "info": 2},
+  "findings": [
+    {
+      "kind": "truncation",
+      "severity": "error",
+      "program": "SUBPGM",
+      "field": "LK-FEE",
+      "message": "the value reaches a field holding 5 integer + 2 decimal digits; the new PICTURE carries 7 integer + 2 decimal digits: loses high-order digits",
+      "line": 11,
+      "statement": "PROCEDURE DIVISION USING"
+    },
+    {
+      "kind": "truncation",
+      "severity": "error",
+      "program": "WRITER",
+      "field": "OUT-REC.OUT-FEE",
+      "message": "the value reaches a field holding 5 integer + 2 decimal digits; the new PICTURE carries 7 integer + 2 decimal digits: loses high-order digits",
+      "line": 38,
+      "statement": "MOVE"
+    },
+    {
+      "kind": "layout",
+      "severity": "warning",
+      "program": "SUBPGM",
+      "field": "LK-FEE",
+      "message": "LINKAGE parameter 2, passed WS-FEE by WRITER: WS-FEE grows from 7 to 9 bytes, and LK-FEE still describes the old layout"
+    },
+...
+  ]
+}
 ```
 
 ## `lu cobol check records`
@@ -288,8 +352,9 @@ lu cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
 Compares two record files field by field through a copybook (expected against actual output of a batch run).
 
 ```bash
-lu cobol generate data tests/cobol/samples/copybooks/CUSTOMER.cpy --format record --rows 2 --seed 1 -o CUSTOMER.bin
-lu cobol check records CUSTOMER.bin CUSTOMER.bin --copybook tests/cobol/samples/copybooks/CUSTOMER.cpy
+lu cobol generate data tests/cobol/samples/copybooks/CUSTOMER.cpy --format record --rows 2 --seed 1 -o expected.bin
+lu cobol generate data tests/cobol/samples/copybooks/CUSTOMER.cpy --format record --rows 2 --seed 2 -o actual.bin
+lu cobol check records expected.bin actual.bin --copybook tests/cobol/samples/copybooks/CUSTOMER.cpy
 ```
 
 **Input:** [`tests/cobol/samples/copybooks/CUSTOMER.cpy`](../../tests/cobol/samples/copybooks/CUSTOMER.cpy), lines 1-8:
@@ -310,6 +375,15 @@ lu cobol check records CUSTOMER.bin CUSTOMER.bin --copybook tests/cobol/samples/
 ```text
 compare CUSTOMER-RECORD (view CUSTOMER-RECORD), by position, comparing values
 expected: 2 records, actual: 2 records
-files are equal
+matched 0, changed 2, missing 0, extra 0
+
+CHANGED  expected record 1; actual record 1
+  CUSTOMER-ID    @0+8  expected '380941'  actual '132386'
+  CUSTOMER-NAME  @8+40  expected 'THOMAS BROWN'  actual 'DAVID ANDERSON'
+  STREET         @48+30  expected '6521 LAKE VIEW DR'  actual '6993 MAPLE DR'
+  CITY           @78+20  expected 'DENVER'  actual 'PHILADELPHIA'
+  STATE          @98+2  expected 'OH'  actual 'PA'
+  ZIP            @100+5  expected '71089'  actual '46900'
+...
 ```
 

@@ -364,7 +364,7 @@ lu cobol analyze codebase-graph tests/cobol/samples/lineage
 Lists the programs that include a copybook, directly or through other copybooks.
 
 ```bash
-lu cobol analyze copybook-impact CUSTREC examples/mock/custprog
+lu cobol analyze copybook-impact CUSTREC examples/mock/custprog --copybook-path examples/mock/custprog/copybooks
 ```
 
 **Output:**
@@ -377,16 +377,24 @@ lu cobol analyze copybook-impact CUSTREC examples/mock/custprog
   ],
   "transitive_programs": [],
   "chains": [],
-  "fields": [],
-  "unresolved": [
-    "member CUSTREC was not resolved to a file, so the data items it contributes are unknown"
+  "fields": [
+    "CUST-ID",
+    "CUST-NAME",
+    "CUSTREC"
   ],
-  "caveats": [
-    "member CUSTREC was not resolved to a file, so the data items it contributes are unknown"
+  "unresolved": [],
+  "caveats": [],
+  "paths": [
+    "examples/mock/custprog/copybooks/CUSTREC.CPY"
   ],
-  "paths": [],
   "summary": {
-...
+    "direct_count": 1,
+    "transitive_count": 0,
+    "program_count": 1,
+    "field_count": 3,
+    "unresolved_count": 0
+  }
+}
 ```
 
 ## `lu cobol analyze unused`

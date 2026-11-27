@@ -2,7 +2,7 @@
 
 One example for every `lu` command: what it does, the command to run, a sample input and the output it printed.
 
-New here? Start with [Getting started](getting-started.md): the command line, the Python API, MCP and configuring your environment.
+New here? Start with [Getting started](getting-started.md): the command line, the Python API, MCP and configuring your environment. For CI pipelines, GitHub Actions and pre-commit hooks, see [Using Lucille in CI](ci.md).
 
 ## How to read the examples
 

@@ -55,19 +55,27 @@ cd examples/mock/raterte
 lu mock init RATERTE.cbl -o NEW.cut --seed 1
 ```
 
-**Input:** [`examples/mock/raterte/RATERTE.cut`](../../examples/mock/raterte/RATERTE.cut), lines 1-10:
+**Input:** [`examples/mock/raterte/RATERTE.cbl`](../../examples/mock/raterte/RATERTE.cbl), lines 13-29:
 
-```text
-TESTSUITE "RATERTE dynamic rate-program routing"
+```cobol
+       0000-MAIN.
+           PERFORM 1000-SELECT-RATE-PROGRAM
+           CALL WS-PGM-NAME USING WS-BALANCE WS-RATE
+           COMPUTE WS-INTEREST = WS-BALANCE * WS-RATE
+           .
 
-*> One bare-key MOCK CALL WS-PGM-NAME directive dispatches the whole
-*> program on the runtime identifier value set by 1000-SELECT-RATE-
-*> PROGRAM -- the CALL statement itself is spliced out entirely, so
-*> STDRATE/PRMRATE/VIPRATE never need to exist as real subprograms.
-
-TESTCASE "standard tier routes to STDRATE and applies its rate"
-    MOVE "STD" TO WS-ACCT-TIER
-    MOVE 10000.00 TO WS-BALANCE
+       1000-SELECT-RATE-PROGRAM.
+           EVALUATE WS-ACCT-TIER
+               WHEN "STD"
+                   MOVE "STDRATE" TO WS-PGM-NAME
+               WHEN "PRM"
+                   MOVE "PRMRATE" TO WS-PGM-NAME
+               WHEN "VIP"
+                   MOVE "VIPRATE" TO WS-PGM-NAME
+               WHEN OTHER
+                   MOVE "STDRATE" TO WS-PGM-NAME
+           END-EVALUATE
+           .
 ```
 
 **Output:**
