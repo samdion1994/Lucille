@@ -1,0 +1,454 @@
+"""`lucille mock app init` / `lucille mock app run`: map a whole batch application
+module and run it end to end (`lucille.mock.jobstream.app`)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any
+
+from lucille.core.cli_flags import git_revision
+from lucille.core.exit_codes import FINDINGS, OK, USAGE
+from lucille.mock.cli._args import add_copybook_path, add_format
+from lucille.mock.cli._common import INCOMPLETE, _write_report_file
+
+
+def _paths(values: list[str] | None) -> list[Path] | None:
+    return [Path(v) for v in values] if values else None
+
+
+def _cmd_app_init(args: argparse.Namespace) -> int:
+    """`lucille mock app init`: 0 written, 2 bad arguments."""
+    root = Path(args.root)
+    if not root.is_dir():
+        print(f"lucille mock app init: no such folder {root}", file=sys.stderr)
+        return USAGE
+    output = Path(args.output) if args.output else root / "app.toml"
+    if output.exists() and not args.force:
+        print(
+            f"lucille mock app init: {output} exists (use --force to replace it)",
+            file=sys.stderr,
+        )
+        return USAGE
+    order = [
+        name.strip()
+        for part in args.order or []
+        for name in part.split(",")
+        if name.strip()
+    ]
+    try:
+        app = _map(args, root, order)
+    except ValueError as exc:
+        print(f"lucille mock app init: {exc}", file=sys.stderr)
+        return USAGE
+    if not app.jobs:
+        print(f"lucille mock app init: no JCL job under {root}", file=sys.stderr)
+        return USAGE
+    return _report_init(app, output, args.inputs)
+
+
+def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
+    from lucille.mock.jobstream.app import map_application
+
+    return map_application(
+        root,
+        jcl=_paths(args.jcl),
+        src=_paths(args.src),
+        copybook_paths=_paths(args.copybook_path),
+        proclib=_paths(args.proclib),
+        inputs_dir=Path(args.inputs),
+        expected_dir=Path(args.expected),
+        rows=args.rows,
+        seed=args.seed,
+        command=None if args.no_mocks else args._cli_main,
+        scenario_inputs=not args.random_inputs,
+        probes=not args.no_probes,
+        order=order,
+    )
+
+
+def _report_init(app: Any, output: Path, inputs: str) -> int:
+    from lucille.mock.jobstream.app import write_app_toml
+
+    write_app_toml(app, output)
+    mocks = sum(len(p.mocks) for p in app.programs)
+    tables = sorted({t for p in app.programs for t in p.db2_tables})
+    print(f"wrote {output}")
+    print(
+        f"  {len(app.jobs)} jobs in run order, {len(app.inputs)} datasets from outside, "
+        f"{len(app.outputs)} results"
+    )
+    print(
+        f"  {len(app.programs)} programs with source ({mocks} resource mocks, "
+        f"{len(tables)} DB2 tables), {len(app.stubs)} programs with no source stubbed"
+    )
+    probed = [f"{p.name} {dd}" for p in app.programs for dd in sorted(p.probes)]
+    if probed:
+        print(
+            f"  {len(probed)} probe files (scenario records each program also reads "
+            f"where an earlier stage feeds it): {', '.join(probed)}"
+        )
+    written = [i.dataset for i in app.inputs if i.generate == "scenarios"]
+    if written:
+        print(
+            f"  wrote {len(written)} outside datasets from lucille cobol's fixture "
+            f"scenarios into {inputs}: {', '.join(written)}"
+        )
+    members = [i.dataset for i in app.inputs if i.generate == "member"]
+    if members:
+        print(
+            f"  copied {len(members)} control-library members into {inputs}: "
+            + ", ".join(members)
+        )
+    if app.order:
+        print(f"  run order: {', '.join(app.order)}")
+    for note in app.notes:
+        print(f"  note: {note}")
+    print("next: lucille mock app run --record, then lucille mock app run")
+    return OK
+
+
+def _cmd_app_run(args: argparse.Namespace) -> int:
+    """`lucille mock app run`: 0 passed / recorded, 1 failed, 3 incomplete."""
+    from lucille.core.output import render
+    from lucille.mock.jobstream.app import (
+        format_app_console,
+        load_app_toml,
+        run_application,
+    )
+
+    path = Path(args.app)
+    if path.is_dir():
+        path = path / "app.toml"
+    if not path.is_file():
+        print(
+            f"lucille mock app run: no {path} (write one with lucille mock app init)",
+            file=sys.stderr,
+        )
+        return USAGE
+    app = load_app_toml(path)
+
+    def progress(text: str) -> None:
+        if not args.quiet:
+            print(text, file=sys.stderr, flush=True)
+
+    report = run_application(
+        app,
+        record=args.record,
+        command=args._cli_main,
+        work_dir=Path(args.work_dir) if args.work_dir else None,
+        keep=args.keep,
+        only=args.job or None,
+        progress=progress,
+    )
+    print(format_app_console(report))
+    if args.json_report:
+        _write_report_file(
+            "app run",
+            "--json-report",
+            args.json_report,
+            render(report),
+        )
+    verdict = report.get("verdict")
+    if verdict in ("passed", "recorded"):
+        return OK
+    if verdict == "failed":
+        return FINDINGS
+    return INCOMPLETE
+
+
+def _cmd_app_diff(args: argparse.Namespace) -> int:
+    """`lucille mock app diff`: 0 ran (whatever differs), 2 bad arguments or the
+    module could not be run. As a hook it never blocks the prompt: any
+    problem exits 0 with nothing added."""
+    import json
+    import os
+
+    from lucille.core.output import emit
+    from lucille.mock.jobstream.app_diff import (
+        app_diff,
+        asks_about_datasets,
+        cached_answer,
+        change_fingerprint,
+        changed_sources,
+        changed_tracked_files,
+        format_app_diff,
+        git_top,
+        job_members,
+        order_from_text,
+        store_answer,
+    )
+
+    if args.hook:
+        if os.environ.get("LUCILLE_MOCK_APP_DIFF_HOOK", "on") == "off":
+            return OK
+        try:
+            event = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            return OK
+        if not isinstance(event, dict):
+            return OK
+        prompt = str(event.get("prompt") or "")
+        root = Path(args.root if args.root != "." else event.get("cwd") or ".")
+        top = git_top(root) if prompt and asks_about_datasets(prompt) else None
+        files = changed_tracked_files(top, args.base) if top else None
+        if not files or not changed_sources(files):
+            return OK
+        jobs = job_members(root)
+        if not jobs:
+            return OK
+        order = _order(args) or order_from_text(prompt, jobs)
+        key = change_fingerprint(top, args.base, order) if top else None
+        text = cached_answer(top, key) if top and key else None
+        if text:
+            _print_hook_context(text)
+            return OK
+    else:
+        root = Path(args.root)
+        order = _order(args)
+        top = key = None
+    try:
+        diff = app_diff(
+            root,
+            base=args.base,
+            inputs=args.inputs,
+            order=order,
+            command=args._cli_main,
+            work_dir=Path(args.work_dir) if args.work_dir else None,
+            keep=args.keep,
+            progress=(
+                None
+                if args.quiet or args.hook
+                else (lambda text: print(text, file=sys.stderr, flush=True))
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 -- a hook never blocks on its own bug
+        if not args.hook:
+            raise
+        print(
+            f"lucille mock app diff --hook: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return OK
+    text = format_app_diff(diff)
+    if args.hook:
+        if diff.problem is None:
+            if top and key:
+                store_answer(top, key, text)
+            _print_hook_context(text)
+        return OK
+    if args.json:
+        emit(diff.to_dict())
+    else:
+        print(text)
+    # 2 here means the comparison could not be made (`diff.problem`), the
+    # same value as a usage error.
+    return USAGE if diff.problem else OK
+
+
+#: What the hook tells the agent about its output.
+HOOK_PREAMBLE = (
+    "lucille mock ran this checkout's whole batch with GnuCOBOL before you "
+    "started: every job in order on the module's own input data, once at HEAD "
+    "and once with the uncommitted change, comparing every dataset the jobs "
+    "write. Its list is what the change does to the run. Answer with it; "
+    "read the source only for a step it says did not run.\n\n"
+)
+
+
+def _print_hook_context(text: str) -> None:
+    from lucille.core.output import emit
+
+    emit(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": HOOK_PREAMBLE + text,
+            }
+        },
+        indent=0,
+    )
+
+
+def _order(args: argparse.Namespace) -> list[str]:
+    return [
+        name.strip()
+        for part in args.order or []
+        for name in part.split(",")
+        if name.strip()
+    ]
+
+
+def register_app(
+    subparsers: argparse._SubParsersAction[Any],
+) -> None:
+    """Add `lucille mock app init|run|diff` to the top-level parser."""
+    app_parser = subparsers.add_parser(
+        "app",
+        help=(
+            "Map a whole batch application (every job, program and outside "
+            "dataset, in run order, with every mock in one app.toml) and run it end to end"
+        ),
+    )
+    actions = app_parser.add_subparsers(dest="app_command", metavar="<action>")
+    app_parser.set_defaults(func=lambda _args: (app_parser.print_help(), 2)[1])
+
+    init = actions.add_parser(
+        "init",
+        help=(
+            "Find every job, PROC library, program and copybook folder, order the jobs "
+            "by the datasets they hand each other, and write app.toml"
+        ),
+    )
+    init.add_argument(
+        "root", nargs="?", default=".", help="The application's folder (default: .)"
+    )
+    init.add_argument("-o", "--output", help="Where to write (default: ROOT/app.toml)")
+    init.add_argument(
+        "--jcl",
+        action="append",
+        help="JCL folder (repeatable; default: found under ROOT)",
+    )
+    init.add_argument(
+        "--src",
+        action="append",
+        help="COBOL source folder (repeatable; default: found under ROOT)",
+    )
+    add_copybook_path(init, "copybook folder (repeatable; default: found under ROOT)")
+    init.add_argument(
+        "--proclib",
+        action="append",
+        help="PROC / INCLUDE library folder (repeatable; default: every folder of JOB-less JCL members)",
+    )
+    init.add_argument(
+        "--inputs",
+        default="app/inputs",
+        help="Folder of the datasets from outside the module (default: app/inputs)",
+    )
+    init.add_argument(
+        "--expected",
+        default="app/expected",
+        help="Folder the recorded datasets go in (default: app/expected)",
+    )
+    init.add_argument(
+        "--rows", type=int, default=10, help="Records per generated input (default: 10)"
+    )
+    init.add_argument("--seed", type=int, default=0, help="Seed for generated values")
+    init.add_argument(
+        "--no-mocks",
+        action="store_true",
+        help="Do not generate each program's mock bodies (faster; the run then uses the generated placeholders)",
+    )
+    init.add_argument(
+        "--random-inputs",
+        action="store_true",
+        help=(
+            "Do not write the outside datasets from lucille cobol's fixture scenarios "
+            "(both arms of each IF on the input, boundary values); run --record then "
+            "generates random records from the layout"
+        ),
+    )
+    init.add_argument(
+        "--no-probes",
+        action="store_true",
+        help=(
+            "Do not give programs that read a dataset made inside the module probe "
+            "records (lucille cobol scenarios for the program, appended to what it "
+            "reads in every run)"
+        ),
+    )
+    init.add_argument(
+        "--order",
+        action="append",
+        metavar="JOB,JOB,...",
+        help=(
+            "The jobs the run runs, in this order (a job named twice runs twice), "
+            "instead of every job once in dataset order; written to app.toml"
+        ),
+    )
+    init.add_argument(
+        "--force", action="store_true", help="Replace an existing app.toml"
+    )
+    init.set_defaults(func=_cmd_app_init)
+
+    run = actions.add_parser(
+        "run",
+        help=(
+            "Run every job in order, passing datasets from job to job; --record writes "
+            "what each job wrote, a later run compares"
+        ),
+    )
+    run.add_argument(
+        "app", nargs="?", default="app.toml", help="The app.toml (default: ./app.toml)"
+    )
+    run.add_argument(
+        "--record",
+        action="store_true",
+        help="Write each job's datasets to expected/<JOB>/ (and generate missing outside inputs) instead of comparing",
+    )
+    run.add_argument(
+        "--job",
+        action="append",
+        help="Run only this job (repeatable; the others are skipped)",
+    )
+    run.add_argument("--json-report", help="Write the app report as JSON here")
+    run.add_argument(
+        "--work-dir", help="Folder the run's catalog and step suites go in"
+    )
+    run.add_argument(
+        "--keep", action="store_true", help="Keep the work folder (for debugging)"
+    )
+    run.add_argument(
+        "-q", "--quiet", action="store_true", help="Do not print each job as it starts"
+    )
+    run.set_defaults(func=_cmd_app_run)
+
+    diff = actions.add_parser(
+        "diff",
+        help=(
+            "Run the whole module at a base revision and with the work tree's "
+            "uncommitted changes, in scratch copies, and name each dataset that differs"
+        ),
+    )
+    diff.add_argument(
+        "root", nargs="?", default=".", help="The application's folder (default: .)"
+    )
+    diff.add_argument(
+        "--base",
+        default="HEAD",
+        type=git_revision,
+        help="The revision to compare with (default: HEAD)",
+    )
+    diff.add_argument(
+        "--inputs",
+        help=(
+            "Folder of the datasets from outside the module, when there is no "
+            "app.toml (default: the first of app/inputs, data, inputs that exists)"
+        ),
+    )
+    diff.add_argument(
+        "--order",
+        action="append",
+        metavar="JOB,JOB,...",
+        help="The jobs to run, in this order, when there is no app.toml",
+    )
+    add_format(diff, "Print the result as JSON")
+    diff.add_argument(
+        "--hook",
+        action="store_true",
+        help=(
+            "Read a Claude Code UserPromptSubmit event on stdin; when the prompt asks "
+            "about datasets and a COBOL, copybook or JCL member has uncommitted "
+            "changes, run and hand the result to Claude (a job list in the prompt, "
+            "A, B, C, sets the order)"
+        ),
+    )
+    diff.add_argument("--work-dir", help="Folder the scratch copies and runs go in")
+    diff.add_argument(
+        "--keep", action="store_true", help="Keep the scratch folder (for debugging)"
+    )
+    diff.add_argument(
+        "-q", "--quiet", action="store_true", help="Do not print progress"
+    )
+    diff.set_defaults(func=_cmd_app_diff)

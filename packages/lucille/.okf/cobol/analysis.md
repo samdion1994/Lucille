@@ -1,0 +1,246 @@
+---
+type: Module
+title: Static Analysis
+description: Routing page for src/lucille/cobol/analysis/ (39 public modules + the program_flow/ package + 6 private helpers) and dialects/le_signatures.py -- calling conventions shared by every analyzer, which .okf/analysis/*.md file covers which analyzer, the module map and the public imports.
+tags: [analysis, routing, dead-code, program-flow, lint, xref, field-lineage, business-rules, fixtures, codebase-graph, sql-cics-lint, le-signatures]
+timestamp: 2026-10-15T00:00:00Z
+---
+
+# Static Analysis
+
+`src/lucille/cobol/analysis/` holds every static analyzer: 39 public modules, the
+`program_flow/` package (the control-flow graph, 8 modules) and 6 private
+helpers (`_procedures.py`, `_names.py`, `_files.py`, `_cics.py`,
+`_sql_whenever.py`, `_sql_flow.py`) the analyzers share so they cannot
+disagree. The reference is split by family under [analysis/](analysis/): read
+[Calling conventions](#calling-conventions), then load only the file [Which
+file?](#which-file) names. Most analyzers back a same-named [CLI](cli.md) subcommand.
+
+## Calling conventions
+
+**Shape.** Every analyzer takes a parsed `CobolProgram` (`parse_cobol(...).ast`)
+and returns a report dataclass with `to_dict()` (`IMSSegmentAnalyzer` returns a
+plain `list[IMSDLICall]`). Most are `<Analyzer>().analyze(ast) -> <Report>`;
+the exceptions are `MoveTypeChecker` / `LinkageChecker` / `DclgenChecker`
+(`.check(ast)`), `HostVariableResolver` (`.resolve(ast)`), `ConstantFolder`
+(`.fold(ast, index, seed_values=...)`), `ProgramDiffer`
+(`.diff(old_ast, new_ast)`), `CodebaseGraphBuilder` (`.build(paths)` /
+`.build_from_directory(root)`, many files), `ConstraintExtractor`
+(`.extract(ast, index, boundary_report)`), `BoundaryInventoryAnalyzer`
+(`.analyze(ast, index, ...)`, needs a `ProgramLayoutIndex`), and
+`DynamicCallAnalyzer` (`.analyze(ast) -> None`: it annotates the AST's CALL
+statements in place). CFG consumers (recursion, complexity, debt, lint) accept
+a precomputed `flow_report=`.
+
+**Shared facts: `ProgramContext`.** `analysis/context.py`'s `ProgramContext(ast)`
+builds one unit's cross-reference (`.xref`), flow graph (`.flow`) and
+`ProcedureIndex` (`.procedures`, `None` without a PROCEDURE DIVISION) lazily,
+once each. The analyzers that read those facts take a context wherever they
+take an AST: `XrefAnalyzer` / `ProgramFlowAnalyzer` (which then return the
+memoized report), `LintAnalyzer`, `BugPatternAnalyzer`, `CodePatternAnalyzer`,
+`CompilerCheckAnalyzer`, `ComplexityAnalyzer`, `RecursionRiskAnalyzer`,
+`TechnicalDebtAnalyzer`, `ProgramSignatureExtractor`,
+`ConstraintExtractor.extract` and `ProgramFixtureGenerator.generate*`. A bare
+AST gets a context for that one call (`ProgramContext.of`), so nothing is shared
+across calls unless the caller passes the same context; `ctx.unit(program)`
+keeps one per contained program. The MCP server keeps one per unit per parse
+(`ParsedProgram.context` / `.xref` / `.flow`). Invariants: facts are shared, so
+a reader must not mutate a report it got from a context (the `xref` CLI appends
+caveats to its own report, which it builds bare); and a context assumes its AST
+no longer changes. `BusinessRuleExtractor` and `FieldFlowAnalyzer` keep their
+own `XrefAnalyzer` instance: they call its name-resolution helpers, which read
+and write the instance's state, so a shared report would not do.
+
+**Imports.** Modules here import at module level. The only function-local
+imports left are the lazy facade in `analysis/__init__.py` (a `_LAZY` map
+given to `lucille.core.lazy.lazy_exports`, imported as `_lazy_exports`, not cached; importing the package
+must not load every analyzer) and
+`ProgramContext.xref` / `.flow` (both analyzers import `ProgramContext`).
+`tests/cobol/contracts/test_local_imports.py` (the rule for all of
+`lucille.cobol`: [index.md](index.md)) fails on any other
+import inside a function, and `test_layer_dependencies.py` fails on an
+eager import loop between modules. When two modules need each other, move
+the shared piece into a lower module (as `field_constraint.py` does for
+`constraints.py` and `domains.py`) instead of hiding the import in a
+function.
+
+**One interface.** `analysis/protocol.py`'s `ProgramAnalyzer` (a
+`typing.Protocol`, exported from `lucille.cobol`) is `analyze(ast) -> report`
+and `Report` is `to_dict()`. The checkers and `HostVariableResolver` also
+answer `analyze()` (delegating to `check()` / `resolve()`).
+`tests/cobol/contracts/test_analyzer_protocol.py` lists every class with an
+`analyze` as conforming or as a named exception (`BoundaryInventoryAnalyzer`,
+`CopybookImpactAnalyzer`, `FieldWideningAnalyzer`, `IMSSegmentAnalyzer`,
+`DynamicCallAnalyzer`), and fails on an unlisted new one. The public tiers:
+[`design/cobol/public-api.md`](../../design/cobol/public-api.md).
+
+**Scope.** Most analyzers are program-unit scoped: they examine the unit they
+are given and skip `ast.contained_programs` (iterate `ast.program_units()` to
+cover a file; `LintAnalyzer` and the `program-signature` CLI do).
+`LinkageChecker` is the exception: by default
+(`include_contained_programs=True`) it walks every contained unit too.
+`CobolProgram.get_all_statements()` includes the contained units'
+statements, so a unit-scoped analyzer reads `models.walk.own_statements(ast)`
+instead: `CRUDMatrixGenerator`, `IOLogger`, the invocation-count ALTER check,
+`LanguageEnvironmentAnalyzer`, the constraints EOF-flag scan, the IMS entry
+point and PSB checks and the program-flow WHENEVER / ENTRY passes do (#87;
+the CRUD matrix gave an outer program its nested program's files, and so did
+`program_brief`). `CRUDMatrixGenerator(include_contained=True)` and
+`IOLogger(include_contained=True)` cover the whole compilation unit (the mock
+program-analysis report asks for that).
+
+**Honest reports: the shared `caveats` key.** "Exact by construction, or
+absent" has a second half: what an analyzer could not check is said, never
+dropped, so a quiet report is never a clean one. Every report's `to_dict()`
+has a top-level `"caveats"`: a list of plain sentences, empty only when the
+analyzer saw everything it needed. A report with a more specific field
+(`unchecked`, `unresolved`, `unresolved_count`, `ambiguous_columns`, ...)
+keeps it and also names it in `caveats`, so a consumer that reads one key
+reads every gap. The blind spots the *program* causes are worded once, in
+`analysis/caveats.py`, and carried by every analyzer they affect:
+
+| Helper | Gap | Carried by |
+|---|---|---|
+| `input_caveats(ast)` | a COPY member not expanded (`CobolProgram.omitted_copy_lines`) | every report |
+| `flow_caveats(flow)` / `missing_procedure_caveats` | a PERFORM / GO TO / THRU / SORT procedure naming no paragraph or section | `ProgramFlowReport` (and through it complexity, recursion, health), dead code, redundancy |
+| `call_caveats(ast)` | a dynamic `CALL identifier` no analysis resolved | flow, recursion, health, `IOLogger`, `LanguageEnvironmentAnalyzer` (`LinkageChecker` names every CALL it could not check, dynamic or external) |
+| `parse_caveats(errors, warnings)` | what the *parse* lost: recovered errors, statements dropped ("Unparsed tokens ... skipped"), `EXEC SQL INCLUDE` not found | added by the CLI (`_emit_report`) and `scan` (`FileScan.parse_caveats`); no AST-level analyzer can see it |
+| `error_caveats(errors)` | a file a multi-file report could not read | `CodebaseGraph`, `CallInterfaceReport` |
+
+`merge_caveats` joins lists without repeating a sentence; `with_caveats(data,
+...)` adds the key to a dict. `tests/cobol/contracts/test_report_caveats.py` pins it:
+every analyzer in `test_analyzer_protocol.py`'s lists has the key, is quiet on
+a clean program (two named exceptions), and carries each gap of a program with
+all three; `test_cli_report_caveats.py` runs every report subcommand and wants
+a top-level `caveats` naming the gaps, including a dropped statement. A new
+analyzer or subcommand fails them until it fits. `IMSSegmentAnalyzer.analyze`
+still returns a plain list; `.report(ast)` returns an `IMSDLIReport` with
+caveats (unresolved function codes and segment names), which `ims-dli` prints.
+`ConstraintReport` (fixture-generator input, not a report) has no key.
+Report origins after copybook expansion: [analysis/lint.md](analysis/lint.md).
+
+## Which file?
+
+| Task / question | Classes | Load |
+|---|---|---|
+| Control flow, reachability, dead paragraphs, loops, complexity, clones, debt score, decisions no input can change | `ProgramFlowAnalyzer`, `DeadCodeAnalyzer`, `InputDependenceAnalyzer`, `RecursionRiskAnalyzer`, `ComplexityAnalyzer`, `RedundancyAnalyzer`, `TechnicalDebtAnalyzer` | [analysis/flow.md](analysis/flow.md) |
+| Data items, symbols, MOVEs, CALL/LINKAGE, file I/O order, CRUD, dynamic CALL values | `UnusedVariableAnalyzer`, `XrefAnalyzer`, `MoveTypeChecker`, `LinkageChecker`, `IOLogger`, `IOSequenceAnalyzer`, `CRUDMatrixGenerator`, `DynamicCallAnalyzer`, `IOCoverageReporter` | [analysis/data-use.md](analysis/data-use.md) |
+| Embedded SQL, DCLGEN, CICS, IMS DL/I, LE services and intrinsics | `HostVariableResolver`, `DclgenChecker`, `SqlCicsAnalyzer`, `IMSSegmentAnalyzer`, `LanguageEnvironmentAnalyzer`, `le_service_signature` | [analysis/sql-cics-ims.md](analysis/sql-cics-ims.md) |
+| One severity-graded finding list; bug-pattern rules; source-map origins | `LintAnalyzer`, `BugPatternAnalyzer`, `apply_source_map`, `stamp_report_origins` | [analysis/lint.md](analysis/lint.md) |
+| Field-level impact across programs, datasets, tables | `FieldFlowAnalyzer`, `LineageGraph`, `bindings_from_jobs` | [analysis/lineage.md](analysis/lineage.md) |
+| Business rules as decision tables | `BusinessRuleExtractor` | [analysis/business-rules.md](analysis/business-rules.md) |
+| Call/copy graph, copybook impact, callee interfaces, behaviour diff | `CodebaseGraphBuilder`, `CopybookImpactAnalyzer`, `ProgramSignatureExtractor`, `ProgramDiffer` | [analysis/codebase.md](analysis/codebase.md) |
+| `gen-fixtures`: boundaries, branch constraints, witnesses, expectations | `BoundaryInventoryAnalyzer`, `ConstraintExtractor`, `solve`, `ConstantFolder`, `count_invocations` | [analysis/fixtures-support.md](analysis/fixtures-support.md) |
+| JCL DD → dataset bindings | `lucille.cobol.jcl` | [jcl.md](jcl.md) |
+
+## Module map (`src/lucille/cobol/analysis/` unless a path is given)
+
+| Module | Main public names | File |
+|---|---|---|
+| `program_flow/` | `ProgramFlowAnalyzer`, `FlowEdgeType`, `LEADING_SENTENCES_NODE` | [flow](analysis/flow.md) |
+| `dead_code.py` | `DeadCodeAnalyzer`, `DeadCodeReport`, `DeadCodeItem` | [flow](analysis/flow.md) |
+| `input_dependence.py` | `InputDependenceAnalyzer`, `InputDependenceReport`, `Decision`, `UnreachableResult` | [flow](analysis/flow.md#inputdependenceanalyzer) |
+| `_values.py` | `ValuePass` (the value pass behind `InputDependenceAnalyzer`) | [flow](analysis/flow.md#inputdependenceanalyzer) |
+| `recursion_risk.py` | `RecursionRiskAnalyzer` | [flow](analysis/flow.md) |
+| `complexity.py` | `ComplexityAnalyzer`, `ComplexityThresholds` | [flow](analysis/flow.md) |
+| `redundancy.py` | `RedundancyAnalyzer` (clone groups, paragraph fingerprints) | [flow](analysis/flow.md) |
+| `technical_debt.py` | `TechnicalDebtAnalyzer`, `DebtWeights` | [flow](analysis/flow.md) |
+| `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
+| `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `CAVEATS_KEY` (the shared `caveats` shape), `caveats_text` / `CAVEATS_HEADING` (the block every `to_text()` ends with) | [analysis](#calling-conventions) |
+| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index) | [analysis](#calling-conventions) |
+| `_procedures.py` | `ProcedureIndex`, `enclosing_section`, `qualify` | [flow](analysis/flow.md) |
+| `_abend.py` | `abend_call_target`, `is_abend_program`, `set_site_abend_programs` / `site_abend_programs` / `using_site_abend_programs` (exported from `lucille.cobol.analysis`) | [flow](analysis/flow.md) |
+| `_cics.py` | `cics_exit_kind`, `cics_terminator_kind`, `cics_identifier_options` | [flow](analysis/flow.md), [data-use](analysis/data-use.md) |
+| `_sql_whenever.py` | `whenever_coverage` | [flow](analysis/flow.md) |
+| `unused_variables.py` | `UnusedVariableAnalyzer`, `collect_declared_items`, `qualified_data_name` | [data-use](analysis/data-use.md) |
+| `xref.py` | `XrefAnalyzer` | [data-use](analysis/data-use.md) |
+| `move_type_checker.py` | `MoveTypeChecker`, `DataCategory`, `MoveViolationKind` | [data-use](analysis/data-use.md) |
+| `linkage_checker.py` | `LinkageChecker`, `LinkageViolationKind` | [data-use](analysis/data-use.md) |
+| `io_logger.py` | `IOLogger` | [data-use](analysis/data-use.md) |
+| `io_sequence.py` | `IOSequenceAnalyzer`, `IOViolationKind` | [data-use](analysis/data-use.md) |
+| `io_coverage_reporter.py` | `IOCoverageReporter`, `CoverageStatus`, `TestType`, `IoCoverageArtifact` | [data-use](analysis/data-use.md) |
+| `crud_matrix.py` | `CRUDMatrixGenerator`, `CRUDMatrix`, `CRUDFlags` | [data-use](analysis/data-use.md) |
+| `io_facts.py` | `file_io_facts`, `sql_fact`, `sql_facts`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`, `CICS_FILE_ACCESS` | [data-use](analysis/data-use.md) |
+| `value_tracker.py` | `DynamicCallAnalyzer` | [data-use](analysis/data-use.md) |
+| `_names.py` | `base_data_name`, `strip_subscripts`, `strip_qualification`, `bare_item_name`, `qualified_references`, `callee_names`, `IDENTIFIER_TOKEN_RE`, `strip_translator_arguments`, `is_translator_function` | [data-use](analysis/data-use.md) |
+| `_files.py` | `record_to_file_map`, `resolve_file_name`, `same_record_area_groups` | [data-use](analysis/data-use.md) |
+| `host_var_resolver.py` | `HostVariableResolver` | [sql-cics-ims](analysis/sql-cics-ims.md) |
+| `dclgen_check.py` | `DclgenChecker` | [sql-cics-ims](analysis/sql-cics-ims.md) |
+| `sql_cics_lint.py` | `SqlCicsAnalyzer` | [sql-cics-ims](analysis/sql-cics-ims.md) |
+| `ims_segment_analyzer.py` | `IMSSegmentAnalyzer`, `IMSDLICall`, `IMSEntryPoint`, `IMSDLIReport` | [sql-cics-ims](analysis/sql-cics-ims.md) |
+| `ims_psb_check.py` | `check_against_psb`, `PsbCheckReport`, `PsbFinding`, `IO_PCB` | [sql-cics-ims](analysis/sql-cics-ims.md#dli-calls-against-the-psb) |
+| `language_env_analyzer.py` | `LanguageEnvironmentAnalyzer` | [sql-cics-ims](analysis/sql-cics-ims.md) |
+| `dialects/le_signatures.py` | `le_service_signature`, `intrinsic_signature`, `catalog_to_dict` | [sql-cics-ims](analysis/sql-cics-ims.md) |
+| `bug_patterns.py` | `BugPatternAnalyzer`, `BUG_PATTERN_RULES`, `BUG_PATTERN_DESCRIPTIONS`, `walk_statements` (re-exported from the statement models; the seven bug-pattern lint rules) | [lint](analysis/lint.md#bug-pattern-rules) |
+| `compiler_checks.py` | `CompilerCheckAnalyzer`, `CompilerChecks`, `COMPILER_RULES`, `COMPILER_RULE_DESCRIPTIONS` (the ten compiler-check lint rules) | [lint](analysis/lint.md#compiler-check-rules) |
+| `code_patterns.py` | `CodePatternAnalyzer`, `CODE_PATTERN_RULES`, `CODE_PATTERN_DESCRIPTIONS`, `run_code_pattern` (the eight code-pattern lint rules, ideas from other COBOL linters) | [lint](analysis/lint.md#code-pattern-rules) |
+| `lint.py` | `LintAnalyzer`, `RULES`, `ALL_RULES`, `add_call_check_findings`, `add_line_length_findings`, `line_length_findings`, `filter_by_severity`, `add_parse_errors`, `apply_source_map`, `stamp_report_origins`, `fixed_format_column_offset` | [lint](analysis/lint.md) |
+| `sarif.py` | `sarif_log`, `SarifResult`, `SarifNotification`, `lint_results`, `call_check_results` | [lint](analysis/lint.md#sarif-output) |
+| `field_lineage.py` | `FieldFlowAnalyzer` | [lineage](analysis/lineage.md) |
+| `lineage_graph.py` | `LineageGraph` | [lineage](analysis/lineage.md) |
+| `field_widening.py` | `FieldWideningAnalyzer` | [lineage](analysis/lineage.md) |
+| `lineage_jcl.py` | `bindings_from_jobs`, `load_jobs`, `jobs_from_sources` | [lineage](analysis/lineage.md) |
+| `value_reach.py` | `ValueReachAnalyzer`, `ValueReachReport`, `ReachedWrite`, `ReachedField`, `DependentDecision`, `operand_names` | [lineage](analysis/lineage.md#value-reach-in-statement-order) |
+| `value_reach_jobs.py` | `reach_across_jobs`, `JobReachReport`, `ReachedDataset`, `ProgramRun` | [lineage](analysis/lineage.md#value-reach-in-statement-order) |
+| `_sql_flow.py` | `analyze_sql` | [lineage](analysis/lineage.md) |
+| `business_rules.py` | `BusinessRuleExtractor` | [business-rules](analysis/business-rules.md) |
+| `codebase.py` | `CodebaseGraphBuilder`, `CopybookImpactAnalyzer` | [codebase](analysis/codebase.md) |
+| `reference_check.py` | `ReferenceChecker`, `ReferenceCheckReport`, `ReferenceFinding`, `RULES`, `is_system_program` (the `check` subcommand) | [codebase](analysis/codebase.md#referencechecker--unusedcodeanalyzer) |
+| `unused_code.py` | `UnusedCodeAnalyzer`, `UnusedCodeReport`, `jcl_runs_from_files` (the `unused` subcommand) | [codebase](analysis/codebase.md#referencechecker--unusedcodeanalyzer) |
+| `program_signature.py` | `ProgramSignatureExtractor`, `extract_signatures` | [codebase](analysis/codebase.md) |
+| `call_interface.py` | `CallInterfaceChecker`, `CalleeResolver`, `find_callee_file` | [codebase](analysis/codebase.md) |
+| `ast_diff.py` | `ProgramDiffer` | [codebase](analysis/codebase.md) |
+| `boundary_inventory.py` | `BoundaryInventoryAnalyzer` | [fixtures-support](analysis/fixtures-support.md) |
+| `constraints.py` | `ConstraintExtractor` | [fixtures-support](analysis/fixtures-support.md) |
+| `field_constraint.py` | `FieldConstraint` (re-exported from `constraints.py`) | [fixtures-support](analysis/fixtures-support.md) |
+| `domains.py` | `solve`, `Witness`, `Unsatisfiable`, `NumericDomain` / `TextDomain` / `EnumDomain` | [fixtures-support](analysis/fixtures-support.md) |
+| `const_fold.py` | `ConstantFolder`, `keyed_read_key` | [fixtures-support](analysis/fixtures-support.md) |
+| `_loop_entry.py` | `first_test`, `residual_test`, `loop_tests`, `initial_value`, `written_value`, `times_operand` (whether a loop that tests first runs, #534) | [fixtures-support](analysis/fixtures-support.md) |
+| `invocation_counts.py` | `count_invocations`, `is_plain_eof_loop`, `status_sites` | [fixtures-support](analysis/fixtures-support.md) |
+
+## Public API
+
+```python
+# Importable from the top-level package
+from lucille.cobol import (
+    DeadCodeAnalyzer, UnusedVariableAnalyzer, ProgramFlowAnalyzer,
+    RecursionRiskAnalyzer, ComplexityAnalyzer, RedundancyAnalyzer,
+    TechnicalDebtAnalyzer, LintAnalyzer, BusinessRuleExtractor, DclgenChecker,
+    IOLogger, IOSequenceAnalyzer, MoveTypeChecker, LinkageChecker,
+    LanguageEnvironmentAnalyzer, CRUDMatrixGenerator, DynamicCallAnalyzer,
+    ProgramContext,
+)
+# lucille.cobol.analysis re-exports all of the above plus
+from lucille.cobol.analysis import IMSSegmentAnalyzer, HostVariableResolver
+# The rest import from their own module
+from lucille.cobol.analysis.program_flow import FlowEdgeType, LEADING_SENTENCES_NODE
+from lucille.cobol.analysis.xref import XrefAnalyzer
+from lucille.cobol.analysis.input_dependence import InputDependenceAnalyzer
+from lucille.cobol.analysis.program_signature import ProgramSignatureExtractor, extract_signatures
+from lucille.cobol.analysis.call_interface import CallInterfaceChecker
+from lucille.cobol.analysis.codebase import CodebaseGraphBuilder, CopybookImpactAnalyzer
+from lucille.cobol.analysis.sql_cics_lint import SqlCicsAnalyzer
+from lucille.cobol.analysis.ast_diff import ProgramDiffer
+from lucille.cobol.analysis.field_lineage import FieldFlowAnalyzer
+from lucille.cobol.analysis.lineage_graph import LineageGraph
+from lucille.cobol.analysis.lineage_jcl import bindings_from_jobs, load_jobs, jobs_from_sources
+from lucille.cobol.analysis.boundary_inventory import BoundaryInventoryAnalyzer
+from lucille.cobol.analysis.constraints import ConstraintExtractor
+from lucille.cobol.analysis.domains import solve, Witness, Unsatisfiable
+from lucille.cobol.analysis.const_fold import ConstantFolder
+from lucille.cobol.analysis.invocation_counts import count_invocations
+from lucille.cobol.dialects.le_signatures import le_service_signature, intrinsic_signature
+```
+
+`lucille.cobol.__all__` lists only the first group (`IOSequenceAnalyzer`, `MoveTypeChecker`,
+`LinkageChecker` import but are not in it); `lucille.cobol.analysis.__all__` adds
+the second group and the report / item / enum types.
+
+## See also
+
+* [ast-models.md](ast-models.md) (input AST) · [cli.md](cli.md) (CLI wrappers) ·
+  [batch.md](batch.md) (`scan`) · [tests.md](tests.md) (`tests/cobol/unit/analysis/`)
+* [generators.md](generators.md) -- `ProgramLayoutIndex`, `ScenarioPlanner`,
+  `ProgramFixtureGenerator`, flowcharts; [preprocessing.md](preprocessing.md) --
+  the expansion source map behind `origin`; [jcl.md](jcl.md) -- JCL adapter
+* [history](history/analysis.md) -- dated fix write-ups, audits and bug hunts

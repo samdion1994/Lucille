@@ -1,17 +1,17 @@
 ---
 name: cobol-test
-description: Use when someone wants a COBOL program tested end to end ("test this program", "add unit tests for ORDRPROC", "is this change safe", "build a regression suite", "how well is this program tested", "test PAYMAIN with the real PAYCALC"). Takes the program, then any subprograms to run for real instead of mocking their CALL (`/cobol-test PAYMAIN.cbl PAYCALC.cbl DATECHK.cbl`). Understands the program with zlens cobol, builds and runs a zlens mock suite under GnuCOBOL with assertions grounded in the program's business rules, and finishes with an HTML report of every step and what each test proves.
+description: Use when someone wants a COBOL program tested end to end ("test this program", "add unit tests for ORDRPROC", "is this change safe", "build a regression suite", "how well is this program tested", "test PAYMAIN with the real PAYCALC"). Takes the program, then any subprograms to run for real instead of mocking their CALL (`/cobol-test PAYMAIN.cbl PAYCALC.cbl DATECHK.cbl`). Understands the program with lucille cobol, builds and runs a lucille mock suite under GnuCOBOL with assertions grounded in the program's business rules, and finishes with an HTML report of every step and what each test proves.
 ---
 
 <!--
 Maintainer note: this skill orchestrates; it does not re-teach. The .cut
-DSL, CLI flags and the paragraph-first loop live in the `zlens mock` skill
-(same package, installed alongside), and zlens cobol's analyzers in the
+DSL, CLI flags and the paragraph-first loop live in the `lucille mock` skill
+(same package, installed alongside), and lucille cobol's analyzers in the
 `cobol-analysis` skill. Change those there. What lives here: the order of
 the whole job, the INTENT/CHARACTERIZATION labelling contract
-(src/zlens/mock/analysis/assertion_labels.py), the verification levels
-(src/zlens/mock/report/test_report.py) and the journal + report hand-off
-(src/zlens/mock/report/journal.py). Keep reference/ in step with those modules.
+(src/lucille/mock/analysis/assertion_labels.py), the verification levels
+(src/lucille/mock/report/test_report.py) and the journal + report hand-off
+(src/lucille/mock/report/journal.py). Keep reference/ in step with those modules.
 -->
 
 # Testing a COBOL program, start to finish
@@ -22,9 +22,9 @@ strongly, and what looked wrong. Everything below serves those three.
 
 Two sibling skills do the detailed work, and you should lean on them:
 
-- **`zlens mock`** -- the `.cut` DSL, every CLI flag, the paragraph-first
+- **`lucille mock`** -- the `.cut` DSL, every CLI flag, the paragraph-first
   loop, modes, refusals. Follow it exactly for steps 4 to 6.
-- **`cobol-analysis`** -- which zlens cobol subcommand answers which
+- **`cobol-analysis`** -- which lucille cobol subcommand answers which
   question. Use it in step 2 instead of reading thousands of lines by eye.
 
 ## What you were given
@@ -42,7 +42,7 @@ as written and every CALL is mocked.
 
 With subprograms, check each one before you plan:
 
-- It exists, and `zlens cobol analyze program-flow PROGRAM.cbl` shows a
+- It exists, and `lucille cobol analyze program-flow PROGRAM.cbl` shows a
   CALL to its PROGRAM-ID (by literal, or a dynamic CALL whose candidates
   include it). A file nothing calls is a mistake to raise, not a link to
   add.
@@ -66,8 +66,8 @@ after it, in step 6.
 ## The contract (holds in every mode, hands-off included)
 
 1. **The run decides pass/fail.** Never say a test passes without a
-   `zlens mock run` result that says so. No toolchain (neither Docker nor
-   a native GnuCOBOL, `zlens mock doctor` says which) means no run: say
+   `lucille mock run` result that says so. No toolchain (neither Docker nor
+   a native GnuCOBOL, `lucille mock doctor` says which) means no run: say
    that plainly and continue with the static steps.
 2. **Never edit the program under test.** A wrong-looking result is a
    finding to report, with the expected and the actual value.
@@ -84,30 +84,30 @@ after it, in step 6.
 4. **Never claim more proof than you have.** Each test ends at a
    verification level, L0 to L3 (`reference/verification-levels.md`).
    Quote the level the report computed; do not round up.
-5. **Record what you decide.** After each step, one `zlens mock journal`
+5. **Record what you decide.** After each step, one `lucille mock journal`
    line (below). The final report shows them as a timeline, and it is how
    a reviewer sees *why* the suite looks the way it does.
 
-Read the mode once before starting (`zlens mock skills mode`); it changes
-how often you check in, never the contract. The `zlens mock` skill's
+Read the mode once before starting (`lucille mock skills mode`); it changes
+how often you check in, never the contract. The `lucille mock` skill's
 `reference/modes.md` defines the three modes.
 
 ## Journal every step
 
 ```bash
-zlens mock journal --cut PROGRAM.cut --step plan \
+lucille mock journal --cut PROGRAM.cut --step plan \
   --summary "7 paragraphs, 4 business rules; starting with 2000-CALC-DISCOUNT" \
   --decision "Skipping 9000-OLD-REPORT: program-flow lists it unreachable"
 ```
 
 `--status ok|warn|fail|skipped|info`, `--command "<what you ran>"`. The
-journal is `.zlens/<suite>.journal.jsonl` next to the `.cut`,
+journal is `.lucille/<suite>.journal.jsonl` next to the `.cut`,
 append-only, one per suite: the load-module suite's steps go to
 `--cut PROGRAM.module.cut`, or its report shows an empty journal.
 
 `PROGRAM.cut` in this skill stands for the suite's real path. New suites
 usually go under `tests/mock/`, mirroring the program's folder; before the
-first one exists, `zlens mock suites PROGRAM.cbl` says where it will be
+first one exists, `lucille mock suites PROGRAM.cbl` says where it will be
 (and `--name module` where the load-module suite will be). Use that path
 in every `--cut`, from the first journal line on. Several steps at once take one call: write them as JSON lines
 (`{"step": ..., "summary": ..., "decision": ...}`) and pass
@@ -118,25 +118,25 @@ in every `--cut`, from the first journal line on. Several steps at once take one
 ### 1. Ground check
 
 ```bash
-zlens mock skills mode
-zlens mock doctor            # toolchain (Docker or native GnuCOBOL), config, copybooks
+lucille mock skills mode
+lucille mock doctor            # toolchain (Docker or native GnuCOBOL), config, copybooks
 ```
 
-Toolchain not ready: say so in one line, run `zlens mock setup` only if the
+Toolchain not ready: say so in one line, run `lucille mock setup` only if the
 developer agrees (or the mode is hands-off and they asked for a full run),
 otherwise continue with the static-only loop (`lint`, no `run`).
 
 ### 2. Understand the program
 
 ```bash
-zlens cobol analyze program-flow PROGRAM.cbl      # paragraphs, entry point, unreachable
-zlens cobol analyze business-rules PROGRAM.cbl    # decisions, validations, calculations
-zlens cobol analyze complexity PROGRAM.cbl        # where the risk concentrates
-zlens cobol analyze lint PROGRAM.cbl --format text
+lucille cobol analyze program-flow PROGRAM.cbl      # paragraphs, entry point, unreachable
+lucille cobol analyze business-rules PROGRAM.cbl    # decisions, validations, calculations
+lucille cobol analyze complexity PROGRAM.cbl        # where the risk concentrates
+lucille cobol analyze lint PROGRAM.cbl --format text
 ```
 
-(Each is the zlens cobol subcommand of the same name. `business-rules`,
-`complexity` and `lint` need a recent zlens cobol; if one is missing, say
+(Each is the lucille cobol subcommand of the same name. `business-rules`,
+`complexity` and `lint` need a recent lucille cobol; if one is missing, say
 so and derive the rules from the IF/EVALUATE/COMPUTE statements that
 program-flow lists per paragraph.)
 
@@ -170,8 +170,8 @@ so cite a subprogram's rule with its program: `*> INTENT: PAYCALC:BR-001
 
 ### 4. Scaffold
 
-Follow the `zlens mock` skill: `zlens mock init PROGRAM.cbl` (data-first,
-needs a toolchain for its recording half) or `zlens mock generate PROGRAM.cbl`,
+Follow the `lucille mock` skill: `lucille mock init PROGRAM.cbl` (data-first,
+needs a toolchain for its recording half) or `lucille mock generate PROGRAM.cbl`,
 then `generate --fill` from then on. For the paragraph pass, `generate`
 needs `--per-paragraph` (plain `generate` writes one data-driven case per
 scenario instead). Never re-run `generate` over a file you have edited.
@@ -184,27 +184,27 @@ are a starting point, not the answer.
 For each rule arm on the plan:
 
 - Set the inputs that select the arm. When the arm's data comes through a
-  boundary, `zlens mock fixtures PROGRAM.cbl --scenarios branches` names a
+  boundary, `lucille mock fixtures PROGRAM.cbl --scenarios branches` names a
   value that reaches it (`scenario_coverage`), or tells you why none can.
 - Work out the expected value **from the rule**, not from a run: apply the
   formula, follow the decision table. Show your arithmetic in the label
   when it is not obvious.
 - Label it `*> INTENT: <rule id> <meaning> (<file>:<line>)`.
 
-Then drive each case green one paragraph at a time with the zlens mock
+Then drive each case green one paragraph at a time with the lucille mock
 loop (`lint`, `run --case`, `run --case ... --trace`). When an INTENT
 assertion fails, stop on it: check your inputs and mocks with `--trace`
 first, and if the program really computes something else, report it as a
 suspected bug (paragraph, rule, expected, actual) and leave the assertion
 as it is. In hands-off, park it and keep going. Once you are sure it is
 the program, move that case, assertion unchanged, into
-`PROGRAM.known-bugs.cut` (the `zlens mock` skill's paragraph-first
+`PROGRAM.known-bugs.cut` (the `lucille mock` skill's paragraph-first
 workflow, "Where a confirmed program bug lives"): the main suite has to be
 green for mutation testing in step 7, and the red suite is the finding.
 
 ### 6. Whole program
 
-The end-to-end pass from the `zlens mock` skill: PERFORM the entry
+The end-to-end pass from the `lucille mock` skill: PERFORM the entry
 paragraph with every boundary mocked; assert end state and total call
 counts.
 
@@ -212,9 +212,9 @@ With subprograms, this is where they run for real. Scaffold the
 load-module suite beside the unit suite, one `--real` per subprogram:
 
 ```bash
-zlens mock generate PROGRAM.cbl --name module --seed 1 \
+lucille mock generate PROGRAM.cbl --name module --seed 1 \
   --real SUB1.cbl --real SUB2.cbl     # -> PROGRAM.module.cut, beside PROGRAM.cut
-zlens mock lint PROGRAM.module.cut     # names every boundary still unmocked
+lucille mock lint PROGRAM.module.cut     # names every boundary still unmocked
 ```
 
 `generate` turns each listed CALL into `USE REAL CALL ... FROM` and puts a
@@ -230,8 +230,8 @@ where PROGRAM shows it. Only then run, and record only what no rule
 decides:
 
 ```bash
-zlens mock run PROGRAM.cbl --cut PROGRAM.module.cut                  # INTENT cases
-zlens mock run PROGRAM.cbl --cut PROGRAM.module.cut --record-expectations
+lucille mock run PROGRAM.cbl --cut PROGRAM.module.cut                  # INTENT cases
+lucille mock run PROGRAM.cbl --cut PROGRAM.module.cut --record-expectations
 ```
 `VERIFY CALL "SUB" WAS CALLED n TIMES` still counts real calls. A case
 that fails here but passes in the unit suite is the finding this suite
@@ -243,26 +243,26 @@ which side is right.
 ### 7. Prove the suite, then report
 
 ```bash
-zlens mock report PROGRAM.cbl --cut PROGRAM.cut --execute --mutate
-# writes .zlens/PROGRAM.report.html next to the .cut
+lucille mock report PROGRAM.cbl --cut PROGRAM.cut --execute --mutate
+# writes .lucille/PROGRAM.report.html next to the .cut
 ```
 
 `--execute` runs the suite with coverage, `--mutate` runs mutation testing
 (slower; skip it while iterating and pass it for the final report). Without
 a toolchain, pass neither: the report still covers every static step (including
 the program analysis) and says what it could not run. If you already ran
-`zlens mock run` (whole suite) and `zlens mock mutate` on this exact program
+`lucille mock run` (whole suite) and `lucille mock mutate` on this exact program
 and suite, `--execute --mutate` reuse their saved results instead of
 running them again; `--rerun` forces a fresh run.
 
 `--execute` measures coverage only on a GnuCOBOL with `--coverage`
 (3.2). On 3.1 (`cobc --version`) it quietly reuses a saved run with no
 coverage, and with `--rerun` it fails. Run the suite yourself instead,
-`zlens mock run PROGRAM.cbl --cut PROGRAM.cut --json-report run.json`,
-then `zlens mock mutate ... --json-report mutation.json`, and pass them
+`lucille mock run PROGRAM.cbl --cut PROGRAM.cut --json-report run.json`,
+then `lucille mock mutate ... --json-report mutation.json`, and pass them
 with `report --run-json run.json --mutation-json mutation.json`. Say in
 the hand-over that line coverage was not measured and why.
-`zlens mock clean` removes the `.zlens/` reports and saved results
+`lucille mock clean` removes the `.lucille/` reports and saved results
 (journals are kept): that includes the HTML you hand over, so leave it to
 the developer.
 
@@ -270,9 +270,9 @@ With subprograms, also report the load-module suite. `mutate` refuses a
 suite with `USE REAL CALL`, so run it and pass the result:
 
 ```bash
-zlens mock run PROGRAM.cbl --cut PROGRAM.module.cut --json-report module-run.json
-zlens mock report PROGRAM.cbl --cut PROGRAM.module.cut --run-json module-run.json
-# writes .zlens/PROGRAM.module.report.html
+lucille mock run PROGRAM.cbl --cut PROGRAM.module.cut --json-report module-run.json
+lucille mock report PROGRAM.cbl --cut PROGRAM.module.cut --run-json module-run.json
+# writes .lucille/PROGRAM.module.report.html
 ```
 
 Mutation score and line coverage come from the unit suite's report; say
@@ -303,7 +303,7 @@ Suspected bug: BR-004 says orders over 1000.00 get 5% off; the program
 gives it from 1000.00 (line 212 uses >=). Assertion left failing.
 Mutation score 91% (1 survivor at line 230: nothing checks the audit count).
 Program health B (debt 18/100); 3000-RECONCILE has complexity 14 and no test.
-Report: .zlens/ORDRPROC.report.html
+Report: .lucille/ORDRPROC.report.html
 ```
 
 With subprograms, add one line for the load-module suite: how many cases,
@@ -318,8 +318,8 @@ Attach or link the HTML report. Never paste raw JSON at the developer.
   how to derive expected values from each rule kind.
 - `reference/verification-levels.md` -- L0 to L4, what each needs, and
   how to move a test up a level.
-- `reference/report.md` -- `zlens mock report` and `zlens mock journal`:
+- `reference/report.md` -- `lucille mock report` and `lucille mock journal`:
   flags, every section of the HTML page, every finding category and what
   to do about it.
-- `zlens mock` skill -- `.cut` DSL, CLI flags, modes, paragraph-first loop.
-- `cobol-analysis` skill -- which zlens cobol subcommand answers what.
+- `lucille mock` skill -- `.cut` DSL, CLI flags, modes, paragraph-first loop.
+- `cobol-analysis` skill -- which lucille cobol subcommand answers what.

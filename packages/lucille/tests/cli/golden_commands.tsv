@@ -1,0 +1,122 @@
+# lucille command paths: --help exit code, usage program name.
+# Regenerate only to add a command: tests/cli/test_command_golden.py
+cobol	0	usage: lucille cobol
+cobol parse	0	usage: lucille cobol parse
+cobol preprocess	0	usage: lucille cobol preprocess
+cobol tokenize	0	usage: lucille cobol tokenize
+cobol lint	0	usage: lucille cobol lint
+cobol deps	0	usage: lucille cobol deps
+cobol analyze	0	usage: lucille cobol analyze
+cobol analyze dead-code	0	usage: lucille cobol analyze dead-code
+cobol analyze unused-variables	0	usage: lucille cobol analyze unused-variables
+cobol analyze program-flow	0	usage: lucille cobol analyze program-flow
+cobol analyze complexity	0	usage: lucille cobol analyze complexity
+cobol analyze redundancy	0	usage: lucille cobol analyze redundancy
+cobol analyze io-sequence	0	usage: lucille cobol analyze io-sequence
+cobol analyze dynamic-calls	0	usage: lucille cobol analyze dynamic-calls
+cobol analyze language-env	0	usage: lucille cobol analyze language-env
+cobol analyze ims-dli	0	usage: lucille cobol analyze ims-dli
+cobol analyze data-items	0	usage: lucille cobol analyze data-items
+cobol analyze signature	0	usage: lucille cobol analyze signature
+cobol analyze xref	0	usage: lucille cobol analyze xref
+cobol analyze business-rules	0	usage: lucille cobol analyze business-rules
+cobol analyze lineage	0	usage: lucille cobol analyze lineage
+cobol analyze diff	0	usage: lucille cobol analyze diff
+cobol analyze slice	0	usage: lucille cobol analyze slice
+cobol analyze brief	0	usage: lucille cobol analyze brief
+cobol analyze callers-of	0	usage: lucille cobol analyze callers-of
+cobol analyze where-from	0	usage: lucille cobol analyze where-from
+cobol analyze find-statements	0	usage: lucille cobol analyze find-statements
+cobol analyze change-scope	0	usage: lucille cobol analyze change-scope
+cobol analyze dataset-users	0	usage: lucille cobol analyze dataset-users
+cobol analyze jobs-running	0	usage: lucille cobol analyze jobs-running
+cobol analyze codebase-graph	0	usage: lucille cobol analyze codebase-graph
+cobol analyze copybook-impact	0	usage: lucille cobol analyze copybook-impact
+cobol analyze unused	0	usage: lucille cobol analyze unused
+cobol analyze field-impact	0	usage: lucille cobol analyze field-impact
+cobol analyze reach	0	usage: lucille cobol analyze reach
+cobol analyze le-info	0	usage: lucille cobol analyze le-info
+cobol check	0	usage: lucille cobol check
+cobol check recursion	0	usage: lucille cobol check recursion
+cobol check move-types	0	usage: lucille cobol check move-types
+cobol check linkage	0	usage: lucille cobol check linkage
+cobol check sql-cics	0	usage: lucille cobol check sql-cics
+cobol check dclgen	0	usage: lucille cobol check dclgen
+cobol check calls	0	usage: lucille cobol check calls
+cobol check edits	0	usage: lucille cobol check edits
+cobol check widen	0	usage: lucille cobol check widen
+cobol check records	0	usage: lucille cobol check records
+cobol generate	0	usage: lucille cobol generate
+cobol generate data	0	usage: lucille cobol generate data
+cobol generate decode	0	usage: lucille cobol generate decode
+cobol generate fixtures	0	usage: lucille cobol generate fixtures
+jcl	0	usage: lucille jcl
+jcl parse	0	usage: lucille jcl parse
+jcl analyze	0	usage: lucille jcl analyze
+jcl analyze steps	0	usage: lucille jcl analyze steps
+jcl analyze procs	0	usage: lucille jcl analyze procs
+jcl analyze detect	0	usage: lucille jcl analyze detect
+jcl analyze metrics	0	usage: lucille jcl analyze metrics
+jcl analyze datasets	0	usage: lucille jcl analyze datasets
+jcl analyze sql	0	usage: lucille jcl analyze sql
+jcl analyze utilities	0	usage: lucille jcl analyze utilities
+jcl analyze paths	0	usage: lucille jcl analyze paths
+jcl analyze lineage	0	usage: lucille jcl analyze lineage
+jcl analyze programs	0	usage: lucille jcl analyze programs
+jcl show	0	usage: lucille jcl show
+jcl lint	0	usage: lucille jcl lint
+jcl check	0	usage: lucille jcl check
+jcl check syntax	0	usage: lucille jcl check syntax
+jcl deps	0	usage: lucille jcl deps
+pl1	0	usage: lucille pl1
+pl1 parse	0	usage: lucille pl1 parse
+pl1 deps	0	usage: lucille pl1 deps
+pl1 tokenize	0	usage: lucille pl1 tokenize
+asm	0	usage: lucille asm
+asm parse	0	usage: lucille asm parse
+asm deps	0	usage: lucille asm deps
+asm lint	2	
+asm analyze	2	
+mock	0	usage: lucille mock
+mock init	0	usage: lucille mock init
+mock run	0	usage: lucille mock run
+mock generate	0	usage: lucille mock generate
+mock lint	0	usage: lucille mock lint
+mock collect	0	usage: lucille mock collect
+mock suites	0	usage: lucille mock suites
+mock affected	0	usage: lucille mock affected
+mock doctor	0	usage: lucille mock doctor
+mock explain	0	usage: lucille mock explain
+mock dependencies	0	usage: lucille mock dependencies
+mock debug	0	usage: lucille mock debug
+mock dashboard	0	usage: lucille mock dashboard
+mock report	0	usage: lucille mock report
+mock journal	0	usage: lucille mock journal
+mock clean	0	usage: lucille mock clean
+mock mutate	0	usage: lucille mock mutate
+mock export	0	usage: lucille mock export
+mock fixtures	0	usage: lucille mock fixtures
+mock setup	0	usage: lucille mock setup
+mock runner	0	usage: lucille mock runner
+mock job	0	usage: lucille mock job
+mock app	0	usage: lucille mock app
+mock datasets	0	usage: lucille mock datasets
+mock skills	0	usage: lucille mock skills
+mcp	0	usage: lucille mcp
+config	0	usage: lucille config
+config migrate	0	usage: lucille config migrate
+ask	0	usage: lucille ask
+init	0	usage: lucille init
+defs	0	usage: lucille defs
+scan	0	usage: lucille scan
+floorplan	0	usage: lucille floorplan
+floorplan build	0	usage: lucille floorplan build
+floorplan describe	0	usage: lucille floorplan describe
+floorplan query	0	usage: lucille floorplan query
+floorplan serve	0	usage: lucille floorplan serve
+cache	0	usage: lucille cache
+cache info	0	usage: lucille cache info
+cache clear	0	usage: lucille cache clear
+entry-points	0	usage: lucille entry-points
+call-tree	0	usage: lucille call-tree
+bench	0	usage: lucille bench

@@ -1,5 +1,5 @@
 name: JCL lint
-description: Lint z/OS JCL with zlens and report the findings to GitHub code scanning (SARIF).
+description: Lint z/OS JCL with lucille and report the findings to GitHub code scanning (SARIF).
 branding:
   icon: check-square
   color: blue
@@ -15,7 +15,7 @@ inputs:
     description: Lowest severity that fails the step (info, warning, error or never).
     default: warning
   config:
-    description: Lint configuration (default - the nearest zlens.toml, or pyproject.toml with [tool.zlens.jcl.lint]).
+    description: Lint configuration (default - the nearest lucille.toml, or pyproject.toml with [tool.lucille.jcl.lint]).
     default: ""
   sarif-file:
     description: Where to write the SARIF report.
@@ -24,7 +24,7 @@ inputs:
     description: Upload the report to code scanning ('true' or 'false'). Needs `security-events - write`.
     default: "true"
   python-version:
-    description: Python used to run zlens (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
+    description: Python used to run lucille (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
     default: "3.12"
 
 outputs:
@@ -39,12 +39,12 @@ runs:
       uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
       with:
         python-version: ${{ inputs.python-version }}
-    - name: Install zlens
+    - name: Install lucille
       id: install
       shell: bash
       run: |
         if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-          echo "::error::zlens needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
+          echo "::error::lucille needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
           exit 1
         fi
         python3 -m venv "$RUNNER_TEMP/jcl-lint-venv"
@@ -52,13 +52,13 @@ runs:
         # Windows runners keep a venv's executables in Scripts\, not bin/.
         python="$venv/bin/python"
         [ -x "$python" ] || python="$venv/Scripts/python.exe"
-        "$python" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH/../../packages/zlens"
+        "$python" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH/../../packages/lucille"
         echo "python=$python" >> "$GITHUB_OUTPUT"
     - name: Lint JCL
       id: lint
       shell: bash
       env:
-        ZLENS_PYTHON: ${{ steps.install.outputs.python }}
+        LUCILLE_PYTHON: ${{ steps.install.outputs.python }}
         JCL_PATHS: ${{ inputs.paths }}
         JCL_GLOB: ${{ inputs.glob }}
         JCL_FAIL_ON: ${{ inputs.fail-on }}
@@ -68,7 +68,7 @@ runs:
         args=(--glob "$JCL_GLOB" --fail-on "$JCL_FAIL_ON")
         if [ -n "$JCL_CONFIG" ]; then args+=(--config "$JCL_CONFIG"); fi
         read -r -a paths <<< "$JCL_PATHS"
-        lint=("$ZLENS_PYTHON" -m zlens jcl lint)
+        lint=("$LUCILLE_PYTHON" -m lucille jcl lint)
         status=0
         "${lint[@]}" "${paths[@]}" "${args[@]}" --format sarif --output "$JCL_SARIF" || status=$?
         "${lint[@]}" "${paths[@]}" "${args[@]}" || true
@@ -83,5 +83,5 @@ runs:
       if: ${{ steps.lint.outputs.status != '0' }}
       shell: bash
       run: |
-        echo "zlens jcl lint exited ${{ steps.lint.outputs.status }}; see the report above." >&2
+        echo "lucille jcl lint exited ${{ steps.lint.outputs.status }}; see the report above." >&2
         exit 1

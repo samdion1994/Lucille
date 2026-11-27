@@ -1,0 +1,645 @@
+"""The MCP server's question tools as subcommands: ``slice``, ``brief``,
+``callers-of``, ``where-from``, ``find-statements``, ``change-scope``,
+``dataset-users`` and ``jobs-running``.
+
+Each one calls the same :class:`~lucille.workspace.agent.tools.CobolTools` method
+the server does, over a :class:`~lucille.workspace.agent.workspace.Workspace` rooted
+at ``--root``, so a person gets the answer an agent gets: every location a
+file and line under the root, and what could not be checked listed under
+caveats. None needs the ``[mcp]`` extra (the tools never import the SDK);
+``dataset-users`` and ``jobs-running`` need ``lucille.jcl``.
+
+``--json`` prints the tool's envelope as is (``answer``, ``caveats``,
+``truncated``, ``program``), without the server's answer-size budget or its
+next-call hints; the default is a text rendering of the same envelope.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from lucille.cobol.api import (
+    ConfigError,
+    ProjectConfig,
+    Subparsers,
+    load_project_config,
+    render_envelope_text,
+)
+from lucille.cobol.api import add_compact_arg as _add_compact_arg
+from lucille.cobol.api import add_output_arg as _add_output_arg
+from lucille.cobol.api import cli_fail as _fail
+from lucille.cobol.api import json_out as _json_out
+from lucille.cobol.api import text_out as _text_out
+
+#: The subcommands this module adds, each with the MCP tool it runs. The
+#: ``lucille.toml`` merge treats them as whole-workspace commands: the
+#: workspace reads every parse setting from the config itself.
+QUESTION_COMMANDS: dict[str, str] = {
+    "slice": "slice",
+    "brief": "program_brief",
+    "callers-of": "callers_of",
+    "where-from": "where_from",
+    "find-statements": "find_statements",
+    "change-scope": "change_scope",
+    "dataset-users": "dataset_users",
+    "jobs-running": "jobs_running",
+}
+
+_ENVELOPE_NOTE = (
+    "Locations are files and lines under --root. lucille.toml comes from the "
+    "current directory or a parent (as for every subcommand), else from "
+    "--root itself; --copybook-path replaces its copybook_path. --json "
+    "prints the answer the MCP tool of the same name returns."
+)
+
+# -- shared flags and the workspace -------------------------------------------
+
+
+def _add_workspace_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--root",
+        default=".",
+        metavar="DIR",
+        help="Directory the question is asked about; files are named relative "
+        "to it (default: the current directory)",
+    )
+    p.add_argument(
+        "--copybook-path",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Directory to search for copybooks (repeatable)",
+    )
+    p.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Processes that parse programs for a cross-program question "
+        "(default: the CPUs, at most 8; 1: parse in this process)",
+    )
+    p.add_argument(
+        "--cache-dir",
+        default=None,
+        metavar="DIR",
+        help="Where per-file facts are kept between runs, shared with "
+        "`lucille mcp` (default: the facts folder `lucille cache info` lists)",
+    )
+    p.add_argument(
+        "--no-disk-cache",
+        action="store_true",
+        help="Keep facts in memory only: every run parses what it needs",
+    )
+    _add_compact_arg(p)
+    _add_output_arg(p)
+
+
+def _add_program_and_limit(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--program",
+        default=None,
+        metavar="NAME",
+        help="PROGRAM-ID of a unit in a file holding several (default: the outermost)",
+    )
+    _add_limit(p)
+
+
+def _add_limit(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Longest list to show (default: 50, at most 500); a cut list is "
+        "named under truncated",
+    )
+
+
+def _add_full_paths(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--depth",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Program boundaries to cross at most (0: stay in the program; "
+        "default: no limit)",
+    )
+    p.add_argument(
+        "--full-paths",
+        action="store_true",
+        help="Give every hit its whole path, not one shared with an earlier hit",
+    )
+
+
+def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
+    """The config the workspace answers with: the one the CLI found or was
+    given, else ``--root``'s own ``lucille.toml``; ``--copybook-path`` (merged
+    with the file's by the CLI already) wins over the file."""
+    from lucille.workspace.agent import root_config_file as _root_config_file
+
+    config: ProjectConfig = getattr(args, "_project_config", None) or ProjectConfig()
+    explicit = getattr(args, "_config_explicit", False)
+    if not explicit and config.source is None:
+        found = _root_config_file(root)
+        if found is not None:
+            try:
+                config = load_project_config(path=found)
+            except ConfigError as exc:
+                _fail(str(exc))
+    if args.copybook_path:
+        config = replace(config, copybook_path=tuple(args.copybook_path))
+    return config
+
+
+def _workspace(args: argparse.Namespace) -> Any:
+    from lucille.workspace.agent import (
+        FactsStore,
+        ToolError,
+        Workspace,
+        default_cache_dir,
+    )
+
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        _fail(f"--root is not a directory: {args.root}")
+    if args.workers is not None and args.workers < 1:
+        _fail("--workers must be 1 or more")
+    if args.limit is not None and args.limit < 1:
+        _fail("--limit must be 1 or more")
+    try:
+        workspace = Workspace(root, _config_for(args, root))
+    except (ToolError, ConfigError) as exc:
+        _fail(str(exc))
+    for directory, reason in workspace.refused_copybook_dirs:
+        print(
+            f"warning: copybook directory {directory} is refused, so it is not "
+            f"searched or readable: {reason}",
+            file=sys.stderr,
+        )
+    workspace.facts_store = FactsStore(
+        workspace,
+        workers=args.workers,
+        cache_dir=(
+            None if args.no_disk_cache else (args.cache_dir or default_cache_dir())
+        ),
+    )
+    return workspace
+
+
+def _under_root(path: str | None, root: Path) -> str | None:
+    """*path* as the tools name files: relative to *root*. A path typed
+    from the current directory that exists there is converted; anything
+    else is passed through for the tool to resolve (and refuse)."""
+    if path is None:
+        return None
+    typed = Path(path)
+    if typed.exists():
+        try:
+            return typed.resolve().relative_to(root).as_posix()
+        except ValueError:
+            return path
+    return path
+
+
+def _run(
+    args: argparse.Namespace, title: str, call: Callable[[Any], dict[str, Any]]
+) -> None:
+    """Build the workspace, run *call* on its tools, print the answer.
+
+    A request the tool cannot answer (unknown file, field, paragraph or
+    program) exits 1 -- for an unknown name after printing the answer, whose
+    ``found: false`` carries the suggestions (#924); an answer resting on a
+    partly parsed program exits 2, the way every parsing subcommand does."""
+    from lucille.workspace.agent import CobolTools, ToolError
+
+    workspace = _workspace(args)
+    tools = CobolTools(workspace)
+    try:
+        with workspace.lock:
+            result = call(tools)
+    except ToolError as exc:
+        _fail(str(exc))
+    if getattr(args, "output_format", "text") == "json":
+        _json_out(result, args.compact, args.output)
+    else:
+        _text_out(render_envelope_text(title, result), args.output)
+    answer = result.get("answer")
+    if isinstance(answer, dict) and answer.get("found") is False:
+        sys.exit(1)
+    if any(c.get("kind") == "partial-parse" for c in result.get("caveats", ())):
+        sys.exit(2)
+
+
+def _parser(
+    subparsers: Subparsers,
+    name: str,
+    help_text: str,
+    description: str,
+    examples: list[str],
+) -> argparse.ArgumentParser:
+    p: argparse.ArgumentParser = subparsers.add_parser(
+        name,
+        help=help_text,
+        description=f"{description}\n\n{_ENVELOPE_NOTE}",
+        epilog="Examples:\n" + "\n".join(f"  {e}" for e in examples),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    return p
+
+
+# -- slice -------------------------------------------------------------------
+
+
+def _build_slice_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "slice",
+        "The statements that can affect one field (or that it affects)",
+        "Only the statements of one program that can change a field's value "
+        "(backward, the default) or that its value reaches (--forward), with "
+        "the IFs, PERFORMs and EVALUATEs they run under, each cited at its "
+        "file and line, copybook code included. Also lists the fields joined "
+        "on the way and the ports (files, DB2 columns, CALL arguments) the "
+        "values enter or leave by.",
+        [
+            "lucille cobol analyze slice PROG.cbl WS-TOTAL",
+            "lucille cobol analyze slice PROG.cbl 'CUST-ID OF CUST-REC' --forward",
+            "lucille cobol analyze slice src/PROG.cbl WS-TOTAL --root . --json",
+        ],
+    )
+    p.add_argument("file", help="Source file")
+    p.add_argument("field", help="Data item ('X OF Y' when the name repeats)")
+    p.add_argument(
+        "--forward",
+        action="store_true",
+        help="What the field's value feeds, rather than what feeds it",
+    )
+    p.add_argument(
+        "--aliases",
+        action="store_true",
+        help="Also follow inexact REDEFINES / record-area aliases (listed "
+        "under aliases_not_followed otherwise)",
+    )
+    _add_program_and_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_slice)
+
+
+def _cmd_slice(args: argparse.Namespace) -> None:
+    root = Path(args.root).resolve()
+    direction = "forward" if args.forward else "backward"
+    _run(
+        args,
+        f"slice {args.field} ({direction})",
+        lambda tools: tools.slice(
+            _under_root(args.file, root),
+            args.field,
+            direction,
+            args.program,
+            args.limit,
+            args.aliases,
+        ),
+    )
+
+
+# -- brief -------------------------------------------------------------------
+
+
+def _build_brief_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "brief",
+        "A one-screen summary of a program",
+        "A program on one page: its calling interface, files and their "
+        "create/read/update/delete use, SQL tables, calls, CICS and DL/I "
+        "use, unreachable paragraphs, health grade, worst lint findings, the "
+        "JCL steps that run it, control-flow notes and other files declaring "
+        "the same PROGRAM-ID. A PL/I or assembler file: its calls and "
+        "includes.",
+        [
+            "lucille cobol analyze brief PROG.cbl",
+            "lucille cobol analyze brief PROG.cbl --follow-calls",
+            "lucille cobol analyze brief src/PROG.cbl --root . --json",
+        ],
+    )
+    p.add_argument("file", help="Source file")
+    p.add_argument(
+        "--follow-calls",
+        action="store_true",
+        help="Also every program it runs through CALL / LINK / XCTL, each "
+        "with the files and SQL tables it uses",
+    )
+    _add_program_and_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_brief)
+
+
+def _cmd_brief(args: argparse.Namespace) -> None:
+    root = Path(args.root).resolve()
+    _run(
+        args,
+        "brief",
+        lambda tools: tools.program_brief(
+            _under_root(args.file, root), args.program, args.limit, args.follow_calls
+        ),
+    )
+
+
+# -- callers-of --------------------------------------------------------------
+
+
+def _build_callers_of_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "callers-of",
+        "Who PERFORMs a paragraph, or CALLs / LINKs / XCTLs a program",
+        "For a paragraph or section (give FILE): every PERFORM, GO TO and "
+        "fall-through into it, and whether it is reachable. For a PROGRAM-ID "
+        "(no FILE): every CALL, LINK and XCTL to it under --root, each with "
+        "how it links (static, dynamic) and whether the caller runs online, "
+        "in batch or under IMS, and the load modules a link-edit deck binds "
+        "it into.",
+        [
+            "lucille cobol analyze callers-of 2000-READ-INPUT PROG.cbl",
+            "lucille cobol analyze callers-of CUSTUPD --root src",
+        ],
+    )
+    p.add_argument("name", help="Paragraph, section or PROGRAM-ID")
+    p.add_argument(
+        "file",
+        nargs="?",
+        default=None,
+        help="File holding the paragraph; omit for a PROGRAM-ID",
+    )
+    _add_program_and_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_callers_of)
+
+
+def _cmd_callers_of(args: argparse.Namespace) -> None:
+    root = Path(args.root).resolve()
+    _run(
+        args,
+        f"callers-of {args.name}",
+        lambda tools: tools.callers_of(
+            _under_root(args.file, root), args.name, args.program, args.limit
+        ),
+    )
+
+
+# -- where-from --------------------------------------------------------------
+
+
+def _build_where_from_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "where-from",
+        "Where a field's value comes from, across programs",
+        "The fields, datasets, DB2 columns and CALL arguments whose values "
+        "flow into a field, followed across programs through CALLs, files "
+        "and tables, each hit with its path from the field. trail_ends are "
+        "the ultimate sources.",
+        [
+            "lucille cobol analyze where-from WS-TOTAL PROG.cbl",
+            "lucille cobol analyze where-from CUST-BALANCE --root src --depth 1",
+        ],
+    )
+    p.add_argument("field", help="Data item ('X OF Y' when the name repeats)")
+    p.add_argument(
+        "file",
+        nargs="?",
+        default=None,
+        help="File declaring the field (default: every program declaring it)",
+    )
+    p.add_argument(
+        "--program",
+        default=None,
+        metavar="NAME",
+        help="PROGRAM-ID of a unit in a file holding several (default: the outermost)",
+    )
+    _add_full_paths(p)
+    _add_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_where_from)
+
+
+def _cmd_where_from(args: argparse.Namespace) -> None:
+    root = Path(args.root).resolve()
+    if args.depth is not None and args.depth < 0:
+        _fail("--depth must be 0 or more")
+    _run(
+        args,
+        f"where-from {args.field}",
+        lambda tools: tools.where_from(
+            args.field,
+            _under_root(args.file, root),
+            args.program,
+            args.depth,
+            args.limit,
+            args.full_paths,
+        ),
+    )
+
+
+# -- find-statements ---------------------------------------------------------
+
+
+def _build_find_statements_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "find-statements",
+        "Parsed statements by verb, operand, text or paragraph",
+        "Every parsed statement matching all the filters given (copybook code "
+        "included, comments not), in one file or every program under --root. "
+        "With --operand (a data item, file or DB2 table), programs_by_role "
+        "counts the programs that change it and those that only read it.",
+        [
+            "lucille cobol analyze find-statements --verb 'EXEC CICS LINK'",
+            "lucille cobol analyze find-statements --operand CUST-BALANCE --role write",
+            "lucille cobol analyze find-statements PROG.cbl --verb WRITE --paragraph 3000-OUT",
+        ],
+    )
+    p.add_argument(
+        "file",
+        nargs="?",
+        default=None,
+        help="Only this file (default: every program under --root)",
+    )
+    p.add_argument(
+        "--verb",
+        default=None,
+        help="Verb or its start: WRITE, EXEC CICS, EXEC SQL SELECT",
+    )
+    p.add_argument(
+        "--operand", default=None, help="Data or file name the statement uses"
+    )
+    p.add_argument(
+        "--role",
+        default=None,
+        help="The operand's role: read, write, condition, ...",
+    )
+    p.add_argument("--literal", default=None, help="Text on the statement's line")
+    p.add_argument(
+        "--paragraph", default=None, help="Only statements in this paragraph"
+    )
+    _add_program_and_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_find_statements)
+
+
+def _cmd_find_statements(args: argparse.Namespace) -> None:
+    root = Path(args.root).resolve()
+    _run(
+        args,
+        "find-statements",
+        lambda tools: tools.find_statements(
+            args.verb,
+            args.operand,
+            args.role,
+            args.literal,
+            args.paragraph,
+            _under_root(args.file, root),
+            args.program,
+            args.limit,
+        ),
+    )
+
+
+# -- change-scope ------------------------------------------------------------
+
+
+def _build_change_scope_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "change-scope",
+        "Everything a change to one field touches: lines, records, recompiles",
+        "What widening (or any change to the declaration of) one field "
+        "touches, in one answer: every line under --root that refers to it "
+        "(statements and other data items' clauses, cited in the copybook "
+        "when it comes from one; declarations, comments and look-alike names "
+        "left out), every 01 / 77 record that holds it and so changes length, "
+        "and every program to recompile because its source declares the "
+        "field, directly or through nested copybooks. A field a COPY ... "
+        "REPLACING renames is found under its member spelling (:P:-AMT) or "
+        "any program's (CURR-AMT). What breaks at the new size is "
+        "widen-check's job.",
+        [
+            "lucille cobol analyze change-scope CUST-BAL --root .",
+            "lucille cobol analyze change-scope ':P:-AMT' --copybook-path copy",
+            "lucille cobol analyze change-scope 'AUD-DATE OF ACCT-REC' --json",
+            "lucille cobol analyze change-scope CUST-FICO-CREDIT-SCORE --copybook CVCUS01Y",
+        ],
+    )
+    p.add_argument(
+        "field",
+        help="Data item, as a program or its copybook spells it ('X OF Y' "
+        "when the name repeats)",
+    )
+    p.add_argument(
+        "--program",
+        default=None,
+        metavar="NAME",
+        help="Only this PROGRAM-ID's declarations (default: every program)",
+    )
+    p.add_argument(
+        "--copybook",
+        default=None,
+        metavar="MEMBER",
+        help="Only the declaration in this copybook, when two copybooks "
+        "declare the same name (default: every declaration)",
+    )
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_change_scope, limit=None)
+
+
+def _cmd_change_scope(args: argparse.Namespace) -> None:
+    _run(
+        args,
+        f"change-scope {args.field}",
+        lambda tools: tools.change_scope(args.field, args.program, args.copybook),
+    )
+
+
+# -- dataset-users / jobs-running (JCL) --------------------------------------
+
+
+def _build_dataset_users_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "dataset-users",
+        "Every job, step and program that uses a dataset or DB2 table",
+        "Every JCL job, step and program under --root that uses a dataset "
+        "or DB2 table, and whether it reads, creates, extends or writes it; "
+        "jobs_by_effect counts the jobs that change it and those that only "
+        "read it. For a table, also the DSNTEP2/4, DSNTIAD and DSNTIAUL "
+        "steps' SQL and the COBOL programs whose EXEC SQL uses it. Needs the "
+        "lucille.jcl.",
+        [
+            "lucille cobol analyze dataset-users PROD.PAY.MASTER",
+            "lucille cobol analyze dataset-users 'PROD.PAY.**' --root jcl-and-src",
+        ],
+    )
+    p.add_argument("dataset", help="Dataset name; z/OS wildcards %%, *, ** allowed")
+    _add_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_dataset_users)
+
+
+def _cmd_dataset_users(args: argparse.Namespace) -> None:
+    _run(
+        args,
+        f"dataset-users {args.dataset}",
+        lambda tools: tools.dataset_users(args.dataset, args.limit),
+    )
+
+
+def _build_jobs_running_parser(subparsers: Subparsers) -> None:
+    p = _parser(
+        subparsers,
+        "jobs-running",
+        "Every JCL step that runs a program, with its DD -> dataset bindings",
+        "Every JCL step under --root that runs a program (directly or "
+        "through a launcher such as IKJEFT01), each SELECT file bound to its "
+        "DD and dataset, the DDs the step does not code, and each job step "
+        "by step (datasets read and written, SORT / IDCAMS control cards, "
+        "which step feeds which). Needs lucille.jcl.",
+        [
+            "lucille cobol analyze jobs-running PAYCALC",
+            "lucille cobol analyze jobs-running PAYCALC --follow-calls --json",
+        ],
+    )
+    p.add_argument("program", help="Program name, as PGM= names it")
+    p.add_argument(
+        "--follow-calls",
+        action="store_true",
+        help="Also every program it CALLs / LINKs / XCTLs in turn, with its language",
+    )
+    _add_limit(p)
+    _add_workspace_args(p)
+    p.set_defaults(func=_cmd_jobs_running)
+
+
+def _cmd_jobs_running(args: argparse.Namespace) -> None:
+    _run(
+        args,
+        f"jobs-running {args.program}",
+        lambda tools: tools.jobs_running(args.program, args.limit, args.follow_calls),
+    )
+
+
+def build_question_parsers(subparsers: Subparsers) -> None:
+    """Add every subcommand of this module, in :data:`QUESTION_COMMANDS`
+    order."""
+    _build_slice_parser(subparsers)
+    _build_brief_parser(subparsers)
+    _build_callers_of_parser(subparsers)
+    _build_where_from_parser(subparsers)
+    _build_find_statements_parser(subparsers)
+    _build_change_scope_parser(subparsers)
+    _build_dataset_users_parser(subparsers)
+    _build_jobs_running_parser(subparsers)

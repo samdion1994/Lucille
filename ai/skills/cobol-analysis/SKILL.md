@@ -1,17 +1,17 @@
 ---
 name: cobol-analysis
-description: Answer questions about COBOL, JCL or copybook source by running the zlens cobol CLI instead of reading the source by eye. Use when a task involves a .cbl/.cob/.cpy/.jcl file or a mainframe checkout — "what does this program do", "is this paragraph used", "what breaks if I change this field", "decode this record image", "grade this codebase", "what are the byte offsets", or any edit to COBOL source that needs checking afterwards.
+description: Answer questions about COBOL, JCL or copybook source by running the lucille cobol CLI instead of reading the source by eye. Use when a task involves a .cbl/.cob/.cpy/.jcl file or a mainframe checkout — "what does this program do", "is this paragraph used", "what breaks if I change this field", "decode this record image", "grade this codebase", "what are the byte offsets", or any edit to COBOL source that needs checking afterwards.
 ---
 
 <!--
 Maintainer note: this file is the one source of the `cobol-analysis`
-skill. zlens ships it in the cobol-testing plugin and through `zlens mock
+skill. lucille ships it in the cobol-testing plugin and through `lucille mock
 skills install`, so keep it free of anything true only inside this repo.
 tests/cobol/unit/test_cobol_analysis_skill.py checks every command and flag
-it names against the real `zlens` CLI.
+it names against the real `lucille` CLI.
 -->
 
-# Analyzing COBOL with zlens cobol
+# Analyzing COBOL with lucille cobol
 
 COBOL defeats the usual read-the-file approach in three specific ways, and
 each has a subcommand that answers it exactly:
@@ -30,7 +30,7 @@ subcommand over reading source whenever one covers the question.
 
 ## Setup
 
-When a `cobol` MCP server is connected (`zlens mcp`), prefer its
+When a `cobol` MCP server is connected (`lucille mcp`), prefer its
 tools for those questions (`program_brief` first, then `explain_symbol`,
 `callers_of`, `record_layout`, `lint` and `read_source`; across programs,
 `codebase_overview`, `callers_of` with a program name, `impact_of_change`,
@@ -38,13 +38,13 @@ tools for those questions (`program_brief` first, then `explain_symbol`,
 `value_reach` and `where_from`): they answer from cached parses, cite every fact as
 `file:line` on disk, and list what they could not check under `caveats`.
 
-The CLI is `zlens` (`pip install 'zlens @ git+https://github.com/Landparty/zlens#subdirectory=packages/zlens'`; from a checkout, `uv sync
---all-packages`). Check with `zlens --version`. Every subcommand below is a
-`zlens cobol` subcommand, and the same install also gives `zlens mock`.
+The CLI is `lucille` (`pip install 'lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille'`; from a checkout, `uv sync
+--all-packages`). Check with `lucille --version`. Every subcommand below is a
+`lucille cobol` subcommand, and the same install also gives `lucille mock`.
 
 Copybooks are the usual reason a run is incomplete. Pass `--copybook-path DIR`
-(repeatable), or rely on a `zlens.toml` at the project root, which every
-subcommand reads; `zlens config` reports which file is in effect and
+(repeatable), or rely on a `lucille.toml` at the project root, which every
+subcommand reads; `lucille config` reports which file is in effect and
 what it changed. In a file holding several `PROGRAM-ID`s, analyzers are
 program-scoped: `--program NAME` picks one (default: the outermost).
 
@@ -52,47 +52,47 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 
 | Question | Command |
 |---|---|
-| Not sure which command? Run the one a plain question needs | `zlens ask "QUESTION"` (names the fields and datasets it spells; prints the command it ran) |
-| Make every agent in this checkout run zlens cobol first | `zlens init` (AGENTS.md / CLAUDE.md block and `zlens.toml`) |
-| What is in this program, structurally? | `zlens cobol parse FILE` (AST JSON), `--stats` for counts |
-| What does this program do and touch, on one screen? | `zlens cobol analyze brief FILE [--follow-calls]` |
-| Which statements can change this field? | `zlens cobol analyze slice FILE FIELD [--forward]` |
-| Who PERFORMs this paragraph / CALLs this program? | `zlens cobol analyze callers-of NAME [FILE]` |
-| Every statement with this verb / operand / text | `zlens cobol analyze find-statements [FILE] --verb V --operand X` |
-| Where does this field's value come from, across programs? | `zlens cobol analyze where-from FIELD [FILE]` |
-| Which jobs run this program; who uses this dataset? | `zlens cobol analyze jobs-running PGM`, `zlens cobol analyze dataset-users DSN` |
-| Everything wrong with it, one pass | `zlens cobol lint FILE [--format text]` |
-| Where is this symbol declared and used? | `zlens cobol analyze xref FILE` |
-| What calls what, across the checkout? | `zlens cobol analyze codebase-graph PATH... [--format mermaid]` |
-| Who copies this copybook? | `zlens cobol analyze copybook-impact MEMBER PATH...` |
-| Control flow, PERFORM/GO TO/CALL | `zlens cobol analyze program-flow FILE` |
-| Is this paragraph reachable? | `zlens cobol analyze dead-code FILE` |
-| Which copybooks does nothing COPY; which programs does nothing call or run? | `zlens cobol analyze unused PATH... --copybook-path DIR [--jcl DIR]` |
-| Did my edit break a reference here or in a program / job it reaches? | `zlens cobol check edits [FILE...] --format text` (vs `HEAD`), `zlens cobol check edits --since origin/main` |
-| Is this field ever used? | `zlens cobol analyze unused-variables FILE` |
-| What business rules does it implement? | `zlens cobol analyze business-rules FILE [--format text]` |
-| Where does this field's value come from / go? | `zlens cobol analyze lineage FILE --field NAME` |
-| This field is being widened: which lines refer to it, which records change length, which programs to recompile? | `zlens cobol analyze change-scope FIELD [--root DIR]` (one call answers all three) |
-| What breaks if I change this field, across programs and JCL? | `zlens cobol analyze field-impact FIELD PATH... [--jcl JOB.jcl]` |
-| If this input field changes, which output fields and datasets change, step after step of the job? | `zlens cobol analyze reach FIELD PATH... --program PGM [--jcl DIR]` |
-| ...across every job that reads this dataset? | `zlens cobol analyze reach FIELD PATH... --dataset DSN --jcl DIR` |
-| How bad is this program / this estate? | `zlens cobol analyze FILE`, `zlens cobol analyze --tree --glob 'src/**/*.cbl'` |
-| Duplicate code across programs | `zlens cobol analyze --tree --glob '**/*.cbl' --clones` |
-| Byte offsets, lengths, REDEFINES, level-88s | `zlens cobol analyze data-items FILE` |
-| What does this record image say? | `zlens cobol generate decode DATA --copybook X.cpy` |
-| Do two output files match, field by field? | `zlens cobol check records EXPECTED ACTUAL --copybook X.cpy [--key FIELD]` |
-| Synthetic test rows from a layout | `zlens cobol generate data X.cpy --rows N --seed N` |
-| Test fixtures for a whole program | `zlens cobol generate fixtures FILE --scenarios all` |
-| What interface does this callee expose? | `zlens cobol analyze signature FILE` |
-| Do the CALLs match their callees' USING lists? | `zlens cobol check calls PATH... [--format text]` |
-| What breaks if this field gets a bigger PICTURE? | `zlens cobol check widen FIELD PATH... --to '9(9)'` |
-| Do host variables match the DCLGEN, or the real tables? | `zlens cobol check dclgen FILE [--ddl TABLES.ddl]` |
-| Which IMS database does each DL/I call use, and will the PSB allow it? | `zlens cobol analyze ims-dli FILE --psb PROG.psb` |
-| SQLCODE/RESP unchecked, dynamic SQL | `zlens cobol check sql-cics FILE` |
-| What changed between two versions? | `zlens cobol analyze diff OLD.cbl NEW.cbl` |
-| What does this JCL run, on what data? | `zlens jcl analyze programs JOB.jcl --bindings` |
-| What is in this CSD / BMS map / DDL / DBD / PSB? | `zlens defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
-| What does `CALL "CEEDAYS"` need? | `zlens cobol analyze le-info CEEDAYS` |
+| Not sure which command? Run the one a plain question needs | `lucille ask "QUESTION"` (names the fields and datasets it spells; prints the command it ran) |
+| Make every agent in this checkout run lucille cobol first | `lucille init` (AGENTS.md / CLAUDE.md block and `lucille.toml`) |
+| What is in this program, structurally? | `lucille cobol parse FILE` (AST JSON), `--stats` for counts |
+| What does this program do and touch, on one screen? | `lucille cobol analyze brief FILE [--follow-calls]` |
+| Which statements can change this field? | `lucille cobol analyze slice FILE FIELD [--forward]` |
+| Who PERFORMs this paragraph / CALLs this program? | `lucille cobol analyze callers-of NAME [FILE]` |
+| Every statement with this verb / operand / text | `lucille cobol analyze find-statements [FILE] --verb V --operand X` |
+| Where does this field's value come from, across programs? | `lucille cobol analyze where-from FIELD [FILE]` |
+| Which jobs run this program; who uses this dataset? | `lucille cobol analyze jobs-running PGM`, `lucille cobol analyze dataset-users DSN` |
+| Everything wrong with it, one pass | `lucille cobol lint FILE [--format text]` |
+| Where is this symbol declared and used? | `lucille cobol analyze xref FILE` |
+| What calls what, across the checkout? | `lucille cobol analyze codebase-graph PATH... [--format mermaid]` |
+| Who copies this copybook? | `lucille cobol analyze copybook-impact MEMBER PATH...` |
+| Control flow, PERFORM/GO TO/CALL | `lucille cobol analyze program-flow FILE` |
+| Is this paragraph reachable? | `lucille cobol analyze dead-code FILE` |
+| Which copybooks does nothing COPY; which programs does nothing call or run? | `lucille cobol analyze unused PATH... --copybook-path DIR [--jcl DIR]` |
+| Did my edit break a reference here or in a program / job it reaches? | `lucille cobol check edits [FILE...] --format text` (vs `HEAD`), `lucille cobol check edits --since origin/main` |
+| Is this field ever used? | `lucille cobol analyze unused-variables FILE` |
+| What business rules does it implement? | `lucille cobol analyze business-rules FILE [--format text]` |
+| Where does this field's value come from / go? | `lucille cobol analyze lineage FILE --field NAME` |
+| This field is being widened: which lines refer to it, which records change length, which programs to recompile? | `lucille cobol analyze change-scope FIELD [--root DIR]` (one call answers all three) |
+| What breaks if I change this field, across programs and JCL? | `lucille cobol analyze field-impact FIELD PATH... [--jcl JOB.jcl]` |
+| If this input field changes, which output fields and datasets change, step after step of the job? | `lucille cobol analyze reach FIELD PATH... --program PGM [--jcl DIR]` |
+| ...across every job that reads this dataset? | `lucille cobol analyze reach FIELD PATH... --dataset DSN --jcl DIR` |
+| How bad is this program / this estate? | `lucille cobol analyze FILE`, `lucille cobol analyze --tree --glob 'src/**/*.cbl'` |
+| Duplicate code across programs | `lucille cobol analyze --tree --glob '**/*.cbl' --clones` |
+| Byte offsets, lengths, REDEFINES, level-88s | `lucille cobol analyze data-items FILE` |
+| What does this record image say? | `lucille cobol generate decode DATA --copybook X.cpy` |
+| Do two output files match, field by field? | `lucille cobol check records EXPECTED ACTUAL --copybook X.cpy [--key FIELD]` |
+| Synthetic test rows from a layout | `lucille cobol generate data X.cpy --rows N --seed N` |
+| Test fixtures for a whole program | `lucille cobol generate fixtures FILE --scenarios all` |
+| What interface does this callee expose? | `lucille cobol analyze signature FILE` |
+| Do the CALLs match their callees' USING lists? | `lucille cobol check calls PATH... [--format text]` |
+| What breaks if this field gets a bigger PICTURE? | `lucille cobol check widen FIELD PATH... --to '9(9)'` |
+| Do host variables match the DCLGEN, or the real tables? | `lucille cobol check dclgen FILE [--ddl TABLES.ddl]` |
+| Which IMS database does each DL/I call use, and will the PSB allow it? | `lucille cobol analyze ims-dli FILE --psb PROG.psb` |
+| SQLCODE/RESP unchecked, dynamic SQL | `lucille cobol check sql-cics FILE` |
+| What changed between two versions? | `lucille cobol analyze diff OLD.cbl NEW.cbl` |
+| What does this JCL run, on what data? | `lucille jcl analyze programs JOB.jcl --bindings` |
+| What is in this CSD / BMS map / DDL / DBD / PSB? | `lucille defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
+| What does `CALL "CEEDAYS"` need? | `lucille cobol analyze le-info CEEDAYS` |
 
 `lint` runs 34 rules over **one** parse — prefer it to running the rules
 `dead-code`, `unused-variables`, `move-type-check`, `io-sequence`,
@@ -143,7 +143,7 @@ this," and that distinction is the point. Before asserting anything:
   with copybook expansion `lint` reports the file and line the finding *really*
   came from, not the expanded offset.
 
-Every zlens command shares one exit-code contract: `0` clean, `1` findings
+Every lucille command shares one exit-code contract: `0` clean, `1` findings
 (a `--fail-on` gate fired, `check records` found a difference, a question
 found nothing), `2` the tool could not do its job (bad arguments, a file
 missing, unreadable or that failed to parse; the report is still written
@@ -156,14 +156,14 @@ Column layout is load-bearing in fixed format: code lives in columns 8-72,
 column 7 is the indicator, 73-80 are ignored. A statement pushed past column 72
 silently loses its tail.
 
-Run `zlens cobol check edits --format text` (no files: every change since `HEAD`). It finds what the
+Run `lucille cobol check edits --format text` (no files: every change since `HEAD`). It finds what the
 edit broke *elsewhere* as well as in the file: a field removed from a
 copybook that another program still MOVEs, a renamed paragraph still
 PERFORMed, a CALL whose arguments no longer match the callee, a renamed
 PROGRAM-ID a JCL step still runs, a new SELECT whose DD the job does not
 code. It reports only what is new since the baseline, so an old codebase's
 existing problems do not bury yours; `--all` shows them too. Exit 1 means it
-found something: fix it or say why it is intended. (The zlens cobol Claude
+found something: fix it or say why it is intended. (The lucille cobol Claude
 Code plugin runs it after every edit as a hook.)
 
 Then re-run `lint` on the file you changed, and use `analyze diff OLD NEW` to confirm

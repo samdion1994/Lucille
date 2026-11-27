@@ -1,23 +1,23 @@
-# Copilot instructions for zlens
+# Copilot instructions for lucille
 
-These are the instructions for GitHub Copilot working on the zlens
+These are the instructions for GitHub Copilot working on the lucille
 repository itself. The full contributor guide is the root `CLAUDE.md`; read
 it before changing code, and read the `CLAUDE.md` beside the language you
-touch (`packages/zlens/src/zlens/<lang>/CLAUDE.md`). Where this file and
+touch (`packages/lucille/src/lucille/<lang>/CLAUDE.md`). Where this file and
 `CLAUDE.md` differ, `CLAUDE.md` wins.
 
 ## What this is
 
-One Python distribution, `zlens`, for IBM mainframe code: parsers, static
+One Python distribution, `lucille`, for IBM mainframe code: parsers, static
 analyzers and a COBOL unit-test runner, one subpackage per language under
-`packages/zlens/src/zlens/` (`cobol`, `jcl`, `pl1`, `asm`, `defs`, `scan`,
-`mock`, `mcp`, `core`). Start at `packages/zlens/.okf/index.md`, then load
-the knowledge bundle (`packages/zlens/.okf/<lang>/`) for the language you
+`packages/lucille/src/lucille/` (`cobol`, `jcl`, `pl1`, `asm`, `defs`, `scan`,
+`mock`, `mcp`, `core`). Start at `packages/lucille/.okf/index.md`, then load
+the knowledge bundle (`packages/lucille/.okf/<lang>/`) for the language you
 are touching.
 
 ## Commands
 
-Run from `packages/zlens/` with the workspace venv (`uv sync --all-packages`
+Run from `packages/lucille/` with the workspace venv (`uv sync --all-packages`
 at the repository root creates `.venv`). Python 3.11 or later.
 
 ```bash
@@ -41,10 +41,10 @@ python tools/okf_check.py                  # cobol OKF claims vs. code
 - The command line is a contract: `tests/cli/golden_commands.tsv` lists every
   command path; add to it only for a new command, with a case in
   `tests/cli/test_e2e_commands.py`.
-- No runtime dependencies in the core. Only `zlens.mcp` imports the MCP SDK.
+- No runtime dependencies in the core. Only `lucille.mcp` imports the MCP SDK.
 - Add type annotations to what you touch (mypy strict, gated by the ratchet);
   never grow `mypy-baseline.txt` by hand. Add tests with any new module.
-- McCabe complexity 12 is enforced in all of `src/zlens` by
+- McCabe complexity 12 is enforced in all of `src/lucille` by
   `tools/complexity_ratchet.py`: a new function over 12, or a baselined one in
   `complexity-baseline.txt` that grows, fails. Extract helpers; never grow the
   baseline by hand.
@@ -61,7 +61,7 @@ The shipped skills live only in `ai/skills/`. The Claude Code plugins are
 `.claude-plugin/marketplace.json` (hooks in `ai/plugins/<name>/hooks/`); the
 Copilot plugin is `.github/plugin/marketplace.json` and
 `.github/plugin/plugin.json`. Keep the two in step: the same skills and the
-same MCP server, run through `uvx` from the plugin's own `packages/zlens`, never
+same MCP server, run through `uvx` from the plugin's own `packages/lucille`, never
 an unpinned git URL. `tests/cobol/contracts/test_claude_plugin.py` checks the
 Claude plugins; `test_copilot_plugin.py` checks the Copilot plugin and that it
 matches them.

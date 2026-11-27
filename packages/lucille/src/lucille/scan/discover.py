@@ -1,0 +1,159 @@
+"""Find the files a scan reads, and say what language each one is."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from lucille.cobol import api as cobol_api
+from lucille.core.discovery import iter_sources
+from lucille.core.source_io import decode_source
+
+#: JCL members: jobs and PROCs alike (the content decides which).
+JCL_SUFFIXES = (".jcl", ".jc", ".job", ".proc", ".prc")
+PL1_SUFFIXES = (".pli", ".pl1")
+#: Assembler members; a BMS map, PSB or DBD written in one is a definition.
+ASM_SUFFIXES = (".asm", ".hlasm")
+#: Assembler macro and COPY members (a MACLIB): what COPY and macro calls name.
+ASM_COPYBOOK_SUFFIXES = (".mac", ".macro")
+#: COBOL copybooks beyond the parser's own suffixes: DCLGEN output.
+COBOL_COPYBOOK_SUFFIXES = (".dcl",)
+#: Definition members (CSD, BMS, DDL, DBD, PSB): the content decides which.
+DEFS_SUFFIXES = (".csd", ".bms", ".ddl", ".sql", ".dbd", ".psb")
+#: REXX execs.
+REXX_SUFFIXES = (".rexx", ".rex")
+
+
+@dataclass(frozen=True)
+class Source:
+    """A discovered file: its path, its path relative to the repository
+    (``/``-separated), its language and the kind its suffix suggests."""
+
+    path: Path
+    rel: str
+    language: str
+    kind: str
+
+
+def _suffix_table() -> dict[str, tuple[str, str]]:
+    table: dict[str, tuple[str, str]] = {}
+    for suffix in cobol_api.SOURCE_SUFFIXES:
+        table[suffix] = ("cobol", "program")
+    for suffix in (*cobol_api.COPYBOOK_SUFFIXES, *COBOL_COPYBOOK_SUFFIXES):
+        table[suffix] = ("cobol", "copybook")
+    for suffix in JCL_SUFFIXES:
+        table[suffix] = ("jcl", "jcl")
+    for suffix in PL1_SUFFIXES:
+        table[suffix] = ("pl1", "program")
+    for suffix in ASM_SUFFIXES:
+        table[suffix] = ("asm", "program")
+    for suffix in ASM_COPYBOOK_SUFFIXES:
+        table[suffix] = ("asm", "copybook")
+    for suffix in REXX_SUFFIXES:
+        table[suffix] = ("rexx", "exec")
+    for suffix in DEFS_SUFFIXES:
+        table.setdefault(suffix, ("defs", "definition"))
+    return table
+
+
+#: How much of an extensionless file is read to tell what it is.
+SNIFF_BYTES = 16384
+_SNIFF_LINES = 200
+_COBOL_HEADER = re.compile(
+    r"^.{0,7}\s*(?:IDENTIFICATION|ID)\s+DIVISION\b", re.IGNORECASE | re.MULTILINE
+)
+_PLI_MAIN = re.compile(
+    r"^\s*[A-Z@#$][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE | re.MULTILINE
+)
+_ASM_SECTION = re.compile(
+    r"^[A-Z@#$][A-Z0-9@#$_]{0,62}\s+(?:CSECT|RSECT|START|DSECT|AMODE|RMODE)\b",
+    re.MULTILINE,
+)
+_ASM_OPS = re.compile(r"^\S*\s+(?:USING|BALR|STM|LM|BR|MACRO|MEND|DC|DS)\b", re.M)
+#: A COBOL data description entry: an optional sequence area, a level number,
+#: a data name or FILLER.
+_COBOL_LEVEL = re.compile(
+    r"^(?:[\d ]{6}[ D])?\s*(?:0?[1-9]|[1-4][0-9]|66|77|88)\s+[\w-]+"
+    r"(?:\s*\.|\s+(?:PIC|PICTURE|VALUE|VALUES|REDEFINES|OCCURS|USAGE|COMP\S*"
+    r"|BINARY|PACKED-DECIMAL|DISPLAY|INDEX|POINTER|SYNC\S*|JUST\S*|SIGN"
+    r"|BLANK|RENAMES|THRU|THROUGH)\b|\s*$)",
+    re.IGNORECASE,
+)
+_COBOL_COMMENT = re.compile(r"^(?:[\d ]{6}[*/]|\s*\*>)")
+_JCL_STATEMENT = re.compile(
+    r"^//[A-Z@#$]?\S*\s+(?:JOB|EXEC|PROC|DD|INCLUDE|SET|JCLLIB|IF|OUTPUT|PEND)\b",
+    re.MULTILINE,
+)
+
+
+def _code_lines(text: str) -> list[str]:
+    lines = [line for line in text.splitlines()[:_SNIFF_LINES] if line.strip()]
+    return [line for line in lines if not _COBOL_COMMENT.match(line)]
+
+
+def _looks_like_copybook(lines: list[str]) -> bool:
+    """Mostly COBOL data description entries (continuation lines of an entry
+    and COPY statements count as neutral)."""
+    data = sum(1 for line in lines if _COBOL_LEVEL.match(line))
+    return data >= max(1, len(lines) // 2)
+
+
+def sniff(text: str) -> tuple[str, str] | None:
+    """``(language, kind)`` of an extensionless member from its content, or
+    None when it is no source this scan reads. PDS members exported to a
+    repository usually carry no extension."""
+    lines = _code_lines(text)
+    if not lines:
+        return None
+    first = lines[0]
+    if first.startswith("//") and _JCL_STATEMENT.search(text):
+        return "jcl", "jcl"
+    if first.lstrip().startswith("/*") and "REXX" in first.upper():
+        return "rexx", "exec"
+    if _COBOL_HEADER.search(text):
+        return "cobol", "program"
+    if _ASM_SECTION.search(text) or len(_ASM_OPS.findall(text)) >= 3:
+        return "asm", "program"
+    if _PLI_MAIN.search(text):
+        return "pl1", "program"
+    if _looks_like_copybook(lines):
+        return "cobol", "copybook"
+    return None
+
+
+def _sniff_file(path: Path) -> tuple[str, str] | None:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(SNIFF_BYTES)
+    except OSError:
+        return None
+    if b"\x00" in head:
+        return None  # binary
+    return sniff(decode(head))
+
+
+def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
+    """Every source file under *root* (hidden directories skipped), sorted by
+    path: the files with a known suffix and, with *sniff_extensionless*, the
+    files without one whose content ``sniff`` recognizes."""
+    table = _suffix_table()
+    sources = []
+    for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
+        suffix = path.suffix.lower()
+        if suffix in table:
+            language, kind = table[suffix]
+        elif suffix or not (found := _sniff_file(path)):
+            continue
+        else:
+            language, kind = found
+        rel = Path(os.path.relpath(path, root)).as_posix()
+        sources.append(Source(path, rel, language, kind))
+    return sources
+
+
+def decode(data: bytes) -> str:
+    """Source text, decoded under the shared source-member policy
+    (:func:`lucille.core.source_io.decode_source`)."""
+    return decode_source(data)

@@ -1,25 +1,25 @@
-# pre-commit hooks: lint and check COBOL and JCL with zlens.
+# pre-commit hooks: lint and check COBOL and JCL with lucille.
 # Use them from another repository's .pre-commit-config.yaml:
 #
-#   - repo: https://github.com/Landparty/zlens
-#     rev: v1.0.0              # a zlens release tag
+#   - repo: https://github.com/Landparty/lucille
+#     rev: v1.0.0              # a lucille release tag
 #     hooks:
 #       - id: cobol-lint       # the staged programs
 #         exclude: ^copybooks/ # keep copybook folders out if they use .cbl
 #       - id: jcl-lint
 #
-# They read zlens.toml ([cobol.project], [cobol.lint], [jcl.lint]) from the
+# They read lucille.toml ([cobol.project], [cobol.lint], [jcl.lint]) from the
 # repository. --fail-on error is the default gate; override it with `args:`.
-# Each hook installs packages/zlens from the tagged checkout.
+# Each hook installs packages/lucille from the tagged checkout.
 
 # The staged programs themselves.
 - id: cobol-lint
   name: cobol-lint
-  description: Lint the staged COBOL programs with zlens.
-  entry: zlens cobol lint --format text
+  description: Lint the staged COBOL programs with lucille.
+  entry: lucille cobol lint --format text
   args: [--fail-on, error]
   language: python
-  additional_dependencies: [./packages/zlens]
+  additional_dependencies: [./packages/lucille]
   files: \.(cbl|cob|cobol|CBL|COB|COBOL)$
   require_serial: true
 
@@ -28,10 +28,10 @@
 - id: cobol-lint-changed
   name: cobol-lint (changed programs and their copybooks)
   description: Lint every COBOL program changed since HEAD, plus the programs that COPY a changed copybook.
-  entry: zlens cobol lint --format text --changed-since HEAD
+  entry: lucille cobol lint --format text --changed-since HEAD
   args: [--fail-on, error]
   language: python
-  additional_dependencies: [./packages/zlens]
+  additional_dependencies: [./packages/lucille]
   pass_filenames: false
   files: \.(cbl|cob|cobol|cpy|copy|CBL|COB|COBOL|CPY|COPY)$
 
@@ -41,10 +41,10 @@
 - id: cobol-check
   name: cobol-check (broken references)
   description: Flag COBOL and JCL references the staged change breaks (missing copybooks, undefined names, CALL mismatches, missing PROCs, programs and DDs).
-  entry: zlens cobol check edits
+  entry: lucille cobol check edits
   args: [--fail-on, error]
   language: python
-  additional_dependencies: [./packages/zlens]
+  additional_dependencies: [./packages/lucille]
   pass_filenames: false
   files: \.(cbl|cob|cobol|cpy|copy|jcl|job|proc|prc|CBL|COB|COBOL|CPY|COPY|JCL|JOB|PROC|PRC)$
 
@@ -52,9 +52,9 @@
 # named differently.
 - id: jcl-lint
   name: jcl-lint
-  description: Lint z/OS JCL with zlens's JCL lint rules.
-  entry: zlens jcl lint
+  description: Lint z/OS JCL with lucille's JCL lint rules.
+  entry: lucille jcl lint
   language: python
-  additional_dependencies: [./packages/zlens]
+  additional_dependencies: [./packages/lucille]
   files: \.(jcl|JCL|prc|PRC|proc|PROC|jcllib)$
   require_serial: false

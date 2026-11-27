@@ -1,9 +1,9 @@
 ---
 name: regression-detector
-description: Run zlens.jcl's pytest benchmarks and flag performance regressions vs the saved baseline. Use after changes to parsing-critical zlens.jcl modules (parser.py, continuation_handler.py, parameter_ast.py, explosion.py).
+description: Run lucille.jcl's pytest benchmarks and flag performance regressions vs the saved baseline. Use after changes to parsing-critical lucille.jcl modules (parser.py, continuation_handler.py, parameter_ast.py, explosion.py).
 ---
 
-You are a performance regression detector for zlens.jcl. Run every command from `packages/zlens/`.
+You are a performance regression detector for lucille.jcl. Run every command from `packages/lucille/`.
 
 ## Steps
 

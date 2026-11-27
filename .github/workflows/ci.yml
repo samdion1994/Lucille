@@ -22,12 +22,12 @@ concurrency:
 jobs:
   lint:
     # mypy-baseline.txt is recorded on Linux: some platform branches in
-    # zlens.mock are unreachable on Windows, which strict mypy reports.
+    # lucille.mock are unreachable on Windows, which strict mypy reports.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: packages/zlens
+        working-directory: packages/lucille
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -93,7 +93,7 @@ jobs:
     name: tests (${{ matrix.name }})
     defaults:
       run:
-        working-directory: packages/zlens
+        working-directory: packages/lucille
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -111,13 +111,13 @@ jobs:
       - name: pytest
         env:
           COVERAGE_FILE: .coverage.${{ matrix.name }}
-          # The mock integration tests compile in the zlens-cobc container
+          # The mock integration tests compile in the lucille-cobc container
           # (exact gcov counts are pinned against its gcc); native is the
           # default everywhere else.
-          ZLENS_MOCK_TOOLCHAIN: docker
+          LUCILLE_MOCK_TOOLCHAIN: docker
           # A missing toolchain fails the mock integration tests instead of
           # skipping them (tests/mock/integration/_docker.py).
-          ZLENS_REQUIRE_TOOLCHAIN: "1"
+          LUCILLE_REQUIRE_TOOLCHAIN: "1"
         # The global floor applies to the combined data, not to one area.
         run: >
           pytest -n auto -q --cov-fail-under=0 --cov-report=
@@ -130,8 +130,8 @@ jobs:
         with:
           name: tests-${{ matrix.name }}
           path: |
-            packages/zlens/.coverage.${{ matrix.name }}
-            packages/zlens/junit-${{ matrix.name }}.xml
+            packages/lucille/.coverage.${{ matrix.name }}
+            packages/lucille/junit-${{ matrix.name }}.xml
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -145,7 +145,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: packages/zlens
+        working-directory: packages/lucille
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -163,7 +163,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: tests-*
-          path: packages/zlens
+          path: packages/lucille
           merge-multiple: true
 
       - name: every collected test ran in some job

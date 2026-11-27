@@ -1,0 +1,550 @@
+"""Codegen and harness side of `USE REAL FILE` / `EXPECT FILE` / `SAVE FILE`.
+
+Integration tests level 2 (design/mock/2026-11-06-real-files-and-job-runs-design.md):
+a real file's statements run as written (`engine.checks.expand_real_files`
+answers each of its sites with a pass-through directive), so the program
+really opens, reads and writes it. What this module adds:
+
+* `rewrite_assigns`: each real file's SELECT ... ASSIGN names a file inside
+  the run's sandbox (`FILES_DIR/<FILE>`), relative to the binary's working
+  directory, which both toolchains set to the sandbox. Nothing outside the
+  sandbox is ever opened.
+* `insert_case_staging`: each case starts by deleting every real file and
+  copying in the ones with a FROM source (`CBL_DELETE_FILE`,
+  `CBL_COPY_FILE`, GnuCOBOL's own file routines), and ends by copying each
+  checked file to `OUT_DIR/<case>-<n>`, so cases stay independent and
+  each case's output survives the next case.
+* `check_files`: after the run, every `EXPECT FILE` snapshot is compared
+  with its golden file, record by record, and every `SAVE FILE` snapshot is
+  written out.
+
+An INDEXED real file is staged and saved as records, never as a file image
+(GnuCOBOL's indexed files are its own format, one file per key with BDB, so
+copying an image would lose its alternate keys): `insert_indexed_declarations`
+adds a second SELECT on the same sandbox file with the program's own keys
+(`IndexedFile`, from `indexed_layout`) plus a record-sequential staging file,
+and `insert_case_staging` loads the FROM records through it with WRITE
+before the case and unloads them with START / READ NEXT, in primary-key
+order, for EXPECT / SAVE FILE after it. The FROM file and the snapshot are
+fixed-length records of the FD's record length.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.cobol.api import is_fixed_comment_line, without_identification_area
+from lucille.mock.model import FileCheck, MockTestSuite
+
+logger = logging.getLogger(__name__)
+
+#: Sandbox folders (relative to the binary's working directory).
+FILES_DIR = "ut-files"
+FIXTURES_DIR = "ut-fixtures"
+OUT_DIR = "ut-out"
+
+#: Organizations a real file may have only when the program builds it
+#: itself: no `FROM` data and no EXPECT / SAVE FILE (GnuCOBOL's indexed and
+#: relative files are its own format, not VSAM images, so there is nothing
+#: portable to stage or compare), as in `generate`'s round-trip case.
+SELF_BUILT_ORGANIZATIONS = frozenset({"INDEXED", "RELATIVE"})
+
+#: Organizations a real file may take FROM records and EXPECT / SAVE FILE
+#: checks in, loaded and unloaded record by record (see the module doc).
+KEYED_ORGANIZATIONS = frozenset({"INDEXED"})
+
+
+@dataclass(frozen=True)
+class IndexedKey:
+    offset: int
+    length: int
+    duplicates: bool = False
+
+
+@dataclass(frozen=True)
+class IndexedFile:
+    """An INDEXED file's record length and keys (the primary key first),
+    as byte ranges of its record."""
+
+    file: str
+    record_length: int
+    keys: tuple[IndexedKey, ...] = field(default_factory=tuple)
+
+
+_ASSIGN_RE = re.compile(
+    r"""\bASSIGN(\s+TO)?\s+("[^"]*"|'[^']*'|[A-Za-z0-9][A-Za-z0-9-]*)""",
+    re.IGNORECASE,
+)
+_SENTENCE_END_RE = re.compile(r"\.\s*$")
+#: `ASSIGN` / `ASSIGN TO` ending a line: the name is on a following one.
+_ASSIGN_ALONE_RE = re.compile(r"\bASSIGN(\s+TO)?\s*$", re.IGNORECASE)
+#: The first token of a code line: the ASSIGN name continued from above.
+_ASSIGN_NAME_RE = re.compile(
+    r"""\s*("[^"]*"|'[^']*'|[A-Za-z0-9][A-Za-z0-9-]*)""", re.IGNORECASE
+)
+
+
+def _code_area(text: str) -> str:
+    """`text` without a fixed-format line's identification area (columns
+    73-80, which the compiler ignores: NIST programs carry `SQ1024.2`
+    there). A comment line or a blank one reads as empty."""
+    if is_fixed_comment_line(text):
+        return ""
+    return without_identification_area(text)
+
+
+@dataclass(frozen=True)
+class FileLayout:
+    """What the harness needs of one real file to compare it."""
+
+    organization: str
+    record_length: int | None
+
+
+def sandbox_name(file: str) -> str:
+    return f"{FILES_DIR}/{file.upper()}"
+
+
+def snapshot_name(case_id: str, index: int) -> str:
+    return f"{OUT_DIR}/{case_id}-{index}"
+
+
+def rewrite_assigns(
+    lines: list[str], select_lines: dict[str, int], files: set[str]
+) -> tuple[list[str], list[str]]:
+    """(lines with each real file's ASSIGN pointed into the sandbox,
+    problems). `select_lines` maps a file name to its SELECT's 1-based line
+    in `lines`; the ASSIGN is looked for from there to the end of the
+    SELECT sentence."""
+    out = list(lines)
+    problems: list[str] = []
+    for file in sorted(files):
+        start = select_lines.get(file)
+        if start is None:
+            problems.append(f"USE REAL FILE {file}: the program has no SELECT {file}")
+            continue
+        index = start - 1
+        done = False
+        pending = False  # ASSIGN [TO] seen, its name is on a later line
+        while index < len(out):
+            text = out[index]
+            code = _code_area(text)
+            if pending:
+                name = _ASSIGN_NAME_RE.match(code)
+                if name is not None:
+                    out[index] = (
+                        text[: name.start(1)]
+                        + f'"{sandbox_name(file)}"'
+                        + text[name.end(1) :]
+                    )
+                    done = True
+                    break
+            elif _ASSIGN_ALONE_RE.search(code) is not None:
+                # `ASSIGN TO` ending the line: `TO` is no file name.
+                pending = True
+            else:
+                match = _ASSIGN_RE.search(code)
+                if match is not None:
+                    out[index] = (
+                        text[: match.start()]
+                        + f'ASSIGN TO "{sandbox_name(file)}"'
+                        + text[match.end() :]
+                    )
+                    done = True
+                    break
+            if _SENTENCE_END_RE.search(code.split("*>", 1)[0]):
+                break
+            index += 1
+        if not done:
+            problems.append(
+                f"USE REAL FILE {file}: its SELECT has no ASSIGN TO <name> "
+                "this run can point at a sandbox file"
+            )
+    return out, problems
+
+
+def _call(routine: str, *args: str) -> str:
+    quoted = " ".join(f'"{arg}"' for arg in args)
+    return f'           CALL "{routine}" USING {quoted}'
+
+
+def insert_case_staging(
+    instrumented: list[str],
+    suite: MockTestSuite,
+    fixtures: dict[tuple[int, str], str],
+    indexed: dict[str, IndexedFile] | None = None,
+) -> list[str]:
+    """The instrumented source with each case's file staging added.
+
+    `fixtures` maps (1-based case index, file) to the sandbox fixture path
+    the case's FROM source was copied to. The setup goes right after the
+    driver's `MOVE "<id>" TO UT-CURRENT-CASE` (before it resets
+    RETURN-CODE, which the file routines set); the snapshots right before
+    the case's END marker. An *indexed* file (see `insert_indexed_declarations`,
+    whose numbering this shares) is loaded and unloaded record by record."""
+    indexed = indexed or {}
+    number = {file: n for n, file in enumerate(sorted(indexed), start=1)}
+    out = list(instrumented)
+    for index, case in enumerate(suite.test_cases, start=1):
+        if not case.real_files:
+            continue
+        case_id = f"{index:03d}"
+        setup: list[str] = []
+        for real in case.real_files:
+            setup.append(_call("CBL_DELETE_FILE", sandbox_name(real.file)))
+            fixture = fixtures.get((index, real.file))
+            if real.file in number:
+                if fixture is not None:
+                    setup += _load_lines(number[real.file], fixture)
+            elif fixture is not None:
+                setup.append(_call("CBL_COPY_FILE", fixture, sandbox_name(real.file)))
+        teardown: list[str] = []
+        for n, check in enumerate(case.file_checks):
+            if check.file in number:
+                teardown += _unload_lines(number[check.file], snapshot_name(case_id, n))
+            else:
+                teardown.append(
+                    _call(
+                        "CBL_COPY_FILE",
+                        sandbox_name(check.file),
+                        snapshot_name(case_id, n),
+                    )
+                )
+        header = f"       UT-TESTCASE-{case_id}."
+        try:
+            start = out.index(header)
+        except ValueError:
+            continue
+        move = f'           MOVE "{case_id}" TO UT-CURRENT-CASE'
+        position = next((i for i in range(start, len(out)) if out[i] == move), start)
+        out[position + 1 : position + 1] = setup
+        end_marker = f'           DISPLAY "__LUCILLE__ CASE {case_id} END".'
+        end = next((i for i in range(position, len(out)) if out[i] == end_marker), None)
+        if end is not None and teardown:
+            out[end:end] = teardown
+    return out
+
+
+def _records(data: bytes, layout: FileLayout | None) -> list[bytes]:
+    if layout is not None and "LINE" in layout.organization.upper():
+        text = data.replace(b"\r\n", b"\n")
+        records = text.split(b"\n")
+        if records and records[-1] == b"":
+            records.pop()
+        # GnuCOBOL drops trailing blanks of a LINE SEQUENTIAL record.
+        return [record.rstrip(b" ") for record in records]
+    if layout is not None and layout.record_length:
+        size = layout.record_length
+        return [data[i : i + size] for i in range(0, len(data), size)]
+    return [data] if data else []
+
+
+def _show(record: bytes) -> str:
+    text = record.decode("latin-1")
+    shown = "".join(ch if 32 <= ord(ch) < 127 else "." for ch in text)
+    return f'"{shown[:80]}"' + ("..." if len(shown) > 80 else "")
+
+
+def compare_file(
+    actual: bytes, expected: bytes, layout: FileLayout | None
+) -> str | None:
+    """None when equal, else what differs (first differing record)."""
+    got = _records(actual, layout)
+    want = _records(expected, layout)
+    for number, (a, b) in enumerate(zip(got, want, strict=False), start=1):
+        if a != b:
+            return f"record {number} differs: expected {_show(b)}, got {_show(a)}"
+    if len(got) != len(want):
+        return f"expected {len(want)} record(s), got {len(got)}"
+    return None
+
+
+@dataclass
+class FileCheckOutcome:
+    case_index: int
+    check: FileCheck
+    failure: str | None = None
+    recorded: bool = False
+
+
+def check_files(
+    suite: MockTestSuite,
+    snapshots: dict[str, bytes],
+    cut_dir: Path,
+    layouts: dict[str, FileLayout],
+    record: bool,
+    ran: set[int],
+) -> list[FileCheckOutcome]:
+    """Compare every EXPECT FILE of a case that ran (1-based indexes in
+    `ran`) with its golden file, and write every SAVE FILE. Under `record`
+    (`--record-expectations`) a missing golden file is written from what the
+    case produced."""
+    outcomes: list[FileCheckOutcome] = []
+    for index, case in enumerate(suite.test_cases, start=1):
+        if index not in ran:
+            continue
+        case_id = f"{index:03d}"
+        for n, check in enumerate(case.file_checks):
+            outcome = FileCheckOutcome(case_index=index, check=check)
+            outcomes.append(outcome)
+            data = snapshots.get(snapshot_name(case_id, n))
+            target = (cut_dir / check.path).resolve()
+            if data is None:
+                outcome.failure = (
+                    f"{check.kind} FILE {check.file}: the case left no file "
+                    f"{check.file} (never opened for output, or not closed)"
+                )
+                continue
+            if check.kind == "SAVE":
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                continue
+            if not target.is_file():
+                if record:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                    outcome.recorded = True
+                else:
+                    outcome.failure = (
+                        f'EXPECT FILE {check.file} MATCHES "{check.path}": no such '
+                        "golden file (run with --record-expectations to record it)"
+                    )
+                continue
+            difference = compare_file(
+                data, target.read_bytes(), layouts.get(check.file)
+            )
+            if difference is not None:
+                outcome.failure = (
+                    f'EXPECT FILE {check.file} MATCHES "{check.path}": {difference}'
+                )
+    return outcomes
+
+
+# -- INDEXED real files ---------------------------------------------------------
+
+
+def _key_range(index: Any, file: str, name: str) -> tuple[int, int] | None:
+    """(offset, length) of data name *name* in one of *file*'s records, an
+    elementary field or a group (its fields' span); None when no record of
+    the file holds it at one fixed offset."""
+    from lucille.cobol.api import DataGeneratorOptions, build_record_views
+
+    wanted = name.upper()
+    options = DataGeneratorOptions().for_record_image()
+    for record in index.records_for_file(file):
+        try:
+            views = build_record_views(record, options)
+        except Exception:  # noqa: BLE001 - an unmeasurable record holds no key
+            logger.debug("cannot build record views", exc_info=True)
+            continue
+        for view in [views.base, *views.overlays]:
+            if view.offset_ambiguous:
+                continue
+            spans = [
+                (placed.offset, placed.offset + placed.spec.storage_size)
+                for placed in view.fields
+                if wanted in (part.upper() for part in placed.spec.path)
+            ]
+            if spans:
+                start = min(a for a, _ in spans)
+                return start, max(b for _, b in spans) - start
+    return None
+
+
+def indexed_layout(
+    index: Any, file: str, facts: Any, record_length: int | None
+) -> IndexedFile | str:
+    """*file*'s `IndexedFile`, or why its keys cannot be placed."""
+    if not record_length:
+        return f"the record length of {file} cannot be measured"
+    if not facts.record_key:
+        return f"{file} has no RECORD KEY"
+    keys: list[IndexedKey] = []
+    named = [(facts.record_key, False)] + [
+        (alt.get("key"), bool(alt.get("duplicates_allowed")))
+        for alt in facts.alternate_keys
+    ]
+    for name, duplicates in named:
+        if not name:
+            return f"{file} has an ALTERNATE RECORD KEY with no name"
+        placed = _key_range(index, file, str(name))
+        if placed is None:
+            return f"key {name} of {file} is not at one fixed place in its record"
+        offset, length = placed
+        if length <= 0 or offset + length > record_length:
+            return f"key {name} of {file} does not fit its record"
+        keys.append(IndexedKey(offset, length, duplicates))
+    return IndexedFile(file.upper(), record_length, tuple(keys))
+
+
+def _stage_names(n: int) -> dict[str, str]:
+    return {
+        "ix": f"UT-IX{n}",
+        "sq": f"UT-SQ{n}",
+        "rec": f"UT-IX{n}-R0",
+        "sqrec": f"UT-SQ{n}-R",
+        "st": f"UT-IX{n}-ST",
+        "sqst": f"UT-SQ{n}-ST",
+        "path": f"UT-SQ{n}-PATH",
+        "eof": f"UT-IX{n}-EOF",
+    }
+
+
+def _declarations(
+    indexed: dict[str, IndexedFile],
+) -> tuple[list[str], list[str], list[str]]:
+    """(SELECT lines, FD lines, WORKING-STORAGE lines) for each indexed file's
+    loader: a dynamic-access SELECT on the program's sandbox file with the
+    program's keys, and a record-sequential staging file whose name is set
+    at run time."""
+    selects: list[str] = []
+    fds: list[str] = []
+    storage: list[str] = []
+    for n, (file, spec) in enumerate(sorted(indexed.items()), start=1):
+        names = _stage_names(n)
+        selects += [
+            f'           SELECT {names["ix"]} ASSIGN TO "{sandbox_name(file)}"',
+            "               ORGANIZATION IS INDEXED ACCESS MODE IS DYNAMIC",
+            f"               RECORD KEY IS UT-IX{n}-K0",
+        ]
+        for k, key in enumerate(spec.keys[1:], start=1):
+            dup = " WITH DUPLICATES" if key.duplicates else ""
+            selects.append(f"               ALTERNATE RECORD KEY IS UT-IX{n}-K{k}{dup}")
+        selects += [
+            f"               FILE STATUS IS {names['st']}.",
+            f"           SELECT {names['sq']} ASSIGN USING {names['path']}",
+            "               ORGANIZATION IS RECORD SEQUENTIAL",
+            f"               FILE STATUS IS {names['sqst']}.",
+        ]
+        length = spec.record_length
+        fds.append(f"       FD {names['ix']}.")
+        for k, key in enumerate(spec.keys):
+            fds.append(f"       01 UT-IX{n}-R{k}.")
+            if key.offset:
+                fds.append(f"          05 FILLER PIC X({key.offset}).")
+            fds.append(f"          05 UT-IX{n}-K{k} PIC X({key.length}).")
+            rest = length - key.offset - key.length
+            if rest:
+                fds.append(f"          05 FILLER PIC X({rest}).")
+        fds += [
+            f"       FD {names['sq']}.",
+            f"       01 {names['sqrec']} PIC X({length}).",
+        ]
+        storage += [
+            f"       01 {names['st']} PIC XX.",
+            f"       01 {names['sqst']} PIC XX.",
+            f"       01 {names['path']} PIC X(256).",
+            f"       01 {names['eof']} PIC X.",
+        ]
+    return selects, fds, storage
+
+
+_HEADER_RES = {
+    "select": re.compile(r"^\s*FILE-CONTROL\.\s*$", re.IGNORECASE),
+    "fd": re.compile(r"^\s*FILE\s+SECTION\.\s*$", re.IGNORECASE),
+    "storage": re.compile(r"^\s*WORKING-STORAGE\s+SECTION\.\s*$", re.IGNORECASE),
+}
+
+
+def insert_indexed_declarations(
+    instrumented: list[str], indexed: dict[str, IndexedFile]
+) -> tuple[list[str], list[str]]:
+    """(the instrumented source with each indexed real file's loader
+    declarations added after the first FILE-CONTROL, FILE SECTION and
+    WORKING-STORAGE SECTION headers, problems)."""
+    if not indexed:
+        return instrumented, []
+    out = list(instrumented)
+    selects, fds, storage = _declarations(indexed)
+    problems: list[str] = []
+    # Last header first, so the earlier positions stay valid.
+    spots: list[tuple[int, list[str]]] = []
+    for kind, lines in (("select", selects), ("fd", fds), ("storage", storage)):
+        at = next(
+            (
+                i
+                for i, text in enumerate(out)
+                if _HEADER_RES[kind].match(_code_area(text))
+            ),
+            None,
+        )
+        if at is None:
+            problems.append(
+                "USE REAL FILE of an INDEXED file: the program has no "
+                + {
+                    "select": "FILE-CONTROL",
+                    "fd": "FILE SECTION",
+                    "storage": "WORKING-STORAGE SECTION",
+                }[kind]
+                + " header to add its loader to"
+            )
+            continue
+        spots.append((at, lines))
+    if problems:
+        return instrumented, problems
+    for at, lines in sorted(spots, reverse=True):
+        out[at + 1 : at + 1] = lines
+    return out, []
+
+
+def _load_lines(n: int, fixture: str | None) -> list[str]:
+    """Before a case: the indexed file emptied, then (with FROM records)
+    each staged record written through the loader's SELECT."""
+    names = _stage_names(n)
+    lines = [
+        f"           OPEN OUTPUT {names['ix']}",
+    ]
+    if fixture is not None:
+        lines += [
+            f'           MOVE "{fixture}" TO {names["path"]}',
+            f"           OPEN INPUT {names['sq']}",
+            f'           MOVE "N" TO {names["eof"]}',
+            f'           IF {names["sqst"]} NOT = "00"',
+            f'               MOVE "Y" TO {names["eof"]}',
+            "           END-IF",
+            f'           PERFORM UNTIL {names["eof"]} = "Y"',
+            f"               READ {names['sq']}",
+            f'                   AT END MOVE "Y" TO {names["eof"]}',
+            f"                   NOT AT END WRITE {names['rec']} FROM {names['sqrec']}",
+            "               END-READ",
+            f'               IF {names["sqst"]} NOT = "00"',
+            f'                   MOVE "Y" TO {names["eof"]}',
+            "               END-IF",
+            "           END-PERFORM",
+            f"           CLOSE {names['sq']}",
+        ]
+    lines.append(f"           CLOSE {names['ix']}")
+    return lines
+
+
+def _unload_lines(n: int, snapshot: str) -> list[str]:
+    """After a case: the indexed file's records, in primary-key order,
+    written to *snapshot* (nothing when the file cannot be opened)."""
+    names = _stage_names(n)
+    return [
+        f"           OPEN INPUT {names['ix']}",
+        f'           IF {names["st"]} = "00" OR {names["st"]} = "02"',
+        f'               MOVE "{snapshot}" TO {names["path"]}',
+        f"               OPEN OUTPUT {names['sq']}",
+        f'               MOVE "N" TO {names["eof"]}',
+        f"               MOVE LOW-VALUES TO UT-IX{n}-K0",
+        f"               START {names['ix']} KEY IS NOT LESS THAN UT-IX{n}-K0",
+        f'                   INVALID KEY MOVE "Y" TO {names["eof"]}',
+        "               END-START",
+        f'               PERFORM UNTIL {names["eof"]} = "Y"',
+        f"                   READ {names['ix']} NEXT",
+        f'                       AT END MOVE "Y" TO {names["eof"]}',
+        f"                       NOT AT END WRITE {names['sqrec']} FROM {names['rec']}",
+        "                   END-READ",
+        f'                   IF {names["st"]} NOT = "00" AND {names["st"]} NOT = "02"',
+        f'                       MOVE "Y" TO {names["eof"]}',
+        "                   END-IF",
+        "               END-PERFORM",
+        f"               CLOSE {names['sq']}",
+        f"               CLOSE {names['ix']}",
+        "           END-IF",
+    ]

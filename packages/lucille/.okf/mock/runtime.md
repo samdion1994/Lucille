@@ -1,0 +1,848 @@
+---
+type: Module
+title: GnuCOBOL Runtime
+description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
+tags: [runtime, docker, gnucobol, native]
+timestamp: 2026-11-26T12:00:00Z
+---
+
+# Overview
+
+Since 2026-11-20 lucille mock compiles and executes on the host by default,
+through the **native backend** (see **Native toolchain** below): the
+GnuCOBOL in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2+ `cobc` on
+PATH, else the pinned tree `lucille mock setup` downloads (none is pinned yet,
+so today a host GnuCOBOL 3.2+ or Docker). Docker had been the default since
+2026-07-04 (`design/mock/2026-07-04-docker-toolchain-design.md`); it was
+swapped because Docker is the larger obstacle for most users, and the
+native backend had been proven since 2026-10-25 by the VS Code extension.
+
+`LUCILLE_MOCK_TOOLCHAIN=docker` selects the **Docker backend** this page
+mostly describes: `cobc` and every compiled test binary live and execute
+inside a single long-lived container, `lucille-cobc-<tag>` (one per image
+tag, so per lucille version: #523). If the daemon is
+unreachable, the CLI fails loudly and exits 1. CI's test jobs (manual
+dispatch only) run the suite this way (exact gcov counts are pinned
+against the image's gcc). Commands never import a backend directly: they
+call `runtime/toolchain.py`'s `active()` and use the module it returns.
+
+```
+lucille mock setup / lucille mock run
+   │
+   ├─ ensure_toolchain()                 docker_toolchain.py
+   │     docker daemon unreachable ───▶ DockerNotAvailableError (exit 1)
+   │     image "lucille-gnucobol:<hash>" missing ───▶ docker build -t ... runtime/docker/
+   │     container "lucille-cobc-<hash>" missing ───▶ docker run -d --name lucille-cobc-<hash>
+   │                                              --init -v <toolchains>/work:/work ... sleep infinity
+   │     container built from a stale image tag ───▶ docker rm -f + recreate
+   │     container stopped ───▶ docker start lucille-cobc-<hash>
+   │
+   ├─ sandbox_dir_maybe_kept(root=WORK_ROOT, keep=...)   <toolchains>/work/mockymock-XXXX/
+   │     instrumented .cbl written with newline="\n" (cobc runs Linux-side)
+   │
+   ├─ compile_source()   docker exec lucille-cobc-<hash> cobc -free -std=mvs -fno-arithmetic-osvs -x /work/<sb>/PROG.cbl -o /work/<sb>/PROG
+   │
+   └─ run_binary()       docker exec -w /work/<sb> lucille-cobc-<hash> timeout -k 5 30 /work/<sb>/PROG
+                            stdout parsed by report/results.py, unchanged
+```
+
+# Why everything moved into the container
+
+Before 2026-07-04 lucille mock shelled out to a host-installed `cobc` and ran the
+compiled binary directly on the host. Two chronic Windows failures forced the
+move (`design/mock/2026-07-04-docker-toolchain-design.md` §1):
+
+1. **`COB_CONFIG_DIR` propagation** — Chocolatey-installed GnuCOBOL needs a
+   user-scope env var; any shell that doesn't inherit it fails every compile
+   with `configuration error: default.conf: No such file or directory`.
+2. **Smart App Control / WDAC flake** — Windows intermittently refused to
+   execute freshly compiled unsigned binaries (`WinError 4551`), failing
+   roughly 1 in 3 full integration runs.
+
+Both disappear once compilation *and* execution happen inside a Linux
+container: the image bakes in a correctly configured `cobc`, and the binary
+never touches the host's application-control policy. `runtime/gnucobol_bootstrap.py`
+(choco/brew/apt install logic) was deleted outright, not kept as a fallback.
+
+A **persistent container + `docker exec`** was chosen over a fresh `docker run`
+per compile/run: `docker exec` costs ~100-300 ms per call, whereas a per-call
+`docker run` costs ~1 s under Docker Desktop — a 19-test integration sweep
+would otherwise spin up ~40 containers.
+
+# Container lifecycle
+
+`ensure_toolchain(force_rebuild: bool = False)` in
+`src/lucille/mock/runtime/docker_toolchain.py` is idempotent and is called at the
+start of **both** `lucille mock setup` and every `lucille mock run` (so a
+container that died between runs is restarted automatically; `setup` is
+therefore optional). `force_rebuild=True` is passed only by `lucille
+mock setup --rebuild` — see **Forced rebuild** below. Nothing else in the CLI
+mutates the toolchain: `dashboard` and `doctor` go through
+`runtime/status.py`'s read-only `probe()` instead (see
+[dashboard](dashboard.md)).
+
+| Step | Check | Action if missing/stopped/stale |
+|------|-------|---------------------------------|
+| 1. Daemon | `docker info` (30s timeout) | non-zero exit -> `DockerNotAvailableError` with `_DAEMON_HINT` |
+| 2. Image | `docker image inspect <IMAGE>` | build via `docker build -t <IMAGE> <package>/runtime/docker/` |
+| 3. Container | one `docker inspect -f "{{.State.Running}} {{.Config.Image}}" <CONTAINER>` yields both running state and creating image | absent -> `_create_container()` (`docker run -d --name <CONTAINER> <hardening flags> -v <WORK_ROOT>:/work <IMAGE> sleep infinity`); **created from a different image tag** -> `docker rm -f` then `_create_container()` (a stale container would otherwise defeat the content-hash tag forever); present-but-stopped -> `docker start <CONTAINER>` |
+
+`<hardening flags>` is `_HARDENING_FLAGS` — see the **Threat model** section
+below. `_image_tag()` hashes the Dockerfile content *and* `_HARDENING_FLAGS`
+together (fixed 2026-08-10, audit finding F2 — previously only the Dockerfile
+fed `IMAGE`, so an edit to the flags alone left a running container's
+hardening silently stale): editing either one changes `IMAGE`, and with it
+`CONTAINER` (#523), so step 3 finds no container under the new name and
+creates one with the current flags. No manual "bump the Dockerfile" step is needed for a flags-only change.
+
+## Forced rebuild (`setup --rebuild`)
+
+`force_rebuild=True` makes step 2 run `docker build` unconditionally, and
+then — since 2026-09-15 — also `docker rm -f <CONTAINER>` before step 3.
+The removal is not belt-and-braces: `docker build -t IMAGE` re-tags the
+**same content-hash tag** onto the newly built image ID, so step 3's
+stale-image check (which compares tag strings, not image IDs) sees no
+difference and keeps the container created from the *old* image. Without
+the removal, `--rebuild` rebuilt the image and every subsequent compile
+still ran in exactly the toolchain the user asked to replace. An `rm -f`
+that fails for any reason other than *"no such container"* raises
+`DockerNotAvailableError` naming both the image and the container, rather
+than silently continuing into the same stale state.
+
+Note the asymmetry with the ordinary stale path below: there the tag
+really did change, so comparing tags is sufficient; only a forced rebuild
+can produce a new image under an unchanged tag.
+
+`_create_container()` also absorbs the concurrent-first-run race: if
+`docker run --name` fails with *"name already in use"* (another invocation
+won the race between our inspect and run), it re-inspects and adopts the
+winner's container — starting it if it exists but is stopped — instead of
+raising. Docker takes the name before the winner's container can be
+inspected, so the loser inspects up to `_RACE_INSPECTS` (10) times,
+`_RACE_INSPECT_DELAY` (0.5 s) apart (2026-11-27: one inspect lost a
+worker's session when eight xdist workers first started after a tag
+change). Adoption itself is `_adopt_race_winner()`. If no container
+appears at all, the winner's own create failed after reserving the name,
+which frees it again: the loser runs `docker run` once more, and raises
+only if that second attempt fails too. Any other `docker run` failure still raises
+`DockerNotAvailableError`.
+
+The stale-image path (step 3's `docker rm -f` + recreate) has the mirror
+-image race: two invocations can both see the same stale tag and both try
+to remove it. The winner's `rm -f` succeeds; the loser's then fails
+against an already-gone container with stderr containing *"No such
+container"* — not a real failure, just evidence the winner got there
+first. Fixed 2026-08-10 (audit finding F9) to fall through to
+`_create_container()` in that case instead of raising
+`DockerNotAvailableError`, same treatment as the "already in use" race
+above, just on the removal side of the sequence rather than the creation
+side.
+
+**One container per tag (issue #523).** `CONTAINER` is `lucille-cobc-<tag>`,
+the tag `IMAGE` carries. Every version used to share `lucille-cobc`, and every
+`lucille mock run` calls `ensure_toolchain()`: two versions on one machine
+whose tags differed (two worktrees, an installed tool beside a dev
+checkout) each saw the other's container as stale and `docker rm -f`ed it
+while its `docker exec` calls were in flight. The killed binaries exited
+137 with nothing on stderr, which read as a crash of the program under
+test. The xdist workers of one run did the same to each other after a tag
+change ("removal of container lucille-cobc is already in progress"). Now a
+tag change just creates a container under the new name, the workers race
+only on `docker run --name` (the "already in use" adoption above), and the
+step-3 stale-image path is left for a container under this version's name
+made from another image. No version removes another's container; `lucille
+mock setup` names them (`other_containers()`: `docker ps -a`, names
+`lucille-cobc` or `lucille-cobc-<8 hex>` other than `CONTAINER`) with the
+`docker rm -f <name>` to remove one once no run of that version is going.
+On a shared daemon those may be another user's or checkout's, which the
+message says.
+
+Constants (asserted by unit tests, must not drift in shape):
+
+| Name | Value |
+|------|-------|
+| `IMAGE` | `lucille-gnucobol:<8-char sha256 of docker/Dockerfile content + _HARDENING_FLAGS>` — computed by `_image_tag()` at import, so editing *either* the Dockerfile *or* the hardening flags changes the tag, the image-inspect misses, a rebuild happens, **and** step 3 recreates the container from the new image |
+| `CONTAINER` | `lucille-cobc-<tag>`, the tag `IMAGE` carries (#523) |
+| `WORK_ROOT` | `Path.home() / ".mockymock" / "work"` |
+
+The `docker build` context is resolved as `Path(__file__).resolve().parent /
+"docker"` (`src/lucille/mock/runtime/docker/`, bundled *inside* the package, not
+repo-root `docker/mock/`) so the build context ships in the wheel and is found
+under any install mode — editable sibling checkout or a real `uv tool
+install` with no repo checkout present at all. Prior to 2026-07-09 the
+Dockerfile lived at repo-root `docker/mock/` and was resolved via
+`parents[2]`, which broke `uv tool install` (FileNotFoundError on
+`lucille mock setup`) because setuptools never packaged anything outside
+`src/lucille/mock/`.
+
+`_docker(*args, timeout=600)` is the sole subprocess wrapper: any `OSError` or
+`subprocess.TimeoutExpired` from the docker CLI itself (not the workload inside
+it) becomes `DockerNotAvailableError` with the actionable `_DAEMON_HINT`
+message ("Start Docker Desktop ... and re-run").
+
+# Image
+
+`src/lucille/mock/runtime/docker/Dockerfile`: `FROM debian:trixie-slim`, `apt-get install -y
+--no-install-recommends gnucobol` (GnuCOBOL 3.2, same major version as the
+former local toolchain), `WORKDIR /work`. No entrypoint — the container is
+started with `sleep infinity` and driven entirely via `docker exec`.
+`--init` (one of `_HARDENING_FLAGS`) makes Docker's init PID 1, with
+`sleep` its child: in a PID namespace PID 1 inherits every orphan and is the
+only process that can reap it, and `sleep` never calls `wait()`. Before it
+(issue #519), every process `timeout -k` killed and every orphan a binary
+left behind stayed a zombie for the container's life, each holding one of
+the `--pids-limit` slots: three killed runs left three zombies and took
+`pids.current` from 3 to 6. With `--init` they are reaped at once.
+
+# Threat model
+
+lucille mock compiles and **runs untrusted COBOL**. A hostile `.cbl` — or a
+`MOCK` body, which the splicer injects into the program *verbatim* — can reach
+`CALL "SYSTEM"` (GnuCOBOL supports it) and execute arbitrary shell inside the
+container. Docker gives no host escape here, but an unhardened container still
+lets that shell exfiltrate data over the network, fork-bomb, exhaust host
+memory, or tamper with other concurrent runs' sandboxes under the shared
+`/work` mount.
+
+`_create_container()` therefore launches with `_HARDENING_FLAGS`
+(`src/lucille/mock/runtime/docker_toolchain.py`):
+
+| Flag | Purpose |
+|------|---------|
+| `--network none` | no outbound network — blocks exfiltration and callbacks |
+| `--pids-limit <PIDS_LIMIT>` (512) | fork-bomb ceiling |
+| `--memory <MEMORY_LIMIT>` / `--memory-swap <MEMORY_LIMIT>` (1g / 1g) | memory ceiling; swap pinned to the same value so the limit actually bites |
+| `--cap-drop ALL` + `--cap-add DAC_OVERRIDE` | drop every Linux capability except the one root needs to read/write the bind mount (see below) |
+| `--security-opt no-new-privileges` | setuid binaries cannot escalate |
+| `--init` | Docker's init is PID 1 and reaps orphans, so killed runs cannot fill the pids ceiling with zombies (issue #519, see **Image**) |
+
+`DAC_OVERRIDE` is added back deliberately: sandboxes are created host-side by
+`tempfile.mkdtemp` (mode `0700`, owned by the host uid) and bind-mounted in, so
+container-root reads the `.cbl` and writes the compiled binary through the mount
+purely via `CAP_DAC_OVERRIDE` (root's bypass of file-permission bits).
+`--cap-drop ALL` alone strips it and `cobc` fails with `Permission denied` on
+the host-owned source. `DAC_OVERRIDE` only bypasses DAC checks on the
+already-isolated `/work` mount; the caps that matter for container escape
+(`SYS_ADMIN`, `NET_RAW`, `SETUID`/`SETGID`, `MKNOD`, …) stay dropped.
+
+Image **build** still has network (it's a separate `docker build`, not the
+container run); only the long-lived container is network-isolated, which is
+fine because `cobc` and the compiled binaries never need the network.
+
+**Why still root, not a non-root `USER`.** The bind-mounted work root is owned
+by the host user, whose uid is not portable across machines and is absent on
+the Windows Docker Desktop host lucille mock explicitly targets. A fixed non-root
+uid in the image would fail to write the compiled binary into `/work` on hosts
+where the uids don't line up. Root is instead *neutralized* by the flags above
+(no capabilities, no privilege escalation, no network, bounded pids/memory).
+
+**Residual risk.** Within a single run the workload can still consume up to the
+pids/memory ceilings and read/write any sandbox under `/work` (all runs share
+one mount). Per-run mount isolation and a non-root uid strategy that survives
+the Windows bind mount are the remaining hardening steps, not yet done.
+
+Tuning: `PIDS_LIMIT` and `MEMORY_LIMIT` are module-level constants. Changing
+either, or any of `_HARDENING_FLAGS`, changes `IMAGE` automatically
+(`_image_tag()` hashes the flags alongside the Dockerfile content — see
+above) and step 3 rm+recreates the container on the next `ensure_toolchain()`
+call; no manual Dockerfile edit is needed to force that.
+
+# Host <-> container filesystem boundary
+
+The bind mount `WORK_ROOT (<toolchains>/work, lucille.core.state, #66; folded into the image tag, so a moved work root recreates the container) -> /work` is established **once**,
+at container creation. This is the only path the container can see — it is not
+re-mounted per run. Consequences:
+
+- Every sandbox must be created under `WORK_ROOT` via
+  `sandbox_dir(root=docker_toolchain.WORK_ROOT)` (see `runtime/sandbox.py`
+  and [splicer](splicer.md) for how the instrumented `.cbl` is produced before
+  being written into the sandbox). A temp dir created elsewhere on the host
+  (e.g. plain `tempfile.mkdtemp()` with no root) would be invisible to
+  `docker exec` and every compile/run would fail.
+- `to_container_path(host_path, work_root=WORK_ROOT) -> str` is the one pure,
+  Docker-free function that maps a host path to its container path
+  (`work_root/X/Y` -> `/work/X/Y`, POSIX separators via `Path.as_posix()`
+  regardless of host OS). Paths outside `work_root` raise `ValueError` — this
+  is treated as a programming error, not a runtime condition to recover from.
+- Instrumented COBOL source must be written with `newline="\n"` — `cobc` runs
+  Linux-side inside the container and CRLF line endings from a Windows host
+  are not translated across the bind mount.
+- Compiled binaries are **Linux ELF** with no suffix (`source_path.with_suffix("")`).
+  They are transient test artifacts that only ever execute inside the
+  container; the old `platform.system()`-based `.exe` suffix logic is gone
+  entirely.
+
+# Compile and run
+
+`compile_source(source_path: Path) -> CompileResult`:
+- Maps source and binary paths to container paths via `to_container_path`.
+- Runs `docker exec <CONTAINER> timeout -k 5 585 cobc -free -std=mvs -fno-arithmetic-osvs -x <container_source> -o <container_binary>`
+  (fixed 2026-08-10, audit finding F1 — previously unwrapped: a `cobc`
+  invocation that hung inside the shared container had no container-side
+  bound at all and outlived even the host's own 600s `subprocess.run`
+  timeout, leaking an orphaned process into a container every other run
+  also uses). The container-side ceiling (585s) stays under the host-side
+  `subprocess.run(timeout=600)` guard, same `-k 5` SIGKILL-escalation
+  pattern as `run_binary` below.
+- `-std=mvs` is required because GnuCOBOL's default dialect doesn't
+  implement the IBM compiler-directing statements (`EJECT`,
+  `SKIP1`/`SKIP2`/`SKIP3`) that real z/OS mainframe sources use between
+  paragraphs/sections — those otherwise fail to compile even though
+  lucille cobol itself already treats them as no-ops.
+- `-fno-arithmetic-osvs` undoes one setting `-std=mvs` brings with it.
+  GnuCOBOL 3.2's OS/VS intermediate-result emulation is wrong:
+  `COMPUTE X = P * (1 - D)` (and `P * (1 + D)`, `(1 - D) * P`,
+  `P * (ONE - D)`) gives 0 whenever `D` is zero. Found 2026-10-25 from
+  PREMCALC's 18 false failures; a differential run of 2,283 random `+ - *`
+  COMPUTEs had 393 wrong with the setting on and none with it off, and
+  divisions came out the same either way. Enterprise COBOL does not use
+  the OS/VS rules, so nothing is lost. Pinned by
+  `tests/mock/integration/test_osvs_arithmetic.py`.
+- Success requires **both** `returncode == 0` **and** `binary_path.exists()`
+  on the host side — a zero exit with no binary materializing (e.g. a stale
+  mount) is treated as failure, not a phantom success.
+- `OSError` (docker CLI vanished mid-call) and `subprocess.TimeoutExpired`
+  (600s) are both caught and turned into a failed `CompileResult` with an
+  explanatory `stderr`, never an unhandled exception.
+
+`run_gcov(source_path: Path) -> GcovResult` is wrapped the same way (`timeout
+-k 5 50`, fixed alongside F1 for the identical orphaned-process risk).
+
+`run_binary(binary_path: Path, timeout_seconds: int = 30, trace_path: Path | None = None) -> ExecutionResult`:
+- Runs `docker exec -w <container_dir> <CONTAINER> timeout -k 5 <timeout_seconds> <container_binary>`
+  — working directory is set to the binary's own sandbox dir inside the
+  container. `-k 5` escalates to SIGKILL five seconds after the SIGTERM,
+  so a binary that ignores SIGTERM cannot keep burning CPU as an orphan
+  inside the persistent container.
+- Drops libxml2's own `Warning: program compiled against libxml N using
+  older M` line from the binary's stderr (`_LIBXML_VERSION_WARNING_RE`):
+  the Debian image's GnuCOBOL build prints it on every run and it is
+  harmless (2026-10-24). `compile_source` drops it from cobc's stderr
+  too (2026-10-25).
+- **Output is captured as bytes**, then decoded UTF-8 with
+  `errors="replace"` and no newline translation (2026-09-30, bug hunt round
+  11). `text=True` decoded strictly, so one DISPLAY of a non-UTF-8 byte
+  (HIGH-VALUES, a COMP field) raised `UnicodeDecodeError` out of the whole
+  run, and its universal newlines turned a lone CR inside a DISPLAYed value
+  into LF, splitting a `__LUCILLE__` marker before `parse_stdout`'s
+  LF-only split saw it.
+- **Two layered timeouts**: coreutils `timeout` enforces the limit
+  container-side and exits `124` on expiry (`TIMEOUT_EXIT_CODE`, defined in
+  `runtime/executor.py` and shared with the report layer's `parse_stdout`);
+  the host-side `subprocess.run(..., timeout=timeout_seconds + 15)` is a wider
+  belt-and-suspenders guard against `docker exec` itself (not the workload)
+  hanging — e.g. a wedged Docker daemon.
+- On container-side timeout, `stderr` is annotated with a domain-specific
+  hint: *"a mocked CALL may have removed a loop's terminating condition,
+  producing an infinite loop"* — this is the most common real-world cause in
+  this codebase (a mock body that never sets the EOF flag a `PERFORM UNTIL`
+  depends on). The CLI's `run` prints `executed.stderr` (so this hint
+  actually reaches users) and frames exit 124 as a timeout rather than a
+  generic crash — see [cli](cli.md).
+- **A traced run writes its trace inside the container, capped**
+  (2026-11-26). With `trace_path`, `COB_TRACE_FILE` is a FIFO,
+  `/tmp/<sandbox>-<name>`, in the container's own file system, and the
+  command is `sh -c _TRACED_RUN sh <fifo> <sandbox trace> <cap> timeout -k
+  5 ...`. The script keeps the first `TRACE_BYTE_CAP + 1` bytes read from
+  the FIFO in a scratch file and drains the rest to `/dev/null` (a closed
+  pipe would SIGPIPE a looping case before its timeout), copies the kept
+  bytes into the bind-mounted sandbox once the binary is done (also after
+  a timeout; no trace, no file), removes its files and exits with the
+  binary's status. GnuCOBOL writes the trace a line at a time, and through
+  the bind mount every line crossed Docker Desktop's host file share: NIST
+  IX106A's 36 MB `--branch-coverage` trace took 210 s that way against
+  2.4 s through `/tmp`, so its tests job (which always asks for branch
+  coverage) ran past the 30 s timeout on Windows. Through `/tmp` a looping
+  case writes about 47 MB/s, so without the cap a `--timeout 90` run wrote
+  4 GB, outlasted the host guard in the copy and needed 7 GB to read back;
+  capped as it is written, no disk fills and the copy takes seconds. A
+  traced run's host guard adds `_TRACE_COPY_SECONDS` (30) for the copy.
+  The binary runs as a background job the script `wait`s for, inside a
+  group whose stderr is `/dev/null` (its own goes to fd 3 -> stderr):
+  dash prints "Segmentation fault" / "Killed" for a foreground job a
+  signal killed whatever the redirection, which a direct `timeout` never
+  did. The scratch name carries the sandbox's because one container
+  serves every run at once.
+- On host-side hang (`subprocess.TimeoutExpired`), exit code is coerced to the
+  same `TIMEOUT_EXIT_CODE = 124` so downstream consumers never need to
+  distinguish "container said timeout" from "docker exec itself hung".
+- On docker CLI `OSError`, exit code is `NOT_FOUND_EXIT_CODE = 127`.
+- `_coerce_output` in `executor.py` normalizes `subprocess.TimeoutExpired`'s
+  `.stdout`/`.stderr` (which can be `None` or `bytes`) to `str`, so
+  `ExecutionResult` fields stay `str` as documented and `report/results.py`'s
+  `parse_stdout` never receives `None`.
+
+`compile_source(..., extra_sources=())` (2026-11-01, USE REAL CALL):
+further sources in the same sandbox, compiled into the same executable
+(`cobc -x main.cbl real_X.cbl ...`) by both backends; `run` passes the
+instrumented real programs only when a suite has some, so a monkeypatched
+`compile_source` without the parameter keeps working.
+
+# What compiler.py / executor.py still hold
+
+Both modules were reduced to shared types only — the local-subprocess
+implementations that used to live there were deleted wholesale, not adapted:
+
+| Module | Contents kept |
+|--------|---------------|
+| `runtime/compiler.py` | `CompileResult` dataclass: `success: bool`, `binary_path: Path \| None`, `stdout: str`, `stderr: str`, `returncode: int \| None` (cobc's exit status; 137 = SIGKILL, the container's OOM killer) |
+| `runtime/executor.py` | `ExecutionResult` dataclass, `TIMEOUT_EXIT_CODE = 124`, `NOT_FOUND_EXIT_CODE = 127`, `_coerce_output()` |
+| `runtime/status.py` | The read-only counterpart: `probe() -> ToolchainStatus` (four `Check` records — `daemon`, `image`, `container`, `cobc` — plus the `selection` check naming the backend and why; native: `home`, `cc`, `cobc`, `selection`) mirroring the lifecycle table above using pure reads only. Documented in [dashboard](dashboard.md), not here, because both its consumers (`dashboard`, `doctor`) live there. |
+
+These shapes are a stable contract consumed by `cli/commands/` (run, debug, mutate) and
+`report/results.py` — the Docker rewrite deliberately left them unchanged so
+nothing downstream of compile/run needed to change.
+
+# CLI mapping
+
+| Command | Behavior |
+|---------|----------|
+| `lucille mock setup [--rebuild]` | Calls `ensure_toolchain(force_rebuild=args.rebuild)` then `cobc_version()` (first line of in-container `cobc --version`). Prints `container lucille-cobc ready (<version>)` and exits 0, or prints the `DockerNotAvailableError` message and exits 1. Optional — `run` brings the container up on its own. `--rebuild` forces a fresh image build *and* container recreation (see **Forced rebuild** above). |
+| `lucille mock doctor` / `lucille mock dashboard` | Never call `ensure_toolchain()` at all — they report what it *would* find, via `runtime/status.py`'s `probe()`. See [dashboard](dashboard.md). |
+| `lucille mock debug` | Adds `start_gdb_session(binary_path)`: a long-lived `docker exec -i ... gdb` process the DAP adapter drives over stdin/stdout. Same container, same `/work` mount; see [cli](cli.md)'s `debug` section. |
+| `lucille mock run <program.cbl> --cut <file.cut>` | Validates that the program and .cut paths exist (cheap, clean per-file error), then calls `ensure_toolchain()` before any parsing or sandbox creation — a down daemon fails fast with just the actionable message, no wasted parse work, and a typo'd path never pays for an image build. Then creates a sandbox under `WORK_ROOT`, writes the instrumented source with `newline="\n"`, and calls `docker_toolchain.compile_source()` / `docker_toolchain.run_binary()`. The binary's stderr and exit code are surfaced: nonzero exit fails the run even if all case markers passed. |
+
+`cobc_version()` itself runs `docker exec <CONTAINER> cobc --version` and
+raises `DockerNotAvailableError` if that exec fails (e.g. container up but
+`cobc` broken inside the image).
+
+# Sandbox model
+
+`runtime/sandbox.py` has two context managers. `sandbox_dir(root=None)`
+yields a temp directory removed on exit (`shutil.rmtree(...,
+ignore_errors=True)`). `sandbox_dir_maybe_kept(root, keep)` is what the
+CLI's `run` actually uses: with `keep=True` the directory is **left on
+disk** — `--keep-sandbox` keeps it unconditionally (and prints its path);
+`--verbose` keeps it through the context so the instrumented-source path
+printed on compile failure still exists, but `_cmd_run` removes it
+afterwards when `--keep-sandbox` was not also given. A compile failure's
+own `return 1` deliberately skips that removal (the path it just printed
+must still resolve — that survival is itself covered by
+`tests/mock/integration/test_cli.py`). What used to leak permanently was the
+*next* phase: `run_binary`/`run_gcov` raising, which prints no path
+pointing at the sandbox at all. That phase's removal now lives in its own
+`try/finally` (fixed 2026-08-10, audit finding F10) instead of a bare
+statement after the `with` block, which only ran on that phase's normal
+completion.
+So sandboxes are *not* always removed on exit. Their only Docker-specific
+feature:
+when `root` is given, the temp dir is created *under* that directory (creating
+`root` first if missing) via `tempfile.mkdtemp(prefix="mockymock-", dir=root)`.
+The Docker toolchain always calls it as `sandbox_dir(root=docker_toolchain.WORK_ROOT)`
+— this is what makes the sandbox visible to `docker exec` at all; a sandbox
+created with no `root` (system temp) would compile/run against a path the
+container has never heard of and `to_container_path` would reject it.
+
+# Gotchas
+
+**Silent phantom-success trap:** `compile_source` treats
+`returncode == 0 and binary_path.exists()` as the success condition, not
+returncode alone. This exists specifically to guard against a stale or
+half-mounted `/work` making `cobc` appear to succeed on the container side
+while the host never sees the binary.
+
+**CRLF corrupts compiles silently on Windows:** any code path that writes the
+instrumented `.cbl` without `newline="\n"` will produce a source file with CRLF
+line endings; GnuCOBOL inside the Linux container does not normalize these,
+and `cobc -free` can misparse or fail in ways that look like ordinary syntax
+errors rather than an encoding bug. Both the CLI's `_cmd_run` and the
+integration fixtures write source with explicit `newline="\n"` for this reason.
+
+**Two timeouts, same exit code:** a genuine in-container infinite loop and a
+wedged `docker exec` call both surface as `exit_code == 124` to callers. The
+`stderr` text is the only way to distinguish "your mocked CALL created an
+infinite loop" from "the docker daemon may be wedged" — don't rely on exit
+code alone when debugging a timeout report.
+
+# See Also
+
+- [splicer](splicer.md) — produces the instrumented `.cbl` source that gets
+  written into the Docker sandbox and compiled.
+- [cli](cli.md) — `setup`/`run` command wiring that drives `ensure_toolchain`,
+  `compile_source`, and `run_binary`.
+- [coverage](coverage.md) — `compile_source(..., coverage=True)` and `run_gcov`
+  build on this module's existing Docker toolchain.
+- [dashboard](dashboard.md) — `runtime/status.py`'s read-only `probe()`, the
+  one place that inspects this toolchain without mutating it.
+
+
+# Native toolchain
+
+`src/lucille/mock/runtime/native_toolchain.py` has the same module-level interface
+as `docker_toolchain.py` (`ensure_toolchain`, `compile_source`, `run_binary`,
+`run_gcov`, `start_gdb_session`, `cobc_version`, `toolchain_failure`,
+`container_identity`, `docker_failure_line`, `WORK_ROOT`, `CONTAINER`,
+`ToolchainNotAvailableError`). `runtime/toolchain.py` picks one:
+
+| `LUCILLE_MOCK_TOOLCHAIN` | Backend |
+|-----------------------|---------|
+| unset / `auto` | native whenever a GnuCOBOL is found or this lucille can download one for the platform, else Docker (since 2026-11-20; before, Docker unless a home was set). A `cobc` on PATH counts only if it is GnuCOBOL 3.2 or later |
+| `docker` | Docker, even with a GnuCOBOL home set |
+| `native` | native; a `cobc` on PATH older than 3.2 is refused with an error naming its version (unless a home or downloaded tree is there) |
+
+**Version gate (2026-11-20).** `native_toolchain.path_cobc()` runs `cobc
+--version` on the PATH cobc (10 s timeout; never downloads). A successful
+line is cached in `_VERSION_CACHE` by binary path, mtime and size, so it
+runs once per process. A failure is remembered in `_VERSION_FAILURES`
+for `_VERSION_FAILURE_TTL` (60 s) under the same key: a broken or hanging
+cobc on PATH then costs one probe a minute instead of one per compile, run
+and `decision()` (10 s each when it hangs), while a probe that timed out
+once (an antivirus scanning a fresh cobc.exe) is retried soon, and a new
+binary (another mtime or size) at once.
+`_parse_version` is anchored on the product name, `(GnuCOBOL) X.Y[.Z[.W]]`
+(or `(OpenCOBOL)`; Ubuntu prints four parts, `3.1.2.0`), so no other `X.Y`
+on the line is taken; `_is_prerelease` flags a `-` suffix after the
+numbers (`3.2-dev.0`, `3.2-rc1`, `3.2.0-dev`, `4.0-early-dev.0`); `+build`
+metadata or punctuation is not a pre-release. It qualifies at
+`MIN_PATH_VERSION = (3, 2)` or later **and** not a pre-release: 3.2 trunk
+snapshots (common in old MinGW builds) predate much of what the gate is
+for, and 4.0-early-dev is a separate unreleased branch. An older cobc
+(Ubuntu's 3.1.2, 2.2), a pre-release, or one whose `--version` fails or
+carries no version, is ignored:
+under `auto` the machine stays on Docker unless this lucille can download its
+own 3.2, so nobody who relied on the hardened container is silently moved
+onto an older host compiler. Under an explicit `native` with nothing else
+to run, `_missing_message()` names the cobc and its version and says to
+upgrade it, set `LUCILLE_MOCK_GNUCOBOL_HOME`, or set
+`LUCILLE_MOCK_TOOLCHAIN=docker`. `toolchain.decision()` returns the backend
+with a one-line reason (`auto: cobc (GnuCOBOL) 3.2.0 at /usr/bin/cobc`,
+`auto: no usable GnuCOBOL and none to download; ignored cobc (GnuCOBOL)
+3.1.2 at /usr/bin/cobc, older than GnuCOBOL 3.2`, `LUCILLE_MOCK_TOOLCHAIN=docker`);
+`selected()` is its backend. `status.probe()` appends it to either
+backend's checks as an always-`ok` `selection` check ("Toolchain"), which
+is how `doctor` and the dashboard show the decision. The `HOME_ENV` tree is
+not gated (it is an explicit choice), nor the downloaded tree (pinned 3.2).
+
+"Can download" means `gnucobol_download.asset()` is not None: a tree with a
+pinned hash exists for this platform. So a lucille whose `ASSETS` hashes are
+still empty (before the release is cut) keeps the old Docker default
+everywhere instead of pointing at a download that cannot succeed, and
+macOS without Homebrew's `cobc` stays on Docker. With `native` forced and no
+GnuCOBOL, the backend fails loudly and says to run `lucille mock setup` (or to
+set `LUCILLE_MOCK_TOOLCHAIN=docker`). `RELEASE_PUBLISHED = True`, set in the
+commit that pins a release's hashes, makes a test fail on any empty hash.
+Downloading needs Python 3.11.4+ (tarfile's `data` filter); on older 3.11
+`install` refuses with a `DownloadError` instead of unpacking unchecked. Any other value raises `ToolchainNotAvailableError`. Both backends raise
+that one class (`DockerNotAvailableError` is the same object), so every
+`except` keeps working.
+
+**Where the GnuCOBOL comes from** (`gnucobol_home()`, read-only):
+
+1. `LUCILLE_MOCK_GNUCOBOL_HOME`, a tree (the VS Code extension's).
+2. The prefix of a GnuCOBOL 3.2+ `cobc` on PATH (`<prefix>/bin/cobc`,
+   symlinks resolved): Homebrew on macOS, which has no tree, a distribution
+   package or a hand build. An older one is skipped (version gate above).
+3. The tree `runtime/gnucobol_download.py` installed in
+   `<toolchains>/gnucobol/<RELEASE_TAG>/gnucobol` (`lucille cache info` shows `<toolchains>`): GnuCOBOL 3.2 for
+   `linux-x64` (built from source in Debian 11, glibc 2.31+) and
+   `win32-x64` (the Chocolatey MinGW build above, gcc included; it runs on
+   every 64-bit Windows). `ASSETS` is keyed by `platform_key()`
+   (`<os>-<arch>`: `win32`/`darwin`/`linux`, `x64`/`arm64`), so a macOS or
+   Linux Arm64 build is one more entry. Each asset's SHA-256 is pinned in `ASSETS`; an
+   empty pin means "not downloadable" and a mismatch is refused, so the
+   pin, not the release page, is the trust anchor. The archive is unpacked
+   with tarfile's `data` filter next to the final folder and moved into
+   place last (see **Installing safely** below). `.github/workflows/gnucobol-trees.yml` builds the trees from
+   `scripts/mock/gnucobol/` (ported from the extension) onto a
+   `gnucobol-<version>-<build>` release; a new build means a new tag and
+   new pins, never a re-run of a pinned tag (the Linux build is not
+   bit-reproducible).
+
+The user's own cobc (2) wins over the downloaded tree (3), a 2026-11-20
+reversal of the first order: installing GnuCOBOL is a deliberate act, it is
+the compiler the user's own `cobc -x` runs, and it means a working install
+never costs a ~100 MB download, nor fails every run offline, behind a proxy
+or on an air-gapped box because that download could not happen. A tree
+downloaded before cobc was installed stays as the fallback if cobc is later
+removed or downgraded. Someone who wants the pinned tree anyway points
+`LUCILLE_MOCK_GNUCOBOL_HOME` at it.
+
+`ensure_toolchain` calls `install()` first. It returns at once for (1) or a
+qualifying (2), so nothing is downloaded while a GnuCOBOL 3.2+ is on PATH
+(`--rebuild` then only logs `nothing to download`). Otherwise it downloads
+(3) when this platform has a pinned tree and none is installed yet, logging
+to stderr; `--rebuild` downloads again. A `DownloadError` becomes
+`ToolchainNotAvailableError`, naming the too-old PATH cobc when there is
+one. Then `check_toolchain()` checks it.
+`toolchain_failure()` and `status.probe()` use `check_toolchain()` only and
+never download, keeping the dashboard and `doctor` read-only. The probe's
+`home` check says which of the three it found (`home_source`), the
+`cobc` check its `--version` line, and the `selection` check why this
+backend was chosen.
+
+**Installing safely** (`gnucobol_download.install`, 2026-11-20). Two
+processes can install at once (an editor and a terminal on first use,
+`mutate --jobs`, CI shards sharing HOME) and `setup --rebuild` can run
+while another command compiles. So `install`:
+
+1. takes an exclusive OS lock on `<install_root>/.install.lock`
+   (`msvcrt.locking` on Windows, `fcntl.flock` elsewhere; the OS drops it
+   when the process dies, so there is no stale-lock handling; a test kills
+   a holder subprocess to pin that). Only contention errnos mean "busy"
+   (`_BUSY_ERRNOS`: EACCES/EAGAIN/EWOULDBLOCK, msvcrt's EDEADLOCK); any
+   other (ENOLCK or EOPNOTSUPP on an NFS home without lockd) fails at once
+   with a `DownloadError` saying the file system cannot lock and pointing
+   at `LUCILLE_MOCK_GNUCOBOL_HOME`, instead of waiting out the timeout. The
+   holder writes its pid to `.install.owner`; a waiter logs at once that it
+   waits for that pid, the lock path, and that stopping a stuck holder
+   frees it (when the holder is the waiter's own process, another thread
+   of an MCP server or the dashboard, it says so and does not suggest
+   stopping it), then `still waiting (Ns of Ts)` every 30 s, up to
+   `LOCK_TIMEOUT` (15 min; a slow-line download plus unpack takes a few)
+   before a `DownloadError`. A holder whose download trickles below about
+   110 KB/s legitimately takes longer: its waiter then times out while it
+   succeeds, and running the command again works (accepted; the download
+   itself has only a per-socket-operation timeout). Releasing never raises, so a failed unlock
+   cannot replace the install's own result;
+2. recovers from a crash inside `_swap_in` (`_restore_aside`): with a
+   `gnucobol/` that has no marker but carries `.lucille-verified` naming the
+   pinned sha256 (a crash between the rename-in and the marker write) it
+   writes the marker and drops the sentinel; otherwise, with no usable
+   `gnucobol/` (none, or one lacking its marker or `bin/cobc`) but a
+   `.old-*` holding `bin/cobc` (a crash between the two renames below, or
+   a double fault while putting the old tree back) it sets the unusable
+   one aside as `.stale-*`, marks, then moves the newest `.old-*` back
+   (marker before that rename: a crash in between leaves a marker with no
+   tree and the `.old-*` to restore next time, never a whole tree without
+   a marker). So none of these downloads again, offline included, and a
+   whole `.old-*` is never cleared (step 3) while no usable tree is in
+   place. The `.stale-*` it set aside is deleted right after the restore
+   (best effort): `install` returns the restored tree without reaching
+   step 3. A sentinel next to a marker is only deleted.
+   Then it re-checks `installed_home()`: a loser of the race returns the
+   winner's tree without downloading, and `force` does too when the marker
+   changed while it waited (someone else just rebuilt), but not when that
+   change was this recovery, so `setup --rebuild` after a crash still
+   rebuilds;
+3. clears leftovers of crashed installs (`.download-*`, `.old-*`,
+   `.stale-*`) through `_discard`, which renames an `.old-*` to `.stale-*`
+   (one atomic rename) **before** any `rmtree`: a deletion interrupted by
+   Ctrl-C, a crash or a file held open leaves a half-deleted `.stale-*`,
+   never a half-deleted `.old-*` that step 2 would restore and trust;
+4. downloads, verifies the sha256 *before* unpacking, unpacks into a
+   `.download-*` dir in the same folder, then `_swap_in`: renames the old
+   tree aside, to `.old-<id>` when it was complete (so step 2 can restore
+   it) or `.stale-<id>` when not (never restored); a rename happens or
+   not (on Windows it fails while a cobc.exe or DLL in it is in use,
+   leaving the old tree intact, where an `rmtree` could stop halfway).
+   It writes `.lucille-verified` (the sha256) into the new tree before
+   anything moves (so failing to write it, a full disk, leaves the old tree
+   installed), renames the old tree aside and the new tree in (if that
+   fails, `_put_back` rewrites the old marker and then moves the old tree
+   back; when the marker cannot be written, or could not be read before
+   the swap, a whole tree stays `.old-*` for step 2), writes the `gnucobol.complete` marker
+   **last**, deletes `.lucille-verified` right after it, and deletes the
+   aside copy best-effort through `_discard`.
+
+The sentinel is trusted only on a tree with no marker: it means "a crash
+stopped this verified install between the rename-in and the marker", not
+"this tree was verified once". It can outlive that window: a crash between
+the marker write and its deletion, an unlink blocked by an antivirus scan
+or an indexer, or a tree installed between 95b189e and b717451 (which never
+deleted it). Any sentinel next to a marker is therefore stale, and is
+deleted (best effort, never fatal) by every install, under the lock:
+`_restore_aside` does it, and so does the no-op return of `install` for a
+tree in place (`_drop_stale_sentinel`), which `native_toolchain.install`
+(so `lucille mock setup` and every `ensure_toolchain`) always passes
+through. That return takes the lock only when a sentinel is there, never
+waits for it (a holder is installing, and drops it itself), and checks
+the marker again once it holds it, so it can never delete the sentinel of
+a tree a forced install has just moved in. `installed_home()`, which the
+`doctor` and dashboard probe reach through `gnucobol_home()`, writes
+nothing: it ignores the sentinel. A completed tree whose marker goes later (an
+`rm -rf` or an Explorer delete stopped halfway, marker first, leaving
+`bin/cobc` without `lib/`) thus carries no sentinel once any install
+has seen it, so step 2 never adopts it, and it is set aside as
+`.stale-*` (a whole `.old-*` beside it is restored instead) or downloaded
+again. The one residual: an unlink that keeps failing on every install,
+or a tree only ever probed (`doctor`, the dashboard) and never installed
+over since b717451, followed by that half-delete.
+`installed_home()` requires both the marker and `bin/cobc`, so a tree from
+an interrupted swap or a half-deleted rebuild is never used. Every
+`OSError` comes out as a `DownloadError`, which `native_toolchain.install`
+turns into `ToolchainNotAvailableError`, so no raw traceback reaches the
+user; an access-denied one (WinError 5, EACCES, EPERM) adds a hint to close
+whatever uses that folder (a running `lucille mock` command, a VS Code test
+run, an antivirus scan). A compile running *without* the lock during a
+POSIX `setup --rebuild` can still miss cobc for the milliseconds between
+the two renames and fail that one compile. Tests pin the race, the swap failures, the marker, and hostile
+archives (escaping or absolute symlinks, escaping hardlinks, absolute
+member paths, and a bad hash proving extraction never starts).
+
+**Relocation.** cobc and libcob bake absolute install paths in at build time.
+`_env(home)` overrides every one from the tree's location: `COB_CONFIG_DIR`,
+`COB_COPY_DIR`, `COB_CFLAGS` (`-I<home>/include`, which carries `gmp.h`),
+`COB_LDFLAGS`, `COB_LIBS`, `COB_LIBRARY_PATH`, plus `PATH` and the loader
+path (`LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`; on Windows `PATH` covers
+DLLs). A variable the user already exported wins (`setdefault`). A `cobc`
+found on PATH outside Windows is *not* relocated (`_relocated`): an
+installed package's baked paths are right, and overriding them breaks
+Homebrew, whose `gmp.h` lives outside GnuCOBOL's prefix. Only the C
+compiler check runs for it (no `default.conf` check).
+
+**C compiler.** cobc translates to C and calls the system compiler. A Linux
+or macOS tree does not carry one: `ensure_toolchain` reads `COB_CC` (env,
+else `cobc --info`, cached per process) and fails with what to install when
+it is not on `PATH`. A Windows tree is expected to be a MinGW build with gcc
+in `bin/`. gcov (`LUCILLE_MOCK_GCOV`, default `gcov`) and gdb are resolved to a
+full path on the child environment's `PATH` (`_resolve`) before they are
+spawned: Windows' CreateProcess looks a bare name up on the *parent's* `PATH`
+and ignores `env=`, so the tree's own `gcov.exe` / `gdb.exe` were not found
+(`[WinError 2]`). cobc is always spawned by full path.
+
+**No current-folder lookup.** Every program lookup here (`_path_home`'s
+`cobc`, the C compiler check, `_resolve`, `runner/logs.py`'s
+`_cobc_version`) goes through `lucille.core.paths.find_executable`, never
+`shutil.which`: on Windows `shutil.which` searches the current folder before
+`PATH`, even with `path=`, so a `cobc.cmd` or `gcov.cmd` in the project
+`lucille mock` runs from would run. A gcov that is not found is a failed
+`run_gcov` ("gcov is not on PATH"), not a bare `gcov` spawn, which
+CreateProcess would also look up in the current folder.
+
+**Windows tree.** Verified 2026-10-25 with the build the Chocolatey
+`gnucobol` package (3.2.0.20240515) downloads: Arnold Trembley's 32-bit MinGW
+GC32-BDB (gcc 9.2, gcov, gdb, BDB, GMP, cJSON; no libxml2). It keeps
+`config/`, `copy/`, `extras/` at the root (no `share/`); `_tree_dir` finds
+both layouts. Smart App Control did not block compiled binaries there.
+
+**Behaviour kept from the container.** Same cobc flags (`-free -std=mvs`,
+`--coverage`, `-ftraceall`, `-g`); the compiler runs from the sandbox
+directory (gcov bakes the `.gcno` path in from the compiler's CWD) with
+`TMPDIR` pointed at the sandbox; timeouts exit 124 and kill the binary's
+whole **process group** (`start_new_session`, `killpg`; `taskkill /T` on
+Windows) the way `timeout -k` does in the container; a signal death is
+reported as `128 + signal` (so the SIGKILL check in `mutate` still reads 137).
+`container_identity()` is always None (no restarts to detect).
+
+**Bounded output capture (2026-11-05).** `run_binary` reads the binary's
+pipes through `_run_capped` (`runtime/_proc.py`, shared by both toolchains
+since 2026-11-09, with the child registry, `kill_tree` and the termination
+handler), not `communicate`: stdout is kept as printed
+up to `STDOUT_CAPTURE_BYTES` (64 MiB), then only its `__LUCILLE__` marker
+lines, up to `MARKER_CAPTURE_BYTES` (16 MiB) more (`_CappedStdout`); stderr
+up to `STDERR_CAPTURE_BYTES` (4 MiB). The bytes not kept are reported on
+stderr (`_not_kept_note`). A case looping over a DISPLAY until the timeout
+printed ~160 MB in 5 seconds and `communicate` held it several times over
+(730 MB; about a GB of output by the default 30 s), enough to take the
+runner image, which runs this backend, down. The Docker backend's
+`run_binary` reads `docker exec` the same way (`_exec_binary`, 2026-11-05:
+400 MB of output had peaked at 1.2 GB through `subprocess.run`).
+The timeout also bounds the reads (#219): a child the binary left
+running with its stdout (`CALL "SYSTEM" USING "cmd &"`) holds the pipes
+open after the binary exits, so at the deadline the group is killed and
+the case times out. On Windows such a child survives `taskkill /T` (its
+parent is gone) and keeps running until it ends; the runner no longer
+waits for it.
+
+**Capped trace (#559).** A traced native run (`--trace`,
+`--branch-coverage`) keeps `TRACE_BYTE_CAP + 1` bytes of its trace, as the
+container's `_TRACED_RUN` does, so `read_trace` sees the cut and
+`traceCut` is set (#520). Before, `COB_TRACE_FILE` was the sandbox file
+itself: a case looping until its timeout wrote about 47 MB a second to
+disk, of which the host reads 128 MiB. `run_binary` takes the trace
+environment from `_trace_target(trace_path)`:
+- **POSIX**: `COB_TRACE_FILE` is a FIFO, `<sandbox trace>.fifo`
+  (`runtime/_trace_fifo.py`, `CappedTraceFifo`). A reader thread writes the
+  first bytes to the sandbox trace and reads and drops the rest, so the
+  binary never meets a closed pipe (SIGPIPE would end a looping case
+  before its timeout) and the run ends as it would. The read end is opened
+  first without blocking, then a write end the reader holds until the
+  binary is done: neither open waits for the binary, and the reader meets
+  end of file only once the binary's end is closed too (exit or kill), or
+  5 s after for a writer that outlived it. No trace, no file; the FIFO is
+  removed. A reader failure is never silent (`CappedTraceFifo.error`, and
+  one more stderr line from `run_binary`): when the head cannot be written
+  (a full disk) the reader goes on draining, so the run is unchanged; when
+  reading fails it closes the read end and removes the FIFO, so the binary
+  meets a closed pipe (or, not yet opened, writes a plain file that is
+  removed after the run) instead of blocking on a full pipe, or on an open
+  no reader answers, until its timeout.
+- **Windows** (no FIFOs, or a file system where `mkfifo` fails): the trace
+  goes to the file and the run goes on as on POSIX, so a
+  `--branch-coverage` run without `--case` (the whole suite in one binary)
+  still reports every case. Once the run is over (exit, timeout or kill)
+  `_trace_target` cuts the file back to `TRACE_BYTE_CAP + 1` bytes, so
+  `traceCut` is set as elsewhere. Meanwhile `_run_capped(file_cap=(path,
+  TRACE_DISK_LIMIT))` looks at its size every 0.1 s (`_wait`): only at
+  `TRACE_DISK_LIMIT` (2 GiB, a disk-safety limit about 45 s into a loop,
+  past the default 30 s timeout) is the binary's tree killed and
+  `FileCapReached` raised; `run_binary` then returns the binary's exit
+  status with one more stderr line naming the limit.
+
+**Not kept.** The container's hardening (`_HARDENING_FLAGS`: no network,
+pids/memory limits, dropped capabilities) has no equivalent: tests run as the
+user on the host. Windows Smart App Control / WDAC, one of the two reasons for
+going Docker-only, can still refuse freshly compiled binaries there.
+
+**Coverage numbers move with the host gcc.** gcov's executable-line count
+depends on the C compiler version: ACCTPRG's own lines were 97 under the
+image's gcc 14 and 110 under gcc 13. The integration tests that pin exact
+figures assert them only when the Docker backend is selected
+(`tests/mock/integration/_docker.py`'s `pinned_coverage_toolchain()`). The image
+itself is not frozen: `FROM debian:trixie-slim` is a moving tag, and a fresh
+build (every CI run builds one) takes whatever trixie ships that day. On
+2026-11-14 the same instrumented ACCTPRG source went from 86/97 to 98/109
+own lines (DEPTIMSM 108/108 to 112/112) between two nightly builds; the pins
+were moved. A long-cached local image can still report the old figures.
+
+`runtime/status.py`'s `probe()` reports three checks for this backend
+(`home`, `cc`, `cobc`; `container` is `"native"`, `image` the home path), so
+the dashboard, `doctor` and `init`'s run gate work unchanged.
+
+# Fixed test clock
+
+Every test binary runs with `COB_CURRENT_DATE` set
+(`runtime/executor.py` `fixed_clock_env()`, used by both toolchains'
+`run_binary`): GnuCOBOL answers `FUNCTION CURRENT-DATE` and `ACCEPT ... FROM
+DATE / DAY / TIME / DAY-OF-WEEK` with it. Default `2026/01/15 10:30:00.00`
+(`DEFAULT_CURRENT_DATE`); `LUCILLE_MOCK_CURRENT_DATE` picks another instant,
+`real` keeps the wall clock, and a `COB_CURRENT_DATE` already exported wins.
+Without it a program that DISPLAYs or writes the date failed every recorded
+expectation and every oracle compare.
+
+# Children killed on termination
+
+The native toolchain runs cobc and the test binary in their own sessions
+(so a timeout kills the whole tree), which also means a signal to lucille mock
+never reaches them. `native_toolchain._ACTIVE` tracks the running children;
+the real command line (`main(argv=None)`) installs
+`install_termination_handler()`, so SIGTERM / SIGHUP kills their trees and
+exits 128+signal. The oracle runner (`runner/jobs.py` `_stop`) stops a
+timed-out suite with SIGTERM to its process group, waits
+`TERMINATE_GRACE_SECONDS`, then SIGKILL. Before this, a timed-out HUGE01
+suite left cobc and gcc running for 20 minutes with 9 GB of memory.
+
+# The manifest's generate command
+
+A suite with no `.cut` in a job pack names a `lucille mock generate ...`
+command; `runner/jobs._generate_args` passes on only what it whitelists:
+`--scenarios happy|branches|all`, `--real-files` (`_GENERATE_SWITCHES`),
+`--real PATH` (`_GENERATE_PATH_FLAGS`, the path checked to stay inside the
+pack) and, since 2026-11-26, `--real-file FILE` (`_GENERATE_NAME_FLAGS`,
+repeatable; an FD name, so no path check), which `lucille mock dependencies`
+prints. Anything else is a `JobPackError`.
+
+# Oracle runner: what a pack may name
+
+The runner (`runner/jobs.py`) runs packs the backend sends over the network,
+so it treats the manifest as untrusted and keeps every write inside the
+unpacked pack. In the Docker toolchain this is the only way out, since the
+COBOL itself runs sandboxed.
+
+* `extract_pack` refuses an entry that leaves the work folder, a symbolic
+  link, or a pack over `MAX_PACK_BYTES`.
+* Every path the manifest names (`program`, `cut`, `baseline`,
+  `copybook_path`, `source_path`, `proclib_path`, a job's `jcl` / `data` /
+  `expected`, and the paths in `generate`) goes through `_inside(pack, ...)`:
+  an absolute path or one that resolves outside the pack is a `JobPackError`,
+  reported as that suite's or job's `error` ("... leaves the pack: X").
+* A suite's `entry` and a job's `name` are not paths: they name the result
+  files under `.oracle-results/` (`E.json`, `E.report.json`,
+  `E.coverage.json`, `job-NAME.json`), which the runner deletes and the
+  `lucille mock run` / `lucille mock job` child then writes. `_result_name` takes
+  only a plain file name (`[A-Za-z0-9@#$._-]+`, not `.` or `..`); anything
+  else is the suite's or job's `error` ("entry is not a plain name: X",
+  "job name is not a plain name: X") and nothing runs. `_result_file` also
+  builds each result path through `_inside(results, ...)` as a second guard.
+  Before #443 an `entry` of `../../victim` or an absolute path deleted and
+  overwrote a `.json` file outside the pack, with no error on the suite.

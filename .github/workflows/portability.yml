@@ -30,7 +30,7 @@ jobs:
     name: tests (${{ matrix.os }}, ${{ matrix.python }})
     defaults:
       run:
-        working-directory: packages/zlens
+        working-directory: packages/lucille
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 

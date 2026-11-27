@@ -21,7 +21,7 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/packages/zlens/tools/okf_staleness_check.py\"",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/packages/lucille/tools/okf_staleness_check.py\"",
             "timeout": 10,
             "statusMessage": "Checking OKF freshness..."
           }

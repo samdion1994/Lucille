@@ -1,0 +1,1794 @@
+"""`lucille mock job`: run a whole JCL job end to end (integration tests level 3).
+
+design/mock/2026-11-06-real-files-and-job-runs-design.md. The job's steps run in
+order through one shared set of datasets:
+
+* the JCL is read by lucille jcl (through `lucille.cobol.api.parse_jcl`), PROCs expanded;
+* a COBOL step runs its program as a one-case level-2 suite
+  (`lucille mock run`): each sequential file the step's DDs bind is a real
+  file, staged from the job's datasets and saved back after the step;
+  subprograms with source in `--src` run for real (USE REAL CALL); DB2,
+  CICS, MQ, IMS and calls without source stay mocked with the generated
+  placeholders. The step's RETURN-CODE is read from the case;
+* IEFBR14, IEBGENER / ICEGENER and simple SORTs are emulated
+  (`jobstream.utilities`); DUMMY, in-stream `DD *`, SYSOUT, `&&`
+  temporaries, DISP=MOD and concatenations are handled;
+* `COND=` and `IF` conditions are evaluated on the real return codes
+  (`jobstream.conditions`).
+
+A step that cannot be run exactly (another utility, a program with no
+source, a condition it cannot read) stops the job and is reported as a gap.
+
+At the end every dataset the job wrote (temporaries excluded, SYSOUT
+included as `SYSOUT.<step>.<dd>`) is compared with the file of that name in
+`--expected`; `--record` writes them there instead.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import logging
+import re
+import shutil
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.cobol.api import (
+    SOURCE_SUFFIXES,
+    indicator_and_code_area,
+    is_fixed_comment_line,
+)
+from lucille.core.discovery import iter_sources
+from lucille.core.paths import is_within_directory
+from lucille.core.source_io import read_source
+from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS
+from lucille.mock.jobstream.conditions import ConditionError, step_runs
+from lucille.mock.jobstream.idcams import IDCAMS_PROGRAMS, Idcams, VsamCluster
+from lucille.mock.jobstream.utilities import (
+    COPY_PROGRAMS,
+    NOOP_PROGRAMS,
+    SORT_PROGRAMS,
+    SortTerminated,
+    UtilityGap,
+    apply_symnames,
+    control_statements,
+    line_framed,
+    outrec_plan,
+    refit_records,
+    sort_data,
+    split_records,
+)
+
+logger = logging.getLogger(__name__)
+
+JOB_REPORT_VERSION = 1
+
+
+@dataclass
+class StepResult:
+    name: str
+    program: str | None
+    kind: str  # cobol | utility | stub | none
+    status: str  # ran | bypassed | gap | abended | failed
+    rc: int | None = None
+    detail: str | None = None
+    reads: list[str] = field(default_factory=list)
+    writes: list[str] = field(default_factory=list)
+    log: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "name": self.name,
+            "program": self.program,
+            "kind": self.kind,
+            "status": self.status,
+            "rc": self.rc,
+            "reads": self.reads,
+            "writes": self.writes,
+        }
+        if self.detail:
+            out["detail"] = self.detail
+        if self.log:
+            out["log"] = self.log[-8000:]
+        return out
+
+
+@dataclass
+class DatasetResult:
+    name: str
+    status: str  # same | differs | recorded | missing | new
+    detail: str | None = None
+    records: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name, "status": self.status}
+        if self.detail:
+            out["detail"] = self.detail
+        if self.records is not None:
+            out["records"] = self.records
+        return out
+
+
+@dataclass
+class StubSpec:
+    """What a step whose program has no source does instead: it ends with
+    `rc` and writes each output DD from `outputs` -- `copy DD [DD ...]`
+    (the records the step reads through those DDs, one after the other),
+    `empty`, or `file PATH` (a file's bytes). An output dataset (NEW or
+    MOD) it does not name is written empty; SYSOUT only when named."""
+
+    rc: int = 0
+    outputs: dict[str, str] = field(default_factory=dict)
+    #: `JOB.STEP` names: when set, the stub stands for these steps only,
+    #: and for them even if the program is a utility the run emulates or
+    #: has a source; when empty, for every step of a program with no source.
+    steps: frozenset[str] = frozenset()
+
+
+@dataclass
+class JobOptions:
+    jcl: Path
+    sources: list[Path]
+    data: Path
+    expected: Path | None = None
+    copybook_paths: list[str] = field(default_factory=list)
+    proc_paths: list[str] = field(default_factory=list)
+    record: bool = False
+    generate_inputs: bool = False
+    input_rows: int = 10
+    seed: int = 0
+    work_dir: Path | None = None
+    keep: bool = False
+    timeout: int = 60
+    #: A folder the job's datasets are written back to when it ends (the
+    #: datasets an application run hands to the next job): every
+    #: non-temporary dataset is copied there under its name, and one the
+    #: job deleted is removed. SYSOUT is not a dataset and stays out.
+    carry: Path | None = None
+    #: Program (upper case) -> the step it stands for when it has no source
+    #: (`lucille mock app`'s `[[stub]]`): see `StubSpec`.
+    stubs: dict[str, StubSpec] = field(default_factory=dict)
+    #: Program (upper case) -> MOCK header (`SQL "SELECT ..."`, `CALL "X"`)
+    #: -> the body to use instead of the generated one (`lucille mock app`'s
+    #: `[[program.mock]]`).
+    mocks: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    #: Program (upper case) -> DD -> a file of records appended to what the
+    #: step reads through that DD (`lucille mock app`'s probes: lucille cobol
+    #: scenario records for the program itself, so a guard in a later stage
+    #: sees values the module's own data flow may never hand it).
+    probes: dict[str, dict[str, Path]] = field(default_factory=dict)
+    #: The `lucille mock` command line, run in-process for each COBOL step
+    #: (`generate`, then `run`): a job step IS a `lucille mock run`. The CLI
+    #: passes its own `main`; passing it in keeps this package from
+    #: importing the CLI above it (tests/unit/test_layering.py).
+    command: Callable[[list[str]], int] | None = None
+
+
+_GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
+
+
+def dataset_key(dsn: str) -> str:
+    """The name a dataset is kept under: upper case, a relative GDG
+    generation dropped (`G.H(+1)` and `G.H(0)` are both `G.H`, as
+    lucille jcl's lineage matches them), a PDS member kept. The run keeps
+    one generation: a `(+1)` written replaces it, and a `(-1)` reads the
+    same records as `(0)`."""
+    text = dsn.strip().upper()
+    match = _GDG_RE.match(text)
+    return match.group("base") if match else text
+
+
+def _is_temporary(dataset: str | None) -> bool:
+    return bool(dataset) and dataset.startswith("&&")  # type: ignore[union-attr]
+
+
+def _safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9.#@$+()-]", "_", name)
+
+
+def catalog_file(folder: Path, key: str) -> Path | None:
+    """`folder / key`, or None when the dataset name would put the file
+    anywhere but directly inside `folder`: a z/OS name never holds a `/`,
+    a `\\`, a `:` or a NUL, and is never `.` or `..`, so such a name (an
+    absolute path included) is a mistake in the JCL, not a dataset."""
+    if key in ("", ".", "..") or any(c in key for c in "/\\:\0"):
+        return None
+    target = folder / key
+    if target.parent != folder or not is_within_directory(target, folder):
+        return None
+    return target
+
+
+def _disposition(dd: Any) -> tuple[str, str, str]:
+    """(status, normal, abnormal), DISP's defaults filled in."""
+    raw = dd.disposition
+    if isinstance(raw, list):
+        parts = [str(p).upper() for p in raw]
+    elif raw:
+        parts = [p.strip().upper() for p in str(raw).strip("()").split(",")]
+    else:
+        parts = []
+    status = (parts[0] if parts and parts[0] else "NEW") or "NEW"
+    normal = parts[1] if len(parts) > 1 and parts[1] else ""
+    abnormal = parts[2] if len(parts) > 2 and parts[2] else ""
+    if not normal:
+        # z/OS: DELETE for a NEW dataset, KEEP for an existing one (OLD,
+        # SHR, MOD) -- and KEEP on a `&&` temporary is PASS, so a passed
+        # temporary read with a bare DISP=SHR stays there for later steps.
+        if status == "NEW":
+            normal = "DELETE"
+        else:
+            normal = "PASS" if _is_temporary(dd.dataset) else "KEEP"
+    return status, normal, abnormal or normal
+
+
+class JobRun:
+    """One run of one job."""
+
+    def __init__(self, options: JobOptions) -> None:
+        self.options = options
+        self.work = Path(
+            tempfile.mkdtemp(prefix="lucille-mock-job-", dir=options.work_dir)
+        )
+        self.datasets_dir = self.work / "datasets"
+        self.datasets_dir.mkdir()
+        self.steps_dir = self.work / "steps"
+        self.steps_dir.mkdir()
+        #: Dataset name (as coded, `&&` included) -> its file.
+        self.datasets: dict[str, Path] = {}
+        #: Datasets a step wrote (compared at the end), in first-write order.
+        self.written: dict[str, None] = {}
+        self.deleted: set[str] = set()
+        self.rcs: dict[str, int | None] = {}
+        #: Steps a condition bypassed: a COND test naming one is ignored.
+        self.bypassed: set[str] = set()
+        self.abended = False
+        self.gaps: list[str] = []
+        self.notes: list[str] = []
+        self.generated_inputs: list[str] = []
+        #: Dataset names already reported as unusable as a file name.
+        self._bad_names: set[str] = set()
+        #: Dataset -> whether its records are newline-framed, when the step
+        #: that last wrote it knew (absent: tell from the data).
+        self.layouts: dict[str, bool] = {}
+        #: Dataset -> the LRECL a DD that wrote it coded.
+        self.lrecls: dict[str, int] = {}
+        #: VSAM clusters IDCAMS defined, by dataset (carried job to job).
+        self.vsam: dict[str, VsamCluster] = {}
+        self._source_index = self._index_sources()
+        self.job_name = ""
+
+    # -- sources ---------------------------------------------------------
+
+    def _index_sources(self) -> dict[str, Path]:
+        return index_sources(self.options.sources)
+
+    def source_of(self, program: str) -> Path | None:
+        return self._source_index.get(program.upper())
+
+    # -- datasets --------------------------------------------------------
+
+    def _load_inputs(self) -> None:
+        if not self.options.data.is_dir():
+            return
+        for path in sorted(self.options.data.iterdir()):
+            if path.name == CARRY_LAYOUTS:
+                self._load_layouts(path)
+                continue
+            if path.is_file():
+                target = self.datasets_dir / _safe(path.name)
+                shutil.copyfile(path, target)
+                self.datasets[path.name.upper()] = target
+
+    def _load_layouts(self, path: Path) -> None:
+        """What an earlier job of the application knew of each dataset it
+        wrote: its framing, its LRECL, and whether it is a VSAM cluster."""
+        try:
+            layouts = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(layouts, dict):
+            return
+        for key, entry in layouts.items():
+            if not isinstance(entry, dict):
+                continue
+            if isinstance(entry.get("line_sequential"), bool):
+                self.layouts[key] = entry["line_sequential"]
+            if isinstance(entry.get("lrecl"), int):
+                self.lrecls[key] = entry["lrecl"]
+            if isinstance(entry.get("vsam"), dict):
+                self.vsam[key] = VsamCluster.from_dict(entry["vsam"])
+
+    def _folder_file(self, folder: Path, key: str) -> Path | None:
+        """`catalog_file`, reporting a refused name as a gap (once)."""
+        target = catalog_file(folder, key)
+        if target is None and key not in self._bad_names:
+            self._bad_names.add(key)
+            self.gaps.append(
+                f"dataset {key!r} is not a dataset name: it was not written to,"
+                f" or removed from, {folder}"
+            )
+        return target
+
+    def _dataset_path(self, name: str) -> Path:
+        key = name.upper()
+        if key not in self.datasets:
+            self.datasets[key] = self.datasets_dir / _safe(key)
+        return self.datasets[key]
+
+    # -- the run ---------------------------------------------------------
+
+    def run(self) -> dict[str, Any]:
+        try:
+            return self._run()
+        finally:
+            if not self.options.keep:
+                shutil.rmtree(self.work, ignore_errors=True)
+
+    def _run(self) -> dict[str, Any]:
+        from lucille.cobol.api import parse_jcl
+
+        text = read_source(self.options.jcl)
+        parsed = parse_jcl(
+            text,
+            filename=self.options.jcl.name,
+            proc_paths=[str(p) for p in self.options.proc_paths] or None,
+        )
+        report: dict[str, Any] = {
+            "version": JOB_REPORT_VERSION,
+            "jcl": str(self.options.jcl),
+            "job": None,
+            "steps": [],
+            "datasets": [],
+            "gaps": self.gaps,
+            "notes": self.notes,
+        }
+        if parsed.errors or not parsed.jobs:
+            self.gaps.extend(
+                (
+                    f"JCL line {e.get('line')}: {e.get('message')}"
+                    if isinstance(e, dict)
+                    else str(e)
+                )
+                for e in parsed.errors
+            )
+            if not parsed.jobs:
+                self.gaps.append("no JOB in the JCL")
+            report["verdict"] = "incomplete"
+            return report
+        if parsed.unresolved:
+            self.notes.extend(f"unresolved: {item}" for item in parsed.unresolved)
+        job = parsed.jobs[0]
+        report["job"] = job.name
+        self.job_name = (job.name or "").upper()
+        if len(parsed.jobs) > 1:
+            self.notes.append(
+                f"{len(parsed.jobs)} jobs in the deck: only {job.name} runs"
+            )
+        if self.options.command is None:
+            cobol = [
+                launched_program(step)
+                for step in job.steps
+                if step.program
+                and launched_program(step)
+                not in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS
+                and self.source_of(launched_program(step)) is not None
+            ]
+            if cobol:
+                # Before any step runs, not in the middle of the job.
+                raise ValueError(
+                    f"JobOptions.command is required to run COBOL step program {cobol[0]}"
+                )
+        self._load_inputs()
+        steps: list[StepResult] = []
+        stopped = False
+        for index, step in enumerate(job.steps):
+            if step.program is None:
+                if not _expanded_after(job.steps, index):
+                    # A PROC that was not found: its steps would silently
+                    # vanish and the job "pass" with nothing run.
+                    name = (step.name or f"STEP{len(steps) + 1}").upper()
+                    detail = f"PROC {step.procedure} was not found, so its steps cannot run (pass --proclib)"
+                    steps.append(StepResult(name, None, "none", "gap", detail=detail))
+                    self.gaps.append(f"step {name}: {detail}")
+                    stopped = True
+                continue  # an EXEC PROC: its expanded steps follow
+            name = (step.name or f"STEP{len(steps) + 1}").upper()
+            if stopped:
+                steps.append(
+                    StepResult(
+                        name,
+                        step.program,
+                        "none",
+                        "bypassed",
+                        detail="the job stopped earlier",
+                    )
+                )
+                continue
+            runs = True
+            deciding = step.condition
+            try:
+                for deciding in _conditions(step):
+                    runs = step_runs(
+                        deciding,
+                        self.rcs,
+                        self.abended,
+                        bypassed=self.bypassed,
+                        step=name,
+                    )
+                    if not runs:
+                        break
+            except ConditionError as exc:
+                self.gaps.append(f"step {name}: condition {deciding!r}: {exc}")
+                steps.append(
+                    StepResult(name, step.program, "none", "gap", detail=str(exc))
+                )
+                stopped = True
+                continue
+            if not runs:
+                self.bypassed.add(name)
+                steps.append(
+                    StepResult(
+                        name,
+                        step.program,
+                        "none",
+                        "bypassed",
+                        detail=f"condition {deciding} bypasses it",
+                    )
+                )
+                continue
+            result = self._run_step(name, step)
+            steps.append(result)
+            if result.status == "gap":
+                self.gaps.append(f"step {name} ({step.program}): {result.detail}")
+                stopped = True
+            elif result.status in ("abended", "failed"):
+                self.rcs[name] = None
+                self.abended = True
+            else:
+                self.rcs[name] = result.rc
+        report["steps"] = [s.to_dict() for s in steps]
+        report["datasets"] = [d.to_dict() for d in self._finish()]
+        if self.options.carry is not None:
+            self._carry(self.options.carry)
+        if self.generated_inputs:
+            report["generated_inputs"] = self.generated_inputs
+        report["verdict"] = _verdict(
+            steps, report["datasets"], self.gaps, self.options.record
+        )
+        return report
+
+    # -- steps -------------------------------------------------------------
+
+    def _bindings(self, name: str, step: Any) -> tuple[dict[str, list[Any]], list[str]]:
+        """DD name -> its card plus concatenated members."""
+        out: dict[str, list[Any]] = {}
+        for dd in step.dd_statements:
+            if not dd.name:
+                continue
+            out[dd.name.upper()] = list(dd.flatten())
+        return out, []
+
+    def _input_file(
+        self,
+        step_name: str,
+        ddname: str,
+        cards: list[Any],
+        line_sequential: bool,
+        record_length: int | None = None,
+    ) -> tuple[Path | None, str | None]:
+        """The file a step reads through DD `ddname` (a concatenation is
+        joined into one file), or (None, why) when it cannot be staged.
+
+        A newline-framed dataset read by a fixed-length (RECORD SEQUENTIAL)
+        file is handed over as records of the program's length: on z/OS a
+        dataset has no newlines, and a text file given with `--inputs`
+        (CardDemo's DALYTRAN.PS) would otherwise shift a byte per record."""
+        parts: list[bytes] = []
+        names: list[str] = []
+        for dd in cards:
+            if dd.is_dummy:
+                continue
+            if dd.is_instream:
+                lines = list(dd.instream_lines or [])
+                if line_sequential:
+                    parts.append(
+                        b"".join(
+                            line.rstrip().encode("latin-1") + b"\n" for line in lines
+                        )
+                    )
+                else:
+                    parts.append(
+                        b"".join(
+                            line[:80].ljust(80).encode("latin-1") for line in lines
+                        )
+                    )
+                names.append("DD *")
+                continue
+            if dd.sysout is not None:
+                return None, f"DD {ddname} is SYSOUT but the program reads it"
+            if not dd.dataset:
+                return None, f"DD {ddname} names no dataset"
+            key = dataset_key(dd.dataset)
+            path = self.datasets.get(key)
+            if path is None or not path.exists() or key in self.deleted:
+                return None, f"input dataset {dd.dataset} (DD {ddname}) does not exist"
+            data = path.read_bytes()
+            if (
+                not line_sequential
+                and record_length
+                and self._newline_framed(key, data, record_length)
+            ):
+                data = b"".join(
+                    r[:record_length].ljust(record_length, b" ")
+                    for r in self.records_of(key)
+                )
+            parts.append(data)
+            names.append(dd.dataset)
+        target = self.steps_dir / f"{step_name}.{ddname}.in"
+        target.write_bytes(b"".join(parts))
+        return target, None
+
+    def _keyed_input(
+        self,
+        step_name: str,
+        ddname: str,
+        cards: list[Any],
+        record_length: int | None,
+    ) -> tuple[Path | None, str | None]:
+        """A VSAM file's records for an INDEXED file of the program, as
+        fixed-length records of the program's record length (the loader
+        `splicer.real_files` writes them through the program's keys)."""
+        if len(cards) != 1 or not cards[0].dataset or cards[0].is_dummy:
+            return None, f"DD {ddname} of an indexed file names no single dataset"
+        if not record_length:
+            return None, f"the record length of the file on DD {ddname} is unknown"
+        key = dataset_key(cards[0].dataset)
+        path = self.datasets.get(key)
+        if path is None or not path.exists() or key in self.deleted:
+            return (
+                None,
+                f"input dataset {cards[0].dataset} (DD {ddname}) does not exist",
+            )
+        try:
+            records = self.records_of(key)
+        except UtilityGap as exc:
+            return None, f"dataset {cards[0].dataset} (DD {ddname}): {exc}"
+        target = self.steps_dir / f"{step_name}.{ddname}.keyed"
+        target.write_bytes(
+            b"".join(r[:record_length].ljust(record_length, b" ") for r in records)
+        )
+        return target, None
+
+    def _newline_framed(self, key: str, data: bytes, record_length: int) -> bool:
+        """Whether dataset *key* holds newline-framed records rather than
+        *record_length*-byte ones: what an earlier step recorded, else lines
+        that are not a whole number of fixed records."""
+        known = self.layouts.get(key)
+        if known is not None:
+            return known
+        return line_framed(data, record_length) and len(data) % record_length != 0
+
+    def records_of(self, key: str) -> list[bytes]:
+        """Dataset *key*'s records, newlines off: its lines when it is
+        newline-framed, else chunks of its LRECL."""
+        path = self.datasets[key]
+        data = path.read_bytes()
+        lrecl = self.lrecls.get(key)
+        framed = self.layouts.get(key)
+        if framed is None:
+            framed = line_framed(data, lrecl)
+        if framed:
+            return [
+                r[:-1] if r.endswith(b"\n") else r for r in split_records(data, None)
+            ]
+        return split_records(data, lrecl)
+
+    def _apply_dispositions(self, step: Any, normal: bool) -> None:
+        for dd in step.dd_statements:
+            if not dd.dataset or dd.is_dummy:
+                continue
+            key = dataset_key(dd.dataset)
+            status, ok, failed = _disposition(dd)
+            disposition = ok if normal else failed
+            if disposition == "DELETE" and not _is_temporary(dd.dataset):
+                self.delete_dataset(key)
+            elif disposition == "DELETE":
+                self.deleted.add(key)
+
+    def live(self, key: str) -> bool:
+        """Whether `key` is a dataset the run holds and has not deleted."""
+        path = self.datasets.get(key)
+        return path is not None and path.exists() and key not in self.deleted
+
+    def members(self, key: str) -> list[str]:
+        """The live ``KEY(member)`` datasets of library `key`. The run keeps
+        each PDS member as its own dataset, with no entry for the library."""
+        if "(" in key:
+            return []
+        prefix = key + "("
+        return [k for k in self.datasets if k.startswith(prefix) and self.live(k)]
+
+    def delete_dataset(self, key: str) -> None:
+        """Delete `key`, and with a library every member of it, as z/OS
+        deletes a PDS with its members."""
+        for name in [key, *self.members(key)]:
+            path = self.datasets.get(name)
+            if path is not None and path.exists():
+                path.unlink()
+            self.deleted.add(name)
+
+    def _run_step(self, name: str, step: Any) -> StepResult:
+        program = launched_program(step)
+        bindings, _ = self._bindings(name, step)
+        for dd in step.dd_statements:
+            if dd.dataset:
+                status, _, _ = _disposition(dd)
+                key = dataset_key(dd.dataset)
+                if status == "NEW" and key in self.deleted:
+                    self.deleted.discard(key)
+        stub = self.options.stubs.get(program)
+        if stub is not None and stub.steps and f"{self.job_name}.{name}" in stub.steps:
+            # A stub that names the step stands for it even when the
+            # program is a utility the run emulates or has a source.
+            result = self._run_stub(name, program, step, bindings, stub)
+            self._apply_dispositions(step, result.status == "ran")
+            return result
+        if program in NOOP_PROGRAMS:
+            self._apply_dispositions(step, True)
+            return StepResult(name, program, "utility", "ran", rc=0)
+        if program in IDCAMS_PROGRAMS:
+            try:
+                result = self._run_idcams(name, program, bindings)
+            except UtilityGap as exc:
+                return StepResult(name, program, "utility", "gap", detail=str(exc))
+            self._apply_dispositions(step, True)
+            return result
+        if program in COPY_PROGRAMS or program in SORT_PROGRAMS:
+            try:
+                result = self._run_utility(name, program, step, bindings)
+            except UtilityGap as exc:
+                return StepResult(name, program, "utility", "gap", detail=str(exc))
+            except SortTerminated as exc:
+                # Nothing is written to SORTOUT; later steps see RC 16.
+                self._apply_dispositions(step, True)
+                return StepResult(
+                    name,
+                    program,
+                    "utility",
+                    "ran",
+                    rc=exc.return_code,
+                    detail=str(exc),
+                )
+            self._apply_dispositions(step, True)
+            return result
+        source = self.source_of(program)
+        if source is None and stub is not None and not stub.steps:
+            result = self._run_stub(name, program, step, bindings, stub)
+            self._apply_dispositions(step, result.status == "ran")
+            return result
+        if source is None:
+            return StepResult(
+                name,
+                program,
+                "cobol",
+                "gap",
+                detail=f"no source for program {program} in --src, and it is not a utility the run emulates",
+            )
+        result = self._run_cobol(name, program, source, step, bindings)
+        self._apply_dispositions(step, result.status == "ran")
+        return result
+
+    def _write_output(
+        self,
+        step_name: str,
+        ddname: str,
+        cards: list[Any],
+        data: bytes,
+        *,
+        holds_existing: bool = False,
+        line_sequential: bool | None = None,
+        lrecl: int | None = None,
+    ) -> str | None:
+        """Store what a step wrote through DD `ddname`; the dataset name (or
+        None for DUMMY). `holds_existing`: `data` already starts with the
+        dataset's records (the step was staged with them and opened the file
+        EXTEND or I-O), so DISP=MOD does not prepend them a second time.
+        `line_sequential`: how the records are framed, when the writer
+        knows (the COBOL file's ORGANIZATION); None leaves it to the
+        end-of-job comparison to tell from the data and the LRECL."""
+        dd = cards[0]
+        if dd.is_dummy:
+            return None
+        if dd.sysout is not None:
+            key = f"SYSOUT.{step_name}.{ddname}"
+        elif dd.dataset:
+            key = dataset_key(dd.dataset)
+        else:
+            return None
+        path = self._dataset_path(key)
+        status = _disposition(dd)[0] if dd.dataset else "NEW"
+        if (
+            status == "MOD"
+            and not holds_existing
+            and path.exists()
+            and key not in self.deleted
+        ):
+            data = path.read_bytes() + data
+        path.write_bytes(data)
+        self.deleted.discard(key)
+        self.written[key] = None
+        if line_sequential is None:
+            self.layouts.pop(key, None)
+        else:
+            self.layouts[key] = line_sequential
+        if dd.record_length:
+            self.lrecls[key] = dd.record_length
+        elif lrecl:
+            # No LRECL coded (a temporary passed to a SORT): the writing
+            # program's record length is the dataset's.
+            self.lrecls[key] = lrecl
+        return key
+
+    def _run_utility(
+        self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
+    ) -> StepResult:
+        if program in COPY_PROGRAMS:
+            source_dd, target_dd = "SYSUT1", "SYSUT2"
+            sysin = bindings.get("SYSIN")
+            if sysin and any(
+                not dd.is_dummy and (dd.instream_lines or dd.dataset) for dd in sysin
+            ):
+                lines = [text for dd in sysin for text in (dd.instream_lines or [])]
+                if any(text.strip() for text in lines) or any(
+                    dd.dataset for dd in sysin
+                ):
+                    raise UtilityGap(
+                        "IEBGENER with SYSIN control statements is not emulated"
+                    )
+        else:
+            source_dd, target_dd = "SORTIN", "SORTOUT"
+        if source_dd not in bindings or target_dd not in bindings:
+            raise UtilityGap(f"{program} needs DD {source_dd} and DD {target_dd}")
+        source, why = self._input_file(name, source_dd, bindings[source_dd], False)
+        if source is None:
+            raise UtilityGap(why or f"cannot stage DD {source_dd}")
+        data = source.read_bytes()
+        out_written: int | None = None
+        if program in SORT_PROGRAMS:
+            # Control statements in-stream or in a dataset (a control-library
+            # member), DFSORT symbols from SYMNAMES replaced first.
+            lines = self._control_lines(name, bindings)
+            if "SYMNAMES" in bindings:
+                lines = apply_symnames(
+                    lines, self._control_lines(name, bindings, "SYMNAMES")
+                )
+            statements = control_statements(lines)
+            in_lrecl = self._sortin_lrecl(bindings[source_dd])
+            out_lrecl = next(
+                (dd.record_length for dd in bindings[target_dd] if dd.record_length),
+                None,
+            )
+            # SORTIN's records are split by SORTIN's own length, then fitted
+            # to SORTOUT's (DFSORT's PAD=RC0 / TRUNC=RC0 defaults), not
+            # re-split by SORTOUT's LRECL (#460). An OUTREC builds records
+            # of their own length, fitted to SORTOUT's LRECL there.
+            if outrec_plan(statements) is not None:
+                data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
+                out_written = out_lrecl
+            else:
+                data = sort_data(data, statements, in_lrecl or out_lrecl)
+                if in_lrecl and out_lrecl and in_lrecl != out_lrecl:
+                    data = refit_records(data, in_lrecl, out_lrecl)
+        reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
+        # A copy or a sort keeps its input's framing.
+        layouts = {
+            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
+            for dd in bindings[source_dd]
+            if not dd.is_dummy
+        }
+        written = self._write_output(
+            name,
+            target_dd,
+            bindings[target_dd],
+            data,
+            line_sequential=layouts.pop() if len(layouts) == 1 else None,
+            lrecl=out_written or self._sortin_lrecl(bindings[source_dd]),
+        )
+        return StepResult(
+            name,
+            program,
+            "utility",
+            "ran",
+            rc=0,
+            reads=reads,
+            writes=[written] if written else [],
+        )
+
+    def _control_lines(
+        self, step_name: str, bindings: dict[str, list[Any]], ddname: str = "SYSIN"
+    ) -> list[str]:
+        """A utility's control statements: in-stream lines, or the records of
+        the dataset (a PDS member such as ``X.CNTL(REPROCT)``) DD *ddname*
+        names."""
+        lines: list[str] = []
+        for dd in bindings.get(ddname) or []:
+            if dd.is_dummy:
+                continue
+            if dd.is_instream:
+                lines.extend(dd.instream_lines or [])
+                continue
+            if not dd.dataset:
+                continue
+            key = dataset_key(dd.dataset)
+            path = self.datasets.get(key)
+            if path is None or not path.exists() or key in self.deleted:
+                raise UtilityGap(
+                    f"control statements dataset {dd.dataset} (DD {ddname}) does not exist"
+                )
+            lines.extend(
+                path.read_bytes().decode("latin-1").replace("\r\n", "\n").split("\n")
+            )
+        return lines
+
+    def _run_idcams(
+        self, name: str, program: str, bindings: dict[str, list[Any]]
+    ) -> StepResult:
+        catalog = _StepCatalog(self, name, bindings)
+        rc = Idcams(catalog).run(self._control_lines(name, bindings))
+        return StepResult(
+            name,
+            program,
+            "utility",
+            "ran",
+            rc=rc,
+            reads=sorted(catalog.reads),
+            writes=sorted(catalog.writes),
+        )
+
+    def _run_stub(
+        self,
+        name: str,
+        program: str,
+        step: Any,
+        bindings: dict[str, list[Any]],
+        stub: StubSpec,
+    ) -> StepResult:
+        """A program with no source, standing in as `stub` says."""
+        result = StepResult(
+            name, program, "stub", "ran", rc=stub.rc, detail="stubbed (no source)"
+        )
+        outputs = {dd.upper(): action for dd, action in stub.outputs.items()}
+        staged: dict[str, bytes] = {}
+        unread: dict[str, str] = {}
+        for ddname, cards in bindings.items():
+            if ddname in outputs or not is_input_dd(cards[0]):
+                continue
+            path, why = self._input_file(name, ddname, cards, False)
+            if path is not None:
+                staged[ddname] = path.read_bytes()
+                result.reads.extend(dd.dataset for dd in cards if dd.dataset)
+            elif why:
+                unread[ddname] = why
+        for ddname, cards in bindings.items():
+            action = outputs.get(ddname)
+            if action is None and (
+                cards[0].sysout is not None or not is_output_dd(cards[0])
+            ):
+                continue
+            verb, _, argument = (action or "empty").strip().partition(" ")
+            verb, argument = verb.lower(), argument.strip()
+            if verb == "copy":
+                sources = argument.upper().split()
+                missing = [dd for dd in sources if dd not in staged]
+                if not sources or missing:
+                    return StepResult(
+                        name,
+                        program,
+                        "stub",
+                        "gap",
+                        detail=(
+                            f"stub {program}: {ddname} = copy {argument}: "
+                            + (
+                                "; ".join(
+                                    unread.get(dd, f"the step has no input DD {dd}")
+                                    for dd in missing
+                                )
+                                or "no DD named"
+                            )
+                        ),
+                    )
+                data = b"".join(staged[dd] for dd in sources)
+            elif verb == "file":
+                path = Path(argument)
+                if not path.is_file():
+                    return StepResult(
+                        name,
+                        program,
+                        "stub",
+                        "gap",
+                        detail=f"stub {program}: {ddname} = file {argument}: no such file",
+                    )
+                data = path.read_bytes()
+            elif verb == "empty":
+                data = b""
+            else:
+                return StepResult(
+                    name,
+                    program,
+                    "stub",
+                    "gap",
+                    detail=f"stub {program}: {ddname} = {action!r} (use copy DD, empty or file PATH)",
+                )
+            written = self._write_output(name, ddname, cards, data)
+            if written:
+                result.writes.append(written)
+            if verb == "copy":
+                source_cards = bindings[argument.upper().split()[0]]
+                if source_cards[0].dataset:
+                    key = dataset_key(source_cards[0].dataset)
+                    if written and key in self.lrecls and not cards[0].record_length:
+                        self.lrecls[written] = self.lrecls[key]
+        return result
+
+    def _sortin_lrecl(self, dds: list[Any]) -> int | None:
+        """SORTIN's record length: coded on a DD, recorded for its dataset
+        by an earlier step, or 80 for in-stream card images (#460)."""
+        for dd in dds:
+            if dd.record_length:
+                return int(dd.record_length)
+        for dd in dds:
+            if dd.dataset and dataset_key(dd.dataset) in self.lrecls:
+                return self.lrecls[dataset_key(dd.dataset)]
+        staged = [dd for dd in dds if not dd.is_dummy]
+        if staged and all(dd.is_instream for dd in staged):
+            # In-stream data is always 80-byte card images.
+            return 80
+        return None
+
+    # -- COBOL steps -------------------------------------------------------
+
+    def _run_cobol(
+        self,
+        name: str,
+        program: str,
+        source: Path,
+        step: Any,
+        bindings: dict[str, list[Any]],
+    ) -> StepResult:
+        command = self.options.command
+        if command is None:
+            raise ValueError("JobOptions.command is required to run a COBOL step")
+
+        step_dir = self.steps_dir / name
+        step_dir.mkdir(parents=True, exist_ok=True)
+        cut = step_dir / f"{program}.cut"
+        log = io.StringIO()
+        reals = self._real_subprograms(source)
+        generate = [
+            "generate",
+            str(source),
+            "-o",
+            str(cut),
+            "--force",
+            "--seed",
+            str(self.options.seed),
+        ]
+        for path in self.options.copybook_paths:
+            generate += ["--copybook-path", str(path)]
+        for real in reals:
+            generate += ["--real", str(real)]
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            code = _quiet(command, generate)
+        if code != 0 or not cut.is_file():
+            return StepResult(
+                name,
+                program,
+                "cobol",
+                "gap",
+                detail="lucille mock generate could not scaffold the step's suite",
+                log=log.getvalue(),
+            )
+        files, problem = self._step_files(name, source, bindings, program, reals)
+        if problem is not None:
+            return StepResult(
+                name, program, "cobol", "gap", detail=problem, log=log.getvalue()
+            )
+        text = step_suite(cut.read_text(encoding="utf-8"), files, name)
+        overrides = self.options.mocks.get(program.upper())
+        if overrides:
+            text, unused = apply_mocks(text, overrides)
+            self.notes.extend(
+                f"step {name}: mock {header} is not in {program}'s generated suite; not used"
+                for header in unused
+            )
+        cut.write_text(text, encoding="utf-8", newline="\n")
+        report_path = step_dir / "report.json"
+        run = [
+            "run",
+            str(source),
+            "--cut",
+            str(cut),
+            "--json-report",
+            str(report_path),
+            "--timeout",
+            str(self.options.timeout),
+        ]
+        for path in self.options.copybook_paths:
+            run += ["--copybook-path", str(path)]
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            _quiet(command, run)
+        result = StepResult(name, program, "cobol", "ran", log=log.getvalue())
+        result.reads = sorted(
+            {dd.dataset for f in files if f.reads for dd in f.cards if dd.dataset}
+        )
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result.status = "gap"
+            result.detail = (
+                "the step's suite did not run (refused or did not compile; see its log)"
+            )
+            return result
+        cases = report.get("cases") or []
+        if not cases:
+            result.status = "gap"
+            result.detail = "the step's suite has no case"
+            return result
+        case = cases[0]
+        status = case.get("status")
+        if status == "crashed":
+            result.status = "abended"
+            result.detail = str(
+                case.get("crashDetail") or "the program ended abnormally"
+            )
+            return result
+        result.rc = _return_code(case)
+        unexpected = [
+            f.get("message")
+            for f in case.get("failures") or []
+            if "RETURN-CODE" not in str(f.get("message") or "")
+        ]
+        if unexpected:
+            result.status = "failed"
+            result.detail = "; ".join(str(m) for m in unexpected)[:500]
+            return result
+        for spec in files:
+            if not spec.writes:
+                continue
+            saved = step_dir / "out" / spec.file
+            if saved.exists():
+                key = self._write_output(
+                    name,
+                    spec.ddname,
+                    spec.cards,
+                    saved.read_bytes(),
+                    holds_existing=spec.holds_existing,
+                    line_sequential=spec.line_sequential,
+                    lrecl=spec.record_length,
+                )
+                if key:
+                    result.writes.append(key)
+        return result
+
+    def _real_subprograms(self, source: Path) -> list[Path]:
+        return real_subprograms(source, self._source_index)
+
+    def _step_files(
+        self,
+        name: str,
+        source: Path,
+        bindings: dict[str, list[Any]],
+        program: str = "",
+        reals: list[Path] | None = None,
+    ) -> tuple[list[StepFile], str | None]:
+        """The step's real files: every sequential file whose ASSIGN names a
+        DD of the step, its input staged. The files of the `reals` (the
+        programs it CALLs that run for real) are the step's too: AWS
+        CardDemo's CBSTM03A reads its four VSAM files through CBSTM03B."""
+        from lucille.cobol import parse_cobol
+        from lucille.mock.analysis.dependencies import ddname_of_assign, select_assigns
+        from lucille.mock.analysis.mock_surface import analyze
+        from lucille.mock.dsl.real_file_suite import plan_real_files
+
+        planned: list[tuple[Any, dict[str, Any]]] = []
+        seen: set[str] = set()
+        for index, path in enumerate([source, *(reals or [])]):
+            text = read_source(path)
+            expanded = _expanded(text, path, self.options.copybook_paths)
+            ast = parse_cobol(expanded, filename=path.name).ast
+            if ast is None:
+                if index == 0:
+                    return [], f"step {name}: {path.name} does not parse"
+                continue
+            plans, _ = plan_real_files(ast, analyze(ast), keyed=True)
+            assigns = select_assigns(ast)
+            for plan in plans:
+                # Two programs declaring one file name cannot both be
+                # real: a USE REAL FILE names a file, not a program's.
+                if plan.file in seen:
+                    continue
+                seen.add(plan.file)
+                planned.append((plan, assigns))
+        files: list[StepFile] = []
+        for plan, assigns in planned:
+            ddname = ddname_of_assign(assigns.get(plan.file))
+            if ddname is None or ddname not in bindings:
+                self.notes.append(
+                    f"step {name}: {plan.file} (ASSIGN {assigns.get(plan.file)}) has no DD in the step and stays mocked"
+                )
+                continue
+            cards = bindings[ddname]
+            spec = StepFile(
+                plan.file,
+                ddname,
+                cards,
+                plan.reads,
+                plan.writes,
+                names=set(plan.names),
+                opens_existing=plan.opens_existing,
+                opens_output=plan.opens_output,
+                line_sequential=plan.line_sequential,
+                record_length=_record_length(plan),
+                keyed=plan.keyed,
+            )
+            # OPEN EXTEND appends after the records already there, whatever
+            # the DISP, and OPEN I-O rewrites them: both start from the
+            # dataset's current contents, READ or not.
+            if plan.keyed and not plan.reads and not plan.opens_existing:
+                # A VSAM file the step only loads (OPEN OUTPUT): it starts
+                # from the records already there when the cluster has some.
+                staged, _ = self._keyed_input(name, ddname, cards, spec.record_length)
+                spec.source = staged
+                files.append(spec)
+                continue
+            if plan.reads or plan.opens_existing:
+                if plan.keyed:
+                    staged, why = self._keyed_input(
+                        name, ddname, cards, spec.record_length
+                    )
+                else:
+                    staged, why = self._input_file(
+                        name,
+                        ddname,
+                        cards,
+                        plan.line_sequential,
+                        spec.record_length,
+                    )
+                # Only a file the program reads gets generated records: an
+                # EXTEND / I-O file with no dataset yet starts empty.
+                can_generate = (
+                    plan.reads
+                    and self.options.generate_inputs
+                    and len(cards) == 1
+                    and bool(cards[0].dataset)
+                    and not _is_temporary(cards[0].dataset)
+                )
+                if staged is None and can_generate:
+                    staged = self._generate_input(dataset_key(cards[0].dataset), plan)
+                    why = None
+                if staged is None and not plan.writes:
+                    return [], why
+                probe = self.options.probes.get(program.upper(), {}).get(ddname)
+                if staged is not None and plan.reads and probe is not None:
+                    if probe.is_file():
+                        probed = self.steps_dir / f"{name}.{ddname}.probed"
+                        probed.write_bytes(staged.read_bytes() + probe.read_bytes())
+                        staged = probed
+                # An I-O / EXTEND file with no dataset yet starts empty.
+                spec.source = staged
+            files.append(spec)
+        return files, None
+
+    def _generate_input(self, dataset: str, plan: Any) -> Path:
+        from lucille.mock.dsl.real_file_suite import encode_rows
+
+        data = encode_rows(
+            plan, [{} for _ in range(self.options.input_rows)], self.options.seed
+        )
+        kept = self._folder_file(self.options.data, dataset)
+        if kept is not None:
+            self.options.data.mkdir(parents=True, exist_ok=True)
+            kept.write_bytes(data)
+        target = self._dataset_path(dataset)
+        target.write_bytes(data)
+        # A refused name (a gap) kept nothing in the data folder to report.
+        if kept is not None:
+            self.generated_inputs.append(dataset)
+        return target
+
+    # -- the end ------------------------------------------------------------
+
+    def _finish(self) -> list[DatasetResult]:
+        results: list[DatasetResult] = []
+        expected = self.options.expected
+        for key in self.written:
+            if _is_temporary(key) or key in self.deleted:
+                continue
+            path = self.datasets.get(key)
+            if path is None or not path.exists():
+                continue
+            data = path.read_bytes()
+            if expected is None:
+                results.append(DatasetResult(key, "new"))
+                continue
+            golden = self._folder_file(expected, key)
+            if golden is None:
+                continue
+            if self.options.record:
+                expected.mkdir(parents=True, exist_ok=True)
+                golden.write_bytes(data)
+                results.append(DatasetResult(key, "recorded"))
+                continue
+            if not golden.is_file():
+                results.append(
+                    DatasetResult(
+                        key,
+                        "missing",
+                        detail=f"no expected file {golden.name} (run with --record)",
+                    )
+                )
+                continue
+            from lucille.mock.splicer.real_files import FileLayout, compare_file
+
+            difference = compare_file(
+                data,
+                golden.read_bytes(),
+                (
+                    FileLayout("LINE SEQUENTIAL", None)
+                    if self.layouts.get(key, line_framed(data, self.lrecls.get(key)))
+                    else FileLayout("SEQUENTIAL", self.lrecls.get(key))
+                ),
+            )
+            results.append(
+                DatasetResult(
+                    key, "same" if difference is None else "differs", detail=difference
+                )
+            )
+        if expected is not None and expected.is_dir() and not self.options.record:
+            produced = {r.name for r in results}
+            for golden in sorted(expected.iterdir()):
+                if golden.is_file() and golden.name.upper() not in produced:
+                    results.append(
+                        DatasetResult(
+                            golden.name,
+                            "missing",
+                            detail="the job did not write it this time",
+                        )
+                    )
+        return results
+
+    def _carry(self, folder: Path) -> None:
+        """Write the job's datasets back to `folder` (see `JobOptions.carry`)."""
+        folder.mkdir(parents=True, exist_ok=True)
+        existing = {p.name.upper(): p for p in folder.iterdir() if p.is_file()}
+        layouts: dict[str, Any] = {}
+        meta = folder / CARRY_LAYOUTS
+        if meta.is_file():
+            with contextlib.suppress(ValueError, OSError):
+                layouts = json.loads(meta.read_text(encoding="utf-8"))
+        for key, path in self.datasets.items():
+            if _is_temporary(key) or key.startswith("SYSOUT."):
+                continue
+            known = existing.get(key)
+            target = known if known is not None else self._folder_file(folder, key)
+            if target is None:
+                continue
+            if key in self.deleted or not path.exists():
+                if key in self.deleted and target.exists():
+                    target.unlink()
+                    layouts.pop(key, None)
+                continue
+            if path.resolve() != target.resolve():
+                shutil.copyfile(path, target)
+            if key in self.written:
+                entry: dict[str, Any] = {}
+                if key in self.layouts:
+                    entry["line_sequential"] = self.layouts[key]
+                if key in self.lrecls:
+                    entry["lrecl"] = self.lrecls[key]
+                if key in self.vsam:
+                    entry["vsam"] = self.vsam[key].to_dict()
+                if entry:
+                    layouts[key] = entry
+                else:
+                    layouts.pop(key, None)
+        meta.write_text(json.dumps(layouts, indent=1, sort_keys=True), encoding="utf-8")
+
+
+#: The file in a carry folder that keeps, per dataset, how its records are
+#: framed and its LRECL, for the next job that reads it.
+CARRY_LAYOUTS = ".lucille-mock-layouts.json"
+
+
+class _StepCatalog:
+    """`idcams.Catalog` over one IDCAMS step of a `JobRun`."""
+
+    def __init__(self, run: JobRun, step: str, bindings: dict[str, list[Any]]) -> None:
+        self.run = run
+        self.step = step
+        self.bindings = bindings
+        self.vsam = run.vsam
+        self.reads: set[str] = set()
+        self.writes: set[str] = set()
+
+    def exists(self, dataset: str) -> bool:
+        key = dataset_key(dataset)
+        return self.run.live(key) or bool(self.run.members(key))
+
+    def names(self) -> list[str]:
+        """Every live dataset, and each library with live members once."""
+        live = [key for key in self.run.datasets if self.run.live(key)]
+        libraries = {key.split("(", 1)[0] for key in live if "(" in key}
+        return live + sorted(libraries - set(live))
+
+    def delete(self, dataset: str) -> None:
+        key = dataset_key(dataset)
+        self.run.delete_dataset(key)
+        self.run.vsam.pop(key, None)
+
+    def read_records(self, dataset: str) -> list[bytes]:
+        key = dataset_key(dataset)
+        self.reads.add(key)
+        if key in self.run.vsam and self.run.vsam[key].lrecl:
+            data = self.run.datasets[key].read_bytes()
+            size = self.run.vsam[key].lrecl or 1
+            return [data[i : i + size] for i in range(0, len(data), size)]
+        return self.run.records_of(key)
+
+    def store(self, dataset: str, records: list[bytes], cluster: VsamCluster) -> None:
+        key = dataset_key(dataset)
+        path = self.run._dataset_path(key)
+        path.write_bytes(b"".join(records))
+        self.run.deleted.discard(key)
+        self.run.vsam[key] = cluster
+        self.run.layouts[key] = False
+        if cluster.lrecl:
+            self.run.lrecls[key] = cluster.lrecl
+        self.run.written[key] = None
+        self.writes.add(key)
+
+    def _cards(self, ddname: str) -> list[Any]:
+        cards = self.bindings.get(ddname.upper())
+        if not cards:
+            raise UtilityGap(f"IDCAMS names DD {ddname}, which the step does not code")
+        return cards
+
+    def dd_dataset(self, ddname: str) -> str:
+        cards = self._cards(ddname)
+        if len(cards) != 1 or not cards[0].dataset:
+            raise UtilityGap(f"IDCAMS output DD {ddname} names no single dataset")
+        return dataset_key(cards[0].dataset)
+
+    def dd_records(self, ddname: str) -> tuple[str, list[bytes]]:
+        records: list[bytes] = []
+        names: list[str] = []
+        for dd in self._cards(ddname):
+            if dd.is_dummy:
+                continue
+            if dd.is_instream:
+                records += [
+                    line.rstrip("\n").encode("latin-1")
+                    for line in dd.instream_lines or []
+                ]
+                continue
+            if not dd.dataset:
+                raise UtilityGap(f"IDCAMS input DD {ddname} names no dataset")
+            if not self.exists(dd.dataset):
+                raise UtilityGap(
+                    f"input dataset {dd.dataset} (DD {ddname}) does not exist"
+                )
+            records += self.read_records(dd.dataset)
+            names.append(dataset_key(dd.dataset))
+        return (names[0] if names else ddname), records
+
+    def dd_exists(self, ddname: str) -> bool:
+        """Whether every dataset the DD names exists; a DUMMY or instream
+        card names none."""
+        for dd in self._cards(ddname):
+            if dd.is_dummy or dd.is_instream:
+                continue
+            if not dd.dataset:
+                raise UtilityGap(f"IDCAMS input DD {ddname} names no dataset")
+            if not self.exists(dd.dataset):
+                return False
+        return True
+
+    def dd_write(self, ddname: str, records: list[bytes], replace: bool) -> str:
+        cards = self._cards(ddname)
+        lrecl = cards[0].record_length
+        if not lrecl:
+            lengths = {len(r) for r in records}
+            lrecl = lengths.pop() if len(lengths) == 1 else None
+        if lrecl:
+            data = b"".join(r[:lrecl].ljust(lrecl, b" ") for r in records)
+            framed = False
+        else:
+            data = b"".join(r.rstrip(b" ") + b"\n" for r in records)
+            framed = True
+        key = self.run._write_output(
+            self.step, ddname.upper(), cards, data, line_sequential=framed, lrecl=lrecl
+        )
+        if key:
+            self.writes.add(key)
+        return key or ""
+
+
+def is_output_dd(dd: Any) -> bool:
+    """A DD a step writes: a dataset coded NEW or MOD, or SYSOUT."""
+    if dd.is_dummy or dd.is_instream:
+        return False
+    if dd.sysout is not None:
+        return True
+    if not dd.dataset:
+        return False
+    return _disposition(dd)[0] in ("NEW", "MOD")
+
+
+def is_input_dd(dd: Any) -> bool:
+    """A DD a step reads: in-stream data, or a dataset coded OLD or SHR."""
+    if dd.is_dummy or dd.sysout is not None:
+        return False
+    if dd.is_instream:
+        return True
+    return bool(dd.dataset) and _disposition(dd)[0] in ("OLD", "SHR")
+
+
+#: The launchers whose program is mocked away: TSO batch (a DB2 program runs
+#: under one, named by its commands) and the IMS region controller (a batch
+#: region's PARM names the program; DL/I is mocked like DB2). The launcher
+#: rules themselves are lucille.jcl's (`launched_programs`).
+LAUNCHERS = TSO_LAUNCHERS | IMS_LAUNCHERS
+
+
+def launched_program(step: Any) -> str:
+    """The program a step runs: `PGM=`, or for a TSO launcher whose SYSTSIN
+    runs exactly one program (`DSN SYSTEM(..)` / `RUN PROGRAM(X)`), or an IMS
+    batch region (`PGM=DFSRRC00,PARM='DLI,X,PSB'`), that program -- DB2 and
+    DL/I are mocked, so the launcher itself has nothing to do."""
+    program = (step.program or "").upper()
+    if program not in LAUNCHERS:
+        return program
+    launched: list[str] = []
+    if hasattr(step, "launched"):
+        # The program a DB2 or DL/I mock stands behind: a TSO `RUN
+        # PROGRAM(X)` or an IMS region's PARM program, not a TSO `CALL`
+        # of a utility beside it.
+        launched = [p.name for p in step.launched() if p.via in ("RUN PROGRAM", "PARM")]
+    elif hasattr(step, "effective_programs"):
+        launched = [p.upper() for p in step.effective_programs() if p]
+    if len(launched) == 1:
+        return launched[0]
+    return program
+
+
+def _expanded_after(steps: list[Any], index: int) -> bool:
+    """Whether the EXEC PROC at `index` was expanded: the steps it produced
+    follow it, named `invocation.procstep`."""
+    if index + 1 >= len(steps):
+        return False
+    prefix = f"{(steps[index].name or '').upper()}."
+    return (steps[index + 1].name or "").upper().startswith(prefix)
+
+
+_MOCK_HEADER_RE = re.compile(r"^MOCK\s+(?P<header>.+?)\s*$", re.IGNORECASE)
+
+
+def mock_header(text: str) -> str:
+    """A MOCK's identity, spaces collapsed: `SQL "SELECT A"` for the line
+    `MOCK SQL "SELECT A"`."""
+    return re.sub(r"\s+", " ", text.strip())
+
+
+def apply_mocks(
+    cut_text: str, overrides: dict[str, list[str]]
+) -> tuple[str, list[str]]:
+    """`cut_text` with the body of each MOCK named in `overrides` replaced;
+    the override headers no MOCK matched."""
+    wanted = {mock_header(h).upper(): body for h, body in overrides.items()}
+    used: set[str] = set()
+    out: list[str] = []
+    replacing = False
+    for line in cut_text.split("\n"):
+        stripped = line.strip()
+        if replacing:
+            if re.match(r"^END-MOCK\.?$", stripped, re.IGNORECASE):
+                replacing = False
+                out.append(line)
+            continue
+        match = _MOCK_HEADER_RE.match(stripped)
+        if match is not None:
+            key = mock_header(match.group("header")).upper()
+            if key in wanted:
+                indent = line[: len(line) - len(line.lstrip())]
+                out.append(line)
+                out.extend(f"{indent}    {body}" for body in wanted[key])
+                used.add(key)
+                replacing = True
+                continue
+        out.append(line)
+    unused = [h for h in overrides if mock_header(h).upper() not in used]
+    return "\n".join(out), unused
+
+
+@dataclass
+class StepFile:
+    file: str
+    ddname: str
+    cards: list[Any]
+    reads: bool
+    writes: bool
+    source: Path | None = None
+    #: The file and its record names (upper case): the MOCK keys to drop.
+    names: set[str] = field(default_factory=set)
+    #: Opened EXTEND or I-O: what the step saves already holds the staged
+    #: records, so DISP=MOD must not prepend them again.
+    opens_existing: bool = False
+    #: Also opened OUTPUT, which truncates the staged records: under
+    #: DISP=MOD (where OPEN OUTPUT appends on z/OS) they are prepended again.
+    opens_output: bool = False
+    #: The program's ORGANIZATION is LINE SEQUENTIAL.
+    line_sequential: bool = False
+    #: The record's length from the program's FD (None: line sequential,
+    #: or the layout could not be measured).
+    record_length: int | None = None
+
+    #: An INDEXED file on a VSAM dataset: staged and saved whole, as
+    #: fixed-length records in key order.
+    keyed: bool = False
+
+    @property
+    def holds_existing(self) -> bool:
+        """What the step saves already starts with the dataset's records."""
+        if self.keyed:
+            return True
+        return self.opens_existing and not self.opens_output and self.source is not None
+
+
+def step_suite(cut_text: str, files: list[StepFile], step: str) -> str:
+    """The generated suite reduced to the step's run: its first case, the
+    mocks of its non-file boundaries kept, every real file declared, the
+    outputs saved, and the RETURN-CODE read back through an EXPECT."""
+    from lucille.mock.dsl.real_file_suite import _END_MOCK_RE, _MOCK_RE, _TESTCASE_RE
+
+    names = {name for f in files for name in (f.names or {f.file})}
+
+    out: list[str] = []
+    in_case = 0
+    skipping = False
+    in_mock = False
+    perform_seen = False
+    for line in cut_text.split("\n"):
+        stripped = line.strip()
+        if in_mock:
+            if _END_MOCK_RE.match(stripped):
+                in_mock = False
+                if skipping:
+                    skipping = False
+                    continue
+            if not skipping and in_case <= 1:
+                out.append(line)
+            continue
+        if _TESTCASE_RE.match(stripped):
+            in_case += 1
+            if in_case > 1:
+                continue
+            out.append(f'TESTCASE "step {step}"')
+            continue
+        if in_case > 1:
+            continue
+        match = _MOCK_RE.match(stripped)
+        if match is not None:
+            in_mock = True
+            key = match.group("key").upper()
+            skipping = key in names
+            if skipping:
+                continue
+            out.append(line)
+            continue
+        if stripped.startswith("MOCK "):
+            in_mock = True
+            out.append(line)
+            continue
+        if stripped.upper().startswith(("VERIFY", "EXPECT", "*> STUB", "*> VERIFY")):
+            continue
+        if (
+            stripped.upper().startswith("PERFORM ")
+            and in_case == 1
+            and not perform_seen
+        ):
+            perform_seen = True
+            for spec in files:
+                if spec.source is not None:
+                    out.append(
+                        f'    USE REAL FILE {spec.file} FROM "{spec.source.as_posix()}"'
+                    )
+                else:
+                    out.append(f"    USE REAL FILE {spec.file}")
+            out.append(line)
+            out.append("    EXPECT RETURN-CODE TO BE 0")
+            for spec in files:
+                if spec.writes:
+                    out.append(f'    SAVE FILE {spec.file} TO "out/{spec.file}"')
+            continue
+        out.append(line)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _record_length(plan: Any) -> int | None:
+    """The length of a fixed-length file's record, measured by encoding one
+    record of the plan's layout."""
+    if plan.line_sequential or not plan.specs:
+        return None
+    from lucille.mock.dsl.real_file_suite import encode_rows
+
+    try:
+        return len(encode_rows(plan, [{}], 0)) or None
+    except Exception:  # noqa: BLE001 - an unmeasurable layout leaves it unknown
+        logger.debug("cannot measure a record layout", exc_info=True)
+        return None
+
+
+def index_sources(folders: list[Path]) -> dict[str, Path]:
+    """PROGRAM-ID (and file stem), upper case -> source, over `folders`
+    (each a folder searched recursively, or one file). An earlier folder
+    wins a name."""
+    index: dict[str, Path] = {}
+    for folder in folders:
+        for path in iter_sources([folder], SOURCE_SUFFIXES):
+            if path.suffix.lower() not in SOURCE_SUFFIXES or not path.is_file():
+                continue
+            index.setdefault(path.stem.upper(), path)
+            program_id = _program_id(path)
+            if program_id:
+                index.setdefault(program_id.upper(), path)
+    return index
+
+
+def real_subprograms(source: Path, index: dict[str, Path]) -> list[Path]:
+    """Sources of the programs `source` CALLs statically that `index`
+    holds (they run for real), transitively."""
+    found: dict[str, Path] = {}
+    pending = [source]
+    while pending:
+        current = pending.pop()
+        for target in _static_calls(current):
+            path = index.get(target.upper())
+            if path is None or path == source or target in found:
+                continue
+            found[target] = path
+            pending.append(path)
+    return list(found.values())
+
+
+def _return_code(case: dict[str, Any]) -> int:
+    for failure in case.get("failures") or []:
+        if "RETURN-CODE" in str(failure.get("message") or ""):
+            actual = str(failure.get("actual") or "")
+            digits = re.sub(r"[^0-9-]", "", actual)
+            try:
+                return int(digits) if digits not in ("", "-") else 0
+            except ValueError:
+                return 0
+    return 0
+
+
+def _quiet(command: Any, argv: list[str]) -> int:
+    try:
+        return int(command(argv) or 0)
+    except SystemExit as exc:  # argparse
+        return int(exc.code or 0) if isinstance(exc.code, int) else 2
+
+
+def _program_id(path: Path) -> str | None:
+    try:
+        text = read_source(path)
+    except OSError:
+        return None
+    match = re.search(
+        r"PROGRAM-ID\.?\s+['\"]?([A-Za-z0-9][A-Za-z0-9-]*)", text, re.IGNORECASE
+    )
+    return match.group(1).upper() if match else None
+
+
+def _static_calls(path: Path) -> list[str]:
+    try:
+        text = read_source(path)
+    except OSError:
+        return []
+    lines = [
+        indicator_and_code_area(line)
+        for line in text.splitlines()
+        if len(line) > 6 and not is_fixed_comment_line(line)
+    ]
+    body = "\n".join(lines)
+    return sorted(
+        {
+            m.upper()
+            for m in re.findall(
+                r"\bCALL\s+['\"]([A-Za-z0-9][A-Za-z0-9-]*)['\"]", body, re.IGNORECASE
+            )
+        }
+    )
+
+
+def _expanded(text: str, source: Path, copybook_paths: list[str]) -> str:
+    if not re.search(r"\bCOPY\b", text, re.IGNORECASE):
+        return text
+    try:
+        from lucille.cobol.api import expand_copybooks
+
+        paths = [str(p) for p in copybook_paths] or [str(source.parent)]
+        expansion = expand_copybooks(text, copybook_paths=paths)
+        expanded = getattr(expansion, "expanded_source", None)
+        if expanded is None and isinstance(expansion, tuple):
+            expanded = expansion[0]
+        return str(expanded or text)
+    except Exception:  # noqa: BLE001 - the parse below reports what is missing
+        logger.debug("cannot expand the copybooks of %s", source, exc_info=True)
+        return text
+
+
+def _conditions(step: Any) -> list[str | None]:
+    """What must allow `step` to run, in the order z/OS decides it: the
+    enclosing IF/ELSE (`JobStep.if_condition`), then the step's own `COND=`
+    (`JobStep.cond`). lucille cobol 4.0 keeps the two apart (#896); its
+    `condition` holds only the `COND=` when both are coded, so reading it
+    alone would run both branches of the IF. A step object without the two
+    fields (a hand-built one) is decided by `condition` alone."""
+    if_condition = getattr(step, "if_condition", None)
+    cond = getattr(step, "cond", None)
+    if if_condition is None and cond is None:
+        return [step.condition]
+    return [c for c in (if_condition, cond) if c is not None]
+
+
+def _verdict(
+    steps: list[StepResult],
+    datasets: list[dict[str, Any]],
+    gaps: list[str],
+    record: bool,
+) -> str:
+    if gaps or any(s.status in ("gap", "abended") for s in steps):
+        return "incomplete"
+    if any(s.status == "failed" for s in steps):
+        return "failed"
+    if record:
+        return "recorded"
+    if any(d["status"] in ("differs", "missing") for d in datasets):
+        return "failed"
+    if any(d["status"] == "new" for d in datasets):
+        return "incomplete"
+    return "passed"
+
+
+def run_job_stream(options: JobOptions) -> dict[str, Any]:
+    """Run the job; its report (see the module docstring)."""
+    return JobRun(options).run()
+
+
+def format_job_console(report: dict[str, Any]) -> str:
+    lines = [
+        f"JOB {report.get('job') or '?'} ({report.get('jcl')}): {report.get('verdict')}"
+    ]
+    for step in report.get("steps", []):
+        rc = "" if step.get("rc") is None else f" RC={step['rc']}"
+        detail = f" -- {step['detail']}" if step.get("detail") else ""
+        lines.append(
+            f"  step {step['name']:<8} {str(step.get('program') or ''):<9} {step['status']}{rc}{detail}"
+        )
+    for dataset in report.get("datasets", []):
+        detail = f" -- {dataset['detail']}" if dataset.get("detail") else ""
+        lines.append(f"  dataset {dataset['name']}: {dataset['status']}{detail}")
+    for gap in report.get("gaps", []):
+        lines.append(f"  gap: {gap}")
+    for note in report.get("notes", []):
+        lines.append(f"  note: {note}")
+    for generated in report.get("generated_inputs", []):
+        lines.append(f"  generated input dataset: {generated}")
+    return "\n".join(lines)

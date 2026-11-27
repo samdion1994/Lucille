@@ -1,0 +1,201 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lucille"
+version = "1.0.0"
+description = "Parsers, analyzers and a COBOL unit-test runner for IBM mainframe code: COBOL, JCL, PL/I and HLASM"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Samuel Dion" }]
+keywords = ["cobol", "jcl", "pl1", "hlasm", "mainframe", "parser", "ibm", "legacy", "testing"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# The MCP server (cobol and mock tools).
+mcp = ["mcp>=1.10,<2"]
+# Timing and memory metrics for `--profile`.
+profiling = ["psutil>=5.9"]
+
+[project.scripts]
+lucille = "lucille.cli:run"
+
+[project.urls]
+Repository = "https://github.com/Landparty/lucille"
+
+[dependency-groups]
+dev = [
+    "mcp>=1.10,<2",
+    "psutil>=5.9",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "pytest-xdist>=3.0",
+    "pytest-benchmark>=4.0",
+    "coverage[toml]>=7.0",
+    "jsonschema>=4.18",
+    "hatchling>=1.27",
+    "ruff==0.17.3",
+    "mypy==1.20.0",
+    "import-linter==2.17",
+    "grimp==3.20",  # tests/test_import_contracts.py imports it directly
+]
+# The compiler of the one-file binary (scripts/build_executable.sh), pinned so
+# a Nuitka release cannot change the binary with no lucille change (#433):
+# `uv sync --all-packages --locked --group build` at the repository root.
+# zstandard is what `--onefile` compresses the payload with before Python 3.14
+# (3.14 has compression.zstd); without it the payload is stored uncompressed
+# (#484). Named here rather than through `nuitka[onefile]`: Nuitka's sdist
+# computes that extra from the Python that builds its metadata, so a lock
+# made with 3.14 would install no zstandard on the 3.11 the binary build uses.
+build = ["nuitka==4.3.5", "zstandard==0.25.0; python_version < '3.14'"]
+
+[tool.hatch.build.hooks.custom]
+# hatch_build.py: copies ai/skills and the cobol-testing hooks into the build.
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lucille"]
+# Agent notes and language READMEs sit next to the code for Claude Code;
+# they are not shipped.
+exclude = ["src/lucille/*/CLAUDE.md", "src/lucille/*/README.md"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/lucille", "README.md", "LICENSE", "CHANGELOG.md"]
+exclude = ["src/lucille/*/CLAUDE.md"]
+
+[tool.uv]
+# uv caches the wheel it builds from this directory and by default rebuilds
+# only when pyproject.toml changes; the version stays put between releases,
+# so `uvx --from packages/lucille` (the cobol plugin's hooks and MCP server)
+# would keep running the first lucille it built (#184). Key on every file
+# that goes into the wheel, hatch_build.py's AI_FILES included.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "hatch_build.py" },
+    { file = "src/**/*" },
+    { file = "../../ai/skills/**/*" },
+    { file = "../../ai/plugins/cobol-testing/hooks/**/*" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "--import-mode=importlib",
+    "--strict-markers",
+    "--cov=lucille",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=92",
+]
+norecursedirs = ["tests/jcl/benchmarks"]
+markers = [
+    "unit: unit tests of one component",
+    "integration: tests of several components together",
+    "contract: API and contract tests",
+    "performance: speed and memory tests",
+    "slow: tests that take longer than usual",
+    "benchmark: benchmark tests for performance tracking",
+    "io: COBOL IO statement tests (OPEN, CLOSE, READ, WRITE, REWRITE, DELETE, START, ACCEPT, DISPLAY, UNLOCK)",
+]
+
+[tool.coverage.run]
+source = ["lucille"]
+branch = true
+omit = ["*/tests/*", "*/__pycache__/*"]
+
+[tool.coverage.report]
+precision = 2
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "if self.debug:",
+    "if settings.DEBUG",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if 0:",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+# Cookbook-patching scripts in design/cobol hold intentionally broken Python.
+extend-exclude = ["docs", "design", "examples"]
+
+[tool.ruff.format]
+# Code blocks in Markdown are prose examples; leave them as written.
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+# McCabe complexity (C901) is not selected here: tools/complexity_ratchet.py
+# checks it over src/lucille against complexity-baseline.txt, so the functions
+# written before the gate covered every language stay allowed until split.
+# Blind except (BLE001) is not selected either: tools/silent_except_ratchet.py
+# runs it over src/lucille and fails on catch-all handlers that swallow the error
+# (no log, warning, re-raise or use of the exception) beyond
+# silent-except-baseline.txt. It ignores `# noqa: BLE001`.
+select = ["E", "W", "F", "I", "B", "C4", "UP"]
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.mccabe]
+# The limit tools/complexity_ratchet.py enforces.
+max-complexity = 12
+
+[tool.ruff.lint.isort]
+known-first-party = ["lucille", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"tests/**" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+files = ["src/lucille"]
+
+[[tool.mypy.overrides]]
+module = ["psutil", "psutil.*", "jsonschema", "jsonschema.*"]
+ignore_missing_imports = true
+
+[tool.lucille.coverage-floors]
+# Each language keeps the floor it had as its own repository (pl1 had none;
+# its floor is the figure measured when the repos merged). Checked by
+# tools/coverage_floors.py after a full pytest run.
+jcl = 90
+cobol = 90
+asm = 80
+mock = 83
+pl1 = 80
+core = 90
+# Moved out of lucille.cobol on 2026-11-21 (was lucille.cobol.definitions); keeps
+# cobol's floor.
+defs = 90
+# mcp had no floor; 87 sits just under the 88.8% measured on 2026-11-21.
+mcp = 87
+# scan is new (2026-11-22); its unit tests cover it to 90.
+scan = 90
+# workspace (2026-11-24) holds commands moved out of lucille.cobol; keeps
+# cobol's floor.
+workspace = 90

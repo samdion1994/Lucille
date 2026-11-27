@@ -1,6 +1,6 @@
 name: COBOL lint
 description: >-
-  Lint COBOL with zlens: pick the rules, and gate each one on new code
+  Lint COBOL with lucille: pick the rules, and gate each one on new code
   only (the lines a pull request adds or edits) or on the whole codebase.
 author: Samuel Dion
 branding:
@@ -17,8 +17,8 @@ inputs:
   rules:
     description: >-
       Only run these rules (space, comma or new-line separated). Default:
-      every rule, including ones added in later zlens releases. See
-      `zlens cobol lint --help` for the rule ids.
+      every rule, including ones added in later lucille releases. See
+      `lucille cobol lint --help` for the rule ids.
     default: ""
   disable:
     description: Never run these rules.
@@ -47,19 +47,19 @@ inputs:
     description: "Fail the step when a finding reaches this severity: error, warning, info or never."
     default: error
   min-severity:
-    description: "Hide findings below this severity (error, warning, info). Default: warning, or min_severity in zlens.toml's [cobol.lint]."
+    description: "Hide findings below this severity (error, warning, info). Default: warning, or min_severity in lucille.toml's [cobol.lint]."
     default: ""
   severity:
     description: "Re-grade rules: RULE=LEVEL or RULE/KIND=LEVEL entries, e.g. 'dead-code=error'."
     default: ""
   copybook-path:
-    description: Copybook folders (space, comma or new-line separated). Default from zlens.toml.
+    description: Copybook folders (space, comma or new-line separated). Default from lucille.toml.
     default: ""
   callee-path:
-    description: Folders of CALLed programs; turns on the call-check rule. Default from zlens.toml.
+    description: Folders of CALLed programs; turns on the call-check rule. Default from lucille.toml.
     default: ""
   config:
-    description: "zlens.toml to read. Default: the one found from working-directory upwards; 'none' reads none."
+    description: "lucille.toml to read. Default: the one found from working-directory upwards; 'none' reads none."
     default: ""
   baseline:
     description: Baseline file of known findings to leave out (see --write-baseline).
@@ -74,15 +74,15 @@ inputs:
     description: Also write a SARIF 2.1.0 log here, for github/codeql-action/upload-sarif.
     default: ""
   args:
-    description: Extra arguments passed to `zlens cobol lint` as is.
+    description: Extra arguments passed to `lucille cobol lint` as is.
     default: ""
   python-version:
-    description: Python used to run zlens (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
+    description: Python used to run lucille (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
     default: "3.12"
 
 outputs:
   exit-code:
-    description: "zlens cobol lint's exit code: 0 clean, 1 a finding reached fail-on, 2 a file could not be linted or bad arguments."
+    description: "lucille cobol lint's exit code: 0 clean, 1 a finding reached fail-on, 2 a file could not be linted or bad arguments."
     value: ${{ steps.lint.outputs.exit-code }}
   scope:
     description: The default scope the run used (new or all).
@@ -99,27 +99,27 @@ runs:
       with:
         python-version: ${{ inputs.python-version }}
 
-    - name: Install zlens
+    - name: Install lucille
       id: install
       shell: bash
       env:
-        ZLENS_ACTION_PATH: ${{ github.action_path }}
+        LUCILLE_ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
         if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-          echo "::error::zlens needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
+          echo "::error::lucille needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
           exit 1
         fi
         # A venv of its own: the runner's python3 may be externally managed
-        # (PEP 668), and zlens must not leak into the job's later steps.
+        # (PEP 668), and lucille must not leak into the job's later steps.
         python3 -m venv "$RUNNER_TEMP/cobol-lint-venv"
         venv="$RUNNER_TEMP/cobol-lint-venv"
         python="$venv/bin/python"
         [ -x "$python" ] || python="$venv/Scripts/python.exe"
-        # The zlens of the checkout this action came from, so the action and
+        # The lucille of the checkout this action came from, so the action and
         # the linter are always the same version.
-        "$python" -m pip install --disable-pip-version-check --quiet "$ZLENS_ACTION_PATH/../../packages/zlens"
-        "$python" -m zlens --version
+        "$python" -m pip install --disable-pip-version-check --quiet "$LUCILLE_ACTION_PATH/../../packages/lucille"
+        "$python" -m lucille --version
         echo "python=$python" >> "$GITHUB_OUTPUT"
 
     - name: Lint COBOL
@@ -148,5 +148,5 @@ runs:
         PR_BASE: ${{ github.base_ref }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         PUSH_BEFORE: ${{ github.event.before }}
-        ZLENS_PYTHON: ${{ steps.install.outputs.python }}
-      run: bash "$GITHUB_ACTION_PATH/../../packages/zlens/scripts/cobol/github-action/lint.sh"
+        LUCILLE_PYTHON: ${{ steps.install.outputs.python }}
+      run: bash "$GITHUB_ACTION_PATH/../../packages/lucille/scripts/cobol/github-action/lint.sh"

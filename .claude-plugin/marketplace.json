@@ -1,21 +1,21 @@
 {
-  "name": "zlens",
+  "name": "lucille",
   "owner": {
     "name": "Samuel Dion"
   },
   "metadata": {
-    "description": "zlens's Claude Code plugins: exact COBOL, JCL and copybook analysis, and AI-assisted COBOL testing under GnuCOBOL."
+    "description": "lucille's Claude Code plugins: exact COBOL, JCL and copybook analysis, and AI-assisted COBOL testing under GnuCOBOL."
   },
   "plugins": [
     {
       "name": "cobol",
       "source": "./",
       "version": "1.0.0",
-      "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye: the cobol-analysis skill (which zlens command answers which question, and how to read its caveats and evidence), the zlens-floorplan skill (an interactive, named map of the checkout), the zlens MCP server (program briefs, callers, record layouts, value reach across job steps, lint), and hooks that run `zlens cobol check edits` after every edit to a program, copybook or JCL member and `zlens ask` before a prompt that names COBOL fields, datasets or programs (run through uvx, nothing to install but uv).",
+      "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye: the cobol-analysis skill (which lucille command answers which question, and how to read its caveats and evidence), the lucille-floorplan skill (an interactive, named map of the checkout), the lucille MCP server (program briefs, callers, record layouts, value reach across job steps, lint), and hooks that run `lucille cobol check edits` after every edit to a program, copybook or JCL member and `lucille ask` before a prompt that names COBOL fields, datasets or programs (run through uvx, nothing to install but uv).",
       "author": {
         "name": "Samuel Dion"
       },
-      "homepage": "https://github.com/Landparty/zlens",
+      "homepage": "https://github.com/Landparty/lucille",
       "license": "AGPL-3.0-or-later",
       "keywords": [
         "cobol",
@@ -27,7 +27,7 @@
       ],
       "skills": [
         "./ai/skills/cobol-analysis",
-        "./ai/skills/zlens-floorplan"
+        "./ai/skills/lucille-floorplan"
       ],
       "hooks": {
         "PostToolUse": [
@@ -55,12 +55,12 @@
         ]
       },
       "mcpServers": {
-        "zlens": {
+        "lucille": {
           "command": "uvx",
           "args": [
             "--from",
-            "${CLAUDE_PLUGIN_ROOT}/packages/zlens[mcp]",
-            "zlens",
+            "${CLAUDE_PLUGIN_ROOT}/packages/lucille[mcp]",
+            "lucille",
             "mcp",
             "--root",
             "."
@@ -72,11 +72,11 @@
       "name": "cobol-testing",
       "source": "./",
       "version": "1.0.0",
-      "description": "Test COBOL programs with AI: understand a program with zlens cobol, build and run a zlens mock suite under GnuCOBOL with assertions grounded in its business rules, and get an HTML report of every step and what each test proves.",
+      "description": "Test COBOL programs with AI: understand a program with lucille cobol, build and run a lucille mock suite under GnuCOBOL with assertions grounded in its business rules, and get an HTML report of every step and what each test proves.",
       "author": {
         "name": "Samuel Dion"
       },
-      "homepage": "https://github.com/Landparty/zlens",
+      "homepage": "https://github.com/Landparty/lucille",
       "license": "AGPL-3.0-or-later",
       "keywords": [
         "cobol",
@@ -87,10 +87,10 @@
       ],
       "skills": [
         "./ai/skills/cobol-test",
-        "./ai/skills/zlens-mock",
+        "./ai/skills/lucille-mock",
         "./ai/skills/cobol-analysis",
-        "./ai/skills/zlens-mock-setup",
-        "./ai/skills/zlens-floorplan"
+        "./ai/skills/lucille-mock-setup",
+        "./ai/skills/lucille-floorplan"
       ],
       "hooks": {
         "PostToolUse": [
@@ -99,7 +99,7 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "[ \"${ZLENS_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v zlens >/dev/null 2>&1 || zlens mock affected --hook",
+                "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lucille >/dev/null 2>&1 || lucille mock affected --hook",
                 "timeout": 300
               }
             ]
@@ -110,7 +110,7 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "[ \"${ZLENS_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v zlens >/dev/null 2>&1 || zlens mock app diff --hook",
+                "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lucille >/dev/null 2>&1 || lucille mock app diff --hook",
                 "timeout": 600
               }
             ]

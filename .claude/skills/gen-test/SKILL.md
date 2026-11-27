@@ -1,6 +1,6 @@
 ---
 name: gen-test
-description: Generate pytest unit tests for a zlens.jcl module following project conventions. Usage: /gen-test <module_path> e.g. /gen-test src/zlens/jcl/condition_parser.py
+description: Generate pytest unit tests for a lucille.jcl module following project conventions. Usage: /gen-test <module_path> e.g. /gen-test src/lucille/jcl/condition_parser.py
 ---
 
 Generate unit tests for the module specified in the arguments (or ask the user if not provided).
@@ -8,7 +8,7 @@ Generate unit tests for the module specified in the arguments (or ask the user i
 ## Steps
 
 1. Read the target module to understand its public API, classes, and functions.
-Work in `packages/zlens/` (the workspace venv: `uv sync --all-packages` at the repo root).
+Work in `packages/lucille/` (the workspace venv: `uv sync --all-packages` at the repo root).
 2. Check for an existing test file at `tests/jcl/unit/test_<module_name>.py`. If it exists, read it to avoid duplicating tests — only generate tests for gaps.
 3. Look at `tests/jcl/unit/test_condition_parser.py` as a style reference if needed.
 
@@ -18,7 +18,7 @@ Work in `packages/zlens/` (the workspace venv: `uv sync --all-packages` at the r
 - Class names: `Test<ClassName>` or `Test<FunctionName>`
 - Method names: `test_<what>_<scenario>_<expected_outcome>`
 - Every test method gets `@pytest.mark.unit`
-- Import the relevant classes/functions from `zlens.jcl.<module>`
+- Import the relevant classes/functions from `lucille.jcl.<module>`
 - Test both success paths and error cases — use `pytest.raises(JCLSyntaxError)`, `pytest.raises(JCLValidationError)`, etc.
 - No mocking unless unavoidable — this codebase is pure Python with no external I/O in unit tests
 - Keep tests focused and independent (no shared state between methods)

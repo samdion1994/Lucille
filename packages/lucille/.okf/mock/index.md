@@ -1,0 +1,85 @@
+---
+okf_version: "0.1"
+---
+
+# mocky-mock OKF Bundle
+
+Knowledge bundle for **lucille mock** — mocks a COBOL program's external boundaries
+(subprogram `CALL`s including MQ, file I/O, `EXEC SQL`/`CICS`/`DLI`, console
+`ACCEPT`), compiles the instrumented copy with GnuCOBOL (natively on the host by
+default, or in the `lucille-cobc-<tag>` container with `LUCILLE_MOCK_TOOLCHAIN=docker`), runs
+it, and reports pass/fail. It ships inside the one `lucille` distribution, with its
+one version (`src/lucille/__init__.py`, re-exported here); lucille is not on PyPI.
+Author: Samuel Dion.
+
+## Layering
+
+Imports only point down; `tests/mock/unit/test_layering.py` fails on one that
+points up, and on any import cycle beyond the CLI's own (its
+`KNOWN_CYCLES` may only shrink).
+
+| Layer | Packages | Holds |
+|---|---|---|
+| interface | `cli`, `web`, `debug`, `agent` | flags, console output, the DAP and HTTP protocols, the MCP tools as plain methods (`agent` runs each in a child it can kill whole through `runtime._proc.kill_tree`, #244) |
+| features | `mutation`, `jobstream`, `report.test_report`, `report.html_report` | tools built on the engine |
+| engine | `engine`, `project`, `api` | `engine.checks` (the static checks every command starts with; since R5 its pipeline is `_StaticChecks`, one `stage_*` method per short-circuiting step 1-7, then `_CaseGate` for step 8's per-case gate and `_check_suite_layout`), `engine.build` (one instrumented program from a checked suite: run, debug, export and mutate all build through it), `engine.csv_rows` (`FROM CSV` rows typed by PICTURE, or by COMP-1 / COMP-2 usage for a field with none; [dsl.md](dsl.md)), `project` (config, discovery, assistant mode), `api` (the public Python API) |
+| core | `dsl`, `analysis`, `splicer`, the rest of `report` | the pipeline's transforms |
+| infra | `runtime`, `runner` | GnuCOBOL toolchains, child processes (`runtime._proc`), the oracle worker |
+
+Inside it, `.importlinter`'s `mock-layers` contract (run by `lint-imports`,
+no ignores) orders the subpackages themselves, highest first:
+
+    cli > web > mutation | debug > report > engine > jobstream | project | runner
+        > dsl > splicer > analysis > model | runtime | copybooks
+        > _decimal | _lines | _literals | _qualified | _source_edits | _state | debugging_lines
+
+A lower subpackage never imports a higher one, directly, lazily or through a
+chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
+
+* The suite model (`MockTestSuite`, `MockTestCase`, `MockDirective`, ...) is
+  `lucille.mock.model`, below everything; it was `dsl/model.py`. Constants both
+  `analysis` and `splicer` read live there too (`REAL_ORGANIZATIONS`, the
+  file organizations a test can keep real).
+* Modules that only read source or the AST live in `analysis` even when the
+  splicer is their main user: `analysis/source_map.py` (statement spans,
+  scope maps), `analysis/io_copy.py` (data layout, the implicit INTO/FROM
+  MOVE), `analysis/cics_resp.py` (DFHRESP expansion).
+* Modules that read a `.cut` file live in `dsl`: `dsl/cut_names.py`,
+  `dsl/stub_expectations.py`, and `dsl/pictures.py` (how a recorded value is
+  rendered, and the PICTURE facts behind it; split out of
+  `report/record_rewrite.py`, which keeps the rewrite itself).
+* Leaf helpers with no lucille mock imports sit at the bottom:
+  `_source_edits.py` (column-preserving edits, was `splicer/stub_writer.py`),
+  `_literals.py` (long-literal splitting, was `splicer/literals.py`).
+* The skills/plugin copy-out logic is `project/skills.py` (was
+  `cli/skills_cmd.py`), so `web` does not reach into `cli`.
+* `analysis` never imports `dsl` (the refusal gate receives the fix
+  renderer as `suggest_fix`).
+
+## The `.cut` DSL and Codegen Pipeline
+
+* [DSL](dsl.md) — `.cut` test-file grammar, `MockTestSuite`/`MockTestCase`/`MockDirective` model, parser, and the `generate` scaffolder
+* [Analysis](analysis.md) — `mock_surface` boundary-site detection (CALL/file-I-O/EXEC SQL·CICS·DLI/ACCEPT) + the `refusal/` package's fail-closed reachability gate; `assertion_labels` (INTENT/CHARACTERIZATION labels on EXPECT/VERIFY) and `dialect_risk` (GnuCOBOL-vs-IBM divergence hotspots) for `lucille mock report`
+* [Splicer](splicer.md) — turns boundary sites + a parsed `.cut` into spliced COBOL: dispatch blocks, tally fields, WORKING-STORAGE reset, synthesized `UT-CAP-` capture targets, generated SQLCA
+* [Runtime](runtime.md) — GnuCOBOL toolchain: native on the host (default: `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2+ `cobc` on PATH, else the pinned tree `lucille mock setup` downloads, none pinned yet) or the `lucille-cobc` container (`LUCILLE_MOCK_TOOLCHAIN=docker`), compile/run, sandbox model
+* [Report](report.md) — `__LUCILLE__` stdout protocol, `TestResult`/`TestSuiteResult` model, console + JUnit XML + JSON formatters, execution trace; the `lucille mock report` builder/HTML renderer and the assistant step journal
+
+## Entry Point
+
+* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups.
+* [Dashboard](dashboard.md) — `lucille mock dashboard` (loopback static page) and `lucille mock doctor` (terminal-native), plus the read-only `runtime.status` Docker health probe both sit on
+
+## Integration & Testing
+
+* [Integration Contract](integration.md) — the lucille.cobol AST surface lucille mock depends on (distills the repo-root [interface-contract.md](../../design/mock/interface-contract.md))
+* [Testing](testing.md) — unit/integration split, the Docker-availability skip gate, `tests/mock/integration/fixtures/` corpus, the enterprise program-type corpus, the worked examples, and **which CI jobs are currently switched off**
+* [Coverage](coverage.md) — `lucille mock run --coverage`: GnuCOBOL/gcov-based per-line coverage reporting
+
+## Publishing
+
+* [Publishing](publishing.md) — lucille mock ships inside the one `lucille` distribution (not on PyPI, one release-please version); the one Nuitka `lucille` binary for the VS Code extensions is built by `scripts/build_executable.sh`
+
+## Change History
+
+* [log.md](log.md) — Dated update log, **newest entry first**; closed on 2026-11-25 (add no entries)
+* [docs/index.md](../../design/mock/index.md) — every design record and audit in `design/mock/` with its current status (implemented / partial / superseded), checked against the code; the two open gaps the designs still name

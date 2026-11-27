@@ -1,0 +1,181 @@
+"""The dataset rows of JCL steps: what each DD statement's dataset is to the
+step (``creates_dataset`` / ``depends_on_dataset`` by DISP, ``reads_file``
+for a control-card DD), and the LandParty backend's DD dataset-name
+heuristic (``creates_file`` / ``accesses_file``)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Any
+
+from lucille.jcl import api as jcl_api
+from lucille.scan.model import (
+    ACCESSES_FILE,
+    CREATES_DATASET,
+    CREATES_FILE,
+    DEPENDS_ON_DATASET,
+    EXTERNAL,
+    READS_FILE,
+    WRITES_FILE,
+    Connection,
+)
+
+#: DDs whose dataset holds the control cards the step reads.
+CONTROL_DDS = frozenset({"SYSIN", "SYSTSIN"})
+#: The period a kept symbol gains as its delimiter where none is needed
+#: (``LIB(&MEM.)``, ``&HLQ.`` at the end).
+_SPARE_DELIMITER = re.compile(r"(&[A-Z0-9@#$]+)\.(?=[(),]|$)")
+
+
+def symbol_text(value: str) -> str:
+    """*value* with the delimiter period a kept symbol gained dropped where
+    nothing follows it (``LIB(&MEM.)`` reads ``LIB(&MEM)``)."""
+    return _SPARE_DELIMITER.sub(r"\1", value) if "&" in value else value
+
+
+def _disp_status(disposition: object) -> tuple[str | None, bool]:
+    """The status subparameter of DISP, and whether DISP was a list."""
+    if isinstance(disposition, list):
+        return (str(disposition[0]).strip().upper() if disposition else ""), True
+    if disposition is None:
+        return None, False
+    return str(disposition).strip().upper(), False
+
+
+def _is_output(disposition: object) -> bool:
+    status, is_list = _disp_status(disposition)
+    return status in ("NEW", "MOD") or (is_list and status == "")
+
+
+def _disp_text(disposition: object) -> str | None:
+    if isinstance(disposition, list):
+        return ",".join(str(part) for part in disposition)
+    return None if disposition is None else str(disposition)
+
+
+def _names_no_dataset(dd: Any, dsn: str) -> bool:
+    return (
+        not dsn or dsn == "NULLFILE" or dsn.startswith("*.") or "DUMMY" in dd.parameters
+    )
+
+
+def dataset_connections(
+    step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
+) -> list[Connection]:
+    """``creates_dataset`` / ``depends_on_dataset`` for each DD of *step* that
+    names a dataset (SYSOUT, DUMMY, in-stream data and back references name
+    none). *line* overrides the DD's own line (for expanded PROC steps)."""
+    rows = []
+    previous = ""
+    for dd in step.dd_statements:
+        ddname = dd.name or previous
+        previous = ddname
+        dsn = symbol_text((dd.dataset_name or "").strip().upper())
+        if _names_no_dataset(dd, dsn):
+            continue
+        detail: dict[str, Any] = {
+            **base,
+            "ddname": ddname,
+            "disp": _disp_text(dd.disposition),
+        }
+        if dsn.startswith("&&"):
+            detail["temporary"] = True
+        if dd.coded_dataset_name:
+            detail["coded_dataset_name"] = dd.coded_dataset_name
+        kind = CREATES_DATASET if _is_output(dd.disposition) else DEPENDS_ON_DATASET
+        at = line if line is not None else dd.line_number or None
+        rows.append(
+            Connection(
+                source,
+                source_kind,
+                kind,
+                dsn,
+                "dataset",
+                0.8,
+                at,
+                detail,
+                resolution=EXTERNAL,
+            )
+        )
+        if ddname.upper() in CONTROL_DDS and not dsn.startswith("&&"):
+            control = {
+                "dd_name": ddname.upper(),
+                "dataset_name": dsn,
+                "step_name": detail.get("step"),
+            }
+            rows.append(
+                Connection(
+                    source,
+                    source_kind,
+                    READS_FILE,
+                    dsn,
+                    "dataset",
+                    0.8,
+                    at,
+                    control,
+                    resolution=EXTERNAL,
+                )
+            )
+    return rows
+
+
+_INPUT_PATTERNS = ("INPUT", "SYSIN", "IN.")
+_OUTPUT_PATTERNS = ("OUTPUT", "SYSOUT", "OUT.", "PRINT")
+_TEMP_PATTERNS = ("TEMP", "TMP", "&&")
+
+
+def dataset_file_type(dataset_name: str) -> str:
+    """The backend's ``determine_dataset_relationship_type``: a file type
+    guessed from substrings of a dataset name, input patterns first, then
+    output, then temporary; anything else is a general access."""
+    name = dataset_name.upper()
+    if not name:
+        return ACCESSES_FILE
+    if any(p in name for p in _INPUT_PATTERNS):
+        return READS_FILE
+    if any(p in name for p in _OUTPUT_PATTERNS):
+        return WRITES_FILE
+    if any(p in name for p in _TEMP_PATTERNS):
+        return CREATES_FILE
+    return ACCESSES_FILE
+
+
+def heuristic_file_rows(
+    steps: Iterable[Any], source: str, source_kind: str
+) -> list[Connection]:
+    """The backend's DD-statement name heuristic (``JCLResourceExtractor``):
+    each DD dataset of the steps as coded, typed by ``dataset_file_type``.
+    Only its ``creates_file`` and ``accesses_file`` outcomes are kept: the
+    DD's DISP and the SYSIN rule already give better evidenced dataset and
+    ``reads_file`` rows, so its ``reads_file`` / ``writes_file`` guesses
+    would only repeat them. Steps inside IF/THEN/ELSE blocks count too."""
+    rows: list[Connection] = []
+    for step in jcl_api.iter_execution_steps(list(steps)):
+        for dd in step.dd_statements:
+            coded = dd.dataset_name
+            if not coded:
+                continue
+            kind = dataset_file_type(coded)
+            if kind not in (CREATES_FILE, ACCESSES_FILE):
+                continue
+            detail = {
+                "extraction_method": "DD_statement_analysis",
+                "dataset_name": coded,
+                "dataset_type": "DATASET",
+                "heuristic": True,
+            }
+            rows.append(
+                Connection(
+                    source,
+                    source_kind,
+                    kind,
+                    coded.strip().upper(),
+                    "dataset",
+                    0.8,
+                    dd.line_number or None,
+                    detail,
+                    resolution=EXTERNAL,
+                )
+            )
+    return rows
