@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lucille.core.cli_flags import is_option_like
+from lucille.core.paths import find_executable
 
 logger = logging.getLogger(__name__)
 
@@ -58,9 +59,14 @@ class ChangeSelection:
 
 
 def _git(args: Sequence[str], cwd: str | None = None) -> str:
+    # An absolute path: a bare "git" is also looked up in the current folder
+    # (CreateProcess on Windows) and in empty or relative PATH entries.
+    git = find_executable("git", exclude=[Path(cwd)] if cwd else ())
+    if git is None:
+        raise ChangedFilesError("git is not installed or not on PATH")
     try:
         done = subprocess.run(
-            ["git", *args],
+            [git, *args],
             cwd=cwd,
             capture_output=True,
             text=True,

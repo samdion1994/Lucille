@@ -286,6 +286,8 @@ def test_the_page_speaks_mainframe_not_web() -> None:
         assert all(source.count(old) == 1 for old, _ in pairs), name
     scripts = page._ui_scripts()
     assert "zl-screens" in scripts and "zl-answer" in scripts
+    assert "label: 'Screens'" in scripts and "label: 'Batch'" in scripts
+    assert "label: 'Resources'" in scripts and "VSAM_RE" in scripts
     assert "Pick a screen of the app to see everything behind it" not in scripts
 
 
@@ -318,3 +320,69 @@ def test_area_labels_keep_mainframe_acronyms() -> None:
     assert _plural("ims") == "IMS"
     assert _plural("account") == "accounts"
     assert _plural("batch") == "batches"
+
+
+def test_extend_areas_with_batch_groups_jobs_and_programs() -> None:
+    from lucille.workspace.floorplan.areas import Area, extend_areas_with_batch
+
+    areas = [Area("area.account", "Accounts", "Accounts.", ["cbl/ACT01.cbl"])]
+    candidates = [
+        "jcl/ACTJOB.jcl",
+        "jcl/STMJOB1.jcl",
+        "jcl/STMJOB2.jcl",
+        "cbl/BATPGM.cbl",
+    ]
+    links = {"jcl/ACTJOB.jcl": {"cbl/ACT01.cbl"}, "cbl/ACT01.cbl": {"jcl/ACTJOB.jcl"}}
+    purposes = {
+        "jcl/STMJOB1.jcl": "Generate monthly billing statement",
+        "jcl/STMJOB2.jcl": "Print customer statement",
+        "cbl/BATPGM.cbl": "Batch helper",
+    }
+    data_links = {
+        "cbl/ACT01.cbl": {"n:ext.datasets.ACCT"},
+        "cbl/BATPGM.cbl": {"n:ext.datasets.ACCT"},
+    }
+    out = extend_areas_with_batch(areas, candidates, links, purposes, data_links)
+    by_label = {a.label: a for a in out}
+    assert "jcl/ACTJOB.jcl" in by_label["Accounts"].paths
+    assert "cbl/BATPGM.cbl" in by_label["Accounts"].paths
+    assert set(by_label["Statements"].paths) == {"jcl/STMJOB1.jcl", "jcl/STMJOB2.jcl"}
+
+
+def test_build_screens_includes_ims_transactions(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import EntryPoint
+    from lucille.workspace.floorplan.screens import build_screens
+
+    scan = ScanData(
+        str(tmp_path),
+        "t",
+        [ScanFile(1, "cbl/IMSTRAN.cbl", "cobol", "program", "IMSTRAN", "ok")],
+        [],
+        [
+            EntryPoint(1, "ims_transaction", "IMSTRAN", 1, [], ["IMSTRAN"]),
+            EntryPoint(2, "mq_listener", "IMSTRAN", 1, [], ["IMSTRAN"]),
+        ],
+    )
+    graph: dict[str, Any] = {
+        "files": [
+            {
+                "p": "cbl/IMSTRAN.cbl",
+                "n": "programs",
+                "name": "IMSTRAN",
+                "d": "IMS message handler",
+            }
+        ],
+        "nodes": [{"id": "programs", "parent": None}],
+        "routes": [],
+        "links": [],
+        "more_flows": [],
+    }
+    screens = build_screens(
+        graph, scan, tmp_path, purposes={"cbl/IMSTRAN.cbl": "Process IMS API message"}
+    )
+    assert len(screens) == 1
+    assert screens[0]["id"] == "screen:ims:IMSTRAN"
+    assert screens[0]["url"] == "IMS IMSTRAN"
+    assert screens[0]["fw"] == "ims"
+    assert screens[0]["tags"] == ["IMS", "MQ"]
+    assert screens[0]["name"] == "Process IMS API message"

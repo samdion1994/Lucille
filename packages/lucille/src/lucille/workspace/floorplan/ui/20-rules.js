@@ -19,20 +19,43 @@
 
   const style = document.createElement('style');
   style.textContent = `
-.zl-rules { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 7px; }
-.zl-rules li { display: grid; gap: 1px; font-size: 13px; line-height: 1.4; }
-.zl-rules li .w { font-size: 11px; color: var(--text-3); }
-.zl-rules li.code .t { font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
-.zl-rules li .k { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); margin-right: 6px; }
-.zl-rcount { font-size: 12px; color: var(--text-2); margin: 2px 0 0; }
-.zl-rprog { margin-top: 12px; }
-.zl-rprog > a { font-weight: 600; font-size: 13px; color: var(--text); cursor: pointer; text-decoration: none; }
-.zl-rprog > a:hover { text-decoration: underline; }
-.zl-rmore { border: 0; background: none; padding: 6px 0 0; font: inherit; font-size: 12.5px; color: var(--accent); cursor: pointer; }
+.zl-rpills { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.zl-rpill { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(var(--ink), .06); color: var(--text-2); }
+.zl-rpill.val { background: rgba(56, 189, 248, .14); color: #38bdf8; }
+.zl-rpill.calc { background: rgba(52, 211, 153, .14); color: #34d399; }
+:root[data-theme="light"] .zl-rpill.val { color: #0284c7; }
+:root[data-theme="light"] .zl-rpill.calc { color: #059669; }
+.zl-rcard { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(var(--ink), .035); border: 1px solid var(--hair); }
+.zl-rhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.zl-rhead > a { font-weight: 600; font-size: 13px; color: var(--text); cursor: pointer; text-decoration: none; }
+.zl-rhead > a:hover { text-decoration: underline; }
+.zl-rhead .rcnt { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.zl-rcard .rd { font-size: 12px; color: var(--text-3); margin-top: 2px; line-height: 1.4; }
+.zl-rules { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.zl-rules li { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 1.45; color: var(--text); }
+.zl-rules li .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.zl-rules li .b { flex: none; font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 1px 6px; border-radius: 5px; margin-top: 2px; text-transform: uppercase; }
+.zl-rules li .b.val { background: rgba(56, 189, 248, .14); color: #38bdf8; }
+.zl-rules li .b.calc { background: rgba(52, 211, 153, .14); color: #34d399; }
+:root[data-theme="light"] .zl-rules li .b.val { color: #0284c7; }
+:root[data-theme="light"] .zl-rules li .b.calc { color: #059669; }
+.zl-rules li.io { opacity: .72; }
+.zl-ropen { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); opacity: .55; text-decoration: none; cursor: pointer; margin-top: 0; }
+.zl-ropen svg.i { width: 13px; height: 13px; }
+.zl-rules li:hover .zl-ropen, .zl-ropen:focus-visible { opacity: 1; color: var(--text); background: rgba(var(--ink), .08); }
+.zl-rcount { font-size: 12px; color: var(--text-3); margin: 6px 0 0; }
+.zl-rmore { border: 0; background: none; padding: 6px 0 0; font: inherit; font-size: 12px; font-weight: 500; color: var(--accent); cursor: pointer; }
+.zl-rmore:hover { text-decoration: underline; }
 `;
   document.head.appendChild(style);
 
   const analyst = () => !window.ZL_MODE || window.ZL_MODE() === 'analyst';
+  const screenTitle = new Map();
+  for (const s of G.screens || []) {
+    if (s && s.file && s.name && !screenTitle.has(s.file)) {
+      screenTitle.set(s.file, String(s.name).replace(/\s*\([A-Z0-9]{2,8}\)\s*$/, '').trim());
+    }
+  }
   // the programs behind each screen layout (a BMS map's file; a mapset can be sent by several)
   const behindMap = new Map();
   for (const s of G.screens || []) for (const b of s.behind || []) {
@@ -62,16 +85,57 @@
     return [];
   }
 
-  const where = (r) => [r[4], r[5] ? `copybook ${r[5]}` : '', r[2] ? `line ${r[2]}` : ''].filter(Boolean).join(' · ');
-  const item = (r) => `<li class="${r[3] === 'code' ? 'code' : ''}"><span class="t">${r[3] === 'code' ? `<span class="k">from the code</span>` : ''}${h(r[0])}</span><span class="w">${h(where(r))}</span></li>`;
-  /** Rules people can read first (the program's own messages), then the conditions as written. */
-  const ordered = (list) => [...list.filter((r) => r[3] === 'message'), ...list.filter((r) => r[3] !== 'message')];
+  const cleanDesc = (t) => String(t || '')
+    .replace(/^(?:COBOL|PL\/I|Assembler|REXX)\s+program\s+behind\s+the\s+/i, 'Behind the ')
+    .replace(/^(?:COBOL|PL\/I|Assembler|REXX)\s+program:\s*/i, '')
+    .trim();
+  const humanizeIdent = (s) => s
+    .replace(/\b(?:WS|WK|LS|FD|IO|EIB|SQL|DFH|CICS)-([A-Z0-9-]+)\b/g, '$1')
+    .replace(/\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b/g, (m) => m.split('-').map((w) => w.charAt(0) + w.slice(1).toLowerCase()).join(' '));
+  const formatRule = (r) => {
+    let text = String(r[0] || '');
+    if (r[3] === 'code') {
+      text = text.replace(/^(?:Checks|Calculates)\s+/i, '');
+      text = humanizeIdent(text);
+    }
+    return text;
+  };
+  const byName = new Map();
+  for (const f of G.files || []) if (f && f.name) byName.set(String(f.name).toUpperCase(), f.p);
+  const isIoRule = (r) => r[3] === 'code' && /\b(?:IO-STAT|FILE-STAT|SQLCODE|EIBRESP|RETURN-CODE)\b/i.test(String(r[0] || ''));
+  const item = (r, path) => {
+    const isCalc = r[1] === 'calculation';
+    const cls = isIoRule(r) ? ' class="io"' : '';
+    const targetPath = (r[5] && byName.get(String(r[5]).toUpperCase())) || path;
+    const line = r[2] || 1;
+    const loc = `${targetPath}${r[2] ? ':' + r[2] : ''}${r[4] ? ' · ' + r[4] : ''}`;
+    const url = targetPath && SC.editorUrl ? SC.editorUrl(targetPath, line) : null;
+    const ico = SC.iconI ? SC.iconI('open') : '';
+    const openBtn = url
+      ? `<a class="zl-ropen" href="${hk(url)}" title="Open in editor (${h(loc)})" aria-label="Open in editor (${h(loc)})">${ico}</a>`
+      : targetPath ? `<a class="zl-ropen" data-go="f:${hk(targetPath)}" title="Show in map (${h(loc)})" aria-label="Show in map (${h(loc)})">${ico}</a>` : '';
+    return `<li${cls}><span class="b ${isCalc ? 'calc' : 'val'}">${isCalc ? 'Calc' : 'Check'}</span><span class="t">${h(formatRule(r))}</span>${openBtn}</li>`;
+  };
+  /** Plain-English validation messages first, then calculations, then other checks (low-level I/O last). */
+  const ordered = (list) => [
+    ...list.filter((r) => r[3] === 'message'),
+    ...list.filter((r) => r[3] !== 'message' && r[1] === 'calculation'),
+    ...list.filter((r) => r[3] !== 'message' && r[1] !== 'calculation' && !isIoRule(r)),
+    ...list.filter((r) => r[3] !== 'message' && r[1] !== 'calculation' && isIoRule(r)),
+  ];
+  function pillsHTML(c) {
+    const out = [];
+    if (c.validation) out.push(`<span class="zl-rpill val">${h(plural(c.validation, 'validation'))}</span>`);
+    if (c.calculation) out.push(`<span class="zl-rpill calc">${h(plural(c.calculation, 'calculation'))}</span>`);
+    if (c.decision) out.push(`<span class="zl-rpill">${h(plural(c.decision, 'decision'))}</span>`);
+    return out.length ? `<div class="zl-rpills">${out.join('')}</div>` : '';
+  }
   function countLine(c) {
     const parts = [];
-    if (c.validation) parts.push(plural(c.validation, 'check'));
+    if (c.validation) parts.push(plural(c.validation, 'validation'));
     if (c.calculation) parts.push(plural(c.calculation, 'calculation'));
-    if (c.decision) parts.push(`${plural(c.decision, 'decision')} (counted, not listed)`);
-    return parts.join(', ');
+    if (c.decision) parts.push(plural(c.decision, 'decision'));
+    return parts.join(' · ');
   }
   const sum = (paths) => paths.reduce((t, p) => { const c = RULES[p].counts || {}; for (const k of ['validation', 'calculation', 'decision']) t[k] += c[k] || 0; return t; }, { validation: 0, calculation: 0, decision: 0 });
 
@@ -80,30 +144,73 @@
     const list = ordered(R.rules || []);
     const shown = list.slice(0, SHOW);
     return {
-      html: `<div class="sec"><h3>Business rules</h3><p class="zl-rcount">${h(countLine(R.counts || {}))}</p>${
-        list.length ? `<ul class="zl-rules">${shown.map(item).join('')}</ul>${list.length > SHOW ? `<button type="button" class="zl-rmore">Show all ${list.length}</button>` : ''}` : ''}</div>`,
+      html: `<div class="sec"><h3>Business rules</h3>${pillsHTML(R.counts || {})}${
+        list.length ? `<ul class="zl-rules">${shown.map((r) => item(r, path)).join('')}</ul>${list.length > SHOW ? `<button type="button" class="zl-rmore" data-all="1">Show all ${list.length} rules</button>` : ''}` : '<p class="zl-rcount">Branching logic only; no explicit validation messages or formulas extracted.</p>'}</div>`,
       top: true,
-      bind: (el) => el?.querySelector('.zl-rmore')?.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        el.querySelector('.zl-rules').innerHTML = list.map(item).join('');
-        ev.currentTarget.remove();
-      }),
+      bind: (el) => {
+        const btn = el?.querySelector('.zl-rmore');
+        if (!btn) return;
+        let open = false;
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          open = !open;
+          el.querySelector('.zl-rules').innerHTML = (open ? list : shown).map((r) => item(r, path)).join('');
+          btn.textContent = open ? 'Show fewer' : `Show all ${list.length} rules`;
+        });
+      },
     };
   }
 
   function manyPrograms(paths) {
     const score = (p) => (RULES[p].rules || []).filter((r) => r[3] === 'message').length * 100 + (RULES[p].rules || []).length;
-    const top = [...paths].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
-    const block = (p) => {
-      const list = ordered(RULES[p].rules || []);
+    const sorted = [...paths].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+    const lists = new Map(sorted.map((p) => [p, ordered(RULES[p].rules || [])]));
+    const block = (p, idx) => {
+      const list = lists.get(p) || [];
       const f = files.get(p);
-      return `<div class="zl-rprog"><a data-go="f:${hk(p)}">${h(f?.name || p)}</a>${f?.d ? `<div class="rd">${h(f.d)}</div>` : ''}${
-        list.length ? `<ul class="zl-rules">${list.slice(0, PER).map(item).join('')}</ul>${list.length > PER ? `<div class="more">+${list.length - PER} more in ${h(f?.name || p)}</div>` : ''}` : `<p class="zl-rcount">${h(countLine(RULES[p].counts || {}))}</p>`}</div>`;
+      const label = screenTitle.get(p) || f?.name || p;
+      const desc = cleanDesc(f?.d);
+      const c = RULES[p].counts || {};
+      const badge = list.length ? plural(list.length, 'rule') : c.decision ? plural(c.decision, 'decision') : '';
+      return `<div class="zl-rcard" data-rprog="${idx}"><div class="zl-rhead"><a data-go="f:${hk(p)}">${h(label)}</a>${badge ? `<span class="rcnt">${h(badge)}</span>` : ''}</div>${desc ? `<div class="rd">${h(desc)}</div>` : ''}${
+        list.length
+          ? `<ul class="zl-rules">${list.slice(0, PER).map((r) => item(r, p)).join('')}</ul>${list.length > PER ? `<button type="button" class="zl-rmore" data-expand="${idx}">Show all ${list.length} rules</button>` : ''}`
+          : `<p class="zl-rcount">${h(countLine(c) || 'No rules listed')}</p>`}</div>`;
     };
     return {
-      html: `<div class="sec"><h3>Business rules</h3><p class="zl-rcount">${h(countLine(sum(paths)))} in ${plural(paths.length, 'program')}.</p>${
-        top.slice(0, PROGRAMS).map(block).join('')}${top.length > PROGRAMS ? `<div class="more">+${top.length - PROGRAMS} more programs with rules</div>` : ''}</div>`,
+      html: `<div class="sec"><h3>Business rules</h3>${pillsHTML(sum(paths))}${
+        sorted.slice(0, PROGRAMS).map(block).join('')}${sorted.length > PROGRAMS ? `<button type="button" class="zl-rmore" data-more-progs>Show all ${sorted.length} components</button>` : ''}</div>`,
       top: true,
+      bind: (el) => {
+        if (!el) return;
+        const wire = (root) => {
+          root.querySelectorAll('[data-expand]').forEach((btn) => {
+            if (btn.dataset.wired) return;
+            btn.dataset.wired = '1';
+            const idx = +btn.dataset.expand;
+            const prog = sorted[idx];
+            const list = lists.get(prog) || [];
+            let open = false;
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              open = !open;
+              btn.closest('.zl-rcard').querySelector('.zl-rules').innerHTML = (open ? list : list.slice(0, PER)).map((r) => item(r, prog)).join('');
+              btn.textContent = open ? 'Show fewer' : `Show all ${list.length} rules`;
+            });
+          });
+        };
+        wire(el);
+        const more = el.querySelector('[data-more-progs]');
+        if (more) {
+          more.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            more.insertAdjacentHTML('beforebegin', sorted.slice(PROGRAMS).map((p, k) => block(p, PROGRAMS + k)).join(''));
+            more.remove();
+            wire(el);
+            el.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); SC.reveal(a.dataset.go); }));
+          });
+        }
+      },
     };
   }
 

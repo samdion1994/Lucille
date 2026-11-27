@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol.api import ConfigError
+from lucille.core.paths import windows_system_program
 
 from ..envelope import Response, ToolError, clamp_limit
 from ..workspace import Cancelled
@@ -61,7 +62,7 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
     if sys.platform == "win32":
         try:
             subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                [windows_system_program("taskkill"), "/F", "/T", "/PID", str(proc.pid)],
                 capture_output=True,
                 check=False,
                 timeout=_TASKKILL_TIMEOUT,

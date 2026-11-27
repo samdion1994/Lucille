@@ -133,6 +133,44 @@ def _app(path: str, owner: dict[str, str], parent: dict[str, str | None]) -> str
     return node or "unassigned"
 
 
+#: Canonical order of transaction transport/interface tags.
+_TAG_ORDER = ("CICS", "BMS", "IMS", "MQ")
+_MQ_CALLS = ("MQGET", "MQPUT", "MQOPEN", "MQCONN")
+
+
+def _program_tags(
+    scan: ScanData, sends: dict[str, list[str]], cics_programs: set[str]
+) -> dict[str, set[str]]:
+    """Per-program transport/interface tags: CICS, BMS, IMS, MQ."""
+    by_id = {f.id: f.path for f in scan.files}
+    tags: dict[str, set[str]] = defaultdict(set)
+    for p in cics_programs:
+        tags[p].add("CICS")
+    for p in sends:
+        tags[p].add("BMS")
+    ep_tags = {
+        "cics_transaction": "CICS",
+        "cics_program": "CICS",
+        "ims_transaction": "IMS",
+        "mq_listener": "MQ",
+    }
+    for ep in scan.entry_points:
+        tag = ep_tags.get(ep.kind)
+        path = by_id.get(ep.file_id, "")
+        if tag and path:
+            tags[path].add(tag)
+    for link in scan.links:
+        if link.type == "calls" and link.target_name.upper().startswith(_MQ_CALLS):
+            path = by_id.get(link.source_id, "")
+            if path:
+                tags[path].add("MQ")
+    return tags
+
+
+def _ordered_tags(found: set[str]) -> list[str]:
+    return [t for t in _TAG_ORDER if t in found]
+
+
 def build_screens(
     graph: dict[str, Any],
     scan: ScanData,
@@ -155,20 +193,36 @@ def build_screens(
     parent = {n["id"]: n["parent"] for n in graph["nodes"]}
     names = {f["p"]: f for f in graph["files"]}
     programs = {f.path for f in scan.files if f.kind == "program"}
+    cics_routes = {
+        r["f"] for r in graph["routes"] if r["m"] == "TRAN" and r["f"] in programs
+    }
+    tag_map = _program_tags(scan, sends, cics_routes)
     journeys = _journeys(graph, moves)
     screens: dict[str, dict[str, Any]] = {}
 
     def label(path: str) -> str:
         return titles.get(path) or names[path]["name"] if path in names else path
 
-    def add(sid: str, url: str, program: str, name: str, description: str) -> None:
+    def add(
+        sid: str,
+        url: str,
+        program: str,
+        name: str,
+        description: str,
+        fw: str = "cics",
+        extra_tag: str = "",
+    ) -> None:
         bms = [defined[m] for m in sends.get(program, []) if m in defined]
+        found_tags = set(tag_map.get(program, ()))
+        if extra_tag:
+            found_tags.add(extra_tag)
         screen: dict[str, Any] = {
             "id": sid,
             "url": url,
             "file": program,
             "app": _app(program, owner, parent),
-            "fw": "cics",
+            "fw": fw,
+            "tags": _ordered_tags(found_tags),
             "name": name,
             "description": description,
             "behind": behind.items(program, bms, url),
@@ -196,6 +250,7 @@ def build_screens(
             program,
             route["name"],
             route["d"],
+            extra_tag="CICS",
         )
     for program, sent in sends.items():
         for mapset in sent:
@@ -210,9 +265,47 @@ def build_screens(
                     program,
                     purposes.get(program) or title or f"Map {mapset}",
                     names[program]["d"] if program in names else "",
+                    extra_tag="BMS",
                 )
+    _add_entry_transactions(scan, programs, started, names, purposes, add)
     _rename_shared(list(screens.values()), purposes)
     return sorted(screens.values(), key=lambda s: (s["app"], s["name"]))
+
+
+def _add_entry_transactions(
+    scan: ScanData,
+    programs: set[str],
+    started: set[str],
+    names: dict[str, dict[str, Any]],
+    purposes: dict[str, str],
+    add: Any,
+) -> None:
+    """Include IMS transaction and MQ listener entry points (API/message
+    programs without a BMS screen) in the Transactions menu."""
+    by_id = {f.id: f.path for f in scan.files}
+    kinds = {
+        "ims_transaction": ("ims", "IMS", "IMS"),
+        "mq_listener": ("mq", "MQ", "MQ"),
+    }
+    for ep in scan.entry_points:
+        spec = kinds.get(ep.kind)
+        if spec is None:
+            continue
+        program = by_id.get(ep.file_id, "")
+        if not program or program not in programs or program in started:
+            continue
+        started.add(program)
+        fw, prefix, tag = spec
+        add(
+            f"screen:{fw}:{ep.name}",
+            f"{prefix} {ep.name}",
+            program,
+            purposes.get(program)
+            or (names[program]["name"] if program in names else ep.name),
+            names[program]["d"] if program in names else "",
+            fw=fw,
+            extra_tag=tag,
+        )
 
 
 def _rename_shared(screens: list[dict[str, Any]], purposes: dict[str, str]) -> None:

@@ -355,11 +355,127 @@ def test_build_mode_flag(repo: Path, tmp_path: Path) -> None:
 def test_the_page_has_the_mode_switch_and_board() -> None:
     template = page.viewer_template()
     assert "window.ZL_TECHNICAL" in template and "window.ZL_HIDDEN" in template
+    assert "rebuildModel" in template and "techStats" in template
+    assert "const tops = visibleKids('root');" in template
+    assert "isMappedDataset" in template and "langNodes" in template
+    assert "G.devres" in template and "devresUsers" in template
+    assert "function fileIconOf(f)" in template and "function nodeIconOf(n)" in template
+    assert "function fileKindLabel(f)" in template
+    assert (
+        "function businessRole(f)" in template
+        and "function businessDesc(t)" in template
+    )
+    assert "function groupByNamePattern(list)" in template
+    for lang_icon in (
+        "cobol:",
+        "pl1:",
+        "asm:",
+        "rexx:",
+        "jcl:",
+        "proc:",
+        "copybook:",
+        "bms:",
+        "csd:",
+        "sql:",
+        "ims:",
+        "psb:",
+        "code:",
+    ):
+        assert lang_icon in template
     assert "audience: window.ZL_MODE" in template
     assert "L.appendChild(techRow());" not in template  # the switch replaces the toggle
     scripts = page._ui_scripts()
     assert "ui/10-modes.js" in scripts and "ui/15-architect.js" in scripts
+    assert "TECH_BUCKETS" in scripts and "n:area." in scripts
+    assert "MODES.length > 1" in scripts
     assert scripts.index("ui/10-modes.js") < scripts.index("ui/80-ask.js")
+
+
+def test_devres_lists_ims_segments_and_db2_tables(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.graph import _devres
+
+    (tmp_path / "ims").mkdir()
+    (tmp_path / "ddl").mkdir()
+    (tmp_path / "ims" / "A.dbd").write_text(
+        "       DBD     NAME=DBA\n"
+        "       SEGM    NAME=SEGA,PARENT=0,BYTES=100\n"
+        "       FIELD   NAME=(KEYA,SEQ,U),START=1,BYTES=6,TYPE=P\n"
+        "       SEGM    NAME=SEGB,PARENT=SEGA,BYTES=50\n"
+        "       DBDGEN\n"
+    )
+    (tmp_path / "ims" / "P.psb").write_text(
+        "P1     PCB     TYPE=DB,DBDNAME=DBA,PROCOPT=AP\n"
+        "       SENSEG  NAME=SEGA,PARENT=0\n"
+        "       PSBGEN  LANG=COBOL,PSBNAME=PSBA\n"
+    )
+    (tmp_path / "ddl" / "T.ddl").write_text(
+        "CREATE TABLE S.T1 (ID CHAR(4) NOT NULL, AMT DECIMAL(9,2), PRIMARY KEY(ID));\n"
+    )
+    scan = ScanData(
+        str(tmp_path),
+        "t",
+        [
+            ScanFile(
+                1,
+                "ims/A.dbd",
+                "defs",
+                "dbd",
+                "A",
+                "ok",
+                defines={"ims_segment": ["SEGA", "SEGB"]},
+            ),
+            ScanFile(2, "ims/P.psb", "defs", "psb", "P", "ok"),
+            ScanFile(
+                3,
+                "ddl/T.ddl",
+                "defs",
+                "ddl",
+                "T",
+                "ok",
+                defines={"table": ["S.T1", "SYSIBM.SYSDUMMY1"]},
+            ),
+        ],
+        [],
+    )
+    rows = _devres(scan, tmp_path)
+    found = {(r["kind"], r["name"], r["parent"]) for r in rows}
+    assert found == {
+        ("ims_segment", "SEGA", "ims_databases"),
+        ("ims_segment", "SEGB", "ims_databases"),
+        ("db2_table", "S.T1", "db2_databases"),
+    }
+    sega = next(r for r in rows if r["name"] == "SEGA")
+    assert sega["schema"]["bytes"] == 100
+    assert sega["schema"]["fields"][0]["n"] == "KEYA"
+    assert sega["schema"]["psbs"][0]["psb"] == "PSBA"
+    t1 = next(r for r in rows if r["name"] == "S.T1")
+    assert [c["n"] for c in t1["schema"]["columns"]] == ["ID", "AMT"]
+    assert t1["schema"]["pk"] == ["ID"]
+
+
+def test_bms_screens_link_to_their_programs(tmp_path: Path) -> None:
+    (tmp_path / "bms").mkdir()
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "bms" / "COUSR00.bms").write_text("COUSR00 DFHMSD TYPE=MAP\n")
+    (tmp_path / "cbl" / "COUSR00C.cbl").write_text(
+        "       EXEC CICS SEND MAP('COUSR0A') MAPSET('COUSR00') END-EXEC.\n"
+    )
+    scan = ScanData(
+        str(tmp_path),
+        "t",
+        [
+            ScanFile(1, "bms/COUSR00.bms", "defs", "bms", "COUSR00", "ok"),
+            ScanFile(2, "cbl/COUSR00C.cbl", "cobol", "program", "COUSR00C", "ok"),
+        ],
+        [],
+    )
+    graph = build_graph(scan, tmp_path)
+    assert any(
+        link["a"] == "f:bms/COUSR00.bms"
+        and link["b"] == "f:cbl/COUSR00C.cbl"
+        and link["k"] == "call"
+        for link in graph["links"]
+    )
 
 
 def test_the_ask_bar_words_answers_for_the_mode() -> None:

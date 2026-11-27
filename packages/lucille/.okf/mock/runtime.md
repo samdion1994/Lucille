@@ -124,7 +124,9 @@ worker's session when eight xdist workers first started after a tag
 change). Adoption itself is `_adopt_race_winner()`. If no container
 appears at all, the winner's own create failed after reserving the name,
 which frees it again: the loser runs `docker run` once more, and raises
-only if that second attempt fails too. Any other `docker run` failure still raises
+only if that second attempt fails too. The recreate that replaces a
+stale-image winner gets no such rerun, so a lost race costs at most three
+`docker run`s. Any other `docker run` failure still raises
 `DockerNotAvailableError`.
 
 The stale-image path (step 3's `docker rm -f` + recreate) has the mirror
@@ -699,6 +701,20 @@ and ignores `env=`, so the tree's own `gcov.exe` / `gdb.exe` were not found
 `run_gcov` ("gcov is not on PATH"), not a bare `gcov` spawn, which
 CreateProcess would also look up in the current folder.
 
+**git, docker and taskkill by absolute path (#482).** The other programs
+lucille mock starts are spawned by full path too: `docker_toolchain._docker_program`
+(every `docker` command: `_docker`, compile, run, gcov, gdb) and git in
+`project/affected.py` and `jobstream/app_diff.py` (`_git_program`) through
+`find_executable` (git with its working folder excluded), `taskkill` from
+System32 (`lucille.core.paths.windows_system_program`). A bare name handed to
+`subprocess` is looked up in the current folder (CreateProcess on Windows)
+and in `.`, empty or relative PATH entries everywhere, so a `git.exe` or
+`docker.exe` in the checkout would run. Not found is what a missing program
+already was for each caller: `affected` gets None, `app_diff` a
+FileNotFoundError, `_docker` and `start_gdb_session` raise
+DockerNotAvailableError, compile / run / gcov return a failed result ("docker
+is not on PATH").
+
 **Windows tree.** Verified 2026-10-25 with the build the Chocolatey
 `gnucobol` package (3.2.0.20240515) downloads: Arnold Trembley's 32-bit MinGW
 GC32-BDB (gcc 9.2, gcov, gdb, BDB, GMP, cJSON; no libxml2). It keeps
@@ -752,11 +768,15 @@ environment from `_trace_target(trace_path)`:
   5 s after for a writer that outlived it. No trace, no file; the FIFO is
   removed. A reader failure is never silent (`CappedTraceFifo.error`, and
   one more stderr line from `run_binary`): when the head cannot be written
-  (a full disk) the reader goes on draining, so the run is unchanged; when
-  reading fails it closes the read end and removes the FIFO, so the binary
-  meets a closed pipe (or, not yet opened, writes a plain file that is
-  removed after the run) instead of blocking on a full pipe, or on an open
-  no reader answers, until its timeout.
+  (a full disk, which may show only when the head is closed) the reader
+  goes on draining, so the run is unchanged; when reading fails it removes
+  the FIFO, then closes the read end, so the binary meets a closed pipe
+  (or, not yet opened, writes a plain file that is removed after the run)
+  instead of blocking on a full pipe, or on an open no reader answers,
+  until its timeout. That plain file is why the FIFO path is watched with
+  `file_cap=(fifo, TRACE_DISK_LIMIT)` too, as below. A failure does not
+  set `traceCut` (that comes from the file's size alone); the stderr line
+  says the trace kept may be incomplete.
 - **Windows** (no FIFOs, or a file system where `mkfifo` fails): the trace
   goes to the file and the run goes on as on POSIX, so a
   `--branch-coverage` run without `--case` (the whole suite in one binary)
@@ -767,7 +787,9 @@ environment from `_trace_target(trace_path)`:
   `TRACE_DISK_LIMIT` (2 GiB, a disk-safety limit about 45 s into a loop,
   past the default 30 s timeout) is the binary's tree killed and
   `FileCapReached` raised; `run_binary` then returns the binary's exit
-  status with one more stderr line naming the limit.
+  status with one more stderr line naming the limit. The worst case on
+  disk during a run is about 1.4 GB per looping case at the 30 s timeout,
+  so some 11 GB with eight cases at once (`-n 8`).
 
 **Not kept.** The container's hardening (`_HARDENING_FLAGS`: no network,
 pids/memory limits, dropped capabilities) has no equivalent: tests run as the

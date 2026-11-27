@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lucille.core.paths import find_executable
 from lucille.mock._state import toolchains_dir
 from lucille.mock.runtime.compiler import CompileResult
 from lucille.mock.runtime.executor import (
@@ -183,12 +184,23 @@ _DAEMON_HINT = (
 )
 
 
+def _docker_program() -> str:
+    """The absolute path of the docker CLI, found on PATH outside the
+    current folder: a bare "docker" is also looked up in the current folder
+    (CreateProcess on Windows) and in empty or relative PATH entries, so a
+    docker.exe in the project lucille mock runs from would run."""
+    docker = find_executable("docker")
+    if docker is None:
+        raise DockerNotAvailableError(f"{_DAEMON_HINT} (docker is not on PATH)")
+    return docker
+
+
 def _docker(*args: str, timeout: int = 600) -> subprocess.CompletedProcess[Any]:
     """Run a docker CLI command, translating a missing/broken CLI into
     DockerNotAvailableError."""
     try:
         return subprocess.run(
-            ["docker", *args],
+            [_docker_program(), *args],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -267,7 +279,7 @@ def _adopt_race_winner(running: bool, image: str, recreate_on_stale: bool) -> No
                 f"{image!r} (expected {IMAGE}) and could not be "
                 f"removed for recreation:\n{rm.stderr.strip()}"
             )
-        _create_container(_recreate_on_stale=False)
+        _create_container(_recreate_on_stale=False, _rerun_if_none_appears=False)
         return
     if not running:
         _start_container()
@@ -523,7 +535,6 @@ def compile_source(
     # margin under the host-side 600s guard, the same ratio run_binary
     # uses between its container and host timeouts.
     cmd = [
-        "docker",
         "exec",
         "-w",
         container_dir,
@@ -571,7 +582,7 @@ def compile_source(
     ]
     try:
         result = subprocess.run(
-            cmd,
+            [_docker_program(), *cmd],
             capture_output=True,
             text=True,
             timeout=600,
@@ -587,7 +598,7 @@ def compile_source(
                 f"(the docker daemon may be wedged): {exc}\n"
             ),
         )
-    except OSError as exc:
+    except (OSError, DockerNotAvailableError) as exc:
         return CompileResult(
             success=False,
             binary_path=None,
@@ -742,7 +753,15 @@ def run_binary(
         host_timeout += _TRACE_COPY_SECONDS
     try:
         result = _exec_binary(
-            ["docker", "exec", "-w", container_dir, *trace_env, CONTAINER, *command],
+            [
+                _docker_program(),
+                "exec",
+                "-w",
+                container_dir,
+                *trace_env,
+                CONTAINER,
+                *command,
+            ],
             # Bytes, decoded below -- not text=True. Text mode decodes
             # strictly, so one DISPLAY of a field holding a non-UTF-8 byte
             # (HIGH-VALUES, a COMP field, an EBCDIC-ish literal) raised
@@ -766,7 +785,7 @@ def run_binary(
                 f"{timeout_seconds}s; the docker daemon may be wedged)\n"
             ),
         )
-    except OSError as exc:
+    except (OSError, DockerNotAvailableError) as exc:
         return ExecutionResult(
             exit_code=NOT_FOUND_EXIT_CODE,
             stdout="",
@@ -820,7 +839,7 @@ def run_gcov(source_path: Path) -> GcovResult:
     try:
         result = subprocess.run(
             [
-                "docker",
+                _docker_program(),
                 "exec",
                 "-w",
                 container_dir,
@@ -837,7 +856,7 @@ def run_gcov(source_path: Path) -> GcovResult:
             timeout=60,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired, DockerNotAvailableError) as exc:
         return GcovResult(
             success=False, gcov_text="", stderr=f"lucille mock: gcov failed: {exc}\n"
         )
@@ -874,7 +893,7 @@ def start_gdb_session(binary_path: Path) -> subprocess.Popen[Any]:
     container_dir = container_binary.rsplit("/", 1)[0]
     return subprocess.Popen(
         [
-            "docker",
+            _docker_program(),
             "exec",
             "-i",
             "-w",

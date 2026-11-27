@@ -238,6 +238,11 @@ lucille floorplan build . --mode architect
 
 `lucille floorplan serve REPO` serves the built map on 127.0.0.1 with what a file copy cannot do: the Ask bar (answered by the Claude Code CLI or the GitHub Copilot CLI on your account, read-only, in the repository), saved flows, and reload when the map is built again. `lucille floorplan describe` writes worksheets for naming members; `lucille floorplan query` is what the Ask bar's agent runs.
 
+The Ask bar treats the mapped repository's own agent settings as untrusted, since anyone who can commit to it can write them:
+
+- **Claude Code** is fully isolated. It loads only your own settings (`~/.claude/settings.json`) and managed settings. The repository's `.claude/settings.json` and `.claude/settings.local.json` are ignored, so their hooks do not run and their allow rules, environment variables and plugins do not apply. Your own hooks still run.
+- **GitHub Copilot** loads a repository's hooks (`.github/hooks/*.json`, the `hooks` in `.github/copilot/settings.json` and in `.claude/settings.json`), workspace MCP servers and extensions only in a folder you have trusted. The Ask bar never trusts the folder for you: it does not pass `--trust-folder` and drops `COPILOT_ALLOW_ALL` and the `GITHUB_COPILOT_PROMPT_MODE_*` variables. If you have already trusted the repository's folder, or a folder above it, in Copilot, its hooks still run when the Ask bar asks a question; Copilot CLI has no option to skip them. To avoid that, do not trust that folder in Copilot, or remove it (and any parent) from `trustedFolders` in `~/.copilot/config.json` before you serve the map, or answer with Claude Code (`--engine claude`; `auto`, the default, picks it whenever it is installed).
+
 ## `lucille entry-points`
 
 Lists the batch jobs and online transactions a `lucille scan` database records: JCL jobs that execute a program (a job running only utilities such as IDCAMS or SORT counts, its programs then those utilities), CSD transactions, CICS programs no transaction starts or whose opening paragraph has CICS start-up code (an EIBCALEN or DFHCOMMAREA test, RECEIVE, RETURN TRANSID), IMS message programs, MQ listeners, and the `ENTRY 'name'` statements right after PROCEDURE DIVISION (`program_entry`; DLITCBL marks IMS DL/I batch).
