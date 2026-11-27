@@ -48,6 +48,15 @@ Each page has every command with a short example, a sample input and its real ou
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).
 
+## Mocks
+
+Lucille's most involved feature: write and run COBOL unit tests with calls, files and SQL replaced by test data. It has its own docs, commands and examples.
+
+- [Write and inspect tests](packages/lucille/docs/mock/author-tests.md)
+- [Run, debug and report](packages/lucille/docs/mock/run-and-debug.md)
+- [Project setup and housekeeping](packages/lucille/docs/mock/project.md)
+- [Jobs and applications](packages/lucille/docs/mock/jobs-and-apps.md)
+
 ## Plugins
 
 - Claude Code: `/plugin marketplace add Landparty/lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
