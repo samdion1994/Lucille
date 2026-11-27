@@ -158,3 +158,45 @@ class TestShape:
     def test_no_claims(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError):
             tools.check_claims([])
+
+
+class TestAliases:
+    """A claim may spell its keys either way: the canonical subject/object,
+    or the names a model writes naturally (program, callee, dataset, ...)."""
+
+    def test_calls_accepts_program_and_callee(self, tools: CobolTools) -> None:
+        result = verdict(tools, kind="calls", program="CICSONLN", callee="CUSTAUDT")
+        assert result["verdict"] == "confirmed"
+        assert result["claim"]["subject"] == "CICSONLN"
+
+    def test_dataset_claim_accepts_program_and_dataset(self, tools: CobolTools) -> None:
+        result = verdict(
+            tools,
+            kind="writes_dataset",
+            program="CICSONLN",
+            dataset="AWS.M2.CARDDEMO.NOSUCH",
+        )
+        assert result["verdict"] in ("contradicted", "not_checkable")
+        assert result["claim"]["object"] == "AWS.M2.CARDDEMO.NOSUCH"
+
+    def test_reachability_accepts_the_natural_spelling(self, tools: CobolTools) -> None:
+        claim = {"kind": "reachable", "subject": BATCHSEQ, "object": "3100-PRINT-LINE"}
+        assert verdict(tools, **claim)["verdict"] == "confirmed"
+        swapped = {"kind": "reachable", "file": BATCHSEQ, "object": "3100-PRINT-LINE"}
+        assert verdict(tools, **swapped)["verdict"] == "confirmed"
+
+    def test_canonical_keys_win_over_aliases(self, tools: CobolTools) -> None:
+        canonical = {
+            "kind": "reachable",
+            "file": BATCHSEQ,
+            "subject": "3100-PRINT-LINE",
+        }
+        assert verdict(tools, **canonical)["verdict"] == "confirmed"
+        both = {
+            "kind": "reachable",
+            "file": BATCHSEQ,
+            "subject": "3100-PRINT-LINE",
+            "object": "3000-WRITE-REPORT",
+        }
+        # subject wins over the object fallback: the canonical spelling.
+        assert verdict(tools, **both)["verdict"] == "confirmed"

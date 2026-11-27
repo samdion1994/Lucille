@@ -1,0 +1,4 @@
+﻿[
+  {"tool": "record_layout", "arguments": {"file": "COPY/EMPREC.cpy", "record": "EMP-RECORD"}},
+  {"final": "EMP-RECORD (from COPY/EMPREC.cpy:2) is 34 bytes: EMP-ID offset 0, length 5, PIC 9(5); EMP-NAME offset 5, length 20, PIC X(20); EMP-SALARY offset 25, length 9, PIC 9(7)V99 (COPY/EMPREC.cpy:3)."}
+]

@@ -1,0 +1,9 @@
+[
+  {"tool": "list_files", "arguments": {}},
+  {"tool": "grep", "arguments": {"pattern": "CHECK-LIMIT"}},
+  {"tool": "grep", "arguments": {"pattern": "PAYCALC"}},
+  {"tool": "read_file", "arguments": {"path": "COBOL/PAYCALC.cbl", "start_line": 14, "max_lines": 20}},
+  {"tool": "read_file", "arguments": {"path": "COBOL/PAYMAIN.cbl", "start_line": 36, "max_lines": 10}},
+  {"tool": "read_file", "arguments": {"path": "COBOL/PAYUPD.cbl", "start_line": 38, "max_lines": 10}},
+  {"final": "CHECK-LIMIT is performed once, from CALC-SALARY in the same program (COBOL/PAYCALC.cbl:17). PAYCALC is reached by two static CALL literals: PAYMAIN (COBOL/PAYMAIN.cbl:38) and PAYUPD (COBOL/PAYUPD.cbl:40). No JCL path reaches PAYCALC; no other caller exists in this checkout."}
+]

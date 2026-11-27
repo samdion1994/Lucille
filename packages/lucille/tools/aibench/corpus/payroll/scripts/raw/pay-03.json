@@ -1,0 +1,5 @@
+[
+  {"tool": "list_files", "arguments": {}},
+  {"tool": "read_file", "arguments": {"path": "COPY/EMPREC.cpy", "start_line": 1, "max_lines": 10}},
+  {"final": "EMPREC's EMP-RECORD is 34 bytes (5 + 20 + 9). Offsets, zero-based: EMP-ID offset 0, length 5; EMP-NAME offset 5, length 20; EMP-SALARY offset 25, length 9 (COPY/EMPREC.cpy:3)."}
+]

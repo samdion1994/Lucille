@@ -127,7 +127,10 @@ results into one graph with two kinds of edge:
   reported -- once per member and referrer, even when one file both COPYs and
   INCLUDEs it. A COPY of `DFHAID` / `DFHBMSCA` (`_CICS_SUPPLIED_MEMBERS`, the
   bundled stand-ins) missing from the path is not reported either; the batch
-  parse expands it from the stand-in (`skip_missing_copybooks=True`).
+  parse expands it from the stand-in (`skip_missing_copybooks=True`). The
+  builder appends the stand-ins to whatever paths it is constructed with
+  (`with_system_copybooks` in `__init__`), so those COPYs expand even for a
+  caller that never heard of the stand-in folder.
 
 ```python
 from lucille.cobol.analysis.codebase import CodebaseGraphBuilder, CopybookImpactAnalyzer

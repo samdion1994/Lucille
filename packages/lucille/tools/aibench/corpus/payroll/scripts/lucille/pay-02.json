@@ -1,0 +1,5 @@
+﻿[
+  {"tool": "program_brief", "arguments": {"file": "COBOL/PAYCALC.cbl"}},
+  {"tool": "callers_of", "arguments": {"file": null, "name": "PAYCALC"}},
+  {"final": "CHECK-LIMIT is performed once, from CALC-SALARY of the same program (COBOL/PAYCALC.cbl:17). PAYCALC itself is reached by two static CALLs: PAYMAIN (COBOL/PAYMAIN.cbl:38) and PAYUPD (COBOL/PAYUPD.cbl:40); callers_of reports no other reach, and the JCL runs PAYMAIN and PAYUPD, never PAYCALC."}
+]

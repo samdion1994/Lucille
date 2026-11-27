@@ -9,6 +9,7 @@ import os
 import sys
 from collections.abc import Callable, Mapping
 from functools import partial
+from pathlib import Path
 from typing import NoReturn
 
 from ...core import closed_stdout
@@ -337,6 +338,43 @@ def main() -> None:
     run(sys.argv[1:])
 
 
+#: The positional dests that name the files a command reads; the nearest
+#: `lucille.toml` to them is the project's when the cwd has none.
+_CONFIG_ANCHOR_DESTS = ("file", "files", "old", "new")
+
+
+def _config_anchor(args: argparse.Namespace) -> Path | None:
+    """The directory to search for a project config from, taken from the
+    first existing file argument (None: the command names none)."""
+    for dest in _CONFIG_ANCHOR_DESTS:
+        value = getattr(args, dest, None)
+        candidates = value if isinstance(value, list) else [value]
+        for candidate in candidates:
+            if not isinstance(candidate, (str, Path)):
+                continue
+            path = Path(candidate)
+            if path.is_dir():
+                return path
+            if path.parent.is_dir():
+                return path.parent
+    return None
+
+
+def _load_config(
+    args: argparse.Namespace, config_path: Path | str | None
+) -> ProjectConfig:
+    """The run's project config: ``--config`` exactly, else the walk from
+    the cwd, else (nothing anywhere) the walk from the first file argument,
+    so `lu cobol dead-code elsewhere/prog.cbl` finds the project the file
+    belongs to instead of parsing without the project's copybook path."""
+    config = load_project_config(path=config_path)
+    if config.source is None and config_path is None:
+        anchor = _config_anchor(args)
+        if anchor is not None:
+            config = load_project_config(start_dir=anchor)
+    return config
+
+
 def run(
     argv: list[str],
     prog_names: Mapping[str, str] | None = None,
@@ -385,7 +423,7 @@ def run(
         config = ProjectConfig()
     else:
         try:
-            config = load_project_config(path=config_path)
+            config = _load_config(args, config_path)
         except ConfigError as exc:
             _config_fail(str(exc), argv)
         if config.source is None and config_path is None:
