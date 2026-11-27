@@ -7,28 +7,30 @@
 
 # lucille
 
-lucille reads IBM mainframe code (COBOL, JCL, PL/I and assembler) and tells you
-what it does: what calls what, where a value comes from, what would break if
-you change it. It can also run COBOL unit tests with the files, SQL and calls
-replaced by test data. It is one Python package with a `lu` command.
+Need to parse a COBOL program, maybe check if a variable is used, or need to see if your changes might break something? **Lucille will always be willing to help.**
+
+Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse, lint, analyze and check programs, generate test data from copybooks, mock dependencies and run tests. 
+
+But mostly, **it is a passion project**.
 
 ## Install
 
-The repository is private, so this needs GitHub access. Python 3.11 or later.
+Install the latest version of Lucille and run it:
 
 ```bash
 uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
 lu --help
 ```
 
-## Quick start
+## Getting started
+
+Lucille has a command-line interface, a Python API and can assist your favorite AI agent through MCP. Add a `lucille.toml` if your copybooks live elsewhere, or let your AI set it up via included skills.
 
 ```bash
-lu cobol lint packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
-lu cobol analyze brief packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
-lu jcl show packages/lucille/examples/jcl/lineage/FEEJOB.jcl
-lu ask where does WS-FEE come from --root packages/lucille/tests/cobol/samples/lineage
+lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 ```
+
+See [Getting started](packages/lucille/docs/getting-started.md) for the command line, the Python API, MCP setup and configuring your environment examples.
 
 ## Languages
 

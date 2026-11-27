@@ -2,6 +2,8 @@
 
 One example for every `lu` command: what it does, the command to run, a sample input and the output it printed.
 
+New here? Start with [Getting started](getting-started.md): the command line, the Python API, MCP and configuring your environment.
+
 ## How to read the examples
 
 - Run every command from `packages/lucille/`. The paths in the examples are relative to it. `lu` is the installed command; from a source checkout use `uv run lu`.
