@@ -1,0 +1,117 @@
+name: gnucobol-trees
+
+# Builds the relocatable GnuCOBOL trees `zlens mock setup` downloads (the
+# native toolchain, zlens.mock.runtime.native_toolchain) and attaches them to
+# a GitHub release named after the tag: gnucobol-<version>-<build>, e.g.
+# gnucobol-3.2-1. The release also carries SHA256SUMS and the GnuCOBOL source
+# tarball (the GPL's corresponding source).
+#
+# The SHA-256 of each tree is pinned in
+# packages/zlens/src/zlens/mock/runtime/gnucobol_download.py: after a new
+# build, copy SHA256SUMS from the release into that module's ASSETS and bump
+# RELEASE_TAG. A re-run replaces the assets (--clobber), which changes the
+# Linux tree's hash (a compiled build is not bit-for-bit reproducible), so
+# never re-run a tag a zlens release already pins: cut a new build number.
+#
+# Scripts: packages/zlens/scripts/mock/gnucobol/ (ported from the mocky-mock
+# VS Code extension, which bundles the same trees in its vsix files).
+
+on:
+  push:
+    tags: ["gnucobol-*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to (gnucobol-<version>-<build>)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gnucobol-trees-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  linux-x64:
+    # Debian 11 so the tree runs on any Linux with glibc 2.31 or newer.
+    runs-on: ubuntu-latest
+    container: debian:11
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential libgmp-dev \
+            libdb5.3-dev curl ca-certificates xz-utils
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the relocatable GnuCOBOL tree
+        run: packages/zlens/scripts/mock/gnucobol/build-linux.sh build
+      # A tarball, not the bare tree: upload-artifact drops the execute bit.
+      - name: Pack it
+        run: |
+          tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-linux-x64.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gnucobol-linux-x64
+          path: |
+            gnucobol-3.2-linux-x64.tar.gz
+            build/gnucobol-3.2.tar.xz
+          if-no-files-found: error
+
+  win32-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch the GnuCOBOL tree
+        run: packages/zlens/scripts/mock/gnucobol/fetch-windows.sh build
+      - name: Pack it
+        run: |
+          tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-win32-x64.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gnucobol-win32-x64
+          path: gnucobol-3.2-win32-x64.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [linux-x64, win32-x64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: gnucobol-*
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: |
+          mv build/gnucobol-3.2.tar.xz .
+          rmdir build
+          sha256sum gnucobol-3.2-linux-x64.tar.gz gnucobol-3.2-win32-x64.tar.gz \
+            gnucobol-3.2.tar.xz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create the release if it does not exist yet
+        run: |
+          case "$TAG" in gnucobol-*) ;; *) echo "::error::tag $TAG is not gnucobol-*"; exit 1 ;; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
+            --target "$GITHUB_SHA" --latest=false --title "GnuCOBOL trees ($TAG)" \
+            --notes "Relocatable GnuCOBOL trees downloaded by \`zlens mock setup\`. Not a zlens release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
+      - name: Upload
+        run: |
+          gh release upload "$TAG" --clobber assets/gnucobol-3.2-linux-x64.tar.gz \
+            assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz assets/SHA256SUMS
+          {
+            echo '### SHA256SUMS'
+            echo '```'
+            cat assets/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

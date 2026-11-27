@@ -1,0 +1,66 @@
+ /* ---------------------------------------------------------------
+    SAMPLE PL/1 PROGRAM: BATCH TRANSACTION PROCESSOR
+    Uses multiple includes, calls, and internal procedures
+    --------------------------------------------------------------- */
+
+ BATCH_TXN: PROC OPTIONS(MAIN);
+
+   %INCLUDE SYSLIB(TXNCOPY);
+   %INCLUDE SYSLIB(DBCOPY);
+   %INCLUDE COMMAREA;
+   %COPY ERRHDLR;
+
+   DCL TXN_CODE     CHAR(4);
+   DCL ACCOUNT_NO   CHAR(12);
+   DCL AMOUNT        FIXED DEC(13,2);
+   DCL STATUS        FIXED BIN(15);
+   DCL 1 WS_RECORD,
+         2 WS_KEY    CHAR(20),
+         2 WS_DATA   CHAR(200);
+
+   /* Initialize the transaction environment */
+   CALL TXNINIT(COMMAREA);
+
+   /* Read and process transactions in a loop */
+   CALL READ_TXN(TXN_CODE, ACCOUNT_NO, AMOUNT, STATUS);
+
+   DO WHILE (STATUS = 0);
+
+     SELECT (TXN_CODE);
+       WHEN ('DEPT')
+         CALL PROCESS_DEPOSIT(ACCOUNT_NO, AMOUNT, STATUS);
+       WHEN ('WDRL')
+         CALL PROCESS_WITHDRAWAL(ACCOUNT_NO, AMOUNT, STATUS);
+       WHEN ('XFER') DO;
+         CALL VALIDATE_XFER(ACCOUNT_NO, AMOUNT, STATUS);
+         IF STATUS = 0 THEN
+           CALL EXECUTE_XFER(ACCOUNT_NO, AMOUNT, STATUS);
+       END;
+       OTHERWISE
+         CALL LOG_ERROR('UNKNOWN TXN CODE', TXN_CODE);
+     END;
+
+     /* Audit logging */
+     CALL AUDIT_LOG(TXN_CODE, ACCOUNT_NO, AMOUNT, STATUS);
+
+     /* Next transaction */
+     CALL READ_TXN(TXN_CODE, ACCOUNT_NO, AMOUNT, STATUS);
+   END;
+
+   /* Finalize batch */
+   CALL BATCH_CLOSE(STATUS);
+
+   /* Dynamic load for reporting */
+   FETCH BATCHRPT;
+   CALL BATCHRPT(STATUS);
+
+   FETCH TXNSTATS;
+
+ FORMAT_OUTPUT: PROC(DATA, LEN);
+   DCL DATA CHAR(*);
+   DCL LEN  FIXED BIN(31);
+   /* internal formatting - not an external dependency */
+   PUT EDIT(DATA)(A(LEN));
+ END FORMAT_OUTPUT;
+
+ END BATCH_TXN;

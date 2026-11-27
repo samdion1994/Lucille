@@ -1,0 +1,19 @@
+"""Dialect support for HLASM parser."""
+
+from .ibm_hlasm import (
+    CICS_KEYWORD,
+    DB2_KEYWORD,
+    HLASM_ASSEMBLER_DIRECTIVES,
+    HLASM_BRANCH_MNEMONICS,
+    IBM_IMS_ENTRY_POINTS,
+    IBM_MQI_CALLS,
+)
+
+__all__ = [
+    "IBM_MQI_CALLS",
+    "IBM_IMS_ENTRY_POINTS",
+    "CICS_KEYWORD",
+    "DB2_KEYWORD",
+    "HLASM_ASSEMBLER_DIRECTIVES",
+    "HLASM_BRANCH_MNEMONICS",
+]

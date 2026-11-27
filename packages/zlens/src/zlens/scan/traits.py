@@ -1,0 +1,233 @@
+"""What a COBOL program says about how it is started, for ``entry_points``.
+
+The LandParty backend's ``entry_point_detector`` reads these from its parser's
+indicator blocks; zlens records them on the scanned file (``files.traits_json``):
+
+- ``cics``: the program issues EXEC CICS commands. ``commands`` lists them;
+  ``transids`` the quoted 1-4 character literals ``RETURN`` / ``START
+  TRANSID(...)`` name (a data name is skipped);
+  ``pseudo_conversational`` is a ``RETURN TRANSID``. A program with only a
+  CICS copybook or a ``DFHCOMMAREA`` and no command has no ``cics`` trait.
+- ``ims``: the program converses with IMS/TM on its I/O PCB, the first
+  operand of an entry's USING list (``ENTRY 'DLITCBL'`` or ``PROCEDURE
+  DIVISION USING``): it reads a message there (``GU`` / ``GN`` with no SSA)
+  and answers on it (``ISRT`` / ``PURG`` with no SSA). ``io_pcb`` names that
+  operand. In DL/I batch the first PCB is a database PCB: an unqualified
+  ``GN`` there reads the database, and an ``ISRT`` on it always names a
+  segment, so such a program has no ``ims`` trait. An MPP and a BMP that
+  reads messages look the same from source (a job that runs the BMP claims
+  it in ``entry_points``).
+- ``cics.startup``: the CICS start-up code in the program's opening
+  paragraph (``PROCEDURE DIVISION``, after any DECLARATIVES, to its second
+  paragraph): ``eibcalen`` / ``commarea`` (an IF, WHEN or EVALUATE testing
+  ``EIBCALEN`` / ``DFHCOMMAREA``), ``receive``, ``return_transid``. A
+  ``HANDLE ABEND`` or a ``MOVE DFHCOMMAREA`` is no sign: LINKed
+  subprograms do those too. It makes the program a transaction's (``entry_points``).
+- ``entries``: the names of the ``ENTRY 'name'`` statements in that opening
+  code (``DLITCBL`` for IMS DL/I batch), each a way in of its own.
+- ``mq``: the program consumes a queue: ``MQGET``, ``MQCB`` with ``MQCTL``,
+  or ``MQSUB`` (``basis``: ``get``, ``callback``, ``subscriber``). A
+  producer only (``MQPUT``, ``MQOPEN``, ...) has no ``mq`` trait.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from zlens.cobol import api as cobol_api
+from zlens.scan.model import CALLS, Connection
+
+logger = logging.getLogger(__name__)
+
+#: A CICS transaction identifier: 1-4 letters, digits or national characters.
+_TRANSID = re.compile(r"[A-Z0-9@#$]{1,4}")
+#: The DL/I calls that read a message from the I/O PCB.
+_MESSAGE_READS = frozenset({"GU", "GN"})
+#: The DL/I calls that send a message on the I/O PCB (with no SSA).
+_MESSAGE_WRITES = frozenset({"ISRT", "PURG"})
+
+
+def _cics_trait(nodes: Sequence[Any]) -> dict[str, Any] | None:
+    commands: list[str] = []
+    transids: list[str] = []
+    pseudo = False
+    for node in nodes:
+        command = str(getattr(node, "cics_command", "") or "").upper()
+        if not command:
+            continue
+        if command not in commands:
+            commands.append(command)
+        options = getattr(node, "options", None)
+        if not isinstance(options, dict) or "TRANSID" not in options:
+            continue
+        if command == "RETURN":
+            pseudo = True
+        if command not in ("RETURN", "START"):
+            continue
+        if "TRANSID" not in (getattr(node, "literal_options", None) or ()):
+            continue  # a data name holds it
+        value = str(options.get("TRANSID") or "").strip().strip("'\"").upper()
+        if _TRANSID.fullmatch(value) and value not in transids:
+            transids.append(value)
+    if not commands:
+        return None
+    return {
+        "commands": sorted(commands),
+        "transids": transids,
+        "pseudo_conversational": pseudo,
+    }
+
+
+def _io_pcbs(ast: Any) -> list[str]:
+    """The first USING operand of each entry of each program unit."""
+    names: list[str] = []
+    for unit in ast.program_units():
+        try:
+            signature = cobol_api.ProgramSignatureExtractor().analyze(unit)
+        except Exception:  # a signature failure costs only the IMS trait
+            logger.debug(
+                "program signature failed; no IMS I/O PCB trait", exc_info=True
+            )
+            continue
+        for entry in signature.entry_points:
+            if entry.parameters:
+                name = str(entry.parameters[0].name or "").upper()
+                if name and name not in names:
+                    names.append(name)
+    return names
+
+
+def _unqualified_on(calls: Sequence[Any], codes: frozenset[str]) -> set[str]:
+    """The PCBs an unqualified call with one of *codes* names."""
+    return {
+        str(call.pcb_name).upper()
+        for call in calls
+        if set(str(call.function_code or "").upper().split("/")) & codes
+        and call.pcb_name
+        and not call.ssa_names
+    }
+
+
+def _ims_trait(ast: Any, calls: Sequence[Any]) -> dict[str, Any] | None:
+    talks = _unqualified_on(calls, _MESSAGE_READS) & _unqualified_on(
+        calls, _MESSAGE_WRITES
+    )
+    if not talks:
+        return None
+    for pcb in _io_pcbs(ast):
+        if pcb in talks:
+            return {"io_pcb": pcb, "receives_messages": True}
+    return None
+
+
+def _mq_trait(rows: Iterable[Connection]) -> dict[str, Any] | None:
+    verbs = {r.detail.get("mq_api") for r in rows if r.type == CALLS}
+    basis = []
+    if "MQGET" in verbs:
+        basis.append("get")
+    if {"MQCB", "MQCTL"} <= verbs:
+        basis.append("callback")
+    if "MQSUB" in verbs:
+        basis.append("subscriber")
+    return {"basis": basis} if basis else None
+
+
+def cobol_traits(
+    ast: Any,
+    cics_nodes: Sequence[Any],
+    dli_calls: Sequence[Any],
+    rows: Sequence[Connection],
+) -> dict[str, Any]:
+    """The ``cics``, ``ims`` and ``mq`` traits of a parsed program (only the
+    ones it has): *cics_nodes* are its EXEC CICS statements, *dli_calls*
+    ``IMSSegmentAnalyzer``'s calls, *rows* its connections."""
+    traits: dict[str, Any] = {}
+    for key, found in (
+        ("cics", _cics_trait(cics_nodes)),
+        ("ims", _ims_trait(ast, dli_calls)),
+        ("mq", _mq_trait(rows)),
+    ):
+        if found is not None:
+            traits[key] = found
+    return traits
+
+
+#: The CICS start-up code that marks a transaction program in its opening
+#: paragraph: what each pattern found is called in ``cics.startup``.
+_STARTUP = (
+    ("eibcalen", re.compile(r"\b(?:IF|WHEN|EVALUATE)\b[^\n]*\bEIBCALEN\b")),
+    ("commarea", re.compile(r"\b(?:IF|WHEN)\b[^\n]*\bDFHCOMMAREA\b")),
+    ("receive", re.compile(r"\bEXEC\s+CICS\s+RECEIVE\b")),
+    ("return_transid", re.compile(r"\bEXEC\s+CICS\s+RETURN\b[^.]*?\bTRANSID\b")),
+)
+_ENTRY = re.compile(r"\bENTRY\s+['\"]([A-Z0-9@#$-]{1,30})['\"]")
+_PROCEDURE = re.compile(r"\bPROCEDURE\s+DIVISION\b[^.]*\.")
+_LABEL = re.compile(r"^([A-Z0-9][A-Z0-9-]*)(?:\s+SECTION(?:\s+\d+)?)?\s*\.$")
+#: One-word statements that look like a paragraph label in Area A.
+_NOT_LABELS = frozenset({"GOBACK", "EXIT", "CONTINUE", "DECLARATIVES"})
+_FREE = re.compile(r">>\s*SOURCE\s+(?:FORMAT\s+)?(?:IS\s+)?FREE\b", re.IGNORECASE)
+_END_DECLARATIVES = re.compile(r"\bEND\s+DECLARATIVES\s*\.")
+#: Lines of the opening paragraph read, at most.
+MAX_OPENING = 200
+
+
+def _code_lines(text: str) -> tuple[list[str], bool]:
+    """The source lines without sequence area and comments, upper case, and
+    whether it is free format (no Area A then)."""
+    if _FREE.search(text):
+        return [ln.split("*>", 1)[0].rstrip().upper() for ln in text.splitlines()], True
+    lines = []
+    for raw in text.splitlines():
+        if len(raw) > 6 and raw[6] in "*/":
+            continue
+        lines.append(raw[7:72].rstrip().upper() if len(raw) > 7 else "")
+    return lines, False
+
+
+def _label(line: str, free: bool) -> bool:
+    """A paragraph or section header (in Area A, fixed format)."""
+    found = _LABEL.match(line.strip())
+    if found is None or found.group(1) in _NOT_LABELS:
+        return False
+    return free or bool(line[:4].strip())
+
+
+def opening(text: str) -> str:
+    """The program's opening code: from ``PROCEDURE DIVISION`` (after its
+    DECLARATIVES) to the end of its first paragraph (sequence and comment
+    lines left out), upper case; empty when the division is not found."""
+    lines, free = _code_lines(text)
+    code = "\n".join(lines)
+    header = _PROCEDURE.search(code)
+    if header is None:
+        return ""
+    rest = code[header.end() :]
+    if rest.lstrip().startswith("DECLARATIVES"):
+        end = _END_DECLARATIVES.search(rest)
+        rest = rest[end.end() :] if end else ""
+    out: list[str] = []
+    for line in rest.splitlines()[:MAX_OPENING]:
+        if _label(line, free):
+            if any(o.strip() for o in out):
+                break  # the second paragraph starts
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def opening_traits(text: str, found: dict[str, Any]) -> None:
+    """Add to *found* what the opening code says: the CICS start-up code
+    (``cics.startup``) and the ``ENTRY 'name'`` statements there
+    (``entries``)."""
+    code = opening(text)
+    if not code:
+        return
+    startup = [name for name, pattern in _STARTUP if pattern.search(code)]
+    if startup and "cics" in found:
+        found["cics"]["startup"] = startup
+    entries = list(dict.fromkeys(_ENTRY.findall(code)))
+    if entries:
+        found["entries"] = entries

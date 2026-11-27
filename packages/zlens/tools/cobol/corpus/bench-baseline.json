@@ -1,0 +1,909 @@
+{
+ "schema": 1,
+ "language": "cobol",
+ "created": "2026-11-15T17:29:09+00:00",
+ "label": "",
+ "env": {
+  "python": "3.13.18",
+  "implementation": "CPython",
+  "system": "Linux x86_64",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cpus": 4,
+  "machine": "7b9a764e3f7d",
+  "calibration_ms": 23.97,
+  "parser": {
+   "name": "zlens cobol",
+   "version": "4.0.1",
+   "commit": "c57f805bae38"
+  },
+  "harness": {
+   "name": "parser-harness",
+   "version": "0.1.0",
+   "commit": "6a862b76ae6b"
+  }
+ },
+ "settings": {
+  "corpus": {
+   "timeout": 60,
+   "twice": false,
+   "only": []
+  },
+  "perf": {
+   "repeat": 3,
+   "sample": null,
+   "mem": 40
+  },
+  "cases": {},
+  "coverage": {
+   "generated": 200,
+   "seed": 0
+  },
+  "meta": {
+   "sample": 300,
+   "transforms": [
+    "fixed-to-free",
+    "insert-comments",
+    "lowercase",
+    "sequence-numbers",
+    "split-lines",
+    "strip-sequence"
+   ]
+  },
+  "fuzz": {
+   "sample": 150,
+   "mutants": 5,
+   "seed": 0
+  },
+  "generate": {
+   "examples": 200,
+   "seed": 0
+  },
+  "oracle": {
+   "compiler": "cobc (GnuCOBOL) 3.1.2.0",
+   "sample": 300,
+   "probe_generated": 100,
+   "seed": 0
+  }
+ },
+ "inputs": {
+  "corpus": "bfc1390ef682a254",
+  "perf": "bfc1390ef682a254",
+  "cases": "64102cb0cb45f18a",
+  "coverage": "2221fbf40cd8d845",
+  "meta": "1c4096822156919e",
+  "fuzz": "1c222d7e393d2031",
+  "oracle": "1c4096822156919e"
+ },
+ "metrics": {
+  "cases.evidence": {
+   "value": 50,
+   "unit": "cases",
+   "better": "higher"
+  },
+  "cases.evidence_pct": {
+   "value": 100.0,
+   "unit": "%",
+   "better": "higher"
+  },
+  "cases.fail": {
+   "value": 0,
+   "unit": "cases",
+   "better": "lower"
+  },
+  "cases.kind.expect": {
+   "value": 38,
+   "unit": "cases",
+   "better": "none"
+  },
+  "cases.kind.metamorphic": {
+   "value": 12,
+   "unit": "cases",
+   "better": "none"
+  },
+  "cases.known_bugs": {
+   "value": 0,
+   "unit": "cases",
+   "better": "lower"
+  },
+  "cases.pass": {
+   "value": 50,
+   "unit": "cases",
+   "better": "higher"
+  },
+  "cases.provenance.hand": {
+   "value": 1,
+   "unit": "cases",
+   "better": "none"
+  },
+  "cases.provenance.oracle": {
+   "value": 12,
+   "unit": "cases",
+   "better": "none"
+  },
+  "cases.provenance.spec": {
+   "value": 37,
+   "unit": "cases",
+   "better": "none"
+  },
+  "cases.seconds": {
+   "value": 0.0639,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "cases.snapshot": {
+   "value": 0,
+   "unit": "cases",
+   "better": "none"
+  },
+  "cases.total": {
+   "value": 50,
+   "unit": "cases",
+   "better": "none"
+  },
+  "corpus.added.data_entries": {
+   "value": 79,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.added.paragraphs": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.added.sections": {
+   "value": 1,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.added.verbs": {
+   "value": 13953,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.baseline.entries": {
+   "value": 273,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.baseline.improvements": {
+   "value": 0,
+   "unit": "",
+   "better": "none"
+  },
+  "corpus.baseline.regressions": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.caveat_files": {
+   "value": 101,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.check_cpu_s": {
+   "value": 46.497,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "corpus.check_wall_s": {
+   "value": 11.759,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "corpus.clean_pct": {
+   "value": 84.87,
+   "unit": "%",
+   "better": "higher"
+  },
+  "corpus.diagnostics.drop_warnings": {
+   "value": 895,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.diagnostics.errors": {
+   "value": 6,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.files": {
+   "value": 1804,
+   "unit": "files",
+   "better": "none"
+  },
+  "corpus.findings": {
+   "value": 13,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.lines": {
+   "value": 530711,
+   "unit": "lines",
+   "better": "none"
+  },
+  "corpus.lost.data_entries": {
+   "value": 40,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.lost.paragraphs": {
+   "value": 9,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.lost.sections": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.lost.verbs": {
+   "value": 65,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.missing_input_files": {
+   "value": 58,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.not_clean": {
+   "value": 273,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.beginning-cobol.not_clean": {
+   "value": 19,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.carddemo.not_clean": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.cics-genapp.not_clean": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.cobol-check.not_clean": {
+   "value": 3,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.cobol-programming-course.not_clean": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.dbb-zappbuild.not_clean": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.dbb.not_clean": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.gnucobol-testsuite.not_clean": {
+   "value": 230,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.nist-cobol85.not_clean": {
+   "value": 16,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.proleap-tests.not_clean": {
+   "value": 5,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.source.zopeneditor-sample.not_clean": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "corpus.stale_findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.status.clean": {
+   "value": 1531,
+   "unit": "",
+   "better": "higher"
+  },
+  "corpus.status.crash": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.status.dropped": {
+   "value": 226,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.status.errors": {
+   "value": 6,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.status.mismatch": {
+   "value": 7,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.status.timeout": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.status.unchecked": {
+   "value": 34,
+   "unit": "",
+   "better": "lower"
+  },
+  "corpus.unexplained": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "coverage.corpus_weighted_pct": {
+   "value": 88.21,
+   "unit": "%",
+   "better": "higher"
+  },
+  "coverage.evidence_pct": {
+   "value": 51.52,
+   "unit": "%",
+   "better": "higher"
+  },
+  "coverage.features": {
+   "value": 132,
+   "unit": "",
+   "better": "none"
+  },
+  "coverage.generator_reach_pct": {
+   "value": 11.36,
+   "unit": "%",
+   "better": "higher"
+  },
+  "coverage.generator_unreached": {
+   "value": 117,
+   "unit": "",
+   "better": "lower"
+  },
+  "coverage.snapshot_only": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "coverage.thin_used": {
+   "value": 64,
+   "unit": "",
+   "better": "lower"
+  },
+  "coverage.with_evidence": {
+   "value": 68,
+   "unit": "",
+   "better": "higher"
+  },
+  "coverage.without_evidence": {
+   "value": 64,
+   "unit": "",
+   "better": "lower"
+  },
+  "fuzz.files_with_findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "fuzz.hangs": {
+   "value": 0,
+   "unit": "signatures",
+   "better": "lower"
+  },
+  "fuzz.inputs": {
+   "value": 750,
+   "unit": "",
+   "better": "none"
+  },
+  "fuzz.inputs_per_s": {
+   "value": 197.34,
+   "unit": "inputs/s",
+   "better": "higher",
+   "noisy": true,
+   "speed": -1
+  },
+  "fuzz.seconds": {
+   "value": 3.8006,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "fuzz.signatures": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "generate.examples": {
+   "value": 200,
+   "unit": "",
+   "better": "none"
+  },
+  "generate.examples_per_s": {
+   "value": 213.58,
+   "unit": "inputs/s",
+   "better": "higher",
+   "noisy": true,
+   "speed": -1
+  },
+  "generate.failures": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "generate.seconds": {
+   "value": 0.9364,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.cases_s": {
+   "value": 0.076,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.corpus_s": {
+   "value": 11.806,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.coverage_s": {
+   "value": 6.945,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.fuzz_s": {
+   "value": 3.805,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.generate_s": {
+   "value": 0.936,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.meta_s": {
+   "value": 11.184,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.oracle_s": {
+   "value": 7.882,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "harness.perf_s": {
+   "value": 204.141,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "meta.applicable_pct": {
+   "value": 66.61,
+   "unit": "%",
+   "better": "none"
+  },
+  "meta.causes": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.checks": {
+   "value": 1800,
+   "unit": "",
+   "better": "none"
+  },
+  "meta.checks_per_s": {
+   "value": 161.07,
+   "unit": "checks/s",
+   "better": "higher",
+   "noisy": true,
+   "speed": -1
+  },
+  "meta.crashes": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.files": {
+   "value": 300,
+   "unit": "files",
+   "better": "none"
+  },
+  "meta.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.seconds": {
+   "value": 11.1754,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "meta.transform.fixed-to-free.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.transform.insert-comments.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.transform.lowercase.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.transform.sequence-numbers.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.transform.split-lines.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "meta.transform.strip-sequence.findings": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "oracle.agree_pct": {
+   "value": 83.8,
+   "unit": "%",
+   "better": "higher"
+  },
+  "oracle.probe.differences": {
+   "value": 174,
+   "unit": "",
+   "better": "lower"
+  },
+  "oracle.probe.items": {
+   "value": 1340,
+   "unit": "",
+   "better": "none"
+  },
+  "oracle.probe.programs": {
+   "value": 100,
+   "unit": "",
+   "better": "none"
+  },
+  "oracle.syntax.both accept": {
+   "value": 238,
+   "unit": "",
+   "better": "none"
+  },
+  "oracle.syntax.both reject": {
+   "value": 0,
+   "unit": "",
+   "better": "none"
+  },
+  "oracle.syntax.missing copybook": {
+   "value": 16,
+   "unit": "",
+   "better": "none"
+  },
+  "oracle.syntax.only the compiler rejects": {
+   "value": 46,
+   "unit": "",
+   "better": "none"
+  },
+  "oracle.syntax.only the parser rejects": {
+   "value": 0,
+   "unit": "",
+   "better": "lower"
+  },
+  "oracle.syntax.timed out": {
+   "value": 0,
+   "unit": "",
+   "better": "none"
+  },
+  "perf.crashes": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "perf.files": {
+   "value": 1804,
+   "unit": "files",
+   "better": "none"
+  },
+  "perf.files_per_s": {
+   "value": 50.68,
+   "unit": "files/s",
+   "better": "higher",
+   "noisy": true,
+   "speed": -1
+  },
+  "perf.growth_exponent": {
+   "value": 1.1215,
+   "unit": "",
+   "better": "lower",
+   "noisy": true
+  },
+  "perf.import_ms": {
+   "value": 117.8661,
+   "unit": "ms",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "perf.lines": {
+   "value": 530711,
+   "unit": "lines",
+   "better": "none"
+  },
+  "perf.lines_per_s": {
+   "value": 14909.64,
+   "unit": "lines/s",
+   "better": "higher",
+   "noisy": true,
+   "speed": -1
+  },
+  "perf.max_ms": {
+   "value": 621.1433,
+   "unit": "ms",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "perf.mem_files": {
+   "value": 50,
+   "unit": "files",
+   "better": "none"
+  },
+  "perf.ms_per_kloc": {
+   "value": 67.0707,
+   "unit": "ms",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "perf.p50_ms": {
+   "value": 2.2179,
+   "unit": "ms",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "perf.p90_ms": {
+   "value": 51.5721,
+   "unit": "ms",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "perf.p99_ms": {
+   "value": 179.6562,
+   "unit": "ms",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  },
+  "perf.peak_kb_per_kloc_p50": {
+   "value": 2467.0222,
+   "unit": "KB",
+   "better": "lower",
+   "noisy": true
+  },
+  "perf.peak_mb_max": {
+   "value": 24.3986,
+   "unit": "MB",
+   "better": "lower",
+   "noisy": true
+  },
+  "perf.peak_mb_p50": {
+   "value": 0.1174,
+   "unit": "MB",
+   "better": "lower",
+   "noisy": true
+  },
+  "perf.timeouts": {
+   "value": 0,
+   "unit": "files",
+   "better": "lower"
+  },
+  "perf.timing_spread_pct": {
+   "value": 4.6,
+   "unit": "%",
+   "better": "none"
+  },
+  "perf.total_s": {
+   "value": 35.5952,
+   "unit": "s",
+   "better": "lower",
+   "noisy": true,
+   "speed": 1
+  }
+ },
+ "details": {
+  "perf.slowest": [
+   {
+    "path": "gnucobol-testsuite/data_packed/022/prog2.cob",
+    "lines": 8204,
+    "ms": 621.14,
+    "ms_per_kloc": 75.71
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/022/prog.cob",
+    "lines": 8188,
+    "ms": 607.76,
+    "ms_per_kloc": 74.23
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/008/prog2.cob",
+    "lines": 8199,
+    "ms": 574.76,
+    "ms_per_kloc": 70.1
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/008/prog.cob",
+    "lines": 8184,
+    "ms": 572.06,
+    "ms_per_kloc": 69.9
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/024/prog.cob",
+    "lines": 6027,
+    "ms": 414.91,
+    "ms_per_kloc": 68.84
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/024/prog2.cob",
+    "lines": 6042,
+    "ms": 412.0,
+    "ms_per_kloc": 68.19
+   },
+   {
+    "path": "carddemo/app/cbl/COACTUPC.cbl",
+    "lines": 4237,
+    "ms": 400.21,
+    "ms_per_kloc": 94.46
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/009/prog2.cob",
+    "lines": 6043,
+    "ms": 400.14,
+    "ms_per_kloc": 66.22
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/009/prog.cob",
+    "lines": 6022,
+    "ms": 391.29,
+    "ms_per_kloc": 64.98
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/021/prog2.cob",
+    "lines": 5037,
+    "ms": 351.37,
+    "ms_per_kloc": 69.76
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/021/prog.cob",
+    "lines": 5027,
+    "ms": 347.47,
+    "ms_per_kloc": 69.12
+   },
+   {
+    "path": "nist-cobol85/NC105A.CBL",
+    "lines": 3120,
+    "ms": 197.0,
+    "ms_per_kloc": 63.14
+   },
+   {
+    "path": "nist-cobol85/IX215A.CBL",
+    "lines": 2808,
+    "ms": 193.04,
+    "ms_per_kloc": 68.75
+   },
+   {
+    "path": "nist-cobol85/SG101A.CBL",
+    "lines": 2852,
+    "ms": 192.07,
+    "ms_per_kloc": 67.34
+   },
+   {
+    "path": "dbb/zBuilder/MortgageApplication/cobol/epscsmrd.cbl",
+    "lines": 4053,
+    "ms": 192.01,
+    "ms_per_kloc": 47.38
+   }
+  ],
+  "perf.heaviest": [
+   {
+    "path": "gnucobol-testsuite/data_packed/022/prog2.cob",
+    "lines": 8204,
+    "mb": 24.399
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/022/prog.cob",
+    "lines": 8188,
+    "mb": 24.376
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/008/prog2.cob",
+    "lines": 8199,
+    "mb": 23.44
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/008/prog.cob",
+    "lines": 8184,
+    "mb": 23.426
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/024/prog2.cob",
+    "lines": 6042,
+    "mb": 16.307
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/024/prog.cob",
+    "lines": 6027,
+    "mb": 16.268
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/021/prog.cob",
+    "lines": 5027,
+    "mb": 15.699
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/009/prog2.cob",
+    "lines": 6043,
+    "mb": 15.329
+   },
+   {
+    "path": "gnucobol-testsuite/data_display/009/prog.cob",
+    "lines": 6022,
+    "mb": 15.285
+   },
+   {
+    "path": "gnucobol-testsuite/data_packed/021/prog2.cob",
+    "lines": 5037,
+    "mb": 13.919
+   }
+  ]
+ },
+ "notes": [
+  "mutate: no --mutate-module given"
+ ]
+}

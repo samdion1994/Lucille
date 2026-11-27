@@ -1,0 +1,46 @@
+ /* ---------------------------------------------------------------
+    SAMPLE PL/1 PROGRAM: ORDER PROCESSING
+    This program demonstrates various CALL patterns,
+    %INCLUDE directives, and FETCH statements.
+    --------------------------------------------------------------- */
+
+ ORDER_PROC: PROCEDURE OPTIONS(MAIN);
+
+   %INCLUDE SYSLIB(ORDERCPY);
+   %INCLUDE ERRCODES;
+
+   DCL ORDER_ID    CHAR(10);
+   DCL CUST_NAME   CHAR(50);
+   DCL TOTAL_AMT   FIXED DEC(9,2);
+   DCL RC          FIXED BIN(31);
+
+   /* Static call to validation subroutine */
+   CALL VALIDATE_ORDER(ORDER_ID, RC);
+
+   IF RC = 0 THEN DO;
+     /* Call to pricing engine */
+     CALL CALC_PRICE(ORDER_ID, TOTAL_AMT);
+
+     /* Call to customer lookup */
+     CALL CUSTLKUP(ORDER_ID, CUST_NAME, RC);
+
+     IF RC = 0 THEN DO;
+       /* Call to database update module */
+       CALL DB2_UPDATE(ORDER_ID, CUST_NAME, TOTAL_AMT, RC);
+
+       IF RC ^= 0 THEN
+         CALL ERROR_HANDLER(RC, 'DB2_UPDATE');
+     END;
+     ELSE
+       CALL ERROR_HANDLER(RC, 'CUSTLKUP');
+   END;
+   ELSE
+     CALL ERROR_HANDLER(RC, 'VALIDATE');
+
+   /* Dynamic program load */
+   FETCH RPTGEN;
+   CALL RPTGEN(ORDER_ID, TOTAL_AMT);
+
+   CALL CLEANUP;
+
+ END ORDER_PROC;

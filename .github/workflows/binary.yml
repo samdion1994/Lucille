@@ -1,0 +1,66 @@
+name: binary
+
+# Builds the one-file Nuitka `zlens` binary (scripts/build_executable.sh, the
+# script the VS Code extensions' release workflows call) and smoke-tests it:
+# that every package data file made it in is what unit tests cannot see.
+# A build takes several minutes, so it runs only when started by hand:
+# Actions > binary > Run workflow, or `gh workflow run binary.yml --ref <branch>`.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/zlens
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: uv sync, with the build group (Nuitka, pinned in uv.lock)
+        working-directory: .
+        run: |
+          uv sync --all-packages --locked --group build
+          sudo apt-get update && sudo apt-get install -y patchelf
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: build
+        run: scripts/build_executable.sh zlens
+
+      - name: smoke test
+        run: |
+          set -x
+          ./build/zlens --version
+          ./build/zlens mock --help > /dev/null
+          # A CICS program that COPYs DFHAID: the stand-in must be in the
+          # binary, or the COPY is reported unresolved.
+          mkdir -p /tmp/cics/cpy
+          cat > /tmp/cics/AIDPGM.cbl <<'COBOL'
+                 IDENTIFICATION DIVISION.
+                 PROGRAM-ID. AIDPGM.
+                 DATA DIVISION.
+                 WORKING-STORAGE SECTION.
+                 COPY DFHAID.
+                 PROCEDURE DIVISION.
+                     IF DFHPF3 = SPACE
+                         DISPLAY 'X'
+                     END-IF
+                     GOBACK.
+          COBOL
+          ./build/zlens cobol lint /tmp/cics/AIDPGM.cbl \
+            --copybook-path /tmp/cics/cpy --format json > /tmp/cics/lint.json
+          # DFHAID's fields are in the program only if the stand-in expanded.
+          grep -q '"symbol": "DFHNULL"' /tmp/cics/lint.json || {
+            echo "DFHAID was not resolved inside the binary"
+            cat /tmp/cics/lint.json
+            exit 1
+          }

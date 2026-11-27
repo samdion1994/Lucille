@@ -1,0 +1,101 @@
+# mockymock app: the appflow application module, mapped by `mockymock app init`.
+# Edit freely: `mockymock app run --record` records a run, `mockymock app run`
+# compares a later one. Paths are relative to this file.
+
+[app]
+name = "appflow"
+jcl = ["jcl"]
+src = ["src"]
+copybook_path = []
+proclib = ["proclib"]
+# Datasets from outside the module, one file per dataset name.
+inputs = "app/inputs"
+# What --record writes: expected/<JOB>/<dataset>.
+expected = "app/expected"
+rows = 10
+seed = 0
+timeout = 60
+
+# The module's results (written by a job, read by no other job):
+#   PROD.CUST.REPORT
+#   PROD.VEND.LOADED
+
+# ---- Jobs, in the order they run ----
+
+[[job]]
+name = "NITEXT"
+jcl = "jcl/NITEXT.jcl"
+after = []
+reads = ["PROD.CUST.MASTER", "PROD.VEND.FEED"]
+writes = ["PROD.CUST.HIGH", "PROD.VEND.LOADED"]
+steps = ["NITEXT.EXTRACT CUSTEXT", "NITEXT.VENDLD VENDLOAD"]
+
+[[job]]
+name = "DAYRPT"
+jcl = "jcl/DAYRPT.jcl"
+after = ["NITEXT"]
+reads = ["PROD.CUST.REPORT", "PROD.CUST.HIGH"]
+writes = ["PROD.CUST.REPORT"]
+steps = ["DAYRPT.CLEANUP IEFBR14", "DAYRPT.SORTHI.SORT SORT", "DAYRPT.REPORT CUSTRPT", "DAYRPT.DROP IEFBR14"]
+
+# ---- Datasets that come from outside the module ----
+# generate = "layout" (from the record layout of the COBOL program that
+# reads it first) or "lines" (numbered placeholder lines); used by --record
+# when the inputs folder has no file of that name. Put the real file there.
+
+[[input]]
+dataset = "PROD.CUST.MASTER"
+read_by = ["NITEXT.EXTRACT (CUSTEXT CUSTIN)"]
+generate = "layout"
+
+[[input]]
+dataset = "PROD.VEND.FEED"
+read_by = ["NITEXT.VENDLD (VENDLOAD VENDIN)"]
+generate = "lines"
+
+# ---- Programs with source: DB2 tables and the mocks of their resources ----
+# Each [[program.mock]] body replaces the generated MOCK body in the step's run;
+# delete one to fall back to the generated placeholder.
+
+[[program]]
+name = "CUSTEXT"
+source = "src/CUSTEXT.cbl"
+steps = ["NITEXT.EXTRACT"]
+db2_tables = ["CUST_LIMITS"]
+
+[[program.mock]]
+mock = 'SQL "SELECT"'
+# Edited: the limit DB2 would return.
+body = '''
+MOVE 100 TO WS-LIMIT
+MOVE 0 TO SQLCODE
+'''
+
+[[program.mock]]
+mock = 'CALL "RISKCHK"'
+body = '''
+CAPTURE ARG 1 INTO UT-CAP-RISKCHK-1
+CAPTURE ARG 2 INTO UT-CAP-RISKCHK-2
+*> Edited: RISKCHK holds customer 00003 (BOB).
+IF CI-ID = 3
+    MOVE "Y" TO WS-HOLD
+ELSE
+    MOVE "N" TO WS-HOLD
+END-IF
+'''
+
+[[program]]
+name = "CUSTRPT"
+source = "src/CUSTRPT.cbl"
+steps = ["DAYRPT.REPORT"]
+db2_tables = []
+
+# ---- Step programs with no source: what each stands for ----
+# outputs: DD = "copy DD [DD ...]" (the step's input records), "empty", or
+# "file PATH" (relative to this file). rc: the return code it ends with.
+
+[[stub]]
+program = "VENDLOAD"
+steps = ["NITEXT.VENDLD"]
+rc = 0
+outputs = { VENDOUT = "copy VENDIN" }

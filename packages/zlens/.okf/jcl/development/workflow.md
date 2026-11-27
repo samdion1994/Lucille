@@ -1,0 +1,152 @@
+---
+type: Development Workflow
+title: Development Workflow
+description: Install, test, lint, mypy ratchet, version, release, module inventory and task-to-file map for zlens.jcl contributors.
+tags: [development, workflow, testing, tooling]
+timestamp: 2026-11-26T00:00:00Z
+---
+
+# Overview
+
+Python 3.11+, no runtime dependencies. Dev toolchain: `pytest`, `ruff`, `mypy`. zlens.jcl ships inside the one `zlens` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root).
+
+# Diagnostic Logging
+
+The package emits INFO/DEBUG diagnostics via the standard `logging` module under the `zlens.jcl` logger (parser, continuation handling, PROC/INCLUDE resolution, explosion, validators, parameter AST). A `NullHandler` is attached by default so consuming applications see no output unless they opt in:
+
+```python
+import logging
+
+logging.getLogger("zlens.jcl").setLevel(logging.DEBUG)
+logging.basicConfig()
+```
+
+All call sites use lazy `%`-formatting; `parameter_validators.py` is intentionally left quiet (hot path). Covered by `tests/jcl/unit/test_logging.py`.
+
+# Install
+
+```bash
+uv sync --all-packages        # at the repository root; creates .venv
+```
+
+# Testing
+
+Run from `packages/zlens`.
+
+```bash
+pytest tests/jcl --no-cov                                  # this language
+pytest tests/jcl -m integration --no-cov                   # integration tests only
+pytest tests/jcl/unit/test_parser_api.py::Class::method --no-cov
+pytest -n auto                                             # everything, with the global coverage floor
+python tools/coverage_floors.py                            # the jcl floor (90%), after a full run
+```
+
+Coverage: the jcl floor is 90% (`[tool.zlens.coverage-floors]`), branch coverage enabled. Benchmarks excluded via `norecursedirs`.
+
+Layout: `tests/jcl/unit/` (124 `test_*.py` files), `tests/jcl/integration/` (16), `tests/jcl/benchmarks/` (pytest-benchmark, not collected by default), `tests/jcl/fixtures/`. Markers (strict): `unit`, `integration`, `contract`, `performance`, `slow`, `benchmark`.
+
+# Lint / Format / Type-check
+
+```bash
+ruff check .      # lint (line-length=88, no C901; see below)
+python tools/complexity_ratchet.py   # McCabe complexity <= 12 over src/zlens (jcl has no baselined function)
+ruff format .     # format (do not use black)
+python tools/mypy_ratchet.py           # strict mypy over src/zlens; fails only on errors missing from mypy-baseline.txt
+python tools/mypy_ratchet.py --update  # after fixing errors, shrink the baseline (mypy as pinned in the dev group)
+```
+
+When touching a file, add type annotations where missing. Do not widen the mypy config. The ratchet drops line/column numbers when comparing, so code that merely moves does not count as a new error.
+
+# CI
+
+`.github/workflows/ci.yml` runs its `lint` job (ruff, the mypy ratchet, import contracts, OKF content) on every push to `main` and pull request. The `tests` matrix (one job per area, large areas split with `--shard`) and the `coverage` job run only on manual dispatch: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`. Run the commands above before pushing.
+
+The pre-commit hook (`.githooks/pre-commit` → `tools/okf_staleness_check.py`, map in `tools/okf_maps/jcl.py`) maps source paths to their `.okf/jcl/` pages; a change is covered when any mapped page is staged (`.okf/jcl/log.md` no longer counts; `tests/jcl/unit/proc_loader/test_loaders.py::TestOkfStalenessHook` checks that every mapped page exists and that no archive is mapped).
+
+# Documentation Conventions
+
+`.okf/jcl/` is the only documentation tree for zlens.jcl. Reference pages (`core/`, `api/`, `advanced/`, `integration/`, `development/invariants.md`) describe **current** behaviour in the present tense, with at most an issue number (`#123`) as a pointer; what changed and when goes in the commit message (`.okf/jcl/log.md` is a closed archive since 2026-11-25). Release notes go in `packages/zlens/CHANGELOG.md` (written by release-please); `design/jcl/CHANGELOG.md` is the history of the old jcl-parser releases. Keep invariant counts in `src/zlens/jcl/CLAUDE.md`, `development/index.md` and `development/invariants.md` in step, and refresh the module inventory's line counts below when a module grows or shrinks noticeably.
+
+# Backend
+
+The backend still vendors the old `jcl-parser` repository until the backend phase moves it onto zlens, so a change here does not reach it yet. There is no sync step from this repository.
+
+# Version and Release
+
+One version for the whole distribution: `src/zlens/__init__.py` holds `__version__` and `zlens.jcl` re-exports it. release-please, at the repository root (`release-please-config.json`, Conventional Commits), bumps it with `packages/zlens/pyproject.toml`. zlens is not published to PyPI.
+
+# Module Inventory
+
+Line counts as of 2026-10-29 (`wc -l`).
+
+| Module | Lines | Role |
+|--------|------:|------|
+| `__init__.py` | 319 | Public API re-exports, `parse()` alias, `__version__` |
+| `__main__.py` | 5 | `python -m zlens.jcl` |
+| `parser.py` | 786 | `parse_jcl()`, `validate_jcl()`, parse loop and its phases (`_expand_includes`, `_build_job`, `_resolve_references`, …), line-by-line validation fallback |
+| `_source_scanner.py` | 441 | `merge_source_lines()` (public through `api.py`; `_merge_source_lines` alias) (`_RecordClassifier` marks in-stream data / CNTL records, then continuation merge), `_instream_delimiter`, `_expects_continuation` |
+| `_statement_parser.py` | 904 | Single-statement parsing, `_STATEMENT_TYPES`, `split_comment_field()`, INCLUDE/JCLLIB pre-scans (`jcllib_order()`, public through `api.py`; `_extract_jcllib_order` alias) |
+| `_job_builder.py` | 1042 | `JobBuilder` per-statement-type dispatch (`JobBuilder._HANDLERS` table) |
+| `_model_factories.py` | 253 | `Statement` → `Job`/`Step`/`DDStatement` factories, SET-value helpers |
+| `_post_parse.py` | 585 | External PROC loading, `OUTPUT=*.name` refs, SET substitution (DD/EXEC values and job-level IF conditions), strict DD structure |
+| `_instream_symbols.py` | 58 | `SYMBOLS=JCLONLY/EXECSYS/CNVTSYS` in-stream data: exported-symbol substitution |
+| `_semantic_checks.py` | 455 | Operand checks (PARM, COND, SYSOUT, GDG) and cross-statement reference checks for `job.validate()` |
+| `model.py` | 1101 | `Job`, `Step`, `DDStatement`, `ConditionalBlock`, `Procedure`, `Statement`, `OutputStatement`, `Parameter` |
+| `explosion.py` | 1975 | `explode_job()`, `SymbolScope`, DD/EXEC overrides, `DEFAULT_MAX_STEPS` |
+| `proc_loader.py` | 439 | Loader chain, `create_default_loader()`, `JCLLIBProcedureLoader.list_all_procedures()` (library folders: `tests/jcl/unit/proc_loader/test_nested_library_folders.py`) |
+| `builtin_procs.py` | 246 | `BUILTIN_UTILITY_PROCS` last-resort templates |
+| `include_loader.py` | 518 | `resolve_includes()`, `resolve_includes_with_origins()` / `LineOrigin`, member loaders |
+| `_include_origins.py` | 129 | `IncludeLineMap` — translates INCLUDE-expanded line numbers back to the main source (#118) |
+| `continuation_handler.py` | 503 | `ContinuationLineHandler` |
+| `parameter_ast.py` | 400 | Typed parameter AST (`DCBParameter`, `SPACEParameter`, …) |
+| `parameter_validators.py` | 270 | Parameter value validators |
+| `validators.py` | 653 | Structural validation |
+| `condition_parser.py` | 559 | `// IF` condition AST, `NOT_RUN` |
+| `dataset_lifecycle.py` | 595 | Cross-step dataset lifecycle analysis |
+| `rc_analysis.py` | 555 | RC feasibility (`compute_feasible_paths`) |
+| `metrics.py` | 170 | `compute_metrics` |
+| `lineage.py` | 498 | Cross-job dataset lineage: `load_job_stream()`, `build_lineage()`, DOT / Mermaid |
+| `serialization.py` | 330 | JSON export: `job_to_dict()`, `JOB_JSON_SCHEMA`, `SCHEMA_VERSION` |
+| `sql_detector.py` | 324 | SQL / DB2 detection |
+| `jes_statements.py` | 382 | Typed JES2/JES3 control statements |
+| `jcl_file_type.py` | 279 | JCL vs PROC detection |
+| `system_symbols.py` | 253 | System symbol providers |
+| `utils.py` | 415 | `read_source()`, `split_source_lines()`, `normalize_jcl_line()` / `normalize_jcl_lines()`, `is_card_image()` / `control_card_text()`, `instream_delimiter()`, `library_dirs()` / `library_member_paths()` (where the PROC and INCLUDE loaders look for a library and its members; folder listings kept per process in `_LISTINGS`, keyed on inode, mtime and ctime; tests: `test_nested_library_folders.py::TestLibraryFolderListings`), `MAX_LIBRARY_MEMBER_BYTES`, `MAX_SYMBOL_VALUE_LENGTH` |
+| `errors.py` | 197 | Exception hierarchy |
+| `profiling.py` | 30 | `FunctionProfile`, `ProfilingResult` from `zlens.core.profiling`; `ProfilerContext` with `reset_peak=True` by default |
+| `entry.py` | 141 | `api.main` / `command_help`: the `zlens jcl` verb words (`VERBS`) and dispatch |
+| `cli.py` | 1454 | `FILE [QUERY]` command (`run_query`; `python -m zlens.jcl`) |
+| `deps.py` | 135 | `zlens jcl deps` (`deps`, `deps_main`) |
+| `checks.py` | 444 | Multi-file lint / validate (`lint_paths`, `validate_paths`, renderers) and the `zlens jcl lint` console script |
+| `lint/` (6 files) | 896 | `LintRule`, built-in rules, runner, SARIF, TOML config, `//* jcl-lint:` suppressions |
+| `plugins/` (1 file) | 90 | `ParserConfig`, `ValidationLevel`, `SUPPORTED_DIALECTS` |
+| `program_profiles/` (27 files) | 2654 | Known-program profiles (SORT, ICETOOL, IDCAMS, IEBGENER, DFSRRC00, …) and registry |
+
+# Common Task → File Map
+
+| Task | Files |
+|------|-------|
+| New JCL statement type | `_statement_parser.py` (keyword in `_STATEMENT_TYPES`), `_job_builder.py` (`JobBuilder._on_<type>(stmt, line_num)` handler + its `JobBuilder._HANDLERS` entry — a test fails if a type is missing), `model.py`, `__init__.py` |
+| In-stream data / CNTL / continuation pre-scan bug | `_source_scanner.py` (`_RecordClassifier`, `_weave_lines`) |
+| Statement/parameter tokenization bug | `_statement_parser.py` (`parse_statement`, `_parse_parameters`) |
+| Parse-loop / model-assembly bug | `_job_builder.py` (`JobBuilder` dispatch), `_model_factories.py` (`Statement`→model factories), `parser.py` (core loop) |
+| Post-parse pass bug (external PROCs, OUTPUT refs, SET substitution) | `_post_parse.py` |
+| New DD parameter | `parameter_ast.py`, `parameter_validators.py` |
+| New validation rule | `validators.py` or `parameter_validators.py` |
+| New lint rule | `lint/rules.py`, `lint/runner.py` |
+| Lint config key / suppression syntax | `lint/config.py`, `lint/suppress.py` |
+| `zlens jcl lint`, directory lint/validate, pre-commit hook, GitHub Action | `checks.py`, the root `.pre-commit-hooks.yaml`, the root `actions/jcl-lint/action.yml` |
+| New builtin PROC template | `builtin_procs.py:BUILTIN_UTILITY_PROCS` |
+| New program profile | new file in `program_profiles/`, register in `program_profiles/registry.py:_register_builtins()` |
+| New CLI subcommand | `cli.py` |
+| PROC expansion bug | `explosion.py`, `proc_loader.py` |
+| Continuation line bug | `continuation_handler.py` |
+| New condition operator | `condition_parser.py` |
+| Change `parse_jcl()` signature | `parser.py:parse_jcl()`, update `__init__.py` |
+| Version bump | `pyproject.toml`, `src/zlens/jcl/__init__.py:__version__` |
+
+# Citations
+
+[1] [development/workflow.md](workflow.md) — full workflow doc
+[2] [development/invariants.md](invariants.md) — non-obvious behaviors
+[3] [integration/backend-contract.md](../integration/backend-contract.md) — vendor sync and interface contract

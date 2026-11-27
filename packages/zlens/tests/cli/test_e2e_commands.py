@@ -1,0 +1,636 @@
+"""Every command path of ``zlens`` runs end to end at least once.
+
+``golden_commands.tsv`` pins each command path and its ``--help``; this file
+runs each one for real, through the ``zlens`` controller
+(:func:`zlens.cli.main`), on sample sources copied into a fresh workspace,
+and checks the exit code and a piece of the output. A command added to the
+golden file without a case here fails ``test_every_command_has_an_e2e_case``.
+
+The commands that compile COBOL (``mock run``, ``mock debug``, ``mock setup``
+and the COBOL steps of ``mock job``) run with a toolchain that is guaranteed
+absent (``ZLENS_MOCK_TOOLCHAIN=native`` over an empty
+``ZLENS_MOCK_GNUCOBOL_HOME``), so they reach the toolchain check the same way
+on every machine; the runs that really compile are in ``tests/mock/integration``
+(Docker). The long-running commands are driven as child processes over their
+real protocol: ``mcp`` (JSON-RPC on stdio) and ``mock dashboard`` (HTTP);
+``mock runner --once`` talks to a local stub backend.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.request
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from zlens.cli import main
+
+PACKAGE = Path(__file__).resolve().parents[2]
+SAMPLES = PACKAGE / "tests" / "cobol" / "samples"
+MOCK_EXAMPLES = PACKAGE / "examples" / "mock"
+GOLDEN = Path(__file__).with_name("golden_commands.tsv")
+
+
+def _golden_paths() -> list[str]:
+    lines = GOLDEN.read_text(encoding="utf-8").splitlines()
+    return [ln.split("\t")[0] for ln in lines if ln.strip() and not ln.startswith("#")]
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ("cobol parse", "lin/WRITER.cbl"),
+        ("cobol lint", "lin/WRITER.cbl"),
+        ("jcl lint", "lin/FEEJOB.jcl"),
+        ("jcl deps", "lin/FEEJOB.jcl"),
+        ("pl1 parse", "mixed/PAYDRV.pli"),
+        ("asm parse", "mixed/DATERTN.asm"),
+    ],
+)
+def test_no_clobber_keeps_an_existing_output(
+    path: str, source: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #53: -o overwrites unless --no-clobber is given.
+    shutil.copytree(SAMPLES / "lineage", tmp_path / "lin")
+    shutil.copytree(SAMPLES / "mixed", tmp_path / "mixed")
+    out = tmp_path / "out.txt"
+    out.write_text("keep")
+    argv = [*path.split(), str(tmp_path / source), "-o", str(out)]
+    assert main([*argv, "--no-clobber"]) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert out.read_text() == "keep"
+    out.unlink()
+    assert main([*argv, "--no-clobber"]) in (0, 1)
+    assert out.read_text() != "keep"
+    assert main(argv) in (0, 1)  # the default still overwrites
+
+
+@dataclass(frozen=True)
+class Case:
+    """``zlens <path> <args>`` run in ``<workspace>/<cwd>``: it exits *code*
+    and its stdout + stderr contain *expect*. ``{ws}`` in an argument is the
+    workspace. *before* runs first (each a full ``zlens`` argv), and *creates*
+    must exist afterwards (relative to *cwd*)."""
+
+    args: tuple[str, ...]
+    code: int
+    expect: str
+    exact: bool = False
+    cwd: str = "."
+    before: tuple[tuple[str, ...], ...] = ()
+    creates: tuple[str, ...] = field(default=())
+
+
+W = "{ws}/lin/WRITER.cbl"
+LIN = "{ws}/lin"
+FEEJOB = "{ws}/lin/FEEJOB.jcl"
+CUST = "{ws}/custprog/CUSTPROG.cbl"
+CUST_COPY = "{ws}/custprog/copybooks"
+PROGRAM_WRITER = '"program_id": "WRITER"'
+JOURNAL = ("--cut", "CUSTPROG.cut", "--step", "e2e", "--summary", "ran")
+NO_CACHE = ("--root", LIN, "--no-disk-cache")
+MAKE_RECORDS = (
+    "cobol",
+    "generate",
+    "data",
+    "{ws}/copy/CUSTOMER.cpy",
+    "--format",
+    "record",
+    "--rows",
+    "2",
+    "--seed",
+    "1",
+    "-o",
+    "{ws}/rec.bin",
+)
+
+#: One end-to-end run per command path of golden_commands.tsv, except the
+#: ones driven as child processes or against a stub (``SPECIAL``).
+CASES: dict[str, Case] = {
+    # -- cobol ------------------------------------------------------------
+    "cobol": Case((), 2, "usage: zlens cobol <verb>"),
+    "cobol parse": Case((W,), 0, '"node_type": "Program"'),
+    "cobol preprocess": Case((W,), 0, "PROGRAM-ID. WRITER."),
+    "cobol tokenize": Case((W,), 0, '"tokens"'),
+    "cobol lint": Case((W,), 0, PROGRAM_WRITER),
+    "cobol deps": Case((W,), 0, '"SUBPGM"'),
+    "cobol analyze": Case((W,), 0, '"grade": "A"'),
+    "cobol analyze dead-code": Case((W,), 0, '"dead_procedures": 0'),
+    "cobol analyze unused-variables": Case(
+        (W,), 0, '"program_id": "WRITER", "unused_variables": [ { "name": "IN-REC"'
+    ),
+    "cobol analyze program-flow": Case((W,), 0, '"is_entry_point": true'),
+    "cobol analyze complexity": Case((W,), 0, '"cyclomatic_complexity": 2'),
+    "cobol analyze redundancy": Case(
+        (W,), 0, '"dead_code": [], "unused_variables": [ { "name": "IN-REC"'
+    ),
+    "cobol analyze io-sequence": Case((W,), 0, '"has_violations": false'),
+    "cobol analyze dynamic-calls": Case(
+        (W,), 0, '"called_program": "SUBPGM", "is_dynamic": false'
+    ),
+    "cobol analyze language-env": Case((W,), 0, '"uses_language_environment": false'),
+    "cobol analyze ims-dli": Case((W,), 0, '"is_ims_program": false'),
+    "cobol analyze data-items": Case((W,), 0, '"qualified_name": "IN-REC.IN-ACCT"'),
+    "cobol analyze signature": Case((W,), 0, '"unreferenced_linkage": []'),
+    "cobol analyze xref": Case((W,), 0, '"kind": "data-item"'),
+    "cobol analyze business-rules": Case((W,), 0, '"rule_id": "BR-001"'),
+    "cobol analyze lineage": Case((W, "--field", "WS-FEE"), 0, '"WRITER:WS-FEE"'),
+    "cobol analyze diff": Case((W, "{ws}/lin/READER.cbl"), 0, '"old_file"'),
+    "cobol analyze slice": Case((W, "WS-FEE", *NO_CACHE), 0, "slice WS-FEE (backward)"),
+    "cobol analyze brief": Case((W, *NO_CACHE), 0, "brief -- WRITER"),
+    "cobol analyze callers-of": Case(("SUBPGM", *NO_CACHE), 0, "found: yes"),
+    "cobol analyze where-from": Case(("WS-FEE", *NO_CACHE), 0, "where-from WS-FEE"),
+    "cobol analyze find-statements": Case(
+        ("--verb", "MOVE", *NO_CACHE), 0, "verb: MOVE"
+    ),
+    "cobol analyze change-scope": Case(("WS-FEE", *NO_CACHE), 0, "change-scope WS-FEE"),
+    "cobol analyze dataset-users": Case(
+        ("PROD.ACCT.MASTER", *NO_CACHE), 0, "use_count: 1"
+    ),
+    "cobol analyze jobs-running": Case(("WRITER", *NO_CACHE), 0, "FEEJOB.jcl:2"),
+    "cobol analyze codebase-graph": Case((LIN,), 0, '"program_id": "MISC"'),
+    "cobol analyze copybook-impact": Case(
+        ("CUSTREC", "{ws}/custprog"), 0, '"direct_programs": [\n    "CUSTPROG"'
+    ),
+    "cobol analyze unused": Case((LIN, "--jcl", LIN), 0, '"uncalled_programs"'),
+    "cobol analyze field-impact": Case(("WS-FEE", LIN), 0, '"start"'),
+    "cobol analyze reach": Case(
+        ("IN-AMT", LIN, "--jcl", LIN), 0, '"start_found": true'
+    ),
+    "cobol analyze le-info": Case(("CEEDAYS",), 0, "CEEDAYS"),
+    "cobol check": Case((), 2, "usage: zlens cobol check <verb>"),
+    "cobol check recursion": Case((W,), 0, PROGRAM_WRITER),
+    "cobol check move-types": Case((W,), 0, PROGRAM_WRITER),
+    "cobol check linkage": Case(("{ws}/lin/SUBPGM.cbl",), 0, '"program_id": "SUBPGM"'),
+    "cobol check sql-cics": Case(
+        (CUST, "--copybook-path", CUST_COPY), 0, '"program_id": "CUSTPROG"'
+    ),
+    "cobol check dclgen": Case(
+        (CUST, "--copybook-path", CUST_COPY), 0, '"program_id": "CUSTPROG"'
+    ),
+    "cobol check calls": Case((LIN,), 0, '"checked_calls": 1'),
+    "cobol check edits": Case((W, "--all", "--root", LIN), 0, '"programs_checked": 1'),
+    "cobol check widen": Case(
+        ("WS-FEE", LIN, "--to", "9(7)V99"), 0, '"field": "WS-FEE"'
+    ),
+    "cobol check records": Case(
+        ("{ws}/rec.bin", "{ws}/rec.bin", "--copybook", "{ws}/copy/CUSTOMER.cpy"),
+        0,
+        "files are equal",
+        before=(MAKE_RECORDS,),
+    ),
+    "cobol generate": Case((), 2, "usage: zlens cobol generate <verb>"),
+    "cobol generate data": Case(
+        ("{ws}/copy/CUSTOMER.cpy", "--rows", "2", "--seed", "1"),
+        0,
+        "CUSTOMER-ID,CUSTOMER-NAME",
+    ),
+    "cobol generate decode": Case(
+        ("{ws}/rec.bin", "--copybook", "{ws}/copy/CUSTOMER.cpy"),
+        0,
+        "CUSTOMER-ID,CUSTOMER-NAME",
+        before=(MAKE_RECORDS,),
+    ),
+    "cobol generate fixtures": Case((W, "--seed", "1"), 0, '"bundle_version"'),
+    # -- jcl --------------------------------------------------------------
+    "jcl": Case((), 2, "usage: zlens jcl <verb>"),
+    "jcl parse": Case((FEEJOB,), 0, '"name": "FEEJOB"'),
+    "jcl analyze": Case((FEEJOB,), 0, "Job: FEEJOB"),
+    "jcl analyze steps": Case((FEEJOB,), 0, "STEP010 PGM=WRITER"),
+    "jcl analyze procs": Case((FEEJOB,), 0, "(no inline procedures)"),
+    "jcl analyze detect": Case((FEEJOB,), 0, "JCL", exact=True),
+    "jcl analyze metrics": Case((FEEJOB,), 0, "step_count"),
+    "jcl analyze datasets": Case((FEEJOB,), 0, "&&FEES"),
+    "jcl analyze sql": Case((FEEJOB,), 0, "(no SQL detected)"),
+    "jcl analyze utilities": Case((FEEJOB,), 0, "PGM=SORT"),
+    "jcl analyze paths": Case((FEEJOB,), 0, "(no feasibility issues found)"),
+    "jcl analyze lineage": Case(
+        ("{ws}/jobs",),
+        0,
+        "Run order: FEEJOB.jcl -> ZZPROD.jcl -> AACONS.jcl"
+        " Dependencies: ZZPROD.jcl -> AACONS.jcl: PROD.ZZ.OUT",
+    ),
+    "jcl analyze programs": Case((FEEJOB,), 0, '"WRITER"'),
+    "jcl show": Case((FEEJOB,), 0, "Job: FEEJOB"),
+    "jcl lint": Case((FEEJOB,), 0, "JCL-LINT-004"),
+    "jcl check": Case((), 2, "usage: zlens jcl check <verb>"),
+    "jcl check syntax": Case((FEEJOB,), 0, "OK - no errors found."),
+    "jcl deps": Case((FEEJOB,), 0, '"job": "FEEJOB"'),
+    # -- pl1 --------------------------------------------------------------
+    "pl1": Case((), 2, "usage: zlens pl1 <verb>"),
+    "pl1 parse": Case(("{ws}/mixed/PAYDRV.pli",), 0, '"program_name": "PAYDRV"'),
+    "pl1 deps": Case(("{ws}/mixed/PAYDRV.pli",), 0, '"PAYCALC"'),
+    "pl1 tokenize": Case(("{ws}/mixed/PAYDRV.pli",), 0, "IDENTIFIER 2:2 'PAYDRV'"),
+    # -- asm --------------------------------------------------------------
+    "asm": Case((), 2, "usage: zlens asm <verb>"),
+    "asm parse": Case(("{ws}/mixed/DATERTN.asm",), 0, '"program_name": "DATERTN"'),
+    "asm deps": Case(("{ws}/mixed/DATERTN.asm",), 0, '"program_name": "DATERTN"'),
+    # Reserved verbs: a usage error until HLASM has a linter and analyzers.
+    "asm lint": Case(("{ws}/mixed/DATERTN.asm",), 2, "not yet supported for HLASM"),
+    "asm analyze": Case(("{ws}/mixed/DATERTN.asm",), 2, "not yet supported for HLASM"),
+    # -- mock -------------------------------------------------------------
+    "mock": Case((), 2, "usage: zlens mock <verb>"),
+    "mock init": Case(
+        ("CUSTPROG.cbl", "-o", "NEW.cut", "--seed", "1"),
+        0,
+        "wrote 1 test case(s)",
+        cwd="custprog",
+        creates=("NEW.cut",),
+    ),
+    "mock run": Case(
+        ("CUSTPROG.cbl",), 1, "GnuCOBOL toolchain missing", cwd="custprog"
+    ),
+    "mock generate": Case(
+        ("CUSTPROG.cbl", "-o", "GEN.cut", "--seed", "1"),
+        0,
+        "-> GEN.cut",
+        cwd="custprog",
+        creates=("GEN.cut",),
+    ),
+    "mock lint": Case(("CUSTPROG.cbl",), 0, "no problems found", cwd="custprog"),
+    "mock collect": Case(
+        ("CUSTPROG.cbl", "--cut", "CUSTPROG.cut", "--json"),
+        0,
+        "fetches two customers then exhausts",
+        cwd="custprog",
+    ),
+    "mock suites": Case((), 0, "CUSTPROG.cut", cwd="custprog"),
+    "mock affected": Case(
+        ("CUSTPROG.cbl", "--list"), 0, "CUSTPROG.cut -> CUSTPROG.cbl", cwd="custprog"
+    ),
+    "mock doctor": Case(("--json",), 1, '"ready": false', cwd="custprog"),
+    "mock explain": Case(("--list",), 0, "catalogued refusal code(s)"),
+    "mock dependencies": Case(
+        ("src/CUSTEXT.cbl",), 0, "real with --real-file CUST-IN", cwd="jobflow"
+    ),
+    "mock debug": Case(
+        (
+            "CUSTPROG.cbl",
+            "--case",
+            "fetches two customers then exhausts",
+            "--dap-stdio",
+        ),
+        1,
+        "GnuCOBOL toolchain missing",
+        cwd="custprog",
+    ),
+    "mock report": Case(
+        ("CUSTPROG.cbl",), 0, "GnuCOBOL toolchain not ready", cwd="custprog"
+    ),
+    "mock journal": Case(
+        JOURNAL,
+        0,
+        "appended to",
+        cwd="custprog",
+        creates=(".zlens/CUSTPROG.journal.jsonl",),
+    ),
+    # A dry run lists the journal the first command wrote and keeps it.
+    "mock clean": Case(
+        ("--all", "--dry-run"),
+        0,
+        "would remove 1 file(s)",
+        cwd="custprog",
+        before=(("mock", "journal", *JOURNAL),),
+        creates=(".zlens/CUSTPROG.journal.jsonl",),
+    ),
+    "mock mutate": Case(("CUSTPROG.cbl", "--list"), 0, "[stmt-delete]", cwd="custprog"),
+    "mock export": Case(
+        ("CUSTPROG.cbl",),
+        0,
+        "wrote mainframe-compilable source",
+        cwd="custprog",
+        creates=("CUSTPROG.mainframe.cbl",),
+    ),
+    "mock fixtures": Case(
+        ("CUSTPROG.cbl", "--seed", "1"), 0, '"program_name": "CUSTPROG"', cwd="custprog"
+    ),
+    "mock setup": Case((), 1, "GnuCOBOL toolchain missing"),
+    # The utility step runs; the COBOL step is a gap without a compiler, so
+    # the job is incomplete (exit 3).
+    "mock job": Case(
+        ("jcl/CUSTJOB.jcl", "--src", "src", "--data", "data"),
+        3,
+        "step CLEANUP IEFBR14 ran RC=0",
+        cwd="jobflow",
+    ),
+    "mock app": Case(
+        ("init", "-o", "e2e-app.toml"),
+        0,
+        "2 jobs in run order",
+        cwd="appflow",
+        creates=("e2e-app.toml",),
+    ),
+    "mock datasets": Case(
+        ("src/CUSTEXT.cbl", "--src", "src", "-o", "out"),
+        0,
+        "for CUSTEXT",
+        cwd="jobflow",
+        creates=("out/CUSTIN",),
+    ),
+    "mock skills": Case(
+        ("install", "--project", "--target", "claude", "--skill", "zlens-mock"),
+        0,
+        "installed",
+        creates=(".claude/skills/zlens-mock/SKILL.md",),
+    ),
+    # -- shared -----------------------------------------------------------
+    "config": Case((), 0, "No zlens.toml found"),
+    "config migrate": Case(("{ws}/cfg", "--dry-run"), 0, "[cobol]"),
+    "cache": Case((), 2, "choose an action: info or clear"),
+    "cache info": Case(("--json",), 0, '"cache_max_bytes": 2147483648'),
+    # The plugin export fills plugins/; --all removes it with the caches.
+    "cache clear": Case(
+        ("--all",),
+        0,
+        "removed 1 entry",
+        before=(("mock", "skills", "plugin"),),
+    ),
+    "ask": Case(
+        ("where", "does", "WS-FEE", "come", "from", "--root", LIN),
+        0,
+        "recompile: READER, WRITER",
+    ),
+    "init": Case(("--root", "{ws}", "--dry-run"), 0, "would write AGENTS.md"),
+    "defs": Case(("{ws}/defs/BANKCSD.csd",), 0, '"kind": "CSD"'),
+    "scan": Case(
+        (LIN, "--db", "{ws}/scan.db"),
+        0,
+        "by type: COBOL_DATASET_READS 3, accesses_file 4, calls 2,"
+        " creates_dataset 2, creates_file 2, depends_on_dataset 4, executes 3,"
+        " file_io_manifest 3, reads_file 5, reads_table 1, sorts_file 1, writes_file 2, writes_table 1",
+        creates=("scan.db",),
+    ),
+    "floorplan": Case((), 2, "usage: zlens floorplan"),
+    "floorplan build": Case(
+        (LIN, "--out", "{ws}/fp", "--no-progress"),
+        0,
+        "flows: 1",
+        creates=("fp/index.html", "fp/graph.json", "fp/.cache/scan.db"),
+    ),
+    "floorplan describe": Case(
+        (LIN, "--out", "{ws}/fp", "--no-progress"),
+        0,
+        "to describe:",
+        creates=("fp/descriptions/batch.json", "fp/.cache/worksheets/batch.md"),
+    ),
+    "floorplan query": Case(
+        ("{ws}/fp", "find", "WRITER"),
+        0,
+        '"type": "file"',
+        before=(("floorplan", "build", LIN, "--out", "{ws}/fp", "--no-progress"),),
+    ),
+    # serving blocks: tests/workspace/floorplan serves a map in a thread
+    "floorplan serve": Case(
+        (LIN, "--out", "{ws}/fp", "--stop"), 0, "the map server was not running"
+    ),
+    "entry-points": Case(
+        ("--db", "{ws}/jobs.db"),
+        0,
+        "batch_job CUSTJOB CUSTEXT, CUSTRPT",
+        before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
+    ),
+    "call-tree": Case(
+        ("CUSTJOB", "--db", "{ws}/jobs.db", "--summary"),
+        0,
+        "programs (2): CUSTEXT, CUSTRPT",
+        before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
+    ),
+    "bench": Case(
+        (LIN, "--quick", "--no-progress", "--jobs", "1"),
+        0,
+        "Cold scan:",
+    ),
+}
+
+#: Command paths with their own test below.
+SPECIAL = {"mcp", "mock dashboard", "mock runner"}
+
+
+@pytest.fixture
+def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A workspace of sample sources, the home directory and an absent COBOL
+    toolchain, so no run reads or writes outside *tmp_path*."""
+    root = tmp_path / "ws"
+    shutil.copytree(SAMPLES / "lineage", root / "lin")
+    shutil.copytree(SAMPLES / "mixed", root / "mixed")
+    shutil.copytree(PACKAGE / "tests" / "defs" / "samples", root / "defs")
+    (root / "jobs").mkdir()
+    shutil.copy(SAMPLES / "lineage" / "FEEJOB.jcl", root / "jobs")
+    # AACONS sorts before ZZPROD but reads what it writes, so the run order
+    # differs from the file order.
+    (root / "jobs" / "ZZPROD.jcl").write_text(
+        "//ZZPROD   JOB (ACCT),'PRODUCER',CLASS=A\n"
+        "//STEP010  EXEC PGM=IEFBR14\n"
+        "//OUT      DD  DSN=PROD.ZZ.OUT,DISP=(NEW,CATLG)\n"
+    )
+    (root / "jobs" / "AACONS.jcl").write_text(
+        "//AACONS   JOB (ACCT),'CONSUMER',CLASS=A\n"
+        "//STEP010  EXEC PGM=IEFBR14\n"
+        "//IN       DD  DSN=PROD.ZZ.OUT,DISP=SHR\n"
+    )
+    (root / "copy").mkdir()
+    shutil.copy(SAMPLES / "copybooks" / "CUSTOMER.cpy", root / "copy")
+    # Without .zlens: the mock example tests run in place and leave their
+    # run state there, which `mock clean` and friends would then report.
+    for example in ("custprog", "jobflow", "appflow"):
+        shutil.copytree(
+            MOCK_EXAMPLES / example,
+            root / example,
+            ignore=shutil.ignore_patterns(".zlens"),
+        )
+    (root / "cfg").mkdir()
+    (root / "cfg" / "cobol.yml").write_text("copybook_paths:\n  - copy\n")
+    home = tmp_path / "home"
+    (home / "no-gnucobol").mkdir(parents=True)
+    for name, value in _env(home).items():
+        monkeypatch.setenv(name, value)
+    # A developer's macro library would make DATERTN's COPY DATEREGS warn
+    # and `asm parse` / `asm deps` exit 1.
+    monkeypatch.delenv("HLASM_MACLIB_PATH", raising=False)
+    return root
+
+
+def _env(home: Path) -> dict[str, str]:
+    return {
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "ZLENS_MOCK_TOOLCHAIN": "native",
+        "ZLENS_MOCK_GNUCOBOL_HOME": str(home / "no-gnucobol"),
+        "ZLENS_STATE_DIR": str(home / "state"),
+    }
+
+
+def _expand(args: tuple[str, ...], ws: Path) -> list[str]:
+    return [a.replace("{ws}", ws.as_posix()) for a in args]
+
+
+def test_every_command_has_an_e2e_case() -> None:
+    assert set(CASES) | SPECIAL == set(_golden_paths())
+
+
+def test_no_case_is_listed_twice() -> None:
+    assert not set(CASES) & SPECIAL
+
+
+@pytest.mark.parametrize("path", sorted(CASES))
+def test_command_runs_end_to_end(
+    path: str,
+    ws: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    case = CASES[path]
+    cwd = ws / case.cwd
+    monkeypatch.chdir(cwd)
+    for before in case.before:
+        assert main(_expand(before, ws)) == 0, before
+    capsys.readouterr()
+    code = main([*path.split(), *_expand(case.args, ws)])
+    out, err = capsys.readouterr()
+    assert code == case.code, f"zlens {path}: exit {code}\n{out[-2000:]}\n{err[-2000:]}"
+    # Compared with runs of whitespace collapsed: column alignment is not
+    # what these runs pin.
+    said = " ".join((out + err).split())
+    want = " ".join(case.expect.split())
+    assert said == want if case.exact else want in said, f"zlens {path}:\n{out}\n{err}"
+    for created in case.creates:
+        assert (cwd / created).is_file(), created
+
+
+def _child_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
+def _zlens(*args: str) -> list[str]:
+    return [sys.executable, "-m", "zlens", *args]
+
+
+def test_mcp_answers_over_stdio(ws: Path) -> None:
+    if os.environ.get("CI"):
+        # CI installs the mcp extra (the dev group): a missing SDK there is a
+        # broken environment, not a reason to skip the only run of ``mcp``.
+        import mcp  # noqa: F401
+    else:
+        pytest.importorskip("mcp")
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "e2e", "version": "0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    proc = subprocess.run(
+        _zlens("mcp", "--root", str(ws / "lin"), "--no-mock", "--no-warm-up"),
+        input="".join(json.dumps(r) + "\n" for r in requests),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=_child_env(),
+        cwd=ws,
+    )
+    assert proc.returncode == 0, proc.stderr
+    answers = {a["id"]: a for a in map(json.loads, proc.stdout.splitlines())}
+    assert answers[1]["result"]["serverInfo"]["name"] == "zlens"
+    names = {tool["name"] for tool in answers[2]["result"]["tools"]}
+    assert {"program_brief", "callers_of"} <= names
+
+
+def test_mock_dashboard_serves_its_page(ws: Path) -> None:
+    proc = subprocess.Popen(
+        _zlens("mock", "dashboard", "--no-browser", "--port", "0"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=_child_env(),
+        cwd=ws / "custprog",
+    )
+    assert proc.stdout is not None
+    # readline() has no timeout: read on a thread so a silent hang fails
+    # the test (the finally below kills the child, which ends the thread).
+    first: queue.Queue[str] = queue.Queue()
+    reader = threading.Thread(
+        target=lambda out: first.put(out.readline()),
+        args=(proc.stdout,),
+        daemon=True,
+    )
+    reader.start()
+    try:
+        try:
+            line = first.get(timeout=60)
+        except queue.Empty:
+            pytest.fail("mock dashboard printed no 'serving' line within 60 s")
+        match = re.search(r"serving (http://\S+)", line)
+        assert match, line
+        with urllib.request.urlopen(match.group(1), timeout=30) as response:
+            assert response.status == 200
+            assert b"<html" in response.read().lower()
+    finally:
+        proc.kill()
+        proc.wait(timeout=30)
+        # The kill ends readline(); close the pipe once the thread is off it
+        # (closing under a blocked read would wait on the buffer's lock).
+        reader.join(timeout=30)
+        if not reader.is_alive():
+            proc.stdout.close()
+
+
+class _NoJobs(BaseHTTPRequestHandler):
+    """A backend with an empty queue: every claim is answered 204."""
+
+    requests: list[str] = []
+
+    def do_POST(self) -> None:  # noqa: N802 -- http.server's spelling
+        self.requests.append(self.path)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def backend() -> Iterator[str]:
+    _NoJobs.requests = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _NoJobs)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_mock_runner_once_against_an_empty_queue(
+    ws: Path,
+    backend: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv("RUNNER_TOKEN", "e2e-token")
+    code = main(["mock", "runner", "--once", "--url", backend, "--work-dir", "work"])
+    out, err = capsys.readouterr()
+    assert code == 0, out + err
+    assert any(path.endswith("/jobs/claim") for path in _NoJobs.requests)

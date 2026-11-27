@@ -1,0 +1,28 @@
+{
+  "description": "After Claude edits a COBOL program, copybook or .cut suite (Edit/Write, or a shell command that changes one), run every zlens mock suite that depends on it (`zlens mock affected --hook`) and hand back the test cases the edit broke. A shell command that changed nothing since the last check costs one git call. ZLENS_MOCK_AFFECTED_HOOK=off turns it off; without zlens mock on PATH it does nothing. Before Claude answers a prompt that asks about datasets while a COBOL, copybook or JCL member has uncommitted changes, run the whole batch module at HEAD and with the change (`zlens mock app diff --hook`) and hand Claude the datasets that differ. ZLENS_MOCK_APP_DIFF_HOOK=off turns that one off.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"${ZLENS_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v zlens >/dev/null 2>&1 || zlens mock affected --hook",
+            "timeout": 300
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"${ZLENS_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v zlens >/dev/null 2>&1 || zlens mock app diff --hook",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

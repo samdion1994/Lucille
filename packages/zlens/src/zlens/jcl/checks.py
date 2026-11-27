@@ -1,0 +1,554 @@
+"""Lint and validate many JCL files at once, for CI and pre-commit.
+
+:func:`lint_paths` and :func:`validate_paths` take files and directories and
+return one :class:`FileReport` per file; :func:`reports_to_sarif`,
+:func:`reports_to_dict` and :func:`format_reports` render them.  The
+``zlens jcl lint`` console script (:func:`lint_main`) is built on them, as are
+``zlens jcl lint DIR`` and ``zlens jcl check syntax DIR``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from zlens import __version__
+from zlens.core.cli_flags import (
+    add_config,
+    add_discovery,
+    add_fail_on,
+    add_output,
+    add_rule_selection,
+    add_search_path,
+    usage_error,
+)
+from zlens.core.config import ConfigError, legacy_config_hint
+from zlens.core.exit_codes import exit_for
+from zlens.core.output import emit
+
+from .errors import (
+    ErrorType,
+    JCLParseError,
+    ParseError,
+    Severity,
+    ValidationError,
+)
+from .lineage import load_job_stream
+from .lint import (
+    PARSE_ERROR_CODE,
+    LintConfig,
+    LintConfigError,
+    find_lint_config,
+    known_codes,
+    lint_job,
+    load_lint_config,
+    to_sarif_files,
+)
+from .model import Job
+from .parser import parse_jcl, validate_jcl
+from .utils import ProcBasePath, glob_files, glob_pattern_error, read_source
+
+#: What a file that cannot be read or parsed raises.
+_UNREADABLE = (JCLParseError, UnicodeError, ValueError, OSError)
+
+
+@dataclass
+class FileReport:
+    """The findings for one file.
+
+    Attributes:
+        uri: The file's path as given (``/``-separated; a directory's files
+            are under the directory as given), used in text output and as
+            the SARIF ``artifactLocation.uri``.
+        findings: Lint findings or validation errors, in source order.
+    """
+
+    uri: str
+    findings: list[ValidationError] = field(default_factory=list)
+
+
+def iter_source_files(
+    directory: str | Path,
+    pattern: str | Sequence[str] = "*",
+    *,
+    exclude: Sequence[str] = (),
+    extensions: Sequence[str] | None = None,
+) -> Iterator[Path]:
+    """The files under *directory* matching the :meth:`pathlib.Path.glob`
+    *pattern* (or patterns), sorted, skipping hidden files and directories
+    and narrowed by *exclude* and *extensions* (see
+    :func:`~zlens.jcl.utils.glob_files`)."""
+    yield from glob_files(
+        Path(directory), pattern, exclude=exclude, extensions=extensions
+    )
+
+
+def _uri(path: Path) -> str:
+    return path.as_posix()
+
+
+def as_finding(err: ParseError | ValidationError) -> ValidationError:
+    """*err* as a :class:`~zlens.jcl.errors.ValidationError` (what
+    :func:`~zlens.jcl.parser.validate_jcl` returns is mostly
+    :class:`~zlens.jcl.errors.ParseError`, which carries no rule code)."""
+    if isinstance(err, ValidationError):
+        return err
+    return ValidationError(
+        message=err.message,
+        error_type=err.error_type,
+        line_number=err.line_number or None,
+        severity=err.severity,
+    )
+
+
+#: The longest parse-failure message a report quotes.
+_MAX_FAILURE_MESSAGE = 160
+
+
+def _parse_failure(exc: Exception) -> ValidationError:
+    message = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    # A binary file's first "statement" is raw bytes: keep the report text.
+    message = "".join(c if c.isprintable() else "?" for c in message)
+    if len(message) > _MAX_FAILURE_MESSAGE:
+        message = message[: _MAX_FAILURE_MESSAGE - 3] + "..."
+    return ValidationError(
+        message=f"Not parsed: {message}",
+        error_type=ErrorType.SYNTAX_ERROR,
+        line_number=getattr(exc, "line_number", None) or None,
+        severity=Severity.ERROR,
+        error_code=PARSE_ERROR_CODE,
+    )
+
+
+def _lint_one(path: Path, job: Job, config: LintConfig) -> FileReport:
+    try:
+        source = read_source(path)
+    except _UNREADABLE:
+        source = None
+    return FileReport(_uri(path), lint_job(job, config, source=source))
+
+
+def _lint_file(
+    path: Path, config: LintConfig, explode: bool, proc_base_path: ProcBasePath
+) -> FileReport:
+    try:
+        job = parse_jcl(
+            path,
+            proc_base_path=proc_base_path,
+            enable_external_procs=proc_base_path is not None,
+        )
+        if explode:
+            job = job.explode()
+    except _UNREADABLE as exc:
+        bare = _bare_member_job(path)
+        if bare is None:
+            return FileReport(_uri(path), [_parse_failure(exc)])
+        job = bare
+    return _lint_one(path, job, config)
+
+
+def _bare_member_job(path: Path) -> Job | None:
+    """A PROC member with no PROC statement, as a job to lint, or None."""
+    from .lineage import _bare_procedure_member
+    from .lint.runner import procedure_body_job
+
+    proc = _bare_procedure_member(path)
+    if proc is None:
+        return None
+    # The loader already gives the member's statements their own lines.
+    return procedure_body_job(proc)
+
+
+def _lint_member(path: Path, config: LintConfig) -> FileReport:
+    """Lint a PROC member found in a directory: its PROC bodies' steps."""
+    try:
+        job = parse_jcl(path, enable_external_procs=False)
+    except _UNREADABLE as exc:
+        bare = _bare_member_job(path)
+        if bare is None:
+            # A per-file finding, never the end of the directory (#81).
+            return FileReport(_uri(path), [_parse_failure(exc)])
+        job = bare
+    return _lint_one(path, job, config)
+
+
+def _lint_directory(
+    directory: Path,
+    pattern: str | Sequence[str],
+    config: LintConfig,
+    explode: bool,
+    proc_base_path: ProcBasePath,
+    exclude: Sequence[str] = (),
+    extensions: Sequence[str] | None = None,
+) -> list[FileReport]:
+    # load_job_stream explodes with the directory's own PROC members; each
+    # member is linted on its own too, for the steps of its PROC body.
+    stream = load_job_stream(
+        directory,
+        pattern,
+        explode=explode,
+        proc_base_path=proc_base_path,
+        exclude=exclude,
+        extensions=extensions,
+    )
+    reports = [
+        _lint_one(directory / job_id, job, config)
+        for job_id, job in stream.jobs.items()
+    ]
+    reports += [
+        _lint_member(directory / member_id, config) for member_id in stream.procedures
+    ]
+    for job_id, message in stream.errors.items():
+        failure = _parse_failure(ValueError(message))
+        reports.append(FileReport(_uri(directory / job_id), [failure]))
+    return sorted(reports, key=lambda r: r.uri)
+
+
+def lint_paths(
+    paths: Sequence[str | Path],
+    *,
+    pattern: str | Sequence[str] = "*",
+    config: LintConfig | None = None,
+    explode: bool = False,
+    proc_base_path: ProcBasePath = None,
+    exclude: Sequence[str] = (),
+    extensions: Sequence[str] | None = None,
+) -> list[FileReport]:
+    """Lint every file in *paths*; a directory contributes its files that
+    match *pattern*, *exclude* and *extensions* (see
+    :func:`~zlens.jcl.utils.glob_files`; and is exploded with its own PROC members, see
+    :func:`~zlens.jcl.lineage.load_job_stream`).
+
+    ``//* jcl-lint: disable=`` comments are honoured.  A file that does not
+    parse gets one :data:`~zlens.jcl.lint.PARSE_ERROR_CODE` finding.
+    """
+    cfg = config or LintConfig()
+    reports: list[FileReport] = []
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            reports.extend(
+                _lint_directory(
+                    path, pattern, cfg, explode, proc_base_path, exclude, extensions
+                )
+            )
+        else:
+            reports.append(_lint_file(path, cfg, explode, proc_base_path))
+    return reports
+
+
+def validate_paths(
+    paths: Sequence[str | Path],
+    *,
+    pattern: str | Sequence[str] = "*",
+    proc_base_path: ProcBasePath = None,
+    exclude: Sequence[str] = (),
+    extensions: Sequence[str] | None = None,
+) -> list[FileReport]:
+    """:func:`~zlens.jcl.parser.validate_jcl` (``level="structure"``) for
+    every file in *paths*; a directory contributes its files that match
+    *pattern*, *exclude* and *extensions*."""
+    reports: list[FileReport] = []
+    for raw in paths:
+        path = Path(raw)
+        files = (
+            glob_files(path, pattern, exclude=exclude, extensions=extensions)
+            if path.is_dir()
+            else [path]
+        )
+        for file in files:
+            try:
+                findings = [
+                    as_finding(err)
+                    for err in validate_jcl(
+                        file, level="structure", proc_base_path=proc_base_path
+                    )
+                ]
+            except _UNREADABLE as exc:
+                findings = [_parse_failure(exc)]
+            reports.append(FileReport(_uri(file), findings))
+    return reports
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+
+def _severity(err: ValidationError) -> Severity:
+    return err.severity or Severity.ERROR
+
+
+def finding_to_dict(err: ValidationError) -> dict[str, Any]:
+    """One finding as JSON: ``code``, ``severity``, ``line``, ``message``."""
+    return {
+        "code": err.error_code or "",
+        "severity": _severity(err).name,
+        "line": err.line_number,
+        "message": err.message,
+    }
+
+
+def reports_to_dict(reports: Sequence[FileReport]) -> dict[str, Any]:
+    """``{"files": {uri: [finding, ...]}, "count": N}`` (every file listed)."""
+    return {
+        "files": {r.uri: [finding_to_dict(f) for f in r.findings] for r in reports},
+        "count": sum(len(r.findings) for r in reports),
+    }
+
+
+def reports_to_sarif(reports: Sequence[FileReport]) -> dict[str, Any]:
+    """One SARIF 2.1.0 run for *reports*."""
+    return to_sarif_files((r.uri, r.findings) for r in reports)
+
+
+def format_reports(reports: Sequence[FileReport], ok_message: str) -> str:
+    """Compiler-style text: ``FILE:LINE: SEVERITY [CODE] message`` per
+    finding, then a count; *ok_message* when there are none."""
+    lines = []
+    for report in reports:
+        for err in sorted(report.findings, key=lambda f: f.line_number or 0):
+            loc = f"{report.uri}:{err.line_number}" if err.line_number else report.uri
+            code = f" [{err.error_code}]" if err.error_code else ""
+            lines.append(f"{loc}: {_severity(err).name}{code} {err.message}")
+    count = len(lines)
+    if not count:
+        return ok_message + "\n"
+    files = sum(1 for r in reports if r.findings)
+    lines.append(f"{count} finding(s) in {files} of {len(reports)} file(s)")
+    return "\n".join(lines) + "\n"
+
+
+def filter_reports(
+    reports: Sequence[FileReport], min_severity: Severity | None
+) -> list[FileReport]:
+    """*reports* without the findings below *min_severity* (``--min-severity``)."""
+    if min_severity is None:
+        return list(reports)
+    return [
+        FileReport(
+            r.uri, [f for f in r.findings if _severity(f).at_least(min_severity)]
+        )
+        for r in reports
+    ]
+
+
+def exit_code(reports: Sequence[FileReport], fail_on: Severity | str) -> int:
+    """1 (:data:`~zlens.core.exit_codes.FINDINGS`) if any finding is at
+    least as severe as *fail_on*, else 0 (:data:`~zlens.core.exit_codes.OK`);
+    always 0 when *fail_on* is ``"never"``."""
+    return exit_for((_severity(f) for r in reports for f in r.findings), fail_on)
+
+
+# ---------------------------------------------------------------------------
+# Configuration lookup shared by the CLIs
+# ---------------------------------------------------------------------------
+
+
+def resolve_lint_config(
+    explicit: str | None, start: str | Path | None = None
+) -> LintConfig:
+    """The lint configuration in *explicit*, else the ``[jcl.lint]`` table
+    of the project config found from *start* (default: the working
+    directory; see :func:`~zlens.jcl.lint.find_lint_config`), else the
+    defaults.
+
+    Raises:
+        LintConfigError: The configuration cannot be read or is invalid.
+    """
+    if explicit is not None:
+        return load_lint_config(explicit)
+    here = start if start is not None else Path.cwd()
+    found = find_lint_config(here)
+    if found is not None:
+        return load_lint_config(found)
+    _warn_legacy_config(here)
+    return LintConfig()
+
+
+def _warn_legacy_config(start: str | Path) -> None:
+    """Say so when a ``[tool.jcl-parser.lint]`` table (or another
+    pre-zlens config) is the only config around: it is no longer read."""
+    here = Path(start)
+    try:
+        hint = legacy_config_hint(here if here.is_dir() else here.parent)
+    except ConfigError:
+        return
+    if hint:
+        print(f"warning: {hint}", file=sys.stderr)
+
+
+def write_output(text: str, output: str | None) -> None:
+    """Print *text*, or write it to the file *output*."""
+    if output is None:
+        sys.stdout.write(text)
+    else:
+        Path(output).write_text(text, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# zlens jcl lint
+# ---------------------------------------------------------------------------
+
+
+def lint_config_for(args: argparse.Namespace, start: str | Path | None) -> LintConfig:
+    """The lint configuration the parsed command line *args* asks for:
+    ``--config`` (else the nearest config from *start*; none with
+    ``--no-config``), then ``--fail-on``, ``--select`` and ``--ignore``.
+    Every rule code named in the configuration or the flags must be a
+    registered rule's (see :func:`~zlens.jcl.lint.known_codes`).
+
+    Raises:
+        LintConfigError: The configuration cannot be read or is invalid.
+    """
+    if args.no_config:
+        config = LintConfig()
+    else:
+        config = resolve_lint_config(args.config, start)
+    if args.fail_on is not None:
+        config.fail_on = args.fail_on
+    if args.select:
+        config.enabled = {c.upper() for c in args.select}
+    if args.ignore:
+        config.disabled |= {c.upper() for c in args.ignore}
+    config.check_codes(known_codes())
+    return config
+
+
+def add_lint_flags(parser: argparse.ArgumentParser) -> None:
+    """The flags ``lint`` and ``check`` share: config, ``--fail-on``
+    (default: the config's, else warning) and rule selection."""
+    add_config(parser)
+    add_fail_on(parser)
+    parser.set_defaults(fail_on=None)
+    add_rule_selection(parser)
+
+
+def add_jcl_discovery(parser: argparse.ArgumentParser) -> None:
+    """``--glob`` / ``--exclude`` / ``--extensions`` with jcl's meaning: the
+    globs are :meth:`pathlib.Path.glob` patterns that pick a directory's
+    files, which the other two narrow (see :func:`~zlens.jcl.utils.glob_files`)."""
+    glob = add_discovery(parser)
+    glob.help = (
+        "files of a directory to read, a pathlib glob (repeatable; "
+        "default '*'; '**/*.jcl' recurses)"
+    )
+    extensions = parser._option_string_actions["--extensions"]
+    extensions.help = "comma-separated suffixes; keep only files with one of them"
+
+
+def add_proc_path(parser: argparse.ArgumentParser) -> None:
+    add_search_path(
+        parser,
+        "--proc-path",
+        what="external PROCs and INCLUDE members",
+        dest="proc_path",
+    )
+
+
+def _build_lint_parser(prog: str | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=prog or LINT_PROG,
+        description=(
+            "Lint JCL files and directories. Exits 1 when a finding reaches "
+            "--fail-on or a file does not parse."
+        ),
+    )
+    parser.add_argument("paths", nargs="+", metavar="PATH", help="Files or dirs")
+    add_output(parser, ("text", "json", "sarif"), "text")
+    add_jcl_discovery(parser)
+    add_lint_flags(parser)
+    parser.add_argument("--explode", action="store_true", help="Expand PROCs first")
+    add_proc_path(parser)
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
+    )
+    return parser
+
+
+#: The program name in usage lines; ``zlens`` sets it.
+LINT_PROG = "zlens jcl lint"
+
+
+def render_reports(
+    reports: Sequence[FileReport], fmt: str, ok_message: str
+) -> dict[str, Any] | str:
+    """*reports* as the document :func:`zlens.core.output.emit` writes in
+    *fmt* (``text``, ``json`` or ``sarif``)."""
+    if fmt == "sarif":
+        return reports_to_sarif(reports)
+    if fmt == "json":
+        return reports_to_dict(reports)
+    return format_reports(reports, ok_message)
+
+
+def emit_or_error(
+    prog: str, document: Any, fmt: str, output: str | None, indent: int
+) -> int | None:
+    """:func:`~zlens.core.output.emit`; on an OS error (an unwritable
+    ``-o``), the usage-error status after printing it, else ``None``."""
+    try:
+        emit(document, fmt, output, indent)
+    except OSError as exc:
+        return usage_error(prog, str(exc))
+    return None
+
+
+def lint_main(argv: list[str] | None = None, prog: str | None = None) -> int:
+    """``zlens jcl lint PATH...``: lint files and directories (exit 0/1; 2 on a
+    bad configuration, a missing path, or nothing to lint). *prog* names the
+    command in usage lines (default :data:`LINT_PROG`)."""
+    parser = _build_lint_parser(prog)
+    args = parser.parse_args(argv)
+    prog = parser.prog
+    try:
+        config = lint_config_for(args, args.paths[0])
+    except (LintConfigError, OSError) as exc:
+        return usage_error(prog, str(exc))
+    missing = [p for p in args.paths if not Path(p).exists()]
+    if missing:
+        return usage_error(prog, f"file not found: {', '.join(missing)}")
+    bad_glob = glob_pattern_error(args.glob)
+    if bad_glob is not None:
+        return usage_error(prog, bad_glob)
+    reports = lint_paths(
+        args.paths,
+        pattern=args.glob,
+        config=config,
+        explode=args.explode,
+        proc_base_path=args.proc_path or None,
+        exclude=args.exclude,
+        extensions=args.extensions,
+    )
+    if not reports:
+        # A glob that matches nothing must not pass a CI run silently.
+        globs = ", ".join(repr(g) for g in args.glob or ["*"])
+        return usage_error(prog, f"no JCL files matching {globs}")
+    reports = filter_reports(reports, args.min_severity)
+    document = render_reports(reports, args.format, "OK - no lint findings.")
+    failed = emit_or_error(prog, document, args.format, args.output, args.indent)
+    return failed if failed is not None else exit_code(reports, config.fail_on)
+
+
+__all__ = [
+    "FileReport",
+    "as_finding",
+    "emit_or_error",
+    "exit_code",
+    "filter_reports",
+    "finding_to_dict",
+    "format_reports",
+    "iter_source_files",
+    "lint_config_for",
+    "lint_main",
+    "lint_paths",
+    "render_reports",
+    "reports_to_dict",
+    "reports_to_sarif",
+    "resolve_lint_config",
+    "validate_paths",
+]

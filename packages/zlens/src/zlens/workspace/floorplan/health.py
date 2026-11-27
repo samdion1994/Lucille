@@ -1,0 +1,290 @@
+"""The map's Health panel: what the scan (and, with ``--lint``, zlens cobol
+lint) found worth a look.
+
+Each issue follows floorplan's shape: ``id``, ``kind``, ``severity``
+(``high`` / ``medium`` / ``low``), ``title``, ``detail``, ``items`` (map
+references), ``notes`` (per reference), ``locations`` (file and line) and
+``fix`` (a request to paste into an agent; the read-only map hides it).
+
+From the scan: members that did not parse fully, copybooks and programs
+named in the code but not in the repository, and CALLs through a variable
+the scan could not resolve. From lint: one issue per rule with error or
+warning findings, on programs read without their copybooks, so the rules
+that need the copybooks' data names (undefined and unused names) are left
+out for programs that COPY anything.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from zlens.workspace.floorplan.scan_data import ScanData, ScanFile
+
+logger = logging.getLogger(__name__)
+
+#: References and locations listed per issue, at most.
+MAX_ITEMS = 40
+#: Lint severities that become issues, and the Health severity of each.
+LINT_SEVERITY = {"error": "high", "warning": "medium"}
+#: Lint rules that need the copybooks' data names to be right.
+NEEDS_COPYBOOKS = frozenset({"undefined-name", "unused-variables", "uninitialized"})
+
+
+@dataclass
+class _Issue:
+    id: str
+    kind: str
+    severity: str
+    title: str
+    detail: str
+    fix: str
+    notes: dict[str, list[str]] = field(default_factory=dict)
+    locations: list[dict[str, Any]] = field(default_factory=list)
+
+    def add(self, path: str, note: str, line: int | None) -> None:
+        ref = f"f:{path}"
+        if ref not in self.notes and len(self.notes) >= MAX_ITEMS:
+            return
+        listed = self.notes.setdefault(ref, [])
+        if note not in listed and len(listed) < 8:
+            listed.append(note)
+        if len(self.locations) < MAX_ITEMS:
+            self.locations.append({"file": path, "line": line or 1})
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "severity": self.severity,
+            "title": self.title,
+            "detail": self.detail,
+            "items": list(self.notes),
+            "notes": {ref: "; ".join(notes) for ref, notes in self.notes.items()},
+            "locations": self.locations,
+            "fix": self.fix,
+        }
+
+
+_NOT_EXPANDED = re.compile(r"^COPY ([A-Z0-9@#$-]+) was not expanded", re.IGNORECASE)
+
+
+def supplied_copies_only(scan: ScanData) -> set[int]:
+    """Members read in full but for copybooks no application repository
+    holds: those IBM or a vendor ships (DFHAID, DFHBMSCA, SQLCA, the MQ
+    CMQ* members) and the symbolic maps the BMS assembly generates from a
+    map in the repository. Nothing the map draws is missing from them."""
+    maps = {f.name.upper() for f in scan.files if f.kind == "bms"}
+    supplied: dict[int, set[str]] = defaultdict(set)
+    unresolved: set[int] = set()
+    for link in scan.links:
+        if link.type != "includes":
+            continue
+        if link.resolution == "system":
+            supplied[link.source_id].add(link.target_name.upper())
+        elif link.resolution == "unresolved":
+            if link.target_name.upper() in maps:
+                supplied[link.source_id].add(link.target_name.upper())
+            else:
+                unresolved.add(link.source_id)
+    out = set()
+    for f in scan.files:
+        found = _NOT_EXPANDED.match(f.error or "")
+        if f.parse_status != "partial" or found is None or f.id in unresolved:
+            continue
+        name = found.group(1).upper()
+        if name in supplied[f.id] or name in maps:
+            out.add(f.id)
+    return out
+
+
+def _supplied_issue(scan: ScanData, ids: set[int]) -> _Issue | None:
+    if not ids:
+        return None
+    issue = _Issue(
+        "scan:supplied-copybooks",
+        "supplied-copybooks",
+        "low",
+        f"{len(ids)} program(s) copy IBM-supplied or generated copybooks",
+        "These programs COPY members no application repository holds: those "
+        "IBM or a vendor ships with CICS, DB2 or MQ (DFHAID, DFHBMSCA, SQLCA, "
+        "CMQV...) and the symbolic maps generated from a BMS map. That is "
+        "normal. zlens read the rest of each program, so its calls, screens "
+        "and data use are on the map.",
+        "Nothing to fix. If you want these copybooks' fields in the map too, "
+        "point zlens at the CICS, DB2 or MQ macro libraries.",
+    )
+    for f in scan.files:
+        if f.id in ids:
+            issue.add(f.path, f.error, 1)
+    return issue
+
+
+def _parse_issue(files: Iterable[ScanFile], fine: set[int]) -> _Issue | None:
+    broken = [f for f in files if f.parse_status != "ok" and f.id not in fine]
+    if not broken:
+        return None
+    issue = _Issue(
+        "scan:parse",
+        "parse",
+        "medium",
+        f"{len(broken)} member(s) could not be read completely",
+        "zlens could not parse these members in full, so their calls, copies "
+        "and data use may be missing from the map.",
+        "Look at the zlens scan errors for these members and tell me whether "
+        "each is a real syntax problem, a missing copybook or a dialect zlens "
+        "does not handle yet. Do not change the source.",
+    )
+    for f in broken:
+        issue.add(f.path, f.error or f.parse_status, 1)
+    return issue
+
+
+def _missing_issue(
+    scan: ScanData, by_id: dict[int, ScanFile], target_kind: str
+) -> _Issue | None:
+    word = "copybook" if target_kind == "copybook" else "program"
+    maps = {f.name.upper() for f in scan.files if f.kind == "bms"}
+    links = [
+        link
+        for link in scan.links
+        if link.resolution == "unresolved"
+        and link.target_kind == target_kind
+        and link.source_id in by_id
+        # a symbolic map: the BMS assembly generates it from the map here
+        and not (word == "copybook" and link.target_name.upper() in maps)
+    ]
+    if not links:
+        return None
+    names = sorted({link.target_name for link in links})
+    issue = _Issue(
+        f"scan:missing-{word}",
+        f"missing-{word}",
+        "medium" if word == "copybook" else "low",
+        f"{len(names)} {word}(s) named in the code are not in the repository",
+        f"These {word}s are {'copied' if word == 'copybook' else 'called'} but "
+        f"no member defines them: {', '.join(names[:20])}"
+        f"{', ...' if len(names) > 20 else ''}. "
+        + (
+            "A program that copies one cannot be compiled from this checkout."
+            if word == "copybook"
+            else "They may live in another library or be vendor modules."
+        ),
+        f"For each {word} the map lists as not in the repository, find where it "
+        "comes from (another library, a vendor product, a renamed member) and "
+        "tell me; do not create stand-ins.",
+    )
+    for link in links:
+        issue.add(by_id[link.source_id].path, link.target_name, link.line)
+    return issue
+
+
+def _dynamic_issue(scan: ScanData, by_id: dict[int, ScanFile]) -> _Issue | None:
+    links = [
+        link
+        for link in scan.links
+        if link.type == "calls"
+        and link.target_kind == "variable"
+        and link.source_id in by_id
+    ]
+    if not links:
+        return None
+    issue = _Issue(
+        "scan:dynamic-call",
+        "dynamic-call",
+        "low",
+        f"{len(links)} CALL(s) through a variable the scan could not follow",
+        "The program to call is held in a data item whose value the scan could "
+        "not work out, so these calls are missing from the map.",
+        "For each dynamic CALL listed, find which programs the variable can "
+        "name (zlens cobol analyze dynamic-calls helps) and tell me.",
+    )
+    for link in links:
+        issue.add(by_id[link.source_id].path, f"CALL {link.target_name}", link.line)
+    return issue
+
+
+#: (path, source text) -> [(rule, severity, message, line)].
+LintFn = Callable[[str, str], list[tuple[str, str, str, int | None]]]
+
+
+def cobol_lint(path: str, text: str) -> list[tuple[str, str, str, int | None]]:
+    """zlens cobol lint's findings for one program, read without its
+    copybooks; [] when it does not parse."""
+    from zlens.cobol import api as cobol_api
+
+    try:
+        result = cobol_api.parse_cobol(text, filename=path)
+        if result.ast is None:
+            return []
+        report = cobol_api.LintAnalyzer().analyze(result.ast)
+    except Exception:  # noqa: BLE001 - one program's lint never stops the map
+        logger.debug("cobol lint failed for %s", path, exc_info=True)
+        return []
+    return [
+        (f.rule, f.severity, f.message, f.location.line if f.location else None)
+        for f in report.findings
+    ]
+
+
+def _lint_issues(scan: ScanData, root: Path, lint: LintFn) -> list[_Issue]:
+    copies = {link.source_id for link in scan.links if link.type == "includes"}
+    by_rule: dict[str, _Issue] = {}
+    counts: dict[str, int] = defaultdict(int)
+    for f in scan.files:
+        if f.kind != "program" or f.language != "cobol":
+            continue
+        try:
+            text = (root / f.path).read_text("utf-8", errors="replace")
+        except OSError:
+            continue
+        for rule, severity, message, line in lint(f.path, text):
+            if severity not in LINT_SEVERITY:
+                continue
+            if f.id in copies and rule in NEEDS_COPYBOOKS:
+                continue
+            issue = by_rule.get(rule)
+            if issue is None:
+                issue = by_rule[rule] = _Issue(
+                    f"lint:{rule}",
+                    "lint",
+                    LINT_SEVERITY[severity],
+                    f"Lint: {rule}",
+                    f"zlens cobol lint's {rule} rule.",
+                    f"Run zlens cobol lint --rules {rule} on the programs listed "
+                    "and fix what it reports, one program at a time.",
+                )
+            elif LINT_SEVERITY[severity] == "high":
+                issue.severity = "high"
+            counts[rule] += 1
+            issue.add(f.path, message, line)
+    for rule, issue in by_rule.items():
+        issue.title = f"Lint: {rule} ({counts[rule]} finding(s))"
+    return list(by_rule.values())
+
+
+def build_health(
+    scan: ScanData, root: Path, lint: LintFn | None = None
+) -> dict[str, Any]:
+    """The graph's ``health``: the scan's findings, and lint's when *lint*
+    is given (see :func:`cobol_lint`)."""
+    by_id = {f.id: f for f in scan.files}
+    fine = supplied_copies_only(scan)
+    found = [
+        _parse_issue(scan.files, fine),
+        _supplied_issue(scan, fine),
+        _missing_issue(scan, by_id, "copybook"),
+        _missing_issue(scan, by_id, "program"),
+        _dynamic_issue(scan, by_id),
+    ]
+    issues = [i for i in found if i is not None]
+    if lint is not None:
+        issues += _lint_issues(scan, root, lint)
+    order = {"high": 0, "medium": 1, "low": 2}
+    issues.sort(key=lambda i: (order[i.severity], i.id))
+    return {"issues": [i.as_json() for i in issues]}

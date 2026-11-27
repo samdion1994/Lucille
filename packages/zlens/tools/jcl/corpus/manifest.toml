@@ -1,0 +1,173 @@
+# JCL corpus for the parser-harness census check (`harness run`).
+#
+# Nothing fetched is vendored: `harness fetch` clones each source at its
+# pinned commit into `.corpus/` (git-ignored), and `harness run` reads it from
+# there. Only sources whose licence allows redistribution and modification
+# are listed. The fetched sources are the same repositories, at the same
+# commits, as zlens cobol's COBOL corpus, so one cache can serve both.
+#
+# Fields: see parser-harness's `manifest.py`. `programs` lists JCL members;
+# a file that holds neither a JOB nor a PROC statement is skipped.
+
+language = "jcl"
+
+[[source]]
+id = "jcl-parser-real-world"
+local = "tests/fixtures/real_world"
+licence = "Unlicense"   # pulled verbatim from github.com/metalbobinou/JCL-examples
+dialect = "zos"
+programs = ["*.jcl"]
+
+[[source]]
+id = "metalbobinou-jcl-examples"
+repo = "https://github.com/metalbobinou/JCL-examples"
+commit = "9ceb032b4469af7e0da7395638299312a16c43ee"
+licence = "Unlicense"
+dialect = "zos"
+programs = ["**/*.jcl", "**/*.JCL"]
+
+[[source]]
+id = "jcl-parser-samples"
+local = "tests/fixtures/sample_jcl"
+licence = "AGPL-3.0-or-later"
+dialect = "zos"
+programs = ["*.jcl"]
+# error_*.jcl are deliberately invalid: they are reported, and expected to be
+# `errors`, not clean.
+
+[[source]]
+id = "jcl-parser-proclibs"
+local = "tests/fixtures/proclibs"
+licence = "AGPL-3.0-or-later"
+dialect = "zos"
+programs = ["**/*.jcl"]
+
+[[source]]
+id = "carddemo"
+repo = "https://github.com/aws-samples/aws-mainframe-modernization-carddemo"
+commit = "59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl", "**/*.JCL", "**/*.prc", "**/*.PRC", "**/*.proc"]
+
+[[source]]
+id = "cics-genapp"
+repo = "https://github.com/cicsdev/cics-genapp"
+commit = "f6f3f4b2580d31b7d8dcc31ce3e3676f4cceaaaa"
+licence = "EPL-2.0"
+dialect = "zos"
+programs = ["base/cntl/*.jcl", "base/cntl/*.JCL"]
+
+[[source]]
+id = "cobol-programming-course"
+repo = "https://github.com/openmainframeproject/cobol-programming-course"
+commit = "780b1c9624e066b9d784a738896e493282c5fbf4"
+licence = "CC-BY-4.0"
+dialect = "zos"
+programs = ["**/*.jcl", "**/*.JCL"]
+
+[[source]]
+id = "zopeneditor-sample"
+repo = "https://github.com/IBM/zopeneditor-sample"
+commit = "8f9835308de6159eb54f226041d5f81a780cb8eb"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["JCL/*.jcl", "JCLLIB/*.jcl", "JCLPROC/*.jcl"]
+
+[[source]]
+id = "dbb"
+repo = "https://github.com/IBM/dbb"
+commit = "251b47505d19601feba13a5a99f8f537bbea4f25"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl", "**/*.JCL"]
+
+# Added 2026-11-15 (parser-harness "more programs" round): build, install and
+# batch JCL from IBM's CICS and z/OS samples, zECS, Zowe and the z/OS Ansible
+# samples, at the same commits as zlens cobol's COBOL corpus where both use a
+# repository. Template members ({{ ... }} or #name placeholders) are left out.
+
+[[source]]
+id = "bank-of-z"
+repo = "https://github.com/IBM/Bank-of-Z"
+commit = "568421969f860beffdcbd4451009d6956e3ecfce"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl"]
+
+[[source]]
+id = "cics-cbsa"
+repo = "https://github.com/cicsdev/cics-banking-sample-application-cbsa"
+commit = "417334533178ab6e753cc64b0e0e5cf0b4952704"
+licence = "EPL-2.0"
+dialect = "zos"
+programs = ["etc/**/*.jcl"]
+
+[[source]]
+id = "zecs"
+repo = "https://github.com/walmartlabs/zECS"
+commit = "6d6bcbbc89c9be086a58cb7ad2ff4d702e873d02"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["JCL/*.jcl"]
+
+[[source]]
+id = "ibm-z-zos"
+repo = "https://github.com/IBM/IBM-Z-zOS"
+commit = "bc3b0470f7ccaab0de5f2bc6802534af660b146e"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl", "**/*.JCL"]
+
+[[source]]
+id = "z-ansible-samples"
+repo = "https://github.com/IBM/z_ansible_collections_samples"
+commit = "c2dfce3181b37469d1bf03ef4a84d5b4bddb04f2"
+licence = "Apache-2.0"
+dialect = "zos"
+# *.j2 members are Jinja templates, not JCL until rendered; so are the
+# members excluded here, which hold {{ ... }} placeholders.
+programs = ["**/*.jcl"]
+exclude = ["z_system_automation/zos_debugger_install_config_automation/JCLS/*.jcl", "zos_subsystems/ims/ims_provisioning/roles/*/*/*.jcl"]
+
+[[source]]
+id = "zowe-install-packaging"
+repo = "https://github.com/zowe/zowe-install-packaging"
+commit = "07c2f91fdbb0811f235fb281da8b14350b8ed75d"
+licence = "EPL-2.0"
+dialect = "zos"
+programs = ["**/*.jcl"]
+# smpe/bld members are build templates with #volser-style placeholders.
+exclude = ["smpe/bld/*.jcl"]
+
+[[source]]
+id = "zosconnect-apirequester"
+repo = "https://github.com/zosconnect/zosconnect-sample-cobol-apirequester"
+commit = "d4fa75e7c57a99b84efabf1b35d2eb5dc8724485"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl"]
+
+[[source]]
+id = "zosconnect-wola-batch"
+repo = "https://github.com/zosconnect/zosconnect-sample-wola-batch"
+commit = "c9b208bb18f7e5079cfd07e88d40ac2ac501448e"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl"]
+
+[[source]]
+id = "zos-cweb-toolkit"
+repo = "https://github.com/IBM/zOS-Client-Web-Enablement-Toolkit"
+commit = "5117ca15e45eb77e39f0b80a421b0d6c7e3c79e3"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl"]
+
+[[source]]
+id = "stocktrader-cash-account"
+repo = "https://github.com/IBMStockTrader/cash-account-cobol"
+commit = "c35db0d1f283367109bcd5dfadd76560cf53b2dc"
+licence = "Apache-2.0"
+dialect = "zos"
+programs = ["**/*.jcl"]

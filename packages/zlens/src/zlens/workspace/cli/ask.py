@@ -1,0 +1,675 @@
+"""``ask`` and ``init``: get an AI agent to the right command without choosing.
+
+In parser-eval, agents that ran the command answering the question were
+exact; the misses came from agents that read the source instead. These two
+subcommands take the choice away:
+
+* ``zlens ask QUESTION`` finds the COBOL data names, datasets and
+  programs a plain question spells, runs the command that answers it
+  (``reach``, ``change-scope``, ``data-items``, ``dead-code``) and prints
+  each command with its output. ``--hook`` reads a Claude Code
+  ``UserPromptSubmit`` event instead, so the answer is in the agent's context
+  before its first turn (the plugin's ``hooks/hooks.json``). A question
+  that names a dataset but no data item gets zlens jcl's lineage of the
+  job stream instead: the dataset's writer and reader steps with every PROC,
+  symbol, SET and INCLUDE resolved, and the job dependencies.
+* ``zlens init`` writes the question-to-command table, with this
+  checkout's folders filled in, into ``AGENTS.md`` and ``CLAUDE.md`` (between
+  markers, so it can be rerun), and a ``zlens.toml`` naming the copybook
+  folders when there is none.
+
+Matching is exact: a data name counts only when some program or copybook
+declares it with a PICTURE, a dataset only when some JCL step codes it. A
+question that spells neither gets nothing, never a guess.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from zlens.cobol.api import QUESTIONS_HELP as QUESTIONS
+from zlens.cobol.api import (
+    ConfigError,
+    Layout,
+    ProjectConfig,
+    Subparsers,
+    code_area,
+    discover_layout,
+    is_fixed_comment_line,
+    load_project_config,
+    sequence_area,
+)
+from zlens.core.source_io import read_source
+from zlens.jcl.api import has_job_card
+
+#: Lines of each command's output kept in an ``ask`` answer.
+DEFAULT_MAX_LINES = 80
+
+_DECL = re.compile(
+    r"^\s*(0[1-9]|[1-4][0-9]|77)\s+([A-Z][A-Z0-9-]*)\b(.*)$", re.IGNORECASE
+)
+_PIC = re.compile(r"\bPIC(TURE)?\b", re.IGNORECASE)
+_DSN = re.compile(r"\bDSN(?:AME)?=([A-Z0-9$#@&.()+-]+)", re.IGNORECASE)
+_DISP = re.compile(r"\bDISP=\(?([A-Z]+)", re.IGNORECASE)
+# A COBOL data name or dataset name: two or more parts joined by - or .
+_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:[-.][A-Z0-9]+)+", re.IGNORECASE)
+_OFFSETS = re.compile(r"\boffsets?\b|\bbytes?\b|\blength of\b|record length", re.I)
+_DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
+# A dataset name: two or more qualifiers joined by dots
+_DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
+
+MARK_START = "<!-- zlens init: start -->"
+MARK_END = "<!-- zlens init: end -->"
+
+
+# -- what the checkout declares ---------------------------------------------
+
+
+def _code_lines(text: str) -> Iterable[str]:
+    """Columns 8-72 of each non-comment line of a fixed-format member; the
+    whole line when the member does not look fixed-format."""
+    lines = text.splitlines()
+    fixed = sum(
+        1 for ln in lines if len(ln) > 6 and sequence_area(ln).strip().isdigit()
+    ) or (sum(1 for ln in lines if ln.startswith("       ")) > len(lines) // 3)
+    for line in lines:
+        if not fixed:
+            if line.lstrip().startswith("*>"):
+                continue
+            yield line
+            continue
+        if is_fixed_comment_line(line):
+            continue
+        yield code_area(line)
+
+
+def _read(path: str) -> str:
+    try:
+        return read_source(path)
+    except OSError:
+        return ""
+
+
+def _members(layout: Layout) -> list[str]:
+    copybooks = [
+        os.path.join(d, n)
+        for d in layout.copybook_dirs
+        if os.path.isdir(d)
+        for n in sorted(os.listdir(d))
+        if os.path.isfile(os.path.join(d, n))
+    ]
+    return [*layout.programs, *copybooks]
+
+
+@dataclass
+class Checkout:
+    """What a question can be matched against."""
+
+    layout: Layout
+    #: Data names declared with a PICTURE (elementary items).
+    fields: set[str] = field(default_factory=set)
+    #: Every dataset name a JCL member codes, and those a step reads.
+    datasets: set[str] = field(default_factory=set)
+    read_datasets: set[str] = field(default_factory=set)
+
+    @classmethod
+    def scan(cls, layout: Layout) -> Checkout:
+        out = cls(layout)
+        for path in _members(layout):
+            for text in _code_lines(_read(path)):
+                m = _DECL.match(text)
+                if m and _PIC.search(m.group(3)):
+                    out.fields.add(m.group(2).upper())
+        for path in [*layout.jcl, *layout.procs]:
+            for line in _read(path).splitlines():
+                if line.startswith("//*"):
+                    continue
+                for m in _DSN.finditer(line):
+                    dsn = m.group(1).upper()
+                    out.datasets.add(dsn)
+                    disp = _DISP.search(line)
+                    if disp is None or disp.group(1).upper() in ("SHR", "OLD", "MOD"):
+                        out.read_datasets.add(dsn)
+        return out
+
+    def rel(self, path: str) -> str:
+        # "/" on every OS: these go into commands and zlens.toml.
+        return os.path.relpath(path, self.layout.root).replace(os.sep, "/")
+
+    def copybook_argv(self, config: ProjectConfig | None = None) -> list[str]:
+        """``--copybook-path D`` for each copybook folder the scan found,
+        unless the config (*config*, the one ``--config`` named, else the
+        root's ``zlens.toml``) already names the copybook path (a flag would
+        replace it). Without them a checkout with no ``zlens.toml`` matches
+        a copybook field here but the command it runs finds no declaration
+        (#955)."""
+        if config is None:
+            try:
+                config = load_project_config(Path(self.layout.root))
+            except ConfigError:
+                config = None
+        if config is not None and config.copybook_path:
+            return []
+        out: list[str] = []
+        for d in self.layout.copybook_dirs:
+            out += ["--copybook-path", self.rel(d)]
+        return out
+
+    def program_dirs(self) -> list[str]:
+        return sorted({self.rel(os.path.dirname(p)) for p in self.layout.programs})
+
+    def jcl_dirs(self) -> list[str]:
+        return sorted({self.rel(os.path.dirname(p)) for p in self.layout.jcl})
+
+    def job_dirs(self) -> list[str]:
+        """Folders holding a member with a JOB card (not PROC or INCLUDE
+        libraries)."""
+        return sorted(
+            {
+                self.rel(os.path.dirname(p))
+                for p in self.layout.jcl
+                if has_job_card(_read(p))
+            }
+        )
+
+    def proc_base(self) -> str | None:
+        """The ``--proc-path`` for zlens jcl: the folder holding the JCLLIB
+        libraries (``BASE/SYS1.PROCLIB/MEMBER.jcl``), else the folder of the
+        JOB-less members."""
+        libs = {
+            os.path.dirname(p)
+            for p in [*self.layout.jcl, *self.layout.procs]
+            if not has_job_card(_read(p))
+        }
+        if not libs:
+            return None
+        lib = sorted(libs)[0]
+        base = os.path.dirname(lib) if "." in os.path.basename(lib) else lib
+        return self.rel(base)
+
+
+# -- routing ----------------------------------------------------------------
+
+
+def plan(
+    question: str, checkout: Checkout, config: ProjectConfig | None = None
+) -> list[list[str]]:
+    """The zlens cobol commands (argv without the program name) that answer
+    *question*, or ``[]`` when it names nothing this checkout declares.
+    *config*: the one ``--config`` / ``--no-config`` chose, else the root's."""
+    names = list(dict.fromkeys(t.upper() for t in _NAME.findall(question)))
+    words = {w.upper() for w in re.findall(r"[\w$#@-]+", question)}
+    programs = [
+        p
+        for p in checkout.layout.programs
+        if Path(p).stem.upper() in words or checkout.rel(p) in question
+    ]
+    if programs and _OFFSETS.search(question):
+        return [["data-items", checkout.rel(p), "--format", "text"] for p in programs]
+    if programs and _DEAD.search(question):
+        return [["dead-code", checkout.rel(p), "--format", "text"] for p in programs]
+    fields = [n for n in names if n in checkout.fields]
+    starts = [n for n in names if n in checkout.read_datasets]
+    src, jcl = checkout.program_dirs(), checkout.jcl_dirs()
+    copy = checkout.copybook_argv(config) if fields else []
+    cmds: list[list[str]] = []
+    for name in fields:
+        if starts and src and jcl:
+            for dsn in starts:
+                cmds.append(
+                    ["reach", name, *src, "--jcl", *jcl, "--dataset", dsn]
+                    + [*copy, "--format", "text"]
+                )
+        else:
+            cmds.append(
+                ["change-scope", name, "--root", ".", *copy, "--format", "text"]
+            )
+    return cmds
+
+
+#: How each planned command is spelled on the ``zlens`` command line.
+_SHOWN = {
+    "data-items": "analyze data-items",
+    "dead-code": "analyze dead-code",
+    "reach": "analyze reach",
+    "change-scope": "analyze change-scope",
+}
+
+
+def shown(argv: Sequence[str]) -> str:
+    """*argv* (a zlens.cobol subcommand line, after any leading
+    ``--config FILE`` / ``--no-config``) as the user would type it."""
+    lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0
+    flags, rest = list(argv[:lead]), list(argv[lead:])
+    return "zlens cobol " + " ".join([*flags, _SHOWN.get(rest[0], rest[0]), *rest[1:]])
+
+
+def jcl_shown(argv: Sequence[str]) -> str:
+    """A :func:`lineage_argv` entry (``DIR lineage ...``) as the user would
+    type it: ``zlens jcl analyze lineage DIR ...``."""
+    return "zlens jcl analyze lineage " + " ".join([argv[0], *argv[2:]])
+
+
+def _clip(text: str, limit: int) -> str:
+    lines = text.rstrip().splitlines()
+    if limit <= 0 or len(lines) <= limit:
+        return "\n".join(lines)
+    more = len(lines) - limit
+    return "\n".join([*lines[:limit], f"... ({more} more lines; run it yourself)"])
+
+
+def run_command(
+    argv: Sequence[str], root: str, config_flags: Sequence[str] = ()
+) -> tuple[int, str]:
+    """Run one zlens cobol subcommand in *root* (with *config_flags*, the
+    ``--config FILE`` / ``--no-config`` ask itself was given, #102);
+    ``(exit status, output)``."""
+    try:
+        done = subprocess.run(
+            # -P: the cwd is the analysed tree; never import Python planted there (#150).
+            [sys.executable, "-P", "-m", "zlens.cobol", *config_flags, *argv],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+    return done.returncode, done.stdout + (done.stderr if done.returncode else "")
+
+
+def lineage_argv(checkout: Checkout) -> list[list[str]]:
+    """``zlens jcl analyze lineage DIR`` (argv after the program name) for each
+    folder of jobs, with ``--proc-path`` when there are PROC libraries."""
+    base = checkout.proc_base()
+    extra = ["--proc-path", base] if base else []
+    return [[d, "lineage", *extra] for d in checkout.job_dirs()]
+
+
+def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
+    """The writer and reader steps of *datasets* and the job dependencies,
+    from ``zlens jcl analyze lineage DIR --json``; ``''`` when none of them is there."""
+    by_name = {
+        str(d.get("dataset")): d
+        for d in data.get("datasets", []) or []  # type: ignore[attr-defined]
+        if isinstance(d, dict)
+    }
+    found = [by_name[n] for n in datasets if n in by_name]
+    if not found:
+        return ""
+    lines = []
+    for d in found:
+        lines.append(f"Dataset {d['dataset']}:")
+        for role in ("writers", "readers"):
+            for use in d.get(role, []) or []:
+                lines.append(
+                    f"  {role[:-1]:<6} job {Path(str(use.get('job'))).stem} "
+                    f"step {use.get('step')} DD {use.get('dd')} DISP={use.get('disp')}"
+                )
+    lines.append("Job dependencies (producer -> consumer: datasets):")
+    for dep in data.get("dependencies", []) or []:  # type: ignore[attr-defined]
+        lines.append(
+            f"  {Path(str(dep.get('producer'))).stem} -> "
+            f"{Path(str(dep.get('consumer'))).stem}: "
+            + ", ".join(dep.get("datasets", []) or [])
+        )
+    return "\n".join(lines)
+
+
+def _jcl_lineage(question: str, checkout: Checkout, root: str, max_lines: int) -> str:
+    """zlens jcl's lineage for the datasets *question* names, or ``''``."""
+    names = list(dict.fromkeys(_DATASET.findall(question.upper())))
+    if not names:
+        return ""
+    parts = []
+    for argv in lineage_argv(checkout):
+        try:
+            done = subprocess.run(
+                [sys.executable, "-P", "-m", "zlens.jcl", *argv, "--json"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+            data = json.loads(done.stdout)
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            continue
+        text = _lineage_text(data, names) if isinstance(data, dict) else ""
+        if text:
+            parts.append(f"$ {jcl_shown(argv)}\n{_clip(text, max_lines)}")
+    return "\n\n".join(parts)
+
+
+def answer(
+    question: str,
+    root: str,
+    max_lines: int = DEFAULT_MAX_LINES,
+    config: ProjectConfig | None = None,
+) -> str:
+    """Each planned command with its output; ``''`` when none applies or
+    none found its start. A question that names no data item but names a
+    dataset of the job stream gets zlens jcl's lineage for it."""
+    checkout = Checkout.scan(discover_layout(root))
+    parts = []
+    planned = plan(question, checkout, config)
+    flags = config_flags(config)
+    for planned_argv in planned:
+        status, out = run_command(planned_argv, root, flags)
+        # Shown with the config it ran with, so rerunning it agrees.
+        argv = [*flags, *planned_argv]
+        if not out.strip():
+            continue
+        if status not in (0, 2):
+            # The question did name something this checkout declares: say
+            # the command failed rather than that nothing matched (#955).
+            parts.append(
+                f"$ {shown(argv)}\n"
+                f"(the command failed with exit status {status}; its output "
+                f"follows)\n{_clip(out, max_lines)}"
+            )
+            continue
+        parts.append(f"$ {shown(argv)}\n{_clip(out, max_lines)}")
+    if not planned and checkout.layout.jcl:
+        lineage = _jcl_lineage(question, checkout, root, max_lines)
+        if lineage:
+            parts.append(lineage)
+    return "\n\n".join(parts)
+
+
+def config_flags(config: ProjectConfig | None) -> list[str]:
+    """The flags that hand *config* (an explicit choice; None: none made)
+    to a child command: ``--config FILE``, or ``--no-config`` for the empty
+    config ``--no-config`` gives."""
+    if config is None:
+        return []
+    if config.source is None:
+        return ["--no-config"]
+    return ["--config", str(Path(config.source).resolve())]
+
+
+HOOK_PREAMBLE = (
+    "zlens cobol ran the command that answers this question before you "
+    "started. It is exact parser output: COPY REPLACING applied, values "
+    "followed through every job step and SQL key, file:line evidence under "
+    "'because'; for JCL, every PROC, nested PROC, symbol, SET and INCLUDE "
+    "resolved. A field marked * changes in some of its bytes, and counts. An "
+    "empty result is an answer: no path exists. Check the evidence against the "
+    "source if you need to; do not redo the analysis by hand.\n\n"
+)
+
+
+def _hook_prompt() -> tuple[str, str | None]:
+    """``(prompt, cwd)`` of the UserPromptSubmit event on stdin."""
+    try:
+        event = json.load(sys.stdin)
+    except (json.JSONDecodeError, ValueError):
+        return "", None
+    if not isinstance(event, dict):
+        return "", None
+    cwd = event.get("cwd")
+    return str(event.get("prompt") or ""), (str(cwd) if cwd else None)
+
+
+def _explicit_config(args: argparse.Namespace) -> ProjectConfig | None:
+    """The config ``--config`` / ``--no-config`` chose, or None."""
+    if not getattr(args, "_config_explicit", False):
+        return None
+    config = getattr(args, "_project_config", None)
+    return config if isinstance(config, ProjectConfig) else None
+
+
+def _cmd_ask(args: argparse.Namespace) -> None:
+    if args.hook:
+        prompt, cwd = _hook_prompt()
+        root = args.root or cwd or os.getcwd()
+        try:
+            found = (
+                answer(prompt, root, args.max_lines, _explicit_config(args))
+                if prompt
+                else ""
+            )
+        except Exception as exc:  # never block or break the agent's turn
+            print(f"zlens ask --hook: {exc}", file=sys.stderr)
+            return
+        if found:
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit",
+                            "additionalContext": HOOK_PREAMBLE + found,
+                        }
+                    }
+                )
+            )
+        return
+    question = " ".join(args.question)
+    if not question:
+        print("zlens ask: give a question (or --hook)", file=sys.stderr)
+        sys.exit(2)
+    root = args.root or os.getcwd()
+    found = answer(question, root, args.max_lines, _explicit_config(args))
+    if not found:
+        print(
+            "zlens ask: the question names no data item, dataset or program "
+            "this checkout declares, so no command was run. Name the field (as "
+            "the program spells it) and the dataset, or pick a command from "
+            "`zlens cobol --help`."
+        )
+        return
+    print(found)
+
+
+# -- init ---------------------------------------------------------------------
+
+
+def _jcl_lines(checkout: Checkout) -> str:
+    """The zlens jcl lines of the block, for a checkout with jobs."""
+    argv = lineage_argv(checkout)
+    if not argv:
+        return ""
+    base = checkout.proc_base()
+    proc = f" --proc-path {base}" if base else ""
+    job = f"{argv[0][0]}/JOB.jcl"
+    return (
+        "JCL, with every PROC, nested PROC, symbol, SET and INCLUDE resolved:\n\n"
+        "```\n"
+        "  Who writes and reads a dataset; which jobs must run before a job?\n"
+        + "".join(f"      {jcl_shown(a)}   (--json for all of it)\n" for a in argv)
+        + "  Which steps, programs and datasets does one job run?\n"
+        f"      zlens jcl analyze {job} --explode{proc} --json\n"
+        "```\n\n"
+    )
+
+
+def routing_block(checkout: Checkout) -> str:
+    """The AGENTS.md / CLAUDE.md block: the --help question table with this
+    checkout's folders."""
+    src = " ".join(f"{d}/" for d in checkout.program_dirs()) or "src/"
+    jcl = " ".join(f"{d}/" for d in checkout.jcl_dirs()) or "jcl/"
+    table = QUESTIONS.replace("src/ --jcl jcl/", f"{src} --jcl {jcl}").replace(
+        "MEMBER src/", f"MEMBER {src}"
+    )
+    table = "\n".join(table.splitlines()[1:])  # drop the heading line
+    copy = ", ".join(f"`{checkout.rel(d)}/`" for d in checkout.layout.copybook_dirs)
+    return (
+        f"{MARK_START}\n"
+        "## COBOL analysis: run zlens cobol first\n\n"
+        "This checkout has COBOL programs"
+        + (" and JCL" if checkout.layout.jcl else "")
+        + ". Answer questions about them with `zlens cobol` (and `zlens jcl`) "
+        "before reading source by hand: the parser applies COPY REPLACING, "
+        "follows a value through every job step and SQL key, and cites "
+        "file:line evidence for each step. Read the source to check that "
+        'evidence, not to redo the analysis. `zlens ask "QUESTION"` '
+        "runs the command a plain question needs.\n\n"
+        "Which command answers which question:\n\n"
+        f"```\n{table.rstrip()}\n```\n\n"
+        + _jcl_lines(checkout)
+        + (f"Copybooks: {copy} (named in `zlens.toml`). " if copy else "")
+        + "`zlens cobol <command> --help` gives every flag. After editing a "
+        "program, copybook or JCL member, `zlens cobol check edits` lists the "
+        "references the edit broke.\n"
+        f"{MARK_END}\n"
+    )
+
+
+def _merge(existing: str, block: str) -> str:
+    if MARK_START in existing and MARK_END in existing:
+        head, rest = existing.split(MARK_START, 1)
+        tail = rest.split(MARK_END, 1)[1].lstrip("\n")
+        return head + block + (("\n" + tail) if tail else "")
+    sep = "" if not existing else ("\n" if existing.endswith("\n") else "\n\n")
+    return existing + sep + block
+
+
+def _config_toml(checkout: Checkout) -> str:
+    from zlens.core.config import dump_toml
+
+    paths = [checkout.rel(d) for d in checkout.layout.copybook_dirs]
+    project = {"copybook_path": paths} if paths else {}
+    return (
+        "# Written by `zlens init`: where copybooks live, for every\n"
+        "# zlens command run under this folder.\n\n"
+        + dump_toml({"cobol": {"version": 1, "project": project}})
+    )
+
+
+def _write(path: Path, root: Path, text: str) -> None:
+    """Write *text* to *path*, creating missing folders only inside *root*
+    (``--file .github/copilot-instructions.md`` in a checkout without
+    ``.github``); a missing folder outside it fails as before."""
+    parent = path.parent.resolve()
+    if parent.is_relative_to(root.resolve()):
+        parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _cmd_init(args: argparse.Namespace) -> None:
+    root = os.path.abspath(args.root or os.getcwd())
+    checkout = Checkout.scan(discover_layout(root))
+    if not checkout.layout.programs:
+        print(f"zlens init: no COBOL programs under {root}", file=sys.stderr)
+        sys.exit(2)
+    block = routing_block(checkout)
+    writes: list[tuple[str, str]] = []
+    for name in args.files or ["AGENTS.md", "CLAUDE.md"]:
+        path = os.path.join(root, name)
+        old = _read(path) if os.path.exists(path) else ""
+        new = _merge(old, block)
+        if new != old:
+            writes.append((path, new))
+    has_config = os.path.exists(os.path.join(root, "zlens.toml"))
+    if not has_config and not args.no_config_file:
+        writes.append((os.path.join(root, "zlens.toml"), _config_toml(checkout)))
+    for path, text in writes:
+        if args.dry_run:
+            print(f"--- would write {os.path.relpath(path, root)}\n{text}")
+            continue
+        try:
+            _write(Path(path), Path(root), text)
+        except OSError as exc:
+            print(f"zlens init: cannot write {path}: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print(f"wrote {os.path.relpath(path, root)}")
+    if not writes:
+        print("zlens init: everything is up to date")
+
+
+# -- parsers --------------------------------------------------------------------
+
+
+def _build_ask_parser(subparsers: Subparsers) -> None:
+    p = subparsers.add_parser(
+        "ask",
+        help="run the command a plain question needs (the fields, datasets and "
+        "programs it names) and print it with its output",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            '  zlens ask "If IN-COST of BATCH.ACCT.DAILY changes, which '
+            'fields of BATCH.ACCT.REPORT change?"\n'
+            '  zlens ask "What does widening CUST-BAL touch?"\n'
+            '  zlens ask "Byte offsets of the records in PAYROLL"\n'
+            "  zlens ask --hook     # Claude Code UserPromptSubmit hook\n"
+            "\n"
+            "A name counts only when a program or copybook declares it with a\n"
+            "PICTURE (a dataset: when a JCL step codes it). With --hook the\n"
+            "answer goes to the agent as context; nothing found prints nothing,\n"
+            "and a failure never blocks the prompt."
+        ),
+    )
+    p.add_argument("question", nargs="*", help="the question, in plain words")
+    p.add_argument(
+        "--hook",
+        action="store_true",
+        help="Read a Claude Code UserPromptSubmit event on stdin and print the "
+        "answer as additionalContext",
+    )
+    p.add_argument(
+        "--root",
+        metavar="DIR",
+        default=None,
+        help="Top of the checkout (default: the event's cwd, else the current "
+        "directory)",
+    )
+    p.add_argument(
+        "--max-lines",
+        type=int,
+        default=DEFAULT_MAX_LINES,
+        metavar="N",
+        help=f"Lines kept of each command's output (default {DEFAULT_MAX_LINES}; "
+        "0: all)",
+    )
+    p.set_defaults(func=_cmd_ask)
+
+
+def _build_init_parser(subparsers: Subparsers) -> None:
+    p = subparsers.add_parser(
+        "init",
+        help="write the question-to-command table into AGENTS.md / CLAUDE.md "
+        "(and a zlens.toml) so coding agents run zlens cobol first",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  zlens init                 # AGENTS.md, CLAUDE.md, zlens.toml\n"
+            "  zlens init --dry-run\n"
+            "  zlens init --file AGENTS.md\n"
+            "\n"
+            "The block sits between markers, so rerunning init refreshes it and\n"
+            "leaves the rest of each file alone. zlens.toml is written only when\n"
+            "there is none."
+        ),
+    )
+    p.add_argument(
+        "--root",
+        metavar="DIR",
+        default=None,
+        help="Top of the checkout (default: the current directory)",
+    )
+    p.add_argument(
+        "--file",
+        dest="files",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="Instruction file to write, relative to --root (repeatable; default: "
+        "AGENTS.md and CLAUDE.md)",
+    )
+    p.add_argument(
+        "--no-config-file",
+        action="store_true",
+        help="Do not write a zlens.toml",
+    )
+    p.add_argument("--dry-run", action="store_true", help="Print what would be written")
+    p.set_defaults(func=_cmd_init)

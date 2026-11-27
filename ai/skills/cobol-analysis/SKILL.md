@@ -1,0 +1,180 @@
+---
+name: cobol-analysis
+description: Answer questions about COBOL, JCL or copybook source by running the zlens cobol CLI instead of reading the source by eye. Use when a task involves a .cbl/.cob/.cpy/.jcl file or a mainframe checkout — "what does this program do", "is this paragraph used", "what breaks if I change this field", "decode this record image", "grade this codebase", "what are the byte offsets", or any edit to COBOL source that needs checking afterwards.
+---
+
+<!--
+Maintainer note: this file is the one source of the `cobol-analysis`
+skill. zlens ships it in the cobol-testing plugin and through `zlens mock
+skills install`, so keep it free of anything true only inside this repo.
+tests/cobol/unit/test_cobol_analysis_skill.py checks every command and flag
+it names against the real `zlens` CLI.
+-->
+
+# Analyzing COBOL with zlens cobol
+
+COBOL defeats the usual read-the-file approach in three specific ways, and
+each has a subcommand that answers it exactly:
+
+* **A program does not fit in context.** 20,000 lines is ordinary. Reading the
+  first 500 tells you nothing about the branch that matters.
+* **The facts are not local.** A paragraph's meaning lives in a DATA DIVISION
+  entry 4,000 lines above it, in a copybook that is not in the file, and in a
+  JCL DD card in another directory.
+* **Byte math is exact and unforgiving.** `PIC S9(7)V99 COMP-3` occupies 5
+  bytes, packed, with the sign in the low nibble. Do not derive this by hand;
+  `data-items` and `decode` already know.
+
+So: **run the tool, cite its output, and read its caveats.** Prefer a
+subcommand over reading source whenever one covers the question.
+
+## Setup
+
+When a `cobol` MCP server is connected (`zlens mcp`), prefer its
+tools for those questions (`program_brief` first, then `explain_symbol`,
+`callers_of`, `record_layout`, `lint` and `read_source`; across programs,
+`codebase_overview`, `callers_of` with a program name, `impact_of_change`,
+`change_scope`,
+`value_reach` and `where_from`): they answer from cached parses, cite every fact as
+`file:line` on disk, and list what they could not check under `caveats`.
+
+The CLI is `zlens` (`pip install 'zlens @ git+https://github.com/Landparty/zlens#subdirectory=packages/zlens'`; from a checkout, `uv sync
+--all-packages`). Check with `zlens --version`. Every subcommand below is a
+`zlens cobol` subcommand, and the same install also gives `zlens mock`.
+
+Copybooks are the usual reason a run is incomplete. Pass `--copybook-path DIR`
+(repeatable), or rely on a `zlens.toml` at the project root, which every
+subcommand reads; `zlens config` reports which file is in effect and
+what it changed. In a file holding several `PROGRAM-ID`s, analyzers are
+program-scoped: `--program NAME` picks one (default: the outermost).
+
+## Which subcommand answers which question
+
+| Question | Command |
+|---|---|
+| Not sure which command? Run the one a plain question needs | `zlens ask "QUESTION"` (names the fields and datasets it spells; prints the command it ran) |
+| Make every agent in this checkout run zlens cobol first | `zlens init` (AGENTS.md / CLAUDE.md block and `zlens.toml`) |
+| What is in this program, structurally? | `zlens cobol parse FILE` (AST JSON), `--stats` for counts |
+| What does this program do and touch, on one screen? | `zlens cobol analyze brief FILE [--follow-calls]` |
+| Which statements can change this field? | `zlens cobol analyze slice FILE FIELD [--forward]` |
+| Who PERFORMs this paragraph / CALLs this program? | `zlens cobol analyze callers-of NAME [FILE]` |
+| Every statement with this verb / operand / text | `zlens cobol analyze find-statements [FILE] --verb V --operand X` |
+| Where does this field's value come from, across programs? | `zlens cobol analyze where-from FIELD [FILE]` |
+| Which jobs run this program; who uses this dataset? | `zlens cobol analyze jobs-running PGM`, `zlens cobol analyze dataset-users DSN` |
+| Everything wrong with it, one pass | `zlens cobol lint FILE [--format text]` |
+| Where is this symbol declared and used? | `zlens cobol analyze xref FILE` |
+| What calls what, across the checkout? | `zlens cobol analyze codebase-graph PATH... [--format mermaid]` |
+| Who copies this copybook? | `zlens cobol analyze copybook-impact MEMBER PATH...` |
+| Control flow, PERFORM/GO TO/CALL | `zlens cobol analyze program-flow FILE` |
+| Is this paragraph reachable? | `zlens cobol analyze dead-code FILE` |
+| Which copybooks does nothing COPY; which programs does nothing call or run? | `zlens cobol analyze unused PATH... --copybook-path DIR [--jcl DIR]` |
+| Did my edit break a reference here or in a program / job it reaches? | `zlens cobol check edits [FILE...] --format text` (vs `HEAD`), `zlens cobol check edits --since origin/main` |
+| Is this field ever used? | `zlens cobol analyze unused-variables FILE` |
+| What business rules does it implement? | `zlens cobol analyze business-rules FILE [--format text]` |
+| Where does this field's value come from / go? | `zlens cobol analyze lineage FILE --field NAME` |
+| This field is being widened: which lines refer to it, which records change length, which programs to recompile? | `zlens cobol analyze change-scope FIELD [--root DIR]` (one call answers all three) |
+| What breaks if I change this field, across programs and JCL? | `zlens cobol analyze field-impact FIELD PATH... [--jcl JOB.jcl]` |
+| If this input field changes, which output fields and datasets change, step after step of the job? | `zlens cobol analyze reach FIELD PATH... --program PGM [--jcl DIR]` |
+| ...across every job that reads this dataset? | `zlens cobol analyze reach FIELD PATH... --dataset DSN --jcl DIR` |
+| How bad is this program / this estate? | `zlens cobol analyze FILE`, `zlens cobol analyze --tree --glob 'src/**/*.cbl'` |
+| Duplicate code across programs | `zlens cobol analyze --tree --glob '**/*.cbl' --clones` |
+| Byte offsets, lengths, REDEFINES, level-88s | `zlens cobol analyze data-items FILE` |
+| What does this record image say? | `zlens cobol generate decode DATA --copybook X.cpy` |
+| Do two output files match, field by field? | `zlens cobol check records EXPECTED ACTUAL --copybook X.cpy [--key FIELD]` |
+| Synthetic test rows from a layout | `zlens cobol generate data X.cpy --rows N --seed N` |
+| Test fixtures for a whole program | `zlens cobol generate fixtures FILE --scenarios all` |
+| What interface does this callee expose? | `zlens cobol analyze signature FILE` |
+| Do the CALLs match their callees' USING lists? | `zlens cobol check calls PATH... [--format text]` |
+| What breaks if this field gets a bigger PICTURE? | `zlens cobol check widen FIELD PATH... --to '9(9)'` |
+| Do host variables match the DCLGEN, or the real tables? | `zlens cobol check dclgen FILE [--ddl TABLES.ddl]` |
+| Which IMS database does each DL/I call use, and will the PSB allow it? | `zlens cobol analyze ims-dli FILE --psb PROG.psb` |
+| SQLCODE/RESP unchecked, dynamic SQL | `zlens cobol check sql-cics FILE` |
+| What changed between two versions? | `zlens cobol analyze diff OLD.cbl NEW.cbl` |
+| What does this JCL run, on what data? | `zlens jcl analyze programs JOB.jcl --bindings` |
+| What is in this CSD / BMS map / DDL / DBD / PSB? | `zlens defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
+| What does `CALL "CEEDAYS"` need? | `zlens cobol analyze le-info CEEDAYS` |
+
+`lint` runs 34 rules over **one** parse — prefer it to running the rules
+`dead-code`, `unused-variables`, `move-type-check`, `io-sequence`,
+`linkage-check`, `recursion-check`, `complexity`, `dclgen-check` and
+`sql-cics-check` as separate `analyze` and `check` commands. Its seven bug-pattern rules have no subcommand of their own:
+`truncation`, `subscript-range`, `next-sentence`, `perform-range`,
+`file-status`, `uninitialized` and `obsolete-verb`; nor do its ten checks for
+what IBM's compiler rejects or warns about: `undefined-name`, `value-clause`,
+`data-layout`, `comparison`, `search-table`, `divide-by-zero`,
+`subscript-usage`, `procedure-structure`, `corresponding` and
+`arithmetic-operand`; nor do its eight code-pattern rules, taken from other
+COBOL linters: `constant-condition`, `duplicate-branch`, `self-assignment`,
+`stop-run-in-subprogram`, `string-pointer`, `loop-variable`, `evaluate-other`
+and `nesting-depth` (the last two are info). `lint --callee-path DIR`
+adds `check calls` (each CALL against the callee's USING). `analyze --tree` runs
+analyzers over many files **in one process**, with per-file fault isolation —
+prefer it to looping the CLI over a directory. It takes file paths, a
+`--glob PATTERN` (repeatable) or `--files-from LIST`, not a bare directory.
+With `--cache-dir DIR`, a rerun reuses the report of every file whose source
+and copybooks are unchanged.
+
+Every subcommand emits JSON by default (`--compact` to shrink, `-o FILE` to
+write); the question subcommands (`analyze brief`, `analyze callers-of`, ...) default to
+text. Any subcommand takes `--json` for JSON and, unless it prints source,
+records or an AST, `--format text` for a shorter rendering that ends with the
+same caveats block. `lint --format text` emits `file:line:column: severity [rule] message`.
+`lint`, `check calls` and `analyze --tree` also take `--format sarif` (SARIF 2.1.0, for
+code-scanning tools).
+
+## Reading the output honestly
+
+These reports are built to distinguish "this is false" from "I could not check
+this," and that distinction is the point. Before asserting anything:
+
+* Read **`caveats`**, **`unresolved`** and **`failed_rules`**. An unresolved
+  `COPY` means "unused variable" findings are incomplete, not that the program
+  is clean. Say so rather than silently reporting a partial answer as whole.
+* Check **`warnings`** and **`errors`** on a parse. A program that parsed with
+  errors yields analysis worth less than its confidence suggests.
+* **`analyze reach` / `value_reach` show their work.** Each reached WRITE carries
+  `evidence`, the chain of statements that carries the value there, start
+  first, as `file:line`; check those lines instead of re-deriving the flow.
+  An empty answer comes with an `explanation` (where the value went, where
+  it was overwritten): it is a result. `analyze field-impact` lists every
+  place a value could ever flow, so it will name fields `analyze reach`
+  correctly leaves out; do not use it to overrule `analyze reach`.
+* **Cite `file:line`** for every claim. Every finding carries a location, and
+  with copybook expansion `lint` reports the file and line the finding *really*
+  came from, not the expanded offset.
+
+Every zlens command shares one exit-code contract: `0` clean, `1` findings
+(a `--fail-on` gate fired, `check records` found a difference, a question
+found nothing), `2` the tool could not do its job (bad arguments, a file
+missing, unreadable or that failed to parse; the report is still written
+when it can be, but incomplete). Never read a non-zero exit as "no
+findings".
+
+## After editing COBOL
+
+Column layout is load-bearing in fixed format: code lives in columns 8-72,
+column 7 is the indicator, 73-80 are ignored. A statement pushed past column 72
+silently loses its tail.
+
+Run `zlens cobol check edits --format text` (no files: every change since `HEAD`). It finds what the
+edit broke *elsewhere* as well as in the file: a field removed from a
+copybook that another program still MOVEs, a renamed paragraph still
+PERFORMed, a CALL whose arguments no longer match the callee, a renamed
+PROGRAM-ID a JCL step still runs, a new SELECT whose DD the job does not
+code. It reports only what is new since the baseline, so an old codebase's
+existing problems do not bury yours; `--all` shows them too. Exit 1 means it
+found something: fix it or say why it is intended. (The zlens cobol Claude
+Code plugin runs it after every edit as a hook.)
+
+Then re-run `lint` on the file you changed, and use `analyze diff OLD NEW` to confirm
+the change is the one intended — it compares structure, so it will not drown
+you in reformatting noise the way `git diff` does on column-sensitive source.
+
+## Do not
+
+* Do not compute PICTURE arithmetic, byte offsets, COMP-3 sizes or EBCDIC
+  encodings by hand. Use `analyze data-items` and `generate decode`.
+* Do not answer "is this used" by grepping the name — a reference can arrive
+  through a copybook, a qualified `OF` name, a level-88 condition or a
+  `THRU` range. Use `analyze xref` or `analyze unused-variables`.
+* Do not summarize a program you have only partly read. Ask a subcommand.

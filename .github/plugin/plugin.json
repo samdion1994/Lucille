@@ -1,0 +1,42 @@
+{
+  "name": "zlens",
+  "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye, and test COBOL programs under GnuCOBOL: the zlens MCP server (run through uvx from this plugin's own copy of zlens, nothing to install but uv) and the cobol-analysis, cobol-test, zlens-mock, zlens-mock-setup and zlens-floorplan skills.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Samuel Dion"
+  },
+  "homepage": "https://github.com/Landparty/zlens",
+  "repository": "https://github.com/Landparty/zlens",
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "cobol",
+    "jcl",
+    "mainframe",
+    "copybook",
+    "static-analysis",
+    "testing",
+    "mcp"
+  ],
+  "skills": [
+    "./ai/skills/cobol-analysis",
+    "./ai/skills/cobol-test",
+    "./ai/skills/zlens-mock",
+    "./ai/skills/zlens-mock-setup",
+    "./ai/skills/zlens-floorplan"
+  ],
+  "mcpServers": {
+    "zlens": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from",
+        "${PLUGIN_ROOT}/packages/zlens[mcp]",
+        "zlens",
+        "mcp",
+        "--root",
+        "."
+      ],
+      "tools": ["*"]
+    }
+  }
+}

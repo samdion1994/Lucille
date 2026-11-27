@@ -1,0 +1,36 @@
+ /* ---------------------------------------------------------------
+    SAMPLE PL/1 PROGRAM: CICS TRANSACTION HANDLER
+    Demonstrates entry points and CICS-style calls
+    --------------------------------------------------------------- */
+
+ CICSHAND: PROCEDURE OPTIONS(MAIN);
+
+   %INCLUDE DFHAID;
+   %INCLUDE SYSLIB(CICSCPY);
+
+   DCL TRANS_ID    CHAR(4);
+   DCL MAP_NAME    CHAR(8);
+   DCL RESP_CODE   FIXED BIN(31);
+
+   /* Entry point for alternate invocation */
+   ENTRY ALT_ENTRY(TRANS_ID);
+
+   /* Call CICS services */
+   CALL DFHEI1(TRANS_ID, RESP_CODE);
+
+   IF RESP_CODE = 0 THEN DO;
+     /* Map handling */
+     CALL SEND_MAP(MAP_NAME, RESP_CODE);
+     CALL RECEIVE_MAP(MAP_NAME, RESP_CODE);
+
+     /* Business logic */
+     CALL BIZ_LOGIC(TRANS_ID, MAP_NAME, RESP_CODE);
+   END;
+   ELSE DO;
+     CALL ABEND_HANDLER(RESP_CODE);
+   END;
+
+   /* Dynamic call using string literal */
+   CALL 'DYNPROG1'(TRANS_ID);
+
+ END CICSHAND;

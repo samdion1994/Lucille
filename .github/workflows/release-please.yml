@@ -1,0 +1,41 @@
+name: release-please
+
+# On every push to main, release-please keeps one release PR open whose
+# version bump and CHANGELOG.md entry come from the Conventional Commits
+# since the last release. Merging that PR tags the release (vX.Y.Z) and
+# bumps every version file listed in release-please-config.json.
+#
+# The release PR is opened with the default GITHUB_TOKEN, and GitHub starts
+# no workflow for a PR or push made with that token: CI's lint job does not
+# run on it by itself. Start it by hand (Actions > CI > Run workflow on the
+# release-please--branches--main branch) before merging, or give the action
+# a GitHub App / fine-grained token through its `token:` input.
+#
+# bootstrap-sha in release-please-config.json is main after #92: the version
+# string says 1.0.0 up to there, and the first release collects what follows.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # the release commit, tag and GitHub release
+      pull-requests: write   # the release PR it keeps up to date
+    steps:
+      # Pinned to a commit, not a moving tag: this job holds a write token.
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

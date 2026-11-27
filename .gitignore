@@ -1,0 +1,68 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+*.egg
+.eggs/
+build/
+dist/
+.venv/
+venv/
+ENV/
+
+# Tools
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/
+.dmypy.json
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+coverage.json
+htmlcov/
+*.cover
+*.log
+
+# Local caches written by zlens and its tests
+.corpus/
+.eval-runs/
+.mockymock/
+.zlens/
+.cache/
+.benchmarks/
+.superpowers/
+_superbol/
+**/error_log.txt
+
+# Editors and OS
+.idea/
+.vscode/
+*.code-workspace
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Claude Code: settings.json and skills are shared; the rest is local
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+!.claude/agents/
+.claude/settings.local.json
+.claude/worktrees/
+.worktrees/
+
+.env
+
+# Written at build time (zlens.core.build_fingerprint)
+packages/zlens/src/zlens/_build_info.py
+
+# doc examples run from packages/zlens (docs/general/commands.md)
+packages/zlens/*.db

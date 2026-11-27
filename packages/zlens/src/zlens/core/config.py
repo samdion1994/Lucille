@@ -1,0 +1,487 @@
+"""The one project config file: ``zlens.toml``.
+
+Every language reads its own table of the same file::
+
+    [cobol.project]          # was cobol.yml's project: section
+    copybook_path = ["copybooks"]
+
+    [cobol.lint]             # was cobol.yml's lint: section
+    fail_on = "error"
+
+    [jcl.lint]               # was pyproject's [tool.jcl-parser.lint]
+    select = ["JCL0*"]
+
+    [mock]                   # was mockymock.toml (and cobol.yml's mockymock:)
+    seed = 42
+
+A ``pyproject.toml`` with a ``[tool.zlens]`` table is the alternative: the
+same tables, one level down (``[tool.zlens.cobol.project]``). Discovery walks
+up from the start directory the way ``git`` looks for ``.git``; in each
+directory ``zlens.toml`` beats a ``pyproject.toml``, and the first directory
+with either wins. Finding nothing is the ordinary case.
+
+The old files (``cobol.yml``, ``cobol.yaml``, ``mockymock.toml`` and the
+``[tool.jcl-parser]`` / ``[tool.mockymock]`` tables) are not read. ``zlens
+config migrate`` writes their settings into a ``zlens.toml``
+(:func:`migrate`), and :func:`legacy_config_hint` names any that would be
+silently skipped.
+
+:func:`resolve` is the precedence every setting follows: the command line,
+then the config file, then the built-in default.
+
+This module sits below every language and imports none of them. It was
+``zlens.config``, which still re-exports it.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+from zlens.core.source_io import decode_source
+
+__all__ = [
+    "CONFIG_FILE",
+    "LEGACY_FILES",
+    "ConfigError",
+    "ProjectFile",
+    "dump_toml",
+    "find_config",
+    "legacy_config_hint",
+    "load_config",
+    "migrate",
+    "migrate_command",
+    "read_config",
+    "resolve",
+]
+
+_T = TypeVar("_T")
+
+CONFIG_FILE = "zlens.toml"
+
+#: The files ``zlens config migrate`` reads; none is read at run time.
+LEGACY_FILES: tuple[str, ...] = ("cobol.yml", "cobol.yaml", "mockymock.toml")
+
+# A config file could sit at the root of a deeply nested checkout; this bounds
+# the walk so a detached or networked filesystem cannot turn "no config file"
+# into an unbounded stat loop.
+_MAX_WALK_LEVELS = 32
+
+
+class ConfigError(Exception):
+    """A config file exists but could not be read, or has a bad shape."""
+
+
+@dataclass(frozen=True)
+class ProjectFile:
+    """A found config: the file, and its zlens tables (``[tool.zlens]``'s
+    contents for a ``pyproject.toml``)."""
+
+    path: Path
+    data: dict[str, Any]
+
+    def table(self, *keys: str) -> dict[str, Any] | None:
+        """The table at ``keys`` (``table("jcl", "lint")``), or ``None`` when
+        it is absent. A key that holds something other than a table is a
+        :class:`ConfigError` naming the file."""
+        node: Any = self.data
+        for depth, key in enumerate(keys):
+            if not isinstance(node, Mapping) or key not in node:
+                return None
+            node = node[key]
+            if not isinstance(node, Mapping):
+                dotted = ".".join(keys[: depth + 1])
+                raise ConfigError(
+                    f"{self.path}: [{self._prefix}{dotted}] must be a table"
+                )
+        return dict(node)
+
+    @property
+    def _prefix(self) -> str:
+        return "tool.zlens." if self.path.name == "pyproject.toml" else ""
+
+
+def _read_toml(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as fh:
+            return tomllib.load(fh)
+    except OSError as exc:
+        raise ConfigError(f"{path}: {exc.strerror or exc}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path}: not valid TOML: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path}: not UTF-8: {exc}") from exc
+
+
+def read_config(path: Path) -> ProjectFile:
+    """Read *path*, a ``zlens.toml`` or a ``pyproject.toml``. A pyproject
+    without ``[tool.zlens]`` reads as an empty config."""
+    data = _read_toml(path)
+    if path.name != "pyproject.toml":
+        return ProjectFile(path, data)
+    tool = data.get("tool")
+    zlens = tool.get("zlens", {}) if isinstance(tool, Mapping) else {}
+    if not isinstance(zlens, Mapping):
+        raise ConfigError(f"{path}: [tool.zlens] must be a table")
+    return ProjectFile(path, dict(zlens))
+
+
+#: A line that opens the ``[tool.zlens]`` table, or a ``[tool.zlens.x]`` one,
+#: spaces and quotes allowed: ``[ tool . "zlens" ]``.
+_ZLENS_HEADER = re.compile(r'^\s*\[\s*"?tool"?\s*\.\s*"?zlens"?\s*[\].]', re.M)
+#: A ``tool.zlens...`` dotted key, or an inline ``tool = { zlens = ... }``.
+_ZLENS_KEY = re.compile(
+    r'^\s*"?tool"?\s*(\.\s*"?zlens"?\s*[.=]|=\s*\{.*\bzlens\b)', re.M
+)
+#: A table header, and a ``zlens`` key (under ``[tool]``, see below).
+_HEADER = re.compile(r"^\s*\[\s*([^\]]*?)\s*\]")
+_BARE_ZLENS_KEY = re.compile(r'^\s*"?zlens"?\s*[.=]')
+
+
+def _meant_as_zlens(text: str) -> bool:
+    """Whether the (unparseable) pyproject *text* holds a ``[tool.zlens]``
+    table in any form TOML allows: a header, a dotted key, an inline table,
+    or a ``zlens`` key under ``[tool]``. A comment or a string value naming
+    it, or ``[tool.zlens-x]``, does not count."""
+    if _ZLENS_HEADER.search(text) or _ZLENS_KEY.search(text):
+        return True
+    table = ""
+    for line in text.split("\n"):
+        header = _HEADER.match(line)
+        if header:
+            table = re.sub(r'[\s"]', "", header.group(1))
+        elif table == "tool" and _BARE_ZLENS_KEY.match(line):
+            return True
+    return False
+
+
+def _has_zlens_table(pyproject: Path) -> bool:
+    """Whether *pyproject* is a zlens config. One that cannot be parsed is
+    walked past unless its text holds the table (:func:`_meant_as_zlens`):
+    someone else's broken project file above the checkout must not fail
+    every command (#375). One that cannot be read at all still fails: it may
+    be the project's own config."""
+    try:
+        raw = pyproject.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"{pyproject}: {exc.strerror or exc}") from exc
+    try:
+        tool = _read_toml(pyproject).get("tool")
+    except ConfigError:
+        if _meant_as_zlens(decode_source(raw)):
+            raise
+        return False
+    return isinstance(tool, Mapping) and "zlens" in tool
+
+
+def _walk(start_dir: Path | None) -> list[Path]:
+    directory = (start_dir or Path.cwd()).resolve()
+    dirs = []
+    for _ in range(_MAX_WALK_LEVELS):
+        dirs.append(directory)
+        if directory.parent == directory:
+            break
+        directory = directory.parent
+    return dirs
+
+
+def find_config(start_dir: Path | None = None) -> Path | None:
+    """The nearest ``zlens.toml``, or ``pyproject.toml`` with ``[tool.zlens]``,
+    at or above *start_dir* (default: the current directory)."""
+    for directory in _walk(start_dir):
+        candidate = directory / CONFIG_FILE
+        if candidate.is_file():
+            return candidate
+        pyproject = directory / "pyproject.toml"
+        if pyproject.is_file() and _has_zlens_table(pyproject):
+            return pyproject
+    return None
+
+
+def load_config(start_dir: Path | None = None) -> ProjectFile | None:
+    """The nearest config (see :func:`find_config`), read; ``None`` when there
+    is none."""
+    path = find_config(start_dir)
+    return None if path is None else read_config(path)
+
+
+def legacy_config_hint(start_dir: Path | None = None) -> str | None:
+    """A one-line hint when an old config file sits at or above *start_dir*
+    and no ``zlens.toml`` does, else ``None``: its settings are no longer
+    read, and the user would otherwise not know."""
+    if find_config(start_dir) is not None:
+        return None
+    for directory in _walk(start_dir):
+        for name in LEGACY_FILES:
+            if (directory / name).is_file():
+                return (
+                    f"{directory / name} is no longer read; run "
+                    f"`zlens config migrate` in {directory} to move its "
+                    f"settings into {CONFIG_FILE}"
+                )
+        pyproject = directory / "pyproject.toml"
+        if pyproject.is_file():
+            try:
+                tool = _read_toml(pyproject).get("tool")
+            except ConfigError:
+                continue
+            if isinstance(tool, Mapping) and (
+                "jcl-parser" in tool or "mockymock" in tool
+            ):
+                return (
+                    f"{pyproject}: [tool.jcl-parser] and [tool.mockymock] are "
+                    f"no longer read; run `zlens config migrate` in {directory}"
+                )
+    return None
+
+
+def resolve(cli: _T | None, config: _T | None, default: _T) -> _T:
+    """The value a setting takes: *cli* (the command line) unless it is
+    ``None``, else *config* (the config file) unless it is ``None``, else
+    *default*. A falsy value such as ``0`` or ``""`` still counts as given."""
+    if cli is not None:
+        return cli
+    if config is not None:
+        return config
+    return default
+
+
+# -- writing TOML -------------------------------------------------------------
+
+
+def _key(name: str) -> str:
+    # TOML bare keys are ASCII only: "é" passes str.isalnum() but must be
+    # quoted (#75).
+    bare = name and all(c.isascii() and (c.isalnum() or c in "-_") for c in name)
+    return name if bare else _string(name)
+
+
+def _string(value: str) -> str:
+    out = ['"']
+    for ch in value:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def _value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, str):
+        return _string(value)
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(_value(v) for v in value if v is not None) + "]"
+    if isinstance(value, Mapping):
+        inner = ", ".join(
+            f"{_key(str(k))} = {_value(v)}" for k, v in value.items() if v is not None
+        )
+        return "{" + inner + "}" if inner else "{}"
+    raise ConfigError(f"cannot write {type(value).__name__} value {value!r} as TOML")
+
+
+def dump_toml(data: Mapping[str, Any]) -> str:
+    """*data* as TOML text: scalars and lists first, then each nested table
+    under its own ``[dotted.header]``. Enough for config files: strings,
+    numbers, booleans, lists and tables. TOML has no null, so a ``None``
+    value (an empty key in YAML, meaning "use the default") is left out."""
+    lines: list[str] = []
+
+    def emit(table: Mapping[str, Any], path: tuple[str, ...]) -> None:
+        scalars = [
+            (k, v)
+            for k, v in table.items()
+            if v is not None and not isinstance(v, Mapping)
+        ]
+        tables = [(k, v) for k, v in table.items() if isinstance(v, Mapping)]
+        if path and (scalars or not tables):
+            if lines:
+                lines.append("")
+            lines.append("[" + ".".join(_key(p) for p in path) + "]")
+        for k, v in scalars:
+            lines.append(f"{_key(str(k))} = {_value(v)}")
+        for k, v in tables:
+            emit(v, (*path, str(k)))
+
+    emit(data, ())
+    return "\n".join(lines) + "\n"
+
+
+# -- migrating the old files ----------------------------------------------------
+
+#: Reads a ``cobol.yml`` into a plain mapping (default:
+#: :func:`zlens.core._legacy_yaml.parse_yaml`).
+YamlReader = Callable[[str, str], Any]
+
+
+def _merge(into: dict[str, Any], key: str, table: Mapping[str, Any]) -> None:
+    existing = into.setdefault(key, {})
+    for k, v in table.items():
+        if isinstance(v, Mapping) and isinstance(existing.get(k), dict):
+            _merge(existing, k, v)
+        else:
+            existing[k] = v
+
+
+def migrate(
+    directory: Path, read_yaml: YamlReader | None = None
+) -> tuple[dict[str, Any], list[Path]]:
+    """The ``zlens.toml`` tables the old config files in *directory* amount to,
+    and the files they came from (the same order they are read in).
+
+    - ``cobol.yml`` (else ``cobol.yaml``) becomes ``[cobol]``; its
+      ``mockymock:`` section becomes ``[mock]``.
+    - ``[tool.jcl-parser]`` in ``pyproject.toml`` becomes ``[jcl]``.
+    - ``[tool.mockymock]``, then ``mockymock.toml``, become ``[mock]``, key by
+      key over what ``cobol.yml`` said (the old precedence).
+    """
+    out: dict[str, Any] = {}
+    sources: list[Path] = []
+    if read_yaml is None:
+        from ._legacy_yaml import parse_yaml
+
+        read_yaml = parse_yaml
+    cobol_yml = _migrate_cobol_yml(directory, read_yaml, out)
+    if cobol_yml is not None:
+        sources.append(cobol_yml)
+    pyproject = directory / "pyproject.toml"
+    if pyproject.is_file() and _migrate_pyproject(pyproject, out):
+        sources.append(pyproject)
+    mock_toml = directory / "mockymock.toml"
+    if mock_toml.is_file():
+        _merge(out, "mock", _read_toml(mock_toml))
+        sources.append(mock_toml)
+    return out, sources
+
+
+def _migrate_cobol_yml(
+    directory: Path, read_yaml: YamlReader, out: dict[str, Any]
+) -> Path | None:
+    """Merge ``cobol.yml`` (else ``cobol.yaml``) into *out*; the file read."""
+    path = next(
+        (
+            directory / n
+            for n in ("cobol.yml", "cobol.yaml")
+            if (directory / n).is_file()
+        ),
+        None,
+    )
+    if path is None:
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    document = read_yaml(text, str(path)) or {}
+    if not isinstance(document, Mapping):
+        raise ConfigError(f"{path}: the top level must be a mapping")
+    cobol = dict(document)
+    mock = cobol.pop("mockymock", None)
+    if cobol:
+        _merge(out, "cobol", cobol)
+    if isinstance(mock, Mapping) and mock:
+        _merge(out, "mock", mock)
+    return path
+
+
+def _migrate_pyproject(pyproject: Path, out: dict[str, Any]) -> bool:
+    """Merge ``[tool.jcl-parser]`` and ``[tool.mockymock]`` into *out*;
+    whether either was there."""
+    tool = _read_toml(pyproject).get("tool")
+    if not isinstance(tool, Mapping):
+        return False
+    found = False
+    for old, new in (("jcl-parser", "jcl"), ("mockymock", "mock")):
+        if isinstance(tool.get(old), Mapping):
+            _merge(out, new, tool[old])
+            found = True
+    return found
+
+
+def migrate_command(
+    argv: list[str],
+    prog: str = "zlens config migrate",
+    *,
+    read_yaml: YamlReader | None = None,
+    read_errors: tuple[type[Exception], ...] | None = None,
+) -> int:
+    """``zlens config migrate [DIRECTORY] [--dry-run]``: write the settings of
+    *directory*'s old config files into ``zlens.toml``. *read_yaml* reads
+    ``cobol.yml`` (default: the built-in reader) and *read_errors* are the
+    errors it raises for a bad file (default: the built-in reader's when
+    *read_yaml* is the default, none otherwise).
+    Returns the exit code: 0 written (or printed), 2 nothing to migrate, a
+    bad file or a ``zlens.toml`` already there."""
+    import argparse
+    import sys
+
+    p = argparse.ArgumentParser(
+        prog=prog,
+        description=(
+            "Move the settings of cobol.yml, mockymock.toml and pyproject's "
+            "[tool.jcl-parser] / [tool.mockymock] tables into zlens.toml. The "
+            "old files are left in place; delete them once zlens.toml is right."
+        ),
+    )
+    p.add_argument(
+        "directory", nargs="?", default=".", help="Project directory (default: .)"
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the zlens.toml instead of writing it",
+    )
+    try:
+        args = p.parse_args(argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    directory = Path(args.directory)
+    target = directory / CONFIG_FILE
+    if read_errors is None and read_yaml is None:
+        from ._legacy_yaml import YamlError
+
+        read_errors = (YamlError,)
+    elif read_errors is None:
+        read_errors = ()
+    caught: tuple[type[Exception], ...] = (ConfigError, *read_errors)
+    try:
+        tables, sources = migrate(directory, read_yaml)
+        text = dump_toml(tables) if tables else ""
+    except caught as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not sources:
+        print(f"error: no old config file in {directory}", file=sys.stderr)
+        return 2
+    header = "# Migrated by `zlens config migrate` from: " + ", ".join(
+        s.name for s in sources
+    )
+    text = f"{header}\n\n{text}" if text else header + "\n"
+    if args.dry_run:
+        print(text, end="")
+        return 0
+    if target.exists():
+        print(
+            f"error: {target} already exists; merge by hand (--dry-run prints "
+            f"what the old files amount to)",
+            file=sys.stderr,
+        )
+        return 2
+    target.write_text(text, encoding="utf-8")
+    print(f"wrote {target} from {', '.join(str(s) for s in sources)}")
+    print("The old files are no longer read; delete them when you are done.")
+    return 0

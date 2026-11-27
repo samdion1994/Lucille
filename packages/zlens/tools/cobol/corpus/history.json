@@ -1,0 +1,64 @@
+[
+ {
+  "release": "main@f64f261",
+  "date": "2026-11-15",
+  "language": "cobol",
+  "files": 1804,
+  "status": {
+   "clean": 1505,
+   "dropped": 258,
+   "mismatch": 8,
+   "errors": 7,
+   "unchecked": 26
+  },
+  "findings": {
+   "INPUT-INVALID": 8,
+   "DIALECT-FREE-STAR": 15,
+   "CORPUS-C5": 3,
+   "CORPUS-C4": 3,
+   "CENSUS-REPLACE": 26,
+   "DIALECT-USAGE": 36,
+   "DIALECT-SCREEN": 71,
+   "DIALECT-GNU-EXT": 58,
+   "DIALECT-CONSTANT": 16,
+   "CORPUS-C3": 2,
+   "DIALECT-LONG-LINES": 17,
+   "DIALECT-ANY-LENGTH": 8,
+   "CORPUS-C1": 3,
+   "BY-DESIGN-DEBUG": 4,
+   "CORPUS-C2": 2,
+   "DIALECT-RW": 15,
+   "DIALECT-COMM": 11,
+   "CORPUS-C6": 1
+  }
+ },
+ {
+  "release": "unreleased",
+  "date": "2026-11-15",
+  "language": "cobol",
+  "files": 1804,
+  "status": {
+   "dropped": 250,
+   "clean": 1514,
+   "mismatch": 8,
+   "unchecked": 26,
+   "errors": 6
+  },
+  "findings": {
+   "DIALECT-COMM": 11,
+   "BY-DESIGN-DEBUG": 4,
+   "INPUT-INVALID": 8,
+   "CORPUS-C6": 1,
+   "CENSUS-REPLACE": 26,
+   "CORPUS-C5": 3,
+   "DIALECT-LONG-LINES": 17,
+   "DIALECT-FREE-STAR": 15,
+   "DIALECT-USAGE": 36,
+   "DIALECT-SCREEN": 71,
+   "DIALECT-GNU-EXT": 59,
+   "DIALECT-CONSTANT": 16,
+   "DIALECT-ANY-LENGTH": 8,
+   "DIALECT-RW": 15
+  }
+ }
+]

@@ -1,0 +1,28 @@
+{
+  "description": "Before Claude starts on a prompt that names COBOL fields, datasets or programs, run the zlens command that answers it and hand over its output; after Claude edits a COBOL program, copybook or JCL member, run `zlens cobol check edits` and hand back every reference the edit broke.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/check-edit.sh\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/ask-prompt.sh\"",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

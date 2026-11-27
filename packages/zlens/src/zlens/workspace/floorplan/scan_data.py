@@ -1,0 +1,255 @@
+"""What the floorplan reads from a ``zlens scan`` database."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: The scan schemas this reader understands (``PRAGMA user_version``): 3
+#: added the ``entry_points`` and ``flow_nodes`` tables, read when present
+#: (a scan whose flows could not be stored has neither); 4 added
+#: ``business_rules`` and ``program_metrics``.
+SCHEMA_VERSIONS = (2, 3, 4)
+
+
+class ScanDataError(Exception):
+    """The database is missing, unreadable or of another schema version."""
+
+
+@dataclass(frozen=True)
+class ScanFile:
+    """One row of ``files``."""
+
+    id: int
+    path: str
+    language: str
+    kind: str
+    name: str
+    parse_status: str
+    error: str = ""
+    sha256: str = ""
+
+
+@dataclass(frozen=True)
+class ScanLink:
+    """One row of ``connections`` (forward rows only)."""
+
+    source_id: int
+    source_name: str
+    type: str
+    target_name: str
+    target_kind: str
+    target_id: int | None
+    resolution: str
+    line: int | None
+    detail: dict[str, Any] = field(default_factory=dict)
+    #: What the source names (``transaction`` for a CICS transaction defined
+    #: in a CSD member or in a job's in-stream DFHCSDUP input, ...).
+    source_kind: str = ""
+
+
+@dataclass(frozen=True)
+class FlowNode:
+    """One node of an entry point's call tree (scan schema 3,
+    ``flow_nodes``), in depth-first order."""
+
+    id: int
+    parent_id: int | None
+    depth: int
+    name: str
+    kind: str
+    via: str | None
+    file_id: int | None
+    seen: bool
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class EntryPoint:
+    """A batch job, transaction or other entry point the scan found, with
+    its call tree (scan schema 3, ``entry_points``)."""
+
+    id: int
+    kind: str
+    name: str
+    file_id: int
+    nodes: list[FlowNode] = field(default_factory=list)
+    #: The application programs it starts directly.
+    programs: list[str] = field(default_factory=list)
+    #: A transaction's CSD ``group``, a job's ``utilities``, ...
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ScanData:
+    """The files and connections of one scan."""
+
+    repo_root: str
+    scanned_at: str
+    files: list[ScanFile]
+    links: list[ScanLink]
+    #: Empty for a schema 2 scan, which recorded none.
+    entry_points: list[EntryPoint] = field(default_factory=list)
+    #: Per COBOL program path, from ``business_rules`` and
+    #: ``program_metrics`` (scan schema 4; empty before): ``rules`` as
+    #: ``[text, kind, line, source, paragraph, copybook]``, ``counts`` per
+    #: kind and ``complexity`` (``max``, ``total``, ``procedures``, ``worst``).
+    rules: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The scan's schema version (``PRAGMA user_version``; 0 when unknown).
+    version: int = 0
+
+
+def _detail(text: str) -> dict[str, Any]:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def load_scan(db_path: Path) -> ScanData:
+    """The scan stored in *db_path*; raises :class:`ScanDataError` when it
+    cannot be read."""
+    if not db_path.is_file():
+        raise ScanDataError(f"{db_path} does not exist")
+    try:
+        con = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            return _read(con, db_path)
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        raise ScanDataError(f"{db_path} is unreadable: {exc}") from exc
+
+
+def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    if version not in SCHEMA_VERSIONS:
+        raise ScanDataError(
+            f"{db_path} has scan schema version {version}, not "
+            f"{' or '.join(map(str, SCHEMA_VERSIONS))}; scan again with this zlens"
+        )
+    run = con.execute(
+        "SELECT repo_root, finished_at FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    files = [
+        ScanFile(
+            row[0], row[1], row[2], row[3], row[4], row[5], row[6] or "", row[7] or ""
+        )
+        for row in con.execute(
+            "SELECT id, path, language, kind, name, parse_status, error, sha256"
+            " FROM files ORDER BY path"
+        )
+    ]
+    links = [
+        ScanLink(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6],
+            row[7],
+            _detail(row[8]),
+            row[9] or "",
+        )
+        for row in con.execute(
+            "SELECT source_file_id, source_name, type, target_name, target_kind,"
+            " target_file_id, resolution, line, detail_json, source_kind"
+            " FROM connections"
+            " ORDER BY id"
+        )
+    ]
+    repo_root, scanned_at = run if run else ("", "")
+    entries = _entry_points(con) if version >= 3 else []
+    rules = _rules(con) if version >= 4 else {}
+    return ScanData(repo_root, scanned_at, files, links, entries, rules, version)
+
+
+def _rules(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """``business_rules`` and ``program_metrics``, per program path."""
+    out: dict[str, dict[str, Any]] = {}
+    for path, *m in con.execute(
+        "SELECT f.path, m.validations, m.calculations, m.decisions,"
+        " m.max_complexity, m.total_complexity, m.paragraphs, m.worst_paragraph"
+        " FROM program_metrics m JOIN files f ON f.id = m.file_id"
+    ):
+        out[path] = {
+            "rules": [],
+            "counts": {"validation": m[0], "calculation": m[1], "decision": m[2]},
+            "complexity": {
+                "max": m[3],
+                "total": m[4],
+                "procedures": m[5],
+                "worst": m[6],
+            },
+        }
+    for path, *row in con.execute(
+        "SELECT f.path, r.text, r.kind, r.line, r.source, r.paragraph, r.copybook"
+        " FROM business_rules r JOIN files f ON f.id = r.file_id"
+        " ORDER BY r.file_id, r.seq"
+    ):
+        if path in out:
+            out[path]["rules"].append(row)
+    return out
+
+
+#: The entry point kinds the map draws flows for.
+ENTRY_KINDS = ("batch_job", "cics_transaction")
+
+
+def _list(text: str | None) -> list[str]:
+    try:
+        value = json.loads(text or "[]")
+    except ValueError:
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
+    tables = {
+        row[0]
+        for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            " AND name IN ('entry_points', 'flow_nodes')"
+        )
+    }
+    if len(tables) < 2:
+        return []
+    kinds = ", ".join(f"'{k}'" for k in ENTRY_KINDS)
+    entries = {
+        row[0]: EntryPoint(
+            row[0], row[1], row[2], row[3], [], _list(row[4]), _detail(row[5])
+        )
+        for row in con.execute(
+            "SELECT id, kind, name, file_id, programs_json, detail_json"
+            f" FROM entry_points WHERE kind IN ({kinds}) ORDER BY id"
+        )
+    }
+    # only the nodes the map can show: members, not datasets, tables, ...
+    for row in con.execute(
+        "SELECT n.entry_point_id, n.id, n.parent_id, n.depth, n.name, n.kind,"
+        " n.via, n.file_id, n.seen, n.detail_json FROM flow_nodes n"
+        " JOIN entry_points e ON e.id = n.entry_point_id"
+        f" WHERE e.kind IN ({kinds}) AND n.file_id IS NOT NULL ORDER BY n.id"
+    ):
+        entry = entries.get(row[0])
+        if entry is not None:
+            entry.nodes.append(
+                FlowNode(
+                    row[1],
+                    row[2],
+                    row[3],
+                    row[4],
+                    row[5],
+                    row[6],
+                    row[7],
+                    bool(row[8]),
+                    _detail(row[9]),
+                )
+            )
+    return list(entries.values())

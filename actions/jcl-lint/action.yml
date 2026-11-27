@@ -1,0 +1,87 @@
+name: JCL lint
+description: Lint z/OS JCL with zlens and report the findings to GitHub code scanning (SARIF).
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  paths:
+    description: Space-separated files or directories to lint.
+    default: "."
+  glob:
+    description: Files of each directory to lint (a pathlib glob; '**/*.jcl' recurses).
+    default: "**/*.jcl"
+  fail-on:
+    description: Lowest severity that fails the step (info, warning, error or never).
+    default: warning
+  config:
+    description: Lint configuration (default - the nearest zlens.toml, or pyproject.toml with [tool.zlens.jcl.lint]).
+    default: ""
+  sarif-file:
+    description: Where to write the SARIF report.
+    default: jcl-lint.sarif
+  upload-sarif:
+    description: Upload the report to code scanning ('true' or 'false'). Needs `security-events - write`.
+    default: "true"
+  python-version:
+    description: Python used to run zlens (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
+    default: "3.12"
+
+outputs:
+  sarif-file:
+    description: Path of the SARIF report.
+    value: ${{ inputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.python-version != ''
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install zlens
+      id: install
+      shell: bash
+      run: |
+        if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+          echo "::error::zlens needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
+          exit 1
+        fi
+        python3 -m venv "$RUNNER_TEMP/jcl-lint-venv"
+        venv="$RUNNER_TEMP/jcl-lint-venv"
+        # Windows runners keep a venv's executables in Scripts\, not bin/.
+        python="$venv/bin/python"
+        [ -x "$python" ] || python="$venv/Scripts/python.exe"
+        "$python" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH/../../packages/zlens"
+        echo "python=$python" >> "$GITHUB_OUTPUT"
+    - name: Lint JCL
+      id: lint
+      shell: bash
+      env:
+        ZLENS_PYTHON: ${{ steps.install.outputs.python }}
+        JCL_PATHS: ${{ inputs.paths }}
+        JCL_GLOB: ${{ inputs.glob }}
+        JCL_FAIL_ON: ${{ inputs.fail-on }}
+        JCL_CONFIG: ${{ inputs.config }}
+        JCL_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        args=(--glob "$JCL_GLOB" --fail-on "$JCL_FAIL_ON")
+        if [ -n "$JCL_CONFIG" ]; then args+=(--config "$JCL_CONFIG"); fi
+        read -r -a paths <<< "$JCL_PATHS"
+        lint=("$ZLENS_PYTHON" -m zlens jcl lint)
+        status=0
+        "${lint[@]}" "${paths[@]}" "${args[@]}" --format sarif --output "$JCL_SARIF" || status=$?
+        "${lint[@]}" "${paths[@]}" "${args[@]}" || true
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.lint.outputs.status != '2' }}
+      uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: jcl-lint
+    - name: Fail on findings
+      if: ${{ steps.lint.outputs.status != '0' }}
+      shell: bash
+      run: |
+        echo "zlens jcl lint exited ${{ steps.lint.outputs.status }}; see the report above." >&2
+        exit 1

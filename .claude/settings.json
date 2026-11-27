@@ -1,0 +1,32 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"))' 2>/dev/null); if printf '%s' \"$f\" | grep -qE '(\\.coverage$|coverage\\.xml$|htmlcov/)'; then echo 'Blocked: generated file - do not edit directly' >&2; exit 2; fi; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"))' 2>/dev/null); r=\"$CLAUDE_PROJECT_DIR/.venv/bin/ruff\"; case \"$f\" in *.py) [ -x \"$r\" ] && { \"$r\" format --quiet \"$f\"; \"$r\" check --fix --silent \"$f\"; } ;; esac; exit 0"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/packages/zlens/tools/okf_staleness_check.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking OKF freshness..."
+          }
+        ]
+      }
+    ]
+  }
+}

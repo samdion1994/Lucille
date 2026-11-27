@@ -1,0 +1,152 @@
+name: COBOL lint
+description: >-
+  Lint COBOL with zlens: pick the rules, and gate each one on new code
+  only (the lines a pull request adds or edits) or on the whole codebase.
+author: Samuel Dion
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  paths:
+    description: >-
+      Programs to lint: files or globs ('**' recurses), separated by spaces,
+      commas or new lines. Default: every program git tracks (.cbl, .cob,
+      .cobol), copybook folders left out.
+    default: ""
+  rules:
+    description: >-
+      Only run these rules (space, comma or new-line separated). Default:
+      every rule, including ones added in later zlens releases. See
+      `zlens cobol lint --help` for the rule ids.
+    default: ""
+  disable:
+    description: Never run these rules.
+    default: ""
+  scope:
+    description: >-
+      Default scope of every rule. 'new': only findings on lines the change
+      added or edited count (like Sonar's new-code quality gate). 'all':
+      every finding in the linted programs counts. 'auto' (default): 'new'
+      on pull_request and merge_group events, and on push when the previous
+      commit is known; 'all' otherwise.
+    default: auto
+  new-code-rules:
+    description: Rules (or rule/KIND) always judged on new code only, whatever 'scope' says.
+    default: ""
+  all-code-rules:
+    description: Rules (or rule/KIND) always judged on the whole codebase, whatever 'scope' says.
+    default: ""
+  base-ref:
+    description: >-
+      Where new code starts (a branch, tag or commit; compared from its merge
+      base with HEAD). Default: the pull request's base branch, or the commit
+      before a push.
+    default: ""
+  fail-on:
+    description: "Fail the step when a finding reaches this severity: error, warning, info or never."
+    default: error
+  min-severity:
+    description: "Hide findings below this severity (error, warning, info). Default: warning, or min_severity in zlens.toml's [cobol.lint]."
+    default: ""
+  severity:
+    description: "Re-grade rules: RULE=LEVEL or RULE/KIND=LEVEL entries, e.g. 'dead-code=error'."
+    default: ""
+  copybook-path:
+    description: Copybook folders (space, comma or new-line separated). Default from zlens.toml.
+    default: ""
+  callee-path:
+    description: Folders of CALLed programs; turns on the call-check rule. Default from zlens.toml.
+    default: ""
+  config:
+    description: "zlens.toml to read. Default: the one found from working-directory upwards; 'none' reads none."
+    default: ""
+  baseline:
+    description: Baseline file of known findings to leave out (see --write-baseline).
+    default: ""
+  working-directory:
+    description: Directory to run in (the repository root by default).
+    default: "."
+  summary:
+    description: Write a Markdown summary with every finding to the job summary.
+    default: "true"
+  sarif-file:
+    description: Also write a SARIF 2.1.0 log here, for github/codeql-action/upload-sarif.
+    default: ""
+  args:
+    description: Extra arguments passed to `zlens cobol lint` as is.
+    default: ""
+  python-version:
+    description: Python used to run zlens (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
+    default: "3.12"
+
+outputs:
+  exit-code:
+    description: "zlens cobol lint's exit code: 0 clean, 1 a finding reached fail-on, 2 a file could not be linted or bad arguments."
+    value: ${{ steps.lint.outputs.exit-code }}
+  scope:
+    description: The default scope the run used (new or all).
+    value: ${{ steps.lint.outputs.scope }}
+  base-ref:
+    description: Where new code started, when scope was new.
+    value: ${{ steps.lint.outputs.base-ref }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.python-version != ''
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install zlens
+      id: install
+      shell: bash
+      env:
+        ZLENS_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+          echo "::error::zlens needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
+          exit 1
+        fi
+        # A venv of its own: the runner's python3 may be externally managed
+        # (PEP 668), and zlens must not leak into the job's later steps.
+        python3 -m venv "$RUNNER_TEMP/cobol-lint-venv"
+        venv="$RUNNER_TEMP/cobol-lint-venv"
+        python="$venv/bin/python"
+        [ -x "$python" ] || python="$venv/Scripts/python.exe"
+        # The zlens of the checkout this action came from, so the action and
+        # the linter are always the same version.
+        "$python" -m pip install --disable-pip-version-check --quiet "$ZLENS_ACTION_PATH/../../packages/zlens"
+        "$python" -m zlens --version
+        echo "python=$python" >> "$GITHUB_OUTPUT"
+
+    - name: Lint COBOL
+      id: lint
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        IN_PATHS: ${{ inputs.paths }}
+        IN_RULES: ${{ inputs.rules }}
+        IN_DISABLE: ${{ inputs.disable }}
+        IN_SCOPE: ${{ inputs.scope }}
+        IN_NEW_RULES: ${{ inputs.new-code-rules }}
+        IN_ALL_RULES: ${{ inputs.all-code-rules }}
+        IN_BASE_REF: ${{ inputs.base-ref }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_MIN_SEVERITY: ${{ inputs.min-severity }}
+        IN_SEVERITY: ${{ inputs.severity }}
+        IN_COPYBOOK_PATH: ${{ inputs.copybook-path }}
+        IN_CALLEE_PATH: ${{ inputs.callee-path }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_BASELINE: ${{ inputs.baseline }}
+        IN_SUMMARY: ${{ inputs.summary }}
+        IN_SARIF: ${{ inputs.sarif-file }}
+        IN_ARGS: ${{ inputs.args }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_BASE: ${{ github.base_ref }}
+        MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        PUSH_BEFORE: ${{ github.event.before }}
+        ZLENS_PYTHON: ${{ steps.install.outputs.python }}
+      run: bash "$GITHUB_ACTION_PATH/../../packages/zlens/scripts/cobol/github-action/lint.sh"

@@ -1,0 +1,290 @@
+ /*********************************************************************/
+ /*                                                                   */
+ /*  PROGRAM:  PAYROLL                                                */
+ /*  SYSTEM:   PAYROLL CALCULATION AND DISTRIBUTION                   */
+ /*  PURPOSE:  READS EMPLOYEE MASTER / TIME RECORDS, CALCULATES      */
+ /*            GROSS/NET PAY, TAX WITHHOLDINGS, BENEFITS              */
+ /*            DEDUCTIONS, AND PRODUCES PAY STUBS + DIRECT DEPOSIT   */
+ /*            FILE.  USES MULTIPLE SUB-PROGRAMS FOR TAX TABLES,     */
+ /*            BENEFITS CALCULATION, AND GL POSTING.                  */
+ /*                                                                   */
+ /*********************************************************************/
+
+ PAYROLL: PROC OPTIONS(MAIN);
+
+   %INCLUDE SYSLIB(SQLCA);
+   %INCLUDE SYSLIB(EMPMSTR);
+   %INCLUDE SYSLIB(TIMEREC);
+   %INCLUDE SYSLIB(PAYREC);
+   %INCLUDE SYSLIB(TAXRATE);
+   %INCLUDE SYSLIB(BNFTREC);
+   %INCLUDE SYSLIB(GLPOST);
+   %INCLUDE COMMAREA;
+   %COPY DATEUTIL;
+   %COPY MATHUTIL;
+
+   DCL EMPFILE             FILE INPUT RECORD SEQUENTIAL;
+   DCL TIMEFILE            FILE INPUT RECORD SEQUENTIAL;
+   DCL PAYFILE             FILE OUTPUT RECORD SEQUENTIAL;
+   DCL DDFILE              FILE OUTPUT RECORD SEQUENTIAL;
+   DCL SYSPRINT            FILE PRINT;
+
+   DCL WS_EOF_EMP          BIT(1) INIT('0'B);
+   DCL WS_EOF_TIME         BIT(1) INIT('0'B);
+   DCL WS_SQLCODE          FIXED BIN(31);
+   DCL WS_RETURN_CODE      FIXED BIN(31) INIT(0);
+   DCL WS_PAY_PERIOD       CHAR(6);
+   DCL WS_PAY_DATE         CHAR(10);
+   DCL WS_EMP_COUNT        FIXED BIN(31) INIT(0);
+   DCL WS_ERR_COUNT        FIXED BIN(31) INIT(0);
+   DCL WS_TOTAL_GROSS      FIXED DEC(15,2) INIT(0);
+   DCL WS_TOTAL_NET        FIXED DEC(15,2) INIT(0);
+   DCL WS_TOTAL_TAX        FIXED DEC(15,2) INIT(0);
+
+   DCL 1 WS_PAY_CALC,
+         2 PC_REGULAR_HRS    FIXED DEC(5,2),
+         2 PC_OT_HRS         FIXED DEC(5,2),
+         2 PC_HOLIDAY_HRS    FIXED DEC(5,2),
+         2 PC_SICK_HRS       FIXED DEC(5,2),
+         2 PC_REGULAR_PAY    FIXED DEC(11,2),
+         2 PC_OT_PAY         FIXED DEC(11,2),
+         2 PC_HOLIDAY_PAY    FIXED DEC(11,2),
+         2 PC_SICK_PAY       FIXED DEC(11,2),
+         2 PC_GROSS_PAY      FIXED DEC(11,2),
+         2 PC_FED_TAX        FIXED DEC(9,2),
+         2 PC_STATE_TAX      FIXED DEC(9,2),
+         2 PC_FICA_TAX       FIXED DEC(9,2),
+         2 PC_MEDICARE        FIXED DEC(9,2),
+         2 PC_401K           FIXED DEC(9,2),
+         2 PC_HEALTH_INS     FIXED DEC(9,2),
+         2 PC_DENTAL_INS     FIXED DEC(9,2),
+         2 PC_LIFE_INS       FIXED DEC(9,2),
+         2 PC_GARNISHMENT    FIXED DEC(9,2),
+         2 PC_TOTAL_DEDUCT   FIXED DEC(11,2),
+         2 PC_NET_PAY        FIXED DEC(11,2);
+
+   DCL 1 WS_TAX_INFO,
+         2 TAX_FILING_STATUS CHAR(1),
+         2 TAX_EXEMPTIONS    FIXED BIN(15),
+         2 TAX_STATE_CD      CHAR(2),
+         2 TAX_YTD_GROSS     FIXED DEC(13,2),
+         2 TAX_YTD_FED       FIXED DEC(11,2),
+         2 TAX_YTD_FICA      FIXED DEC(11,2);
+
+   ON ENDFILE(EMPFILE)  WS_EOF_EMP  = '1'B;
+   ON ENDFILE(TIMEFILE) WS_EOF_TIME = '1'B;
+
+   /* ============================================================= */
+   /*  MAINLINE                                                      */
+   /* ============================================================= */
+
+   CALL PAY_INIT(WS_PAY_PERIOD, WS_PAY_DATE, WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE ^= 0 THEN DO;
+     PUT FILE(SYSPRINT) EDIT
+       ('FATAL: PAYROLL INIT FAILED RC=', WS_RETURN_CODE)
+       (A, F(4));
+     CALL PLIRETC(16);
+     RETURN;
+   END;
+
+   OPEN FILE(EMPFILE);
+   OPEN FILE(TIMEFILE);
+   OPEN FILE(PAYFILE);
+   OPEN FILE(DDFILE);
+
+   CALL SQLCONN('PAYDB', WS_SQLCODE);
+
+   IF WS_SQLCODE ^= 0 THEN DO;
+     CALL ABEND_HANDLER(16, WS_SQLCODE);
+     RETURN;
+   END;
+
+   READ FILE(EMPFILE) INTO(EMPMSTR);
+
+   DO WHILE (^WS_EOF_EMP);
+     WS_EMP_COUNT = WS_EMP_COUNT + 1;
+
+     /* Verify employee is active */
+     IF EMPMSTR.EMP_STATUS ^= 'A' THEN DO;
+       CALL LOG_INFO('SKIP_INACTIVE', EMPMSTR.EMP_ID);
+       GOTO NEXT_EMP;
+     END;
+
+     /* Fetch time records for this employee */
+     CALL FETCH_TIME_RECORDS(EMPMSTR.EMP_ID, WS_PAY_PERIOD,
+                             WS_PAY_CALC, WS_RETURN_CODE);
+
+     IF WS_RETURN_CODE ^= 0 THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('TIME_FETCH', EMPMSTR.EMP_ID,
+                      WS_RETURN_CODE);
+       GOTO NEXT_EMP;
+     END;
+
+     /* Calculate gross pay based on employee type */
+     SELECT (EMPMSTR.EMP_PAY_TYPE);
+       WHEN ('H') DO;
+         /* Hourly employee */
+         CALL CALC_HOURLY_PAY(EMPMSTR, WS_PAY_CALC,
+                              WS_RETURN_CODE);
+       END;
+       WHEN ('S') DO;
+         /* Salaried employee */
+         CALL CALC_SALARY_PAY(EMPMSTR, WS_PAY_CALC,
+                              WS_RETURN_CODE);
+       END;
+       WHEN ('C') DO;
+         /* Commission-based employee */
+         CALL CALC_COMMISSION_PAY(EMPMSTR, WS_PAY_CALC,
+                                  WS_RETURN_CODE);
+         IF WS_RETURN_CODE = 0 THEN
+           CALL FETCH_COMMISSION_DATA(EMPMSTR.EMP_ID,
+                                      WS_PAY_PERIOD,
+                                      WS_PAY_CALC,
+                                      WS_RETURN_CODE);
+       END;
+       OTHERWISE DO;
+         WS_ERR_COUNT = WS_ERR_COUNT + 1;
+         CALL LOG_ERROR('BAD_PAY_TYPE', EMPMSTR.EMP_ID, 8);
+         GOTO NEXT_EMP;
+       END;
+     END;
+
+     IF WS_RETURN_CODE ^= 0 THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('PAY_CALC', EMPMSTR.EMP_ID,
+                      WS_RETURN_CODE);
+       GOTO NEXT_EMP;
+     END;
+
+     /* Get tax information */
+     CALL DB2_FETCH_TAX_INFO(EMPMSTR.EMP_ID, WS_TAX_INFO,
+                             WS_SQLCODE);
+
+     IF WS_SQLCODE ^= 0 THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('TAX_FETCH', EMPMSTR.EMP_ID, WS_SQLCODE);
+       GOTO NEXT_EMP;
+     END;
+
+     /* Calculate federal tax */
+     CALL CALC_FED_TAX(WS_PAY_CALC.PC_GROSS_PAY,
+                       WS_TAX_INFO,
+                       WS_PAY_CALC.PC_FED_TAX);
+
+     /* Calculate state tax */
+     CALL CALC_STATE_TAX(WS_PAY_CALC.PC_GROSS_PAY,
+                         WS_TAX_INFO.TAX_STATE_CD,
+                         WS_PAY_CALC.PC_STATE_TAX);
+
+     /* Calculate FICA and Medicare */
+     IF WS_TAX_INFO.TAX_YTD_FICA < 160200.00 THEN DO;
+       CALL CALC_FICA(WS_PAY_CALC.PC_GROSS_PAY,
+                      WS_TAX_INFO.TAX_YTD_FICA,
+                      WS_PAY_CALC.PC_FICA_TAX,
+                      WS_PAY_CALC.PC_MEDICARE);
+     END;
+     ELSE DO;
+       WS_PAY_CALC.PC_FICA_TAX = 0;
+       CALL CALC_MEDICARE_ONLY(WS_PAY_CALC.PC_GROSS_PAY,
+                               WS_PAY_CALC.PC_MEDICARE);
+     END;
+
+     /* Calculate benefits deductions */
+     CALL CALC_BENEFITS(EMPMSTR.EMP_ID, EMPMSTR.EMP_BENEFIT_PLAN,
+                        WS_PAY_CALC);
+
+     /* Check for garnishments */
+     CALL CHECK_GARNISHMENT(EMPMSTR.EMP_ID,
+                            WS_PAY_CALC.PC_GARNISHMENT,
+                            WS_RETURN_CODE);
+
+     IF WS_RETURN_CODE = 4 THEN DO;
+       /* Garnishment exists - already calculated */
+       CALL LOG_INFO('GARNISHMENT', EMPMSTR.EMP_ID);
+     END;
+
+     /* Calculate net pay */
+     WS_PAY_CALC.PC_TOTAL_DEDUCT =
+         WS_PAY_CALC.PC_FED_TAX + WS_PAY_CALC.PC_STATE_TAX +
+         WS_PAY_CALC.PC_FICA_TAX + WS_PAY_CALC.PC_MEDICARE +
+         WS_PAY_CALC.PC_401K + WS_PAY_CALC.PC_HEALTH_INS +
+         WS_PAY_CALC.PC_DENTAL_INS + WS_PAY_CALC.PC_LIFE_INS +
+         WS_PAY_CALC.PC_GARNISHMENT;
+
+     WS_PAY_CALC.PC_NET_PAY =
+         WS_PAY_CALC.PC_GROSS_PAY - WS_PAY_CALC.PC_TOTAL_DEDUCT;
+
+     /* Sanity check */
+     IF WS_PAY_CALC.PC_NET_PAY < 0 THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('NEG_NET_PAY', EMPMSTR.EMP_ID, 8);
+       GOTO NEXT_EMP;
+     END;
+
+     /* Write pay record */
+     CALL WRITE_PAY_RECORD(PAYFILE, EMPMSTR, WS_PAY_CALC,
+                           WS_PAY_PERIOD);
+
+     /* Write direct deposit or check record */
+     IF EMPMSTR.EMP_DD_FLAG = 'Y' THEN
+       CALL WRITE_DD_RECORD(DDFILE, EMPMSTR, WS_PAY_CALC);
+     ELSE
+       CALL WRITE_CHECK_RECORD(PAYFILE, EMPMSTR, WS_PAY_CALC);
+
+     /* Update YTD totals in DB2 */
+     CALL DB2_UPDATE_YTD(EMPMSTR.EMP_ID, WS_PAY_CALC,
+                         WS_PAY_PERIOD, WS_SQLCODE);
+
+     IF WS_SQLCODE ^= 0 THEN DO;
+       CALL DB2_ROLLBACK(WS_SQLCODE);
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('YTD_UPDATE', EMPMSTR.EMP_ID, WS_SQLCODE);
+     END;
+     ELSE
+       CALL DB2_COMMIT(WS_SQLCODE);
+
+     /* Post to General Ledger */
+     CALL GL_POST_ENTRY(EMPMSTR, WS_PAY_CALC, WS_PAY_PERIOD,
+                        WS_RETURN_CODE);
+
+     IF WS_RETURN_CODE ^= 0 THEN
+       CALL LOG_ERROR('GL_POST', EMPMSTR.EMP_ID,
+                      WS_RETURN_CODE);
+
+     /* Accumulate totals */
+     WS_TOTAL_GROSS = WS_TOTAL_GROSS + WS_PAY_CALC.PC_GROSS_PAY;
+     WS_TOTAL_NET   = WS_TOTAL_NET   + WS_PAY_CALC.PC_NET_PAY;
+     WS_TOTAL_TAX   = WS_TOTAL_TAX   + WS_PAY_CALC.PC_FED_TAX
+                     + WS_PAY_CALC.PC_STATE_TAX;
+
+NEXT_EMP:
+     READ FILE(EMPFILE) INTO(EMPMSTR);
+   END;
+
+   /* ============================================================= */
+   /*  WRAP-UP AND CONTROL TOTALS                                    */
+   /* ============================================================= */
+
+   CLOSE FILE(EMPFILE);
+   CLOSE FILE(TIMEFILE);
+   CLOSE FILE(PAYFILE);
+   CLOSE FILE(DDFILE);
+
+   CALL SQLDISCONN('PAYDB', WS_SQLCODE);
+
+   CALL PRINT_CONTROL_TOTALS(WS_EMP_COUNT, WS_ERR_COUNT,
+                             WS_TOTAL_GROSS, WS_TOTAL_NET,
+                             WS_TOTAL_TAX);
+
+   /* Generate regulatory reports */
+   CALL GEN_941_REPORT(WS_PAY_PERIOD, WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE ^= 0 THEN
+     CALL LOG_ERROR('941_REPORT', '        ', WS_RETURN_CODE);
+
+   CALL PAY_CLOSE(WS_PAY_PERIOD, WS_RETURN_CODE);
+   CALL PLIRETC(WS_RETURN_CODE);
+
+ END PAYROLL;

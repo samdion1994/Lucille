@@ -1,0 +1,489 @@
+---
+type: Test Suite
+title: Testing
+description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
+tags: [testing, ci, examples, fixtures]
+timestamp: 2026-11-26T00:00:00Z
+---
+# Overview
+
+Two-tier split under `tests/mock/`:
+
+| Tier | Path | What it exercises | Docker required? |
+|------|------|--------------------|-------------------|
+| Unit | `tests/mock/unit/` | DSL parser/generator, splicer, orchestrator, naming, refusal rules, SQLCA, sandbox, source maps, reporting -- all in-process, no compiler | No |
+| Integration | `tests/mock/integration/` | Full pipeline: parse -> splice -> compile with real GnuCOBOL (in Docker) -> run -> assert exit code | Yes (skipped otherwise) |
+
+Unit tests (`tests/mock/unit/`, 255 `test_*.py` files counting `refusal/` and
+`terminators/`, against `tests/mock/integration/`'s 84; 4232 tests on 2026-11-24, no Docker) include `test_dsl_parser.py` / `test_dsl_parser_v2.py`,
+`test_dsl_generator.py`, `test_injector.py`, `test_mock_surface.py` / `_v2.py`,
+`test_orchestrator.py`, `refusal/` / `test_refusal_v2.py`, `test_dynamic_call.py`,
+`test_dependencies.py` (`zlens mock dependencies` and `generate --real-file`,
+including that every example program's real-able files are exactly what
+`--real-file` accepts),
+`test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
+`test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
+`test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,
+`test_stub_expectations.py` (2026-08-04: the `*> STUB EXPECT` raw-text
+scanner), `test_record_rewrite.py` (2026-08-04: matching a scan against a
+recorded run, value rendering, `.cut` rewriting -- see
+design/mock/2026-08-04-record-expectations-design.md),
+`test_malformed_input.py` (2026-08-13: a standing, parametrized
+"garbage input never surfaces an untyped exception" contract check for
+`dsl.parser.parse_cut`/`report.results.parse_stdout`, distinct from the
+many shape-specific tests already covering each parser elsewhere -- see
+[log.md](log.md)'s 2026-08-13 entry). The `_v2` files
+track a second generation of the DSL/mock-surface grammar living alongside the
+original -- both are still exercised, implying the surface is mid-migration
+rather than the v1 files being dead weight.
+
+**Parsing a COBOL program in a unit test.** Use `parse` from
+`tests/cobol/_builders.py` (shared with the cobol tests; `.okf/cobol/tests.md`
+"Writing tests"), not `parse_cobol` or a hand-built `CobolParser`. It
+defaults to `COLLECT_ALL`; pass `recovery=FAIL_FAST` for what `parse_cobol`
+did by default. Every unit and integration file follows this for source
+text written in the test. The exception is `test_smoke.py`, which checks
+that `parse_cobol` itself imports and runs. Source read from a sample file
+may still go through `parse_cobol`.
+
+**IDCAMS tests.** `test_idcams_vsam.py` runs `Idcams` over `FakeCatalog`, a
+dict standing in for `idcams.Catalog` (a DD maps to one dataset name). What
+depends on how a step codes its DDs (DUMMY, instream, a concatenation, a DD
+the step does not code) goes through the real `runner._StepCatalog`, built
+with `test_job_runner.py`'s `_job` and `_dd_2`; a whole job goes through
+`run_job_stream`. The LISTCAT / PRINT / VERIFY condition codes (#438) are
+covered all three ways, the `IF LASTCC NE 0 THEN DEFINE` idiom included.
+
+**Where a regression test goes.** A regression test lives in the test file
+of the feature it exercises (`test_runner.py`, `test_dsl_parser.py`,
+`test_injector.py`, `terminators/test_*.py`, ...), with its provenance -- the
+issue number, or the bug hunt / audit date -- in a comment above the block
+or in the test's docstring (`# Regression: bug hunt round 11.`). Don't
+create date- or round-named test files (`test_bug_hunt_<date>.py`,
+`test_nightly_<date>.py`, `test_<audit>_<date>.py`): nobody looking for a
+feature's tests finds them, and the same goes for `test_issue_<number>_*.py`
+files: the issue number goes in the test's name (`..._issue_258`) or its
+docstring, not the file name. On 2026-11-24 (refactor T3) the 74 issue-numbered
+and sweep files were folded into the feature files (new: `test_job_runner.py`,
+`test_job_utilities.py`, `test_sql_whenever.py`, `test_chain_early_exit.py`,
+`test_debugging_mode_lines.py`, `test_malformed_input.py`), and the PAYMAIN /
+PAYCALC fixtures moved to `fixtures/payroll_load_module/`. On 2026-11-07 (tech-debt audit item 10,
+design/mock/2026-11-06-tech-debt-audit.md) the 18 date/round-named unit files were
+regrouped this way, and `generate --with-data`'s shared test helper moved to
+`tests/mock/unit/_generate.py`. On 2026-11-09 the 12 date-named integration
+files were renamed by feature the same way (whole files, since each covers
+one feature; the provenance stays in each docstring).
+
+`test_runner.py` drives the oracle runner with a fake zlens mock (a small
+script written to `tmp_path` that writes the files its flags name), so it
+needs no toolchain. Its pack-containment cases (`test_suite_paths_and_commands_are_checked`,
+`test_a_suite_entry_that_is_not_a_plain_name_is_refused`,
+`test_a_job_name_that_is_not_a_plain_name_is_refused`, #443) check both the
+reported `error` and that nothing was written outside the pack.
+
+# Docker-availability skip pattern
+
+Integration tests need a real GnuCOBOL compiler, which zlens mock only ships
+via a Docker image (`zlens-gnucobol`) -- there is deliberately no
+GnuCOBOL install step in the old mocky-mock CI (the toolchain was
+Docker-only there; `ZLENS_MOCK_TOOLCHAIN=native` now runs a local GnuCOBOL).
+Gating lives in one shared module:
+
+```python
+# tests/mock/integration/_docker.py
+@functools.lru_cache(maxsize=1)
+def docker_available() -> bool:
+    if selected() == "native":       # auto's choice where GnuCOBOL works
+        return gnucobol_home() is not None
+    if shutil.which("docker") is None:
+        return False
+    return subprocess.run(["docker", "info"], ...).returncode == 0
+
+requires_docker = pytest.mark.skipif(not docker_available(), reason="Docker daemon not reachable")
+```
+
+Every integration test file decorates its test functions with
+`@requires_docker` (imported from `tests.integration._docker`). The check is
+memoized per test process (`lru_cache(maxsize=1)`) so the `docker info`
+subprocess only runs once no matter how many integration tests are collected.
+This means:
+
+- With native selected (`auto` on a machine with a GnuCOBOL), the tier runs
+  against the GnuCOBOL `gnucobol_home()` finds, and skips without one. CI
+  sets `ZLENS_MOCK_TOOLCHAIN=docker` (`.github/workflows/ci.yml`) so the
+  tier keeps running in the container, whose gcc the exact coverage pins
+  are taken from.
+- With Docker selected and no daemon, the entire integration tier
+  reports as **skipped**, not failed -- a green run does not by itself prove
+  the compile-and-run path works.
+- `ZLENS_REQUIRE_TOOLCHAIN=1` (anything but "", 0, false, no; ci.yml's test jobs set it, portability.yml does not)
+  turns both guards into failures: `_docker._guard` returns
+  `pytest.mark.usefixtures("missing_toolchain")` (the switch and `_guard` live in `_require.py`, which probes nothing on import) (or
+  `missing_coverage_toolchain`) instead of the skip, and those fixtures in
+  `tests/mock/integration/conftest.py` fail the test with what to install.
+  `tests/mock/unit/test_toolchain_guard.py` pins the switch.
+- On first use per machine, the `zlens-gnucobol` image is built
+  on-demand (~1 min), which is why CI comments call out the extra latency on
+  a cold cache.
+
+# fixtures/ corpus
+
+`tests/mock/integration/fixtures/` holds `.cbl`/`.cut` pairs used directly by the
+integration tests (not the polished `examples/mock/` programs -- these are
+narrower, purpose-built regression fixtures):
+
+| Fixture | Exercises | Test file |
+|---------|-----------|-----------|
+| `dynamic_call.cbl` / `.cut` | Dynamic `CALL WS-PGM-NAME` (identifier-valued program name) matched by one bare-key `MOCK CALL` whose body branches on the runtime value -- previously blanket-refused as `DYNAMIC_CALL` | `test_dynamic_call_example.py` |
+| `nested_boundaries.cbl` / `.cut` | Mock boundaries nested inside other control structures | `test_nested_boundaries.py` |
+| `thru_boundaries.cbl` / `.cut` | `PERFORM ... THRU` range expansion in reachability analysis | `test_thru_boundaries.py` |
+| `walking_skeleton.cbl` (no `.cut`) | Minimal smoke-test program for the CLI end to end | `test_walking_skeleton.py` |
+| `copybook_example/` (`MAINPGM.cbl`, `MAINPGM.cut`, `copybooks/`) | `COPY` expansion feeding the mock surface / splicer | `test_copybook_expansion.py` |
+| `record_expectations_example.cbl` / `.cut` | `run --record-expectations`: a `*> STUB EXPECT` comment becomes a real `EXPECT` after a real run, idempotent on a second pass (the golden re-run drift test), and a case excluded by `--case` is left untouched | `test_record_expectations.py` |
+
+`test_cli.py` covers CLI argument handling generically (not tied to one fixture).
+
+`tests/mock/fixtures/**/*.cut` (the unit-level fixtures) also feed
+`tests/mock/unit/test_dsl_parse_error_golden.py` (2026-11-24, R5): each file
+is parsed with every line deleted, duplicated, swapped with the next, or given
+a trailing period, and the outcome (`ok` or the `CutParseError` message with
+its line) must match `tests/mock/unit/dsl_parse_errors.golden`. It pins the
+DSL parser's messages and line numbers across refactors; after an intended
+change regenerate it with `ZLENS_UPDATE_GOLDEN=1 pytest <that file>`.
+
+Each fixture pair follows the same shape as the worked examples: a `.cbl`
+program plus a `.cut` (zlens mock's own DSL file) that both declares `MOCK`
+bodies for boundary statements and asserts outcomes with `EXPECT` / `VERIFY`.
+The dynamic-call test additionally shows the pattern used to assert
+*failure* modes: it round-trips the fixture's own `.cut` text, mutates one
+literal (`EXPECT WS-TOTAL TO BE 5` -> `... 6`, or `WAS CALLED 3 TIMES` -> `...
+2 TIMES`), writes it to `tmp_path`, and asserts `exit_code == 1` -- proving
+the harness actually fails closed on a wrong expectation/verify count, not
+just that the happy path returns 0.
+
+# Worked examples (examples/)
+
+Documented, runnable programs under `examples/mock/` -- these are polished
+end-to-end demos (with READMEs), distinct from the terser
+`tests/mock/integration/fixtures/` corpus, and are also driven by their own
+integration tests. Beyond the eight hand-written ones below (INVUPDT,
+ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, REGNAVG, FIXTUREDEMO),
+`examples/mock/real-world/` (17 programs as of 2026-09-15:
+ACCTMNT, ACCTPRG, ACHPROC, CHKCLR, CTRRPT, DEPTBMP, DEPTIMSM, DEPTMQC,
+DEPTMQP, DORMACCT, EODPROC, FNDTXFR, GLRECON, INTCALC, LNRECOV, LOANPMT,
+STMTGEN -- with its own README) and
+`examples/mock/nist-cobol85/` (IC101A, IC116M, IC117M, OBIC1A) hold additional
+examples driven from real corpora -- see their own READMEs for provenance
+and what each demonstrates. As of 2026-10-05 all 17 real-world suites
+pass (241 cases, 0 failing, GnuCOBOL 3.2): issue #150 refreshed the stale
+`.cut` files -- DORMACCT/LOANPMT SQL keys rewritten to the program's own
+quoted literals, ACCTMNT/INTCALC driven `PERFORM ... THRU` their exit
+paragraph like the real call sites (a bare PERFORM reached `3000-FINALIZE`
+through the GO TO), and CHKCLR's `FUNCTION CURRENT-DATE` business date
+asserted as `NOT TO BE SPACES` rather than a fixed literal. Nothing in CI
+runs these suites; re-check them by hand after a reachability or key
+change. `examples/mock/flowmock/`, `examples/mock/taxfile/`,
+`examples/mock/statelkup/` (flow-target mocks, `BEFORE-EACH`/`FILE-STATUS IS`,
+`PROVIDER`), and `examples/mock/cpyproc/` (a PROCEDURE DIVISION copybook -- a
+whole paragraph, not just data -- invoked via `PERFORM` and, in a second
+test case, stubbed via `MOCK PARAGRAPH`) are documented by their own
+READMEs only -- this concept's per-example write-up section below was
+never extended to them; a pre-existing gap, not introduced here.
+
+## INVUPDT (`examples/mock/invupdt/`)
+
+Inventory updater touching **every** boundary category zlens mock supports in
+one program:
+
+| Boundary | COBOL statement | Mock directive |
+|----------|-----------------|-----------------|
+| File open (2 files, 1 OPEN) | `OPEN INPUT INV-FILE OUTPUT RPT-FILE` | `MOCK OPEN INV-FILE` |
+| Sequential read loop | `READ INV-FILE AT END ...` | `MOCK READ INV-FILE` (tally-driven EOF) |
+| Report write | `WRITE RPT-REC` | `MOCK WRITE RPT-REC` |
+| File close | `CLOSE INV-FILE RPT-FILE` | `MOCK CLOSE INV-FILE` |
+| DB2 update | `EXEC SQL UPDATE INVENTORY ... END-EXEC` | `MOCK SQL "UPDATE INVENTORY"` |
+| MQ notification | `CALL "MQPUT" USING MQ-COMPCODE` | `MOCK MQ "MQPUT"` |
+| Operator input | `ACCEPT WS-CONFIRM` | `MOCK ACCEPT WS-CONFIRM` |
+
+Notable design points the README calls out explicitly:
+
+- **Tally-driven EOF**: the `READ` mock keeps its own tally field
+  (`UT-READ-INV-FILE-TALLY`) to return two records, then signal end-of-file
+  on the third call -- no real `INV.DAT` needed in the sandbox.
+- **FD record areas without OPEN**: the `READ` mock `MOVE`s into `INV-QTY`
+  (a FILE SECTION field) even though `INV-FILE` is never actually opened.
+- **Static reachability still requires a mock for unreached code**: test
+  case 2 hits EOF on the first read and so never executes the `WRITE`, but
+  because `WRITE` is *statically* reachable it still needs a `MOCK WRITE` --
+  verified via `VERIFY WRITE RPT-REC WAS PERFORMED NEVER`. This is a direct
+  worked demonstration of reachability-driven refusal (see
+  [analysis](analysis.md)): zlens mock reasons about what a real GnuCOBOL
+  compile could execute, not just what one test run happens to hit.
+- **Error-path testing**: test case 2 forces `SQLCODE = -911` and asserts
+  the program's failure branch actually runs.
+- Also demonstrates `EXEC SQL INCLUDE SQLCA END-EXEC` replaced with a
+  generated SQLCA so mock bodies can set `SQLCODE` directly (see
+  [runtime](runtime.md) for the generated-SQLCA mechanism).
+
+Run: `zlens mock run examples/invupdt/INVUPDT.cbl --cut examples/invupdt/INVUPDT.cut`
+
+## ORDRPROC (`examples/mock/ordrproc/`)
+
+Minimal program calling an external `DISCRATE` subprogram for a discount
+rate, then computing a net amount. Demonstrates static `CALL` mocking
+plus `CAPTURE ARG <n> INTO <target>` — capturing the `ORD-AMOUNT` value
+the program passes into `DISCRATE` and asserting it with an ordinary `EXPECT`.
+The README frames it as the smallest possible teaching example: flip
+`EXPECT WS-CAPTURED-AMOUNT TO BE 100.00` to a wrong value to see a FAIL, or run
+`zlens mock generate ORDRPROC.cbl` to see what auto-scaffolding produces from
+a bare `.cbl` with no `.cut` at all.
+
+Run: `zlens mock run ORDRPROC.cbl --cut ORDRPROC.cut`
+
+## CUSTINQ (`examples/mock/custinq/`)
+
+The first `EXEC CICS` worked example -- closes the real-world-readiness
+audit's Finding 5 row that CICS was "classified but never proven, no
+example, absent from corpus" (see `design/mock/2026-07-06-real-world-readiness-audit.md`).
+A CICS customer-inquiry transaction: `EXEC CICS READ` looks up a customer,
+a plain-COBOL paragraph flags a low balance, `EXEC CICS RETURN` ends the
+transaction.
+
+| Boundary | COBOL statement | Mock directive |
+|----------|-----------------|-----------------|
+| CICS file read | `EXEC CICS READ DATASET("CUSTFILE") ... END-EXEC` | `MOCK CICS "READ"` |
+| CICS transaction return | `EXEC CICS RETURN END-EXEC` | `MOCK CICS "RETURN"` |
+
+Notable design points the README calls out explicitly:
+
+- **No CICS translator or runtime needed.** `EXEC CICS` blocks are spliced
+  out entirely before compilation -- mocked ones become the test case's
+  mock body, unmocked-but-reachable ones become a trap stub (same
+  mechanism as `EXEC SQL`/`EXEC DLI`, see [splicer](splicer.md)). GnuCOBOL
+  never sees a raw `EXEC CICS` block, so this compiles and runs in the
+  plain `zlens-cobc` container.
+- The last test case drives `0000-MAIN`, the program's real entry point,
+  through its full `PERFORM` chain to `GOBACK` -- the terminator-
+  neutralization feature (`design/mock/2026-07-08-goback-stop-run-support-design.md`)
+  applied to a CICS program.
+
+Run: `zlens mock run examples/custinq/CUSTINQ.cbl --cut examples/custinq/CUSTINQ.cut`
+
+## RATERTE (`examples/mock/raterte/`)
+
+A business-flavored counterpart to the bare `tests/mock/integration/fixtures/dynamic_call.cbl`
+regression fixture: an account-tier code drives which of three interest-rate
+subprograms (`STDRATE`/`PRMRATE`/`VIPRATE`) gets called *dynamically*
+(through an identifier, not a literal program name) -- the classic COBOL
+dispatch-table pattern.
+
+| Boundary | COBOL statement | Mock directive |
+|----------|-----------------|-----------------|
+| Dynamic subprogram call | `CALL WS-PGM-NAME USING WS-BALANCE WS-RATE` | `MOCK CALL WS-PGM-NAME` |
+
+One bare-identifier `MOCK CALL WS-PGM-NAME` directive covers all three
+routing targets; the mock body branches on `WS-PGM-NAME`'s own runtime
+value to return a different rate per target, and the whole `CALL`
+statement is spliced out so `STDRATE`/`PRMRATE`/`VIPRATE` never need to
+exist as real subprograms. A fourth test case exercises the `EVALUATE`'s
+`WHEN OTHER` fallback.
+
+Run: `zlens mock run examples/raterte/RATERTE.cbl --cut examples/raterte/RATERTE.cut`
+
+## CUSTPROG (`examples/mock/custprog/`)
+
+Elevates `tests/mock/integration/fixtures/sql_cursor_example/` (unchanged
+COBOL/`.cut`, plus a README) into a documented example -- the two DSL
+features it proves had no polished example before this: `MOCK SQL "..."
+ROWS (...)` cursor-fetch sugar (a `FETCH`-loop's rows expressed as data,
+with `SQLCODE` auto-set to 0 per row and 100 once exhausted) and a
+DCLGEN-style `EXEC SQL INCLUDE <member>` (non-`SQLCA`) resolved via
+`--copybook-path` into real WORKING-STORAGE host variables.
+
+Run: `zlens mock run examples/custprog/CUSTPROG.cbl --cut examples/custprog/CUSTPROG.cut --copybook-path examples/custprog/copybooks`
+
+## CLAIMSEG (`examples/mock/claimseg/`)
+
+The `MOCK DLI` counterpart to `examples/mock/custinq`'s CICS proof: a raw
+`EXEC DLI GU`/`EXEC DLI ISRT` claim-retrieval-and-payment-insert program
+(as opposed to `examples/mock/real-world/ACCTPRG`'s/`DEPTIMSM`'s `CALL
+'CBLTDLI'` IMS idiom). `MockCategory.DLI` was classified since the v2
+all-boundaries design but, before this example, proven only by unit tests
+-- the same "classified but never proven" gap CICS had before CUSTINQ
+closed it. Also repeats INVUPDT's static-reachability-driven-refusal
+lesson: a test case that skips the `ISRT` branch at runtime still must
+mock it, because it's statically reachable from the `PERFORM` target.
+
+Run: `zlens mock run examples/claimseg/CLAIMSEG.cbl --cut examples/claimseg/CLAIMSEG.cut`
+
+## REGNAVG (`examples/mock/regnavg/`)
+
+Proves four features that, before this example, were checked only by
+unit/integration tests, never by a worked `examples/mock/` program: subscripted
+`.cut` `MOVE`/`EXPECT` targets (`WS-MONTH-AMT(1, 1)` on a 2-D `OCCURS`
+table, all three subscript forms `_SUBSCRIPTED_NAME` accepts), `REDEFINES`
+data items (`WS-REGION-AVG-DISPLAY`/`WS-REGION-AVG-NUMERIC`, two siblings
+aliasing one `PIC 9(5)V99` field -- the same shape as `test_reset.py`'s
+regression fixture), `DIVIDE ... GIVING ... ROUNDED` (a real rounding case,
+`151.10 / 3 = 50.3666...` must read back `50.37`, not the truncated
+`50.36`), and `run --trace` (its README embeds a real captured trace).
+Its three test cases double as a reset-correctness proof, deliberately
+made load-bearing: the program is split into two paragraphs (one per
+region) specifically so each case's own `PERFORM` target never touches
+the *other* region's `WS-REGION-AVG` slot -- so when a case reads that
+untouched slot back as zero, it's proof `WS-REGION-AVG-TABLE`'s single
+`INITIALIZE` (a group with no `VALUE` clause, containing an
+`OCCURS`-of-`REDEFINES-group`) actually reset it between cases, not an
+artifact of that run's own arithmetic recomputing it to zero anyway. An
+earlier single-paragraph draft (one loop over both regions) had exactly
+that flaw -- caught in review, not by a failing test, since the flawed
+version still passed -- and was restructured before committing. The
+`DIVIDE` targets an *unsubscripted* scratch field, then `MOVE`s it into
+the table cell, and `CALL "LOGALERT"` never takes the average as an
+argument -- both are workarounds for zlens.cobol gaps confirmed against
+the exact pinned commit (a subscripted `GIVING`/`CALL ... USING` operand
+outside a `PERFORM VARYING` body), not stylistic choices. See
+[log.md](log.md)'s 2026-07-21 entry for the full account, including a
+stale-`zlens.cobol`-install detour and a second, easy-to-miss gotcha it
+surfaced: the sibling checkout's `HEAD` had already raced two commits
+past the pin, so an initial "fixed the environment, now it's clean" was
+still verified against the wrong commit.
+
+Run: `zlens mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut`
+
+## FIXTUREDEMO (`examples/mock/fixtures/`)
+
+The odd one out among these eight: not hand-written, and not owned solely
+by this repo. `FIXTUREDEMO.cbl` and `FIXTUREDEMO.bundle.json` (a
+`FixtureBundle` JSON at a fixed seed, 42) are copied verbatim from the
+sibling `Landparty/cobol-parser` repo's own `examples/mock/fixtures/` -- the
+`gen-fixtures` program-scoped test-data initiative's Phase 9 worked
+example, the cross-repo golden anchor proving the whole pipeline (program
+-> bundle -> `.cut` -> green run) end to end with one small program that
+touches all four boundary categories the initiative supports (`ACCEPT`,
+`OPEN`/`READ`/`CLOSE`, `SQL`, `CALL`) with zero unresolved gaps -- unlike
+`examples/mock/custprog/` above, which deliberately keeps one.
+
+`FIXTUREDEMO.cut` is *generated* here, from that exact bundle
+(`zlens mock generate ... --fixtures FIXTUREDEMO.bundle.json`, deliberately
+not `--with-data`, so this golden is pinned against a fixed JSON rather
+than whatever zlens cobol commit `pyproject.toml` happens to have pinned
+at the moment a contributor re-runs the regeneration command), then
+checked in as this repo's own golden. Three regression checks in
+[`tests/mock/integration/test_fixturedemo_golden.py`](../../tests/mock/integration/test_fixturedemo_golden.py)
+run Docker-free on every CI lane: the generated `.cut` is byte-identical
+to the checked-in one, regeneration is deterministic (two independent
+calls agree), and the checked-in `.cut` still passes `zlens mock lint`. A
+fourth, `@requires_docker`, proves the real run stays green.
+
+If zlens cobol's own copy of `FIXTUREDEMO.cbl`/`FIXTUREDEMO.bundle.json`
+changes, both files must be re-copied here and `FIXTUREDEMO.cut`
+regenerated in the same change -- see either repo's own
+`examples/mock/fixtures/README.md`.
+
+Run: `zlens mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut`
+
+# Gotchas
+
+**A globally `uv tool install`-ed `zlens` on `PATH` goes stale silently.**
+It is a separate, non-editable install (its own isolated venv) that does
+**not** track local checkout changes -- unlike the workspace venv, where
+`zlens` is an editable install. A worked example that fails against the
+`PATH` binary but passes in-process from the checkout
+(`from zlens.mock.cli.main import main; main([...])`) is a stale global
+install, not a regression. Reinstall with
+`uv tool install --from ./packages/zlens zlens --force` (from the
+repository root) before trusting a "some examples fail" result from that
+binary. The VS Code extension resolves `zlens` from `PATH` by default, so
+the same staleness breaks its Test Explorer results too.
+
+zlens.cobol ships in the same distribution, so the old pin and sibling
+checkout landmines (a stale `site-packages/cobolparser/` shadowing an
+editable install, a pinned commit racing behind `HEAD`) are gone: the
+checkout you run is the parser you test against. The history is in
+[log.md](log.md).
+
+**Two zlens.cobol parser landmines, found 2026-08-10 hunting for a
+replacement `UNREACHED_INVOKE_CBL` fixture (audit finding F-0b, once
+`INVOKE` itself stopped producing a `PARSE_WARNING` — see
+[analysis](analysis.md)'s `PARSE_WARNING` row) — both flagged to
+zlens cobol separately, not fixed here, but worth knowing before picking
+a stand-in "unsupported verb" line for a zlens mock fixture:**
+- A bare-identifier operand after several unsupported verbs (`EXHIBIT
+  NAMED WS-X.`, `PURGE WS-X.`, and others tried) gets misparsed into a
+  *spurious paragraph* named after that identifier, reparenting every
+  statement after it — the same failure shape as the DIVIDE/`ROUNDED`
+  entry above, different trigger. A quoted-literal operand (`TRANSFORM
+  "x".`) avoids it; a bare identifier operand does not.
+- A bare `RESUME.` (no operand) hangs zlens.cobol's parse indefinitely —
+  confirmed via `timeout 8`. Never use it, even transiently, without a
+  wrapping timeout.
+
+# CI
+
+`.github/workflows/ci.yml` runs only its lint job on push to `main` and on
+pull requests. The test shards (the `mock` job sets
+`ZLENS_MOCK_TOOLCHAIN=docker`) and the coverage job run only on manual
+dispatch: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref
+<branch>`. Before pushing, run from `packages/zlens`: `ruff check . && ruff format --check .`,
+`python tools/mypy_ratchet.py` and `pytest -n auto` (which includes
+`tests/mock/integration`, the Docker or native GnuCOBOL tier; it skips
+without a toolchain, so run it where one exists before merging splicer,
+runtime or toolchain changes).
+
+`tests/mock/unit` must pass on Windows and macOS too. The old mocky-mock CI
+switched its cross-platform jobs off from 2026-08-15 to 2026-11-07, and four
+Windows-only failures built up in that time (process-tree kill on timeout, a
+CRLF-sensitive assertion, a socket error surfacing in place of an HTTP
+status, a path separator in a generated `USE REAL FILE ... FROM`). Windows
+cannot run the integration tier through Docker: its Docker Engine runs
+Windows containers and cannot build the Linux image.
+
+`tests/mock/unit/test_native_trace_cap.py` (#559) runs stub binaries that
+write their trace as fast as they can: through the FIFO (POSIX only) the
+head is kept, the writer is never cut off and keeps its exit status, a
+short trace is kept whole, a looping one times out with its head, a head
+that cannot be written is named and the rest drained, a reader that fails
+closes the pipe rather than block the binary; the file-size watch (every
+platform) stops the writer at its limit, lets a short file through and
+still times out; without a FIFO (`_TRACE_FIFO` off, or `mkfifo` failing)
+run_binary lets a long trace run to the end, cuts it back after a run or
+a timeout, and stops the binary only at `TRACE_DISK_LIMIT` (patched small).
+`tests/mock/integration/test_native_trace_cap.py` runs the same with a real
+GnuCOBOL under the native toolchain (Linux; samuel has no cobc), as
+`test_docker_trace_scratch.py` does for the container.
+
+`tests/mock/unit/test_toolchain_cwd_lookup.py` plants `cobc`, `gcov`, `gdb` and
+`gcc` (`.cmd` and `.exe` on Windows, scripts elsewhere) in the current folder
+with `PATH` naming only an empty one, and checks that no toolchain lookup finds
+them and the job log's `cobc --version` never runs them. Its premise only
+bites on Windows, where `shutil.which` searches the current folder first.
+
+# Enterprise program-type corpus (2026-09-15)
+
+The corpus is zlens cobol's `tests/cobol/samples/enterprise/` (`*.cbl` +
+`copybooks/`), read in place: the old copy under
+tests/mock/fixtures/enterprise/ was removed (2026-11-24) and the other mock
+tests that used it (`test_flow_probes`, `test_cics_eib` (#245),
+`test_cli_generate_with_data`, `test_generator_mq_success_reply`) point there
+too. `tests/mock/unit/test_enterprise_corpus.py` runs `zlens
+mock generate` (in-process `cli.main.main`, no Docker) over every program and
+asserts the outcome table `EXPECTED`: a scaffold with test cases, a
+scaffold with none (no mockable boundary), or a refusal under exactly one
+code. Adding a program type means adding it to the corpus and to that
+table; the matrix is `design/cobol/enterprise-program-types.md`.
+
+That corpus exercises what zlens cobol's 2026-09-15 release added (OO
+units, DECLARATIVES modelling, the 6.x data clauses); every release the
+>= 4.0.0 floor allows has it, so the module runs unconditionally.
+
+# See Also
+
+- [analysis](analysis.md) -- static reachability analysis that determines
+  which boundary statements *must* be mocked (the INVUPDT `WRITE` case above
+  is a direct consequence of this).
+- [splicer](splicer.md) -- how `MOCK` bodies from the `.cut` DSL get spliced
+  into the `.cbl` source before it's handed to GnuCOBOL.
+- [runtime](runtime.md) -- generated SQLCA, tally fields, and other
+  runtime-support scaffolding that mock bodies (like INVUPDT's `READ` tally
+  and `SQLCODE` sets) depend on.

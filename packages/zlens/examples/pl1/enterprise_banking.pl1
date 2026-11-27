@@ -1,0 +1,271 @@
+ /*********************************************************************/
+ /*                                                                   */
+ /*  PROGRAM:  ACCTUPDT                                               */
+ /*  AUTHOR:   MAINFRAME TEAM                                         */
+ /*  DATE:     2019-03-15                                              */
+ /*  PURPOSE:  BATCH ACCOUNT UPDATE PROCESSOR                         */
+ /*            READS TRANSACTION FILE, VALIDATES AGAINST DB2,         */
+ /*            UPDATES ACCOUNT MASTER AND WRITES AUDIT TRAIL          */
+ /*                                                                   */
+ /*  MODIFICATIONS:                                                   */
+ /*  2020-01-10  J.SMITH   - ADDED OVERDRAFT PROTECTION CALL         */
+ /*  2021-06-22  M.JONES   - ADDED REGULATORY REPORTING              */
+ /*  2023-11-01  P.WILSON  - ADDED REAL-TIME FRAUD CHECK             */
+ /*                                                                   */
+ /*********************************************************************/
+
+ ACCTUPDT: PROC OPTIONS(MAIN) REORDER;
+
+   /* ---- COPYBOOKS ---- */
+   %INCLUDE SYSLIB(SQLCA);
+   %INCLUDE SYSLIB(ACCTMSTR);
+   %INCLUDE SYSLIB(TXNREC);
+   %INCLUDE SYSLIB(AUDITREC);
+   %INCLUDE SYSLIB(ERRCODES);
+   %INCLUDE COMMAREA;
+   %COPY DATEUTIL;
+
+   /* ---- WORKING STORAGE ---- */
+   DCL SYSPRINT          FILE PRINT;
+   DCL TXNFILE            FILE INPUT RECORD SEQUENTIAL;
+   DCL AUDITFILE           FILE OUTPUT RECORD SEQUENTIAL;
+
+   DCL WS_SQLCODE          FIXED BIN(31) INIT(0);
+   DCL WS_TXN_COUNT        FIXED BIN(31) INIT(0);
+   DCL WS_ERR_COUNT        FIXED BIN(31) INIT(0);
+   DCL WS_UPD_COUNT        FIXED BIN(31) INIT(0);
+   DCL WS_EOF              BIT(1)       INIT('0'B);
+   DCL WS_RETURN_CODE      FIXED BIN(31) INIT(0);
+   DCL WS_TIMESTAMP        CHAR(26);
+   DCL WS_BATCH_ID         CHAR(12);
+   DCL WS_PREV_ACCT        CHAR(16) INIT('');
+   DCL WS_MSG              CHAR(120);
+
+   DCL 1 WS_DB2_ACCT,
+         2 DB2_ACCT_NO       CHAR(16),
+         2 DB2_ACCT_TYPE     CHAR(2),
+         2 DB2_CUST_ID       CHAR(10),
+         2 DB2_BALANCE       FIXED DEC(13,2),
+         2 DB2_HOLD_AMT      FIXED DEC(13,2),
+         2 DB2_STATUS        CHAR(1),
+         2 DB2_LAST_ACTIVITY CHAR(10),
+         2 DB2_BRANCH_CD     CHAR(4);
+
+   DCL 1 WS_FRAUD_RESULT,
+         2 FRAUD_SCORE       FIXED DEC(5,2),
+         2 FRAUD_ACTION      CHAR(1),
+         2 FRAUD_REASON      CHAR(40);
+
+   /* ---- CONSTANTS ---- */
+   DCL ACCT_STATUS_ACTIVE   CHAR(1) INIT('A');
+   DCL ACCT_STATUS_FROZEN   CHAR(1) INIT('F');
+   DCL ACCT_STATUS_CLOSED   CHAR(1) INIT('C');
+   DCL TXN_DEBIT            CHAR(1) INIT('D');
+   DCL TXN_CREDIT           CHAR(1) INIT('C');
+   DCL MAX_DAILY_DEBIT      FIXED DEC(13,2) INIT(50000.00);
+   DCL FRAUD_THRESHOLD      FIXED DEC(5,2) INIT(75.00);
+
+   ON ERROR BEGIN;
+     ON ERROR SYSTEM;
+     WS_RETURN_CODE = 16;
+     CALL ABEND_HANDLER(WS_RETURN_CODE, ONCODE());
+   END;
+
+   ON ENDFILE(TXNFILE) WS_EOF = '1'B;
+
+   /* ============================================================= */
+   /*  MAINLINE                                                      */
+   /* ============================================================= */
+
+   CALL BATCH_INIT(WS_BATCH_ID, WS_TIMESTAMP);
+
+   PUT FILE(SYSPRINT) EDIT
+     ('ACCTUPDT - BATCH ACCOUNT UPDATE STARTED ',
+      WS_TIMESTAMP)
+     (A, A);
+
+   OPEN FILE(TXNFILE);
+   OPEN FILE(AUDITFILE);
+
+   /* Initialize DB2 connection */
+   CALL SQLCONN('ACCTDB', WS_SQLCODE);
+
+   IF WS_SQLCODE ^= 0 THEN DO;
+     PUT FILE(SYSPRINT) EDIT
+       ('FATAL: DB2 CONNECTION FAILED, SQLCODE=', WS_SQLCODE)
+       (A, F(6));
+     CALL ABEND_HANDLER(12, WS_SQLCODE);
+   END;
+
+   /* Process transactions */
+   READ FILE(TXNFILE) INTO(TXNREC);
+
+   DO WHILE (^WS_EOF);
+     WS_TXN_COUNT = WS_TXN_COUNT + 1;
+
+     /* Skip duplicate consecutive account records */
+     IF TXNREC.TXN_ACCT_NO = WS_PREV_ACCT &
+        TXNREC.TXN_SEQUENCE = 0 THEN DO;
+       PUT FILE(SYSPRINT) EDIT
+         ('WARN: DUPLICATE SKIPPED FOR ACCT ', TXNREC.TXN_ACCT_NO)
+         (A, A);
+       GOTO READ_NEXT;
+     END;
+
+     WS_PREV_ACCT = TXNREC.TXN_ACCT_NO;
+
+     /* Validate transaction format */
+     CALL TXNVALID(TXNREC, WS_RETURN_CODE);
+
+     IF WS_RETURN_CODE ^= 0 THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('VALIDATION', TXNREC.TXN_ACCT_NO,
+                      WS_RETURN_CODE);
+       CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'REJECT',
+                        WS_RETURN_CODE, WS_BATCH_ID);
+       GOTO READ_NEXT;
+     END;
+
+     /* Fetch account from DB2 */
+     CALL DB2_FETCH_ACCT(TXNREC.TXN_ACCT_NO, WS_DB2_ACCT,
+                         WS_SQLCODE);
+
+     IF WS_SQLCODE = 100 THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('ACCT_NOT_FOUND', TXNREC.TXN_ACCT_NO, 100);
+       CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'NOT_FND',
+                        100, WS_BATCH_ID);
+       GOTO READ_NEXT;
+     END;
+     ELSE IF WS_SQLCODE ^= 0 THEN DO;
+       CALL ABEND_HANDLER(12, WS_SQLCODE);
+     END;
+
+     /* Check account status */
+     IF DB2_STATUS = ACCT_STATUS_CLOSED THEN DO;
+       WS_ERR_COUNT = WS_ERR_COUNT + 1;
+       CALL LOG_ERROR('ACCT_CLOSED', TXNREC.TXN_ACCT_NO, 8);
+       CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'CLOSED',
+                        8, WS_BATCH_ID);
+       GOTO READ_NEXT;
+     END;
+
+     IF DB2_STATUS = ACCT_STATUS_FROZEN THEN DO;
+       /* Only credits allowed on frozen accounts */
+       IF TXNREC.TXN_TYPE = TXN_DEBIT THEN DO;
+         WS_ERR_COUNT = WS_ERR_COUNT + 1;
+         CALL LOG_ERROR('FROZEN_DEBIT', TXNREC.TXN_ACCT_NO, 8);
+         CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'FROZEN',
+                          8, WS_BATCH_ID);
+         GOTO READ_NEXT;
+       END;
+     END;
+
+     /* Real-time fraud check for debits over threshold */
+     IF TXNREC.TXN_TYPE = TXN_DEBIT &
+        TXNREC.TXN_AMOUNT > 1000.00 THEN DO;
+       CALL FRAUD_CHECK(TXNREC.TXN_ACCT_NO,
+                        TXNREC.TXN_AMOUNT,
+                        TXNREC.TXN_MERCHANT,
+                        WS_FRAUD_RESULT);
+
+       IF FRAUD_SCORE >= FRAUD_THRESHOLD THEN DO;
+         CALL FRAUD_ALERT(TXNREC.TXN_ACCT_NO,
+                          WS_FRAUD_RESULT,
+                          WS_BATCH_ID);
+         IF FRAUD_ACTION = 'B' THEN DO;    /* Block */
+           CALL DB2_FREEZE_ACCT(TXNREC.TXN_ACCT_NO, WS_SQLCODE);
+           CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'FRAUD',
+                            16, WS_BATCH_ID);
+           GOTO READ_NEXT;
+         END;
+       END;
+     END;
+
+     /* Overdraft protection for debits */
+     IF TXNREC.TXN_TYPE = TXN_DEBIT THEN DO;
+       IF (DB2_BALANCE - DB2_HOLD_AMT - TXNREC.TXN_AMOUNT) < 0
+       THEN DO;
+         CALL OVERDRAFT_CHECK(TXNREC.TXN_ACCT_NO,
+                              TXNREC.TXN_AMOUNT,
+                              DB2_BALANCE,
+                              WS_RETURN_CODE);
+         IF WS_RETURN_CODE ^= 0 THEN DO;
+           WS_ERR_COUNT = WS_ERR_COUNT + 1;
+           CALL LOG_ERROR('NSF', TXNREC.TXN_ACCT_NO,
+                          WS_RETURN_CODE);
+           CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'NSF',
+                            WS_RETURN_CODE, WS_BATCH_ID);
+           GOTO READ_NEXT;
+         END;
+       END;
+     END;
+
+     /* Apply the transaction */
+     SELECT (TXNREC.TXN_TYPE);
+       WHEN (TXN_DEBIT)
+         DB2_BALANCE = DB2_BALANCE - TXNREC.TXN_AMOUNT;
+       WHEN (TXN_CREDIT)
+         DB2_BALANCE = DB2_BALANCE + TXNREC.TXN_AMOUNT;
+       OTHERWISE DO;
+         WS_ERR_COUNT = WS_ERR_COUNT + 1;
+         CALL LOG_ERROR('BAD_TXN_TYPE', TXNREC.TXN_ACCT_NO, 8);
+         GOTO READ_NEXT;
+       END;
+     END;
+
+     /* Update DB2 */
+     DB2_LAST_ACTIVITY = SUBSTR(WS_TIMESTAMP, 1, 10);
+
+     CALL DB2_UPDATE_ACCT(WS_DB2_ACCT, WS_SQLCODE);
+
+     IF WS_SQLCODE ^= 0 THEN DO;
+       CALL DB2_ROLLBACK(WS_SQLCODE);
+       CALL LOG_ERROR('UPDATE_FAIL', TXNREC.TXN_ACCT_NO,
+                      WS_SQLCODE);
+     END;
+     ELSE DO;
+       CALL DB2_COMMIT(WS_SQLCODE);
+       WS_UPD_COUNT = WS_UPD_COUNT + 1;
+       CALL WRITE_AUDIT(AUDITFILE, TXNREC, 'POSTED',
+                        0, WS_BATCH_ID);
+     END;
+
+     /* Regulatory reporting for large transactions */
+     IF TXNREC.TXN_AMOUNT >= 10000.00 THEN
+       CALL REG_REPORT(TXNREC, WS_DB2_ACCT, WS_BATCH_ID);
+
+READ_NEXT:
+     READ FILE(TXNFILE) INTO(TXNREC);
+   END;
+
+   /* ============================================================= */
+   /*  WRAP-UP                                                       */
+   /* ============================================================= */
+
+   CLOSE FILE(TXNFILE);
+   CLOSE FILE(AUDITFILE);
+
+   CALL SQLDISCONN('ACCTDB', WS_SQLCODE);
+
+   PUT FILE(SYSPRINT) EDIT
+     ('ACCTUPDT - PROCESSING COMPLETE')
+     (A);
+   PUT FILE(SYSPRINT) EDIT
+     ('  TRANSACTIONS READ:    ', WS_TXN_COUNT)
+     (A, F(8));
+   PUT FILE(SYSPRINT) EDIT
+     ('  UPDATES APPLIED:      ', WS_UPD_COUNT)
+     (A, F(8));
+   PUT FILE(SYSPRINT) EDIT
+     ('  ERRORS:               ', WS_ERR_COUNT)
+     (A, F(8));
+
+   CALL BATCH_CLOSE(WS_BATCH_ID, WS_RETURN_CODE);
+
+   IF WS_ERR_COUNT > 0 THEN
+     WS_RETURN_CODE = MAX(WS_RETURN_CODE, 4);
+
+   CALL PLIRETC(WS_RETURN_CODE);
+
+ END ACCTUPDT;

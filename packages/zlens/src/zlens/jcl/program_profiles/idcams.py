@@ -1,0 +1,302 @@
+"""Profile for ``IDCAMS`` — Access Method Services.
+
+Parses the step's SYSIN inline data for common commands:
+
+* ``DELETE`` — flags the named dataset as deleted.
+* ``DEFINE CLUSTER``, ``DEFINE GDG`` — flags the named dataset as allocated.
+* ``REPRO`` — copy INFILE -> OUTFILE.
+* ``REPRO`` — one note per command, naming its source and target datasets.
+* ``ALTER``, ``LISTCAT``, ``PRINT`` — noted but not event-producing.
+
+The parser is deliberately tolerant: IDCAMS control statements span
+multiple lines with flexible continuation rules, and we only extract
+simple ``COMMAND OBJECT`` forms.  Unrecognised commands land in
+:attr:`ProgramAnalysis.notes` for downstream consumers.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from ..dataset_lifecycle import DatasetEvent
+from ._invoked import _normalize_control_text
+from .base import ProgramAnalysis, ProgramProfile, _sysin_text
+
+if TYPE_CHECKING:
+    from ..model import Step
+
+# One catalog entry name: a dataset name, optionally quoted or with a member.
+_ENTRY_NAME = r"'[^']*'|[A-Z0-9.@#$&\-]+(?:\([A-Z0-9@#$+\-]+\))?"
+_RE_ENTRY_NAME = re.compile(_ENTRY_NAME, re.IGNORECASE)
+# ``DELETE`` (or its abbreviation ``DEL``) names one entry, or a list of
+# them in parentheses: ``DELETE (A.B C.D) PURGE``.
+_RE_DELETE = re.compile(
+    r"^\s*DEL(?:ETE)?\b\s*(\((?:[^()]|\([^()]*\))*\)|" + _ENTRY_NAME + ")",
+    re.IGNORECASE | re.MULTILINE,
+)
+# ``DEFINE`` and its object keywords have IDCAMS abbreviations (``DEF CL``,
+# ``DEF NVSAM``, ...); each is reported under its full keyword.
+_DEFINE_KINDS = {
+    "CLUSTER": "CLUSTER",
+    "CL": "CLUSTER",
+    "GENERATIONDATAGROUP": "GDG",
+    "GDG": "GDG",
+    "ALTERNATEINDEX": "AIX",
+    "AIX": "AIX",
+    "PATH": "PATH",
+    "NONVSAM": "NONVSAM",
+    "NVSAM": "NONVSAM",
+    "USERCATALOG": "USERCATALOG",
+    "UCAT": "USERCATALOG",
+    # A catalog alias: no dataset is allocated (noted, no dataset event).
+    "ALIAS": "ALIAS",
+}
+_RE_DEFINE = re.compile(
+    r"^\s*DEF(?:INE)?\s+("
+    + "|".join(sorted(_DEFINE_KINDS, key=len, reverse=True))
+    + r")\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+# ``NAME(entry)``: the entry may be quoted, carry a member or a relative GDG
+# generation (``NAME(A.B(+1))``) or a JCL symbol (``NAME(&HLQ..BASE)``).
+_RE_NAME_PARAM = re.compile(
+    r"NAME\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+(?:\([A-Z0-9@#$+\-]+\))?)\s*\)",
+    re.IGNORECASE,
+)
+_RE_REPRO = re.compile(r"^\s*REPRO\b", re.IGNORECASE | re.MULTILINE)
+_RE_ALTER = re.compile(r"^\s*ALTER\s+([A-Z0-9.@#$\-']+)", re.IGNORECASE | re.MULTILINE)
+_RE_LISTCAT = re.compile(r"^\s*LISTCAT\b", re.IGNORECASE | re.MULTILINE)
+_RE_PRINT = re.compile(r"^\s*PRINT\b", re.IGNORECASE | re.MULTILINE)
+# The commands the summary counts: one per coded command, however many
+# notes it gives (``DELETE (A B)`` is one command, two notes).
+_RE_COUNTED_COMMAND = re.compile(
+    r"^\s*(?:DEL(?:ETE)?|DEF(?:INE)?|REPRO|ALTER|LISTCAT|PRINT|BLDINDEX|BIX)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+# ``BLDINDEX`` (abbreviation ``BIX``) builds an alternate index from its base.
+_RE_BLDINDEX = re.compile(r"^\s*(?:BLDINDEX|BIX)\b", re.IGNORECASE | re.MULTILINE)
+_RE_INDATASET = re.compile(
+    r"\b(?:INDATASET|IDS)\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
+)
+_RE_OUTDATASET = re.compile(
+    r"\b(?:OUTDATASET|ODS)\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
+)
+# A command also starts after ``THEN`` / ``ELSE`` (``IF LASTCC = 0 THEN
+# DELETE X``) and after a ``;`` terminator (``DELETE A; DELETE B``).  Not
+# inside a name: ``MY.THEN.FILE`` is no keyword.
+_RE_COMMAND_START = re.compile(
+    r"(?:(?<![^\s)])(THEN|ELSE)(?=\s|$)|;)", re.IGNORECASE | re.MULTILINE
+)
+
+
+def _bldindex_notes(text: str) -> list[str]:
+    """One note per ``BLDINDEX`` command of *text* (one command per line)."""
+    notes = []
+    for m in _RE_BLDINDEX.finditer(text):
+        end = text.find("\n", m.end())
+        command = text[m.end() : end if end != -1 else len(text)]
+        source = _RE_INDATASET.search(command)
+        target = _RE_OUTDATASET.search(command)
+        note = "IDCAMS BLDINDEX"
+        if source:
+            note += f" {_strip_quotes(source.group(1))}"
+        if target:
+            note += f" -> {_strip_quotes(target.group(1))}"
+        notes.append(note)
+    return notes
+
+
+# Objects whose DEFINE creates a dataset that later steps or jobs read.
+_DATASET_DEFINE_KINDS = frozenset({"CLUSTER", "GDG", "AIX", "NONVSAM"})
+# REPRO's source / target: a DD name (INFILE / IFILE, OUTFILE / OFILE) or a
+# dataset name (INDATASET / IDS, OUTDATASET / ODS).
+_RE_REPRO_OPERAND = re.compile(
+    r"\b(INFILE|IFILE|OUTFILE|OFILE|INDATASET|IDS|OUTDATASET|ODS)\s*\(\s*("
+    + _ENTRY_NAME
+    + r")",
+    re.IGNORECASE,
+)
+_REPRO_OPERANDS = {
+    "INFILE": ("read", "dd"),
+    "IFILE": ("read", "dd"),
+    "OUTFILE": ("write", "dd"),
+    "OFILE": ("write", "dd"),
+    "INDATASET": ("read", "dsn"),
+    "IDS": ("read", "dsn"),
+    "OUTDATASET": ("write", "dsn"),
+    "ODS": ("write", "dsn"),
+}
+
+
+def idcams_dataset_uses(step: Step) -> list[tuple[str, str, str]]:
+    """The datasets an IDCAMS *step*'s commands write and read.
+
+    Returns ``(role, dataset, dd_name)`` triples, in command order:
+    ``"write"`` for the ``NAME(...)`` of a ``DEFINE CLUSTER`` / ``GDG`` /
+    ``AIX`` / ``NONVSAM`` and for a ``REPRO`` target, ``"read"`` for a
+    ``REPRO`` source, ``"delete"`` for each entry of a ``DELETE`` (``DEL``,
+    ``(A B)`` lists, after ``THEN`` / ``ELSE``).
+    *dd_name* is the DD a ``REPRO INFILE(dd)`` / ``OUTFILE(dd)`` names
+    (its dataset is that DD's), ``"SYSIN"`` otherwise.  DISP alone takes a
+    ``DISP=SHR`` DD that ``REPRO OUTFILE`` loads for a read; lineage uses
+    this to see the write.
+    """
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    uses: list[tuple[str, str, str]] = []
+    for line in text.splitlines():
+        define = _RE_DEFINE.match(line)
+        delete = _RE_DELETE.match(line)
+        if define and _DEFINE_KINDS[define.group(1).upper()] in _DATASET_DEFINE_KINDS:
+            name = _RE_NAME_PARAM.search(line[define.end() :])
+            if name:
+                uses.append(("write", _strip_quotes(name.group(1)), "SYSIN"))
+        elif delete:
+            uses.extend(("delete", n, "SYSIN") for n in _delete_names(delete))
+        elif _RE_REPRO.match(line):
+            uses.extend(_repro_uses(step, line))
+    return uses
+
+
+def _delete_names(match: re.Match[str]) -> list[str]:
+    """The entry names of a ``DELETE`` *match* of :data:`_RE_DELETE`."""
+    operand = match.group(1)
+    names = (
+        _RE_ENTRY_NAME.findall(operand[1:-1]) if operand.startswith("(") else [operand]
+    )
+    return [_strip_quotes(n) for n in names]
+
+
+def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str]]:
+    """The ``(role, dataset, dd_name)`` uses of one ``REPRO`` *command*."""
+    uses: list[tuple[str, str, str]] = []
+    for match in _RE_REPRO_OPERAND.finditer(command):
+        role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+        operand = _strip_quotes(match.group(2))
+        if kind == "dsn":
+            uses.append((role, operand, "SYSIN"))
+            continue
+        dd = step.get_dd(operand.upper())
+        if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
+            uses.append((role, dd.dataset_name, dd.name or operand.upper()))
+    return uses
+
+
+def _repro_notes(step: Step, text: str) -> list[str]:
+    """One note per ``REPRO`` command of *text*: ``IDCAMS REPRO SRC -> DST``.
+
+    An ``INFILE(dd)`` / ``OUTFILE(dd)`` shows the DD's dataset (or the DD
+    name when it has none)."""
+    notes = []
+    for m in _RE_REPRO.finditer(text):
+        end = text.find("\n", m.end())
+        command = text[m.start() : end if end != -1 else len(text)]
+        sides: dict[str, str] = {}
+        for operand in _RE_REPRO_OPERAND.finditer(command):
+            role, kind = _REPRO_OPERANDS[operand.group(1).upper()]
+            name = _strip_quotes(operand.group(2))
+            if kind == "dd":
+                dd = step.get_dd(name.upper())
+                dsn = getattr(dd, "dataset_name", None)
+                name = dsn if isinstance(dsn, str) and dsn else name.upper()
+            sides.setdefault(role, name)
+        notes.append(
+            f"IDCAMS REPRO {sides.get('read', '(unknown)')}"
+            f" -> {sides.get('write', '(unknown)')}"
+        )
+    return notes
+
+
+def _one_command_per_line(text: str) -> str:
+    """Put each command of normalized control text on a line of its own."""
+    return _RE_COMMAND_START.sub(lambda m: (m.group(1) or "") + "\n", text)
+
+
+def _strip_quotes(s: str) -> str:
+    s = s.strip()
+    if s.startswith("'") and s.endswith("'"):
+        return s[1:-1]
+    return s
+
+
+class IDCAMSProfile(ProgramProfile):
+    program_names = frozenset({"IDCAMS"})
+
+    def analyze(self, step: Step) -> ProgramAnalysis:
+        raw = _sysin_text(step) or ""
+        # IDCAMS continues a command with a trailing ``-`` (or ``+``) and
+        # comments with ``/* ... */``.  Join and strip them first, or
+        # ``DELETE -`` / next line ``MY.DSN`` reads the ``-`` as the name.
+        text = _one_command_per_line(_normalize_control_text(raw))
+        events: list[DatasetEvent] = []
+        notes: list[str] = []
+
+        for m in _RE_DELETE.finditer(text):
+            for dsn in _delete_names(m):
+                events.append(
+                    DatasetEvent(
+                        step_name=step.name or "",
+                        dd_name="SYSIN",
+                        action="DELETE",
+                        disp_status="OLD",
+                        disp_normal="DELETE",
+                        line_number=step.line_number,
+                    )
+                )
+                notes.append(f"IDCAMS DELETE {dsn}")
+
+        # DEFINE CLUSTER / GDG / ... — pair with the nearest NAME(...) parameter
+        for m in _RE_DEFINE.finditer(text):
+            define_kind = _DEFINE_KINDS[m.group(1).upper()]
+            # Search for NAME(...) in this command only: continuations are
+            # joined and commands split, so the command ends at the end of
+            # its line, and a
+            # DEFINE with no NAME must not take the next command's.
+            end = text.find("\n", m.end())
+            tail = text[m.end() : end if end != -1 else len(text)]
+            name_m = _RE_NAME_PARAM.search(tail)
+            dsn = _strip_quotes(name_m.group(1)) if name_m else "(unknown)"
+            notes.append(f"IDCAMS DEFINE {define_kind} {dsn}")
+            if define_kind == "ALIAS":
+                continue  # a catalog entry, not a dataset
+            events.append(
+                DatasetEvent(
+                    step_name=step.name or "",
+                    dd_name="SYSIN",
+                    action="ALLOCATE",
+                    disp_status="NEW",
+                    disp_normal="CATLG",
+                    line_number=step.line_number,
+                )
+            )
+
+        notes.extend(_bldindex_notes(text))
+
+        notes.extend(_repro_notes(step, text))
+
+        for m in _RE_ALTER.finditer(text):
+            notes.append(f"IDCAMS ALTER {_strip_quotes(m.group(1))}")
+
+        if _RE_LISTCAT.search(text):
+            notes.append("IDCAMS LISTCAT")
+
+        for m in _RE_PRINT.finditer(text):
+            end = text.find("\n", m.end())
+            source = _RE_INDATASET.search(text[m.end() : end if end != -1 else None])
+            name = f" {_strip_quotes(source.group(1))}" if source else ""
+            notes.append(f"IDCAMS PRINT{name}")
+
+        commands = len(_RE_COUNTED_COMMAND.findall(text))
+        summary = (
+            f"IDCAMS: {len(events)} dataset mutations, {commands} commands"
+            if events or notes
+            else "IDCAMS with no recognised commands"
+        )
+        return ProgramAnalysis(
+            program="IDCAMS",
+            step_name=step.name or "",
+            summary=summary,
+            dataset_events=events,
+            notes=notes,
+            raw_control=raw or None,
+        )

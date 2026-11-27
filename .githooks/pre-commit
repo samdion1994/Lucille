@@ -1,0 +1,61 @@
+#!/bin/sh
+# zlens pre-commit dispatcher. Enable once per clone:
+#   git config core.hooksPath .githooks
+#
+# 1. OKF staleness: an OKF-covered source changed without its .okf page
+#    (per-language maps in packages/zlens/tools/okf_maps/).
+# 2. OKF content: what the cobol bundle says must hold against the code, and
+#    every bundle's repo paths and links must exist.
+#    `python packages/zlens/tools/okf_check.py --write` refreshes generated spans.
+# 3. ruff on the staged Python files.
+# 4. Import contracts (packages/zlens/.importlinter) when zlens code or the
+#    contracts change.
+# 5. Complexity ratchet (packages/zlens/tools/complexity_ratchet.py) when zlens
+#    code or its baseline changes.
+# 6. Silent-except ratchet (packages/zlens/tools/silent_except_ratchet.py) when
+#    zlens code or its baseline changes.
+# Bypass with: git commit --no-verify
+root="$(git rev-parse --show-toplevel)"
+pkg="$root/packages/zlens"
+py="$root/.venv/bin/python"
+[ -x "$py" ] || py="$root/.venv/Scripts/python.exe"
+[ -x "$py" ] || py=python
+
+"$py" "$pkg/tools/okf_staleness_check.py" --mode=git || exit 1
+
+if git diff --cached --name-only | grep -qE '^packages/zlens/(src/zlens/|tests/|scripts/|tools/|docs/|design/|examples/|benchmarks/|\.okf/)'; then
+    "$py" "$pkg/tools/okf_check.py" || exit 1
+fi
+
+staged_py=$(git diff --cached --name-only --diff-filter=ACMR -- 'packages/zlens/*.py')
+if [ -n "$staged_py" ]; then
+    (cd "$root" && "$py" -m ruff check $staged_py && "$py" -m ruff format --check $staged_py) || {
+        echo "ruff found problems; run: ruff check --fix && ruff format (in packages/zlens)"
+        exit 1
+    }
+fi
+
+# lint-imports reads the working tree, not the index: unstaged edits decide the
+# result. Stage (or stash) everything under src/zlens before committing; CI runs
+# the same check on the committed tree.
+if git diff --cached --name-only | grep -qE '^packages/zlens/(src/zlens/|\.importlinter$)'; then
+    (cd "$pkg" && "$py" -c "from importlinter.cli import lint_imports_command; lint_imports_command()" --no-cache --no-logo) || {
+        echo "import contracts broken; see packages/zlens/.importlinter"
+        exit 1
+    }
+fi
+
+# Like lint-imports, the ratchet reads the working tree.
+if git diff --cached --name-only | grep -qE '^packages/zlens/(src/zlens/|complexity-baseline\.txt$|pyproject\.toml$|tools/complexity_ratchet\.py$)'; then
+    (cd "$pkg" && "$py" tools/complexity_ratchet.py) || {
+        echo "complexity ratchet failed; split the function (see packages/zlens/tools/complexity_ratchet.py)"
+        exit 1
+    }
+fi
+
+if git diff --cached --name-only | grep -qE '^packages/zlens/(src/zlens/|packaging/|hatch_build\.py$|silent-except-baseline\.txt$|tools/(silent_except|complexity)_ratchet\.py$)'; then
+    (cd "$pkg" && "$py" tools/silent_except_ratchet.py) || {
+        echo "silent-except ratchet failed; log or surface the error (see packages/zlens/tools/silent_except_ratchet.py)"
+        exit 1
+    }
+fi

@@ -1,0 +1,676 @@
+{
+  "tools": {
+    "ask": {
+      "input_schema": {
+        "properties": {
+          "max_lines": {
+            "type": "integer"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "business_rules": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "include_technical": {
+            "default": false,
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "procedure": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "callers_of": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "change_scope": {
+      "input_schema": {
+        "properties": {
+          "copybook": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "check_changes": {
+      "input_schema": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "report_all": {
+            "default": false,
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "check_claims": {
+      "input_schema": {
+        "properties": {
+          "claims": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "claims"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "codebase_overview": {
+      "input_schema": {
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "dataset_users": {
+      "input_schema": {
+        "properties": {
+          "dataset": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dataset"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "decode_record": {
+      "input_schema": {
+        "properties": {
+          "charset": {
+            "type": "string"
+          },
+          "copybook": {
+            "type": "string"
+          },
+          "data_file": {
+            "type": "string"
+          },
+          "endian": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "max_records": {
+            "type": "integer"
+          },
+          "record": {
+            "type": "string"
+          },
+          "record_format": {
+            "type": "string"
+          },
+          "record_length": {
+            "type": "integer"
+          },
+          "record_separator": {
+            "type": "string"
+          },
+          "skip": {
+            "default": 0,
+            "type": "integer"
+          },
+          "view": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "copybook"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "diff_programs": {
+      "input_schema": {
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "new_file": {
+            "type": "string"
+          },
+          "new_program": {
+            "type": "string"
+          },
+          "old_file": {
+            "type": "string"
+          },
+          "old_program": {
+            "type": "string"
+          },
+          "rename_threshold": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "old_file",
+          "new_file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "explain_symbol": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "find_statements": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "literal": {
+            "type": "string"
+          },
+          "operand": {
+            "type": "string"
+          },
+          "paragraph": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "verb": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "floorplan_map": {
+      "input_schema": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "query": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "gen_fixtures": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "mode": {
+            "default": "happy",
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer"
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "impact_of_change": {
+      "input_schema": {
+        "properties": {
+          "depth": {
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "full_paths": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "jcl_job": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "jobs_running": {
+      "input_schema": {
+        "properties": {
+          "follow_calls": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "lint": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "min_severity": {
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "program_brief": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "follow_calls": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "read_procedure": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "read_source": {
+      "input_schema": {
+        "properties": {
+          "after": {
+            "default": 10,
+            "type": "integer"
+          },
+          "before": {
+            "default": 10,
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "default": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "record_layout": {
+      "input_schema": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "program": {
+            "type": "string"
+          },
+          "record": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "record"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "slice": {
+      "input_schema": {
+        "properties": {
+          "aliases": {
+            "default": false,
+            "type": "boolean"
+          },
+          "direction": {
+            "default": "backward",
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "field"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "unused_code": {
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "value_reach": {
+      "input_schema": {
+        "properties": {
+          "dataset": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "where_from": {
+      "input_schema": {
+        "properties": {
+          "depth": {
+            "type": "integer"
+          },
+          "field": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "full_paths": {
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "program": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "read_only": true
+    }
+  },
+  "versions": {
+    "1": "1065bde4fa02c6e0",
+    "2": "ef1ff9a582ed66af"
+  }
+}

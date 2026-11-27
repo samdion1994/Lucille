@@ -1,0 +1,11 @@
+//SORTHI   PROC IN=PROD.CUST.HIGH
+//* Sort a customer extract by name.
+//SORT     EXEC PGM=SORT
+//SORTIN   DD DSN=&IN,DISP=SHR
+//SORTOUT  DD DSN=&&SORTED,DISP=(NEW,PASS),
+//            DCB=(RECFM=FB,LRECL=20)
+//SYSOUT   DD SYSOUT=*
+//SYSIN    DD *
+  SORT FIELDS=(6,10,CH,A)
+/*
+//         PEND

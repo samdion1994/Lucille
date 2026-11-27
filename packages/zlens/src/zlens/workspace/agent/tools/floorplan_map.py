@@ -1,0 +1,50 @@
+"""``floorplan_map``: look things up in the map ``zlens floorplan build``
+wrote (``<root>/floorplan/graph.json``), as the map's own Ask bar does."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from zlens.workspace.floorplan.query import GraphQuery, QueryError, load_graph
+
+from ..envelope import Response, ToolError, clamp_limit
+from .common import BaseTools
+
+#: The map folder under the root, as ``zlens floorplan build`` writes it.
+MAP_DIR = "floorplan"
+
+
+def map_path(root: Path) -> Path:
+    return root / MAP_DIR / "graph.json"
+
+
+class MapTools(BaseTools):
+    def floorplan_map(
+        self,
+        command: str,
+        query: str | None = None,
+        id: str | None = None,  # noqa: A002 - the map's word for it
+        to: str | None = None,
+        kind: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """The map's parts, members and transactions: overview (the parts
+        and flows), find (by name and description: *query*), show (one item
+        by *id*: what it uses, what uses it) or path (the shortest chain of
+        calls, copies and data from *id* to *to*)."""
+        file = map_path(self.workspace.root)
+        if not file.is_file():
+            raise ToolError(
+                f"no map at {MAP_DIR}/graph.json: run zlens floorplan build on the root"
+            )
+        args = {"find": [query or ""], "show": [id or ""], "path": [id or "", to or ""]}
+        try:
+            graph = GraphQuery(load_graph(file))
+            result = graph.run(command, args.get(command, []), kind, clamp_limit(limit))
+        except QueryError as exc:
+            raise ToolError(str(exc)) from exc
+        answer = result if isinstance(result, dict) else {"items": result}
+        # members changed since that scan are not on the map
+        answer["map_scanned_at"] = graph.g.get("meta", {}).get("scanAt")
+        return Response().build(answer)

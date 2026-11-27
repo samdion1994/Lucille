@@ -1,0 +1,1762 @@
+alter/ALT.cut	original	ok
+alter/ALT.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+alter/ALT.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'ALT' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+alter/ALT.cut	1:swap	ok
+alter/ALT.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "ALT".'
+alter/ALT.cut	2:delete	ok
+alter/ALT.cut	2:duplicate	ok
+alter/ALT.cut	2:swap	ok
+alter/ALT.cut	3:delete	error line 3: MOVE outside TESTCASE
+alter/ALT.cut	3:duplicate	ok
+alter/ALT.cut	3:swap	error line 3: MOVE outside TESTCASE
+alter/ALT.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "an ALTER sends the GO TO elsewhere".'
+alter/ALT.cut	4:delete	ok
+alter/ALT.cut	4:duplicate	ok
+alter/ALT.cut	4:swap	error line 6: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+alter/ALT.cut	4:period	ok
+alter/ALT.cut	5:delete	error line 5: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+alter/ALT.cut	5:duplicate	ok
+alter/ALT.cut	5:swap	error line 5: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+alter/ALT.cut	5:period	error line 5: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+alter/ALT.cut	6:delete	ok
+alter/ALT.cut	6:duplicate	ok
+alter/ALT.cut	6:swap	ok
+alter/ALT.cut	6:period	error line 6: EXPECT value '"B".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+alter/ALT.cut	7:delete	ok
+alter/ALT.cut	7:duplicate	ok
+alter/ALT.cut	7:swap	ok
+alter/ALT.cut	8:delete	error line 8: MOVE after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+alter/ALT.cut	8:duplicate	ok
+alter/ALT.cut	8:swap	error line 8: MOVE after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+alter/ALT.cut	8:period	error line 8: unrecognized statement: 'TESTCASE "the next case starts with the GO TO as written".'
+alter/ALT.cut	9:delete	ok
+alter/ALT.cut	9:duplicate	ok
+alter/ALT.cut	9:swap	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+alter/ALT.cut	9:period	ok
+alter/ALT.cut	10:delete	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+alter/ALT.cut	10:duplicate	ok
+alter/ALT.cut	10:swap	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+alter/ALT.cut	10:period	error line 10: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+alter/ALT.cut	11:delete	ok
+alter/ALT.cut	11:duplicate	ok
+alter/ALT.cut	11:period	error line 11: EXPECT value '"A".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/HANDRET.cut	original	ok
+cics_file_mocks/HANDRET.cut	1:delete	error line 6: TESTCASE before TESTSUITE
+cics_file_mocks/HANDRET.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'HANDRET' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+cics_file_mocks/HANDRET.cut	1:swap	ok
+cics_file_mocks/HANDRET.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "HANDRET".'
+cics_file_mocks/HANDRET.cut	2:delete	ok
+cics_file_mocks/HANDRET.cut	2:duplicate	ok
+cics_file_mocks/HANDRET.cut	2:swap	ok
+cics_file_mocks/HANDRET.cut	3:delete	ok
+cics_file_mocks/HANDRET.cut	3:duplicate	ok
+cics_file_mocks/HANDRET.cut	3:swap	ok
+cics_file_mocks/HANDRET.cut	3:period	ok
+cics_file_mocks/HANDRET.cut	4:delete	ok
+cics_file_mocks/HANDRET.cut	4:duplicate	ok
+cics_file_mocks/HANDRET.cut	4:swap	ok
+cics_file_mocks/HANDRET.cut	4:period	ok
+cics_file_mocks/HANDRET.cut	5:delete	ok
+cics_file_mocks/HANDRET.cut	5:duplicate	ok
+cics_file_mocks/HANDRET.cut	5:swap	ok
+cics_file_mocks/HANDRET.cut	5:period	ok
+cics_file_mocks/HANDRET.cut	6:delete	ok
+cics_file_mocks/HANDRET.cut	6:duplicate	ok
+cics_file_mocks/HANDRET.cut	6:swap	ok
+cics_file_mocks/HANDRET.cut	6:period	ok
+cics_file_mocks/HANDRET.cut	7:delete	error line 7: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/HANDRET.cut	7:duplicate	ok
+cics_file_mocks/HANDRET.cut	7:swap	error line 7: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/HANDRET.cut	7:period	error line 7: unrecognized statement: 'TESTCASE "MAPFAIL goes to the handler, whose XCTL ends the task".'
+cics_file_mocks/HANDRET.cut	8:delete	error line 8: unrecognized statement: 'CONDITION IS MAPFAIL'
+cics_file_mocks/HANDRET.cut	8:duplicate	ok
+cics_file_mocks/HANDRET.cut	8:swap	error line 8: unrecognized statement: 'CONDITION IS MAPFAIL'
+cics_file_mocks/HANDRET.cut	8:period	error line 8: malformed MOCK directive: 'MOCK CICS "RECEIVE MAP".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	9:delete	ok
+cics_file_mocks/HANDRET.cut	9:duplicate	error line 10: duplicate CONDITION IS in one MOCK body
+cics_file_mocks/HANDRET.cut	9:swap	error line 10: unrecognized statement: 'CONDITION IS MAPFAIL'
+cics_file_mocks/HANDRET.cut	9:period	error line 9: malformed CONDITION statement 'CONDITION IS MAPFAIL.' -- expected CONDITION IS <condition>, e.g. CONDITION IS NOTFND
+cics_file_mocks/HANDRET.cut	10:delete	ok
+cics_file_mocks/HANDRET.cut	10:duplicate	error line 11: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	10:swap	error line 12: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	10:period	ok
+cics_file_mocks/HANDRET.cut	11:delete	error line 11: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	11:duplicate	ok
+cics_file_mocks/HANDRET.cut	11:swap	error line 11: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	11:period	error line 11: malformed MOCK directive: 'MOCK CICS "XCTL".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	12:delete	ok
+cics_file_mocks/HANDRET.cut	12:duplicate	error line 13: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	12:swap	error line 14: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	12:period	ok
+cics_file_mocks/HANDRET.cut	13:delete	error line 13: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	13:duplicate	ok
+cics_file_mocks/HANDRET.cut	13:swap	error line 13: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	13:period	error line 13: malformed MOCK directive: 'MOCK CICS "RETURN".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	14:delete	error line 14: PERFORM MAIN-PARA in MOCK CICS "RETURN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/HANDRET.cut	14:duplicate	error line 15: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	14:swap	error line 14: PERFORM MAIN-PARA in MOCK CICS "RETURN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/HANDRET.cut	14:period	ok
+cics_file_mocks/HANDRET.cut	15:delete	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/HANDRET.cut	15:duplicate	ok
+cics_file_mocks/HANDRET.cut	15:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/HANDRET.cut	15:period	error line 15: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/HANDRET.cut	16:delete	ok
+cics_file_mocks/HANDRET.cut	16:duplicate	ok
+cics_file_mocks/HANDRET.cut	16:swap	ok
+cics_file_mocks/HANDRET.cut	16:period	error line 16: EXPECT value '"MAPFAIL".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/HANDRET.cut	17:delete	ok
+cics_file_mocks/HANDRET.cut	17:duplicate	ok
+cics_file_mocks/HANDRET.cut	17:swap	ok
+cics_file_mocks/HANDRET.cut	17:period	error line 17: EXPECT value 'SPACES.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/HANDRET.cut	18:delete	ok
+cics_file_mocks/HANDRET.cut	18:duplicate	ok
+cics_file_mocks/HANDRET.cut	18:swap	ok
+cics_file_mocks/HANDRET.cut	19:delete	error line 19: duplicate MOCK CICS "RECEIVE MAP" in TESTCASE 'MAPFAIL goes to the handler, whose XCTL ends the task' (first declared at line 8)
+cics_file_mocks/HANDRET.cut	19:duplicate	ok
+cics_file_mocks/HANDRET.cut	19:swap	error line 19: duplicate MOCK CICS "RECEIVE MAP" in TESTCASE 'MAPFAIL goes to the handler, whose XCTL ends the task' (first declared at line 8)
+cics_file_mocks/HANDRET.cut	19:period	error line 19: unrecognized statement: 'TESTCASE "a failed XCTL returns control to the handler".'
+cics_file_mocks/HANDRET.cut	20:delete	error line 20: unrecognized statement: 'CONDITION IS MAPFAIL'
+cics_file_mocks/HANDRET.cut	20:duplicate	ok
+cics_file_mocks/HANDRET.cut	20:swap	error line 20: unrecognized statement: 'CONDITION IS MAPFAIL'
+cics_file_mocks/HANDRET.cut	20:period	error line 20: malformed MOCK directive: 'MOCK CICS "RECEIVE MAP".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	21:delete	ok
+cics_file_mocks/HANDRET.cut	21:duplicate	error line 22: duplicate CONDITION IS in one MOCK body
+cics_file_mocks/HANDRET.cut	21:swap	error line 22: unrecognized statement: 'CONDITION IS MAPFAIL'
+cics_file_mocks/HANDRET.cut	21:period	error line 21: malformed CONDITION statement 'CONDITION IS MAPFAIL.' -- expected CONDITION IS <condition>, e.g. CONDITION IS NOTFND
+cics_file_mocks/HANDRET.cut	22:delete	ok
+cics_file_mocks/HANDRET.cut	22:duplicate	error line 23: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	22:swap	error line 25: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	22:period	ok
+cics_file_mocks/HANDRET.cut	23:delete	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	23:duplicate	ok
+cics_file_mocks/HANDRET.cut	23:swap	ok
+cics_file_mocks/HANDRET.cut	23:period	error line 23: malformed MOCK directive: 'MOCK CICS "XCTL".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	24:delete	ok
+cics_file_mocks/HANDRET.cut	24:duplicate	ok
+cics_file_mocks/HANDRET.cut	24:swap	ok
+cics_file_mocks/HANDRET.cut	24:period	error line 24: 'MOVE 27 TO WS-RESP.' in MOCK CICS "XCTL" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+cics_file_mocks/HANDRET.cut	25:delete	ok
+cics_file_mocks/HANDRET.cut	25:duplicate	error line 26: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	25:swap	error line 27: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	25:period	ok
+cics_file_mocks/HANDRET.cut	26:delete	error line 26: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	26:duplicate	ok
+cics_file_mocks/HANDRET.cut	26:swap	error line 26: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	26:period	error line 26: malformed MOCK directive: 'MOCK CICS "RETURN".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	27:delete	error line 27: PERFORM MAIN-PARA in MOCK CICS "RETURN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/HANDRET.cut	27:duplicate	error line 28: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	27:swap	error line 27: PERFORM MAIN-PARA in MOCK CICS "RETURN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/HANDRET.cut	27:period	ok
+cics_file_mocks/HANDRET.cut	28:delete	error line 28: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/HANDRET.cut	28:duplicate	ok
+cics_file_mocks/HANDRET.cut	28:swap	error line 28: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/HANDRET.cut	28:period	error line 28: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/HANDRET.cut	29:delete	ok
+cics_file_mocks/HANDRET.cut	29:duplicate	ok
+cics_file_mocks/HANDRET.cut	29:swap	ok
+cics_file_mocks/HANDRET.cut	29:period	error line 29: EXPECT value '"XCTL-FAILED".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/HANDRET.cut	30:delete	ok
+cics_file_mocks/HANDRET.cut	30:duplicate	ok
+cics_file_mocks/HANDRET.cut	30:swap	ok
+cics_file_mocks/HANDRET.cut	31:delete	error line 31: duplicate MOCK CICS "RECEIVE MAP" in TESTCASE 'a failed XCTL returns control to the handler' (first declared at line 20)
+cics_file_mocks/HANDRET.cut	31:duplicate	ok
+cics_file_mocks/HANDRET.cut	31:swap	error line 31: duplicate MOCK CICS "RECEIVE MAP" in TESTCASE 'a failed XCTL returns control to the handler' (first declared at line 20)
+cics_file_mocks/HANDRET.cut	31:period	error line 31: unrecognized statement: 'TESTCASE "a normal RECEIVE ends at the RETURN".'
+cics_file_mocks/HANDRET.cut	32:delete	error line 32: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	32:duplicate	ok
+cics_file_mocks/HANDRET.cut	32:swap	error line 32: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	32:period	error line 32: malformed MOCK directive: 'MOCK CICS "RECEIVE MAP".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	33:delete	ok
+cics_file_mocks/HANDRET.cut	33:duplicate	error line 34: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	33:swap	error line 35: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	33:period	ok
+cics_file_mocks/HANDRET.cut	34:delete	error line 34: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	34:duplicate	ok
+cics_file_mocks/HANDRET.cut	34:swap	error line 34: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	34:period	error line 34: malformed MOCK directive: 'MOCK CICS "RETURN".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/HANDRET.cut	35:delete	error line 34: unterminated MOCK CICS "RETURN": reached end of file with no END-MOCK
+cics_file_mocks/HANDRET.cut	35:duplicate	error line 36: unrecognized statement: 'END-MOCK'
+cics_file_mocks/HANDRET.cut	35:swap	error line 35: PERFORM MAIN-PARA in MOCK CICS "RETURN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/HANDRET.cut	35:period	ok
+cics_file_mocks/HANDRET.cut	36:delete	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/HANDRET.cut	36:duplicate	ok
+cics_file_mocks/HANDRET.cut	36:swap	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/HANDRET.cut	36:period	error line 36: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/HANDRET.cut	37:delete	ok
+cics_file_mocks/HANDRET.cut	37:duplicate	ok
+cics_file_mocks/HANDRET.cut	37:period	error line 37: EXPECT value '"RECEIVED".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/MQOK.cut	original	ok
+cics_file_mocks/MQOK.cut	1:delete	error line 5: TESTCASE before TESTSUITE
+cics_file_mocks/MQOK.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'MQOK' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+cics_file_mocks/MQOK.cut	1:swap	ok
+cics_file_mocks/MQOK.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "MQOK".'
+cics_file_mocks/MQOK.cut	2:delete	ok
+cics_file_mocks/MQOK.cut	2:duplicate	ok
+cics_file_mocks/MQOK.cut	2:swap	ok
+cics_file_mocks/MQOK.cut	3:delete	ok
+cics_file_mocks/MQOK.cut	3:duplicate	ok
+cics_file_mocks/MQOK.cut	3:swap	ok
+cics_file_mocks/MQOK.cut	3:period	ok
+cics_file_mocks/MQOK.cut	4:delete	ok
+cics_file_mocks/MQOK.cut	4:duplicate	ok
+cics_file_mocks/MQOK.cut	4:swap	ok
+cics_file_mocks/MQOK.cut	4:period	ok
+cics_file_mocks/MQOK.cut	5:delete	ok
+cics_file_mocks/MQOK.cut	5:duplicate	ok
+cics_file_mocks/MQOK.cut	5:swap	ok
+cics_file_mocks/MQOK.cut	5:period	ok
+cics_file_mocks/MQOK.cut	6:delete	error line 6: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/MQOK.cut	6:duplicate	ok
+cics_file_mocks/MQOK.cut	6:swap	error line 6: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/MQOK.cut	6:period	error line 6: unrecognized statement: 'TESTCASE "an empty MQOPEN mock succeeds".'
+cics_file_mocks/MQOK.cut	7:delete	error line 7: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	7:duplicate	ok
+cics_file_mocks/MQOK.cut	7:swap	error line 7: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	7:period	error line 7: malformed MOCK directive: 'MOCK MQ "MQOPEN".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/MQOK.cut	8:delete	error line 8: PERFORM OPEN-PARA in MOCK CALL "MQOPEN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/MQOK.cut	8:duplicate	error line 9: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	8:swap	error line 8: PERFORM OPEN-PARA in MOCK CALL "MQOPEN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/MQOK.cut	8:period	ok
+cics_file_mocks/MQOK.cut	9:delete	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	9:duplicate	ok
+cics_file_mocks/MQOK.cut	9:swap	error line 9: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	9:period	error line 9: PERFORM 'OPEN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/MQOK.cut	10:delete	ok
+cics_file_mocks/MQOK.cut	10:duplicate	ok
+cics_file_mocks/MQOK.cut	10:swap	ok
+cics_file_mocks/MQOK.cut	10:period	error line 10: EXPECT value '"OPENED".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/MQOK.cut	11:delete	ok
+cics_file_mocks/MQOK.cut	11:duplicate	ok
+cics_file_mocks/MQOK.cut	11:swap	ok
+cics_file_mocks/MQOK.cut	12:delete	error line 14: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/MQOK.cut	12:duplicate	ok
+cics_file_mocks/MQOK.cut	12:swap	error line 15: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/MQOK.cut	12:period	error line 12: unrecognized statement: 'TESTCASE "a dynamic CALL that can only reach MQGET succeeds".'
+cics_file_mocks/MQOK.cut	13:delete	error line 13: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	13:duplicate	ok
+cics_file_mocks/MQOK.cut	13:swap	error line 13: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	13:period	error line 13: malformed MOCK directive: 'MOCK CALL W-MQGET.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/MQOK.cut	14:delete	error line 14: PERFORM DYN-GET-PARA in MOCK CALL W-MQGET runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/MQOK.cut	14:duplicate	error line 15: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	14:swap	error line 14: PERFORM DYN-GET-PARA in MOCK CALL W-MQGET runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/MQOK.cut	14:period	ok
+cics_file_mocks/MQOK.cut	15:delete	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	15:duplicate	ok
+cics_file_mocks/MQOK.cut	15:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	15:period	error line 15: PERFORM 'DYN-GET-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/MQOK.cut	16:delete	ok
+cics_file_mocks/MQOK.cut	16:duplicate	ok
+cics_file_mocks/MQOK.cut	16:swap	ok
+cics_file_mocks/MQOK.cut	16:period	error line 16: EXPECT value '"GOT".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/MQOK.cut	17:delete	ok
+cics_file_mocks/MQOK.cut	17:duplicate	ok
+cics_file_mocks/MQOK.cut	17:swap	ok
+cics_file_mocks/MQOK.cut	18:delete	error line 23: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/MQOK.cut	18:duplicate	ok
+cics_file_mocks/MQOK.cut	18:swap	error line 19: malformed ROWS row 'TESTCASE "MQGET rows answer OK until the TERMINAL 2033"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	18:period	error line 18: unrecognized statement: 'TESTCASE "MQGET rows answer OK until the TERMINAL 2033".'
+cics_file_mocks/MQOK.cut	19:delete	error line 19: unrecognized statement: '( W-BUF = "M1" )'
+cics_file_mocks/MQOK.cut	19:duplicate	error line 20: malformed ROWS row 'MOCK MQ "MQGET" ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	19:swap	error line 19: unrecognized statement: '( W-BUF = "M1" )'
+cics_file_mocks/MQOK.cut	19:period	error line 19: malformed MOCK directive: 'MOCK MQ "MQGET" ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/MQOK.cut	20:delete	ok
+cics_file_mocks/MQOK.cut	20:duplicate	ok
+cics_file_mocks/MQOK.cut	20:swap	ok
+cics_file_mocks/MQOK.cut	20:period	error line 20: malformed ROWS row '( W-BUF = "M1" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	21:delete	ok
+cics_file_mocks/MQOK.cut	21:duplicate	ok
+cics_file_mocks/MQOK.cut	21:swap	ok
+cics_file_mocks/MQOK.cut	21:period	error line 21: malformed ROWS row '( W-BUF = "M2" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	22:delete	error line 22: MOCK CALL "MQGET" ROWS needs a TERMINAL ( FIELD = value, ... ) group -- it is what every call after the last row returns, and without it a retrieve-and-loop program never sees its end condition
+cics_file_mocks/MQOK.cut	22:duplicate	error line 23: duplicate TERMINAL group
+cics_file_mocks/MQOK.cut	22:swap	error line 22: MOCK CALL "MQGET" ROWS needs a TERMINAL ( FIELD = value, ... ) group -- it is what every call after the last row returns, and without it a retrieve-and-loop program never sees its end condition
+cics_file_mocks/MQOK.cut	22:period	error line 22: malformed ROWS row 'TERMINAL ( W-CC = 2, W-RC = 2033 ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	23:delete	error line 23: malformed ROWS row 'PERFORM LOOP-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	23:duplicate	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	23:swap	error line 23: malformed ROWS row 'PERFORM LOOP-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/MQOK.cut	23:period	ok
+cics_file_mocks/MQOK.cut	24:delete	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	24:duplicate	ok
+cics_file_mocks/MQOK.cut	24:swap	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	24:period	error line 24: PERFORM 'LOOP-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/MQOK.cut	25:delete	ok
+cics_file_mocks/MQOK.cut	25:duplicate	ok
+cics_file_mocks/MQOK.cut	25:swap	ok
+cics_file_mocks/MQOK.cut	25:period	error line 25: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/MQOK.cut	26:delete	ok
+cics_file_mocks/MQOK.cut	26:duplicate	ok
+cics_file_mocks/MQOK.cut	26:swap	ok
+cics_file_mocks/MQOK.cut	26:period	error line 26: EXPECT value '"M2".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/MQOK.cut	27:delete	ok
+cics_file_mocks/MQOK.cut	27:duplicate	ok
+cics_file_mocks/MQOK.cut	27:swap	ok
+cics_file_mocks/MQOK.cut	28:delete	error line 32: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/MQOK.cut	28:duplicate	ok
+cics_file_mocks/MQOK.cut	28:swap	error line 33: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/MQOK.cut	28:period	error line 28: unrecognized statement: 'TESTCASE "a CompCode the mock sets wins".'
+cics_file_mocks/MQOK.cut	29:delete	error line 31: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	29:duplicate	ok
+cics_file_mocks/MQOK.cut	29:swap	ok
+cics_file_mocks/MQOK.cut	29:period	error line 29: malformed MOCK directive: 'MOCK MQ "MQOPEN".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/MQOK.cut	30:delete	ok
+cics_file_mocks/MQOK.cut	30:duplicate	ok
+cics_file_mocks/MQOK.cut	30:swap	ok
+cics_file_mocks/MQOK.cut	30:period	error line 30: 'MOVE 2 TO W-CC.' in MOCK CALL "MQOPEN" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+cics_file_mocks/MQOK.cut	31:delete	ok
+cics_file_mocks/MQOK.cut	31:duplicate	ok
+cics_file_mocks/MQOK.cut	31:swap	ok
+cics_file_mocks/MQOK.cut	31:period	error line 31: 'MOVE 2085 TO W-RC.' in MOCK CALL "MQOPEN" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+cics_file_mocks/MQOK.cut	32:delete	error line 29: unterminated MOCK CALL "MQOPEN": reached end of file with no END-MOCK
+cics_file_mocks/MQOK.cut	32:duplicate	error line 33: unrecognized statement: 'END-MOCK'
+cics_file_mocks/MQOK.cut	32:swap	error line 32: PERFORM OPEN-PARA in MOCK CALL "MQOPEN" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/MQOK.cut	32:period	ok
+cics_file_mocks/MQOK.cut	33:delete	error line 33: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	33:duplicate	ok
+cics_file_mocks/MQOK.cut	33:swap	error line 33: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/MQOK.cut	33:period	error line 33: PERFORM 'OPEN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/MQOK.cut	34:delete	ok
+cics_file_mocks/MQOK.cut	34:duplicate	ok
+cics_file_mocks/MQOK.cut	34:period	error line 34: EXPECT value '"OPEN-FAILED".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/REOPEN.cut	original	ok
+cics_file_mocks/REOPEN.cut	1:delete	error line 5: TESTCASE before TESTSUITE
+cics_file_mocks/REOPEN.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'REOPEN' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+cics_file_mocks/REOPEN.cut	1:swap	ok
+cics_file_mocks/REOPEN.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "REOPEN".'
+cics_file_mocks/REOPEN.cut	2:delete	ok
+cics_file_mocks/REOPEN.cut	2:duplicate	ok
+cics_file_mocks/REOPEN.cut	2:swap	ok
+cics_file_mocks/REOPEN.cut	3:delete	ok
+cics_file_mocks/REOPEN.cut	3:duplicate	ok
+cics_file_mocks/REOPEN.cut	3:swap	ok
+cics_file_mocks/REOPEN.cut	3:period	ok
+cics_file_mocks/REOPEN.cut	4:delete	ok
+cics_file_mocks/REOPEN.cut	4:duplicate	ok
+cics_file_mocks/REOPEN.cut	4:swap	ok
+cics_file_mocks/REOPEN.cut	4:period	ok
+cics_file_mocks/REOPEN.cut	5:delete	ok
+cics_file_mocks/REOPEN.cut	5:duplicate	ok
+cics_file_mocks/REOPEN.cut	5:swap	ok
+cics_file_mocks/REOPEN.cut	5:period	ok
+cics_file_mocks/REOPEN.cut	6:delete	error line 6: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/REOPEN.cut	6:duplicate	ok
+cics_file_mocks/REOPEN.cut	6:swap	error line 6: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/REOPEN.cut	6:period	error line 6: unrecognized statement: 'TESTCASE "a re-opened file is read again from the first row".'
+cics_file_mocks/REOPEN.cut	7:delete	error line 7: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	7:duplicate	ok
+cics_file_mocks/REOPEN.cut	7:swap	error line 7: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	7:period	error line 7: malformed MOCK directive: 'MOCK OPEN SEQF.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/REOPEN.cut	8:delete	ok
+cics_file_mocks/REOPEN.cut	8:duplicate	error line 9: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	8:swap	error line 10: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	8:period	ok
+cics_file_mocks/REOPEN.cut	9:delete	error line 9: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	9:duplicate	ok
+cics_file_mocks/REOPEN.cut	9:swap	error line 9: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	9:period	error line 9: malformed MOCK directive: 'MOCK CLOSE SEQF.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/REOPEN.cut	10:delete	ok
+cics_file_mocks/REOPEN.cut	10:duplicate	error line 11: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	10:swap	error line 12: unrecognized statement: '( S-REC = "A" )'
+cics_file_mocks/REOPEN.cut	10:period	ok
+cics_file_mocks/REOPEN.cut	11:delete	error line 11: unrecognized statement: '( S-REC = "A" )'
+cics_file_mocks/REOPEN.cut	11:duplicate	error line 12: malformed ROWS row 'MOCK READ SEQF ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	11:swap	error line 11: unrecognized statement: '( S-REC = "A" )'
+cics_file_mocks/REOPEN.cut	11:period	error line 11: malformed MOCK directive: 'MOCK READ SEQF ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/REOPEN.cut	12:delete	ok
+cics_file_mocks/REOPEN.cut	12:duplicate	ok
+cics_file_mocks/REOPEN.cut	12:swap	ok
+cics_file_mocks/REOPEN.cut	12:period	error line 12: malformed ROWS row '( S-REC = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	13:delete	ok
+cics_file_mocks/REOPEN.cut	13:duplicate	ok
+cics_file_mocks/REOPEN.cut	13:swap	error line 14: unrecognized statement: '( S-REC = "B" )'
+cics_file_mocks/REOPEN.cut	13:period	error line 13: malformed ROWS row '( S-REC = "B" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	14:delete	error line 14: malformed ROWS row 'PERFORM TWO-PASS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	14:duplicate	error line 15: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	14:swap	error line 14: malformed ROWS row 'PERFORM TWO-PASS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	14:period	ok
+cics_file_mocks/REOPEN.cut	15:delete	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/REOPEN.cut	15:duplicate	ok
+cics_file_mocks/REOPEN.cut	15:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/REOPEN.cut	15:period	error line 15: PERFORM 'TWO-PASS.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/REOPEN.cut	16:delete	ok
+cics_file_mocks/REOPEN.cut	16:duplicate	ok
+cics_file_mocks/REOPEN.cut	16:swap	ok
+cics_file_mocks/REOPEN.cut	16:period	error line 16: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/REOPEN.cut	17:delete	ok
+cics_file_mocks/REOPEN.cut	17:duplicate	ok
+cics_file_mocks/REOPEN.cut	17:swap	ok
+cics_file_mocks/REOPEN.cut	17:period	error line 17: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/REOPEN.cut	18:delete	ok
+cics_file_mocks/REOPEN.cut	18:duplicate	ok
+cics_file_mocks/REOPEN.cut	18:swap	ok
+cics_file_mocks/REOPEN.cut	18:period	error line 18: EXPECT value '"A".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/REOPEN.cut	19:delete	ok
+cics_file_mocks/REOPEN.cut	19:duplicate	ok
+cics_file_mocks/REOPEN.cut	19:swap	ok
+cics_file_mocks/REOPEN.cut	19:period	error line 19: unrecognized VERIFY expectation '6 TIMES.' (expected ONCE, NEVER, AT LEAST ONCE, or <n> TIMES)
+cics_file_mocks/REOPEN.cut	20:delete	ok
+cics_file_mocks/REOPEN.cut	20:duplicate	ok
+cics_file_mocks/REOPEN.cut	20:swap	ok
+cics_file_mocks/REOPEN.cut	21:delete	error line 29: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/REOPEN.cut	21:duplicate	ok
+cics_file_mocks/REOPEN.cut	21:swap	error line 30: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+cics_file_mocks/REOPEN.cut	21:period	error line 21: unrecognized statement: 'TESTCASE "a re-opened cursor is fetched again from the first row".'
+cics_file_mocks/REOPEN.cut	22:delete	error line 22: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	22:duplicate	ok
+cics_file_mocks/REOPEN.cut	22:swap	error line 22: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	22:period	error line 22: malformed MOCK directive: 'MOCK SQL "OPEN C1".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/REOPEN.cut	23:delete	ok
+cics_file_mocks/REOPEN.cut	23:duplicate	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	23:swap	error line 25: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	23:period	ok
+cics_file_mocks/REOPEN.cut	24:delete	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	24:duplicate	ok
+cics_file_mocks/REOPEN.cut	24:swap	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	24:period	error line 24: malformed MOCK directive: 'MOCK SQL "CLOSE C1".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/REOPEN.cut	25:delete	ok
+cics_file_mocks/REOPEN.cut	25:duplicate	error line 26: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	25:swap	error line 27: unrecognized statement: '( WS-NAME = "X" )'
+cics_file_mocks/REOPEN.cut	25:period	ok
+cics_file_mocks/REOPEN.cut	26:delete	error line 26: unrecognized statement: '( WS-NAME = "X" )'
+cics_file_mocks/REOPEN.cut	26:duplicate	error line 27: malformed ROWS row 'MOCK SQL "FETCH C1" ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	26:swap	error line 26: unrecognized statement: '( WS-NAME = "X" )'
+cics_file_mocks/REOPEN.cut	26:period	error line 26: malformed MOCK directive: 'MOCK SQL "FETCH C1" ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/REOPEN.cut	27:delete	ok
+cics_file_mocks/REOPEN.cut	27:duplicate	ok
+cics_file_mocks/REOPEN.cut	27:swap	ok
+cics_file_mocks/REOPEN.cut	27:period	error line 27: malformed ROWS row '( WS-NAME = "X" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	28:delete	ok
+cics_file_mocks/REOPEN.cut	28:duplicate	ok
+cics_file_mocks/REOPEN.cut	28:swap	error line 29: unrecognized statement: '( WS-NAME = "Y" )'
+cics_file_mocks/REOPEN.cut	28:period	error line 28: malformed ROWS row '( WS-NAME = "Y" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	29:delete	error line 29: malformed ROWS row 'PERFORM CURSOR-TWICE' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	29:duplicate	error line 30: unrecognized statement: 'END-MOCK'
+cics_file_mocks/REOPEN.cut	29:swap	error line 29: malformed ROWS row 'PERFORM CURSOR-TWICE' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+cics_file_mocks/REOPEN.cut	29:period	ok
+cics_file_mocks/REOPEN.cut	30:delete	error line 30: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/REOPEN.cut	30:duplicate	ok
+cics_file_mocks/REOPEN.cut	30:swap	error line 30: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/REOPEN.cut	30:period	error line 30: PERFORM 'CURSOR-TWICE.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/REOPEN.cut	31:delete	ok
+cics_file_mocks/REOPEN.cut	31:duplicate	ok
+cics_file_mocks/REOPEN.cut	31:swap	ok
+cics_file_mocks/REOPEN.cut	31:period	error line 31: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/REOPEN.cut	32:delete	ok
+cics_file_mocks/REOPEN.cut	32:duplicate	ok
+cics_file_mocks/REOPEN.cut	32:swap	ok
+cics_file_mocks/REOPEN.cut	32:period	error line 32: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/REOPEN.cut	33:delete	ok
+cics_file_mocks/REOPEN.cut	33:duplicate	ok
+cics_file_mocks/REOPEN.cut	33:period	error line 33: unrecognized VERIFY expectation '6 TIMES.' (expected ONCE, NEVER, AT LEAST ONCE, or <n> TIMES)
+cics_file_mocks/RESPEIB.cut	original	ok
+cics_file_mocks/RESPEIB.cut	1:delete	error line 4: TESTCASE before TESTSUITE
+cics_file_mocks/RESPEIB.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'RESPEIB' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+cics_file_mocks/RESPEIB.cut	1:swap	ok
+cics_file_mocks/RESPEIB.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "RESPEIB".'
+cics_file_mocks/RESPEIB.cut	2:delete	ok
+cics_file_mocks/RESPEIB.cut	2:duplicate	ok
+cics_file_mocks/RESPEIB.cut	2:swap	ok
+cics_file_mocks/RESPEIB.cut	3:delete	ok
+cics_file_mocks/RESPEIB.cut	3:duplicate	ok
+cics_file_mocks/RESPEIB.cut	3:swap	ok
+cics_file_mocks/RESPEIB.cut	3:period	ok
+cics_file_mocks/RESPEIB.cut	4:delete	ok
+cics_file_mocks/RESPEIB.cut	4:duplicate	ok
+cics_file_mocks/RESPEIB.cut	4:swap	ok
+cics_file_mocks/RESPEIB.cut	4:period	ok
+cics_file_mocks/RESPEIB.cut	5:delete	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/RESPEIB.cut	5:duplicate	ok
+cics_file_mocks/RESPEIB.cut	5:swap	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+cics_file_mocks/RESPEIB.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "a RESP set by the mock is in EIBRESP too".'
+cics_file_mocks/RESPEIB.cut	6:delete	error line 8: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	6:duplicate	ok
+cics_file_mocks/RESPEIB.cut	6:swap	ok
+cics_file_mocks/RESPEIB.cut	6:period	error line 6: malformed MOCK directive: 'MOCK CICS "READ FILE".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/RESPEIB.cut	7:delete	ok
+cics_file_mocks/RESPEIB.cut	7:duplicate	ok
+cics_file_mocks/RESPEIB.cut	7:swap	ok
+cics_file_mocks/RESPEIB.cut	7:period	error line 7: 'MOVE 13 TO WS-RESP.' in MOCK CICS "READ FILE" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+cics_file_mocks/RESPEIB.cut	8:delete	ok
+cics_file_mocks/RESPEIB.cut	8:duplicate	ok
+cics_file_mocks/RESPEIB.cut	8:swap	ok
+cics_file_mocks/RESPEIB.cut	8:period	error line 8: 'MOVE 1 TO WS-RESP2.' in MOCK CICS "READ FILE" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+cics_file_mocks/RESPEIB.cut	9:delete	error line 9: PERFORM READ-PARA in MOCK CICS "READ FILE" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/RESPEIB.cut	9:duplicate	error line 10: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	9:swap	error line 9: PERFORM READ-PARA in MOCK CICS "READ FILE" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/RESPEIB.cut	9:period	ok
+cics_file_mocks/RESPEIB.cut	10:delete	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/RESPEIB.cut	10:duplicate	ok
+cics_file_mocks/RESPEIB.cut	10:swap	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/RESPEIB.cut	10:period	error line 10: PERFORM 'READ-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/RESPEIB.cut	11:delete	ok
+cics_file_mocks/RESPEIB.cut	11:duplicate	ok
+cics_file_mocks/RESPEIB.cut	11:swap	ok
+cics_file_mocks/RESPEIB.cut	11:period	error line 11: EXPECT value '"EIB-NOTFND".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/RESPEIB.cut	12:delete	ok
+cics_file_mocks/RESPEIB.cut	12:duplicate	ok
+cics_file_mocks/RESPEIB.cut	12:swap	ok
+cics_file_mocks/RESPEIB.cut	12:period	error line 12: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/RESPEIB.cut	13:delete	ok
+cics_file_mocks/RESPEIB.cut	13:duplicate	ok
+cics_file_mocks/RESPEIB.cut	13:swap	ok
+cics_file_mocks/RESPEIB.cut	13:period	error line 13: EXPECT value '"OWN-NOTFND".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/RESPEIB.cut	14:delete	ok
+cics_file_mocks/RESPEIB.cut	14:duplicate	ok
+cics_file_mocks/RESPEIB.cut	14:swap	ok
+cics_file_mocks/RESPEIB.cut	15:delete	error line 15: duplicate MOCK CICS "READ FILE" in TESTCASE 'a RESP set by the mock is in EIBRESP too' (first declared at line 6)
+cics_file_mocks/RESPEIB.cut	15:duplicate	ok
+cics_file_mocks/RESPEIB.cut	15:swap	error line 15: duplicate MOCK CICS "READ FILE" in TESTCASE 'a RESP set by the mock is in EIBRESP too' (first declared at line 6)
+cics_file_mocks/RESPEIB.cut	15:period	error line 15: unrecognized statement: 'TESTCASE "an EIBRESP set by the mock is in the RESP field too".'
+cics_file_mocks/RESPEIB.cut	16:delete	error line 17: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	16:duplicate	ok
+cics_file_mocks/RESPEIB.cut	16:swap	ok
+cics_file_mocks/RESPEIB.cut	16:period	error line 16: malformed MOCK directive: 'MOCK CICS "READ FILE".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/RESPEIB.cut	17:delete	ok
+cics_file_mocks/RESPEIB.cut	17:duplicate	ok
+cics_file_mocks/RESPEIB.cut	17:swap	ok
+cics_file_mocks/RESPEIB.cut	17:period	error line 17: 'MOVE 13 TO EIBRESP.' in MOCK CICS "READ FILE" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+cics_file_mocks/RESPEIB.cut	18:delete	error line 18: PERFORM READ-PARA in MOCK CICS "READ FILE" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/RESPEIB.cut	18:duplicate	error line 19: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	18:swap	error line 18: PERFORM READ-PARA in MOCK CICS "READ FILE" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/RESPEIB.cut	18:period	ok
+cics_file_mocks/RESPEIB.cut	19:delete	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/RESPEIB.cut	19:duplicate	ok
+cics_file_mocks/RESPEIB.cut	19:swap	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/RESPEIB.cut	19:period	error line 19: PERFORM 'READ-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/RESPEIB.cut	20:delete	ok
+cics_file_mocks/RESPEIB.cut	20:duplicate	ok
+cics_file_mocks/RESPEIB.cut	20:swap	ok
+cics_file_mocks/RESPEIB.cut	20:period	error line 20: EXPECT value '"EIB-NOTFND".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/RESPEIB.cut	21:delete	ok
+cics_file_mocks/RESPEIB.cut	21:duplicate	ok
+cics_file_mocks/RESPEIB.cut	21:swap	ok
+cics_file_mocks/RESPEIB.cut	21:period	error line 21: EXPECT value '"OWN-NOTFND".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/RESPEIB.cut	22:delete	ok
+cics_file_mocks/RESPEIB.cut	22:duplicate	ok
+cics_file_mocks/RESPEIB.cut	22:swap	ok
+cics_file_mocks/RESPEIB.cut	23:delete	error line 23: duplicate MOCK CICS "READ FILE" in TESTCASE 'an EIBRESP set by the mock is in the RESP field too' (first declared at line 16)
+cics_file_mocks/RESPEIB.cut	23:duplicate	ok
+cics_file_mocks/RESPEIB.cut	23:swap	error line 23: duplicate MOCK CICS "READ FILE" in TESTCASE 'an EIBRESP set by the mock is in the RESP field too' (first declared at line 16)
+cics_file_mocks/RESPEIB.cut	23:period	error line 23: unrecognized statement: 'TESTCASE "an empty mock is NORMAL in both".'
+cics_file_mocks/RESPEIB.cut	24:delete	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	24:duplicate	ok
+cics_file_mocks/RESPEIB.cut	24:swap	error line 24: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	24:period	error line 24: malformed MOCK directive: 'MOCK CICS "READ FILE".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+cics_file_mocks/RESPEIB.cut	25:delete	error line 24: unterminated MOCK CICS "READ FILE": reached end of file with no END-MOCK
+cics_file_mocks/RESPEIB.cut	25:duplicate	error line 26: unrecognized statement: 'END-MOCK'
+cics_file_mocks/RESPEIB.cut	25:swap	error line 25: PERFORM READ-PARA in MOCK CICS "READ FILE" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+cics_file_mocks/RESPEIB.cut	25:period	ok
+cics_file_mocks/RESPEIB.cut	26:delete	error line 26: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/RESPEIB.cut	26:duplicate	ok
+cics_file_mocks/RESPEIB.cut	26:swap	error line 26: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+cics_file_mocks/RESPEIB.cut	26:period	error line 26: PERFORM 'READ-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+cics_file_mocks/RESPEIB.cut	27:delete	ok
+cics_file_mocks/RESPEIB.cut	27:duplicate	ok
+cics_file_mocks/RESPEIB.cut	27:swap	ok
+cics_file_mocks/RESPEIB.cut	27:period	error line 27: EXPECT value '"EIB-OTHER".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+cics_file_mocks/RESPEIB.cut	28:delete	ok
+cics_file_mocks/RESPEIB.cut	28:duplicate	ok
+cics_file_mocks/RESPEIB.cut	28:period	error line 28: EXPECT value '"OWN-OTHER".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	original	ok
+declaratives/DECL.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+declaratives/DECL.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'DECL' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+declaratives/DECL.cut	1:swap	ok
+declaratives/DECL.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "DECL".'
+declaratives/DECL.cut	2:delete	ok
+declaratives/DECL.cut	2:duplicate	ok
+declaratives/DECL.cut	2:swap	ok
+declaratives/DECL.cut	3:delete	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+declaratives/DECL.cut	3:duplicate	ok
+declaratives/DECL.cut	3:swap	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+declaratives/DECL.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "an AT END READ handles its own end, a bare one runs the USE".'
+declaratives/DECL.cut	4:delete	error line 4: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	4:duplicate	ok
+declaratives/DECL.cut	4:swap	error line 4: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	4:period	error line 4: malformed MOCK directive: 'MOCK OPEN IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	5:delete	ok
+declaratives/DECL.cut	5:duplicate	error line 6: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	5:swap	error line 8: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	5:period	ok
+declaratives/DECL.cut	6:delete	error line 7: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	6:duplicate	ok
+declaratives/DECL.cut	6:swap	ok
+declaratives/DECL.cut	6:period	error line 6: malformed MOCK directive: 'MOCK READ IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	7:delete	ok
+declaratives/DECL.cut	7:duplicate	ok
+declaratives/DECL.cut	7:swap	ok
+declaratives/DECL.cut	7:period	error line 7: 'MOVE "10" TO IN-FS.' in MOCK READ IN-FILE ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+declaratives/DECL.cut	8:delete	ok
+declaratives/DECL.cut	8:duplicate	error line 9: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	8:swap	error line 10: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	8:period	ok
+declaratives/DECL.cut	9:delete	error line 9: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	9:duplicate	ok
+declaratives/DECL.cut	9:swap	error line 9: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	9:period	error line 9: malformed MOCK directive: 'MOCK CLOSE IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	10:delete	error line 10: PERFORM READ-ALL in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	10:duplicate	error line 11: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	10:swap	error line 10: PERFORM READ-ALL in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	10:period	ok
+declaratives/DECL.cut	11:delete	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	11:duplicate	ok
+declaratives/DECL.cut	11:swap	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	11:period	error line 11: PERFORM 'READ-ALL.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+declaratives/DECL.cut	12:delete	ok
+declaratives/DECL.cut	12:duplicate	ok
+declaratives/DECL.cut	12:swap	ok
+declaratives/DECL.cut	12:period	error line 12: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	13:delete	ok
+declaratives/DECL.cut	13:duplicate	ok
+declaratives/DECL.cut	13:swap	ok
+declaratives/DECL.cut	13:period	error line 13: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	14:delete	ok
+declaratives/DECL.cut	14:duplicate	ok
+declaratives/DECL.cut	14:swap	ok
+declaratives/DECL.cut	15:delete	error line 15: duplicate MOCK OPEN IN-FILE in TESTCASE 'an AT END READ handles its own end, a bare one runs the USE' (first declared at line 4)
+declaratives/DECL.cut	15:duplicate	ok
+declaratives/DECL.cut	15:swap	error line 15: duplicate MOCK OPEN IN-FILE in TESTCASE 'an AT END READ handles its own end, a bare one runs the USE' (first declared at line 4)
+declaratives/DECL.cut	15:period	error line 15: unrecognized statement: 'TESTCASE "a failed OPEN INPUT runs the INPUT procedure".'
+declaratives/DECL.cut	16:delete	error line 16: unrecognized statement: 'FILE-STATUS IS "35"'
+declaratives/DECL.cut	16:duplicate	ok
+declaratives/DECL.cut	16:swap	error line 16: unrecognized statement: 'FILE-STATUS IS "35"'
+declaratives/DECL.cut	16:period	error line 16: malformed MOCK directive: 'MOCK OPEN IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	17:delete	ok
+declaratives/DECL.cut	17:duplicate	error line 18: a second FILE-STATUS IS in one MOCK body -- only one is allowed
+declaratives/DECL.cut	17:swap	error line 18: unrecognized statement: 'FILE-STATUS IS "35"'
+declaratives/DECL.cut	17:period	error line 17: malformed FILE-STATUS IS 'FILE-STATUS IS "35".' -- expected FILE-STATUS IS <mnemonic> (one of ALREADY-OPEN, DUPLICATE-KEY, END-OF-FILE, FILE-NOT-FOUND, NO-CURRENT-RECORD, NOT-OPEN, RECORD-NOT-FOUND, SUCCESS) or FILE-STATUS IS "xx" (a quoted two-character code)
+declaratives/DECL.cut	18:delete	ok
+declaratives/DECL.cut	18:duplicate	error line 19: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	18:swap	error line 21: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	18:period	ok
+declaratives/DECL.cut	19:delete	error line 20: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	19:duplicate	ok
+declaratives/DECL.cut	19:swap	ok
+declaratives/DECL.cut	19:period	error line 19: malformed MOCK directive: 'MOCK READ IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	20:delete	ok
+declaratives/DECL.cut	20:duplicate	ok
+declaratives/DECL.cut	20:swap	ok
+declaratives/DECL.cut	20:period	error line 20: 'MOVE "X" TO IN-REC.' in MOCK READ IN-FILE ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+declaratives/DECL.cut	21:delete	ok
+declaratives/DECL.cut	21:duplicate	error line 22: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	21:swap	error line 23: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	21:period	ok
+declaratives/DECL.cut	22:delete	error line 22: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	22:duplicate	ok
+declaratives/DECL.cut	22:swap	error line 22: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	22:period	error line 22: malformed MOCK directive: 'MOCK CLOSE IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	23:delete	error line 23: PERFORM READ-ALL in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	23:duplicate	error line 24: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	23:swap	error line 23: PERFORM READ-ALL in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	23:period	ok
+declaratives/DECL.cut	24:delete	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	24:duplicate	ok
+declaratives/DECL.cut	24:swap	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	24:period	error line 24: PERFORM 'READ-ALL.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+declaratives/DECL.cut	25:delete	ok
+declaratives/DECL.cut	25:duplicate	ok
+declaratives/DECL.cut	25:swap	ok
+declaratives/DECL.cut	25:period	error line 25: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	26:delete	ok
+declaratives/DECL.cut	26:duplicate	ok
+declaratives/DECL.cut	26:swap	ok
+declaratives/DECL.cut	26:period	error line 26: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	27:delete	ok
+declaratives/DECL.cut	27:duplicate	ok
+declaratives/DECL.cut	27:swap	ok
+declaratives/DECL.cut	28:delete	error line 35: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+declaratives/DECL.cut	28:duplicate	ok
+declaratives/DECL.cut	28:swap	error line 36: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+declaratives/DECL.cut	28:period	error line 28: unrecognized statement: 'TESTCASE "an OUTPUT file has no procedure".'
+declaratives/DECL.cut	29:delete	error line 29: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	29:duplicate	ok
+declaratives/DECL.cut	29:swap	error line 29: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	29:period	error line 29: malformed MOCK directive: 'MOCK OPEN OUT-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	30:delete	ok
+declaratives/DECL.cut	30:duplicate	error line 31: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	30:swap	error line 32: unrecognized statement: 'FILE-STATUS IS "34"'
+declaratives/DECL.cut	30:period	ok
+declaratives/DECL.cut	31:delete	error line 31: unrecognized statement: 'FILE-STATUS IS "34"'
+declaratives/DECL.cut	31:duplicate	ok
+declaratives/DECL.cut	31:swap	error line 31: unrecognized statement: 'FILE-STATUS IS "34"'
+declaratives/DECL.cut	31:period	error line 31: malformed MOCK directive: 'MOCK WRITE OUT-REC.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	32:delete	ok
+declaratives/DECL.cut	32:duplicate	error line 33: a second FILE-STATUS IS in one MOCK body -- only one is allowed
+declaratives/DECL.cut	32:swap	error line 33: unrecognized statement: 'FILE-STATUS IS "34"'
+declaratives/DECL.cut	32:period	error line 32: malformed FILE-STATUS IS 'FILE-STATUS IS "34".' -- expected FILE-STATUS IS <mnemonic> (one of ALREADY-OPEN, DUPLICATE-KEY, END-OF-FILE, FILE-NOT-FOUND, NO-CURRENT-RECORD, NOT-OPEN, RECORD-NOT-FOUND, SUCCESS) or FILE-STATUS IS "xx" (a quoted two-character code)
+declaratives/DECL.cut	33:delete	ok
+declaratives/DECL.cut	33:duplicate	error line 34: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	33:swap	error line 35: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	33:period	ok
+declaratives/DECL.cut	34:delete	error line 34: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	34:duplicate	ok
+declaratives/DECL.cut	34:swap	error line 34: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	34:period	error line 34: malformed MOCK directive: 'MOCK CLOSE OUT-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	35:delete	error line 35: PERFORM WRITE-ONE in MOCK CLOSE OUT-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	35:duplicate	error line 36: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	35:swap	error line 35: PERFORM WRITE-ONE in MOCK CLOSE OUT-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	35:period	ok
+declaratives/DECL.cut	36:delete	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	36:duplicate	ok
+declaratives/DECL.cut	36:swap	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	36:period	error line 36: PERFORM 'WRITE-ONE.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+declaratives/DECL.cut	37:delete	ok
+declaratives/DECL.cut	37:duplicate	ok
+declaratives/DECL.cut	37:swap	ok
+declaratives/DECL.cut	37:period	error line 37: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	38:delete	ok
+declaratives/DECL.cut	38:duplicate	ok
+declaratives/DECL.cut	38:swap	ok
+declaratives/DECL.cut	39:delete	error line 46: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+declaratives/DECL.cut	39:duplicate	ok
+declaratives/DECL.cut	39:swap	error line 47: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+declaratives/DECL.cut	39:period	error line 39: unrecognized statement: 'TESTCASE "a file\'s own procedure wins over its mode\'s".'
+declaratives/DECL.cut	40:delete	error line 40: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	40:duplicate	ok
+declaratives/DECL.cut	40:swap	error line 40: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	40:period	error line 40: malformed MOCK directive: 'MOCK OPEN KEY-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	41:delete	ok
+declaratives/DECL.cut	41:duplicate	error line 42: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	41:swap	error line 44: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	41:period	ok
+declaratives/DECL.cut	42:delete	error line 43: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	42:duplicate	ok
+declaratives/DECL.cut	42:swap	ok
+declaratives/DECL.cut	42:period	error line 42: malformed MOCK directive: 'MOCK READ KEY-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	43:delete	ok
+declaratives/DECL.cut	43:duplicate	ok
+declaratives/DECL.cut	43:swap	ok
+declaratives/DECL.cut	43:period	error line 43: 'MOVE "10" TO UT-MOCK-STATUS.' in MOCK READ KEY-FILE ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+declaratives/DECL.cut	44:delete	ok
+declaratives/DECL.cut	44:duplicate	error line 45: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	44:swap	error line 46: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	44:period	ok
+declaratives/DECL.cut	45:delete	error line 45: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	45:duplicate	ok
+declaratives/DECL.cut	45:swap	error line 45: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	45:period	error line 45: malformed MOCK directive: 'MOCK CLOSE KEY-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+declaratives/DECL.cut	46:delete	error line 45: unterminated MOCK CLOSE KEY-FILE: reached end of file with no END-MOCK
+declaratives/DECL.cut	46:duplicate	error line 47: unrecognized statement: 'END-MOCK'
+declaratives/DECL.cut	46:swap	error line 46: PERFORM READ-KEYS in MOCK CLOSE KEY-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+declaratives/DECL.cut	46:period	ok
+declaratives/DECL.cut	47:delete	error line 47: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	47:duplicate	ok
+declaratives/DECL.cut	47:swap	error line 47: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+declaratives/DECL.cut	47:period	error line 47: PERFORM 'READ-KEYS.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+declaratives/DECL.cut	48:delete	ok
+declaratives/DECL.cut	48:duplicate	ok
+declaratives/DECL.cut	48:swap	ok
+declaratives/DECL.cut	48:period	error line 48: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+declaratives/DECL.cut	49:delete	ok
+declaratives/DECL.cut	49:duplicate	ok
+declaratives/DECL.cut	49:period	error line 49: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+nested/NESTCALL.cut	original	ok
+nested/NESTCALL.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+nested/NESTCALL.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'NESTCALL' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+nested/NESTCALL.cut	1:swap	ok
+nested/NESTCALL.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "NESTCALL".'
+nested/NESTCALL.cut	2:delete	ok
+nested/NESTCALL.cut	2:duplicate	ok
+nested/NESTCALL.cut	2:swap	ok
+nested/NESTCALL.cut	3:delete	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+nested/NESTCALL.cut	3:duplicate	ok
+nested/NESTCALL.cut	3:swap	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+nested/NESTCALL.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "the nested program\'s CALL is mocked".'
+nested/NESTCALL.cut	4:delete	error line 5: unrecognized statement: 'END-MOCK'
+nested/NESTCALL.cut	4:duplicate	ok
+nested/NESTCALL.cut	4:swap	ok
+nested/NESTCALL.cut	4:period	error line 4: malformed MOCK directive: 'MOCK CALL "INNER".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+nested/NESTCALL.cut	5:delete	ok
+nested/NESTCALL.cut	5:duplicate	ok
+nested/NESTCALL.cut	5:swap	ok
+nested/NESTCALL.cut	5:period	error line 5: 'MOVE 0 TO WS-RC.' in MOCK CALL "INNER" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+nested/NESTCALL.cut	6:delete	error line 6: PERFORM MAIN-PARA in MOCK CALL "INNER" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+nested/NESTCALL.cut	6:duplicate	error line 7: unrecognized statement: 'END-MOCK'
+nested/NESTCALL.cut	6:swap	error line 6: PERFORM MAIN-PARA in MOCK CALL "INNER" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+nested/NESTCALL.cut	6:period	ok
+nested/NESTCALL.cut	7:delete	error line 7: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+nested/NESTCALL.cut	7:duplicate	ok
+nested/NESTCALL.cut	7:swap	error line 7: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+nested/NESTCALL.cut	7:period	error line 7: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+nested/NESTCALL.cut	8:delete	ok
+nested/NESTCALL.cut	8:duplicate	ok
+nested/NESTCALL.cut	8:swap	ok
+nested/NESTCALL.cut	8:period	error line 8: EXPECT value '"DONE".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+nested/NESTCALL.cut	9:delete	ok
+nested/NESTCALL.cut	9:duplicate	ok
+nested/NESTCALL.cut	9:swap	ok
+nested/NESTCALL.cut	9:period	error line 9: unrecognized VERIFY expectation '1 TIMES.' (expected ONCE, NEVER, AT LEAST ONCE, or <n> TIMES)
+nested/NESTCALL.cut	10:delete	ok
+nested/NESTCALL.cut	10:duplicate	ok
+nested/NESTCALL.cut	10:swap	ok
+nested/NESTCALL.cut	11:delete	error line 11: duplicate MOCK CALL "INNER" in TESTCASE "the nested program's CALL is mocked" (first declared at line 4)
+nested/NESTCALL.cut	11:duplicate	ok
+nested/NESTCALL.cut	11:swap	error line 11: duplicate MOCK CALL "INNER" in TESTCASE "the nested program's CALL is mocked" (first declared at line 4)
+nested/NESTCALL.cut	11:period	error line 11: unrecognized statement: 'TESTCASE "a failed CALL reaches the STOP RUN".'
+nested/NESTCALL.cut	12:delete	error line 13: unrecognized statement: 'END-MOCK'
+nested/NESTCALL.cut	12:duplicate	ok
+nested/NESTCALL.cut	12:swap	ok
+nested/NESTCALL.cut	12:period	error line 12: malformed MOCK directive: 'MOCK CALL "INNER".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+nested/NESTCALL.cut	13:delete	ok
+nested/NESTCALL.cut	13:duplicate	ok
+nested/NESTCALL.cut	13:swap	ok
+nested/NESTCALL.cut	13:period	error line 13: 'MOVE 8 TO WS-RC.' in MOCK CALL "INNER" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+nested/NESTCALL.cut	14:delete	error line 14: PERFORM MAIN-PARA in MOCK CALL "INNER" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+nested/NESTCALL.cut	14:duplicate	error line 15: unrecognized statement: 'END-MOCK'
+nested/NESTCALL.cut	14:swap	error line 14: PERFORM MAIN-PARA in MOCK CALL "INNER" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+nested/NESTCALL.cut	14:period	ok
+nested/NESTCALL.cut	15:delete	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+nested/NESTCALL.cut	15:duplicate	ok
+nested/NESTCALL.cut	15:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+nested/NESTCALL.cut	15:period	error line 15: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+nested/NESTCALL.cut	16:delete	ok
+nested/NESTCALL.cut	16:duplicate	ok
+nested/NESTCALL.cut	16:swap	ok
+nested/NESTCALL.cut	16:period	error line 16: EXPECT value '"FAIL".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+nested/NESTCALL.cut	17:delete	ok
+nested/NESTCALL.cut	17:duplicate	ok
+nested/NESTCALL.cut	17:swap	ok
+nested/NESTCALL.cut	18:delete	error line 18: duplicate MOCK CALL "INNER" in TESTCASE 'a failed CALL reaches the STOP RUN' (first declared at line 12)
+nested/NESTCALL.cut	18:duplicate	ok
+nested/NESTCALL.cut	18:swap	error line 18: duplicate MOCK CALL "INNER" in TESTCASE 'a failed CALL reaches the STOP RUN' (first declared at line 12)
+nested/NESTCALL.cut	18:period	error line 18: unrecognized statement: 'TESTCASE "the next case still runs".'
+nested/NESTCALL.cut	19:delete	error line 20: unrecognized statement: 'END-MOCK'
+nested/NESTCALL.cut	19:duplicate	ok
+nested/NESTCALL.cut	19:swap	ok
+nested/NESTCALL.cut	19:period	error line 19: malformed MOCK directive: 'MOCK CALL "INNER".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+nested/NESTCALL.cut	20:delete	ok
+nested/NESTCALL.cut	20:duplicate	ok
+nested/NESTCALL.cut	20:swap	ok
+nested/NESTCALL.cut	20:period	error line 20: 'MOVE 1 TO WS-RC.' in MOCK CALL "INNER" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+nested/NESTCALL.cut	21:delete	error line 19: unterminated MOCK CALL "INNER": reached end of file with no END-MOCK
+nested/NESTCALL.cut	21:duplicate	error line 22: unrecognized statement: 'END-MOCK'
+nested/NESTCALL.cut	21:swap	error line 21: PERFORM MAIN-PARA in MOCK CALL "INNER" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+nested/NESTCALL.cut	21:period	ok
+nested/NESTCALL.cut	22:delete	error line 22: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+nested/NESTCALL.cut	22:duplicate	ok
+nested/NESTCALL.cut	22:swap	error line 22: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+nested/NESTCALL.cut	22:period	error line 22: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+nested/NESTCALL.cut	23:delete	ok
+nested/NESTCALL.cut	23:duplicate	ok
+nested/NESTCALL.cut	23:period	error line 23: EXPECT value '"DONE".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/CICSCOND.cut	original	ok
+resource_mocks/CICSCOND.cut	1:delete	error line 5: TESTCASE before TESTSUITE
+resource_mocks/CICSCOND.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'CICSCOND' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+resource_mocks/CICSCOND.cut	1:swap	ok
+resource_mocks/CICSCOND.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "CICSCOND".'
+resource_mocks/CICSCOND.cut	2:delete	ok
+resource_mocks/CICSCOND.cut	2:duplicate	ok
+resource_mocks/CICSCOND.cut	2:swap	ok
+resource_mocks/CICSCOND.cut	3:delete	ok
+resource_mocks/CICSCOND.cut	3:duplicate	ok
+resource_mocks/CICSCOND.cut	3:swap	ok
+resource_mocks/CICSCOND.cut	3:period	ok
+resource_mocks/CICSCOND.cut	4:delete	ok
+resource_mocks/CICSCOND.cut	4:duplicate	ok
+resource_mocks/CICSCOND.cut	4:swap	ok
+resource_mocks/CICSCOND.cut	4:period	ok
+resource_mocks/CICSCOND.cut	5:delete	ok
+resource_mocks/CICSCOND.cut	5:duplicate	ok
+resource_mocks/CICSCOND.cut	5:swap	ok
+resource_mocks/CICSCOND.cut	5:period	ok
+resource_mocks/CICSCOND.cut	6:delete	error line 6: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/CICSCOND.cut	6:duplicate	ok
+resource_mocks/CICSCOND.cut	6:swap	error line 6: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/CICSCOND.cut	6:period	error line 6: unrecognized statement: 'TESTCASE "a handled condition sets EIBRESP".'
+resource_mocks/CICSCOND.cut	7:delete	error line 7: unrecognized statement: 'CONDITION IS NOTFND'
+resource_mocks/CICSCOND.cut	7:duplicate	ok
+resource_mocks/CICSCOND.cut	7:swap	error line 7: unrecognized statement: 'CONDITION IS NOTFND'
+resource_mocks/CICSCOND.cut	7:period	error line 7: malformed MOCK directive: 'MOCK CICS "READ".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/CICSCOND.cut	8:delete	ok
+resource_mocks/CICSCOND.cut	8:duplicate	error line 9: duplicate CONDITION IS in one MOCK body
+resource_mocks/CICSCOND.cut	8:swap	error line 9: unrecognized statement: 'CONDITION IS NOTFND'
+resource_mocks/CICSCOND.cut	8:period	error line 8: malformed CONDITION statement 'CONDITION IS NOTFND.' -- expected CONDITION IS <condition>, e.g. CONDITION IS NOTFND
+resource_mocks/CICSCOND.cut	9:delete	error line 14: duplicate CONDITION IS in one MOCK body
+resource_mocks/CICSCOND.cut	9:duplicate	error line 10: unrecognized statement: 'END-MOCK'
+resource_mocks/CICSCOND.cut	9:swap	error line 9: PERFORM HANDLED-PARA in MOCK CICS "READ" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/CICSCOND.cut	9:period	ok
+resource_mocks/CICSCOND.cut	10:delete	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/CICSCOND.cut	10:duplicate	ok
+resource_mocks/CICSCOND.cut	10:swap	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/CICSCOND.cut	10:period	error line 10: PERFORM 'HANDLED-EXIT.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/CICSCOND.cut	11:delete	ok
+resource_mocks/CICSCOND.cut	11:duplicate	ok
+resource_mocks/CICSCOND.cut	11:swap	ok
+resource_mocks/CICSCOND.cut	11:period	error line 11: EXPECT value '"NOTFND-13".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/CICSCOND.cut	12:delete	ok
+resource_mocks/CICSCOND.cut	12:duplicate	ok
+resource_mocks/CICSCOND.cut	12:swap	ok
+resource_mocks/CICSCOND.cut	13:delete	error line 13: duplicate MOCK CICS "READ" in TESTCASE 'a handled condition sets EIBRESP' (first declared at line 7)
+resource_mocks/CICSCOND.cut	13:duplicate	ok
+resource_mocks/CICSCOND.cut	13:swap	error line 13: duplicate MOCK CICS "READ" in TESTCASE 'a handled condition sets EIBRESP' (first declared at line 7)
+resource_mocks/CICSCOND.cut	13:period	error line 13: unrecognized statement: 'TESTCASE "an ignored condition sets EIBRESP".'
+resource_mocks/CICSCOND.cut	14:delete	error line 14: unrecognized statement: 'CONDITION IS NOTFND'
+resource_mocks/CICSCOND.cut	14:duplicate	ok
+resource_mocks/CICSCOND.cut	14:swap	error line 14: unrecognized statement: 'CONDITION IS NOTFND'
+resource_mocks/CICSCOND.cut	14:period	error line 14: malformed MOCK directive: 'MOCK CICS "READ".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/CICSCOND.cut	15:delete	ok
+resource_mocks/CICSCOND.cut	15:duplicate	error line 16: duplicate CONDITION IS in one MOCK body
+resource_mocks/CICSCOND.cut	15:swap	error line 16: unrecognized statement: 'CONDITION IS NOTFND'
+resource_mocks/CICSCOND.cut	15:period	error line 15: malformed CONDITION statement 'CONDITION IS NOTFND.' -- expected CONDITION IS <condition>, e.g. CONDITION IS NOTFND
+resource_mocks/CICSCOND.cut	16:delete	error line 14: unterminated MOCK CICS "READ": reached end of file with no END-MOCK
+resource_mocks/CICSCOND.cut	16:duplicate	error line 17: unrecognized statement: 'END-MOCK'
+resource_mocks/CICSCOND.cut	16:swap	error line 16: PERFORM IGNORED-PARA in MOCK CICS "READ" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/CICSCOND.cut	16:period	ok
+resource_mocks/CICSCOND.cut	17:delete	error line 17: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/CICSCOND.cut	17:duplicate	ok
+resource_mocks/CICSCOND.cut	17:swap	error line 17: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/CICSCOND.cut	17:period	error line 17: PERFORM 'IGNORED-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/CICSCOND.cut	18:delete	ok
+resource_mocks/CICSCOND.cut	18:duplicate	ok
+resource_mocks/CICSCOND.cut	18:period	error line 18: EXPECT value '"IGN-13".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/DLISTALE.cut	original	ok
+resource_mocks/DLISTALE.cut	1:delete	error line 4: TESTCASE before TESTSUITE
+resource_mocks/DLISTALE.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'DLISTALE' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+resource_mocks/DLISTALE.cut	1:swap	ok
+resource_mocks/DLISTALE.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "DLISTALE".'
+resource_mocks/DLISTALE.cut	2:delete	ok
+resource_mocks/DLISTALE.cut	2:duplicate	ok
+resource_mocks/DLISTALE.cut	2:swap	ok
+resource_mocks/DLISTALE.cut	3:delete	ok
+resource_mocks/DLISTALE.cut	3:duplicate	ok
+resource_mocks/DLISTALE.cut	3:swap	ok
+resource_mocks/DLISTALE.cut	3:period	ok
+resource_mocks/DLISTALE.cut	4:delete	ok
+resource_mocks/DLISTALE.cut	4:duplicate	ok
+resource_mocks/DLISTALE.cut	4:swap	ok
+resource_mocks/DLISTALE.cut	4:period	ok
+resource_mocks/DLISTALE.cut	5:delete	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/DLISTALE.cut	5:duplicate	ok
+resource_mocks/DLISTALE.cut	5:swap	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/DLISTALE.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "an empty DLI mock reports success after a get-next loop".'
+resource_mocks/DLISTALE.cut	6:delete	error line 6: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	6:duplicate	ok
+resource_mocks/DLISTALE.cut	6:swap	error line 6: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	6:period	error line 6: malformed MOCK directive: 'MOCK DLI "SCHD".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/DLISTALE.cut	7:delete	ok
+resource_mocks/DLISTALE.cut	7:duplicate	error line 8: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	7:swap	error line 9: unrecognized statement: '( SEG-AREA = "A" )'
+resource_mocks/DLISTALE.cut	7:period	ok
+resource_mocks/DLISTALE.cut	8:delete	error line 8: unrecognized statement: '( SEG-AREA = "A" )'
+resource_mocks/DLISTALE.cut	8:duplicate	error line 9: malformed ROWS row 'MOCK DLI "GN" ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/DLISTALE.cut	8:swap	error line 8: unrecognized statement: '( SEG-AREA = "A" )'
+resource_mocks/DLISTALE.cut	8:period	error line 8: malformed MOCK directive: 'MOCK DLI "GN" ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/DLISTALE.cut	9:delete	ok
+resource_mocks/DLISTALE.cut	9:duplicate	ok
+resource_mocks/DLISTALE.cut	9:swap	ok
+resource_mocks/DLISTALE.cut	9:period	error line 9: malformed ROWS row '( SEG-AREA = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/DLISTALE.cut	10:delete	ok
+resource_mocks/DLISTALE.cut	10:duplicate	ok
+resource_mocks/DLISTALE.cut	10:swap	ok
+resource_mocks/DLISTALE.cut	10:period	error line 10: malformed ROWS row '( SEG-AREA = "B" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/DLISTALE.cut	11:delete	error line 11: MOCK DLI "GN" ROWS needs a TERMINAL ( FIELD = value, ... ) group -- it is what every call after the last row returns, and without it a retrieve-and-loop program never sees its end condition
+resource_mocks/DLISTALE.cut	11:duplicate	error line 12: duplicate TERMINAL group
+resource_mocks/DLISTALE.cut	11:swap	error line 11: MOCK DLI "GN" ROWS needs a TERMINAL ( FIELD = value, ... ) group -- it is what every call after the last row returns, and without it a retrieve-and-loop program never sees its end condition
+resource_mocks/DLISTALE.cut	11:period	error line 11: malformed ROWS row 'TERMINAL ( DIBSTAT = "GB" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/DLISTALE.cut	12:delete	error line 12: malformed ROWS row 'MOCK DLI "TERM"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/DLISTALE.cut	12:duplicate	error line 13: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	12:swap	error line 12: malformed ROWS row 'MOCK DLI "TERM"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/DLISTALE.cut	12:period	ok
+resource_mocks/DLISTALE.cut	13:delete	error line 13: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	13:duplicate	ok
+resource_mocks/DLISTALE.cut	13:swap	error line 13: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	13:period	error line 13: malformed MOCK directive: 'MOCK DLI "TERM".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/DLISTALE.cut	14:delete	error line 13: unterminated MOCK DLI "TERM": reached end of file with no END-MOCK
+resource_mocks/DLISTALE.cut	14:duplicate	error line 15: unrecognized statement: 'END-MOCK'
+resource_mocks/DLISTALE.cut	14:swap	error line 14: PERFORM MAIN-PARA in MOCK DLI "TERM" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/DLISTALE.cut	14:period	ok
+resource_mocks/DLISTALE.cut	15:delete	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/DLISTALE.cut	15:duplicate	ok
+resource_mocks/DLISTALE.cut	15:swap	error line 15: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/DLISTALE.cut	15:period	error line 15: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/DLISTALE.cut	16:delete	ok
+resource_mocks/DLISTALE.cut	16:duplicate	ok
+resource_mocks/DLISTALE.cut	16:swap	ok
+resource_mocks/DLISTALE.cut	16:period	error line 16: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/DLISTALE.cut	17:delete	ok
+resource_mocks/DLISTALE.cut	17:duplicate	ok
+resource_mocks/DLISTALE.cut	17:period	error line 17: EXPECT value '"TERM-OK".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/DYNTAB.cut	original	ok
+resource_mocks/DYNTAB.cut	1:delete	error line 4: TESTCASE before TESTSUITE
+resource_mocks/DYNTAB.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'DYNTAB' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+resource_mocks/DYNTAB.cut	1:swap	ok
+resource_mocks/DYNTAB.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "DYNTAB".'
+resource_mocks/DYNTAB.cut	2:delete	ok
+resource_mocks/DYNTAB.cut	2:duplicate	ok
+resource_mocks/DYNTAB.cut	2:swap	ok
+resource_mocks/DYNTAB.cut	3:delete	ok
+resource_mocks/DYNTAB.cut	3:duplicate	ok
+resource_mocks/DYNTAB.cut	3:swap	ok
+resource_mocks/DYNTAB.cut	3:period	ok
+resource_mocks/DYNTAB.cut	4:delete	ok
+resource_mocks/DYNTAB.cut	4:duplicate	ok
+resource_mocks/DYNTAB.cut	4:swap	ok
+resource_mocks/DYNTAB.cut	4:period	ok
+resource_mocks/DYNTAB.cut	5:delete	error line 5: USE REAL outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/DYNTAB.cut	5:duplicate	ok
+resource_mocks/DYNTAB.cut	5:swap	error line 5: USE REAL outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/DYNTAB.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "a subscripted dynamic CALL runs the entry the subscript selects for real".'
+resource_mocks/DYNTAB.cut	6:delete	ok
+resource_mocks/DYNTAB.cut	6:duplicate	error line 7: duplicate MOCK REAL CALL "DYNSUB" in TESTCASE 'a subscripted dynamic CALL runs the entry the subscript selects for real' (first declared at line 6)
+resource_mocks/DYNTAB.cut	6:swap	ok
+resource_mocks/DYNTAB.cut	6:period	error line 6: malformed USE REAL directive: 'USE REAL CALL "DYNSUB" FROM "DYNSUB.cbl".' (write USE REAL CALL "PROGRAM" FROM "path/to/PROGRAM.cbl"; only static CALLs by literal can be real)
+resource_mocks/DYNTAB.cut	7:delete	error line 8: unrecognized statement: 'END-MOCK'
+resource_mocks/DYNTAB.cut	7:duplicate	ok
+resource_mocks/DYNTAB.cut	7:swap	ok
+resource_mocks/DYNTAB.cut	7:period	error line 7: malformed MOCK directive: 'MOCK CALL WS-ENT.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/DYNTAB.cut	8:delete	ok
+resource_mocks/DYNTAB.cut	8:duplicate	ok
+resource_mocks/DYNTAB.cut	8:swap	ok
+resource_mocks/DYNTAB.cut	8:period	error line 8: 'MOVE "MOCK" TO WS-ARG.' in MOCK CALL WS-ENT ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+resource_mocks/DYNTAB.cut	9:delete	error line 7: unterminated MOCK CALL WS-ENT: reached end of file with no END-MOCK
+resource_mocks/DYNTAB.cut	9:duplicate	error line 10: unrecognized statement: 'END-MOCK'
+resource_mocks/DYNTAB.cut	9:swap	error line 9: PERFORM P2 in MOCK CALL WS-ENT runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/DYNTAB.cut	9:period	ok
+resource_mocks/DYNTAB.cut	10:delete	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/DYNTAB.cut	10:duplicate	ok
+resource_mocks/DYNTAB.cut	10:swap	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/DYNTAB.cut	10:period	error line 10: PERFORM 'P2.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/DYNTAB.cut	11:delete	ok
+resource_mocks/DYNTAB.cut	11:duplicate	ok
+resource_mocks/DYNTAB.cut	11:period	error line 11: EXPECT value '"REAL".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	original	ok
+resource_mocks/KEYEND.cut	1:delete	error line 4: TESTCASE before TESTSUITE
+resource_mocks/KEYEND.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'KEYEND' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+resource_mocks/KEYEND.cut	1:swap	ok
+resource_mocks/KEYEND.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "KEYEND".'
+resource_mocks/KEYEND.cut	2:delete	ok
+resource_mocks/KEYEND.cut	2:duplicate	ok
+resource_mocks/KEYEND.cut	2:swap	ok
+resource_mocks/KEYEND.cut	3:delete	ok
+resource_mocks/KEYEND.cut	3:duplicate	ok
+resource_mocks/KEYEND.cut	3:swap	ok
+resource_mocks/KEYEND.cut	3:period	ok
+resource_mocks/KEYEND.cut	4:delete	ok
+resource_mocks/KEYEND.cut	4:duplicate	ok
+resource_mocks/KEYEND.cut	4:swap	ok
+resource_mocks/KEYEND.cut	4:period	ok
+resource_mocks/KEYEND.cut	5:delete	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/KEYEND.cut	5:duplicate	ok
+resource_mocks/KEYEND.cut	5:swap	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/KEYEND.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "a keyed KSDS READ out of rows is INVALID KEY 23".'
+resource_mocks/KEYEND.cut	6:delete	error line 6: unrecognized statement: '( CUST-NAME = "A" )'
+resource_mocks/KEYEND.cut	6:duplicate	error line 7: malformed ROWS row 'MOCK READ CUST-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	6:swap	error line 6: unrecognized statement: '( CUST-NAME = "A" )'
+resource_mocks/KEYEND.cut	6:period	error line 6: malformed MOCK directive: 'MOCK READ CUST-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/KEYEND.cut	7:delete	ok
+resource_mocks/KEYEND.cut	7:duplicate	ok
+resource_mocks/KEYEND.cut	7:swap	ok
+resource_mocks/KEYEND.cut	7:period	error line 7: malformed ROWS row '( CUST-NAME = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	8:delete	ok
+resource_mocks/KEYEND.cut	8:duplicate	ok
+resource_mocks/KEYEND.cut	8:swap	error line 9: unrecognized statement: '( CUST-NAME = "B" )'
+resource_mocks/KEYEND.cut	8:period	error line 8: malformed ROWS row '( CUST-NAME = "B" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	9:delete	error line 9: malformed ROWS row 'PERFORM KSDS-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	9:duplicate	error line 10: unrecognized statement: 'END-MOCK'
+resource_mocks/KEYEND.cut	9:swap	error line 9: malformed ROWS row 'PERFORM KSDS-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	9:period	ok
+resource_mocks/KEYEND.cut	10:delete	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/KEYEND.cut	10:duplicate	ok
+resource_mocks/KEYEND.cut	10:swap	error line 10: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/KEYEND.cut	10:period	error line 10: PERFORM 'KSDS-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/KEYEND.cut	11:delete	ok
+resource_mocks/KEYEND.cut	11:duplicate	ok
+resource_mocks/KEYEND.cut	11:swap	ok
+resource_mocks/KEYEND.cut	11:period	error line 11: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	12:delete	ok
+resource_mocks/KEYEND.cut	12:duplicate	ok
+resource_mocks/KEYEND.cut	12:swap	ok
+resource_mocks/KEYEND.cut	12:period	error line 12: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	13:delete	ok
+resource_mocks/KEYEND.cut	13:duplicate	ok
+resource_mocks/KEYEND.cut	13:swap	ok
+resource_mocks/KEYEND.cut	13:period	error line 13: EXPECT value '"23".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	14:delete	ok
+resource_mocks/KEYEND.cut	14:duplicate	ok
+resource_mocks/KEYEND.cut	14:swap	ok
+resource_mocks/KEYEND.cut	15:delete	error line 18: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+resource_mocks/KEYEND.cut	15:duplicate	ok
+resource_mocks/KEYEND.cut	15:swap	error line 16: malformed ROWS row 'TESTCASE "a relative READ out of rows is INVALID KEY 23"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	15:period	error line 15: unrecognized statement: 'TESTCASE "a relative READ out of rows is INVALID KEY 23".'
+resource_mocks/KEYEND.cut	16:delete	error line 16: unrecognized statement: '( REL-REC = "A" )'
+resource_mocks/KEYEND.cut	16:duplicate	error line 17: malformed ROWS row 'MOCK READ REL-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	16:swap	error line 16: unrecognized statement: '( REL-REC = "A" )'
+resource_mocks/KEYEND.cut	16:period	error line 16: malformed MOCK directive: 'MOCK READ REL-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/KEYEND.cut	17:delete	error line 17: MOCK READ REL-FILE ROWS block has no rows -- give at least one row or drop ROWS entirely
+resource_mocks/KEYEND.cut	17:duplicate	ok
+resource_mocks/KEYEND.cut	17:swap	error line 17: MOCK READ REL-FILE ROWS block has no rows -- give at least one row or drop ROWS entirely
+resource_mocks/KEYEND.cut	17:period	error line 17: malformed ROWS row '( REL-REC = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	18:delete	error line 18: malformed ROWS row 'PERFORM RRDS-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	18:duplicate	error line 19: unrecognized statement: 'END-MOCK'
+resource_mocks/KEYEND.cut	18:swap	error line 18: malformed ROWS row 'PERFORM RRDS-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	18:period	ok
+resource_mocks/KEYEND.cut	19:delete	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/KEYEND.cut	19:duplicate	ok
+resource_mocks/KEYEND.cut	19:swap	error line 19: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/KEYEND.cut	19:period	error line 19: PERFORM 'RRDS-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/KEYEND.cut	20:delete	ok
+resource_mocks/KEYEND.cut	20:duplicate	ok
+resource_mocks/KEYEND.cut	20:swap	ok
+resource_mocks/KEYEND.cut	20:period	error line 20: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	21:delete	ok
+resource_mocks/KEYEND.cut	21:duplicate	ok
+resource_mocks/KEYEND.cut	21:swap	ok
+resource_mocks/KEYEND.cut	21:period	error line 21: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	22:delete	ok
+resource_mocks/KEYEND.cut	22:duplicate	ok
+resource_mocks/KEYEND.cut	22:swap	ok
+resource_mocks/KEYEND.cut	22:period	error line 22: EXPECT value '"23".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	23:delete	ok
+resource_mocks/KEYEND.cut	23:duplicate	ok
+resource_mocks/KEYEND.cut	23:swap	ok
+resource_mocks/KEYEND.cut	24:delete	ok
+resource_mocks/KEYEND.cut	24:duplicate	ok
+resource_mocks/KEYEND.cut	24:swap	ok
+resource_mocks/KEYEND.cut	24:period	ok
+resource_mocks/KEYEND.cut	25:delete	ok
+resource_mocks/KEYEND.cut	25:duplicate	ok
+resource_mocks/KEYEND.cut	25:swap	ok
+resource_mocks/KEYEND.cut	25:period	ok
+resource_mocks/KEYEND.cut	26:delete	error line 29: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+resource_mocks/KEYEND.cut	26:duplicate	ok
+resource_mocks/KEYEND.cut	26:swap	error line 27: malformed ROWS row 'TESTCASE "a keyed READ with no FILE STATUS ends its rows on INVALID KEY"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	26:period	error line 26: unrecognized statement: 'TESTCASE "a keyed READ with no FILE STATUS ends its rows on INVALID KEY".'
+resource_mocks/KEYEND.cut	27:delete	error line 27: unrecognized statement: '( NOST-NAME = "A" )'
+resource_mocks/KEYEND.cut	27:duplicate	error line 28: malformed ROWS row 'MOCK READ NOST-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	27:swap	error line 27: unrecognized statement: '( NOST-NAME = "A" )'
+resource_mocks/KEYEND.cut	27:period	error line 27: malformed MOCK directive: 'MOCK READ NOST-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/KEYEND.cut	28:delete	error line 28: MOCK READ NOST-FILE ROWS block has no rows -- give at least one row or drop ROWS entirely
+resource_mocks/KEYEND.cut	28:duplicate	ok
+resource_mocks/KEYEND.cut	28:swap	error line 28: MOCK READ NOST-FILE ROWS block has no rows -- give at least one row or drop ROWS entirely
+resource_mocks/KEYEND.cut	28:period	error line 28: malformed ROWS row '( NOST-NAME = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	29:delete	error line 29: malformed ROWS row 'PERFORM NOSTATUS-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	29:duplicate	error line 30: unrecognized statement: 'END-MOCK'
+resource_mocks/KEYEND.cut	29:swap	error line 29: malformed ROWS row 'PERFORM NOSTATUS-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/KEYEND.cut	29:period	ok
+resource_mocks/KEYEND.cut	30:delete	error line 30: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/KEYEND.cut	30:duplicate	ok
+resource_mocks/KEYEND.cut	30:swap	error line 30: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/KEYEND.cut	30:period	error line 30: PERFORM 'NOSTATUS-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/KEYEND.cut	31:delete	ok
+resource_mocks/KEYEND.cut	31:duplicate	ok
+resource_mocks/KEYEND.cut	31:swap	ok
+resource_mocks/KEYEND.cut	31:period	error line 31: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/KEYEND.cut	32:delete	ok
+resource_mocks/KEYEND.cut	32:duplicate	ok
+resource_mocks/KEYEND.cut	32:period	error line 32: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/RCCALL.cut	original	ok
+resource_mocks/RCCALL.cut	1:delete	error line 4: TESTCASE before TESTSUITE
+resource_mocks/RCCALL.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'RCCALL' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+resource_mocks/RCCALL.cut	1:swap	ok
+resource_mocks/RCCALL.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "RCCALL".'
+resource_mocks/RCCALL.cut	2:delete	ok
+resource_mocks/RCCALL.cut	2:duplicate	ok
+resource_mocks/RCCALL.cut	2:swap	ok
+resource_mocks/RCCALL.cut	3:delete	ok
+resource_mocks/RCCALL.cut	3:duplicate	ok
+resource_mocks/RCCALL.cut	3:swap	ok
+resource_mocks/RCCALL.cut	3:period	ok
+resource_mocks/RCCALL.cut	4:delete	ok
+resource_mocks/RCCALL.cut	4:duplicate	ok
+resource_mocks/RCCALL.cut	4:swap	ok
+resource_mocks/RCCALL.cut	4:period	ok
+resource_mocks/RCCALL.cut	5:delete	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/RCCALL.cut	5:duplicate	ok
+resource_mocks/RCCALL.cut	5:swap	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/RCCALL.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "an empty static CALL mock sets RETURN-CODE to 0".'
+resource_mocks/RCCALL.cut	6:delete	error line 6: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	6:duplicate	ok
+resource_mocks/RCCALL.cut	6:swap	error line 6: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	6:period	error line 6: malformed MOCK directive: 'MOCK CALL "LOGIT".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/RCCALL.cut	7:delete	error line 7: PERFORM STATIC-PARA in MOCK CALL "LOGIT" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/RCCALL.cut	7:duplicate	error line 8: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	7:swap	error line 7: PERFORM STATIC-PARA in MOCK CALL "LOGIT" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/RCCALL.cut	7:period	ok
+resource_mocks/RCCALL.cut	8:delete	error line 8: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/RCCALL.cut	8:duplicate	ok
+resource_mocks/RCCALL.cut	8:swap	error line 8: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/RCCALL.cut	8:period	error line 8: PERFORM 'STATIC-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/RCCALL.cut	9:delete	ok
+resource_mocks/RCCALL.cut	9:duplicate	ok
+resource_mocks/RCCALL.cut	9:swap	ok
+resource_mocks/RCCALL.cut	9:period	error line 9: EXPECT value '"RC-RESET".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/RCCALL.cut	10:delete	ok
+resource_mocks/RCCALL.cut	10:duplicate	ok
+resource_mocks/RCCALL.cut	10:swap	ok
+resource_mocks/RCCALL.cut	11:delete	error line 13: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+resource_mocks/RCCALL.cut	11:duplicate	ok
+resource_mocks/RCCALL.cut	11:swap	error line 14: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+resource_mocks/RCCALL.cut	11:period	error line 11: unrecognized statement: 'TESTCASE "an empty dynamic CALL mock sets RETURN-CODE to 0".'
+resource_mocks/RCCALL.cut	12:delete	error line 12: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	12:duplicate	ok
+resource_mocks/RCCALL.cut	12:swap	error line 12: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	12:period	error line 12: malformed MOCK directive: 'MOCK CALL WS-PGM.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/RCCALL.cut	13:delete	error line 13: PERFORM DYNAMIC-PARA in MOCK CALL WS-PGM runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/RCCALL.cut	13:duplicate	error line 14: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	13:swap	error line 13: PERFORM DYNAMIC-PARA in MOCK CALL WS-PGM runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/RCCALL.cut	13:period	ok
+resource_mocks/RCCALL.cut	14:delete	error line 14: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/RCCALL.cut	14:duplicate	ok
+resource_mocks/RCCALL.cut	14:swap	error line 14: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/RCCALL.cut	14:period	error line 14: PERFORM 'DYNAMIC-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/RCCALL.cut	15:delete	ok
+resource_mocks/RCCALL.cut	15:duplicate	ok
+resource_mocks/RCCALL.cut	15:swap	ok
+resource_mocks/RCCALL.cut	15:period	error line 15: EXPECT value '"RC-RESET".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/RCCALL.cut	16:delete	ok
+resource_mocks/RCCALL.cut	16:duplicate	ok
+resource_mocks/RCCALL.cut	16:swap	ok
+resource_mocks/RCCALL.cut	17:delete	error line 20: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+resource_mocks/RCCALL.cut	17:duplicate	ok
+resource_mocks/RCCALL.cut	17:swap	error line 21: PERFORM after an EXPECT/VERIFY -- assertions are checked after the test case's last PERFORM, so write every MOVE and PERFORM above them
+resource_mocks/RCCALL.cut	17:period	error line 17: unrecognized statement: 'TESTCASE "a CALL mock body still sets its own RETURN-CODE".'
+resource_mocks/RCCALL.cut	18:delete	error line 19: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	18:duplicate	ok
+resource_mocks/RCCALL.cut	18:swap	ok
+resource_mocks/RCCALL.cut	18:period	error line 18: malformed MOCK directive: 'MOCK CALL "LOGIT".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/RCCALL.cut	19:delete	ok
+resource_mocks/RCCALL.cut	19:duplicate	ok
+resource_mocks/RCCALL.cut	19:swap	ok
+resource_mocks/RCCALL.cut	19:period	error line 19: 'MOVE 4 TO RETURN-CODE.' in MOCK CALL "LOGIT" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+resource_mocks/RCCALL.cut	20:delete	error line 18: unterminated MOCK CALL "LOGIT": reached end of file with no END-MOCK
+resource_mocks/RCCALL.cut	20:duplicate	error line 21: unrecognized statement: 'END-MOCK'
+resource_mocks/RCCALL.cut	20:swap	error line 20: PERFORM STATIC-PARA in MOCK CALL "LOGIT" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/RCCALL.cut	20:period	ok
+resource_mocks/RCCALL.cut	21:delete	error line 21: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/RCCALL.cut	21:duplicate	ok
+resource_mocks/RCCALL.cut	21:swap	error line 21: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/RCCALL.cut	21:period	error line 21: PERFORM 'STATIC-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/RCCALL.cut	22:delete	ok
+resource_mocks/RCCALL.cut	22:duplicate	ok
+resource_mocks/RCCALL.cut	22:period	error line 22: EXPECT value '"RC-KEPT".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/SQLSTALE.cut	original	ok
+resource_mocks/SQLSTALE.cut	1:delete	error line 4: TESTCASE before TESTSUITE
+resource_mocks/SQLSTALE.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'SQLSTALE' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+resource_mocks/SQLSTALE.cut	1:swap	ok
+resource_mocks/SQLSTALE.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "SQLSTALE".'
+resource_mocks/SQLSTALE.cut	2:delete	ok
+resource_mocks/SQLSTALE.cut	2:duplicate	ok
+resource_mocks/SQLSTALE.cut	2:swap	ok
+resource_mocks/SQLSTALE.cut	3:delete	ok
+resource_mocks/SQLSTALE.cut	3:duplicate	ok
+resource_mocks/SQLSTALE.cut	3:swap	ok
+resource_mocks/SQLSTALE.cut	3:period	ok
+resource_mocks/SQLSTALE.cut	4:delete	ok
+resource_mocks/SQLSTALE.cut	4:duplicate	ok
+resource_mocks/SQLSTALE.cut	4:swap	ok
+resource_mocks/SQLSTALE.cut	4:period	ok
+resource_mocks/SQLSTALE.cut	5:delete	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/SQLSTALE.cut	5:duplicate	ok
+resource_mocks/SQLSTALE.cut	5:swap	error line 5: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+resource_mocks/SQLSTALE.cut	5:period	error line 5: unrecognized statement: 'TESTCASE "an empty SQL mock reports success after a cursor loop".'
+resource_mocks/SQLSTALE.cut	6:delete	error line 6: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	6:duplicate	ok
+resource_mocks/SQLSTALE.cut	6:swap	error line 6: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	6:period	error line 6: malformed MOCK directive: 'MOCK SQL "OPEN C1".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/SQLSTALE.cut	7:delete	ok
+resource_mocks/SQLSTALE.cut	7:duplicate	error line 8: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	7:swap	error line 9: unrecognized statement: '( WS-NAME = "A" )'
+resource_mocks/SQLSTALE.cut	7:period	ok
+resource_mocks/SQLSTALE.cut	8:delete	error line 8: unrecognized statement: '( WS-NAME = "A" )'
+resource_mocks/SQLSTALE.cut	8:duplicate	error line 9: malformed ROWS row 'MOCK SQL "FETCH C1" ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	8:swap	error line 8: unrecognized statement: '( WS-NAME = "A" )'
+resource_mocks/SQLSTALE.cut	8:period	error line 8: malformed MOCK directive: 'MOCK SQL "FETCH C1" ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/SQLSTALE.cut	9:delete	ok
+resource_mocks/SQLSTALE.cut	9:duplicate	ok
+resource_mocks/SQLSTALE.cut	9:swap	ok
+resource_mocks/SQLSTALE.cut	9:period	error line 9: malformed ROWS row '( WS-NAME = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	10:delete	ok
+resource_mocks/SQLSTALE.cut	10:duplicate	ok
+resource_mocks/SQLSTALE.cut	10:swap	error line 11: unrecognized statement: '( WS-NAME = "B" )'
+resource_mocks/SQLSTALE.cut	10:period	error line 10: malformed ROWS row '( WS-NAME = "B" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	11:delete	error line 11: malformed ROWS row 'MOCK SQL "CLOSE C1"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	11:duplicate	error line 12: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	11:swap	error line 11: malformed ROWS row 'MOCK SQL "CLOSE C1"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	11:period	ok
+resource_mocks/SQLSTALE.cut	12:delete	error line 12: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	12:duplicate	ok
+resource_mocks/SQLSTALE.cut	12:swap	error line 12: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	12:period	error line 12: malformed MOCK directive: 'MOCK SQL "CLOSE C1".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/SQLSTALE.cut	13:delete	error line 13: PERFORM MAIN-PARA in MOCK SQL "CLOSE C1" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/SQLSTALE.cut	13:duplicate	error line 14: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	13:swap	error line 13: PERFORM MAIN-PARA in MOCK SQL "CLOSE C1" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/SQLSTALE.cut	13:period	ok
+resource_mocks/SQLSTALE.cut	14:delete	error line 14: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/SQLSTALE.cut	14:duplicate	ok
+resource_mocks/SQLSTALE.cut	14:swap	error line 14: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/SQLSTALE.cut	14:period	error line 14: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/SQLSTALE.cut	15:delete	ok
+resource_mocks/SQLSTALE.cut	15:duplicate	ok
+resource_mocks/SQLSTALE.cut	15:swap	ok
+resource_mocks/SQLSTALE.cut	15:period	error line 15: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/SQLSTALE.cut	16:delete	ok
+resource_mocks/SQLSTALE.cut	16:duplicate	ok
+resource_mocks/SQLSTALE.cut	16:swap	ok
+resource_mocks/SQLSTALE.cut	16:period	error line 16: EXPECT value '"CLOSED-OK".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/SQLSTALE.cut	17:delete	ok
+resource_mocks/SQLSTALE.cut	17:duplicate	ok
+resource_mocks/SQLSTALE.cut	17:swap	ok
+resource_mocks/SQLSTALE.cut	18:delete	error line 18: duplicate MOCK SQL "OPEN C1" in TESTCASE 'an empty SQL mock reports success after a cursor loop' (first declared at line 6)
+resource_mocks/SQLSTALE.cut	18:duplicate	ok
+resource_mocks/SQLSTALE.cut	18:swap	error line 18: duplicate MOCK SQL "OPEN C1" in TESTCASE 'an empty SQL mock reports success after a cursor loop' (first declared at line 6)
+resource_mocks/SQLSTALE.cut	18:period	error line 18: unrecognized statement: 'TESTCASE "a SQL mock body still sets its own SQLCODE".'
+resource_mocks/SQLSTALE.cut	19:delete	error line 19: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	19:duplicate	ok
+resource_mocks/SQLSTALE.cut	19:swap	error line 19: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	19:period	error line 19: malformed MOCK directive: 'MOCK SQL "OPEN C1".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/SQLSTALE.cut	20:delete	ok
+resource_mocks/SQLSTALE.cut	20:duplicate	error line 21: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	20:swap	error line 22: unrecognized statement: '( WS-NAME = "A" )'
+resource_mocks/SQLSTALE.cut	20:period	ok
+resource_mocks/SQLSTALE.cut	21:delete	error line 21: unrecognized statement: '( WS-NAME = "A" )'
+resource_mocks/SQLSTALE.cut	21:duplicate	error line 22: malformed ROWS row 'MOCK SQL "FETCH C1" ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	21:swap	error line 21: unrecognized statement: '( WS-NAME = "A" )'
+resource_mocks/SQLSTALE.cut	21:period	error line 21: malformed MOCK directive: 'MOCK SQL "FETCH C1" ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/SQLSTALE.cut	22:delete	error line 22: MOCK SQL "FETCH C1" ROWS block has no rows -- give at least one row or drop ROWS entirely
+resource_mocks/SQLSTALE.cut	22:duplicate	ok
+resource_mocks/SQLSTALE.cut	22:swap	error line 22: MOCK SQL "FETCH C1" ROWS block has no rows -- give at least one row or drop ROWS entirely
+resource_mocks/SQLSTALE.cut	22:period	error line 22: malformed ROWS row '( WS-NAME = "A" ).' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	23:delete	error line 23: malformed ROWS row 'MOCK SQL "CLOSE C1"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	23:duplicate	error line 24: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	23:swap	error line 23: malformed ROWS row 'MOCK SQL "CLOSE C1"' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+resource_mocks/SQLSTALE.cut	23:period	ok
+resource_mocks/SQLSTALE.cut	24:delete	error line 25: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	24:duplicate	ok
+resource_mocks/SQLSTALE.cut	24:swap	ok
+resource_mocks/SQLSTALE.cut	24:period	error line 24: malformed MOCK directive: 'MOCK SQL "CLOSE C1".' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+resource_mocks/SQLSTALE.cut	25:delete	ok
+resource_mocks/SQLSTALE.cut	25:duplicate	ok
+resource_mocks/SQLSTALE.cut	25:swap	ok
+resource_mocks/SQLSTALE.cut	25:period	error line 25: 'MOVE -501 TO SQLCODE.' in MOCK SQL "CLOSE C1" ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+resource_mocks/SQLSTALE.cut	26:delete	error line 24: unterminated MOCK SQL "CLOSE C1": reached end of file with no END-MOCK
+resource_mocks/SQLSTALE.cut	26:duplicate	error line 27: unrecognized statement: 'END-MOCK'
+resource_mocks/SQLSTALE.cut	26:swap	error line 26: PERFORM MAIN-PARA in MOCK SQL "CLOSE C1" runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+resource_mocks/SQLSTALE.cut	26:period	ok
+resource_mocks/SQLSTALE.cut	27:delete	error line 27: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/SQLSTALE.cut	27:duplicate	ok
+resource_mocks/SQLSTALE.cut	27:swap	error line 27: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+resource_mocks/SQLSTALE.cut	27:period	error line 27: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+resource_mocks/SQLSTALE.cut	28:delete	ok
+resource_mocks/SQLSTALE.cut	28:duplicate	ok
+resource_mocks/SQLSTALE.cut	28:swap	ok
+resource_mocks/SQLSTALE.cut	28:period	error line 28: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+resource_mocks/SQLSTALE.cut	29:delete	ok
+resource_mocks/SQLSTALE.cut	29:duplicate	ok
+resource_mocks/SQLSTALE.cut	29:period	error line 29: EXPECT value '"CLOSE-ERR".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/MIXSORT.cut	original	ok
+sort_merge/MIXSORT.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+sort_merge/MIXSORT.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'MIXSORT' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+sort_merge/MIXSORT.cut	1:swap	ok
+sort_merge/MIXSORT.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "MIXSORT".'
+sort_merge/MIXSORT.cut	2:delete	ok
+sort_merge/MIXSORT.cut	2:duplicate	ok
+sort_merge/MIXSORT.cut	2:swap	ok
+sort_merge/MIXSORT.cut	3:delete	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+sort_merge/MIXSORT.cut	3:duplicate	ok
+sort_merge/MIXSORT.cut	3:swap	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+sort_merge/MIXSORT.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "the output procedure runs after the mocked file side".'
+sort_merge/MIXSORT.cut	4:delete	error line 4: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	4:duplicate	ok
+sort_merge/MIXSORT.cut	4:swap	error line 4: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	4:period	error line 4: malformed MOCK directive: 'MOCK SORT SORT-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/MIXSORT.cut	5:delete	ok
+sort_merge/MIXSORT.cut	5:duplicate	error line 6: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	5:swap	error line 7: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/MIXSORT.cut	5:period	ok
+sort_merge/MIXSORT.cut	6:delete	error line 6: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/MIXSORT.cut	6:duplicate	error line 7: malformed ROWS row 'MOCK RETURN SORT-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	6:swap	error line 6: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/MIXSORT.cut	6:period	error line 6: malformed MOCK directive: 'MOCK RETURN SORT-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/MIXSORT.cut	7:delete	ok
+sort_merge/MIXSORT.cut	7:duplicate	ok
+sort_merge/MIXSORT.cut	7:swap	ok
+sort_merge/MIXSORT.cut	7:period	error line 7: malformed ROWS row '(SORT-KEY = "AAAA").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	8:delete	ok
+sort_merge/MIXSORT.cut	8:duplicate	ok
+sort_merge/MIXSORT.cut	8:swap	ok
+sort_merge/MIXSORT.cut	8:period	error line 8: malformed ROWS row '(SORT-KEY = "BBBB").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	9:delete	ok
+sort_merge/MIXSORT.cut	9:duplicate	error line 10: duplicate TERMINAL group
+sort_merge/MIXSORT.cut	9:swap	error line 10: unrecognized statement: 'TERMINAL (WS-EOF = "Y")'
+sort_merge/MIXSORT.cut	9:period	error line 9: malformed ROWS row 'TERMINAL (WS-EOF = "Y").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	10:delete	error line 10: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	10:duplicate	error line 11: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	10:swap	error line 10: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	10:period	ok
+sort_merge/MIXSORT.cut	11:delete	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/MIXSORT.cut	11:duplicate	ok
+sort_merge/MIXSORT.cut	11:swap	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/MIXSORT.cut	11:period	error line 11: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+sort_merge/MIXSORT.cut	12:delete	ok
+sort_merge/MIXSORT.cut	12:duplicate	ok
+sort_merge/MIXSORT.cut	12:swap	ok
+sort_merge/MIXSORT.cut	12:period	error line 12: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/MIXSORT.cut	13:delete	ok
+sort_merge/MIXSORT.cut	13:duplicate	ok
+sort_merge/MIXSORT.cut	13:swap	ok
+sort_merge/MIXSORT.cut	13:period	error line 13: EXPECT value '"DONE".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/MIXSORT.cut	14:delete	ok
+sort_merge/MIXSORT.cut	14:duplicate	ok
+sort_merge/MIXSORT.cut	14:swap	ok
+sort_merge/MIXSORT.cut	14:period	error line 14: unrecognized VERIFY expectation '1 TIMES.' (expected ONCE, NEVER, AT LEAST ONCE, or <n> TIMES)
+sort_merge/MIXSORT.cut	15:delete	ok
+sort_merge/MIXSORT.cut	15:duplicate	ok
+sort_merge/MIXSORT.cut	15:swap	ok
+sort_merge/MIXSORT.cut	16:delete	error line 16: duplicate MOCK SORT SORT-FILE in TESTCASE 'the output procedure runs after the mocked file side' (first declared at line 4)
+sort_merge/MIXSORT.cut	16:duplicate	ok
+sort_merge/MIXSORT.cut	16:swap	error line 16: duplicate MOCK SORT SORT-FILE in TESTCASE 'the output procedure runs after the mocked file side' (first declared at line 4)
+sort_merge/MIXSORT.cut	16:period	error line 16: unrecognized statement: 'TESTCASE "a STOP RUN in the output procedure ends the case".'
+sort_merge/MIXSORT.cut	17:delete	error line 17: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	17:duplicate	ok
+sort_merge/MIXSORT.cut	17:swap	error line 17: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	17:period	error line 17: malformed MOCK directive: 'MOCK SORT SORT-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/MIXSORT.cut	18:delete	ok
+sort_merge/MIXSORT.cut	18:duplicate	error line 19: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	18:swap	error line 20: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/MIXSORT.cut	18:period	ok
+sort_merge/MIXSORT.cut	19:delete	error line 19: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/MIXSORT.cut	19:duplicate	error line 20: malformed ROWS row 'MOCK RETURN SORT-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	19:swap	error line 19: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/MIXSORT.cut	19:period	error line 19: malformed MOCK directive: 'MOCK RETURN SORT-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/MIXSORT.cut	20:delete	ok
+sort_merge/MIXSORT.cut	20:duplicate	ok
+sort_merge/MIXSORT.cut	20:swap	ok
+sort_merge/MIXSORT.cut	20:period	error line 20: malformed ROWS row '(SORT-KEY = "AAAA").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	21:delete	ok
+sort_merge/MIXSORT.cut	21:duplicate	ok
+sort_merge/MIXSORT.cut	21:swap	ok
+sort_merge/MIXSORT.cut	21:period	error line 21: malformed ROWS row '(SORT-KEY = "STOP").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	22:delete	ok
+sort_merge/MIXSORT.cut	22:duplicate	ok
+sort_merge/MIXSORT.cut	22:swap	ok
+sort_merge/MIXSORT.cut	22:period	error line 22: malformed ROWS row '(SORT-KEY = "ZZZZ").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	23:delete	ok
+sort_merge/MIXSORT.cut	23:duplicate	error line 24: duplicate TERMINAL group
+sort_merge/MIXSORT.cut	23:swap	error line 24: unrecognized statement: 'TERMINAL (WS-EOF = "Y")'
+sort_merge/MIXSORT.cut	23:period	error line 23: malformed ROWS row 'TERMINAL (WS-EOF = "Y").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	24:delete	error line 24: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	24:duplicate	error line 25: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	24:swap	error line 24: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	24:period	ok
+sort_merge/MIXSORT.cut	25:delete	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/MIXSORT.cut	25:duplicate	ok
+sort_merge/MIXSORT.cut	25:swap	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/MIXSORT.cut	25:period	error line 25: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+sort_merge/MIXSORT.cut	26:delete	ok
+sort_merge/MIXSORT.cut	26:duplicate	ok
+sort_merge/MIXSORT.cut	26:swap	ok
+sort_merge/MIXSORT.cut	26:period	error line 26: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/MIXSORT.cut	27:delete	ok
+sort_merge/MIXSORT.cut	27:duplicate	ok
+sort_merge/MIXSORT.cut	27:swap	ok
+sort_merge/MIXSORT.cut	27:period	error line 27: EXPECT value '"STOP".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/MIXSORT.cut	28:delete	ok
+sort_merge/MIXSORT.cut	28:duplicate	ok
+sort_merge/MIXSORT.cut	28:swap	ok
+sort_merge/MIXSORT.cut	29:delete	error line 29: duplicate MOCK SORT SORT-FILE in TESTCASE 'a STOP RUN in the output procedure ends the case' (first declared at line 17)
+sort_merge/MIXSORT.cut	29:duplicate	ok
+sort_merge/MIXSORT.cut	29:swap	error line 29: duplicate MOCK SORT SORT-FILE in TESTCASE 'a STOP RUN in the output procedure ends the case' (first declared at line 17)
+sort_merge/MIXSORT.cut	29:period	error line 29: unrecognized statement: 'TESTCASE "the next case still runs".'
+sort_merge/MIXSORT.cut	30:delete	error line 30: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	30:duplicate	ok
+sort_merge/MIXSORT.cut	30:swap	error line 30: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	30:period	error line 30: malformed MOCK directive: 'MOCK SORT SORT-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/MIXSORT.cut	31:delete	ok
+sort_merge/MIXSORT.cut	31:duplicate	error line 32: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	31:swap	error line 33: unrecognized statement: '(SORT-KEY = "CCCC")'
+sort_merge/MIXSORT.cut	31:period	ok
+sort_merge/MIXSORT.cut	32:delete	error line 32: unrecognized statement: '(SORT-KEY = "CCCC")'
+sort_merge/MIXSORT.cut	32:duplicate	error line 33: malformed ROWS row 'MOCK RETURN SORT-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	32:swap	error line 32: unrecognized statement: '(SORT-KEY = "CCCC")'
+sort_merge/MIXSORT.cut	32:period	error line 32: malformed MOCK directive: 'MOCK RETURN SORT-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/MIXSORT.cut	33:delete	error line 34: MOCK RETURN SORT-FILE ROWS block has no rows -- give at least one row or drop ROWS entirely
+sort_merge/MIXSORT.cut	33:duplicate	ok
+sort_merge/MIXSORT.cut	33:swap	ok
+sort_merge/MIXSORT.cut	33:period	error line 33: malformed ROWS row '(SORT-KEY = "CCCC").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	34:delete	ok
+sort_merge/MIXSORT.cut	34:duplicate	error line 35: duplicate TERMINAL group
+sort_merge/MIXSORT.cut	34:swap	error line 35: unrecognized statement: 'TERMINAL (WS-EOF = "Y")'
+sort_merge/MIXSORT.cut	34:period	error line 34: malformed ROWS row 'TERMINAL (WS-EOF = "Y").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	35:delete	error line 35: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	35:duplicate	error line 36: unrecognized statement: 'END-MOCK'
+sort_merge/MIXSORT.cut	35:swap	error line 35: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/MIXSORT.cut	35:period	ok
+sort_merge/MIXSORT.cut	36:delete	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/MIXSORT.cut	36:duplicate	ok
+sort_merge/MIXSORT.cut	36:swap	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/MIXSORT.cut	36:period	error line 36: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+sort_merge/MIXSORT.cut	37:delete	ok
+sort_merge/MIXSORT.cut	37:duplicate	ok
+sort_merge/MIXSORT.cut	37:swap	ok
+sort_merge/MIXSORT.cut	37:period	error line 37: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/MIXSORT.cut	38:delete	ok
+sort_merge/MIXSORT.cut	38:duplicate	ok
+sort_merge/MIXSORT.cut	38:period	error line 38: EXPECT value '"DONE".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/PURESORT.cut	original	ok
+sort_merge/PURESORT.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+sort_merge/PURESORT.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'PURESORT' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+sort_merge/PURESORT.cut	1:swap	ok
+sort_merge/PURESORT.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "PURESORT".'
+sort_merge/PURESORT.cut	2:delete	ok
+sort_merge/PURESORT.cut	2:duplicate	ok
+sort_merge/PURESORT.cut	2:swap	ok
+sort_merge/PURESORT.cut	3:delete	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+sort_merge/PURESORT.cut	3:duplicate	ok
+sort_merge/PURESORT.cut	3:swap	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+sort_merge/PURESORT.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "both procedures run".'
+sort_merge/PURESORT.cut	4:delete	error line 4: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	4:duplicate	ok
+sort_merge/PURESORT.cut	4:swap	error line 4: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	4:period	error line 4: malformed MOCK directive: 'MOCK RELEASE SORT-REC.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/PURESORT.cut	5:delete	ok
+sort_merge/PURESORT.cut	5:duplicate	error line 6: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	5:swap	error line 7: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/PURESORT.cut	5:period	ok
+sort_merge/PURESORT.cut	6:delete	error line 6: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/PURESORT.cut	6:duplicate	error line 7: malformed ROWS row 'MOCK RETURN SORT-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	6:swap	error line 6: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/PURESORT.cut	6:period	error line 6: malformed MOCK directive: 'MOCK RETURN SORT-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/PURESORT.cut	7:delete	ok
+sort_merge/PURESORT.cut	7:duplicate	ok
+sort_merge/PURESORT.cut	7:swap	ok
+sort_merge/PURESORT.cut	7:period	error line 7: malformed ROWS row '(SORT-KEY = "AAAA").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	8:delete	ok
+sort_merge/PURESORT.cut	8:duplicate	ok
+sort_merge/PURESORT.cut	8:swap	ok
+sort_merge/PURESORT.cut	8:period	error line 8: malformed ROWS row '(SORT-KEY = "BBBB").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	9:delete	ok
+sort_merge/PURESORT.cut	9:duplicate	error line 10: duplicate TERMINAL group
+sort_merge/PURESORT.cut	9:swap	error line 10: unrecognized statement: 'TERMINAL (WS-EOF = "Y")'
+sort_merge/PURESORT.cut	9:period	error line 9: malformed ROWS row 'TERMINAL (WS-EOF = "Y").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	10:delete	error line 10: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	10:duplicate	error line 11: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	10:swap	error line 10: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	10:period	ok
+sort_merge/PURESORT.cut	11:delete	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/PURESORT.cut	11:duplicate	ok
+sort_merge/PURESORT.cut	11:swap	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/PURESORT.cut	11:period	error line 11: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+sort_merge/PURESORT.cut	12:delete	ok
+sort_merge/PURESORT.cut	12:duplicate	ok
+sort_merge/PURESORT.cut	12:swap	ok
+sort_merge/PURESORT.cut	12:period	error line 12: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/PURESORT.cut	13:delete	ok
+sort_merge/PURESORT.cut	13:duplicate	ok
+sort_merge/PURESORT.cut	13:swap	ok
+sort_merge/PURESORT.cut	13:period	error line 13: EXPECT value '"DONE".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/PURESORT.cut	14:delete	ok
+sort_merge/PURESORT.cut	14:duplicate	ok
+sort_merge/PURESORT.cut	14:swap	ok
+sort_merge/PURESORT.cut	14:period	error line 14: unrecognized VERIFY expectation '1 TIMES.' (expected ONCE, NEVER, AT LEAST ONCE, or <n> TIMES)
+sort_merge/PURESORT.cut	15:delete	ok
+sort_merge/PURESORT.cut	15:duplicate	ok
+sort_merge/PURESORT.cut	15:swap	ok
+sort_merge/PURESORT.cut	16:delete	error line 16: duplicate MOCK RELEASE SORT-REC in TESTCASE 'both procedures run' (first declared at line 4)
+sort_merge/PURESORT.cut	16:duplicate	ok
+sort_merge/PURESORT.cut	16:swap	error line 16: duplicate MOCK RELEASE SORT-REC in TESTCASE 'both procedures run' (first declared at line 4)
+sort_merge/PURESORT.cut	16:period	error line 16: unrecognized statement: 'TESTCASE "a STOP RUN in the output procedure ends the case".'
+sort_merge/PURESORT.cut	17:delete	error line 17: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	17:duplicate	ok
+sort_merge/PURESORT.cut	17:swap	error line 17: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	17:period	error line 17: malformed MOCK directive: 'MOCK RELEASE SORT-REC.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/PURESORT.cut	18:delete	ok
+sort_merge/PURESORT.cut	18:duplicate	error line 19: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	18:swap	error line 20: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/PURESORT.cut	18:period	ok
+sort_merge/PURESORT.cut	19:delete	error line 19: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/PURESORT.cut	19:duplicate	error line 20: malformed ROWS row 'MOCK RETURN SORT-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	19:swap	error line 19: unrecognized statement: '(SORT-KEY = "AAAA")'
+sort_merge/PURESORT.cut	19:period	error line 19: malformed MOCK directive: 'MOCK RETURN SORT-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/PURESORT.cut	20:delete	ok
+sort_merge/PURESORT.cut	20:duplicate	ok
+sort_merge/PURESORT.cut	20:swap	ok
+sort_merge/PURESORT.cut	20:period	error line 20: malformed ROWS row '(SORT-KEY = "AAAA").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	21:delete	ok
+sort_merge/PURESORT.cut	21:duplicate	ok
+sort_merge/PURESORT.cut	21:swap	ok
+sort_merge/PURESORT.cut	21:period	error line 21: malformed ROWS row '(SORT-KEY = "STOP").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	22:delete	ok
+sort_merge/PURESORT.cut	22:duplicate	ok
+sort_merge/PURESORT.cut	22:swap	ok
+sort_merge/PURESORT.cut	22:period	error line 22: malformed ROWS row '(SORT-KEY = "ZZZZ").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	23:delete	ok
+sort_merge/PURESORT.cut	23:duplicate	error line 24: duplicate TERMINAL group
+sort_merge/PURESORT.cut	23:swap	error line 24: unrecognized statement: 'TERMINAL (WS-EOF = "Y")'
+sort_merge/PURESORT.cut	23:period	error line 23: malformed ROWS row 'TERMINAL (WS-EOF = "Y").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	24:delete	error line 24: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	24:duplicate	error line 25: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	24:swap	error line 24: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	24:period	ok
+sort_merge/PURESORT.cut	25:delete	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/PURESORT.cut	25:duplicate	ok
+sort_merge/PURESORT.cut	25:swap	error line 25: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/PURESORT.cut	25:period	error line 25: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+sort_merge/PURESORT.cut	26:delete	ok
+sort_merge/PURESORT.cut	26:duplicate	ok
+sort_merge/PURESORT.cut	26:swap	ok
+sort_merge/PURESORT.cut	26:period	error line 26: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/PURESORT.cut	27:delete	ok
+sort_merge/PURESORT.cut	27:duplicate	ok
+sort_merge/PURESORT.cut	27:swap	ok
+sort_merge/PURESORT.cut	27:period	error line 27: EXPECT value '"STOP".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/PURESORT.cut	28:delete	ok
+sort_merge/PURESORT.cut	28:duplicate	ok
+sort_merge/PURESORT.cut	28:swap	ok
+sort_merge/PURESORT.cut	29:delete	error line 29: duplicate MOCK RELEASE SORT-REC in TESTCASE 'a STOP RUN in the output procedure ends the case' (first declared at line 17)
+sort_merge/PURESORT.cut	29:duplicate	ok
+sort_merge/PURESORT.cut	29:swap	error line 29: duplicate MOCK RELEASE SORT-REC in TESTCASE 'a STOP RUN in the output procedure ends the case' (first declared at line 17)
+sort_merge/PURESORT.cut	29:period	error line 29: unrecognized statement: 'TESTCASE "the next case still runs".'
+sort_merge/PURESORT.cut	30:delete	error line 30: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	30:duplicate	ok
+sort_merge/PURESORT.cut	30:swap	error line 30: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	30:period	error line 30: malformed MOCK directive: 'MOCK RELEASE SORT-REC.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/PURESORT.cut	31:delete	ok
+sort_merge/PURESORT.cut	31:duplicate	error line 32: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	31:swap	error line 33: unrecognized statement: '(SORT-KEY = "CCCC")'
+sort_merge/PURESORT.cut	31:period	ok
+sort_merge/PURESORT.cut	32:delete	error line 32: unrecognized statement: '(SORT-KEY = "CCCC")'
+sort_merge/PURESORT.cut	32:duplicate	error line 33: malformed ROWS row 'MOCK RETURN SORT-FILE ROWS' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	32:swap	error line 32: unrecognized statement: '(SORT-KEY = "CCCC")'
+sort_merge/PURESORT.cut	32:period	error line 32: malformed MOCK directive: 'MOCK RETURN SORT-FILE ROWS.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+sort_merge/PURESORT.cut	33:delete	error line 34: MOCK RETURN SORT-FILE ROWS block has no rows -- give at least one row or drop ROWS entirely
+sort_merge/PURESORT.cut	33:duplicate	ok
+sort_merge/PURESORT.cut	33:swap	ok
+sort_merge/PURESORT.cut	33:period	error line 33: malformed ROWS row '(SORT-KEY = "CCCC").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	34:delete	ok
+sort_merge/PURESORT.cut	34:duplicate	error line 35: duplicate TERMINAL group
+sort_merge/PURESORT.cut	34:swap	error line 35: unrecognized statement: 'TERMINAL (WS-EOF = "Y")'
+sort_merge/PURESORT.cut	34:period	error line 34: malformed ROWS row 'TERMINAL (WS-EOF = "Y").' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	35:delete	error line 35: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	35:duplicate	error line 36: unrecognized statement: 'END-MOCK'
+sort_merge/PURESORT.cut	35:swap	error line 35: malformed ROWS row 'PERFORM MAIN-PARA' -- expected ( FIELD = value, FIELD = value, ... ) or FROM CSV "<file.csv>"
+sort_merge/PURESORT.cut	35:period	ok
+sort_merge/PURESORT.cut	36:delete	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/PURESORT.cut	36:duplicate	ok
+sort_merge/PURESORT.cut	36:swap	error line 36: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+sort_merge/PURESORT.cut	36:period	error line 36: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+sort_merge/PURESORT.cut	37:delete	ok
+sort_merge/PURESORT.cut	37:duplicate	ok
+sort_merge/PURESORT.cut	37:swap	ok
+sort_merge/PURESORT.cut	37:period	error line 37: EXPECT value '1.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+sort_merge/PURESORT.cut	38:delete	ok
+sort_merge/PURESORT.cut	38:duplicate	ok
+sort_merge/PURESORT.cut	38:period	error line 38: EXPECT value '"DONE".' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+stop_literal/STOPLIT.cut	original	ok
+stop_literal/STOPLIT.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+stop_literal/STOPLIT.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'STOPLIT' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+stop_literal/STOPLIT.cut	1:swap	ok
+stop_literal/STOPLIT.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "STOPLIT".'
+stop_literal/STOPLIT.cut	2:delete	ok
+stop_literal/STOPLIT.cut	2:duplicate	ok
+stop_literal/STOPLIT.cut	2:swap	ok
+stop_literal/STOPLIT.cut	3:delete	error line 3: PERFORM outside TESTCASE
+stop_literal/STOPLIT.cut	3:duplicate	ok
+stop_literal/STOPLIT.cut	3:swap	error line 3: PERFORM outside TESTCASE
+stop_literal/STOPLIT.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "the program goes on after STOP literal".'
+stop_literal/STOPLIT.cut	4:delete	error line 4: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+stop_literal/STOPLIT.cut	4:duplicate	ok
+stop_literal/STOPLIT.cut	4:swap	error line 4: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+stop_literal/STOPLIT.cut	4:period	error line 4: PERFORM 'MAIN-PARA.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+stop_literal/STOPLIT.cut	5:delete	ok
+stop_literal/STOPLIT.cut	5:duplicate	ok
+stop_literal/STOPLIT.cut	5:period	error line 5: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+terminators/DEEP.cut	original	ok
+terminators/DEEP.cut	1:delete	error line 2: TESTCASE before TESTSUITE
+terminators/DEEP.cut	1:duplicate	error line 2: second TESTSUITE line (suite 'DEEP' is already open); a .cut file holds exactly one TESTSUITE -- concatenated files would silently run only the last suite
+terminators/DEEP.cut	1:swap	ok
+terminators/DEEP.cut	1:period	error line 1: unrecognized statement: 'TESTSUITE "DEEP".'
+terminators/DEEP.cut	2:delete	ok
+terminators/DEEP.cut	2:duplicate	ok
+terminators/DEEP.cut	2:swap	ok
+terminators/DEEP.cut	3:delete	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+terminators/DEEP.cut	3:duplicate	ok
+terminators/DEEP.cut	3:swap	error line 3: MOCK outside TESTCASE/BEFORE-EACH/BEFORE-ALL
+terminators/DEEP.cut	3:period	error line 3: unrecognized statement: 'TESTCASE "the STOP RUN after a premature end ends the case".'
+terminators/DEEP.cut	4:delete	error line 4: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	4:duplicate	ok
+terminators/DEEP.cut	4:swap	error line 4: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	4:period	error line 4: malformed MOCK directive: 'MOCK OPEN IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+terminators/DEEP.cut	5:delete	ok
+terminators/DEEP.cut	5:duplicate	error line 6: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	5:swap	error line 8: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	5:period	ok
+terminators/DEEP.cut	6:delete	error line 7: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	6:duplicate	ok
+terminators/DEEP.cut	6:swap	ok
+terminators/DEEP.cut	6:period	error line 6: malformed MOCK directive: 'MOCK READ IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+terminators/DEEP.cut	7:delete	ok
+terminators/DEEP.cut	7:duplicate	ok
+terminators/DEEP.cut	7:swap	ok
+terminators/DEEP.cut	7:period	error line 7: 'MOVE "10" TO IN-FS.' in MOCK READ IN-FILE ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+terminators/DEEP.cut	8:delete	ok
+terminators/DEEP.cut	8:duplicate	error line 9: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	8:swap	error line 10: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	8:period	ok
+terminators/DEEP.cut	9:delete	error line 9: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	9:duplicate	ok
+terminators/DEEP.cut	9:swap	error line 9: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	9:period	error line 9: malformed MOCK directive: 'MOCK CLOSE IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+terminators/DEEP.cut	10:delete	error line 10: PERFORM MAIN-LINE in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+terminators/DEEP.cut	10:duplicate	error line 11: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	10:swap	error line 10: PERFORM MAIN-LINE in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+terminators/DEEP.cut	10:period	ok
+terminators/DEEP.cut	11:delete	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+terminators/DEEP.cut	11:duplicate	ok
+terminators/DEEP.cut	11:swap	error line 11: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+terminators/DEEP.cut	11:period	error line 11: PERFORM 'MAIN-LINE.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+terminators/DEEP.cut	12:delete	ok
+terminators/DEEP.cut	12:duplicate	ok
+terminators/DEEP.cut	12:swap	ok
+terminators/DEEP.cut	12:period	error line 12: EXPECT value '9.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+terminators/DEEP.cut	13:delete	ok
+terminators/DEEP.cut	13:duplicate	ok
+terminators/DEEP.cut	13:swap	ok
+terminators/DEEP.cut	13:period	error line 13: EXPECT value '0.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+terminators/DEEP.cut	14:delete	ok
+terminators/DEEP.cut	14:duplicate	ok
+terminators/DEEP.cut	14:swap	ok
+terminators/DEEP.cut	14:period	error line 14: unrecognized VERIFY expectation '1 TIMES.' (expected ONCE, NEVER, AT LEAST ONCE, or <n> TIMES)
+terminators/DEEP.cut	15:delete	ok
+terminators/DEEP.cut	15:duplicate	ok
+terminators/DEEP.cut	15:swap	ok
+terminators/DEEP.cut	16:delete	error line 16: duplicate MOCK OPEN IN-FILE in TESTCASE 'the STOP RUN after a premature end ends the case' (first declared at line 4)
+terminators/DEEP.cut	16:duplicate	ok
+terminators/DEEP.cut	16:swap	error line 16: duplicate MOCK OPEN IN-FILE in TESTCASE 'the STOP RUN after a premature end ends the case' (first declared at line 4)
+terminators/DEEP.cut	16:period	error line 16: unrecognized statement: 'TESTCASE "the next case still runs".'
+terminators/DEEP.cut	17:delete	error line 17: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	17:duplicate	ok
+terminators/DEEP.cut	17:swap	error line 17: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	17:period	error line 17: malformed MOCK directive: 'MOCK OPEN IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+terminators/DEEP.cut	18:delete	ok
+terminators/DEEP.cut	18:duplicate	error line 19: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	18:swap	error line 21: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	18:period	ok
+terminators/DEEP.cut	19:delete	error line 20: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	19:duplicate	ok
+terminators/DEEP.cut	19:swap	ok
+terminators/DEEP.cut	19:period	error line 19: malformed MOCK directive: 'MOCK READ IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+terminators/DEEP.cut	20:delete	ok
+terminators/DEEP.cut	20:duplicate	ok
+terminators/DEEP.cut	20:swap	ok
+terminators/DEEP.cut	20:period	error line 20: 'MOVE "00" TO IN-FS.' in MOCK READ IN-FILE ends a COBOL sentence with a period -- drop the period (the mock body is spliced into the middle of a generated EVALUATE, which a period would terminate)
+terminators/DEEP.cut	21:delete	ok
+terminators/DEEP.cut	21:duplicate	error line 22: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	21:swap	error line 23: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	21:period	ok
+terminators/DEEP.cut	22:delete	error line 22: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	22:duplicate	ok
+terminators/DEEP.cut	22:swap	error line 22: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	22:period	error line 22: malformed MOCK directive: 'MOCK CLOSE IN-FILE.' (MQ/SQL/CICS/DLI take a quoted key; CALL/OPEN/CLOSE/READ/WRITE/REWRITE/DELETE/START/UNLOCK/ACCEPT/SORT/MERGE/RELEASE/RETURN/INITIATE/GENERATE/TERMINATE/PARAGRAPH/SECTION take a bare COBOL name; CALL takes both -- quoted "X" for a static CALL, bare WS-NAME for a dynamic CALL through that identifier)
+terminators/DEEP.cut	23:delete	error line 22: unterminated MOCK CLOSE IN-FILE: reached end of file with no END-MOCK
+terminators/DEEP.cut	23:duplicate	error line 24: unrecognized statement: 'END-MOCK'
+terminators/DEEP.cut	23:swap	error line 23: PERFORM MAIN-LINE in MOCK CLOSE IN-FILE runs program code that no check follows, so its CALLs and file I/O would run for real -- write the effect in the mock body itself (an inline PERFORM ... END-PERFORM is fine)
+terminators/DEEP.cut	23:period	ok
+terminators/DEEP.cut	24:delete	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+terminators/DEEP.cut	24:duplicate	ok
+terminators/DEEP.cut	24:swap	error line 24: EXPECT before the PERFORM -- assertions are checked after it runs, so write them below the PERFORM
+terminators/DEEP.cut	24:period	error line 24: PERFORM 'MAIN-LINE.' ends with a period -- drop it (a .cut PERFORM names a paragraph; it is not a COBOL sentence)
+terminators/DEEP.cut	25:delete	ok
+terminators/DEEP.cut	25:duplicate	ok
+terminators/DEEP.cut	25:swap	ok
+terminators/DEEP.cut	25:period	error line 25: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)
+terminators/DEEP.cut	26:delete	ok
+terminators/DEEP.cut	26:duplicate	ok
+terminators/DEEP.cut	26:period	error line 26: EXPECT value '2.' ends with a period -- drop it (a .cut EXPECT is not a COBOL sentence, and the period would terminate the generated IF)

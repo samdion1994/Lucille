@@ -1,0 +1,19 @@
+[
+ {
+  "release": "main@ab54264",
+  "date": "2026-11-15",
+  "language": "jcl",
+  "files": 233,
+  "status": {
+   "clean": 223,
+   "unchecked": 1,
+   "errors": 7,
+   "dropped": 2
+  },
+  "findings": {
+   "LENIENT-1": 1,
+   "FIXTURE-1": 1,
+   "INVALID-BY-DESIGN": 8
+  }
+ }
+]

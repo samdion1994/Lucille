@@ -1,0 +1,20 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ACCTUPD.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           EXEC SQL DECLARE BANK.ACCOUNT TABLE
+           ( ACCT_NO      DECIMAL(10, 0) NOT NULL,
+             CUST_ID      CHAR(8)        NOT NULL,
+             BALANCE      DECIMAL(13, 2) NOT NULL
+           ) END-EXEC.
+       01  DCLACCOUNT.
+           10 ACCT-NO       PIC S9(10)V USAGE COMP-3.
+           10 CUST-ID       PIC X(8).
+           10 BALANCE       PIC S9(11)V9(2) USAGE COMP-3.
+       01  CITY             PIC X(20).
+       PROCEDURE DIVISION.
+           EXEC SQL SELECT CUST_ID, BALANCE INTO :CUST-ID, :BALANCE
+                FROM BANK.ACCOUNT WHERE ACCT_NO = :ACCT-NO END-EXEC.
+           EXEC SQL SELECT CITY INTO :CITY FROM BANK.BRANCH
+                WHERE BRANCH_ID = 1 END-EXEC.
+           GOBACK.

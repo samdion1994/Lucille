@@ -1,0 +1,531 @@
+"""One scan: discover, extract, resolve, store.
+
+A full scan extracts every file. An incremental scan (``--incremental``)
+reuses the stored extraction of each file whose content (sha256) and context
+are unchanged, extracts the changed and new files, drops the deleted ones,
+then reruns resolution and the COBOL-to-dataset pass over the whole scan,
+exactly as a full scan does. A file's context is the fingerprint of what
+else its extraction reads (``zlens.scan.context``): for a COBOL program
+every file its COPY members could resolve to, whatever the extension, for a
+job or PROC the PROC members it expands and the ``$JCL_PROCLIB_PATH``
+library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import pickle
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from zlens import __version__
+from zlens.core.isolated import iter_isolated
+from zlens.scan import asm, cobol, datasets, defs, jcl, pl1, rexx, store
+from zlens.scan import context as fingerprint
+from zlens.scan.discover import Source, decode, discover
+from zlens.scan.model import (
+    FAILED,
+    NOT_PARSED,
+    PARTIAL,
+    ScannedFile,
+    ScanSummary,
+)
+from zlens.scan.nearest import nearest_dirs, nearest_files
+from zlens.scan.progress import (
+    DISCOVER,
+    EXTRACT,
+    READ,
+    RESOLVE,
+    WRITE,
+    ProgressFn,
+)
+from zlens.scan.resolve import resolve
+
+FULL = "rebuild"
+INCREMENTAL = "incremental"
+
+
+@dataclass
+class _Inputs:
+    """What extracting a file needs to know about the others: the only state
+    a worker process receives."""
+
+    #: Every directory holding a scanned copybook; each program searches
+    #: them nearest first (``zlens.scan.nearest``).
+    copybook_dirs: list[str] = field(default_factory=list)
+    jcl_kind: dict[str, str] = field(default_factory=dict)
+    #: PROC name (and member name) -> {path: member text}: a name several
+    #: PROC members answer to expands to the one nearest the job.
+    procs: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Program directory -> ``copybook_dirs`` nearest first, as they are
+    #: worked out (``_copybook_dirs``).
+    nearest: dict[str, list[str]] = field(default_factory=dict)
+
+
+@dataclass
+class _Context:
+    """The scan-wide state: the extraction inputs plus what incremental
+    reuse compares (hashes, sizes, the fingerprints of other files)."""
+
+    inputs: _Inputs = field(default_factory=_Inputs)
+    sha: dict[str, str] = field(default_factory=dict)
+    size: dict[str, int] = field(default_factory=dict)
+    copybooks: fingerprint.CopybookFiles | None = None
+    jcl_library: str = ""
+    asm_context: str = ""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _stem(source: Source) -> str:
+    return source.path.stem.upper()
+
+
+def _quiet(_phase: str, _done: int, _total: int) -> None:
+    """The default progress callback: report nothing."""
+
+
+def _prepare(sources: list[Source], progress: ProgressFn = _quiet) -> _Context:
+    """Hash every file; collect the copybook directories and the PROC
+    members, so a job can expand the PROCs scanned anywhere in the
+    repository; index what each kind of file may read besides itself. Only
+    the JCL text is kept: the other files are read again when extracted, so
+    a large repository is never held in memory."""
+    ctx = _Context()
+    inputs = ctx.inputs
+    # COBOL's copybook search: an assembler macro library is not one.
+    inputs.copybook_dirs = sorted(
+        {
+            str(s.path.parent)
+            for s in sources
+            if s.kind == "copybook" and s.language != "asm"
+        }
+    )
+    labels: dict[str, dict[str, str]] = {}
+    for number, s in enumerate(sources, 1):
+        progress(READ, number, len(sources))
+        try:
+            data = s.path.read_bytes()
+        except OSError:
+            continue
+        ctx.sha[s.rel] = hashlib.sha256(data).hexdigest()
+        ctx.size[s.rel] = len(data)
+        if s.language != "jcl":
+            continue
+        text = decode(data)
+        inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
+        if kind == "proc":
+            member, _ = jcl.proc_member_text(text, _stem(s))
+            inputs.procs.setdefault(_stem(s), {})[s.rel] = member
+            label = jcl.proc_name(text, _stem(s))
+            if label != _stem(s):
+                labels.setdefault(label, {})[s.rel] = member
+    # A procedure library finds a PROC by member name; a PROC statement label
+    # (often copied from another member) answers only where no member has
+    # that name.
+    for label, members in labels.items():
+        inputs.procs.setdefault(label, members)
+    known = {
+        fingerprint.file_key(s.path): ctx.sha[s.rel]
+        for s in sources
+        if s.rel in ctx.sha
+    }
+    ctx.copybooks = fingerprint.CopybookFiles(inputs.copybook_dirs, known)
+    ctx.jcl_library = fingerprint.library_fingerprint(
+        fingerprint.JCL_LIBRARY_ENV, several=False, recursive=True
+    )
+    ctx.asm_context = fingerprint.library_fingerprint(
+        fingerprint.ASM_LIBRARY_ENV, several=True, recursive=False
+    )
+    return ctx
+
+
+def procs_for(rel: str, procs: dict[str, dict[str, str]]) -> dict[str, str]:
+    """The PROC text each name expands to for the JCL file *rel*: the member
+    nearest it when several answer to the name."""
+    out = {}
+    for name, members in procs.items():
+        if len(members) == 1:
+            out[name] = next(iter(members.values()))
+        else:
+            ordered, _choice = nearest_files(rel, list(members))
+            out[name] = members[ordered[0]]
+    return out
+
+
+def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
+    # every program of a directory searches the same order: worked out once
+    origin = str(source.path.parent)
+    found = inputs.nearest.get(origin)
+    if found is None:
+        found = inputs.nearest[origin] = nearest_dirs(origin, inputs.copybook_dirs)
+    return list(found)
+
+
+#: The extractors' version: raised when an extractor yields different rows
+#: for the same text, so an incremental scan extracts every file again.
+#: 2: in-stream DFHCSDUP decks, mixed-case CSD members.
+#: 3: JOBLIB rows, kept symbols, PROC member names, backward references.
+#: 4: COBOL opening-code traits (``cics.startup``, ``entries``).
+#: 5: COBOL business rules and complexity (``rules.py``); raise it again
+#: when their wording changes.
+#: 6: CSD USERDEFINE commands (#436).
+EXTRACT_VERSION = 6
+
+
+def _members_tag() -> str:
+    """What the stored ``copy_members`` lists were read with: lists another
+    zlens (or another extractor version) stored are read again."""
+    return f"x{EXTRACT_VERSION}:{__version__}"
+
+
+def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> str:
+    """The fingerprint of what else *source*'s extraction reads (and of the
+    extractors' version); *reads* are the members a COBOL program's COPY
+    statements name, or the PROC names a JCL file's expansion looked up."""
+    return f"x{EXTRACT_VERSION}:{_inputs_context(source, ctx, reads)}"
+
+
+def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
+    if source.language == "cobol" and source.kind == "program":
+        assert ctx.copybooks is not None
+        order = _copybook_dirs(source, ctx.inputs)
+        return ctx.copybooks.fingerprint(reads, order)
+    if source.language == "jcl":
+        return _jcl_context(source, ctx, reads)
+    if source.language == "asm":
+        return ctx.asm_context
+    return ""
+
+
+def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
+    """A JCL file's context: for each PROC name its expansion looked up, the
+    scanned member it expanded (the nearest, ``procs_for``) with its hash,
+    plus ``$JCL_PROCLIB_PATH``. An edit of that member, a new namesake
+    nearer the file, or its deletion all change the context; a PROC the
+    file never runs, or a farther namesake, leaves it alone."""
+    parts = [f"library={ctx.jcl_library}"]
+    for name in reads:
+        members = list(ctx.inputs.procs.get(name, {}))
+        found = ""
+        if members:
+            path = nearest_files(source.rel, members)[0][0]
+            found = f"{path}:{ctx.sha.get(path, '')}"
+        parts.append(f"proc:{name}={found}")
+    return fingerprint.digest(parts)
+
+
+def _extract_cobol(
+    record: ScannedFile, source: Source, text: str, inputs: _Inputs
+) -> None:
+    stem = _stem(source)
+    if source.kind == "copybook":
+        record.connections = cobol.extract_copybook(text, source.rel, stem)
+        return
+    dirs = _copybook_dirs(source, inputs)
+    found = cobol.extract_program(text, source.rel, stem, dirs)
+    record.name, record.names = found.name, tuple(found.names)
+    record.parse_status, record.error = found.status, found.error
+    record.connections = found.connections
+    record.reads = tuple(found.copy_members)
+    record.traits = found.traits
+    record.rules = found.rules
+
+
+def _extract_jcl(
+    record: ScannedFile, source: Source, text: str, inputs: _Inputs
+) -> None:
+    stem = _stem(source)
+    kind = inputs.jcl_kind.get(source.rel) or jcl.classify(text)
+    record.kind = kind
+    if kind == "member":
+        return
+    extract = jcl.extract_job if kind == "job" else jcl.extract_proc
+    found = extract(text, source.rel, stem, procs_for(source.rel, inputs.procs))
+    record.name, record.names = found.name, tuple(found.names)
+    record.connections = found.connections
+    record.reads = tuple(found.reads)
+    record.defines = {k: tuple(v) for k, v in found.defines.items()}
+    if found.warning:
+        record.parse_status, record.error = PARTIAL, found.warning
+
+
+def _extract_defs(record: ScannedFile, kind: str, text: str) -> None:
+    found = defs.extract_definitions(text, kind, record.name)
+    record.kind, record.name = kind, found.name
+    record.names = tuple(found.names)
+    record.defines = {k: tuple(v) for k, v in found.defines.items()}
+    record.connections = found.connections
+    if found.warning:
+        record.parse_status, record.error = PARTIAL, found.warning
+
+
+def _extract_other(record: ScannedFile, source: Source, text: str) -> None:
+    """PL/I, assembler and definition members."""
+    kind = defs.detect(text) if source.language in ("asm", "defs") else None
+    if kind is not None:
+        _extract_defs(record, kind, text)
+        return
+    if source.language == "defs":
+        record.parse_status = NOT_PARSED
+        return
+    module = pl1 if source.language == "pl1" else asm
+    found = module.extract_program(text, source.rel, record.name)
+    record.parse_status, record.error = found.status, found.error
+    record.connections = found.connections
+    if source.kind == "copybook":  # a macro or COPY member: its member name
+        for conn in record.connections:
+            conn.source_name = record.name
+        return
+    record.name, record.names = found.name, tuple(found.names)
+    if isinstance(found, asm.AsmExtract) and found.csects:
+        record.defines = {"csect": tuple(found.csects)}
+
+
+def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
+    """Read and extract one file. Any failure is recorded on the file, never
+    raised: the scan goes on."""
+    stem = _stem(source)
+    record = ScannedFile(
+        source.rel, source.language, source.kind, stem, "", 0.0, names=(stem,)
+    )
+    try:
+        data = source.path.read_bytes()
+        record.sha256 = hashlib.sha256(data).hexdigest()
+        record.mtime = source.path.stat().st_mtime
+        text = decode(data)
+        if source.language == "cobol":
+            _extract_cobol(record, source, text, inputs)
+        elif source.language == "jcl":
+            _extract_jcl(record, source, text, inputs)
+        elif source.language == "rexx":
+            record.connections = rexx.extract_exec(text, source.rel, stem).connections
+        else:
+            _extract_other(record, source, text)
+    except Exception as exc:  # one bad file must not stop a scan
+        record.parse_status = FAILED
+        record.error = f"{type(exc).__name__}: {exc}"[:1000]
+    return record
+
+
+def _reuse(
+    source: Source, ctx: _Context, previous: dict[str, store.StoredFile]
+) -> ScannedFile | None:
+    old = previous.get(source.rel)
+    sha = ctx.sha.get(source.rel)
+    if old is None or sha is None or old.sha256 != sha:
+        return None
+    record = store.load_extract(old)
+    if record is None or old.context != context_of(source, ctx, record.reads):
+        return None
+    try:
+        record.mtime = source.path.stat().st_mtime
+    except OSError:
+        return None
+    return record
+
+
+#: Below this many files to extract, starting worker processes costs more
+#: than it saves.
+PARALLEL_MIN = 64
+_worker_inputs: _Inputs | None = None
+
+
+def default_jobs() -> int:
+    """Worker processes for extraction: one per CPU, at most 16."""
+    return max(1, min(os.cpu_count() or 1, 16))
+
+
+def _init_worker(inputs: _Inputs) -> None:
+    """A worker's warm-up: keep the scan-wide inputs for every file it gets,
+    so they cross the process boundary once per worker, not once per file."""
+    global _worker_inputs
+    _worker_inputs = inputs
+
+
+def _scan_in_worker(source: Source) -> ScannedFile:
+    assert _worker_inputs is not None
+    return scan_file(source, _worker_inputs)
+
+
+def _failed(source: Source, reason: str) -> ScannedFile:
+    """The record of a file whose worker died (or that raised past
+    ``scan_file``): failed, with the reason, and no hash, so the next
+    incremental scan extracts it again."""
+    stem = _stem(source)
+    record = ScannedFile(
+        source.rel, source.language, source.kind, stem, "", 0.0, names=(stem,)
+    )
+    record.parse_status = FAILED
+    record.error = reason[:1000]
+    return record
+
+
+def _extract(
+    sources: list[Source],
+    ctx: _Context,
+    jobs: int,
+    tick: Callable[[], None] = lambda: None,
+) -> list[ScannedFile]:
+    """``scan_file`` of each of *sources*, in their order, in up to *jobs*
+    isolated worker processes (``zlens.core.isolated``): a worker that dies
+    costs only the file it was on, which comes back failed with the reason.
+    Each worker reads its files itself and gets only the ``_Inputs``
+    extraction needs (copybook directories, PROC texts, JCL kinds), once, in
+    its warm-up; the largest files go first so no worker is left with one at
+    the end. When no worker process can start, the files not yet extracted
+    are extracted here. *tick* is called once per file extracted, in the
+    order they finish."""
+    if jobs <= 1 or len(sources) < PARALLEL_MIN:
+        return _extract_here(sources, ctx, tick)
+    order = sorted(range(len(sources)), key=lambda i: -ctx.size.get(sources[i].rel, 0))
+    results: list[ScannedFile | None] = [None] * len(sources)
+    finished = iter_isolated(
+        _scan_in_worker,
+        [(sources[i],) for i in order],
+        workers=jobs,
+        failure=lambda i, reason: _failed(sources[order[i]], reason),
+        warmup=_init_worker,
+        warmup_args=(ctx.inputs,),
+    )
+    try:
+        while True:
+            # Only the pool's own failures fall back; one raised by *tick*
+            # (the caller's progress callback) propagates.
+            try:
+                index, record = next(finished)
+            except StopIteration:
+                break
+            except (OSError, RuntimeError, pickle.PicklingError):
+                # No usable worker process (none could start, or they kept
+                # dying while starting up): what is left is extracted here.
+                missing = [i for i, r in enumerate(results) if r is None]
+                rest = _extract_here([sources[i] for i in missing], ctx, tick)
+                for i, done in zip(missing, rest, strict=True):
+                    results[i] = done
+                break
+            results[order[index]] = record
+            tick()
+    finally:
+        finished.close()
+    return [r for r in results if r is not None]
+
+
+def _extract_here(
+    sources: list[Source], ctx: _Context, tick: Callable[[], None]
+) -> list[ScannedFile]:
+    out = []
+    for source in sources:
+        out.append(scan_file(source, ctx.inputs))
+        tick()
+    return out
+
+
+def _scan_all(
+    sources: list[Source],
+    ctx: _Context,
+    previous: dict[str, store.StoredFile],
+    jobs: int,
+    progress: ProgressFn = _quiet,
+) -> tuple[list[ScannedFile], dict[str, int]]:
+    reused = {
+        s.rel: record
+        for s in sources
+        if previous and (record := _reuse(s, ctx, previous)) is not None
+    }
+    todo = [s for s in sources if s.rel not in reused]
+    # Reused files count as done: the bar shows the whole scan's files.
+    count = [len(reused)]
+    progress(EXTRACT, count[0], len(sources))
+
+    def tick() -> None:
+        # Never past the total, whatever the extraction does.
+        count[0] = min(count[0] + 1, len(sources))
+        progress(EXTRACT, count[0], len(sources))
+
+    found = _extract(todo, ctx, jobs, tick)
+    extracted = dict(zip((s.rel for s in todo), found, strict=True))
+    for source in todo:
+        record = extracted[source.rel]
+        record.extract = store.dump_extract(
+            record, context_of(source, ctx, record.reads)
+        )
+    files = [reused.get(s.rel) or extracted[s.rel] for s in sources]
+    current = {s.rel for s in sources}
+    stats = {
+        "reused": len(reused),
+        "extracted": len(todo),
+        "deleted": sum(1 for path in previous if path not in current),
+    }
+    return files, stats
+
+
+def scan_repository(
+    repo: str | Path,
+    db_path: str | Path,
+    *,
+    incremental: bool = False,
+    jobs: int | None = None,
+    sniff_extensionless: bool = True,
+    progress: ProgressFn | None = None,
+) -> ScanSummary:
+    """Scan every source file under *repo* and write the database *db_path*.
+
+    With *incremental*, an existing database of this schema version supplies
+    the extraction of the files that have not changed; with none (or an
+    older one) the scan is a full rebuild. The database is replaced only
+    once the new one is complete. *jobs* worker processes extract the files
+    (default: one per CPU, at most 16; 1 extracts in this process). With
+    *sniff_extensionless* a file without an extension is scanned when its
+    content says what it is (``zlens.scan.discover.sniff``). *progress*
+    is called with ``(phase, done, total)`` as the scan goes
+    (``zlens.scan.progress``).
+    """
+    report = progress or _quiet
+    root = Path(repo).resolve()
+    db = Path(db_path).resolve()
+    started = time.monotonic()
+    started_at = _now()
+    report(DISCOVER, 0, 1)
+    sources = discover(root, sniff_extensionless=sniff_extensionless)
+    ctx = _prepare(sources, report)
+    previous, history, reason = (
+        store.load_previous(db) if incremental else ({}, [], None)
+    )
+    mode = INCREMENTAL if incremental and reason is None else FULL
+    if mode == INCREMENTAL and ctx.copybooks is not None:
+        ctx.copybooks.members_by_sha = store.load_copy_members(db, _members_tag())
+    files, stats = _scan_all(
+        sources,
+        ctx,
+        previous if mode == INCREMENTAL else {},
+        default_jobs() if jobs is None else jobs,
+        report,
+    )
+    report(RESOLVE, 0, 1)
+    resolve(files)
+    datasets.resolve_datasets(files)
+    detail = {**stats, "requested": INCREMENTAL if incremental else FULL}
+    if incremental and reason is not None:
+        detail["fallback"] = reason
+    run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
+    report(WRITE, 0, 1)
+    flows = store.write_database(
+        db,
+        run,
+        files,
+        history,
+        copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
+        members_tag=_members_tag(),
+    )
+    report(WRITE, 1, 1)
+    summary = ScanSummary(root, db, time.monotonic() - started, files, mode, detail)
+    summary.entry_points = flows["entry_points"]
+    summary.flows_error = flows["error"]
+    return summary

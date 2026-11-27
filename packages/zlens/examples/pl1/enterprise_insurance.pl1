@@ -1,0 +1,271 @@
+ /*********************************************************************/
+ /*                                                                   */
+ /*  PROGRAM:  POLCLAIM                                               */
+ /*  SYSTEM:   INSURANCE CLAIMS PROCESSING (CICS ONLINE)              */
+ /*  DATE:     2018-07-20                                              */
+ /*  PURPOSE:  CICS TRANSACTION TO PROCESS INSURANCE CLAIMS.          */
+ /*            HANDLES MAP SEND/RECEIVE, DB2 QUERIES, MQ MESSAGES,   */
+ /*            AND CALLS TO VARIOUS BACK-END SERVICES.                */
+ /*                                                                   */
+ /*********************************************************************/
+
+ POLCLAIM: PROC OPTIONS(MAIN);
+
+   %INCLUDE SYSLIB(DFHAID);
+   %INCLUDE SYSLIB(DFHBMSCA);
+   %INCLUDE SYSLIB(SQLCA);
+   %INCLUDE SYSLIB(CLAIMREC);
+   %INCLUDE SYSLIB(POLREC);
+   %INCLUDE SYSLIB(CUSTREC);
+   %INCLUDE COMMAREA;
+   %INCLUDE SYSLIB(MQHDR);
+
+   DCL WS_RESP            FIXED BIN(31);
+   DCL WS_RESP2           FIXED BIN(31);
+   DCL WS_EIBTRNID        CHAR(4);
+   DCL WS_EIBCALEN        FIXED BIN(15);
+   DCL WS_MAPNAME          CHAR(8) INIT('CLAIMM01');
+   DCL WS_MAPSET           CHAR(8) INIT('CLAIMS01');
+   DCL WS_SQLCODE          FIXED BIN(31);
+   DCL WS_CLAIM_STATUS     CHAR(2);
+   DCL WS_MSG_BUFFER       CHAR(2048);
+   DCL WS_MQ_QUEUE         CHAR(48);
+   DCL WS_RETURN_CODE      FIXED BIN(31) INIT(0);
+   DCL WS_TRANS_TYPE       CHAR(4);
+   DCL WS_ERROR_MSG        CHAR(79);
+
+   DCL 1 WS_CLAIM,
+         2 CLM_NUMBER        CHAR(12),
+         2 CLM_POLICY_NO     CHAR(15),
+         2 CLM_TYPE          CHAR(3),
+         2 CLM_DATE          CHAR(10),
+         2 CLM_AMOUNT        FIXED DEC(11,2),
+         2 CLM_STATUS        CHAR(2),
+         2 CLM_ADJUSTER_ID   CHAR(8),
+         2 CLM_RESERVE_AMT   FIXED DEC(11,2),
+         2 CLM_PAID_AMT      FIXED DEC(11,2),
+         2 CLM_DESCRIPTION   CHAR(200);
+
+   DCL 1 WS_POLICY,
+         2 POL_NUMBER        CHAR(15),
+         2 POL_HOLDER_ID     CHAR(10),
+         2 POL_TYPE          CHAR(3),
+         2 POL_STATUS        CHAR(1),
+         2 POL_EFF_DATE      CHAR(10),
+         2 POL_EXP_DATE      CHAR(10),
+         2 POL_LIMIT         FIXED DEC(13,2),
+         2 POL_DEDUCTIBLE    FIXED DEC(9,2);
+
+   DCL 1 WS_CALC_RESULT,
+         2 CALC_APPROVED_AMT FIXED DEC(11,2),
+         2 CALC_DEDUCT_AMT   FIXED DEC(9,2),
+         2 CALC_NET_PAY      FIXED DEC(11,2),
+         2 CALC_REASON_CD    CHAR(3);
+
+   /* ============================================================= */
+   /*  MAINLINE - DETERMINE TRANSACTION TYPE                         */
+   /* ============================================================= */
+
+   CALL CICS_INIT(COMMAREA, WS_RESP);
+
+   IF WS_RESP ^= 0 THEN DO;
+     CALL CICS_ABEND('INIT', WS_RESP);
+     RETURN;
+   END;
+
+   IF WS_EIBCALEN = 0 THEN DO;
+     /* First time - display empty map */
+     CALL SEND_EMPTY_MAP(WS_MAPNAME, WS_MAPSET, WS_RESP);
+     CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+     RETURN;
+   END;
+
+   /* Receive map input */
+   CALL CICS_RECEIVE_MAP(WS_MAPNAME, WS_MAPSET, WS_RESP);
+
+   IF WS_RESP ^= 0 THEN DO;
+     WS_ERROR_MSG = 'MAP RECEIVE ERROR';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+     RETURN;
+   END;
+
+   /* Determine action based on AID key */
+   SELECT;
+     WHEN (EIBAID = DFHPF3 | EIBAID = DFHCLEAR) DO;
+       /* User pressed PF3 or CLEAR - end transaction */
+       CALL CICS_SEND_TEXT('TRANSACTION ENDED', WS_RESP);
+       CALL CICS_RETURN_TRANS('    ', COMMAREA);
+       RETURN;
+     END;
+
+     WHEN (EIBAID = DFHENTER) DO;
+       /* Process the claim */
+       CALL PROCESS_CLAIM;
+     END;
+
+     WHEN (EIBAID = DFHPF1) DO;
+       /* Help screen */
+       CALL SEND_HELP_MAP(WS_MAPSET, WS_RESP);
+       CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+       RETURN;
+     END;
+
+     WHEN (EIBAID = DFHPF5) DO;
+       /* Inquiry mode */
+       CALL CLAIM_INQUIRY(WS_CLAIM.CLM_NUMBER, WS_CLAIM,
+                          WS_RETURN_CODE);
+       IF WS_RETURN_CODE = 0 THEN
+         CALL SEND_DETAIL_MAP(WS_MAPNAME, WS_MAPSET,
+                              WS_CLAIM, WS_RESP);
+       ELSE DO;
+         WS_ERROR_MSG = 'CLAIM NOT FOUND';
+         CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                             WS_ERROR_MSG, WS_RESP);
+       END;
+       CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+       RETURN;
+     END;
+
+     WHEN (EIBAID = DFHPF7) DO;
+       /* Print claim summary */
+       CALL CLAIM_INQUIRY(WS_CLAIM.CLM_NUMBER, WS_CLAIM,
+                          WS_RETURN_CODE);
+       IF WS_RETURN_CODE = 0 THEN
+         CALL PRINT_CLAIM(WS_CLAIM, WS_RESP);
+       CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+       RETURN;
+     END;
+
+     OTHERWISE DO;
+       WS_ERROR_MSG = 'INVALID KEY PRESSED';
+       CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                           WS_ERROR_MSG, WS_RESP);
+       CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+       RETURN;
+     END;
+   END;
+
+   /* Return with transaction ID for pseudo-conversational */
+   CALL CICS_RETURN_TRANS(WS_EIBTRNID, COMMAREA);
+
+ /* ================================================================ */
+ /*  INTERNAL PROCEDURE: PROCESS_CLAIM                                */
+ /* ================================================================ */
+
+ PROCESS_CLAIM: PROC;
+
+   /* Step 1: Validate claim input fields */
+   CALL VALIDATE_CLAIM(WS_CLAIM, WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE ^= 0 THEN DO;
+     WS_ERROR_MSG = 'CLAIM VALIDATION FAILED';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   /* Step 2: Fetch policy from DB2 */
+   CALL DB2_FETCH_POLICY(WS_CLAIM.CLM_POLICY_NO,
+                         WS_POLICY, WS_SQLCODE);
+
+   IF WS_SQLCODE ^= 0 THEN DO;
+     IF WS_SQLCODE = 100 THEN
+       WS_ERROR_MSG = 'POLICY NOT FOUND';
+     ELSE
+       WS_ERROR_MSG = 'DATABASE ERROR - CONTACT SUPPORT';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   /* Step 3: Check policy is active and not expired */
+   IF POL_STATUS ^= 'A' THEN DO;
+     WS_ERROR_MSG = 'POLICY IS NOT ACTIVE';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   CALL DATE_COMPARE(POL_EXP_DATE, WS_CLAIM.CLM_DATE,
+                     WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE < 0 THEN DO;
+     WS_ERROR_MSG = 'POLICY EXPIRED AT TIME OF LOSS';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   /* Step 4: Check coverage and calculate payment */
+   CALL COVERAGE_CHECK(WS_POLICY, WS_CLAIM, WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE ^= 0 THEN DO;
+     WS_ERROR_MSG = 'CLAIM TYPE NOT COVERED BY POLICY';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   CALL CALC_PAYMENT(WS_POLICY, WS_CLAIM, WS_CALC_RESULT);
+
+   /* Step 5: Check for duplicate claims */
+   CALL DUPL_CLAIM_CHECK(WS_CLAIM, WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE = 4 THEN DO;
+     /* Possible duplicate - flag for review */
+     CLM_STATUS = 'RV';  /* Review */
+     CALL LOG_WARN('POSSIBLE DUPLICATE CLAIM',
+                   WS_CLAIM.CLM_NUMBER);
+   END;
+   ELSE IF WS_RETURN_CODE = 0 THEN DO;
+     IF WS_CALC_RESULT.CALC_NET_PAY > 25000.00 THEN
+       CLM_STATUS = 'RV';  /* High value - needs review */
+     ELSE
+       CLM_STATUS = 'AP';  /* Auto-approved */
+   END;
+   ELSE DO;
+     WS_ERROR_MSG = 'DUPLICATE CHECK FAILED';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   /* Step 6: Insert claim into DB2 */
+   WS_CLAIM.CLM_RESERVE_AMT = WS_CALC_RESULT.CALC_APPROVED_AMT;
+   WS_CLAIM.CLM_PAID_AMT = 0;
+
+   CALL DB2_INSERT_CLAIM(WS_CLAIM, WS_SQLCODE);
+
+   IF WS_SQLCODE ^= 0 THEN DO;
+     CALL DB2_ROLLBACK(WS_SQLCODE);
+     WS_ERROR_MSG = 'CLAIM INSERT FAILED';
+     CALL SEND_ERROR_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_ERROR_MSG, WS_RESP);
+     RETURN;
+   END;
+
+   CALL DB2_COMMIT(WS_SQLCODE);
+
+   /* Step 7: Send notification via MQ */
+   CALL FORMAT_MQ_MSG(WS_CLAIM, WS_CALC_RESULT, WS_MSG_BUFFER);
+
+   IF CLM_STATUS = 'AP' THEN
+     WS_MQ_QUEUE = 'CLM.APPROVED.QUEUE';
+   ELSE
+     WS_MQ_QUEUE = 'CLM.REVIEW.QUEUE';
+
+   CALL MQ_PUT(WS_MQ_QUEUE, WS_MSG_BUFFER, WS_RETURN_CODE);
+
+   IF WS_RETURN_CODE ^= 0 THEN
+     CALL LOG_ERROR('MQ_PUT_FAIL', WS_CLAIM.CLM_NUMBER,
+                    WS_RETURN_CODE);
+
+   /* Step 8: Refresh map with result */
+   CALL SEND_CONFIRM_MAP(WS_MAPNAME, WS_MAPSET,
+                         WS_CLAIM, WS_CALC_RESULT, WS_RESP);
+
+ END PROCESS_CLAIM;
+
+ END POLCLAIM;

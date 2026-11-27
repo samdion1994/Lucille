@@ -1,0 +1,170 @@
+# CLAUDE.md
+
+Guidance for Claude Code in the zlens repository.
+
+## What this is
+
+zlens is one Python distribution, `zlens`, for IBM mainframe code: parsers,
+static analyzers and a COBOL unit-test runner. The code is organized by
+language:
+
+| Subpackage | Language / role | Agent notes | Knowledge bundle |
+|---|---|---|---|
+| `zlens.cobol` | COBOL parser, analyzers, generators | `packages/zlens/src/zlens/cobol/CLAUDE.md` | `packages/zlens/.okf/cobol/` |
+| `zlens.jcl` | z/OS JCL parser, PROC expansion, lint, lineage | `packages/zlens/src/zlens/jcl/CLAUDE.md` | `packages/zlens/.okf/jcl/` |
+| `zlens.pl1` | PL/I parser and dependency extraction | `packages/zlens/src/zlens/pl1/CLAUDE.md` | `packages/zlens/.okf/pl1/` |
+| `zlens.asm` | HLASM parser, dependency extraction, macros | `packages/zlens/src/zlens/asm/CLAUDE.md` | `packages/zlens/.okf/asm/` |
+| `zlens.defs` | CICS CSD and BMS maps, DB2 DDL, IMS DBD/PSB (formerly `zlens.cobol.definitions`) | | `packages/zlens/.okf/defs/` |
+| `zlens.scan` | `zlens scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite | | `packages/zlens/.okf/scan/` |
+| `zlens.workspace` | Cross-language work over a checkout: the agent tools (`zlens.workspace.agent`), the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs` | | `packages/zlens/.okf/workspace/` |
+| `zlens.mock` | COBOL unit tests with mocked boundaries (formerly mockymock) | the `zlens-mock-dev` skill (`.claude/skills/`) | `packages/zlens/.okf/mock/` |
+| `zlens.mcp` | The MCP server (the only package importing the MCP SDK) | | `packages/zlens/.okf/cobol/mcp.md` |
+| `zlens.core` | Code two or more languages share (config, severities, exit codes, discovery, output) | | `packages/zlens/.okf/core/` |
+
+Start at `packages/zlens/.okf/index.md`, then load the bundle for the language
+you are touching. Each language's CLAUDE.md sits beside its code and is the
+short orientation for that subpackage. Where a language note still says
+`pip install -e .`, a per-repo CI job or a per-repo version, this file wins:
+those repositories were merged here.
+
+Imports between subpackages point one way, down
+`cli > mcp > (mock | workspace) > scan > cobol > (jcl | pl1 | asm | defs) > core`: `jcl`, `pl1`, `asm` and `defs`
+stand alone, `cobol` may read them, `scan` may read those, `mock` and `workspace` may read those
+(not each other), `mcp` and the `cli` controller sit on top. Outside its own package a language is reached
+only through `zlens.<lang>`, `zlens.<lang>.api` (plus `zlens.cobol.ast`,
+`zlens.workspace.agent`, `zlens.mock.agent`). `packages/zlens/.importlinter`
+states these contracts and `lint-imports` checks them; the imports that
+predate them are listed in its `# baseline` blocks, which may only shrink.
+`tests/test_public_imports.py` covers what import-linter cannot see (string
+imports, and tests importing another language's internals), and
+`tests/cobol/contracts/test_cross_language_imports.py` lists the few
+`zlens.cobol` modules that may read `jcl`, `defs`, `pl1` or `asm` (a COBOL
+feature needing that input; cross-language work goes in `zlens.workspace`). One string import
+points up on purpose: `zlens.cobol.cli.parse` loads the `zlens.workspace`
+commands by name when its caller passes none (`python -m zlens.cobol`, which
+`zlens ask` and the agent tools start), until those children run a
+`zlens.workspace` entry point. The tools
+an agent calls live beside what they read (`zlens.workspace.agent`,
+`zlens.mock.agent`) and import no SDK.
+
+## Layout
+
+```
+pyproject.toml             uv workspace root (no package of its own)
+uv.lock
+release-please-config.json one version for the whole distribution
+.github/workflows/ci.yml   CI: a lint job on push to main and on PRs. On manual dispatch
+                           only (Actions > CI > Run workflow, or `gh workflow run ci.yml
+                           --ref <branch>`): pytest split per area, the rest in "root"
+                           (--shard=K/N, tests/conftest.py), and a job combining coverage,
+                           checking the floors and that every test ran (tools/ci_test_count.py)
+.github/workflows/portability.yml   on manual dispatch only: pytest on Windows and
+                           macOS (3.11) and Linux (3.14)
+.github/workflows/release-please.yml   on push to main: keeps a release PR open
+                           (version bump + packages/zlens/CHANGELOG.md from the
+                           Conventional Commits); merging it tags vX.Y.Z
+.githooks/pre-commit       OKF staleness + OKF content + ruff + lint-imports
+.pre-commit-hooks.yaml     cobol-lint, cobol-check, jcl-lint hooks for other repos
+actions/                   cobol-lint and jcl-lint GitHub Actions for other repos
+.claude/                   dev-time AI: settings.json (hooks), agents/, skills/
+.claude-plugin/            the marketplace: plugins `cobol` and `cobol-testing`
+ai/skills/                 the shipped skills, the only copy in git (the wheel
+                           build copies them in: packages/zlens/hatch_build.py)
+ai/plugins/<name>/hooks/   each plugin's hook scripts
+packages/zlens/
+  pyproject.toml           the zlens distribution: build, pytest, ruff, mypy, coverage floors
+  mypy-baseline.txt        known strict-mypy errors (the ratchet's baseline)
+  complexity-baseline.txt  functions over McCabe 12 still allowed (the complexity ratchet's baseline)
+  silent-except-baseline.txt  catch-all handlers that swallow the error, still allowed (per function)
+  .importlinter            import contracts between subpackages (+ baseline)
+  src/zlens/<lang>/        code, one subpackage per language
+  tests/<lang>/            tests per language; tests/tools/ tests the shared scripts
+  .okf/<lang>/             knowledge bundles
+  docs/                    CLI command examples per language (docs/README.md is the index)
+  design/<lang>/           design notes, audits, plans, changelogs, contracts, guides
+  examples/<lang>/, scripts/<lang>/, tools/<lang>/
+  tools/                   shared scripts: mypy_ratchet.py, complexity_ratchet.py,
+                           silent_except_ratchet.py,
+                           okf_staleness_check.py (+ okf_maps/), okf_check.py,
+                           coverage_floors.py,
+                           mcp_surface.py (the MCP tools/list golden)
+  hatch_build.py           copies ai/skills and the cobol-testing hooks into builds
+  packaging/, scripts/build_executable.sh   the one Nuitka `zlens` binary
+```
+
+`src/zlens/__init__.py` holds `__version__`; every subpackage re-exports it.
+release-please bumps it.
+
+## Commands
+
+Run from `packages/zlens/` with the workspace venv (`uv sync --all-packages`
+at the repo root creates `.venv`). Python 3.11 or later.
+
+```bash
+uv sync --all-packages                     # at the repo root
+git config core.hooksPath .githooks        # once per clone
+
+pytest                                     # everything; enforces the global coverage floor
+pytest -n auto -q                          # parallel (pytest-xdist)
+pytest tests/jcl                           # one language (the global floor will fail; use --no-cov)
+ZLENS_REQUIRE_TOOLCHAIN=1 pytest tests/mock/integration   # fail, not skip, without GnuCOBOL 3.2 or Docker (ci.yml sets it; portability.yml does not)
+python tools/coverage_floors.py            # per-language floors, after a full run
+
+ruff check . && ruff format --check .
+python tools/mypy_ratchet.py               # strict mypy; fails only on errors not in mypy-baseline.txt
+python tools/mypy_ratchet.py --update      # after fixing errors, shrink the baseline
+python tools/mypy_ratchet.py --rename OLD NEW   # a moved directory keeps its baselined errors (rewrites the baseline; commit it)
+python tools/complexity_ratchet.py         # McCabe > 12 in src; fails on functions not in complexity-baseline.txt or more complex
+python tools/complexity_ratchet.py --update   # after splitting a function, shrink the baseline (never grows it without --allow-grow)
+python tools/complexity_ratchet.py --rename OLD NEW   # a moved directory keeps its baselined functions (commit the baseline)
+python tools/silent_except_ratchet.py      # catch-all `except Exception` that swallows the error; fails beyond silent-except-baseline.txt
+python tools/silent_except_ratchet.py --update   # after fixing handlers, shrink the baseline
+lint-imports                               # import contracts in .importlinter
+
+python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every bundle's paths/links; --write refreshes generated spans
+```
+
+## Rules
+
+- **One ruff config** for everything (`[tool.ruff]`, line length 88, ruff
+  0.17.3 as pinned).
+- **Complexity**: McCabe 12 everywhere in `src/zlens`, gated by
+  `tools/complexity_ratchet.py` (pre-commit and the CI lint job), not by
+  `ruff check`. A new function over 12, or a baselined one that grows, fails;
+  extract helpers. After splitting one, run `--update` so its line goes.
+  `--update --allow-grow` is only for a function that moved; never grow
+  `complexity-baseline.txt` by hand, and a `# noqa: C901` hides nothing. On a
+  merge conflict in the baseline, re-run `--update` on the merged tree (it
+  refuses to grow the file, so a new complex function still fails).
+- **No silent catch-all**: an `except Exception` (or `BaseException`) must
+  leave a trace: log (at least `logger.debug(..., exc_info=True)`), warn, keep
+  the error in the report's caveats, use the exception, or re-raise. ruff's
+  BLE001 is run by `tools/silent_except_ratchet.py` (pre-commit and the CI lint
+  job), not by `ruff check`, and `# noqa: BLE001` hides nothing. The baseline,
+  `silent-except-baseline.txt`, is empty, so any silent one fails; never grow it.
+- **mypy strict** over `src/zlens`, gated by the ratchet. Add annotations when
+  you touch a file; never widen the config or grow the baseline by hand.
+- **Coverage**: one global floor in pytest's `addopts`, plus a floor per
+  language in `[tool.zlens.coverage-floors]`. Add tests with any new module.
+- **OKF**: a change to covered source must touch its `.okf` topic page. A
+  bundle's `log.md` and `history/` are closed archives: add no entries, and
+  the hook no longer takes a log entry in place of a page. The hook and the
+  Claude Code `PostToolUse` hook both run `tools/okf_staleness_check.py`;
+  `tools/okf_check.py` checks the cobol bundle's claims and every bundle's
+  repo paths and links.
+- **Import contracts**: never add a line to a `# baseline` block of
+  `.importlinter` or to `tests/public_imports_baseline.txt`; delete lines
+  as the imports go (a stale `.importlinter` entry fails
+  `tests/test_import_contracts.py`, a stale baseline line fails
+  `tests/test_public_imports.py`).
+- **The command line is a contract**: `tests/cli/golden_commands.tsv` lists
+  every command path the `zlens` controller routes (nested actions that a
+  group parses itself are pinned only where `EXTERNAL` names them); change
+  it only to add a command, and keep a deprecated alias for anything renamed
+  (`add_deprecated_alias`) until the next major release, which turns it into
+  a hidden usage error naming the new spelling (`add_removed_alias`).
+  `tests/cli/test_e2e_commands.py` runs every one of those paths for real
+  through `zlens`; a new command needs a case there too.
+- **No runtime dependencies** in the core. Optional extras: `mcp`, `profiling`.
+- License AGPL-3.0-or-later. Not published to PyPI.
+- Commits follow Conventional Commits (release-please reads them).

@@ -1,0 +1,9 @@
+# Read by every zlens command run in the benchmark shop.
+
+[cobol]
+version = 1
+
+[cobol.project]
+copybook_path = ["orders/copy", "enterprise/copybooks", "legacy/copy"]
+dialect = "ibm-enterprise"
+extensions = [".cbl", ".CBL"]

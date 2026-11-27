@@ -1,0 +1,3 @@
+# Test imports of other subpackages' private modules that predate
+# tests/test_public_imports.py. Delete lines as the imports go; never add.
+# Regenerate: python tests/test_public_imports.py --update

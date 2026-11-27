@@ -1,0 +1,355 @@
+# Open-source COBOL corpus for the AST completeness harness.
+#
+# Nothing listed here is vendored into this repository: `fetch.py` clones each
+# source at the pinned commit into a local cache (default `.corpus/`, which is
+# git-ignored), and `run.py` reads it from there. Only sources whose licence
+# allows redistribution and modification are listed; the licence is recorded
+# per source so a report can say where each program came from. Repositories
+# with no licence file are left out on purpose (no licence = all rights
+# reserved), as are the GnuCOBOL `syn_*.at` tests (most are programs that are
+# *meant* to fail compilation).
+#
+# Fields:
+#   id         short name used in reports
+#   repo       git URL (cloned shallow at `commit`), or `local` for an in-repo path
+#   commit     full commit SHA the expectations were taken at
+#   licence    SPDX identifier of the source's licence
+#   dialect    "ibm" (IBM Enterprise / COBOL-85), "gnucobol", "microfocus" --
+#              the parser targets IBM; other dialects are reported separately
+#   kind       "files" (program files matched by `programs`) or
+#              "gnucobol-at" (programs embedded in autotest .at files)
+#   programs   globs (relative to the source root) of compilation units
+#   copybooks  globs of directories searched for COPY members
+#   exclude    globs of program files to skip
+#   skip_if_first_line  regex; a program whose first line matches is skipped
+
+[[source]]
+id = "nist-cobol85"
+local = "examples/cobol/cobol"
+licence = "public-domain"
+dialect = "ibm"
+kind = "files"
+programs = ["*.CBL"]
+copybooks = ["."]
+
+[[source]]
+id = "carddemo"
+repo = "https://github.com/aws-samples/aws-mainframe-modernization-carddemo"
+commit = "59cc6c2fd7ebd7ef7925cad552a01a4b8b6e4d5e"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["app/**/*.cbl", "app/**/*.CBL"]
+copybooks = ["app/cpy", "app/cpy-bms", "app/*/cpy", "app/*/cpy-bms"]
+
+[[source]]
+id = "cics-genapp"
+repo = "https://github.com/cicsdev/cics-genapp"
+commit = "f6f3f4b2580d31b7d8dcc31ce3e3676f4cceaaaa"
+licence = "EPL-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["base/src/*.cbl"]
+copybooks = ["base/src"]
+
+[[source]]
+id = "dbb-zappbuild"
+repo = "https://github.com/IBM/dbb-zappbuild"
+commit = "796f48dd82ee9361661daf72966e0d3a13326237"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["samples/**/*.cbl"]
+copybooks = ["samples/**/copybook", "samples/**/copy"]
+
+[[source]]
+id = "dbb"
+repo = "https://github.com/IBM/dbb"
+commit = "251b47505d19601feba13a5a99f8f537bbea4f25"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl", "**/*.cob"]
+copybooks = ["**/copybook", "**/copy", "**/cpy"]
+
+[[source]]
+id = "zopeneditor-sample"
+repo = "https://github.com/IBM/zopeneditor-sample"
+commit = "8f9835308de6159eb54f226041d5f81a780cb8eb"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl", "**/*.cob"]
+copybooks = ["**/COPYBOOK", "**/COPYLIB*", "**/copybook*"]
+
+[[source]]
+id = "cobol-is-fun"
+repo = "https://github.com/IBM/cobol-is-fun"
+commit = "d9244e6292db65fb5f87399246c0c70255f15255"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl", "**/*.cob"]
+copybooks = []
+
+[[source]]
+id = "cobol-programming-course"
+repo = "https://github.com/openmainframeproject/cobol-programming-course"
+commit = "780b1c9624e066b9d784a738896e493282c5fbf4"
+licence = "CC-BY-4.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl", "**/*.cob", "**/*.CBL"]
+copybooks = ["**/copybooks", "**/cbl"]
+
+[[source]]
+id = "cobol-check"
+repo = "https://github.com/openmainframeproject/cobol-check"
+commit = "c79624bd286d5f08f156ccce755bc5d4fffd1909"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["src/main/cobol/*.cbl", "src/main/cobol/*.CBL", "testfiles/*.cbl", "testfiles/*.CBL"]
+copybooks = ["src/main/cobol/copy", "copybooks", "testfiles"]
+
+[[source]]
+id = "proleap-tests"
+repo = "https://github.com/uwol/proleap-cobol-parser"
+commit = "d1bfe75bdd6d480f70c74c6345bcc02610ac30d3"
+licence = "MIT"
+dialect = "ibm"
+kind = "files"
+# The gov/nist copy duplicates nist-cobol85; the tandem and preprocessor
+# tests exercise non-IBM reference formats and COPY edge cases on purpose.
+programs = ["src/test/resources/io/proleap/cobol/asg/**/*.cbl", "src/test/resources/io/proleap/cobol/ast/fixed/*.cbl", "src/test/resources/io/proleap/cobol/ast/variable/*.cbl"]
+# Most asg/ tests are written in Tandem reference format (indicator in
+# column 1, code from column 2), which this parser does not read; a file whose
+# first line starts with one space then code is one of those.
+skip_if_first_line = "^ \\S"
+copybooks = ["src/test/resources/io/proleap/cobol/asg/**", "src/test/resources/io/proleap/cobol/ast/**"]
+
+[[source]]
+id = "beginning-cobol"
+repo = "https://github.com/Apress/beg-cobol-for-programmers"
+commit = "3d2656fadd3cd3534beab8e00f85fe96ac41f5c2"
+licence = "LicenseRef-Apress-Freeware"
+dialect = "microfocus"
+kind = "files"
+programs = ["**/*.cbl", "**/*.CBL", "**/*.cob"]
+copybooks = ["*"]
+
+[[source]]
+id = "cobol-unit-test"
+repo = "https://github.com/neopragma/cobol-unit-test"
+commit = "8e2c04fc8cda62fb54df8042c141b9ee43abdc16"
+licence = "GPL-3.0-or-later"
+dialect = "ibm"
+kind = "files"
+programs = ["src/main/cobol/*.cbl", "src/test/cobol/**/*.cbl"]
+copybooks = ["src/main/cobol/copy", "src/test/cobol/**"]
+
+[[source]]
+id = "gnucobol-testsuite"
+repo = "https://github.com/OCamlPro/gnucobol"
+commit = "52db7d130e66c5f1551bc3435735528ecf0c01ec"
+licence = "GPL-3.0-or-later"
+dialect = "gnucobol"
+kind = "gnucobol-at"
+programs = ["tests/testsuite.src/run_*.at", "tests/testsuite.src/data_*.at"]
+copybooks = []
+
+# ---------------------------------------------------------------------------
+# Added 2026-11-15 (parser-harness "more programs" round): real IBM CICS, IMS
+# and batch code (Bank-of-Z, CBSA, zECS, NAV's DSF, the French DGFiP tax
+# programs, IBM's ACIF exits and z/OS samples), test programs from two other
+# COBOL tools (Che4z, cobol-rekt), and free-format GnuCOBOL programs
+# (CobolCraft, exercism, openjensen, WOPO, Martinfx). IDMS/DaCo samples were
+# left out (a dialect the parser does not claim); BankDemo was left out (its
+# licence allows internal demonstration use only).
+
+[[source]]
+id = "bank-of-z"
+repo = "https://github.com/IBM/Bank-of-Z"
+commit = "568421969f860beffdcbd4451009d6956e3ecfce"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["src/base/cics/cobol/*.cbl", "src/base/ims/cobol/*.cbl"]
+copybooks = ["src/base/cics/copy", "src/base/ims/copy"]
+
+[[source]]
+id = "cics-cbsa"
+repo = "https://github.com/cicsdev/cics-banking-sample-application-cbsa"
+commit = "417334533178ab6e753cc64b0e0e5cf0b4952704"
+licence = "EPL-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["src/base/cobol_src/*.cbl"]
+copybooks = ["src/base/cobol_copy"]
+
+[[source]]
+id = "zecs"
+repo = "https://github.com/walmartlabs/zECS"
+commit = "6d6bcbbc89c9be086a58cb7ad2ff4d702e873d02"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["Source/*.cbl"]
+copybooks = ["Source"]
+
+[[source]]
+id = "ibm-z-zos"
+repo = "https://github.com/IBM/IBM-Z-zOS"
+commit = "bc3b0470f7ccaab0de5f2bc6802534af660b146e"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.COB", "**/*.cbl"]
+copybooks = []
+
+[[source]]
+id = "ibmdbbdev-samples"
+repo = "https://github.com/ibmdbbdev/Samples"
+commit = "61a1a20f495203bdb16d4c74a5a076f4fbfc379b"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl"]
+copybooks = ["MortgageApplication/copybook"]
+
+[[source]]
+id = "zosconnect-apirequester"
+repo = "https://github.com/zosconnect/zosconnect-sample-cobol-apirequester"
+commit = "d4fa75e7c57a99b84efabf1b35d2eb5dc8724485"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl"]
+copybooks = ["**"]
+
+[[source]]
+id = "zosconnect-wola-batch"
+repo = "https://github.com/zosconnect/zosconnect-sample-wola-batch"
+commit = "c9b208bb18f7e5079cfd07e88d40ac2ac501448e"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl"]
+copybooks = ["**"]
+
+[[source]]
+id = "zos-cweb-toolkit"
+repo = "https://github.com/IBM/zOS-Client-Web-Enablement-Toolkit"
+commit = "5117ca15e45eb77e39f0b80a421b0d6c7e3c79e3"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl"]
+copybooks = []
+
+[[source]]
+id = "stocktrader-cash-account"
+repo = "https://github.com/IBMStockTrader/cash-account-cobol"
+commit = "c35db0d1f283367109bcd5dfadd76560cf53b2dc"
+licence = "Apache-2.0"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cbl"]
+copybooks = ["**"]
+
+[[source]]
+id = "navikt-dsf"
+repo = "https://github.com/navikt/DSF"
+commit = "faade4961e316c89e8c312456bae411c63f1c482"
+licence = "MIT"
+dialect = "ibm"
+kind = "files"
+programs = ["**/*.cobol"]
+copybooks = []
+
+[[source]]
+id = "etalab-taxe-fonciere"
+repo = "https://github.com/etalab/taxe-fonciere"
+commit = "6bd40b2d78eaeb3f2635fbd7a9eb1f952d0739ba"
+licence = "CECILL-2.1"
+dialect = "ibm"
+kind = "files"
+programs = ["src/*.cob"]
+copybooks = ["src"]
+
+[[source]]
+id = "cobol-rekt"
+repo = "https://github.com/avishek-sen-gupta/cobol-rekt"
+commit = "fec519468bec8299ac85530095a0115ccbe93d30"
+licence = "MIT"
+dialect = "ibm"
+kind = "files"
+programs = ["smojol-test-code/*.cbl", "smojol-toolkit/test-code/flow-ast/*.cbl", "smojol-toolkit/test-code/structure/*.cbl", "smojol-toolkit/test-code/grammar-coverage/*.cbl"]
+# nist85.cbl is the whole NIST suite in one file (nist-cobol85 already has it).
+exclude = ["smojol-test-code/nist85.cbl"]
+copybooks = ["smojol-test-code"]
+
+[[source]]
+id = "che4z-tests"
+repo = "https://github.com/eclipse-che4z/che-che4z-lsp-for-cobol"
+commit = "832cf09a1fdebc9ba15f20751ca57cb500b4c93e"
+licence = "EPL-2.0"
+dialect = "ibm"
+kind = "files"
+# The control-flow test programs. tests/test_files/ holds the IDMS and DaCo
+# dialect samples and a made-up preprocessor demo, so it is left out; the
+# five cfgraph cases below are indented with U+00A0 no-break spaces.
+programs = ["clients/analysis/src/__tests__/__resources__/cfgraph/*.cbl", "server/engine/src/test/resources/cfast/*.cbl"]
+exclude = ["clients/analysis/src/__tests__/__resources__/cfgraph/case3[34569].cbl"]
+copybooks = []
+
+
+[[source]]
+id = "cobolcraft"
+repo = "https://github.com/meyfa/CobolCraft"
+commit = "e8c420df7a901b51b10c70bc08b56af7310d00f2"
+licence = "MIT"
+dialect = "gnucobol"
+kind = "files"
+programs = ["src/**/*.cob"]
+copybooks = ["src/_copybooks/*"]
+
+[[source]]
+id = "exercism-cobol"
+repo = "https://github.com/exercism/cobol"
+commit = "acc18d39a2384d5dd89e82c40437bf54fca356f8"
+licence = "MIT"
+dialect = "gnucobol"
+kind = "files"
+programs = ["exercises/**/*.cob"]
+copybooks = []
+
+[[source]]
+id = "openjensen"
+repo = "https://github.com/debinix/openjensen"
+commit = "62cf0e3bc4e82c74d8b4954f882644eb80b736e0"
+licence = "GPL-3.0-or-later"
+dialect = "gnucobol"
+kind = "files"
+programs = ["src/*.cbl", "lib/*.cbl", "tools/*.cbl"]
+copybooks = ["copy"]
+
+[[source]]
+id = "martinfx-cobol"
+repo = "https://github.com/Martinfx/Cobol"
+commit = "f1bb3163d6673fc72a831623de4f9fc8bde7a062"
+licence = "GPL-3.0-only"
+dialect = "gnucobol"
+kind = "files"
+programs = ["**/*.cbl"]
+copybooks = []
+
+[[source]]
+id = "wopo"
+repo = "https://github.com/qgevans/WOPO"
+commit = "22de00773352049da589fcb6cd0e4c5607728443"
+licence = "BSD-2-Clause"
+dialect = "gnucobol"
+kind = "files"
+programs = ["*.COB"]
+copybooks = ["."]

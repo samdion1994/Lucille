@@ -1,0 +1,744 @@
+"""The IBM utilities a job run emulates, exactly or not at all.
+
+* `IEFBR14`: does nothing (the step's dispositions still apply).
+* `IEBGENER` / `ICEGENER`: copies SYSUT1 to SYSUT2 when SYSIN is DUMMY or
+  empty (a SYSIN with control statements is a gap).
+* `SORT` / `ICEMAN` / `DFSORT` / `SYNCSORT`: `SORT FIELDS=COPY`,
+  `OPTION COPY`, `MERGE FIELDS=COPY`, or `SORT|MERGE FIELDS=(p,l,f,o,...)`
+  with CH (in EBCDIC order), ZD and BI keys, on fixed-length records;
+  `SKIPREC=` and
+  `STOPAFT=` on SORT or OPTION pick the input records; `OUTREC FIELDS=` /
+  `OUTREC BUILD=` rebuilds each output record from `p,l` / `c:p,l`
+  positions, `nX` / `c:X` blanks and `C'...'` constants. A SYMNAMES DD's
+  `NAME,p,l[,f]` symbols are replaced in the control statements first.
+  Any other control statement (INCLUDE, OMIT, INREC, SUM, ...) is a gap.
+  Nothing after `END` is read (what follows it is exit routines' object
+  code), but a `MODS` line there still makes the step a gap. An exact
+  `FILSZ=n` / `SIZE=n` is checked against the record count, and a mismatch
+  ends the sort as DFSORT's ICE047A does (the `E`/`U` estimate forms are
+  ignored).
+
+A gap raises `UtilityGap`; the job runner stops there and says so. A sort
+that z/OS would terminate raises `SortTerminated`.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+COPY_PROGRAMS = frozenset({"IEBGENER", "ICEGENER"})
+SORT_PROGRAMS = frozenset({"SORT", "ICEMAN", "DFSORT", "SYNCSORT"})
+NOOP_PROGRAMS = frozenset({"IEFBR14"})
+
+
+class UtilityGap(Exception):
+    """The step cannot be emulated exactly."""
+
+
+class SortTerminated(Exception):
+    """DFSORT would end the step with return code 16 (the message says why)."""
+
+    return_code = 16
+
+
+#: The operands are optional: `END` takes none, and the line is rstripped.
+_STATEMENT_RE = re.compile(r"^\s*(?P<verb>[A-Z]+)(?:\s+(?P<rest>.*))?$")
+_KEY_RE = re.compile(r"(\d+),(\d+),(CH|ZD|BI),(A|D)", re.IGNORECASE)
+
+
+def _ebcdic_order() -> bytes:
+    """Each byte's EBCDIC (code page 037) value, for a CH key's comparison.
+    Job data is ASCII, and DFSORT compares a CH key in EBCDIC order: blank
+    and specials, lower case, upper case, then digits (#535). X'00' and
+    X'FF' stay as they are: LOW-VALUES and HIGH-VALUES are the same bytes in
+    both codes (Latin-1 X'FF', y with diaeresis, would become X'DF')."""
+    table = bytearray(bytes(range(256)).decode("latin-1").encode("cp037"))
+    table[0x9F], table[0xFF] = table[0xFF], table[0x9F]
+    return bytes(table)
+
+
+_EBCDIC_ORDER = _ebcdic_order()
+#: The bytes a CH key is compared in EBCDIC order for: printable ASCII,
+#: LOW-VALUES and HIGH-VALUES. Any other byte (a COMP field, a non-ASCII
+#: character) has no EBCDIC value the emulation can trust.
+_CHARACTER_BYTES = bytes([0x00, *range(0x20, 0x7F), 0xFF])
+#: How many of a gap's CH key bytes its message shows.
+_SHOWN_KEY_BYTES = 16
+#: A quoted string in a control statement; `''` inside it is one apostrophe.
+_QUOTED_RE = re.compile(r"'(?:[^']|'')*'?")
+
+
+def _outside_quotes(text: str, change: Callable[[str], str]) -> str:
+    """*text* with *change* applied to each stretch outside quotes: a
+    constant such as `C'a b,c'` is DFSORT data, not control syntax."""
+    out: list[str] = []
+    position = 0
+    for match in _QUOTED_RE.finditer(text):
+        out.append(change(text[position : match.start()]))
+        out.append(match.group(0))
+        position = match.end()
+    out.append(change(text[position:]))
+    return "".join(out)
+
+
+def _operand_field(rest: str, in_quote: bool = False) -> str:
+    """The operand field of a statement: up to the first blank outside quotes
+    (what follows it is a remark). *in_quote*: the text continues a constant
+    opened on the line before."""
+    for index, char in enumerate(rest):
+        if char == "'":
+            in_quote = not in_quote
+        elif char == " " and not in_quote:
+            return rest[:index]
+    return rest
+
+
+_VERBS = frozenset(
+    {
+        "SORT",
+        "MERGE",
+        "OPTION",
+        "INCLUDE",
+        "OMIT",
+        "INREC",
+        "OUTREC",
+        "OUTFIL",
+        "SUM",
+        "RECORD",
+        "END",
+        "ALTSEQ",
+        "MODS",
+        "JOINKEYS",
+    }
+)
+#: Every DFSORT control statement's operation, for naming one coded in
+#: column 1 (where DFSORT reads it as a label).
+_DFSORT_VERBS = _VERBS | {"DEBUG", "JOIN", "REFORMAT"}
+
+
+def _without_label(line: str, continued: bool) -> str:
+    """*line* without the label DFSORT allows in column 1 (it ends at the
+    first blank); blank for a label alone on its line, which DFSORT prints
+    but does not process.
+
+    Raises:
+        UtilityGap: A continuation line starting in column 1: DFSORT requires
+            it blank there, and takes no label on a continuation line.
+    """
+    if line[:1].isspace():
+        return line
+    if continued:
+        raise UtilityGap(f"continuation line {line.strip()!r} starts in column 1")
+    label, _, rest = line.partition(" ")
+    first = rest.split(maxsplit=1)[:1]
+    # `SORT FIELDS=...` from column 1: the verb is the label, and what DFSORT
+    # reads as the statement is its operands. `SORT SORT ...` is still valid.
+    verb_label = label.upper() in _DFSORT_VERBS
+    if verb_label and first and first[0].upper() not in _DFSORT_VERBS:
+        raise UtilityGap(
+            f"{label!r} starts in column 1, so DFSORT reads it as a label; "
+            "start control statements in column 2 or later"
+        )
+    return " " + rest
+
+
+class _StatementReader:
+    """DFSORT control statements read line by line (see `control_statements`).
+
+    Column 72 nonblank continues the line: an operand broken at column 71
+    goes on in column 16 of the next line, or at its first nonblank in
+    columns 2-15 when those are not blank (explicit continuation); a
+    statement that ended before column 71 goes on as a remark, so the next
+    line is all remark (IBM's "Continuation lines")."""
+
+    def __init__(self) -> None:
+        self.statements: list[tuple[str, str]] = []
+        self.ended = False
+        self.explicit = False
+        self.remark = False
+
+    def read(self, raw: str) -> None:
+        body, marked = raw[:71], bool(raw[71:72].strip())
+        if self.remark:
+            self.remark = marked
+            return
+        if self.explicit:
+            reached: bool | None = self._continue_explicitly(body)
+        elif not body.strip() or body.startswith("*"):
+            return
+        else:
+            reached = self._read_line(body)
+        if reached is not None and not self.ended:
+            self._after_line(marked, reached)
+
+    def finish(self) -> list[tuple[str, str]]:
+        if self.explicit:
+            raise UtilityGap(
+                "the last control statement line marks column 72 for a "
+                "continuation, but no line follows"
+            )
+        return self.statements
+
+    def _read_line(self, body: str) -> bool | None:
+        """Read a line that is not an explicit continuation; whether its
+        operand field runs to column 71 (None: nothing read)."""
+        last = self.statements[-1][1] if self.statements else ""
+        # After a trailing comma, semicolon or colon (the operand field ends
+        # at the blank after it), DFSORT reads the next line as a
+        # continuation, even one that starts with a verb.
+        continued = last.endswith((",", ";", ":"))
+        labelled = not body[:1].isspace()
+        line = _without_label(body, continued and not self.ended)
+        if not line.strip():
+            return None
+        line = _outside_quotes(line, str.upper)
+        match = _STATEMENT_RE.match(line)
+        verb = match.group("verb") if match is not None else ""
+        if self.ended and verb != "MODS":
+            return None
+        if match is not None and (verb in _VERBS or labelled) and not continued:
+            text = match.group("rest") or ""
+            self.statements.append((verb, _operand_field(text)))
+            self.ended = self.ended or verb == "END"
+        elif self.statements and not labelled:
+            # Each line's remark goes before joining: kept, it would end the
+            # joined operand field and drop the continuation (#410).
+            text = line.lstrip()
+            self._extend(_operand_field(text))
+        else:
+            raise UtilityGap(f"cannot read control statement {line.strip()!r}")
+        return bool(text) and _operand_field(text) == text
+
+    def _continue_explicitly(self, body: str) -> bool:
+        """Join a line after a column-72 mark; whether its operand field runs
+        to column 71 in turn."""
+        # A card image: what a short line leaves out up to column 71 is blank.
+        body = body.ljust(71)
+        if not body[:1].isspace():
+            raise UtilityGap(f"continuation line {body.strip()!r} starts in column 1")
+        self.explicit = False
+        lead = body[1:15]
+        text = body[15:] if not lead.strip() else lead.lstrip() + body[15:]
+        open_quote = self.statements[-1][1].count("'") % 2 == 1
+        # Outside a constant, a blank in column 16 ends the operand there and
+        # the rest of the line is a remark: fine after a complete operand,
+        # a statement the emulation cannot read after a broken one ("Z D").
+        if open_quote:
+            text = _outside_quotes("'" + text, str.upper)[1:]
+        else:
+            text = _outside_quotes(text, str.upper)
+        field = _operand_field(text, open_quote)
+        self._extend(field)
+        return bool(text) and field == text
+
+    def _extend(self, field: str) -> None:
+        verb, rest = self.statements[-1]
+        self.statements[-1] = (verb, rest + field)
+
+    def _after_line(self, marked: bool, reached: bool) -> None:
+        last = self.statements[-1][1] if self.statements else ""
+        if marked and reached:
+            self.explicit = True
+        elif marked and last.endswith((",", ";", ":")):
+            raise UtilityGap(
+                f"a continuation mark in column 72 after an operand ending in "
+                f"{last[-1]!r} and a blank is not emulated"
+            )
+        elif marked:
+            self.remark = True
+        elif last.count("'") % 2 == 1:
+            raise UtilityGap(
+                f"a constant is left open at the end of a line ({last!r}): "
+                "DFSORT continues a constant only when it runs to column 71 "
+                "with a nonblank column 72"
+            )
+
+
+def control_statements(lines: list[str]) -> list[tuple[str, str]]:
+    """(verb, operands) per statement, continuation lines joined (after a
+    trailing comma, semicolon or colon, or a nonblank column 72: see
+    `_StatementReader`); comment lines (`*` in column 1) and blank lines
+    dropped, and the label a line may start with in column 1 (its statement
+    is then a new one). Reading stops at `END`, as DFSORT's does: what
+    follows it is exit routines' object code, not statements (`MODS` belongs
+    before `END`). A `MODS` line after it is still kept, so a deck that may
+    expect exits is a gap rather than run without them."""
+    reader = _StatementReader()
+    for raw in lines:
+        reader.read(raw)
+    return reader.finish()
+
+
+_IGNORED_SORT_OPERANDS = frozenset({"EQUALS", "NOEQUALS", "CKPT", "CHKPT"})
+_IGNORED_SORT_KEYWORDS = frozenset({"SIZE", "FILSZ", "DYNALLOC"})
+_RECORD_LIMITS = ("SKIPREC", "STOPAFT")
+#: A bare number after these is an exact record count, which DFSORT checks
+#: (FSZEST=NO, the shipped default): SIZE= counts the input records DFSORT
+#: reads (STOPAFT= stops the read, SKIPREC= records still count), FILSZ= the
+#: records left to sort after SKIPREC= and STOPAFT=.
+_EXACT_COUNTS = ("SIZE", "FILSZ")
+
+
+def _split_top_level(operands: str, separators: str = ",;") -> list[str]:
+    """*operands* split at the *separators* outside parentheses and quotes:
+    DFSORT separates operands with commas or semicolons."""
+    parts: list[str] = []
+    depth = 0
+    in_quote = False
+    current = ""
+    for char in operands:
+        if char == "'":
+            in_quote = not in_quote
+        elif in_quote:
+            pass
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif char in separators and depth == 0:
+            parts.append(current)
+            current = ""
+            continue
+        current += char
+    parts.append(current)
+    return [p for p in parts if p]
+
+
+def _no_semicolon_within(verb: str, operand: str) -> None:
+    """DFSORT documents `;` as a separator between operands; one inside an
+    operand's parenthesised list is not guessed to be a comma."""
+    if ";" in _QUOTED_RE.sub("", operand):
+        raise UtilityGap(f"{verb} {operand}: ';' within an operand is not emulated")
+
+
+def _record_limit(verb: str, operand: str, limits: dict[str, int]) -> bool:
+    """Record ``SKIPREC=n`` / ``STOPAFT=n`` in *limits*; False when
+    *operand* is neither."""
+    name, sep, value = operand.partition("=")
+    if not sep or name not in _RECORD_LIMITS:
+        return False
+    if verb == "MERGE":
+        raise UtilityGap(f"MERGE {operand} is not emulated")
+    if not value.isdigit():
+        raise UtilityGap(f"{verb} {operand} is not emulated")
+    limits[name] = int(value)
+    return True
+
+
+def _ignored_operand(operand: str, limits: dict[str, int]) -> bool:
+    """An operand that does not change a stable sort's output. An exact
+    ``FILSZ=n`` / ``SIZE=n`` is recorded in *limits* for `sort_data` to
+    check."""
+    name, _, value = operand.partition("=")
+    if name in _EXACT_COUNTS and value.isdigit():
+        limits[name] = int(value)
+        return True
+    return operand in _IGNORED_SORT_OPERANDS or name in _IGNORED_SORT_KEYWORDS
+
+
+def sort_plan(
+    statements: list[tuple[str, str]],
+) -> tuple[Callable[[bytes], tuple[Any, ...]] | None, int, int | None, dict[str, int]]:
+    """The record key of a SORT/MERGE (None for a copy), the number of input
+    records ``SKIPREC=`` skips and the number ``STOPAFT=`` keeps (None: all),
+    from the SORT/MERGE or OPTION statement (#463), and the exact
+    ``SIZE=`` / ``FILSZ=`` counts coded.
+
+    Raises:
+        UtilityGap: A control statement the emulation does not do.
+    """
+    key: Callable[[bytes], tuple[Any, ...]] | None = None
+    copy = False
+    seen_sort = False
+    limits: dict[str, int] = {}
+    for verb, rest in statements:
+        operands = _operand_field(rest)
+        if verb in ("END", "OUTREC"):
+            continue  # OUTREC: `outrec_plan`
+        if verb == "OPTION":
+            for word in _split_top_level(operands):
+                if word == "COPY":
+                    copy = True
+                elif not _record_limit(verb, word, limits) and not _ignored_operand(
+                    word, limits
+                ):
+                    raise UtilityGap(f"OPTION {operands} is not emulated")
+            continue
+        if verb in ("SORT", "MERGE"):
+            seen_sort = True
+            parts = _split_top_level(operands)
+            fields_operand = parts[0] if parts else ""
+            for extra in parts[1:]:
+                if not _record_limit(verb, extra, limits) and not _ignored_operand(
+                    extra, limits
+                ):
+                    raise UtilityGap(f"{verb} {operands}: {extra} is not emulated")
+            _no_semicolon_within(verb, fields_operand)
+            if fields_operand in ("FIELDS=COPY", "FIELDS=(COPY)"):
+                copy = True
+                continue
+            match = re.match(r"^FIELDS=\((?P<spec>[^)]*)\)$", fields_operand)
+            if match is None:
+                raise UtilityGap(f"{verb} {operands} is not emulated")
+            spec = match.group("spec")
+            fields = _KEY_RE.findall(spec)
+            if not fields or ",".join(
+                ",".join(f) for f in fields
+            ).upper() != spec.upper().replace(" ", ""):
+                raise UtilityGap(
+                    f"{verb} FIELDS=({spec}) uses a format other than CH, ZD or BI"
+                )
+            key = _record_key(
+                [(int(p), int(n), f.upper(), o.upper()) for p, n, f, o in fields]
+            )
+            continue
+        raise UtilityGap(f"{verb} is not emulated")
+    if not seen_sort and not copy:
+        raise UtilityGap("no SORT, MERGE or OPTION COPY statement")
+    return (
+        None if copy and key is None else key,
+        limits.get("SKIPREC", 0),
+        limits.get("STOPAFT"),
+        {name: limits[name] for name in _EXACT_COUNTS if name in limits},
+    )
+
+
+def sort_key(
+    statements: list[tuple[str, str]],
+) -> Callable[[bytes], tuple[Any, ...]] | None:
+    """The record key of a SORT/MERGE (None for a copy).
+
+    Raises:
+        UtilityGap: A control statement the emulation does not do.
+    """
+    return sort_plan(statements)[0]
+
+
+def _zoned(raw: bytes) -> int:
+    digits = raw.decode("latin-1")
+    sign = 1
+    last = digits[-1:] if digits else ""
+    if last in "pqrstuvwxy" and last:
+        sign = -1
+        digits = digits[:-1] + str("pqrstuvwxy".index(last))
+    try:
+        return sign * int(digits or "0")
+    except ValueError as exc:
+        raise UtilityGap(f"ZD sort key {raw!r} is not zoned decimal") from exc
+
+
+class _Descending:
+    __slots__ = ("value",)
+
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+    def __lt__(self, other: _Descending) -> bool:
+        return bool(other.value < self.value)  # type: ignore[operator]
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Descending) and other.value == self.value
+
+
+def _ch_value(raw: bytes, position: int, length: int) -> bytes:
+    """A CH key's bytes in EBCDIC order (records stay as they are).
+
+    Raises:
+        UtilityGap: The key holds a byte other than printable ASCII, X'00'
+            or X'FF'. Comparing such keys raw and the rest in EBCDIC would
+            give an order neither code has.
+    """
+    if raw.translate(None, _CHARACTER_BYTES):
+        shown = raw[:_SHOWN_KEY_BYTES].hex().upper()
+        more = "..." if len(raw) > _SHOWN_KEY_BYTES else ""
+        raise UtilityGap(
+            f"CH key {position},{length} holds non-character bytes "
+            f"(X'{shown}'{more}); EBCDIC order for them is not emulated; "
+            "declare the key as BI if it holds binary data"
+        )
+    return raw.translate(_EBCDIC_ORDER)
+
+
+def _record_key(
+    fields: list[tuple[int, int, str, str]],
+) -> Callable[[bytes], tuple[Any, ...]]:
+    def key(record: bytes) -> tuple[Any, ...]:
+        parts: list[object] = []
+        for position, length, form, order in fields:
+            # A key past the end of a short (blank-stripped) line reads blanks.
+            raw = record[position - 1 : position - 1 + length].ljust(length, b" ")
+            value: object
+            if form == "ZD":
+                value = _zoned(raw)
+            elif form == "BI":
+                value = int.from_bytes(raw, "big")
+            else:
+                value = _ch_value(raw, position, length)
+            parts.append(_Descending(value) if order == "D" else value)
+        return tuple(parts)
+
+    return key
+
+
+def line_framed(data: bytes, record_length: int | None) -> bool:
+    """Whether *data* is LINE SEQUENTIAL: newline-terminated records, none
+    longer than the LRECL when one is known (GnuCOBOL strips trailing
+    blanks, so lines may be shorter, #441)."""
+    if not data.endswith(b"\n"):
+        return False
+    if record_length is None:
+        return True
+    return all(len(line) <= record_length for line in data[:-1].split(b"\n"))
+
+
+def split_records(data: bytes, record_length: int | None) -> list[bytes]:
+    """The records of *data*: newline-framed lines (each keeping its newline)
+    when the data is LINE SEQUENTIAL, else LRECL-sized chunks. Framing that
+    cannot be told for certain is a gap, never a guess."""
+    if not data:
+        return []
+    if line_framed(data, record_length):
+        return [line + b"\n" for line in data[:-1].split(b"\n")]
+    if record_length:
+        if len(data) % record_length:
+            raise UtilityGap(
+                f"{len(data)} bytes is not a whole number of {record_length}-byte records"
+            )
+        return [data[i : i + record_length] for i in range(0, len(data), record_length)]
+    if b"\n" in data:
+        raise UtilityGap("records are neither newline-terminated nor of a known LRECL")
+    raise UtilityGap("record length unknown (no LRECL on the DD) for a sort")
+
+
+def _without_newline(
+    key: Callable[[bytes], tuple[Any, ...]],
+) -> Callable[[bytes], tuple[Any, ...]]:
+    """*key* over a line record, its newline dropped (a key reaching past a
+    short line reads blanks: see :func:`_record_key`)."""
+
+    def stripped(record: bytes) -> tuple[Any, ...]:
+        return key(record[:-1] if record.endswith(b"\n") else record)
+
+    return stripped
+
+
+def refit_records(data: bytes, from_length: int, to_length: int) -> bytes:
+    """*data*'s fixed *from_length* records, each padded with blanks or cut
+    to *to_length* (DFSORT's PAD=RC0 / TRUNC=RC0, #460). Line-sequential
+    data keeps its lines as they are."""
+    if not data or line_framed(data, from_length):
+        return data
+    return b"".join(
+        record[:to_length].ljust(to_length, b" ")
+        for record in split_records(data, from_length)
+    )
+
+
+def _check_exact_count(name: str, exact: dict[str, int], count: int) -> None:
+    if name in exact and exact[name] != count:
+        raise SortTerminated(
+            f"ICE047A: {name}={exact[name]} is an exact record count, but the "
+            f"sort has {count} records; DFSORT ends the step with RC 16 "
+            f"(code {name}=E{exact[name]} for an estimate)"
+        )
+
+
+_SYMBOL_RE = re.compile(r"^\s*([A-Za-z@#$][A-Za-z0-9@#$_-]*)\s*,\s*(.+?)\s*$")
+
+
+def _operand_end(line: str) -> int:
+    """Where the operand field of a control statement line ends: past its
+    label and operation (a remark may follow)."""
+    start = line.find(" ") if not line[:1].isspace() else 0
+    if start < 0:
+        return len(line)
+    rest = line[start:].lstrip()
+    first = rest.split(" ", 1)[0]
+    if first.upper() in _DFSORT_VERBS:
+        rest = rest[len(first) :].lstrip()
+    return len(line) - len(rest) + len(_operand_field(rest))
+
+
+def _replace_in_card(line: str, replace: Callable[[str], str], marked: bool) -> str:
+    """*line* with its symbols replaced in columns 1-71 (column 72 marks a
+    continuation, 73-80 are free); comment lines kept as they are. *marked*:
+    the line before had a nonblank column 72.
+
+    Raises:
+        UtilityGap: The replacement would move the columns a column-72
+            continuation reads, or push the operand field past column 71.
+    """
+    body = line[:71]
+    new = body if line.startswith("*") else _outside_quotes(body, replace)
+    if new == body:
+        return line
+    if marked or line[71:72].strip():
+        raise UtilityGap(
+            "a DFSORT symbol in a statement continued in column 72 is not "
+            "emulated (replacing it moves the columns)"
+        )
+    new = new.rstrip()
+    if len(new) > 71:
+        end = _operand_end(new)
+        if end > 71:
+            raise UtilityGap(
+                f"{new.strip()!r} runs past column 71 once symbols are replaced"
+            )
+        new = new[:end]  # only the remark ran past column 71
+    return new
+
+
+def apply_symnames(lines: list[str], symnames: list[str]) -> list[str]:
+    """*lines* with each DFSORT symbol a SYMNAMES DD defines (``NAME,p,l,f``,
+    ``NAME,p,l``) replaced by its position, length and format; comment lines
+    (``*``) and blank ones skipped. A symbol for a constant is a gap."""
+    symbols: dict[str, str] = {}
+    for raw in symnames:
+        line = raw[:80].rstrip()
+        if not line.strip() or line.lstrip().startswith("*"):
+            continue
+        match = _SYMBOL_RE.match(line)
+        if match is None:
+            raise UtilityGap(f"cannot read SYMNAMES statement {line.strip()!r}")
+        name, value = match.group(1).upper(), match.group(2).split()[0]
+        if not re.fullmatch(r"\d+,\d+(,[A-Z]{2})?", value.upper()):
+            raise UtilityGap(f"SYMNAMES {name}={value} is not emulated")
+        symbols[name] = value.upper()
+    if not symbols:
+        return lines
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9@#$_-])("
+        + "|".join(re.escape(n) for n in sorted(symbols, key=len, reverse=True))
+        + r")(?![A-Za-z0-9@#$_-])",
+        re.IGNORECASE,
+    )
+
+    def replace(text: str) -> str:
+        return pattern.sub(lambda m: symbols[m.group(1).upper()], text)
+
+    out: list[str] = []
+    marked = False
+    for line in lines:
+        out.append(_replace_in_card(line, replace, marked))
+        marked = bool(line[71:72].strip()) and not line.startswith("*")
+    return out
+
+
+def _constant(value: bytes) -> Callable[[bytes], bytes]:
+    def piece(_record: bytes) -> bytes:
+        return value
+
+    return piece
+
+
+def _field(start: int, length: int) -> Callable[[bytes], bytes]:
+    def piece(record: bytes) -> bytes:
+        return record[start - 1 : start - 1 + length].ljust(length, b" ")
+
+    return piece
+
+
+def outrec_plan(
+    statements: list[tuple[str, str]],
+) -> Callable[[bytes], bytes] | None:
+    """The record builder of an `OUTREC FIELDS=(...)` / `OUTREC BUILD=(...)`
+    statement, None without one.
+
+    Raises:
+        UtilityGap: An OUTREC item the emulation does not do.
+    """
+    found = [rest for verb, rest in statements if verb == "OUTREC"]
+    if not found:
+        return None
+    if len(found) > 1:
+        raise UtilityGap("more than one OUTREC statement")
+    operand = _operand_field(found[0])
+    match = re.match(r"^(?:FIELDS|BUILD)=\((?P<items>.*)\)$", operand, re.IGNORECASE)
+    if match is None:
+        raise UtilityGap(f"OUTREC {operand} is not emulated")
+    _no_semicolon_within("OUTREC", operand)
+    pieces: list[tuple[int | None, Callable[[bytes], bytes]]] = []
+    items = _split_top_level(match.group("items"), ",")
+    i = 0
+    while i < len(items):
+        raw = items[i].strip()
+        column: int | None = None
+        if re.fullmatch(r"\d+:.+", raw, re.DOTALL):
+            head, raw = raw.split(":", 1)
+            column = int(head)
+        item = raw.upper()
+        if re.fullmatch(r"\d*X", item):
+            count = int(item[:-1] or 1)
+            pieces.append((column, _constant(b" " * count)))
+            i += 1
+            continue
+        constant = re.fullmatch(r"(\d*)C'((?:[^']|'')*)'", raw, re.IGNORECASE)
+        if constant is not None:
+            times = int(constant.group(1) or 1)
+            text = constant.group(2).replace("''", "'")
+            value = text.encode("latin-1") * times
+            pieces.append((column, _constant(value)))
+            i += 1
+            continue
+        if item.isdigit() and i + 1 < len(items) and items[i + 1].strip().isdigit():
+            start, length = int(item), int(items[i + 1])
+            pieces.append((column, _field(start, length)))
+            i += 2
+            continue
+        raise UtilityGap(f"OUTREC item {items[i]!r} is not emulated")
+
+    def build(record: bytes) -> bytes:
+        out = b""
+        for column, piece in pieces:
+            if column is not None:
+                if column - 1 < len(out):
+                    raise UtilityGap(f"OUTREC column {column} overlaps an earlier item")
+                out = out.ljust(column - 1, b" ")
+            out += piece(record)
+        return out
+
+    return build
+
+
+def sort_data(
+    data: bytes,
+    statements: list[tuple[str, str]],
+    record_length: int | None,
+    out_length: int | None = None,
+) -> bytes:
+    """The sorted (or copied) records; with an OUTREC, rebuilt and fitted to
+    *out_length* (SORTOUT's LRECL) when known."""
+    key, skip, stop, exact = sort_plan(statements)
+    build = outrec_plan(statements)
+    if build is not None:
+        framed = bool(data) and line_framed(data, record_length)
+        ordered = sort_data(
+            data, [st for st in statements if st[0] != "OUTREC"], record_length
+        )
+        out: list[bytes] = []
+        for record in split_records(ordered, record_length):
+            if framed:
+                built = build(record.rstrip(b"\n"))
+                out.append(built.rstrip(b" ") + b"\n")
+            else:
+                built = build(record)
+                out.append(
+                    built[:out_length].ljust(out_length, b" ") if out_length else built
+                )
+        return b"".join(out)
+    if key is None and not skip and stop is None and not exact:
+        return data
+    records = split_records(data, record_length)
+    read = len(records) if stop is None else min(len(records), skip + stop)
+    _check_exact_count("SIZE", exact, read)
+    # SKIPREC= / STOPAFT= pick the input records before the sort (#463).
+    records = records[skip:] if stop is None else records[skip : skip + stop]
+    _check_exact_count("FILSZ", exact, len(records))
+    if key is None:
+        return b"".join(records)
+    if records and line_framed(data, record_length):
+        key = _without_newline(key)
+    # A stable sort, as DFSORT's EQUALS: equal keys keep their input order.
+    return b"".join(sorted(records, key=key))  # type: ignore[arg-type]

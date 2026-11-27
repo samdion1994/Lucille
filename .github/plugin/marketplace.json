@@ -1,0 +1,31 @@
+{
+  "name": "zlens",
+  "owner": {
+    "name": "Samuel Dion"
+  },
+  "metadata": {
+    "description": "zlens's GitHub Copilot plugin: exact COBOL, JCL and copybook analysis, and AI-assisted COBOL testing under GnuCOBOL."
+  },
+  "plugins": [
+    {
+      "name": "zlens",
+      "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye, and test COBOL programs under GnuCOBOL: the zlens MCP server (program briefs, callers, record layouts, value reach across job steps, lint, check_changes, the zlens mock runners) and the cobol-analysis, cobol-test, zlens-mock, zlens-mock-setup and zlens-floorplan skills.",
+      "version": "1.0.0",
+      "source": "./",
+      "author": {
+        "name": "Samuel Dion"
+      },
+      "homepage": "https://github.com/Landparty/zlens",
+      "license": "AGPL-3.0-or-later",
+      "keywords": [
+        "cobol",
+        "jcl",
+        "mainframe",
+        "copybook",
+        "static-analysis",
+        "testing",
+        "mcp"
+      ]
+    }
+  ]
+}
