@@ -706,23 +706,28 @@ lu cobol analyze lineage tests/cobol/samples/lineage/WRITER.cbl --field WS-FEE
   "datasets": [],
   "hits": [
     {
-      "program": null,
-      "field": "ACCOUNT.BALANCE",
-      "node_kind": "table",
-      "derived": true,
-      "confidence": "opaque",
+      "program": "WRITER",
+      "field": "OUT-REC.OUT-FEE",
+      "node_kind": "item",
+      "derived": false,
+      "confidence": "exact",
       "path": [
         {
           "program": "WRITER",
-          "node": "call:SUBPGM#2@0+7",
-          "kind": "call",
-          "line": 40,
+          "node": "OUT-REC.OUT-FEE",
+          "kind": "move",
+          "line": 38,
+          "statement": "MOVE",
+          "confidence": "exact"
+        }
+      ]
+    },
 ...
 ```
 
 ## `lu cobol analyze diff`
 
-Compares two versions of a program by behaviour: what changed, not which lines moved.
+Compares two versions of a program (here, `WRITER.cbl` and `READER.cbl`) by behaviour: what changed, not which lines moved.
 
 ```bash
 lu cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/samples/lineage/READER.cbl

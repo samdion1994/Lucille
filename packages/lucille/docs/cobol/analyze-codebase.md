@@ -442,7 +442,7 @@ lu cobol analyze unused tests/cobol/samples/lineage --jcl examples/jcl/lineage
 Follows a field across programs, tables and datasets and lists everything its value reaches (or comes from, with `--direction backward`).
 
 ```bash
-lu cobol analyze field-impact WS-FEE tests/cobol/samples/lineage
+lu cobol analyze field-impact WS-FEE tests/cobol/samples/lineage --jcl examples/jcl/lineage
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-38:
@@ -473,20 +473,34 @@ lu cobol analyze field-impact WS-FEE tests/cobol/samples/lineage
     "WRITER"
   ],
   "tables": [],
-  "datasets": [],
+  "datasets": [
+    "FEEJOB/&&FEES",
+    "PROD.FEE.SUMMARY"
+  ],
   "hits": [
     {
-      "program": "READER",
-      "field": "console:SYSOUT@0+7",
-      "node_kind": "port",
+      "program": null,
+      "field": "FEEJOB/&&FEES@19+7",
+      "node_kind": "dataset",
       "derived": false,
       "confidence": "exact",
       "path": [
         {
-          "program": "READER",
-          "node": "console:SYSOUT@0+7",
-          "kind": "display",
-          "line": 35,
+          "program": "WRITER",
+          "node": "OUT-REC.OUT-FEE",
+          "kind": "move",
+          "line": 38,
+          "statement": "MOVE",
+          "confidence": "exact"
+        },
+        {
+          "program": "WRITER",
+          "node": "file:OUTFILE@19+7",
+          "kind": "write",
+          "line": 39,
+          "statement": "WRITE",
+          "confidence": "exact"
+        },
 ...
 ```
 
