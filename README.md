@@ -9,7 +9,7 @@
 
 Need to parse a COBOL program, maybe check if a variable is used, or need to see if your changes might break something? **Lucille will always be willing to help.**
 
-Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse, lint, analyze and check programs, generate test data from copybooks, mock dependencies and run tests. 
+Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse, lint, analyze and check programs, generate test data from copybooks, mock dependencies and run tests. Everything runs purely on your own system—no external servers, cloud services, or data leaving your machine.
 
 But mostly, **it is a passion project**.
 
