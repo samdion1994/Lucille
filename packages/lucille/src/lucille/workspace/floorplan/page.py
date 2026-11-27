@@ -419,6 +419,26 @@ VIEWER_TEXT += [
     ),
 ]
 
+#: lucille' own logo (Lucille, the maintainer's dog, ``brand/``) in the header
+#: and the browser tab. floorplan's white logo stays on the "Made with
+#: Floorplan" credit of an exported map, the only mark the viewer still inverts
+#: on the light theme.
+BRAND = Path(__file__).parent / "brand"
+VIEWER_TEXT += [
+    (
+        ':root[data-theme="light"] .mark { filter: invert(1); }',
+        ':root[data-theme="light"] #madewith .mark { filter: invert(1); }',
+    ),
+    (
+        '<img class="mark" src="__FLOORPLAN_LOGO__" alt="Floorplan" title="Floorplan">',
+        '<img class="mark" src="__LUCILLE_LOGO__" alt="Lucille" title="Lucille">',
+    ),
+    (
+        "const logo = $('.brand .mark').cloneNode();",
+        "const logo = $('.brand .mark').cloneNode(); logo.src = '__FLOORPLAN_LOGO__';",
+    ),
+]
+
 
 def viewer_template() -> str:
     """floorplan's viewer page with :data:`VIEWER_TEXT` applied."""
@@ -517,8 +537,8 @@ def with_notices(page: str) -> str:
     return page[: found.end()] + notices() + page[found.end() :]
 
 
-def _data_uri(name: str) -> str:
-    data = base64.b64encode((ASSETS / name).read_bytes()).decode()
+def _data_uri(path: Path) -> str:
+    data = base64.b64encode(path.read_bytes()).decode()
     return f"data:image/png;base64,{data}"
 
 
@@ -577,8 +597,9 @@ def render_page(graph: dict[str, Any], server: dict[str, Any] | None = None) -> 
         ),
         ("/*__FONTS__*/", _font_css()),
         ("__FLOORPLAN_TITLE__", title),
-        ("__FLOORPLAN_LOGO__", _data_uri("logo.png")),
-        ("__FLOORPLAN_FAVICON__", _data_uri("favicon.png")),
+        ("__LUCILLE_LOGO__", _data_uri(BRAND / "logo.png")),
+        ("__FLOORPLAN_LOGO__", _data_uri(ASSETS / "logo.png")),
+        ("__FLOORPLAN_FAVICON__", _data_uri(BRAND / "favicon.png")),
         ("<!--__UI_EXTENSIONS__-->", _ui_scripts()),
         ("/*__FLOORPLAN_DATA__*/null", script_json(graph)),
     ]
