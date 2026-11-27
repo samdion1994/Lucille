@@ -1,4 +1,4 @@
-GnuCOBOL 3.2 for Windows, downloaded by `lucille mock setup` so tests run
+GnuCOBOL 3.2 for Windows, downloaded by `lu mock setup` so tests run
 without Docker.
 
 It is Arnold Trembley's MinGW build GC32-BDB, the build the Chocolatey

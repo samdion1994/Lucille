@@ -113,7 +113,7 @@ def test_generate_with_data_missing_copybook_gets_actionable_hint(
     tmp_path, capsys, monkeypatch
 ):
     """`--with-data` resolves the program's layout before the expansion
-    gate runs, and lucille cobol wraps the not-found error -- the hint
+    gate runs, and lu cobol wraps the not-found error -- the hint
     must still be appended there."""
     monkeypatch.chdir(tmp_path)
     cbl, cut = _copy_bearing_pair(tmp_path, with_copybook=False)
@@ -141,7 +141,7 @@ def test_dclgen_and_include_folders_are_searched_by_default(tmp_path):
 
 def test_hint_names_a_file_the_search_cannot_match(tmp_path):
     """A mainframe export spelled `gttlbi0a.copy`: wrong case and an
-    extension lucille cobol never tries, so no search path finds it."""
+    extension lu cobol never tries, so no search path finds it."""
     from lucille.cobol.api import CopybookNotFoundError
 
     (tmp_path / "copylib").mkdir()
@@ -177,7 +177,7 @@ def test_hint_stays_one_line_when_nothing_looks_like_the_member(tmp_path):
 
 
 def test_system_copybooks_follow_the_users_own_paths(tmp_path):
-    """CICS's DFHAID / DFHBMSCA ship with lucille mock: an application export
+    """CICS's DFHAID / DFHBMSCA ship with lu mock: an application export
     never holds them, so ORDINQ's `COPY DFHAID` refused the whole suite
     (stress test 2026-11-02). They come last, so the user's copy wins."""
     from lucille.mock.project.discovery import (

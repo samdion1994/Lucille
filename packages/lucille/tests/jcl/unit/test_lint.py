@@ -1,4 +1,4 @@
-"""lucille jcl lint: rules, severities, configuration and the runner."""
+"""lu jcl lint: rules, severities, configuration and the runner."""
 
 from pathlib import Path
 
@@ -277,7 +277,7 @@ class TestSarifRuleDescriptorsIssue88:
 #
 # A rule code in ``select``, ``ignore`` or a ``severity`` key of ``[jcl.lint]``,
 # or in ``--select`` / ``--ignore``, was only uppercased: a typo in ``select``
-# ran no rule at all and ``lucille jcl lint`` reported ``OK`` with exit 0.
+# ran no rule at all and ``lu jcl lint`` reported ``OK`` with exit 0.
 
 _JOB_3 = (
     "//J1       JOB  1\n"

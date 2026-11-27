@@ -1,7 +1,7 @@
 ---
 type: Invariants
 title: Key Invariants
-description: 20 non-obvious behaviors in lucille jcl that cause contributor bugs; read before touching any parsing code.
+description: 20 non-obvious behaviors in lu jcl that cause contributor bugs; read before touching any parsing code.
 tags: [invariants, gotchas, development]
 timestamp: 2026-10-29T00:00:00Z
 ---

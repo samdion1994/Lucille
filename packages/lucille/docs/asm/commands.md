@@ -1,21 +1,21 @@
 # HLASM commands
 
-Every `lucille asm` command.
+Every `lu asm` command.
 
 [Back to the HLASM index](README.md) · [All commands](../README.md)
 
-## `lucille asm`
+## `lu asm`
 
-Shows the verbs of `lucille asm`.
+Shows the verbs of `lu asm`.
 
 ```bash
-lucille asm --help
+lu asm --help
 ```
 
 **Output:**
 
 ```text
-usage: lucille asm <verb> [options]
+usage: lu asm <verb> [options]
 
 HLASM: parse, deps
 
@@ -24,15 +24,15 @@ HLASM: parse, deps
   lint     Not yet supported
   analyze  Not yet supported
 
-Run `lucille asm <verb> --help` for a verb's flags.
+Run `lu asm <verb> --help` for a verb's flags.
 ```
 
-## `lucille asm parse`
+## `lu asm parse`
 
 Parses an HLASM source file and prints its sections, macros and statements as JSON.
 
 ```bash
-lucille asm parse tests/cobol/samples/mixed/DATERTN.asm
+lu asm parse tests/cobol/samples/mixed/DATERTN.asm
 ```
 
 **Input:** [`tests/cobol/samples/mixed/DATERTN.asm`](../../tests/cobol/samples/mixed/DATERTN.asm), lines 1-10:
@@ -80,12 +80,12 @@ DATECONV DS    0H
 ...
 ```
 
-## `lucille asm deps`
+## `lu asm deps`
 
 Lists what an assembler program depends on: called programs, copy members and macros.
 
 ```bash
-lucille asm deps tests/cobol/samples/mixed/DATERTN.asm
+lu asm deps tests/cobol/samples/mixed/DATERTN.asm
 ```
 
 **Output:**
@@ -118,36 +118,36 @@ lucille asm deps tests/cobol/samples/mixed/DATERTN.asm
 ...
 ```
 
-Each entry ends with `"warnings"`: what the parse could not take into account, such as a macro left unexpanded. Each warning is also printed to stderr as `lucille asm deps: warning: <file>: <message>`, and any warning makes the command exit 1, because the list may miss dependencies those statements held.
+Each entry ends with `"warnings"`: what the parse could not take into account, such as a macro left unexpanded. Each warning is also printed to stderr as `lu asm deps: warning: <file>: <message>`, and any warning makes the command exit 1, because the list may miss dependencies those statements held.
 
-## `lucille asm lint`
+## `lu asm lint`
 
 Reserved: HLASM has no linter yet, so this prints a usage error and exits with 2.
 
 ```bash
-lucille asm lint tests/cobol/samples/mixed/DATERTN.asm
+lu asm lint tests/cobol/samples/mixed/DATERTN.asm
 ```
 
 **Output:**
 
 ```text
-lucille asm lint: error: not yet supported for HLASM
+lu asm lint: error: not yet supported for HLASM
 ```
 
 Exit code: 2.
 
-## `lucille asm analyze`
+## `lu asm analyze`
 
 Reserved: HLASM has no analyzers yet, so this prints a usage error and exits with 2.
 
 ```bash
-lucille asm analyze tests/cobol/samples/mixed/DATERTN.asm
+lu asm analyze tests/cobol/samples/mixed/DATERTN.asm
 ```
 
 **Output:**
 
 ```text
-lucille asm analyze: error: not yet supported for HLASM
+lu asm analyze: error: not yet supported for HLASM
 ```
 
 Exit code: 2.

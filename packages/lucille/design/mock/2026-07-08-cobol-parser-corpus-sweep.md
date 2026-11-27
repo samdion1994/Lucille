@@ -1,30 +1,30 @@
-# Sweeping the lucille cobol example folder through lucille mock
+# Sweeping the lu cobol example folder through lu mock
 
 *2026-07-08*
 
 ## What this is
 
-The sibling **lucille cobol** project ships a large example corpus under
+The sibling **lu cobol** project ships a large example corpus under
 `examples/cobol/`: the public-domain **NIST COBOL-85 validation suite**
 (459 `.CBL` programs) plus 24 real-world IBM/GnuCOBOL programs under
 `examples/cobol/shamrice/`. This is a ready-made, unmodified, real-world
-COBOL corpus, so it is a good stress test for lucille mock end to end:
+COBOL corpus, so it is a good stress test for lu mock end to end:
 `generate` a starter `.cut`, then `run` it (splice → compile with GnuCOBOL
 in the `lucille-cobc` container → execute → assert).
 
 This note records what happened, the taxonomy of what blocks a clean mock,
 and the curated set of programs that now pass end to end (committed under
 `examples/mock/nist-cobol85/`). Numbers are from GnuCOBOL 3.2.0 in the container
-and lucille cobol at the commit vendored alongside this sweep.
+and lu cobol at the commit vendored alongside this sweep.
 
 ## Headline
 
-- **NIST (459 programs).** `lucille mock generate` produces a `.cut` for
+- **NIST (459 programs).** `lu mock generate` produces a `.cut` for
   **187**; of those, **155** contain at least one mockable boundary. Run
   through the full GnuCOBOL pipeline with their *auto-generated* scaffold,
   **2** pass, **150** are refused, **3** fail to build/run.
 - **shamrice (24 programs).** **20** are refused at `generate` because
-  lucille cobol drops AST content on the extended constructs these programs
+  lu cobol drops AST content on the extended constructs these programs
   use; the remaining 4 have no mockable boundary (3) or hit SORT/MERGE at
   run (1).
 - **Curated result.** Four NIST programs, hand-finished into passing
@@ -33,7 +33,7 @@ and lucille cobol at the commit vendored alongside this sweep.
   (`tests/mock/integration/test_nist_cobol85_examples.py`). All compile and run
   for real under GnuCOBOL.
 
-The low clean-pass rate is *not* a lucille mock defect — every refusal is a
+The low clean-pass rate is *not* a lu mock defect — every refusal is a
 loud, correct fail-closed. The corpus is simply hostile to boundary mocking
 for the reasons below, and the auto-scaffold is a starter, not a finished
 test.
@@ -63,12 +63,12 @@ test.
 
 ## Root causes (the useful part)
 
-### 1. `PARSE_WARNING` — lucille cobol drops AST content (dominant blocker)
+### 1. `PARSE_WARNING` — lu cobol drops AST content (dominant blocker)
 
 222 of 459 NIST programs and 20 of 24 shamrice programs are refused before
-lucille mock does anything, because lucille cobol emits a parse warning that it
+lu mock does anything, because lu cobol emits a parse warning that it
 skipped tokens ("Unparsed tokens starting at 'X' … content dropped from the
-AST"). lucille mock **fail-closes** on this: splicing an AST that is missing
+AST"). lu mock **fail-closes** on this: splicing an AST that is missing
 program behavior would silently drop that behavior from the test.
 
 The constructs that trip it, counted across the shamrice corpus:
@@ -83,16 +83,16 @@ The constructs that trip it, counted across the shamrice corpus:
 | `SECURE`,`TIMEOUT`,`AUTO-SKIP`,`NO-ECHO`,`UPPER` | 1 each | extended `ACCEPT` clauses |
 | `INITIATE`,`TERMINATE` | 1 each | Report Writer |
 
-This is a **lucille cobol coverage gap**, not a lucille mock one; it is written
-up on the lucille cobol side in `reports/cobol-parser-example-parse-gaps.md`.
-It caps how much of a real-world GnuCOBOL corpus lucille mock can reach today.
+This is a **lu cobol coverage gap**, not a lu mock one; it is written
+up on the lu cobol side in `reports/cobol-parser-example-parse-gaps.md`.
+It caps how much of a real-world GnuCOBOL corpus lu mock can reach today.
 
 ### 2. CCVS print fall-through — why the auto-scaffold gets refused
 
 Every NIST program *is* the CCVS85 self-checking harness: it OPENs a
 `PRINT-FILE`, runs its feature tests, and WRITEs a formatted pass/fail
 report, and paragraphs **fall through** into that reporting machinery.
-`lucille mock generate` emits one test case per paragraph mocking only that
+`lu mock generate` emits one test case per paragraph mocking only that
 paragraph's own boundaries — so a CALL-test paragraph that falls through
 into the shared `WRT-LN` / `PRINT-DETAIL` paragraphs reaches a `WRITE` the
 test case does not mock, and the run is correctly refused with
@@ -122,16 +122,16 @@ examples show:
 ### 4. Subprograms compiled as a main (`IC109A`, `IC110A`)
 
 These declare `PROCEDURE DIVISION USING …` — they are *called* subprograms,
-not mains. lucille mock builds the program under test with `cobc -x` (an
+not mains. lu mock builds the program under test with `cobc -x` (an
 executable), and GnuCOBOL rejects that: *"executable program requested but
 PROCEDURE/ENTRY has USING clause."* A program with a `USING` procedure
 header can only be the *target* of a mocked CALL, not the top-level program
-under test. Worth a clearer up-front refusal in lucille mock rather than a raw
+under test. Worth a clearer up-front refusal in lu mock rather than a raw
 `cobc` error surfaced as a build failure — noted as a follow-up.
 
 ## Reproducing
 
 `generate` is parse-only (no Docker); the full pipeline needs the
-`lucille-cobc` container (`lucille mock setup`). The measurement harness used
+`lucille-cobc` container (`lu mock setup`). The measurement harness used
 here is the same shape as `scripts/mock/corpus_sweep.py`, pointed at
 `../cobol-parser/examples/cobol`.

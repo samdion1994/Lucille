@@ -1,4 +1,4 @@
-"""lucille cobol parse: paths, errors, flags and subcommand dispatch."""
+"""lu cobol parse: paths, errors, flags and subcommand dispatch."""
 
 import json
 import os
@@ -152,7 +152,7 @@ class TestCLIErrorHandling:
             # refused with exit 1. These bytes decode to no program at all,
             # so the parse collects errors and the CLI exits 2 -- still
             # non-zero, now for the right reason.
-            with patch("sys.argv", ["lucille cobol", fname]):
+            with patch("sys.argv", ["lu cobol", fname]):
                 buf = StringIO()
                 with patch("sys.stdout", buf):
                     with pytest.raises(SystemExit) as exc_info:
@@ -170,7 +170,7 @@ class TestCLIErrorHandling:
             # Empty file parses to a minimal program — should not crash, but
             # the parse collects an error so the CLI must exit non-zero
             # (2026-07-07 audit C7: no more exit 0 on an errored parse).
-            with patch("sys.argv", ["lucille cobol", fname]):
+            with patch("sys.argv", ["lu cobol", fname]):
                 buf = StringIO()
                 with patch("sys.stdout", buf):
                     with pytest.raises(SystemExit) as exc_info:

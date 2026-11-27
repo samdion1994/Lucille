@@ -1,4 +1,4 @@
-# lucille mock — Silent-Gaps Audit Follow-Up — 2026-08-01
+# lu mock — Silent-Gaps Audit Follow-Up — 2026-08-01
 
 Date: 2026-08-01
 Status: re-verification + targeted fixes (this document records what was
@@ -9,7 +9,7 @@ checked, what was fixed in this pass, and what remains open)
 ## Scope and method
 
 The user asked for an audit to make sure the project has no silent gaps —
-places where lucille mock produces a wrong-but-plausible result, or drops
+places where lu mock produces a wrong-but-plausible result, or drops
 information, without any warning. Two prior audits already exist:
 
 - [`docs/mock/2026-07-06-real-world-readiness-audit.md`](2026-07-06-real-world-readiness-audit.md)
@@ -105,7 +105,7 @@ condensed result.
 | 5.2 | `format_junit_xml` crashed on control characters | **FIXED** — `_xml_safe` escapes XML-illegal characters |
 | 5.3 | No timing anywhere (JUnit/JSON reports) | **STILL OPEN** — see Part 3 |
 | 5.4 | Duplicate case IDs silently corrupted a result; orphan END silently dropped | **FIXED in this session** — see Part 2 |
-| 6.1 | lucille cobol unpinned in CI | **FIXED** — pinned to an exact 40-char commit SHA in both CI jobs and `pyproject.toml` |
+| 6.1 | lu cobol unpinned in CI | **FIXED** — pinned to an exact 40-char commit SHA in both CI jobs and `pyproject.toml` |
 | 6.2 | No linter/formatter/type-checker | **FIXED** — ruff + black + mypy configured and enforced in CI (pre-commit hooks still absent, minor) |
 | 6.3 | No coverage threshold | **FIXED** — `--cov-fail-under=83` in `pyproject.toml` |
 | 6.4 | Stale corpus sweep; regex-scrapes CLI stdout | **PARTIAL** — sweep re-run and current (34/34 clean); the regex-scraping architecture itself is unchanged and the sweep is already ~2 weeks behind the latest lucille.cobol pin bump — same failure mode, recurring |
@@ -185,7 +185,7 @@ Test: `test_provider_while_before_each_still_open_is_a_parse_error` in
 
 ### C. CLI: report-file writes no longer crash on a bad target path
 
-Confirms and fixes the second half of 4.9. `lucille mock run`'s five optional
+Confirms and fixes the second half of 4.9. `lu mock run`'s five optional
 output files (`--junit-xml`, `--json-report`, `--coverage-json`,
 `--coverage-out`, `--trace-json`) all shared the same unguarded
 `Path(target).write_text(...)` pattern — a bad parent directory raised a
@@ -193,7 +193,7 @@ raw traceback *after* an otherwise fully successful compile-and-run,
 discarding the real pass/fail result the user was waiting on. All five
 sites now route through one new `_write_report_file(flag, target, content)`
 helper that catches `OSError` and prints a clean, consistent message
-instead (`lucille mock run: could not write --junit-xml to <path>: <error>`),
+instead (`lu mock run: could not write --junit-xml to <path>: <error>`),
 matching the existing style of `_check_input_files`'s upfront path checks.
 The run's own exit code is unaffected by a report-write failure — it still
 reflects the actual test outcome, not whether a report file happened to be

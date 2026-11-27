@@ -1,4 +1,4 @@
-"""change_scope (``lucille.workspace.agent.tools.scope``) and ``lucille cobol analyze change-scope``."""
+"""change_scope (``lucille.workspace.agent.tools.scope``) and ``lu cobol analyze change-scope``."""
 
 from __future__ import annotations
 
@@ -348,7 +348,7 @@ class TestChangeScope:
 
 
 def _run(argv: list[str]) -> int:
-    """``lucille cobol analyze <argv>`` through the controller."""
+    """``lu cobol analyze <argv>`` through the controller."""
     try:
         return lucille_main(["cobol", "analyze", *argv])
     except SystemExit as exc:

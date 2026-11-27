@@ -1,7 +1,7 @@
 ---
 type: Module
 title: Repository scan (connections database)
-description: lucille.scan -- `lucille scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
+description: lucille.scan -- `lu scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only] [--no-progress]` discovers COBOL, copybooks, JCL, PL/I, HLASM, REXX and definition members (CSD, BMS, DDL, DBD, PSB) in a repository, extensionless members by content, extracts the connections between them (calls, includes, executes, datasets, SQL tables and statements, files, CICS files, IMS databases and segments, MQ), resolves target names against the scanned files, joins COBOL files to JCL datasets, and writes one SQLite database, rebuilt or updated incrementally.
 tags: [scan, connections, sqlite, calls, includes, executes, datasets, sql, files, ims, rexx, incremental, resolution, landparty]
 timestamp: 2026-11-24T22:00:00Z
 ---
@@ -16,15 +16,15 @@ confidences follow its extractors, so the backend can read the rows as they
 are.
 
 ```text
-lucille scan <repo> [--db FILE]               # default ./lucille-connections.db, rebuilt
-lucille scan <repo> [--db FILE] --incremental # re-extract only what changed
-lucille scan <repo> --jobs N                  # N extraction processes (default: CPUs, max 16)
-lucille scan <repo> --suffix-only             # skip extensionless members
-lucille scan <repo> --no-progress             # no percent-complete line on stderr
+lu scan <repo> [--db FILE]               # default ./lucille-connections.db, rebuilt
+lu scan <repo> [--db FILE] --incremental # re-extract only what changed
+lu scan <repo> --jobs N                  # N extraction processes (default: CPUs, max 16)
+lu scan <repo> --suffix-only             # skip extensionless members
+lu scan <repo> --no-progress             # no percent-complete line on stderr
 ```
 
 While it runs, the command shows how far it has got on stderr
-(`lucille scan:  45% extracting (340/745 files)`), so a long scan does not
+(`lu scan:  45% extracting (340/745 files)`), so a long scan does not
 look stuck. Exit 0 when the database was written (files that failed to parse are
 recorded, not fatal), 2 for a usage error or a database that cannot be
 written. The command prints a short summary: files by kind, the mode
@@ -71,7 +71,7 @@ through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `Progre
 | `traits.py` | How a COBOL program is started, recorded on its file (`files.traits_json`, kept in `extract_json`): `cics` (its EXEC CICS commands, the quoted 1-4 character `RETURN` / `START TRANSID` literals, `pseudo_conversational`), `ims` (an unqualified `GU` / `GN` and an unqualified `ISRT` / `PURG` on the first USING operand of an entry, the I/O PCB: it converses with IMS/TM; DL/I batch, whose first PCB is a database PCB, never sends an unqualified ISRT), `mq` (`MQGET`, `MQCB` + `MQCTL` or `MQSUB`: it consumes a queue). From the opening paragraph (`opening`: `PROCEDURE DIVISION` to the second paragraph, comments left out): `cics.startup` (CICS start-up code: an IF/WHEN/EVALUATE testing EIBCALEN or DFHCOMMAREA, `receive`, `return_transid`; a HANDLE ABEND or MOVE DFHCOMMAREA is none; DECLARATIVES skipped; free format read) and `entries` (its `ENTRY 'name'` statements). Only the traits a program has; a trait that raises costs only the traits. |
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
 | `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. |
-| `map_cli.py` | `lucille entry-points` and `lucille call-tree` (below). |
+| `map_cli.py` | `lu entry-points` and `lu call-tree` (below). |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
 
 ## Schema
@@ -172,7 +172,7 @@ variable nothing answers to). Unresolved rows are kept.
 | each segment a DL/I call (`CBLTDLI`, `AIBTDLI`, EXEC DLI) names | `uses_ims_segment` | segment | 0.8 | `dli_function_code`, `dli_function_category` (`read`, `write`, `mixed`...), `pcb_name` |
 | PL/I PLITDLI segment arguments | `uses_ims_segment` | segment | 0.8 | |
 | `EXEC PGM=X` | `executes` | program | 0.95 | `step` |
-| `EXEC PGM=*.STEP.DD` (an earlier step's DD; `lucille.jcl.api.resolve_backward_reference`, which follows a DD whose DSN is itself `*.STEP.DD` / `*.DD`, as `lucille jcl deps` does; `ddname` is the DD the PGM names, `dataset` the one at the end of the chain) | `executes` (its member) / `depends_on_dataset` (no literal member) | program / dataset | 0.95 | `program_ref`, `ddname`, `dataset` |
+| `EXEC PGM=*.STEP.DD` (an earlier step's DD; `lucille.jcl.api.resolve_backward_reference`, which follows a DD whose DSN is itself `*.STEP.DD` / `*.DD`, as `lu jcl deps` does; `ddname` is the DD the PGM names, `dataset` the one at the end of the chain) | `executes` (its member) / `depends_on_dataset` (no literal member) | program / dataset | 0.95 | `program_ref`, `ddname`, `dataset` |
 | JOBLIB DD and its concatenation | `depends_on_dataset` | dataset | 0.8 | `job_level`, `ddname: JOBLIB` |
 | `EXEC X` (a PROC) | `includes` | proc | 0.9 | `is_proc_target`, `step`, `instream` |
 | programs inside an expanded PROC | `executes` | program | 0.9 | `step` (`STEP.PROCSTEP`), `proc`, `via` |
@@ -294,13 +294,13 @@ process), an unchanged incremental scan about 4 s.
 ## Entry points and call trees
 
 ```text
-lucille entry-points [--db FILE] [--kind K]... [--format text|json]
-lucille call-tree NAME... | --all [--kind K]... [--db FILE] [--depth N] [--summary] [--format text|json]
+lu entry-points [--db FILE] [--kind K]... [--format text|json]
+lu call-tree NAME... | --all [--kind K]... [--db FILE] [--depth N] [--summary] [--format text|json]
 ```
 
-`lucille scan` stores the entry points and their trees itself (`entry_points`,
+`lu scan` stores the entry points and their trees itself (`entry_points`,
 `flow_nodes`, `entry_point_members` above). The two commands print them,
-computed again from the files and connections of the database `lucille scan`
+computed again from the files and connections of the database `lu scan`
 wrote (default `./lucille-connections.db`) with the same functions; they never
 scan. They port the LandParty backend's
 `src/utils/entry_point_detector.py` (which programs are entry points) and

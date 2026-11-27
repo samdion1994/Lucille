@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for the lucille cobol test suite."""
+"""Shared pytest fixtures for the lu cobol test suite."""
 
 from collections.abc import Callable
 from pathlib import Path

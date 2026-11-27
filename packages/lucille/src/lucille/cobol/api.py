@@ -361,7 +361,7 @@ __getattr__, __dir__ = _lazy_exports(globals(), _LAZY, dir_globals=False)
 
 
 __all__ = [
-    # The command line: `lucille cobol <verb>` and its verbs' help
+    # The command line: `lu cobol <verb>` and its verbs' help
     "main",
     "command_help",
     # The command line, for the commands lucille.workspace adds to it (in

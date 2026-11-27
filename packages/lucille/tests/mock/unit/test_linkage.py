@@ -578,7 +578,7 @@ def test_fallback_fills_every_scenario_once_issue_275(calcsub):
             "LK-PARMS.LK-TAX",
             "LK-PARMS.LK-RC",
         ]
-    # Already filled (a newer lucille cobol does it itself): left alone.
+    # Already filled (a newer lu cobol does it itself): left alone.
     again = add_entry_parameters(out, str(calcsub / "CALCSUB.cbl"), None)
     assert len(again["scenarios"][0]["expectations"]) == 2
 

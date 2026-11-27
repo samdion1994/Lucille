@@ -142,7 +142,7 @@ class TestShortChangeStampDeckParsesWarningFree:
     whose statement ended exactly on column 72 used to warn ``dropped
     mid-token`` even though column 73 was never anything but the stamp, and
     a single warning is enough for a downstream consumer to refuse the
-    program outright (lucille mock refuses fail-closed on any
+    program outright (lu mock refuses fail-closed on any
     ``ParseResult.warnings`` entry). Pins the end-to-end outcome: no
     warnings, and the AST still holds what the source really said."""
 

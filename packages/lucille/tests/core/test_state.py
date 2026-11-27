@@ -1,4 +1,4 @@
-"""lucille.core.state: the per-user state layout, eviction and `lucille cache` (#66)."""
+"""lucille.core.state: the per-user state layout, eviction and `lu cache` (#66)."""
 
 from __future__ import annotations
 

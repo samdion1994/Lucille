@@ -1,4 +1,4 @@
-"""``lucille jcl deps``: the programs and PROCs each job runs.
+"""``lu jcl deps``: the programs and PROCs each job runs.
 
 :func:`deps` is the library call; :func:`deps_main` its command line, whose
 JSON is one object for one file and a list for several.
@@ -22,7 +22,7 @@ that names no earlier DD, or a dataset without a member, stays out of
 
 A launcher step (IKJEFT01/1A/1B, DFSRRC00/02, BPXBATCH) also runs the
 programs :func:`~.program_profiles._launched.step_launched_programs` reads,
-which go in ``programs`` beside the launcher, as ``lucille scan`` records
+which go in ``programs`` beside the launcher, as ``lu scan`` records
 them; each find, REXX execs too, is listed in ``launched_programs``. A TSO
 step whose commands are in a ``SYSTSIN`` dataset, and that runs nothing
 else known, gets a ``warnings`` entry.
@@ -92,7 +92,7 @@ def _reference_warning(found: dict[str, Any]) -> str:
 
 def _is_named(launched: LaunchedProgram) -> bool:
     """Whether a launched program has a name a library could hold, as
-    ``lucille scan`` keeps them: not an IMS ``PARM`` symbol left unresolved
+    ``lu scan`` keeps them: not an IMS ``PARM`` symbol left unresolved
     (``&PGM``), nor the last part of a BPXBATCH path that is no member name
     (``/u/bin/my-tool``)."""
     if launched.via == "PARM":
@@ -130,7 +130,7 @@ def _launched_by(step: Step) -> tuple[list[dict[str, Any]], list[str]]:
 
 def _command_dataset(dd: DDStatement) -> str | None:
     """The dataset a ``SYSTSIN`` DD reads its commands from, or None when it
-    names none, as ``lucille scan`` reads it: in-stream data (even empty),
+    names none, as ``lu scan`` reads it: in-stream data (even empty),
     ``DUMMY``, ``NULLFILE``, a backward reference or a temporary dataset."""
     dsn = (dd.dataset_name or "").strip().upper()
     if not dsn or dsn == "NULLFILE" or dsn.startswith(("*.", "&&")):
@@ -255,8 +255,8 @@ def _build_parser(prog: str) -> argparse.ArgumentParser:
     return parser
 
 
-def deps_main(argv: list[str], prog: str = "lucille jcl deps") -> int:
-    """``lucille jcl deps FILE...``: JSON on stdout; exit 0, or 2 when a file is
+def deps_main(argv: list[str], prog: str = "lu jcl deps") -> int:
+    """``lu jcl deps FILE...``: JSON on stdout; exit 0, or 2 when a file is
     missing or does not parse. May raise ``SystemExit`` from argument
     parsing."""
     args = _build_parser(prog).parse_args(argv)

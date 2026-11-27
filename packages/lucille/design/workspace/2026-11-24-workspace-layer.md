@@ -6,7 +6,7 @@ Revised with slice 2 (see "Revisions" at the end).
 ## Why
 
 `lucille.cobol` is the COBOL package, but it also holds the work that spans a
-whole checkout and several languages: the agent tools behind `lucille mcp` and
+whole checkout and several languages: the agent tools behind `lu mcp` and
 the question commands (they read JCL, PL/I, HLASM and the definitions as well
 as COBOL), and the shared verbs `ask`, `init`, `defs` and `config` that the
 controller hands to the cobol CLI because nothing else could run them. Each
@@ -52,10 +52,10 @@ Public surface:
 | Today | Moves to | Note |
 |---|---|---|
 | `cobol/agent/` (whole package, 31 modules) | `workspace/agent/` | Cross-language at its core: `languages.py` (PL/I, HLASM), `tools/jcl_*.py`, `sort_layout.py` (DFSORT), `link_decks.py`, and `codebase_index` / `brief` / `impact` / `overview`, which compose COBOL with the others. Splitting the package would need a plug-in seam in cobol for every composite tool; moving it whole needs none. |
-| `cobol/cli/commands/questions.py` | `workspace/cli/` | `lucille cobol analyze slice`, `brief`, `callers-of`, `where-from`, `find-statements`, `change-scope`, `dataset-users`, `jobs-running` run agent tools. |
-| `cobol/cli/commands/agent.py` | `workspace/cli/` | `lucille ask`, `lucille init`. |
-| `cobol/cli/commands/definitions.py` | `workspace/cli/` | `lucille defs` (defs only). |
-| `cobol/cli/commands/jcl.py` | `workspace/cli/` | `lucille jcl analyze programs` (`JCL_PROGRAMS` in `cli/__init__.py`). |
+| `cobol/cli/commands/questions.py` | `workspace/cli/` | `lu cobol analyze slice`, `brief`, `callers-of`, `where-from`, `find-statements`, `change-scope`, `dataset-users`, `jobs-running` run agent tools. |
+| `cobol/cli/commands/agent.py` | `workspace/cli/` | `lu ask`, `lu init`. |
+| `cobol/cli/commands/definitions.py` | `workspace/cli/` | `lu defs` (defs only). |
+| `cobol/cli/commands/jcl.py` | `workspace/cli/` | `lu jcl analyze programs` (`JCL_PROGRAMS` in `cli/__init__.py`). |
 
 The moved commands keep running inside cobol's command line, which owns
 `lucille.toml`, the shared flags and the output formats: cobol's parser holds a
@@ -120,7 +120,7 @@ until nothing uses it.
 * `lucille.cobol.api.main` and `python -m lucille.cobol` called without
   `commands` load `lucille.workspace.api.cobol_commands` by name, so the moved
   verbs keep working there. This is not deprecated: the agent tools and
-  `lucille ask` run `python -m lucille.cobol` children with cobol's own command
+  `lu ask` run `python -m lucille.cobol` children with cobol's own command
   names.
 
 R17-style retirement removes both in the next major.
@@ -160,7 +160,7 @@ layer line gain the row.
 
 Slice 2 (the first code PR) changed three things against the plan above:
 
-* **`config` stays in cobol.** `lucille config` shows the `[cobol.*]`
+* **`config` stays in cobol.** `lu config` shows the `[cobol.*]`
   sections of `lucille.toml` through cobol's `ProjectConfig`: a COBOL
   command, not a cross-language one.
 * **Slots, not a second command line.** Every moved command depends on cobol's
@@ -171,7 +171,7 @@ Slice 2 (the first code PR) changed three things against the plan above:
   help and outputs do not move.
 * **No deprecation warning** on the by-name load (see "Deprecated aliases").
   The load is the one string import from cobol up to workspace; once the
-  agent lives in workspace, its children and `lucille ask`'s can run a
+  agent lives in workspace, its children and `lu ask`'s can run a
   workspace entry point that passes the commands, and the load can go.
 * The question commands, `ask` and `init` moved in slice 2 already; `ask`
   and `init` use only the agent facade.
@@ -189,5 +189,5 @@ imports are what show which names the agent needs. Two more changes:
 
 The pin (plan slice 5) followed in its own PR. What R11 leaves: the
 by-name load of the workspace commands in `lucille.cobol.cli.parse` (until
-`lucille ask` and the agent's `python -m lucille.cobol` children run a workspace
+`lu ask` and the agent's `python -m lucille.cobol` children run a workspace
 entry point) and the deprecated `lucille.cobol.agent` alias (next major).

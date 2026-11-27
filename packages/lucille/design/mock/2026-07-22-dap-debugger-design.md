@@ -49,7 +49,7 @@ A **"Debug"** launch configuration in VS Code for a `.cut` case that gives:
 
 - **Multi-program / dynamic CALL stepping into a mocked boundary.** A mocked
   `CALL` never reaches real callee code (that is the entire point of
-  lucille mock) — stepping "into" one should skip straight past it, the same way
+  lu mock) — stepping "into" one should skip straight past it, the same way
   the trace feature only reports paths through the caller's own lines. Making
   step-into behave correctly across an *unmocked* nested program is future
   work.
@@ -128,7 +128,7 @@ fixture (`SPIKE` program with a `PIC X(10)`, a `PIC 9(5)V99 COMP-3`, and a
    `f_18.attr->type` / `->digits` / `->scale` evaluated to `18` (packed
    decimal), `7`, `2` for the `PIC 9(5)V99 COMP-3` item, an exact match.
    `variable_map.py` therefore does not need to reimplement
-   `lucille cobol`'s COMP-3/COMP byte-layout math from scratch to find *where*
+   `lu cobol`'s COMP-3/COMP byte-layout math from scratch to find *where*
    a value lives — GnuCOBOL already hands back a correctly-scoped
    `(bytes, type, digits, scale)` tuple per item via MI — it only needs a
    decoder from that tuple to a display value, which can reuse or mirror the
@@ -354,7 +354,7 @@ comment on the same line** (`static cob_u8_t b_18[4] ...; /* WS-BALANCE */`).
    `->digits`, `->scale` — GnuCOBOL's own `cob_field_attr`, which for a `PIC
    9(5)V99 COMP-3` item read back exactly `18` (packed-decimal),  `7`, `2`.
    That `(raw bytes, type, digits, scale)` tuple is then decoded to a
-   display value the same way `lucille cobol`'s `PictureClause` decode logic
+   display value the same way `lu cobol`'s `PictureClause` decode logic
    already does for COMP-3/COMP — reusing that decode step, not the
    byte-layout/offset math the pessimistic case would have needed, since
    GnuCOBOL has already found the right bytes for us.
@@ -370,7 +370,7 @@ least one `OCCURS` table and one `REDEFINES` before `variable_map.py`'s
 
 ### CLI surface
 
-`lucille mock debug --case NAME [--dap-stdio]` — a real subcommand this time
+`lu mock debug --case NAME [--dap-stdio]` — a real subcommand this time
 (unlike trace's deliberate non-subcommand choice), because a DAP server is
 not "the same pipeline plus an artifact," it's a fundamentally different,
 long-running mode that doesn't share `run`'s flag surface at all. `--case`
@@ -378,7 +378,7 @@ is mandatory for the same single-case reason as `--trace`.
 
 `--dap-stdio` runs the adapter directly on stdio (the mode
 `DebugAdapterDescriptorFactory` on the extension side spawns). What a
-no-flag `lucille mock debug` invocation should do is an open question for the
+no-flag `lu mock debug` invocation should do is an open question for the
 CLI implementation plan: unlike `--trace`'s plain-text mode, there is no
 useful human-facing equivalent of a DAP session at a terminal, so the
 plausible answers are "DAP-on-stdio is simply the default (drop the flag)"
@@ -388,7 +388,7 @@ half-start a session a human cannot drive.
 ### Extension design (mocky-mock-vscode)
 
 - New `src/debug/` module: a `vscode.DebugAdapterDescriptorFactory` returning
-  an `Executable` that runs `lucille mock debug --case <name> --dap-stdio`, and
+  an `Executable` that runs `lu mock debug --case <name> --dap-stdio`, and
   a minimal `DebugConfigurationProvider` for a `lucille-mock-cobol` launch type.
 - This is **additive** to the existing `Debug (Execution Trace)` test-run
   profile (`testController.ts:656`), not a replacement — trace stays the
@@ -400,7 +400,7 @@ half-start a session a human cannot drive.
   for the extension implementation plan, not this doc.
 - Reuses the version-gate pattern from `environment/checks.ts`
   (`supportsTraceFlag`) — add `supportsDebugCommand` — for graceful
-  degradation against a `lucille mock` install that predates `debug`.
+  degradation against a `lu mock` install that predates `debug`.
 
 ### Error handling
 
@@ -432,7 +432,7 @@ half-start a session a human cannot drive.
 ### Limitations (accepted up front)
 
 - **GnuCOBOL semantics, not IBM** — same standing fidelity ceiling as every
-  other lucille mock feature (readiness-audit Finding 1).
+  other lu mock feature (readiness-audit Finding 1).
 - **No stepping into unmocked nested programs** in v1 (see Non-goals).
 - **Single-case only**, same structural reason as `--trace`.
 - **Startup latency.** A gdb-attached debug session is materially slower to
@@ -465,5 +465,5 @@ half-start a session a human cannot drive.
    spike.
 4. **Extension implementation plan**, same split as the trace feature
    (CLI lands first, extension consumes the DAP contract — which here is
-   just the DAP spec itself plus the `lucille mock debug` launch shape, not a
+   just the DAP spec itself plus the `lu mock debug` launch shape, not a
    bespoke JSON contract like `TRACE_JSON_VERSION`).

@@ -4,7 +4,7 @@ In parser-eval, agents that ran the command answering the question were
 exact; the misses came from agents that read the source instead. These two
 subcommands take the choice away:
 
-* ``lucille ask QUESTION`` finds the COBOL data names, datasets and
+* ``lu ask QUESTION`` finds the COBOL data names, datasets and
   programs a plain question spells, runs the command that answers it
   (``reach``, ``change-scope``, ``data-items``, ``dead-code``) and prints
   each command with its output. ``--hook`` reads a Claude Code
@@ -13,7 +13,7 @@ subcommands take the choice away:
   that names a dataset but no data item gets lucille jcl's lineage of the
   job stream instead: the dataset's writer and reader steps with every PROC,
   symbol, SET and INCLUDE resolved, and the job dependencies.
-* ``lucille init`` writes the question-to-command table, with this
+* ``lu init`` writes the question-to-command table, with this
   checkout's folders filled in, into ``AGENTS.md`` and ``CLAUDE.md`` (between
   markers, so it can be rerun), and a ``lucille.toml`` naming the copybook
   folders when there is none.
@@ -66,8 +66,8 @@ _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
 # A dataset name: two or more qualifiers joined by dots
 _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
 
-MARK_START = "<!-- lucille init: start -->"
-MARK_END = "<!-- lucille init: end -->"
+MARK_START = "<!-- lu init: start -->"
+MARK_END = "<!-- lu init: end -->"
 
 
 # -- what the checkout declares ---------------------------------------------
@@ -181,7 +181,7 @@ class Checkout:
         )
 
     def proc_base(self) -> str | None:
-        """The ``--proc-path`` for lucille jcl: the folder holding the JCLLIB
+        """The ``--proc-path`` for lu jcl: the folder holding the JCLLIB
         libraries (``BASE/SYS1.PROCLIB/MEMBER.jcl``), else the folder of the
         JOB-less members."""
         libs = {
@@ -202,7 +202,7 @@ class Checkout:
 def plan(
     question: str, checkout: Checkout, config: ProjectConfig | None = None
 ) -> list[list[str]]:
-    """The lucille cobol commands (argv without the program name) that answer
+    """The lu cobol commands (argv without the program name) that answer
     *question*, or ``[]`` when it names nothing this checkout declares.
     *config*: the one ``--config`` / ``--no-config`` chose, else the root's."""
     names = list(dict.fromkeys(t.upper() for t in _NAME.findall(question)))
@@ -249,15 +249,13 @@ def shown(argv: Sequence[str]) -> str:
     ``--config FILE`` / ``--no-config``) as the user would type it."""
     lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0
     flags, rest = list(argv[:lead]), list(argv[lead:])
-    return "lucille cobol " + " ".join(
-        [*flags, _SHOWN.get(rest[0], rest[0]), *rest[1:]]
-    )
+    return "lu cobol " + " ".join([*flags, _SHOWN.get(rest[0], rest[0]), *rest[1:]])
 
 
 def jcl_shown(argv: Sequence[str]) -> str:
     """A :func:`lineage_argv` entry (``DIR lineage ...``) as the user would
-    type it: ``lucille jcl analyze lineage DIR ...``."""
-    return "lucille jcl analyze lineage " + " ".join([argv[0], *argv[2:]])
+    type it: ``lu jcl analyze lineage DIR ...``."""
+    return "lu jcl analyze lineage " + " ".join([argv[0], *argv[2:]])
 
 
 def _clip(text: str, limit: int) -> str:
@@ -271,7 +269,7 @@ def _clip(text: str, limit: int) -> str:
 def run_command(
     argv: Sequence[str], root: str, config_flags: Sequence[str] = ()
 ) -> tuple[int, str]:
-    """Run one lucille cobol subcommand in *root* (with *config_flags*, the
+    """Run one lu cobol subcommand in *root* (with *config_flags*, the
     ``--config FILE`` / ``--no-config`` ask itself was given, #102);
     ``(exit status, output)``."""
     try:
@@ -290,7 +288,7 @@ def run_command(
 
 
 def lineage_argv(checkout: Checkout) -> list[list[str]]:
-    """``lucille jcl analyze lineage DIR`` (argv after the program name) for each
+    """``lu jcl analyze lineage DIR`` (argv after the program name) for each
     folder of jobs, with ``--proc-path`` when there are PROC libraries."""
     base = checkout.proc_base()
     extra = ["--proc-path", base] if base else []
@@ -299,7 +297,7 @@ def lineage_argv(checkout: Checkout) -> list[list[str]]:
 
 def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
     """The writer and reader steps of *datasets* and the job dependencies,
-    from ``lucille jcl analyze lineage DIR --json``; ``''`` when none of them is there."""
+    from ``lu jcl analyze lineage DIR --json``; ``''`` when none of them is there."""
     by_name = {
         str(d.get("dataset")): d
         for d in data.get("datasets", []) or []  # type: ignore[attr-defined]
@@ -400,7 +398,7 @@ def config_flags(config: ProjectConfig | None) -> list[str]:
 
 
 HOOK_PREAMBLE = (
-    "lucille cobol ran the command that answers this question before you "
+    "lu cobol ran the command that answers this question before you "
     "started. It is exact parser output: COPY REPLACING applied, values "
     "followed through every job step and SQL key, file:line evidence under "
     "'because'; for JCL, every PROC, nested PROC, symbol, SET and INCLUDE "
@@ -441,7 +439,7 @@ def _cmd_ask(args: argparse.Namespace) -> None:
                 else ""
             )
         except Exception as exc:  # never block or break the agent's turn
-            print(f"lucille ask --hook: {exc}", file=sys.stderr)
+            print(f"lu ask --hook: {exc}", file=sys.stderr)
             return
         if found:
             print(
@@ -457,16 +455,16 @@ def _cmd_ask(args: argparse.Namespace) -> None:
         return
     question = " ".join(args.question)
     if not question:
-        print("lucille ask: give a question (or --hook)", file=sys.stderr)
+        print("lu ask: give a question (or --hook)", file=sys.stderr)
         sys.exit(2)
     root = args.root or os.getcwd()
     found = answer(question, root, args.max_lines, _explicit_config(args))
     if not found:
         print(
-            "lucille ask: the question names no data item, dataset or program "
+            "lu ask: the question names no data item, dataset or program "
             "this checkout declares, so no command was run. Name the field (as "
             "the program spells it) and the dataset, or pick a command from "
-            "`lucille cobol --help`."
+            "`lu cobol --help`."
         )
         return
     print(found)
@@ -476,7 +474,7 @@ def _cmd_ask(args: argparse.Namespace) -> None:
 
 
 def _jcl_lines(checkout: Checkout) -> str:
-    """The lucille jcl lines of the block, for a checkout with jobs."""
+    """The lu jcl lines of the block, for a checkout with jobs."""
     argv = lineage_argv(checkout)
     if not argv:
         return ""
@@ -489,7 +487,7 @@ def _jcl_lines(checkout: Checkout) -> str:
         "  Who writes and reads a dataset; which jobs must run before a job?\n"
         + "".join(f"      {jcl_shown(a)}   (--json for all of it)\n" for a in argv)
         + "  Which steps, programs and datasets does one job run?\n"
-        f"      lucille jcl analyze {job} --explode{proc} --json\n"
+        f"      lu jcl analyze {job} --explode{proc} --json\n"
         "```\n\n"
     )
 
@@ -506,21 +504,21 @@ def routing_block(checkout: Checkout) -> str:
     copy = ", ".join(f"`{checkout.rel(d)}/`" for d in checkout.layout.copybook_dirs)
     return (
         f"{MARK_START}\n"
-        "## COBOL analysis: run lucille cobol first\n\n"
+        "## COBOL analysis: run lu cobol first\n\n"
         "This checkout has COBOL programs"
         + (" and JCL" if checkout.layout.jcl else "")
-        + ". Answer questions about them with `lucille cobol` (and `lucille jcl`) "
+        + ". Answer questions about them with `lu cobol` (and `lu jcl`) "
         "before reading source by hand: the parser applies COPY REPLACING, "
         "follows a value through every job step and SQL key, and cites "
         "file:line evidence for each step. Read the source to check that "
-        'evidence, not to redo the analysis. `lucille ask "QUESTION"` '
+        'evidence, not to redo the analysis. `lu ask "QUESTION"` '
         "runs the command a plain question needs.\n\n"
         "Which command answers which question:\n\n"
         f"```\n{table.rstrip()}\n```\n\n"
         + _jcl_lines(checkout)
         + (f"Copybooks: {copy} (named in `lucille.toml`). " if copy else "")
-        + "`lucille cobol <command> --help` gives every flag. After editing a "
-        "program, copybook or JCL member, `lucille cobol check edits` lists the "
+        + "`lu cobol <command> --help` gives every flag. After editing a "
+        "program, copybook or JCL member, `lu cobol check edits` lists the "
         "references the edit broke.\n"
         f"{MARK_END}\n"
     )
@@ -541,7 +539,7 @@ def _config_toml(checkout: Checkout) -> str:
     paths = [checkout.rel(d) for d in checkout.layout.copybook_dirs]
     project = {"copybook_path": paths} if paths else {}
     return (
-        "# Written by `lucille init`: where copybooks live, for every\n"
+        "# Written by `lu init`: where copybooks live, for every\n"
         "# lucille command run under this folder.\n\n"
         + dump_toml({"cobol": {"version": 1, "project": project}})
     )
@@ -561,7 +559,7 @@ def _cmd_init(args: argparse.Namespace) -> None:
     root = os.path.abspath(args.root or os.getcwd())
     checkout = Checkout.scan(discover_layout(root))
     if not checkout.layout.programs:
-        print(f"lucille init: no COBOL programs under {root}", file=sys.stderr)
+        print(f"lu init: no COBOL programs under {root}", file=sys.stderr)
         sys.exit(2)
     block = routing_block(checkout)
     writes: list[tuple[str, str]] = []
@@ -581,11 +579,11 @@ def _cmd_init(args: argparse.Namespace) -> None:
         try:
             _write(Path(path), Path(root), text)
         except OSError as exc:
-            print(f"lucille init: cannot write {path}: {exc}", file=sys.stderr)
+            print(f"lu init: cannot write {path}: {exc}", file=sys.stderr)
             sys.exit(1)
         print(f"wrote {os.path.relpath(path, root)}")
     if not writes:
-        print("lucille init: everything is up to date")
+        print("lu init: everything is up to date")
 
 
 # -- parsers --------------------------------------------------------------------
@@ -599,11 +597,11 @@ def _build_ask_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            '  lucille ask "If IN-COST of BATCH.ACCT.DAILY changes, which '
+            '  lu ask "If IN-COST of BATCH.ACCT.DAILY changes, which '
             'fields of BATCH.ACCT.REPORT change?"\n'
-            '  lucille ask "What does widening CUST-BAL touch?"\n'
-            '  lucille ask "Byte offsets of the records in PAYROLL"\n'
-            "  lucille ask --hook     # Claude Code UserPromptSubmit hook\n"
+            '  lu ask "What does widening CUST-BAL touch?"\n'
+            '  lu ask "Byte offsets of the records in PAYROLL"\n'
+            "  lu ask --hook     # Claude Code UserPromptSubmit hook\n"
             "\n"
             "A name counts only when a program or copybook declares it with a\n"
             "PICTURE (a dataset: when a JCL step codes it). With --hook the\n"
@@ -640,13 +638,13 @@ def _build_init_parser(subparsers: Subparsers) -> None:
     p = subparsers.add_parser(
         "init",
         help="write the question-to-command table into AGENTS.md / CLAUDE.md "
-        "(and a lucille.toml) so coding agents run lucille cobol first",
+        "(and a lucille.toml) so coding agents run lu cobol first",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille init                 # AGENTS.md, CLAUDE.md, lucille.toml\n"
-            "  lucille init --dry-run\n"
-            "  lucille init --file AGENTS.md\n"
+            "  lu init                 # AGENTS.md, CLAUDE.md, lucille.toml\n"
+            "  lu init --dry-run\n"
+            "  lu init --file AGENTS.md\n"
             "\n"
             "The block sits between markers, so rerunning init refreshes it and\n"
             "leaves the rest of each file alone. lucille.toml is written only when\n"

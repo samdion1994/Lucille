@@ -18,7 +18,7 @@ Unit tests (`tests/mock/unit/`, 255 `test_*.py` files counting `refusal/` and
 `terminators/`, against `tests/mock/integration/`'s 84; 4232 tests on 2026-11-24, no Docker) include `test_dsl_parser.py` / `test_dsl_parser_v2.py`,
 `test_dsl_generator.py`, `test_injector.py`, `test_mock_surface.py` / `_v2.py`,
 `test_orchestrator.py`, `refusal/` / `test_refusal_v2.py`, `test_dynamic_call.py`,
-`test_dependencies.py` (`lucille mock dependencies` and `generate --real-file`,
+`test_dependencies.py` (`lu mock dependencies` and `generate --real-file`,
 including that every example program's real-able files are exactly what
 `--real-file` accepts),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
@@ -74,7 +74,7 @@ regrouped this way, and `generate --with-data`'s shared test helper moved to
 files were renamed by feature the same way (whole files, since each covers
 one feature; the provenance stays in each docstring).
 
-`test_runner.py` drives the oracle runner with a fake lucille mock (a small
+`test_runner.py` drives the oracle runner with a fake lu mock (a small
 script written to `tmp_path` that writes the files its flags name), so it
 needs no toolchain. Its pack-containment cases (`test_suite_paths_and_commands_are_checked`,
 `test_a_suite_entry_that_is_not_a_plain_name_is_refused`,
@@ -83,7 +83,7 @@ reported `error` and that nothing was written outside the pack.
 
 # Docker-availability skip pattern
 
-Integration tests need a real GnuCOBOL compiler, which lucille mock only ships
+Integration tests need a real GnuCOBOL compiler, which lu mock only ships
 via a Docker image (`lucille-gnucobol`) -- there is deliberately no
 GnuCOBOL install step in the old mocky-mock CI (the toolchain was
 Docker-only there; `LUCILLE_MOCK_TOOLCHAIN=native` now runs a local GnuCOBOL).
@@ -192,7 +192,7 @@ never extended to them; a pre-existing gap, not introduced here.
 
 ## INVUPDT (`examples/mock/invupdt/`)
 
-Inventory updater touching **every** boundary category lucille mock supports in
+Inventory updater touching **every** boundary category lu mock supports in
 one program:
 
 | Boundary | COBOL statement | Mock directive |
@@ -217,7 +217,7 @@ Notable design points the README calls out explicitly:
   because `WRITE` is *statically* reachable it still needs a `MOCK WRITE` --
   verified via `VERIFY WRITE RPT-REC WAS PERFORMED NEVER`. This is a direct
   worked demonstration of reachability-driven refusal (see
-  [analysis](analysis.md)): lucille mock reasons about what a real GnuCOBOL
+  [analysis](analysis.md)): lu mock reasons about what a real GnuCOBOL
   compile could execute, not just what one test run happens to hit.
 - **Error-path testing**: test case 2 forces `SQLCODE = -911` and asserts
   the program's failure branch actually runs.
@@ -225,7 +225,7 @@ Notable design points the README calls out explicitly:
   generated SQLCA so mock bodies can set `SQLCODE` directly (see
   [runtime](runtime.md) for the generated-SQLCA mechanism).
 
-Run: `lucille mock run examples/invupdt/INVUPDT.cbl --cut examples/invupdt/INVUPDT.cut`
+Run: `lu mock run examples/invupdt/INVUPDT.cbl --cut examples/invupdt/INVUPDT.cut`
 
 ## ORDRPROC (`examples/mock/ordrproc/`)
 
@@ -235,10 +235,10 @@ plus `CAPTURE ARG <n> INTO <target>` — capturing the `ORD-AMOUNT` value
 the program passes into `DISCRATE` and asserting it with an ordinary `EXPECT`.
 The README frames it as the smallest possible teaching example: flip
 `EXPECT WS-CAPTURED-AMOUNT TO BE 100.00` to a wrong value to see a FAIL, or run
-`lucille mock generate ORDRPROC.cbl` to see what auto-scaffolding produces from
+`lu mock generate ORDRPROC.cbl` to see what auto-scaffolding produces from
 a bare `.cbl` with no `.cut` at all.
 
-Run: `lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut`
+Run: `lu mock run ORDRPROC.cbl --cut ORDRPROC.cut`
 
 ## CUSTINQ (`examples/mock/custinq/`)
 
@@ -267,7 +267,7 @@ Notable design points the README calls out explicitly:
   neutralization feature (`design/mock/2026-07-08-goback-stop-run-support-design.md`)
   applied to a CICS program.
 
-Run: `lucille mock run examples/custinq/CUSTINQ.cbl --cut examples/custinq/CUSTINQ.cut`
+Run: `lu mock run examples/custinq/CUSTINQ.cbl --cut examples/custinq/CUSTINQ.cut`
 
 ## RATERTE (`examples/mock/raterte/`)
 
@@ -288,7 +288,7 @@ statement is spliced out so `STDRATE`/`PRMRATE`/`VIPRATE` never need to
 exist as real subprograms. A fourth test case exercises the `EVALUATE`'s
 `WHEN OTHER` fallback.
 
-Run: `lucille mock run examples/raterte/RATERTE.cbl --cut examples/raterte/RATERTE.cut`
+Run: `lu mock run examples/raterte/RATERTE.cbl --cut examples/raterte/RATERTE.cut`
 
 ## CUSTPROG (`examples/mock/custprog/`)
 
@@ -300,7 +300,7 @@ with `SQLCODE` auto-set to 0 per row and 100 once exhausted) and a
 DCLGEN-style `EXEC SQL INCLUDE <member>` (non-`SQLCA`) resolved via
 `--copybook-path` into real WORKING-STORAGE host variables.
 
-Run: `lucille mock run examples/custprog/CUSTPROG.cbl --cut examples/custprog/CUSTPROG.cut --copybook-path examples/custprog/copybooks`
+Run: `lu mock run examples/custprog/CUSTPROG.cbl --cut examples/custprog/CUSTPROG.cut --copybook-path examples/custprog/copybooks`
 
 ## CLAIMSEG (`examples/mock/claimseg/`)
 
@@ -314,7 +314,7 @@ closed it. Also repeats INVUPDT's static-reachability-driven-refusal
 lesson: a test case that skips the `ISRT` branch at runtime still must
 mock it, because it's statically reachable from the `PERFORM` target.
 
-Run: `lucille mock run examples/claimseg/CLAIMSEG.cbl --cut examples/claimseg/CLAIMSEG.cut`
+Run: `lu mock run examples/claimseg/CLAIMSEG.cbl --cut examples/claimseg/CLAIMSEG.cut`
 
 ## REGNAVG (`examples/mock/regnavg/`)
 
@@ -349,7 +349,7 @@ surfaced: the sibling checkout's `HEAD` had already raced two commits
 past the pin, so an initial "fixed the environment, now it's clean" was
 still verified against the wrong commit.
 
-Run: `lucille mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut`
+Run: `lu mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut`
 
 ## FIXTUREDEMO (`examples/mock/fixtures/`)
 
@@ -365,15 +365,15 @@ touches all four boundary categories the initiative supports (`ACCEPT`,
 `examples/mock/custprog/` above, which deliberately keeps one.
 
 `FIXTUREDEMO.cut` is *generated* here, from that exact bundle
-(`lucille mock generate ... --fixtures FIXTUREDEMO.bundle.json`, deliberately
+(`lu mock generate ... --fixtures FIXTUREDEMO.bundle.json`, deliberately
 not `--with-data`, so this golden is pinned against a fixed JSON rather
-than whatever lucille cobol commit `pyproject.toml` happens to have pinned
+than whatever lu cobol commit `pyproject.toml` happens to have pinned
 at the moment a contributor re-runs the regeneration command), then
 checked in as this repo's own golden. Three regression checks in
 [`tests/mock/integration/test_fixturedemo_golden.py`](../../tests/mock/integration/test_fixturedemo_golden.py)
 run Docker-free on every CI lane: the generated `.cut` is byte-identical
 to the checked-in one, regeneration is deterministic (two independent
-calls agree), and the checked-in `.cut` still passes `lucille mock lint`. A
+calls agree), and the checked-in `.cut` still passes `lu mock lint`. A
 fourth, `@requires_docker`, proves the real run stays green.
 
 If lucille cobol's own copy of `FIXTUREDEMO.cbl`/`FIXTUREDEMO.bundle.json`
@@ -381,7 +381,7 @@ changes, both files must be re-copied here and `FIXTUREDEMO.cut`
 regenerated in the same change -- see either repo's own
 `examples/mock/fixtures/README.md`.
 
-Run: `lucille mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut`
+Run: `lu mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut`
 
 # Gotchas
 
@@ -392,7 +392,7 @@ It is a separate, non-editable install (its own isolated venv) that does
 `PATH` binary but passes in-process from the checkout
 (`from lucille.mock.cli.main import main; main([...])`) is a stale global
 install, not a regression. Reinstall with
-`uv tool install --from ./packages/lucille lucille --force` (from the
+`uv tool install --from ./packages/lucille lu --force` (from the
 repository root) before trusting a "some examples fail" result from that
 binary. The VS Code extension resolves `lucille` from `PATH` by default, so
 the same staleness breaks its Test Explorer results too.
@@ -407,8 +407,8 @@ checkout you run is the parser you test against. The history is in
 replacement `UNREACHED_INVOKE_CBL` fixture (audit finding F-0b, once
 `INVOKE` itself stopped producing a `PARSE_WARNING` — see
 [analysis](analysis.md)'s `PARSE_WARNING` row) — both flagged to
-lucille cobol separately, not fixed here, but worth knowing before picking
-a stand-in "unsupported verb" line for a lucille mock fixture:**
+lu cobol separately, not fixed here, but worth knowing before picking
+a stand-in "unsupported verb" line for a lu mock fixture:**
 - A bare-identifier operand after several unsupported verbs (`EXHIBIT
   NAMED WS-X.`, `PURGE WS-X.`, and others tried) gets misparsed into a
   *spurious paragraph* named after that identifier, reparenting every

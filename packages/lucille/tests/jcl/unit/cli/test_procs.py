@@ -1,4 +1,4 @@
-"""lucille jcl procs."""
+"""lu jcl procs."""
 
 from __future__ import annotations
 

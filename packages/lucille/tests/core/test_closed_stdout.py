@@ -213,7 +213,7 @@ def test_a_pipe_error_from_another_pipe_propagates_while_stdout_is_read(
     dup2_calls: list[tuple[int, int]],
     platform: str,
 ) -> None:
-    # A child process's stdin closing early (lucille mock) must not look like
+    # A child process's stdin closing early (lu mock) must not look like
     # `| head`: the error is shown, not turned into a quiet 141.
     monkeypatch.setattr(closed_stdout.sys, "platform", platform)
     _stdout(monkeypatch, None)

@@ -1,11 +1,11 @@
-# lucille mock — Integration Testing Direction (`REAL` Boundaries)
+# lu mock — Integration Testing Direction (`REAL` Boundaries)
 
 Date: 2026-07-29
 Status: proposed (direction notes — no phase is committed to yet)
 
 ## Motivation
 
-lucille mock is deliberately a *unit* framework: the refusal gate
+lu mock is deliberately a *unit* framework: the refusal gate
 (`analysis/refusal.py`) fails closed on every reachable boundary site
 that has no matching `MOCK` — `UNMOCKED_CALL`, `UNMOCKED_FILE_OP`,
 `UNMOCKED_SQL`, `UNMOCKED_CICS`, `UNMOCKED_DLI`,

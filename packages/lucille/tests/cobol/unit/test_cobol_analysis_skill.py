@@ -21,7 +21,7 @@ def _skill_text() -> str:
 
 
 def _table_commands() -> list[tuple[tuple[str, ...], list[str]]]:
-    """(command words, flags) for every ``lucille ...`` snippet in the command
+    """(command words, flags) for every ``lu ...`` snippet in the command
     column of the question table."""
     commands = []
     for line in _skill_text().splitlines():
@@ -30,7 +30,7 @@ def _table_commands() -> list[tuple[tuple[str, ...], list[str]]]:
         cell = line.rstrip("|").rsplit("|", 1)[-1]
         for snippet in re.findall(r"`([^`]+)`", cell):
             words = snippet.split()
-            if words[:1] != ["lucille"]:
+            if words[:1] != ["lu"]:
                 continue
             verbs = []
             for word in words[1:]:
@@ -45,7 +45,7 @@ def _help(words: tuple[str, ...]) -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = lucille_main([*words, "--help"])
-    assert code == 0, f"`lucille {' '.join(words)} --help` failed"
+    assert code == 0, f"`lu {' '.join(words)} --help` failed"
     return out.getvalue()
 
 
@@ -65,9 +65,7 @@ def test_every_table_command_and_flag_exists(words, flags):
     for flag in flags:
         if flag == "--tree":
             continue
-        assert re.search(rf"{flag}\b", text), (
-            f"`lucille {' '.join(words)}` has no {flag}"
-        )
+        assert re.search(rf"{flag}\b", text), f"`lu {' '.join(words)}` has no {flag}"
 
 
 def test_lint_rule_list_matches_the_analyzer():

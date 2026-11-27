@@ -1,4 +1,4 @@
-"""lucille cobol: findings from the CLI audit."""
+"""lu cobol: findings from the CLI audit."""
 
 import json
 import subprocess
@@ -249,7 +249,7 @@ class TestA9BundleSize:
     def _run(self, tmp_path: Path, capsys, *extra: str) -> tuple[str, str]:  # type: ignore[no-untyped-def]
         path = tmp_path / "TPTTMA02.cbl"
         path.write_text(_TABLE_PROGRAM)
-        with patch("sys.argv", ["lucille cobol", "gen-fixtures", str(path), *extra]):
+        with patch("sys.argv", ["lu cobol", "gen-fixtures", str(path), *extra]):
             main()
         captured = capsys.readouterr()
         return captured.out, captured.err

@@ -1,16 +1,16 @@
 """Copies the packaged end-user Claude Code skills to a target directory.
 
-lucille mock ships four skills (``ai/skills/`` in the repository, copied into
+lu mock ships four skills (``ai/skills/`` in the repository, copied into
 the package at build time):
-`lucille mock` (a SKILL.md plus reference/ files teaching an AI assistant how
+`lu mock` (a SKILL.md plus reference/ files teaching an AI assistant how
 to scaffold and run .cut tests), `cobol-test` (the end-to-end job:
 understand, plan, intent assertions, report), `lucille-mock-setup` (sets a
-repository / VS Code workspace up for lucille mock and its extension: asks
+repository / VS Code workspace up for lu mock and its extension: asks
 for copybook folders etc., writes lucille.toml and .vscode/settings.json) and
-`cobol-analysis` (the lucille cobol analysis skill; this is its one
+`cobol-analysis` (the lu cobol analysis skill; this is its one
 source). A build puts them, with the plugin hooks, under ``lucille/_data/``
 (no __init__.py: a data folder, not a package). This
-module is the implementation behind `lucille mock skills install`; kept
+module is the implementation behind `lu mock skills install`; kept
 separate from cli/commands/skills.py so that module's _cmd_skills_install can
 defer-import it like every other subcommand's dependencies.
 """
@@ -93,10 +93,10 @@ def skills_dir(project: bool, target: str = CLAUDE) -> Path:
 def resolve_target(
     project: bool, name: str = "lucille-mock", target: str = CLAUDE
 ) -> Path:
-    """Where `lucille mock skills install` writes skill `name` to: the user's
+    """Where `lu mock skills install` writes skill `name` to: the user's
     home directory by default (the skill's content isn't project-specific,
     so a global install works across every COBOL repo tested with
-    lucille mock), the current directory with --project. `target` picks the
+    lu mock), the current directory with --project. `target` picks the
     assistant: ~/.claude/skills (./.claude/skills) for Claude Code,
     ~/.copilot/skills (./.github/skills) for GitHub Copilot."""
     return skills_dir(project, target) / name
@@ -131,7 +131,7 @@ def install_skill(
     shutil.copytree(SKILLS_ROOT / name, target)
 
 
-# --- Local plugin export (`lucille mock skills plugin`) ----------------------
+# --- Local plugin export (`lu mock skills plugin`) ----------------------
 #
 # The repository root is itself a plugin marketplace (.claude-plugin/), but
 # a pip install has no repository: the wheel only carries the skills and
@@ -146,14 +146,14 @@ LOCAL_MARKETPLACE_NAME = "lucille-local"
 # the plugin's default skills/ folder), `hooks` (hooks/hooks.json) and
 # `version` (taken from the installed package).
 # tests/mock/unit/test_cobol_testing_plugin.py keeps the two in step.
-#: The plugin's hooks (`lucille mock affected --hook` after an edit).
+#: The plugin's hooks (`lu mock affected --hook` after an edit).
 PLUGIN_HOOKS_ROOT = _ai_path("plugin_hooks", "ai/plugins/cobol-testing/hooks")
 
 PLUGIN_MANIFEST: dict[str, Any] = {
     "name": PLUGIN_NAME,
     "description": (
-        "Test COBOL programs with AI: understand a program with lucille cobol, "
-        "build and run a lucille mock suite under GnuCOBOL with assertions "
+        "Test COBOL programs with AI: understand a program with lu cobol, "
+        "build and run a lu mock suite under GnuCOBOL with assertions "
         "grounded in its business rules, and get an HTML report of every "
         "step and what each test proves."
     ),
@@ -166,7 +166,7 @@ PLUGIN_MANIFEST: dict[str, Any] = {
 
 MARKETPLACE_DESCRIPTION = (
     "lucille's Claude Code plugins: AI-assisted COBOL testing with "
-    "lucille cobol and GnuCOBOL."
+    "lu cobol and GnuCOBOL."
 )
 
 
@@ -211,7 +211,7 @@ def export_plugin(target: Path, *, version: str, force: bool = False) -> Path:
     if occupied:
         if not _is_previous_export(target):
             raise PluginTargetError(
-                f"{target} is not empty and is not an earlier lucille mock plugin "
+                f"{target} is not empty and is not an earlier lu mock plugin "
                 "export; choose another directory"
             )
         if not force:

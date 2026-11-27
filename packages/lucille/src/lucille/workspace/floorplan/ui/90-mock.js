@@ -1,7 +1,7 @@
 // lucille: "Unit test with mocks" on a COBOL program's details. List what the program depends on
 // (CALLed programs, files, EXEC SQL / CICS / DLI, ACCEPT), pick which to keep real (everything is
-// mocked unless picked), and generate the whole .cut suite with `lucille mock generate`. Listing and
-// generating need `lucille floorplan serve` (lucille.workspace.floorplan.mocks); an exported map shows
+// mocked unless picked), and generate the whole .cut suite with `lu mock generate`. Listing and
+// generating need `lu floorplan serve` (lucille.workspace.floorplan.mocks); an exported map shows
 // the commands to run instead. Shown in Developer mode only (10-modes.js redraws the panel on a switch).
 (() => {
   const SC = window.Floorplan;
@@ -47,7 +47,7 @@
   document.head.appendChild(style);
 
   const quote = (a) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'"'"'`)}'`;
-  const join = (argv) => 'lucille ' + argv.map(quote).join(' ');
+  const join = (argv) => 'lu ' + argv.map(quote).join(' ');
   const folderOf = (p) => p.split('/').slice(0, -1).join('/');
   const extra = (dirs) => dirs.flatMap((d) => ['--extra-copybook-path', d]);
   const KIND = { call: 'Call', dyncall: 'Dynamic call', file: 'File', sql: 'SQL', cics: 'CICS', dli: 'DL/I', accept: 'Accept', initiate: 'Initiate', generate: 'Generate', terminate: 'Terminate' };
@@ -93,10 +93,10 @@
     const r = v.result;
     if (!r) return '';
     if (r.error) return `<div class="mk-note mk-bad">${h(r.error)}</div>`;
-    const msgs = (r.messages || []).length ? `<details><summary class="mk-note">What lucille mock said (${r.messages.length})</summary><div class="mk-msgs">${h(r.messages.join('\n'))}</div></details>` : '';
+    const msgs = (r.messages || []).length ? `<details><summary class="mk-note">What lu mock said (${r.messages.length})</summary><div class="mk-msgs">${h(r.messages.join('\n'))}</div></details>` : '';
     if (r.ok) {
       const data = (r.dataFiles || []).length ? `<br>Data for the real files: ${r.dataFiles.map((f) => `<code>${h(f)}</code>`).join(', ')}` : '';
-      return `<div class="mk-ok" data-mk-done>Wrote ${h(String(r.testCases ?? 0))} test case${r.testCases === 1 ? '' : 's'} to <code>${h(r.cutFile || '')}</code>${data}<br><span class="mk-note">Ran <code>${h(r.command || '')}</code></span><br><span class="mk-note">Next: <code>${h(r.lint || 'lucille mock lint')}</code>, then <code>lucille mock run</code> where GnuCOBOL is installed.</span></div>${msgs}`;
+      return `<div class="mk-ok" data-mk-done>Wrote ${h(String(r.testCases ?? 0))} test case${r.testCases === 1 ? '' : 's'} to <code>${h(r.cutFile || '')}</code>${data}<br><span class="mk-note">Ran <code>${h(r.command || '')}</code></span><br><span class="mk-note">Next: <code>${h(r.lint || 'lu mock lint')}</code>, then <code>lu mock run</code> where GnuCOBOL is installed.</span></div>${msgs}`;
     }
     if (r.exists) return `<div class="mk-note mk-bad">${h(r.problems[0] || 'The suite already exists.')}</div><div class="actions"><button class="btn soft" data-mk-force>Overwrite it</button></div>${msgs}`;
     return `<div class="mk-note mk-bad">${h((r.problems || []).join(' ') || 'Generating failed.')}</div>${msgs}`;
@@ -107,7 +107,7 @@
       const dirs = extra(bookDirs(p));
       const list = join(['mock', 'dependencies', p, ...dirs]);
       const gen = join(['mock', 'generate', p, ...dirs]);
-      return `<p class="mk-intro">Mock the program's calls, files, SQL, CICS, DL/I and console input, and keep the ones you pick real. This is a copy of the map: run <b>lucille floorplan serve</b> to pick from here, or run these from the repository.</p>
+      return `<p class="mk-intro">Mock the program's calls, files, SQL, CICS, DL/I and console input, and keep the ones you pick real. This is a copy of the map: run <b>lu floorplan serve</b> to pick from here, or run these from the repository.</p>
         <div class="mk-note">See every dependency, and which can be kept real:</div><div class="mk-cmd"><code>${h(list)}</code><button class="btn soft" data-mk-copy>Copy</button></div>
         <div class="mk-note">Generate the suite with everything mocked (add <code>--real SUB.cbl</code> or <code>--real-file FD</code> to keep one real):</div><div class="mk-cmd"><code>${h(gen)}</code><button class="btn soft" data-mk-copy>Copy</button></div>`;
     }

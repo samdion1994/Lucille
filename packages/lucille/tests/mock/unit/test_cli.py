@@ -74,7 +74,7 @@ def test_generate_bad_output_dir_reports_cleanly(tmp_path, capsys):
 def test_generated_files_are_written_with_lf_line_endings(tmp_path, capsys):
     """`generate -o` (and every other --*-json/--output file, through
     _write_report_file) used Python's default newline translation, so on
-    Windows the .cut came out CRLF while `lucille mock runner` froze it back
+    Windows the .cut came out CRLF while `lu mock runner` froze it back
     as LF text and saw its own suite change. Generated files are LF on
     every OS; the baseline JSON too."""
     from lucille.mock.cli._common import _write_report_file
@@ -154,7 +154,7 @@ def test_mutate_bad_json_report_dir_reports_cleanly(tmp_path, capsys, monkeypatc
 
 
 def test_skills_without_subcommand_prints_skills_usage(capsys):
-    """2026-08-12 audit Finding 14: `lucille mock skills` used to print the
+    """2026-08-12 audit Finding 14: `lu mock skills` used to print the
     full top-level help (all subcommands) because only skills install set
     a func default."""
     exit_code = main(["skills"])
@@ -189,7 +189,7 @@ def test_mutate_list_refuses_flags_it_would_silently_ignore(tmp_path, capsys):
     assert "--json-report" in out
 
 
-# --- lucille mock lint -------------------------------------------------------
+# --- lu mock lint -------------------------------------------------------
 
 from pathlib import Path
 
@@ -207,7 +207,7 @@ def test_lint_clean_example_reports_no_problems(capsys):
     )
     out = capsys.readouterr().out
     assert exit_code == 0
-    assert "lucille mock lint: no problems found." in out
+    assert "lu mock lint: no problems found." in out
 
 
 def test_lint_reports_problems_and_count(tmp_path, capsys):
@@ -218,7 +218,7 @@ def test_lint_reports_problems_and_count(tmp_path, capsys):
     exit_code = main(["lint", str(cbl), "--cut", str(cut)])
     out = capsys.readouterr().out
     assert exit_code == 1
-    assert "lucille mock lint: refused (" in out
+    assert "lu mock lint: refused (" in out
     assert "problem(s) found." in out
 
 
@@ -289,7 +289,7 @@ def test_lint_refuses_capture_arg_against_a_site_only_another_case_reaches(
     exit_code = main(["lint", str(cbl), "--cut", str(cut)])
     out = capsys.readouterr().out
     assert exit_code == 1
-    assert "lucille mock lint: refused (CAPTURE_ARG_OUT_OF_RANGE)" in out
+    assert "lu mock lint: refused (CAPTURE_ARG_OUT_OF_RANGE)" in out
     assert "LEAN-PATH" in out
     assert "1 USING parameter" in out
 
@@ -313,7 +313,7 @@ def test_lint_missing_inputs_fail_cleanly(tmp_path, capsys):
     )
     out = capsys.readouterr().out
     assert exit_code == 1
-    assert "lucille mock lint: no such file" in out
+    assert "lu mock lint: no such file" in out
 
 
 _AMBIGUOUS_REPRO_CBL = """\
@@ -433,7 +433,7 @@ def test_lint_refuses_ambiguous_mock_against_a_site_unreachable_by_any_case(
     exit_code = main(["lint", str(cbl), "--cut", str(cut)])
     out = capsys.readouterr().out
     assert exit_code == 1
-    assert "lucille mock lint: refused (AMBIGUOUS_MOCK)" in out
+    assert "lu mock lint: refused (AMBIGUOUS_MOCK)" in out
     assert "DEAD-CODE-PATH" in out
     assert "make the keys unambiguous" not in out
 
@@ -451,7 +451,7 @@ def test_export_refuses_the_ambiguous_mock_shape_instead_of_raising(tmp_path, ca
     assert "refused (AMBIGUOUS_MOCK)" in out
 
 
-# --- lucille mock collect ----------------------------------------------------
+# --- lu mock collect ----------------------------------------------------
 
 
 def test_collect_json_lists_cases_with_lines_and_tags(tmp_path, capsys):
@@ -517,7 +517,7 @@ def test_collect_lists_expanded_provider_cases(tmp_path, capsys):
     ]
 
 
-# --- lucille mock run --trace ------------------------------------------------
+# --- lu mock run --trace ------------------------------------------------
 # The refusal below must fire before Docker is touched, so these tests need
 # no daemon and no valid .cbl/.cut -- reaching the toolchain at all would
 # itself be the failure.
@@ -587,7 +587,7 @@ def test_trace_json_implies_trace_and_inherits_the_same_refusal(tmp_path, capsys
     assert "--trace requires exactly one --case" in out
 
 
-# --- lucille mock debug --------------------------------------------------------
+# --- lu mock debug --------------------------------------------------------
 # Like the trace refusals above, these must fire before Docker is touched.
 
 

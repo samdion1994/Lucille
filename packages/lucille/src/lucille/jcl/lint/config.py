@@ -222,7 +222,7 @@ def find_lint_config(start: str | Path) -> Path | None:
 
     Unlike :func:`lucille.core.config.find_config`, which stops at the nearest
     config of any kind, this passes over a config without the table and one
-    that cannot be read, as ``lucille jcl lint`` always has.
+    that cannot be read, as ``lu jcl lint`` always has.
     """
     here = Path(start).resolve()
     if not here.is_dir():

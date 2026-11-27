@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 
 def test_the_mock_stand_ins_are_the_generated_ones() -> None:
     expected = system_copybooks.expected_files()
-    assert expected, "lucille cobol ships no stand-ins?"
+    assert expected, "lu cobol ships no stand-ins?"
     on_disk = {p.name: p.read_text("utf-8") for p in SYSTEM_COPYBOOK_DIR.glob("*.cpy")}
     assert on_disk == expected, (
         "regenerate with: python -m lucille.mock.project.system_copybooks"

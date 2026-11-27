@@ -14,8 +14,8 @@ The first four (`ACCTPRG`, `DEPTIMSM`, `DEPTMQC`, `DEPTMQP`) are
 hand-written; the other thirteen are sourced from the sibling
 `legacy-application` corpus (`../legacy-application/cobol/`) — see
 "Provenance" below. Together all 17 give the corpus's entire COBOL
-program set a real, passing `lucille mock run` suite (241 test cases total,
-0 failing), not just a clean `lucille mock generate` static pass — see
+program set a real, passing `lu mock run` suite (241 test cases total,
+0 failing), not just a clean `lu mock generate` static pass — see
 `design/mock/corpus-sweep-report.md` for the standing parse/generate sweep
 across the same 17 programs.
 
@@ -23,7 +23,7 @@ Every run needs `--copybook-path` pointed at that program's own
 `copybooks/` directory:
 
 ```bash
-lucille mock run examples/real-world/<PROGRAM>/<PROGRAM>.cbl \
+lu mock run examples/real-world/<PROGRAM>/<PROGRAM>.cbl \
     --cut examples/real-world/<PROGRAM>/<PROGRAM>.cut \
     --copybook-path examples/real-world/<PROGRAM>/copybooks
 ```
@@ -42,7 +42,7 @@ using `MOCK CALL "CBLTDLI" ROWS ( ... ) TERMINAL ( ... )`, which answers
 the priming GHN, the DLET and the loop GHN in call order.
 
 ```bash
-lucille mock run examples/real-world/ACCTPRG/ACCTPRG.cbl \
+lu mock run examples/real-world/ACCTPRG/ACCTPRG.cbl \
     --cut examples/real-world/ACCTPRG/ACCTPRG.cut \
     --copybook-path examples/real-world/ACCTPRG/copybooks
 ```
@@ -57,7 +57,7 @@ boundary. Its 20-case suite is also this repo's coverage-reporting worked
 example (`.okf/mock/coverage.md`, `design/mock/2026-07-17-coverage-reporting-design.md`):
 
 ```bash
-lucille mock run examples/real-world/DEPTIMSM/DEPTIMSM.cbl \
+lu mock run examples/real-world/DEPTIMSM/DEPTIMSM.cbl \
     --cut examples/real-world/DEPTIMSM/DEPTIMSM.cut \
     --copybook-path examples/real-world/DEPTIMSM/copybooks \
     --coverage
@@ -82,7 +82,7 @@ happy-path plus the rollback pairing: a DB2 failure both rolls back the
 sync.
 
 ```bash
-lucille mock run examples/real-world/DEPTMQC/DEPTMQC.cbl \
+lu mock run examples/real-world/DEPTMQC/DEPTMQC.cbl \
     --cut examples/real-world/DEPTMQC/DEPTMQC.cut \
     --copybook-path examples/real-world/DEPTMQC/copybooks
 ```
@@ -97,7 +97,7 @@ happy-path and failure-path (a failed `MQCONN` must short-circuit before
 reachable).
 
 ```bash
-lucille mock run examples/real-world/DEPTMQP/DEPTMQP.cbl \
+lu mock run examples/real-world/DEPTMQP/DEPTMQP.cbl \
     --cut examples/real-world/DEPTMQP/DEPTMQP.cut \
     --copybook-path examples/real-world/DEPTMQP/copybooks
 ```
@@ -112,7 +112,7 @@ and dormancy commit/rollback paths, the fee cursor's posted-vs-skipped
 branches, and the job's `RETURN-CODE` exit contract.
 
 ```bash
-lucille mock run examples/real-world/ACCTMNT/ACCTMNT.cbl \
+lu mock run examples/real-world/ACCTMNT/ACCTMNT.cbl \
     --cut examples/real-world/ACCTMNT/ACCTMNT.cut \
     --copybook-path examples/real-world/ACCTMNT/copybooks
 ```
@@ -127,7 +127,7 @@ test cases spanning the full record-type dispatch (header/batch/entry/
 control/padding) and every entry-detail rejection reason.
 
 ```bash
-lucille mock run examples/real-world/ACHPROC/ACHPROC.cbl \
+lu mock run examples/real-world/ACHPROC/ACHPROC.cbl \
     --cut examples/real-world/ACHPROC/ACHPROC.cut \
     --copybook-path examples/real-world/ACHPROC/copybooks
 ```
@@ -141,7 +141,7 @@ cases cover a cleared check, a posting rollback, and each of the six
 early-return reason codes.
 
 ```bash
-lucille mock run examples/real-world/CHKCLR/CHKCLR.cbl \
+lu mock run examples/real-world/CHKCLR/CHKCLR.cbl \
     --cut examples/real-world/CHKCLR/CHKCLR.cut \
     --copybook-path examples/real-world/CHKCLR/copybooks
 ```
@@ -156,7 +156,7 @@ transactions). 10 test cases cover both filing types, both edges of the
 SAR amount/count band, and the cursor-open/fetch/insert failure paths.
 
 ```bash
-lucille mock run examples/real-world/CTRRPT/CTRRPT.cbl \
+lu mock run examples/real-world/CTRRPT/CTRRPT.cbl \
     --cut examples/real-world/CTRRPT/CTRRPT.cut \
     --copybook-path examples/real-world/CTRRPT/copybooks
 ```
@@ -170,7 +170,7 @@ one via `CALL 'CBLTDLI'` (`GU`/`ISRT`), checkpointing every
 plus an end-to-end run through the real `0000-MAIN-PROCESS` entry point.
 
 ```bash
-lucille mock run examples/real-world/DEPTBMP/DEPTBMP.cbl \
+lu mock run examples/real-world/DEPTBMP/DEPTBMP.cbl \
     --cut examples/real-world/DEPTBMP/DEPTBMP.cut \
     --copybook-path examples/real-world/DEPTBMP/copybooks
 ```
@@ -184,7 +184,7 @@ test cases cover both cutoff branches and their exact boundary edges,
 UPDATE-failure error paths, and the interim-commit batch idiom.
 
 ```bash
-lucille mock run examples/real-world/DORMACCT/DORMACCT.cbl \
+lu mock run examples/real-world/DORMACCT/DORMACCT.cbl \
     --cut examples/real-world/DORMACCT/DORMACCT.cut \
     --copybook-path examples/real-world/DORMACCT/copybooks
 ```
@@ -199,7 +199,7 @@ cases cover every summary paragraph's happy and DB2-error paths plus two
 full end-to-end runs.
 
 ```bash
-lucille mock run examples/real-world/EODPROC/EODPROC.cbl \
+lu mock run examples/real-world/EODPROC/EODPROC.cbl \
     --cut examples/real-world/EODPROC/EODPROC.cut \
     --copybook-path examples/real-world/EODPROC/copybooks
 ```
@@ -214,7 +214,7 @@ paths (customer-not-found, unexpected status, insert failure) plus an
 end-to-end run through the real entry point.
 
 ```bash
-lucille mock run examples/real-world/FNDTXFR/FNDTXFR.cbl \
+lu mock run examples/real-world/FNDTXFR/FNDTXFR.cbl \
     --cut examples/real-world/FNDTXFR/FNDTXFR.cut \
     --copybook-path examples/real-world/FNDTXFR/copybooks
 ```
@@ -230,7 +230,7 @@ cursors' fetched-row/end-of-cursor/DB2-error paths independently and
 end-to-end.
 
 ```bash
-lucille mock run examples/real-world/GLRECON/GLRECON.cbl \
+lu mock run examples/real-world/GLRECON/GLRECON.cbl \
     --cut examples/real-world/GLRECON/GLRECON.cut \
     --copybook-path examples/real-world/GLRECON/copybooks
 ```
@@ -244,7 +244,7 @@ vs. pay-day branches, a zero-balance edge case, and the INTRATE/DB2
 failure fallback paths.
 
 ```bash
-lucille mock run examples/real-world/INTCALC/INTCALC.cbl \
+lu mock run examples/real-world/INTCALC/INTCALC.cbl \
     --cut examples/real-world/INTCALC/INTCALC.cut \
     --copybook-path examples/real-world/INTCALC/copybooks
 ```
@@ -259,7 +259,7 @@ individually plus DL/I success/end-of-database/error paths and an
 end-to-end entry-point run.
 
 ```bash
-lucille mock run examples/real-world/LNRECOV/LNRECOV.cbl \
+lu mock run examples/real-world/LNRECOV/LNRECOV.cbl \
     --cut examples/real-world/LNRECOV/LNRECOV.cut \
     --copybook-path examples/real-world/LNRECOV/copybooks
 ```
@@ -275,7 +275,7 @@ fetch/update failure paths — including a real business-logic finding
 sequenced) pinned as a documented test case rather than silently masked.
 
 ```bash
-lucille mock run examples/real-world/LOANPMT/LOANPMT.cbl \
+lu mock run examples/real-world/LOANPMT/LOANPMT.cbl \
     --cut examples/real-world/LOANPMT/LOANPMT.cut \
     --copybook-path examples/real-world/LOANPMT/copybooks
 ```
@@ -291,7 +291,7 @@ end-to-end runs proving the outer cursor loop and the inner cursor's
 per-account reset both work.
 
 ```bash
-lucille mock run examples/real-world/STMTGEN/STMTGEN.cbl \
+lu mock run examples/real-world/STMTGEN/STMTGEN.cbl \
     --cut examples/real-world/STMTGEN/STMTGEN.cut \
     --copybook-path examples/real-world/STMTGEN/copybooks
 ```
@@ -311,7 +311,7 @@ The other thirteen (`ACCTMNT`, `ACHPROC`, `CHKCLR`, `CTRRPT`, `DEPTBMP`,
 repo's `cobol/`/`copybook/` directories (a banking-batch mainframe
 corpus used to test a separate parser pipeline), the same source
 `scripts/mock/corpus_sweep.py` already swept for parse/generate cleanliness.
-Driving them through a real `lucille mock run` surfaced several genuine
+Driving them through a real `lu mock run` surfaced several genuine
 compile-blocking bugs in that source corpus (fixed-format column-72
 overflows, an undeclared `FATAL-ERROR-FOUND` condition-name repeated
 copy-paste-style across five programs, a couple of ambiguous data names

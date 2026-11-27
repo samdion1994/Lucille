@@ -1,7 +1,7 @@
 """Per-statement I/O facts: the files, SQL tables and CICS files a statement
 touches, read once from the AST.
 
-The CRUD matrix (``crud_matrix``), ``lucille scan`` (``scan/cobol_sql``,
+The CRUD matrix (``crud_matrix``), ``lu scan`` (``scan/cobol_sql``,
 ``scan/cobol_data``) and the agent's CICS file lookup all format these facts;
 none of them reads OPEN modes, SQL targets or ``FILE(...)`` options from the
 nodes on its own, so they cannot disagree about which statement touches what.

@@ -1,4 +1,4 @@
-"""Worksheets for the agent that names the map (``lucille floorplan describe``).
+"""Worksheets for the agent that names the map (``lu floorplan describe``).
 
 For each part holding files or transactions that ``descriptions/*.json``
 does not describe yet, ``<out>/.cache/worksheets/<key>.md`` digests each

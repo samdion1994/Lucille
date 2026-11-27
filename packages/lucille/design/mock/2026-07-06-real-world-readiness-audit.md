@@ -1,4 +1,4 @@
-# lucille mock — Real-World Readiness Audit
+# lu mock — Real-World Readiness Audit
 
 Date: 2026-07-06
 Author: audit prepared for Samuel Dion
@@ -20,7 +20,7 @@ severity with a one-line "what closing it takes")
 
 "Real world" means different missing-lists depending on who runs this. This
 audit assumes the **primary** intended scope is the one implied by the
-LegacyLens context: *lucille mock run as an automated component of a
+LegacyLens context: *lu mock run as an automated component of a
 modernization pipeline, over customer COBOL the author has never seen, at
 scale.* Under that scope, **parser robustness on unseen code** and
 **generating usable tests without hand-authored `.cut` files** dominate; DSL
@@ -38,7 +38,7 @@ weight differs.
 
 ## Verdict
 
-lucille mock is a **legitimate, well-engineered logic-testing harness** with an
+lu mock is a **legitimate, well-engineered logic-testing harness** with an
 unusually disciplined fail-closed design — it refuses what it can't do
 loudly rather than guessing. For its designed sweet spot (regression-testing
 the *control flow and call structure* of a COBOL program during a refactor),
@@ -53,7 +53,7 @@ which break real programs — the flagship "real-world" example
 
 The single most damning data point in the repo: `examples/mock/real-world/DEPTMQP`
 was added specifically to prove production-shaped complexity, and its
-integration test is `@pytest.mark.xfail(strict=True)` because lucille cobol
+integration test is `@pytest.mark.xfail(strict=True)` because lu cobol
 drops a `CALL 'MQOPEN'` from the AST
 (`tests/mock/integration/test_realworld_deptmqp_example.py`).
 
@@ -61,7 +61,7 @@ drops a `CALL 'MQOPEN'` from the AST
 
 ## Finding 1 — The fidelity ceiling: a green suite means "correct under GnuCOBOL," not "correct on z/OS" `[both]` · Severity: **critical / structural**
 
-lucille mock compiles with GnuCOBOL 3.2 in Docker (`docker/Dockerfile`,
+lu mock compiles with GnuCOBOL 3.2 in Docker (`docker/Dockerfile`,
 `debian:trixie-slim` + `gnucobol`) and asserts on that binary's runtime
 behavior. GnuCOBOL is not the compiler the code will actually run under in
 production. A passing test certifies behavior *under GnuCOBOL's dialect and
@@ -92,7 +92,7 @@ should say, in user-facing docs, exactly which claims a pass supports.
 
 **What closing it takes:** it cannot be fully "closed" without an IBM
 compiler in the loop (licensing/host access — out of reach for most). The
-achievable mitigation is *honesty*: a "What a passing lucille mock run does and
+achievable mitigation is *honesty*: a "What a passing lu mock run does and
 does not prove" section in the README, and optionally a documented
 "logic-only" positioning. If higher fidelity is ever required, the path is a
 z/OS or Micro Focus toolchain option behind the same runtime interface
@@ -104,7 +104,7 @@ dataclass contracts, so a second toolchain is architecturally feasible).
 ## Finding 2 — Parser fragility is a hard blocker on real code `[pipeline]` · Severity: **critical / blocker**
 
 lucille mock's whole surface (`analysis/mock_surface.py`, `analysis/refusal.py`,
-`splicer/`) is built on ~30 pinned lucille cobol AST attributes
+`splicer/`) is built on ~30 pinned lu cobol AST attributes
 (`docs/mock/interface-contract.md`). Two problems make this the tallest pole for
 pipeline use:
 
@@ -115,7 +115,7 @@ compile (or worse, leaves raw `EXEC SQL` text that never gets stubbed):
 - `COMPUTE` without an explicit terminator swallows the following statement →
   `CALL 'MQOPEN'` vanishes from DEPTMQP's AST → the example ships `xfail`
   (`test_realworld_deptmqp_example.py`; upstream follow-up `task_24002e6a`).
-- lucille cobol silently drops `EXEC SQL` `UPDATE`/`INSERT` statements from
+- lu cobol silently drops `EXEC SQL` `UPDATE`/`INSERT` statements from
   the AST with no parse error → the `ACCTMNT` candidate was **dropped
   entirely** from the real-world example set
   (`docs/mock/2026-07-06-realworld-cobol-examples-design.md`, "Revision";
@@ -124,15 +124,15 @@ compile (or worse, leaves raw `EXEC SQL` text that never gets stubbed):
 On unseen customer code at scale, "the parser occasionally drops a statement
 with no error" is not an edge case — it is the expected failure distribution.
 
-**2b. The dependency is unpinned and un-distributable.** lucille cobol is
+**2b. The dependency is unpinned and un-distributable.** lu cobol is
 **not on PyPI**; it is installed as an editable sibling
 (`requirements-dev.txt`: `-e ../cobol-parser`). There is no version pin, so
-the AST contract lucille mock depends on can drift underneath it, guarded only
+the AST contract lu mock depends on can drift underneath it, guarded only
 by a hand-maintained `docs/mock/interface-contract.md`. CI has to check the sibling
 repo out with a PAT and flags this as a known gap
 (`repo-meta/mock/.github/workflows/ci.yml`).
 
-**What closing it takes:** (a) pin lucille cobol to an exact commit/version
+**What closing it takes:** (a) pin lu cobol to an exact commit/version
 and vendor a pinned snapshot rather than an editable sibling (the CI comment
 already lists this as the mitigation); (b) treat the interface contract as a
 tested contract (contract tests that fail when an attribute changes shape),
@@ -161,7 +161,7 @@ A `.cut` test case `PERFORM`s a target paragraph inside the program's *own*
 compilation unit. If that target reaches a program terminator — directly or
 transitively — the whole compiled test binary exits immediately, before the
 case's own `EXPECT`/`VERIFY` run and before any later case in the suite runs
-at all. lucille mock now *reports* this honestly as `[CRASH]` instead of a
+at all. lu mock now *reports* this honestly as `[CRASH]` instead of a
 misleading `[PASS]` (`report/results.py` `crashed`/`ended`), but the
 underlying limitation is unchanged: **you cannot test any paragraph that
 reaches a terminator.**
@@ -213,8 +213,8 @@ result and deserve to be grouped and weighted above any loudly-refused gap:
 - **Parser drops statements with no error** (Finding 2a) — when it drops a
   *mockable* boundary rather than breaking the compile, the boundary silently
   isn't there to mock or verify.
-- **Phantom `"."`-paragraph handling is version-fragile.** lucille cobol emits
-  a paragraph literally named `"."` after `EXEC ... END-EXEC`; lucille mock
+- **Phantom `"."`-paragraph handling is version-fragile.** lu cobol emits
+  a paragraph literally named `"."` after `EXEC ... END-EXEC`; lu mock
   filters these positionally (`analysis.md`, `source_map.py`). The OKF notes
   that if a future parser version ever attributed real statements to one, the
   reachability picture shifts. Filtering keyed on a parser quirk is a
@@ -235,7 +235,7 @@ design notes.
 
 ## Finding 5 — Coverage gaps that are *safely* refused (a strength, not a defect) `[both]` · Severity: **medium (scope-limiting, not risky)**
 
-These are things lucille mock cannot do, but refuses loudly and fail-closed —
+These are things lu mock cannot do, but refuses loudly and fail-closed —
 so they limit *applicability* without risking a false green. Weight them
 below the silent risks above.
 
@@ -324,7 +324,7 @@ existing `EXPECT` — landed. See
 
 - **Not installable standalone.** No PyPI; `pyproject.toml` marks it
   `Development Status :: 3 - Alpha`, and install requires the sibling
-  lucille cobol checkout. Adoption today effectively requires the whole
+  lu cobol checkout. Adoption today effectively requires the whole
   LegacyLens workspace layout.
 - **Hard Docker dependency, no fallback.** The local-`cobc` toolchain was
   deleted deliberately (`runtime.md`); if the daemon is down the CLI exits 1.
@@ -340,7 +340,7 @@ existing `EXPECT` — landed. See
 - **No release process / changelog / versioning discipline** beyond
   `version = "0.1.0"`; no `LICENSE` present at repo root.
 
-**What closing it takes:** pin + vendor lucille cobol and publish an
+**What closing it takes:** pin + vendor lu cobol and publish an
 installable artifact; add a CI job (or an explicit gate) that *fails* rather
 than skips if Docker is unavailable, so the integration tier can't silently
 no-op; add a LICENSE and a release/changelog process.
@@ -371,7 +371,7 @@ reducing whole-file refusal to per-paragraph isolation where feasible.
 
 ## Finding 9 — Sandbox / security posture for running untrusted code `[pipeline]` · Severity: **medium** (low for standalone, higher for a hosted pipeline)
 
-lucille mock compiles and runs arbitrary COBOL — including arbitrary COBOL
+lu mock compiles and runs arbitrary COBOL — including arbitrary COBOL
 spliced in from `.cut` mock bodies — inside a **long-lived** container
 (`lucille-cobc`, `sleep infinity`) with `~/.lucille/mock/work` bind-mounted
 (`runtime.md`). Controls today: a per-run `timeout` (default 30s, layered
@@ -423,6 +423,6 @@ boundary-coverage summary to the report.
 2. **Fix or refuse the terminator case** (Finding 3) — turn the
    `STOP RUN`/`GOBACK` runtime `[CRASH]` into a static, pre-run refusal;
    handle `GOBACK`, not just `STOP RUN`.
-3. **Pin + vendor lucille cobol and land the two parser fixes** (Finding 2) —
+3. **Pin + vendor lu cobol and land the two parser fixes** (Finding 2) —
    so real-world examples pass for real and the AST contract stops floating.
    Remove the DEPTMQP `xfail` only when it genuinely passes.

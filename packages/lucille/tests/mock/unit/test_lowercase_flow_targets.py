@@ -1,4 +1,4 @@
-"""COBOL names are case-insensitive. lucille cobol upper-cases paragraph and
+"""COBOL names are case-insensitive. lu cobol upper-cases paragraph and
 section names but keeps PERFORM / GO TO targets as written, so a program in
 lowercase (`perform read-one`) had every control-flow edge refused as
 UNRESOLVED_FLOW_TARGET, every mock as UNMATCHED_MOCK and every terminator

@@ -1,4 +1,4 @@
-"""Self-benchmark command (``lucille bench``) for enterprise mainframes."""
+"""Self-benchmark command (``lu bench``) for enterprise mainframes."""
 
 from __future__ import annotations
 

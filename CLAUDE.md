@@ -15,7 +15,7 @@ language:
 | `lucille.pl1` | PL/I parser and dependency extraction | `packages/lucille/src/lucille/pl1/CLAUDE.md` | `packages/lucille/.okf/pl1/` |
 | `lucille.asm` | HLASM parser, dependency extraction, macros | `packages/lucille/src/lucille/asm/CLAUDE.md` | `packages/lucille/.okf/asm/` |
 | `lucille.defs` | CICS CSD and BMS maps, DB2 DDL, IMS DBD/PSB (formerly `lucille.cobol.definitions`) | | `packages/lucille/.okf/defs/` |
-| `lucille.scan` | `lucille scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite | | `packages/lucille/.okf/scan/` |
+| `lucille.scan` | `lu scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite | | `packages/lucille/.okf/scan/` |
 | `lucille.workspace` | Cross-language work over a checkout: the agent tools (`lucille.workspace.agent`), the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs` | | `packages/lucille/.okf/workspace/` |
 | `lucille.mock` | COBOL unit tests with mocked boundaries (formerly mockymock) | the `lucille-mock-dev` skill (`.claude/skills/`) | `packages/lucille/.okf/mock/` |
 | `lucille.mcp` | The MCP server (the only package importing the MCP SDK) | | `packages/lucille/.okf/cobol/mcp.md` |
@@ -42,7 +42,7 @@ imports, and tests importing another language's internals), and
 feature needing that input; cross-language work goes in `lucille.workspace`). One string import
 points up on purpose: `lucille.cobol.cli.parse` loads the `lucille.workspace`
 commands by name when its caller passes none (`python -m lucille.cobol`, which
-`lucille ask` and the agent tools start), until those children run a
+`lu ask` and the agent tools start), until those children run a
 `lucille.workspace` entry point. The tools
 an agent calls live beside what they read (`lucille.workspace.agent`,
 `lucille.mock.agent`) and import no SDK.
@@ -89,7 +89,7 @@ packages/lucille/
                            coverage_floors.py,
                            mcp_surface.py (the MCP tools/list golden)
   hatch_build.py           copies ai/skills and the cobol-testing hooks into builds
-  packaging/, scripts/build_executable.sh   the one Nuitka `lucille` binary
+  packaging/, scripts/build_executable.sh   the one Nuitka `lu` binary
 ```
 
 `src/lucille/__init__.py` holds `__version__`; every subpackage re-exports it.

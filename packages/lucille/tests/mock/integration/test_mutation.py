@@ -1,4 +1,4 @@
-"""End-to-end proof for `lucille mock mutate` against real GnuCOBOL: the kill
+"""End-to-end proof for `lu mock mutate` against real GnuCOBOL: the kill
 loop compiles and runs every mutant of the fixture and classifies each one.
 
 The fixture's mutant population is pinned by

@@ -1,4 +1,4 @@
-"""`lucille mock datasets`: write every dataset a COBOL program or a set of JCL
+"""`lu mock datasets`: write every dataset a COBOL program or a set of JCL
 jobs reads, with records built from the copybooks that map each file
 (`lucille.mock.jobstream.datasets`)."""
 
@@ -15,7 +15,7 @@ from lucille.mock.cli._args import add_copybook_path
 
 
 def _cmd_datasets(args: argparse.Namespace) -> int:
-    """`lucille mock datasets`: 0 written, 1 nothing written, 2 bad arguments."""
+    """`lu mock datasets`: 0 written, 1 nothing written, 2 bad arguments."""
     from lucille.mock.jobstream.app import write_job_datasets
     from lucille.mock.jobstream.datasets import write_program_datasets
 
@@ -23,7 +23,7 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
     missing = [t for t in targets if not t.exists()]
     if missing:
         print(
-            f"lucille mock datasets: no such file or folder {missing[0]}",
+            f"lu mock datasets: no such file or folder {missing[0]}",
             file=sys.stderr,
         )
         return USAGE
@@ -33,7 +33,7 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
     jcl = [t for t in targets if t not in programs]
     if programs and jcl:
         print(
-            "lucille mock datasets: give COBOL programs or JCL, not both",
+            "lu mock datasets: give COBOL programs or JCL, not both",
             file=sys.stderr,
         )
         return USAGE
@@ -73,7 +73,7 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
         )
     for entry in written:
         how = {
-            "all": "lucille cobol scenarios",
+            "all": "lu cobol scenarios",
             "happy": "random from the layout",
             "lines": "numbered lines (no record layout)",
         }.get(entry.how, entry.how)
@@ -94,7 +94,7 @@ def _copybook_dirs(root: Path) -> list[Path]:
 def register_datasets(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock datasets` to the top-level parser."""
+    """Add `lu mock datasets` to the top-level parser."""
     p = subparsers.add_parser(
         "datasets",
         help=(

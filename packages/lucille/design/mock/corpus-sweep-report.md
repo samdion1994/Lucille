@@ -1,6 +1,6 @@
 # Corpus Sweep Report
 
-Swept 60 COBOL program(s) with `lucille mock generate` (parse-and-analyze only, no Docker/compile).
+Swept 60 COBOL program(s) with `lu mock generate` (parse-and-analyze only, no Docker/compile).
 
 | Program | Parsed OK? | Generate Exit | Refusal Codes | Unmockable Boundaries (by category) |
 |---|---|---|---|---|

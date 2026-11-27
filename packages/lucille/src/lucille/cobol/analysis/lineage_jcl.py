@@ -1,14 +1,14 @@
 """Dataset bindings and utility pass-throughs for field lineage, read off
-jobs parsed by **lucille jcl** (part of the lucille distribution).
+jobs parsed by **lu jcl** (part of the lucille distribution).
 
 ``lineage_graph.LineageGraph`` joins programs through datasets, so it needs
 to know which dataset each program's DD names are bound to, and which
-utility steps copy one dataset into another. This module turns lucille jcl
+utility steps copy one dataset into another. This module turns lu jcl
 ``Job`` objects into exactly those two lists. It is duck-typed over
 lucille jcl's model (``job.name``, ``job.steps``, ``step.program``,
 ``step.dd_statements``, ``dd.name``, ``dd.dataset_name``,
 ``dd.inline_data``, IF/THEN ``ConditionalBlock`` ``then_steps`` /
-``else_steps``) and imports lucille jcl only in :func:`jobs_from_sources`.
+``else_steps``) and imports lu jcl only in :func:`jobs_from_sources`.
 
 Utility steps understood:
 
@@ -242,7 +242,7 @@ def bindings_from_jobs(
     caveats: list[str] | None = None,
 ) -> tuple[list[DatasetBinding], list[Passthrough]]:
     """DD -> dataset bindings per program, and utility pass-throughs, for
-    every step of every (already PROC-expanded) lucille jcl ``Job``.
+    every step of every (already PROC-expanded) lu jcl ``Job``.
 
     ``caveats``, when given, receives one line per step whose flow could not
     be read (pass them on as ``LineageGraph(join_caveats=...)``), so a step
@@ -338,7 +338,7 @@ def bindings_from_jobs(
 def _scratch_ids(job: Any) -> set[int]:
     """The DD statements of *job* (by identity) that use a dataset only while
     the job runs (``lucille.jcl.api.scratch_dds``); none for a job that is not
-    a lucille jcl ``Job``."""
+    a lu jcl ``Job``."""
     return {id(dd) for dd in scratch_dds(job)} if isinstance(job, Job) else set()
 
 
@@ -624,7 +624,7 @@ def load_jobs(
     paths: Iterable[str | Path],
     proc_path: str | Path | Iterable[str | Path] | None = None,
 ) -> tuple[list[Any], list[str]]:
-    """Parse and PROC-expand JCL files with lucille jcl.
+    """Parse and PROC-expand JCL files with lu jcl.
 
     ``proc_path`` is a folder of PROC members (``NAME.prc`` / ``NAME.jcl`` /
     no suffix) or a JCLLIB base holding one sub-folder per library, or a list

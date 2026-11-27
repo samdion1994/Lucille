@@ -1,5 +1,5 @@
 """The per-statement I/O facts (``lucille.cobol.api``) that the CRUD matrix,
-``lucille scan`` and the MCP CICS file lookup all format."""
+``lu scan`` and the MCP CICS file lookup all format."""
 
 from __future__ import annotations
 

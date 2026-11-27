@@ -33,7 +33,7 @@ CONDITIONS = ("SQLERROR", "SQLWARNING", "NOT FOUND")
 
 _WHENEVER_RE = re.compile(
     r"^WHENEVER\s+(?P<cond>SQLERROR|SQLWARNING|NOT\s+FOUND|NOTFOUND)\s+"
-    # lucille cobol glues a label colon to the word before it, as it does a
+    # lu cobol glues a label colon to the word before it, as it does a
     # host variable: ``GO TO :ERR`` reaches here as ``GO TO:ERR`` (#490).
     r"(?:(?P<cont>CONTINUE)|(?:GO\s*TO)(?:\s+:?|\s*:)"
     r"(?P<label>[A-Z0-9][A-Z0-9-]*))\s*$",

@@ -1,6 +1,6 @@
 """Every CLI output must be properly identified.
 
-Each JSON document emitted by the ``lucille cobol`` CLI starts with a
+Each JSON document emitted by the ``lu cobol`` CLI starts with a
 ``source_file`` key (the input path as given on the command line) and, for
 subcommands that parse the source, a ``program_id`` key (the PROGRAM-ID from
 the IDENTIFICATION DIVISION). Text outputs (flowcharts, generated tests)
@@ -24,7 +24,7 @@ _PROGRAM_ID = "CALC-DEMO"
 
 
 def _run(capsys, *argv: str) -> str:
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         main()
     return capsys.readouterr().out
 

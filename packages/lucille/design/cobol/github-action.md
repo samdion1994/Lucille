@@ -7,7 +7,7 @@ and for each rule whether it judges **new code only** (the lines the pull
 request adds or edits, like a Sonar new-code quality gate) or **the whole
 codebase**.
 
-It runs `lucille cobol lint` ([ci-lint.md](ci-lint.md)) with
+It runs `lu cobol lint` ([ci-lint.md](ci-lint.md)) with
 `--new-code-since` and `--scope`, so a terminal, pre-commit and CI all lint
 the same way and read the same `lucille.toml`.
 
@@ -61,8 +61,8 @@ allow access from repositories owned by the same account or organization.
 ```
 
 * **`rules`** runs only the rules named. Left empty, every rule runs,
-  including rules a later lucille cobol release adds. **`disable`** leaves
-  rules out. The rule ids are listed by `lucille cobol lint --help` (under
+  including rules a later lu cobol release adds. **`disable`** leaves
+  rules out. The rule ids are listed by `lu cobol lint --help` (under
   `--rule`).
 * **`scope`** is the default for every rule:
   * `new`: a finding counts only when it is on a line the change added or
@@ -117,7 +117,7 @@ An input given to the action overrides the file; `[cobol.lint]`'s
 | `working-directory` | `.` | where to run |
 | `summary` | `true` | add a Markdown summary of every finding to the job summary |
 | `sarif-file` | none | also write a SARIF log, for code scanning |
-| `args` | none | extra `lucille cobol lint` arguments, as typed |
+| `args` | none | extra `lu cobol lint` arguments, as typed |
 | `python-version` | `3.12` | Python to run on (empty: the runner's `python3`, which must be 3.11 or later; lucille goes into a venv under `$RUNNER_TEMP` either way) |
 
 Outputs: `exit-code` (0 clean, 1 a finding reached `fail-on`, 2 a file could
@@ -165,10 +165,10 @@ Code scanning on a private repository needs GitHub Code Security.
 ## The same thing without the action
 
 ```bash
-lucille cobol lint --new-code-since origin/main --format github --fail-on error
-lucille cobol lint --new-code-since origin/main --scope call-check=all --fail-on error
-lucille cobol lint --new-code-since origin/main --scope all --scope truncation=new
-lucille cobol lint --new-code-since origin/main --summary-file "$GITHUB_STEP_SUMMARY"
+lu cobol lint --new-code-since origin/main --format github --fail-on error
+lu cobol lint --new-code-since origin/main --scope call-check=all --fail-on error
+lu cobol lint --new-code-since origin/main --scope all --scope truncation=new
+lu cobol lint --new-code-since origin/main --summary-file "$GITHUB_STEP_SUMMARY"
 ```
 
 `--new-code-since REF` keeps the findings on lines added or edited since the

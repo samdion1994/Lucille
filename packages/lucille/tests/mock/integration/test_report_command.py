@@ -1,4 +1,4 @@
-"""`lucille mock report --execute --mutate` end to end: a real GnuCOBOL run and
+"""`lu mock report --execute --mutate` end to end: a real GnuCOBOL run and
 a real mutation pass feed the report, and the recorded expectations a real
 `run --record-expectations` writes come back labelled CHARACTERIZATION."""
 

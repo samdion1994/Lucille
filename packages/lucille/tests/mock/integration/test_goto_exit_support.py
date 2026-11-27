@@ -3,7 +3,7 @@ design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md).
 
 STATUS: this fixture was written but NOT executed in the session that
 authored it -- no Docker daemon was reachable there. It follows
-test_terminator_support.py's precedent exactly (a real `lucille mock run`
+test_terminator_support.py's precedent exactly (a real `lu mock run`
 against real GnuCOBOL, not a mocked subprocess) and is meant to be the
 permanent regression fixture once someone with Docker runs it and
 confirms it passes. Until that happens, do not cite this file as proof

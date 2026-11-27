@@ -92,7 +92,7 @@ def test_cli_parse_with_an_odd_define(
 ) -> None:
     program = tmp_path / "d.cbl"
     program.write_text(_PROGRAM.replace("       >>DEFINE A AS '--5'\n", ""))
-    argv = ["lucille cobol", "--no-config", "parse", str(program), "--define", "A=--5"]
+    argv = ["lu cobol", "--no-config", "parse", str(program), "--define", "A=--5"]
     with patch("sys.argv", argv):
         try:
             main()

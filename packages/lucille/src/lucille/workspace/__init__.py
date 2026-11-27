@@ -2,8 +2,8 @@
 
 The commands that compose COBOL with JCL, PL/I, HLASM and the definitions
 live here rather than in :mod:`lucille.cobol`: the question commands
-(``lucille cobol analyze brief``, ``dataset-users``, ...), ``lucille ask``,
-``lucille init``, ``lucille defs`` and ``lucille jcl analyze programs``. The
+(``lu cobol analyze brief``, ``dataset-users``, ...), ``lu ask``,
+``lu init``, ``lu defs`` and ``lu jcl analyze programs``. The
 public surface is :mod:`lucille.workspace.api`. Design:
 ``design/workspace/2026-11-24-workspace-layer.md``.
 """

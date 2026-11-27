@@ -903,7 +903,7 @@ UNNAMED_FILLER_SOURCE = """\
 
 def test_an_entry_written_without_a_data_name_is_filler():
     """CardDemo's COPAUS1C: `10 PIC X(20) VALUE '...'` has no data-name.
-    lucille cobol names it ANONYMOUS-<level>-<line>; resetting it by that
+    lu cobol names it ANONYMOUS-<level>-<line>; resetting it by that
     name failed to compile ("'ANONYMOUS-10-67 ...' is not defined")."""
     result = parse(UNNAMED_FILLER_SOURCE, recovery=FAIL_FAST, filename="noname.cbl")
     assert result.ast is not None, result.errors

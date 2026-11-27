@@ -73,7 +73,7 @@ _RECORD_OUTPUT_CATEGORIES = frozenset(
 def _describe_boundary_ref(ref: str) -> str:
     """`"WRITE:INV-REC"` -> `WRITE INV-REC`, matching how a MOCK/VERIFY
     directive for that boundary reads in the `.cut`. Falls back to the raw
-    ref for a category this lucille mock doesn't know."""
+    ref for a category this lu mock doesn't know."""
     category_str, sep, key = ref.partition(":")
     if not sep:
         return ref

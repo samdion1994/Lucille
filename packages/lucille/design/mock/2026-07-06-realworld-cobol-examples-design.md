@@ -7,11 +7,11 @@ against real GnuCOBOL — see "Revision" below)
 ## Revision (post-spike)
 
 The original design below picked three candidates: DEPTMQP, ACCTMNT,
-DEPTMQC. Spiking all three end-to-end against the real lucille mock CLI +
+DEPTMQC. Spiking all three end-to-end against the real lu mock CLI +
 Docker/GnuCOBOL toolchain (not just read through) found:
 
 - **DEPTMQP** and **DEPTMQC**: fully proven. Both compile and run correctly
-  end-to-end through `lucille mock run` with hand-written `.cut` suites,
+  end-to-end through `lu mock run` with hand-written `.cut` suites,
   documented below in "Candidates (final)".
 - **ACCTMNT**: blocked by two separate, real gaps, not mere compileability
   trims:
@@ -21,8 +21,8 @@ Docker/GnuCOBOL toolchain (not just read through) found:
      spiked and confirmed working, but is **not included in this plan** —
      filed as a follow-up (see "Follow-ups filed" below) since it has no
      example left to exercise it once ACCTMNT is dropped.
-  2. A deeper, separate bug in the sibling **lucille cobol** dependency (not
-     lucille mock): it silently drops at least two of ACCTMNT's own EXEC SQL
+  2. A deeper, separate bug in the sibling **lu cobol** dependency (not
+     lu mock): it silently drops at least two of ACCTMNT's own EXEC SQL
      statements (`2100-PROCESS-RATE-CHANGE`'s UPDATE, `2230-POST-FEE-
      TRANSACTION`'s INSERT/UPDATE) from the AST with no parse error, so
      lucille mock's splicer never sees them to remove them — raw EXEC SQL text
@@ -33,19 +33,19 @@ Docker/GnuCOBOL toolchain (not just read through) found:
      it is out of scope here (different repo, unscoped effort).
 
   **Decision: ACCTMNT is dropped from this pass.** DEPTMQP + DEPTMQC alone
-  still deliver the design's core goal — proving lucille mock against
+  still deliver the design's core goal — proving lu mock against
   production-shaped complexity — via a stateful multi-call MQ sequence and a
   mixed MQ+DB2 program with a dual-commit/backout pattern. This was put to
   the user explicitly and confirmed.
 
 **Follow-ups filed** (separate spawned sessions, not part of this plan):
-- lucille cobol AST gap (task_c5e3b268, in the `lucille cobol` repo).
+- lu cobol AST gap (task_c5e3b268, in the `lu cobol` repo).
 - `sqlca.py` DECLARE CURSOR support (task_d610057b, in this repo) — bundles
   the already-spiked one-line fix; explicitly notes it only becomes useful
-  for a new example once the lucille cobol bug above is also fixed.
+  for a new example once the lu cobol bug above is also fixed.
 - A pre-existing, unrelated report-formatting bug was also found and fixed
   by a separately spawned session while this plan was being written:
-  `lucille mock run` used to report a test case that crashed via `STOP RUN`
+  `lu mock run` used to report a test case that crashed via `STOP RUN`
   (see "STOP RUN" below) as a misleading `[PASS]`; `TestResult` now tracks
   whether the case's `END` marker was actually seen and renders `[CRASH]`
   instead. That fix already exists in this repo's working tree
@@ -59,7 +59,7 @@ Docker/GnuCOBOL toolchain (not just read through) found:
 The two existing worked examples (`examples/mock/invupdt/`, `examples/mock/ordrproc/`)
 are hand-crafted teaching programs: INVUPDT is ~130 lines built to touch
 every boundary category once; ORDRPROC is a ~20-line minimal single-CALL
-demo. Both are useful for onboarding, but neither proves lucille mock holds up
+demo. Both are useful for onboarding, but neither proves lu mock holds up
 against COBOL that looks like production code — multiple DB2 cursors per
 program, stateful CALL sequences that thread a connection handle across
 several mocked calls, COPY-heavy WORKING-STORAGE, COMMIT/ROLLBACK error
@@ -76,11 +76,11 @@ parser e2e testing. Chosen over pulling in an external open-source mainframe
 demo app (e.g. CardDemo) because it's already in-workspace (no licensing
 review, no new external dependency, no network fetch in CI) and its
 programs map directly onto lucille mock's existing boundary categories (CALL,
-file I/O, `EXEC SQL`) without needing CICS support lucille mock hasn't been
+file I/O, `EXEC SQL`) without needing CICS support lu mock hasn't been
 proven against.
 
 Programs are **copied** into mocky-mock (not symlinked/referenced across
-repos) — CI only checks out mocky-mock + lucille cobol today
+repos) — CI only checks out mocky-mock + lu cobol today
 (`repo-meta/mock/.github/workflows/ci.yml`), and copying keeps each example self-contained
 and independently versioned from legacy-application's own evolution.
 
@@ -88,8 +88,8 @@ and independently versioned from legacy-application's own evolution.
 
 | Example | Source program | Boundary shape it proves |
 |---|---|---|
-| **DEPTMQP** | `legacy-application/cobol/DEPTMQP.cbl` (MQ deposit producer) | A *stateful CALL sequence*: `MQCONN → MQOPEN → (loop) MQPUT → MQCMIT → MQCLOSE → MQDISC`, each mocked call threading a connection/queue handle to the next, plus sequential file I/O (read input, write report). Proves lucille mock beyond one-off static `CALL`s (ORDRPROC's only category). |
-| **DEPTMQC** | `legacy-application/cobol/DEPTMQC.cbl` (MQ deposit consumer) | Mixes MQ (`MQGET` no-wait loop) and DB2 (`INSERT`) boundaries in one program with a *dual-commit/backout* pattern — MQCMIT and DB2 COMMIT issued together each periodic commit; on an INSERT failure, ROLLBACK + `CALL 'MQBACK'` undo both sides together. A structurally different MQ+SQL combination than DEPTMQP alone, and DB2 without any cursor (sidesteps the DECLARE CURSOR / lucille cobol gaps below entirely). |
+| **DEPTMQP** | `legacy-application/cobol/DEPTMQP.cbl` (MQ deposit producer) | A *stateful CALL sequence*: `MQCONN → MQOPEN → (loop) MQPUT → MQCMIT → MQCLOSE → MQDISC`, each mocked call threading a connection/queue handle to the next, plus sequential file I/O (read input, write report). Proves lu mock beyond one-off static `CALL`s (ORDRPROC's only category). |
+| **DEPTMQC** | `legacy-application/cobol/DEPTMQC.cbl` (MQ deposit consumer) | Mixes MQ (`MQGET` no-wait loop) and DB2 (`INSERT`) boundaries in one program with a *dual-commit/backout* pattern — MQCMIT and DB2 COMMIT issued together each periodic commit; on an INSERT failure, ROLLBACK + `CALL 'MQBACK'` undo both sides together. A structurally different MQ+SQL combination than DEPTMQP alone, and DB2 without any cursor (sidesteps the DECLARE CURSOR / lu cobol gaps below entirely). |
 
 ACCTMNT (originally a third candidate, DB2 cursor depth) was dropped after
 spiking — see "Revision" above. No CICS example (absent from the source
@@ -109,7 +109,7 @@ directly or transitively. lucille mock's driver checks a test case's
 performed target returns, all within one generated COBOL paragraph — a
 `STOP RUN` reached mid-target kills the whole compiled test binary
 immediately, before that case's own checks run and before any later
-`TESTCASE` in the same suite gets a chance to run at all. (lucille mock now
+`TESTCASE` in the same suite gets a chance to run at all. (lu mock now
 reports this honestly as `[CRASH]` rather than a misleading `[PASS]` — see
 "Follow-ups filed" above — but the underlying limitation is unchanged: a
 crashed case still never checks its own assertions, and the suite still
@@ -158,7 +158,7 @@ examples/real-world/
     └── README.md
 ```
 
-`lucille mock run <PROGRAM>.cbl --cut <PROGRAM>.cut --copybook-path copybooks`
+`lu mock run <PROGRAM>.cbl --cut <PROGRAM>.cut --copybook-path copybooks`
 is the run invocation for each, matching the existing `--copybook-path`
 mechanism proven by `tests/mock/integration/fixtures/copybook_example/`.
 
@@ -236,7 +236,7 @@ one- or two-line trim. (ACCTMNT above is exactly this signal firing: its
 gaps were not mechanical trims, so it was dropped rather than forced.)
 
 If running one of these programs through the full pipeline surfaces an
-actual lucille mock (or lucille cobol) engine bug, that becomes its own
+actual lu mock (or lu cobol) engine bug, that becomes its own
 follow-up rather than being silently folded into this plan — exercised
 twice already during spiking (see "Follow-ups filed" above).
 
@@ -245,7 +245,7 @@ twice already during spiking (see "Follow-ups filed" above).
 One integration test file per example under `tests/mock/integration/`
 (`test_realworld_deptmqp_example.py`, `test_realworld_deptmqc_example.py`),
 following the exact pattern of `test_invupdt_example.py`: `@requires_docker`,
-invokes `lucille mock run` via the CLI with `--copybook-path`, asserts
+invokes `lu mock run` via the CLI with `--copybook-path`, asserts
 `exit_code == 0`. These join the existing `tests/ -v` run — no new CI wiring
 needed since the integration tier already self-skips without Docker and
 GnuCOBOL is Docker-only in CI as today.
@@ -273,5 +273,5 @@ GnuCOBOL is Docker-only in CI as today.
   lucille mock's `PERFORM`-only driver model. Left for a future pass.
 - No changes to `legacy-application` itself — this is a one-directional
   copy.
-- No changes to the lucille cobol AST gap found while spiking ACCTMNT
+- No changes to the lu cobol AST gap found while spiking ACCTMNT
   (filed as task_c5e3b268) — different repo, unscoped.

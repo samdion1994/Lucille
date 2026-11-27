@@ -1,14 +1,14 @@
 ---
 type: Runbook
 title: Publishing
-description: lucille mock ships inside the one lucille distribution (AGPL-3.0-or-later, not on PyPI, one release-please version); the one Nuitka `lucille` binary for the VS Code extensions is built by packages/lucille/scripts/build_executable.sh.
+description: lu mock ships inside the one lucille distribution (AGPL-3.0-or-later, not on PyPI, one release-please version); the one Nuitka `lu` binary for the VS Code extensions is built by packages/lucille/scripts/build_executable.sh.
 tags: [release, publishing, nuitka]
 timestamp: 2026-11-26T12:00:00Z
 ---
 
 # Overview
 
-`lucille mock` is free software under **AGPL-3.0-or-later** and ships inside
+`lu mock` is free software under **AGPL-3.0-or-later** and ships inside
 the one `lucille` distribution (`packages/lucille`, the `LICENSE` at the
 repository root), with the same version as every other language.
 release-please runs at the repository root (`release-please-config.json`,
@@ -23,7 +23,7 @@ The old mocky-mock repository published its own sdist and wheel to PyPI as
 setup and its version-drift fixes are history now: see [log.md](log.md) and
 `design/mock/PUBLISHING.md`.
 
-The Nuitka executable is one `lucille` binary for every language, built by
+The Nuitka executable is one `lu` binary for every language, built by
 `packages/lucille/scripts/build_executable.sh` from source (it does not
 consume a wheel). The VS Code extensions' release workflows call that
 script and bundle the binary into their `.vsix`.
@@ -47,15 +47,15 @@ builds its metadata, so a lock made with 3.14 recorded no zstandard and the
 
 The supported Python surface is `lucille.mock.api` (its `__all__`, pinned by
 `tests/mock/unit/test_public_api.py`), plus `lucille.mock.__version__` and the
-`lucille mock` command line. Every other module is internal: `py.typed`
+`lu mock` command line. Every other module is internal: `py.typed`
 makes them type-check downstream, but they may move or change in any
 release. Removing or renaming a name in `lucille.mock.api` is a breaking
 change and goes through a deprecation first.
 
-`main(argv, prog)` runs one `lucille mock` command line and returns its exit
+`main(argv, prog)` runs one `lu mock` command line and returns its exit
 code (it reads no `sys.argv` and raises no `SystemExit`); `command_help()`
 is `{verb: one-line help}` of every command, what the `lucille` controller
-lists under `lucille mock --help`. `prepare_process()` installs the runners'
+lists under `lu mock --help`. `prepare_process()` installs the runners'
 termination handler and *arms* the move of the old state directory
 (`~/.lucille/mock`, else `~/.mockymock`) into the per-user layout (#66:
 `gnucobol/` and `work/` to `toolchains/`, `claude-plugin/` to `plugins/`,
@@ -75,13 +75,13 @@ aliases in the next minor release after the one that ships the move.
   multi-second-per-launch tax.** Without it, Nuitka's onefile bootstrap
   unpacks the whole payload into a fresh temp dir on every single launch
   and deletes it on exit — a real cost for the VS Code extension, which
-  fires several `lucille mock`/`lucille cobol analyze` invocations per editor
+  fires several `lu mock`/`lu cobol analyze` invocations per editor
   switch. `scripts/build_executable.sh` pins the spec to
   `{CACHE_DIR}/lucille/{VERSION}` (with `--product-version` set from the
   installed `lucille` distribution's version) so repeated launches of the *same* build reuse
   the extraction — Nuitka's bootstrap re-extracts automatically if the
   payload at that path doesn't match what's expected, so a stale dir left
-  by a different build is not silently reused. Caveat: `lucille mock`'s own
+  by a different build is not silently reused. Caveat: `lu mock`'s own
   version string does not change between two builds of the same release
   from different commits, so they share the same `{VERSION}` path. That's still safe (the hash check catches it), just
   worth knowing if you're ever debugging why a "same version" binary
@@ -128,8 +128,8 @@ aliases in the next minor release after the one that ships the move.
   `run`/`debug`/`lint`/`mutate`/`collect`/`explain`/`dashboard`/`doctor`/
   `export`/`analyze`/`skills`/`report`/`journal`) the `lucille` distribution exposes. All seventeen
   work from the Nuitka binary too: `analyze` delegates **in-process**
-  in-process to lucille.cobol, and the same binary also answers `lucille cobol`,
-  `lucille jcl`, `lucille pl1`, `lucille asm` and `lucille mcp`.
+  in-process to lucille.cobol, and the same binary also answers `lu cobol`,
+  `lu jcl`, `lu pl1`, `lu asm` and `lu mcp`.
 - [runtime.md](runtime.md) — the Docker toolchain the binary still depends on at
   runtime.
 - [../PUBLISHING.md](../../design/mock/PUBLISHING.md) — the full narrative (why Nuitka, what "source-free"

@@ -87,7 +87,7 @@ def _literal_inner(token: str) -> str:
 
 def reported_literal(name: str) -> str | None:
     """`name` when lucille.cobol reported a CALL USING operand as a quoted
-    literal, else None. From lucille cobol 3.1 a literal operand keeps its
+    literal, else None. From lu cobol 3.1 a literal operand keeps its
     quotes, re-quoted with double quotes (`'D''E'` is `"D'E"`); earlier
     releases stripped them, so there such a name is never quoted and the
     statement text (`_call_using_literals`) is the only way to tell."""
@@ -508,7 +508,7 @@ class _SiteDispatch:
                     f"(CAPTURE_ARG_OUT_OF_RANGE)"
                 )
             source = literals[capture_index - 1] or using[capture_index - 1].name
-            # lucille cobol reports `USING 1,25` as `1.25` whatever the
+            # lu cobol reports `USING 1,25` as `1.25` whatever the
             # program's DECIMAL-POINT; under DECIMAL-POINT IS COMMA the
             # period form is a sentence end (issue #230). The site's own
             # text says which spelling the program uses.

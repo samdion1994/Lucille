@@ -67,7 +67,7 @@ class TestGenerateDataNamedRedefiningRecordIssue254:
         code = api.main(
             ["generate", "data", str(cpy), "--record", "R2", "--format", "record",
              "--rows", "3", "--seed", "5", "-o", str(out)],
-            "lucille cobol",
+            "lu cobol",
         )  # fmt: skip
         assert code == 0, capsys.readouterr().err
         image = out.read_bytes()
@@ -77,7 +77,7 @@ class TestGenerateDataNamedRedefiningRecordIssue254:
         code = api.main(
             ["generate", "decode", "--copybook", str(cpy), str(out), "--record", "R2",
              "--format", "csv"],
-            "lucille cobol",
+            "lu cobol",
         )  # fmt: skip
         captured = capsys.readouterr()
         assert code == 0, captured.err

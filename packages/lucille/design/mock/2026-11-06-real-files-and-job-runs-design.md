@@ -21,13 +21,13 @@ SAVE FILE RPT-FILE TO "out/RPT-FILE.dat"                  *> used by level 3
 * `--record-expectations` writes a missing golden file from what the program produced, the same way it fills `STUB EXPECT` values.
 * Sequential and line-sequential files only. Indexed (VSAM KSDS) and relative files stay mocked and are listed as such, since GnuCOBOL's indexed files are not VSAM images.
 
-`lucille mock generate --real-files` turns the scenario suite into a level-2 suite: each scenario's generated READ data becomes a real input file (encoded with the FD record layout by lucille cobol), output files become real with an `EXPECT FILE`, and the per-call `VERIFY` lines of real files are dropped.
+`lu mock generate --real-files` turns the scenario suite into a level-2 suite: each scenario's generated READ data becomes a real input file (encoded with the FD record layout by lu cobol), output files become real with an `EXPECT FILE`, and the per-call `VERIFY` lines of real files are dropped.
 
 ## 3. Integration tests, level 3: a whole JCL job
 
-`lucille mock job JOB.jcl --src DIR --data DIR --expected DIR [--record]` runs a job's steps in order through one shared set of datasets:
+`lu mock job JOB.jcl --src DIR --data DIR --expected DIR [--record]` runs a job's steps in order through one shared set of datasets:
 
-* JCL is read by lucille jcl (through `lucille.cobol.jcl`), PROCs expanded.
+* JCL is read by lu jcl (through `lucille.cobol.jcl`), PROCs expanded.
 * A COBOL step runs its program as a one-case level-2 suite: every file bound to a DD of the step is a real file staged from the job's datasets and saved back after the step; subprograms with source run for real; DB2, CICS, MQ and calls without source stay mocked with generated placeholders.
 * `IEFBR14`, `IEBGENER`/`ICEGENER` (copy) and `SORT FIELDS=COPY` are emulated; `DD DUMMY`, in-stream `DD *`, `SYSOUT`, `&&` temporaries, `DISP=MOD` and concatenations are handled. A step the runner cannot run (another utility, a program without source) stops the job and is reported as a gap, never skipped silently.
 * `COND=` on EXEC and `IF RC` blocks are evaluated on the steps' real return codes.
@@ -50,7 +50,7 @@ SAVE FILE RPT-FILE TO "out/RPT-FILE.dat"                  *> used by level 3
 
 **Level 3** (`src/lucille/mock/jobstream/`).
 
-* `runner.py`: `lucille mock job` reads the JCL with `lucille.cobol.jcl` (needs the `jcl` extra: `pip install lucille[jcl]'`). A COBOL step is generated (`generate`, `--real` for every statically CALLed program with source), reduced to one case (`step_suite`), its files bound by ASSIGN -> DD name (`UT-S-INFILE` -> `INFILE`), and run in process; the RETURN-CODE is read back from an `EXPECT RETURN-CODE TO BE 0`. Outputs come back through `SAVE FILE`.
+* `runner.py`: `lu mock job` reads the JCL with `lucille.cobol.jcl` (needs the `jcl` extra: `pip install lucille[jcl]'`). A COBOL step is generated (`generate`, `--real` for every statically CALLed program with source), reduced to one case (`step_suite`), its files bound by ASSIGN -> DD name (`UT-S-INFILE` -> `INFILE`), and run in process; the RETURN-CODE is read back from an `EXPECT RETURN-CODE TO BE 0`. Outputs come back through `SAVE FILE`.
 * `conditions.py`: `COND=` (with EVEN / ONLY) and `IF` expressions (`STEP.RC`, `RC`, `ABEND`, `STEP.ABEND`, `STEP.RUN`, NOT / AND / OR); anything else raises `ConditionError`, a gap.
 * `utilities.py`: IEFBR14, IEBGENER / ICEGENER without control statements, SORT / MERGE with `FIELDS=COPY` or CH / ZD / BI keys (stable, as DFSORT EQUALS); anything else raises `UtilityGap`.
 * Dispositions: DELETE removes the dataset at step end, MOD appends, `&&` temporaries never reach the compare.
@@ -58,7 +58,7 @@ SAVE FILE RPT-FILE TO "out/RPT-FILE.dat"                  *> used by level 3
 * `--generate-inputs` writes a missing input dataset from the reading program's record layout (into `--data`), so a first run needs no data.
 * Example: `examples/mock/jobflow` (IEFBR14, a COBOL extract with DB2 mocked, a SORT, a report step, `COND=(4,LE,EXTRACT)`).
 
-**Runner.** A tests job suite with `"level": 2` is generated with `--real-files` and reports the files its `.cut` names (`files`, base64). A tests job may list `jobs` (level 3): each runs `lucille mock job --generate-inputs` (with `--record` the first time) and reports the job report and its input and expected datasets.
+**Runner.** A tests job suite with `"level": 2` is generated with `--real-files` and reports the files its `.cut` names (`files`, base64). A tests job may list `jobs` (level 3): each runs `lu mock job --generate-inputs` (with `--record` the first time) and reports the job report and its input and expected datasets.
 
 ## Limits
  (said in the product, not hidden)

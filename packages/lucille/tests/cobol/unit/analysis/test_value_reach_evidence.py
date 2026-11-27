@@ -209,9 +209,7 @@ def test_cli_reach_cites_files(
     from lucille.cobol.cli import main as cli_main
 
     (tmp_path / "VRT1.cbl").write_text((SAMPLES / "VRT1.cbl").read_text())
-    with patch(
-        "sys.argv", ["lucille cobol", "reach", "IN-KEY", str(tmp_path), "--compact"]
-    ):
+    with patch("sys.argv", ["lu cobol", "reach", "IN-KEY", str(tmp_path), "--compact"]):
         cli_main()
     data = json.loads(capsys.readouterr().out)
     write = data["runs"][0]["writes"][0]

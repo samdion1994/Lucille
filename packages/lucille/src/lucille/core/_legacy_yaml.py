@@ -1,6 +1,6 @@
 """A deliberately small YAML reader for the old ``cobol.yml`` config file.
 
-Its one user is ``lucille config migrate`` (:func:`lucille.core.config.migrate`),
+Its one user is ``lu config migrate`` (:func:`lucille.core.config.migrate`),
 which turns a ``cobol.yml`` into ``lucille.toml``. It lived in
 ``lucille.cobol.config`` (and ``lucille.cobol.api`` exported ``parse_yaml`` and
 ``YamlError``) until 2.0.0; nothing in it is COBOL.

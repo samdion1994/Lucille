@@ -1,4 +1,4 @@
-"""`python -m lucille.mock`: the same CLI as the `lucille mock` script."""
+"""`python -m lucille.mock`: the same CLI as the `lu mock` script."""
 
 import sys
 

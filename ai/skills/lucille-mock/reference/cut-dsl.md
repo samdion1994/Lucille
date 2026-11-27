@@ -1,7 +1,7 @@
 # The `.cut` file: directive reference
 
 The `.cut` file is a small DSL, not YAML/JSON/TOML -- it's how you tell
-lucille mock which boundaries to mock, what data to move in first, which
+lu mock which boundaries to mock, what data to move in first, which
 paragraph to run, and what to assert afterward.
 
 ## Top-level shape
@@ -173,7 +173,7 @@ CUST-ID,CUST-NAME,CUST-BAL
 1002,"O'BRIEN, JR",-20.25
 ```
 
-Cells are plain data, not COBOL literals: lucille mock writes each one the
+Cells are plain data, not COBOL literals: lu mock writes each one the
 way its field's PICTURE needs it (text is quoted, numbers are not, an
 empty cell is `SPACES` or `0`, a level-88 takes `TRUE`/`FALSE`, and
 `SPACES`, `ZEROS`, `HIGH-VALUES`, `LOW-VALUES` pass as they are).
@@ -412,7 +412,7 @@ To count entries into one IF / EVALUATE arm, name it with `VERIFY BRANCH
 "<PARAGRAPH>@<line>[:<column>]/<arm>" WAS TAKEN <expectation>`, the arm
 being `THEN`, `ELSE`, `WHEN <n>` (the nth WHEN, stacked WHENs counting as
 one) or `WHEN OTHER`. The line (and column) is the IF's or EVALUATE's own,
-as lucille cobol numbers it, which is how generated branch cases are named:
+as lu cobol numbers it, which is how generated branch cases are named:
 
 ```
 VERIFY BRANCH "2000-VALIDATE@60/ELSE" WAS TAKEN ONCE
@@ -426,8 +426,8 @@ that cannot be counted, or is no longer there because the program changed
 since the suite was written, does not stop the run: `lint` and `run` print
 a note, and that VERIFY fails with `got no such branch: <reason>`.
 
-`lucille mock generate --scenarios branches|all` writes `VERIFY BRANCH "<arm>"
-WAS TAKEN AT LEAST ONCE` in each branch case lucille cobol verified (or, when
+`lu mock generate --scenarios branches|all` writes `VERIFY BRANCH "<arm>"
+WAS TAKEN AT LEAST ONCE` in each branch case lu cobol verified (or, when
 the arm's first statement shares a line, `VERIFY PARAGRAPH <target> WAS
 PERFORMED AT LEAST ONCE` for each paragraph the arm PERFORMs), so a case
 whose data does not reach its arm fails instead of passing. Each such line
@@ -468,7 +468,7 @@ VERIFY OPEN INV-FILE WAS CALLED BEFORE READ INV-FILE, got first OPEN INV-FILE at
 ## `FILE-STATUS IS <mnemonic-or-"code">`
 
 Usable once, inside a `MOCK OPEN|CLOSE|READ|DELETE|START|UNLOCK` body
-(not `WRITE`/`REWRITE`). Sets the file-status field lucille mock generates
+(not `WRITE`/`REWRITE`). Sets the file-status field lu mock generates
 for that file.
 
 | Mnemonic | File status code |
@@ -512,7 +512,7 @@ The steps are `MOVE` and `PERFORM` lines, run in the order written:
 | `AFTER-ALL ... END-AFTER` | once, after the last test case | `BEFORE-ALL` |
 
 **Every test case starts from the state `BEFORE-ALL` left behind.**
-lucille mock saves WORKING-STORAGE, LOCAL-STORAGE and the file records right
+lu mock saves WORKING-STORAGE, LOCAL-STORAGE and the file records right
 after `BEFORE-ALL` and restores them at the start of each case, so a
 one-time `PERFORM 0100-INIT` is set up once and no case sees what an
 earlier case changed. A program whose state can't be saved exactly (a
@@ -546,7 +546,7 @@ the test case for the `-EACH` ones), and the refusal says where to add it.
 ### Entry parameters (`PROCEDURE DIVISION USING`)
 
 A subprogram's parameters (`PROCEDURE DIVISION USING ...`, `ENTRY ...
-USING ...`, `RETURNING ...`) are ordinary fields in a test: lucille mock never
+USING ...`, `RETURNING ...`) are ordinary fields in a test: lu mock never
 CALLs the program, so it turns the LINKAGE SECTION into storage the test
 owns. Set entry values with `MOVE` (in the `TESTCASE`, `BEFORE-EACH` or
 `BEFORE-ALL`) and check what the program wrote back with `EXPECT`. They
@@ -626,6 +626,6 @@ TESTCASE "computes total"
     *> STUB EXPECT WS-TOTAL-QTY -- computed in CALC-TOTALS
 ```
 
-Run `lucille mock run ... --record-expectations` to turn every such stub into
+Run `lu mock run ... --record-expectations` to turn every such stub into
 a real `EXPECT <name> TO BE <value>` line, filled in with the value the
 program actually produced.

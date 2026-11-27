@@ -1,6 +1,6 @@
 """How the MCP server wires the agent tools: the instructions it sends, the
 answer budget and hints over a session, the edit tools, its version, progress
-notifications and the ``lucille mcp`` help."""
+notifications and the ``lu mcp`` help."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def test_mcp_help_lists_every_tool_and_the_config_flags(
 ) -> None:
     assert main(["--help"]) == 0
     out = " ".join(capsys.readouterr().out.split())
-    assert out.startswith("usage: lucille mcp")
+    assert out.startswith("usage: lu mcp")
     for tool in ALL_TOOLS:
         assert tool in out, tool
     assert "--config" in out and "--no-config" in out

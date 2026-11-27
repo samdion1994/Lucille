@@ -1,4 +1,4 @@
-"""Helpers shared by the lucille jcl command-line tests."""
+"""Helpers shared by the lu jcl command-line tests."""
 
 from __future__ import annotations
 

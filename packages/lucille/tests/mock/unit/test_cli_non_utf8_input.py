@@ -59,7 +59,7 @@ def test_generate_reports_a_non_utf8_program_without_a_traceback(
     assert main(["generate", str(program), "-o", str(tmp_path / "out.cut")]) == 1
 
     out = capsys.readouterr().out
-    assert out.startswith("lucille mock generate: ")
+    assert out.startswith("lu mock generate: ")
     assert "not valid UTF-8" in out and "iconv" in out
     assert not (tmp_path / "out.cut").exists()
 

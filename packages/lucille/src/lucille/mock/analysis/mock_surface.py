@@ -119,7 +119,7 @@ _COMMUNICATION_TYPES: tuple[type, ...] = (
 # Statement classes verified to touch nothing outside the program (data
 # movement, arithmetic, control flow, console DISPLAY, compiler-directing
 # and no-op legacy verbs). Closed by NAME rather than by imported class so
-# the list is independent of which lucille cobol release is installed, and
+# the list is independent of which lu cobol release is installed, and
 # so a class this module has never heard of -- a future verb, a renamed
 # node -- can never be assumed harmless: `_classify_statement` records
 # anything outside this set that no boundary branch claimed as a
@@ -193,7 +193,7 @@ _PASSTHROUGH_STATEMENT_NAMES = frozenset(
 UNSUPPORTED_STATEMENT_LABEL = "unsupported statement"
 
 # XML PARSE's optional processing-procedure clause, matched against
-# `clause_text` only to fail closed on a lucille cobol that keeps the
+# `clause_text` only to fail closed on a lu cobol that keeps the
 # clause as text without exposing `processing_procedure` (see
 # refusal._reachability's XML PARSE edge).
 XML_PROCESSING_PROCEDURE_RE = re.compile(r"\bPROCESSING\s+PROCEDURE\b", re.IGNORECASE)
@@ -448,7 +448,7 @@ _FILE_OP_SPECS: tuple[tuple[type, MockCategory], ...] = (
 #   - Mixed form (`USING ... OUTPUT PROCEDURE ...` or `INPUT PROCEDURE
 #     ... GIVING ...`): touches one physical file AND runs a procedure.
 #     Neither whole-statement replacement (would skip the procedure's own
-#     logic) nor leaving it real (would touch a physical file lucille mock
+#     logic) nor leaving it real (would touch a physical file lu mock
 #     has no mechanism to seed/read) is safe, so this shape stays
 #     unmockable and gates UNSUPPORTED_SORT_MERGE exactly as the
 #     INPUT/OUTPUT PROCEDURE form did before RELEASE/RETURN-level mocking
@@ -826,7 +826,7 @@ def _classify_statement(
 
     if isinstance(statement, InvokeStatement):
         # INVOKE object-ref "method": an external (object-oriented) call
-        # lucille mock has no mock category for. Detected, never spliced.
+        # lu mock has no mock category for. Detected, never spliced.
         keys = tuple(
             k
             for k in (
@@ -875,7 +875,7 @@ def _classify_statement(
 
     if isinstance(statement, XmlJsonStatement):
         # XML/JSON GENERATE/PARSE act on WORKING-STORAGE only -- not a
-        # boundary. Two fail-closed guards for older lucille cobol releases
+        # boundary. Two fail-closed guards for older lu cobol releases
         # that kept the whole clause region as text: an exception-handler
         # body hidden in `clause_text` could contain a CALL/file-op this
         # walk would never see, and a PROCESSING PROCEDURE not exposed as
@@ -891,7 +891,7 @@ def _classify_statement(
                 None,
                 UNSUPPORTED_STATEMENT_LABEL,
                 keys=(
-                    f"{getattr(statement, 'statement_type', 'XML/JSON')} (this lucille cobol keeps its "
+                    f"{getattr(statement, 'statement_type', 'XML/JSON')} (this lu cobol keeps its "
                     f"handler/PROCESSING PROCEDURE clause as text only)",
                 ),
             )

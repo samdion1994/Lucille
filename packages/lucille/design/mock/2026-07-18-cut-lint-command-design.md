@@ -1,4 +1,4 @@
-# lucille mock — `.cut` Lint Command Design
+# lu mock — `.cut` Lint Command Design
 
 Date: 2026-07-18
 Status: proposed
@@ -21,7 +21,7 @@ silent at all:
 
 What's genuinely still true: a test case whose `PERFORM` target reaches an
 unsupported terminator layout (`UNSUPPORTED_TERMINATOR_LAYOUT`) is only
-ever detected by actually invoking `lucille mock run`, which calls
+ever detected by actually invoking `lu mock run`, which calls
 `docker_toolchain.ensure_toolchain()` — and therefore requires a reachable
 Docker daemon — *before* any parsing or static analysis happens at all.
 The same is true of every other static refusal check (`check_whole_program`,
@@ -35,15 +35,15 @@ This is also concretely costly today: `tests/mock/integration/test_cli.py`'s
 `@requires_docker` but silently depends on Docker being reachable anyway,
 because `_cmd_run` checks the toolchain before it checks the parse result.
 
-**Goal:** add a `lucille mock lint` subcommand that surfaces every existing
+**Goal:** add a `lu mock lint` subcommand that surfaces every existing
 static refusal check, fast, with zero Docker dependency — and, as a
-byproduct, make `lucille mock run` itself fail on a bad `.cut`/`.cbl` without
+byproduct, make `lu mock run` itself fail on a bad `.cut`/`.cbl` without
 needing Docker up first.
 
 ## Scope
 
 **In scope:**
-- A new `lucille mock lint <program.cbl> --cut <file.cut> [--copybook-path DIR ...]`
+- A new `lu mock lint <program.cbl> --cut <file.cut> [--copybook-path DIR ...]`
   subcommand that runs the full existing static-check pipeline and reports
   every problem, with no Docker daemon required.
 - Extracting that pipeline out of `_cmd_run` into a shared, reusable
@@ -72,7 +72,7 @@ needing Docker up first.
 ### CLI surface
 
 ```
-lucille mock lint <program.cbl> --cut <file.cut> [--copybook-path DIR ...]
+lu mock lint <program.cbl> --cut <file.cut> [--copybook-path DIR ...]
 ```
 
 Same `program` / `--cut` / `--copybook-path` arguments as `run`, minus every
@@ -82,13 +82,13 @@ flag that only matters once you're past the check phase (`--verbose`,
 Output is plain text, one line per problem in the same wording `run`
 already uses for that refusal code:
 ```
-lucille mock lint: refused (UNSUPPORTED_TERMINATOR_LAYOUT): ...
-lucille mock lint: refused (UNRESOLVED_COPYBOOK): ...
-lucille mock lint: 2 problem(s) found.
+lu mock lint: refused (UNSUPPORTED_TERMINATOR_LAYOUT): ...
+lu mock lint: refused (UNRESOLVED_COPYBOOK): ...
+lu mock lint: 2 problem(s) found.
 ```
 or, clean:
 ```
-lucille mock lint: no problems found.
+lu mock lint: no problems found.
 ```
 Exit 0 clean, 1 otherwise. `_cmd_lint` never imports
 `lucille.mock.runtime.docker_toolchain` — that's a structural guarantee, not
@@ -170,15 +170,15 @@ clean and it's actually about to splice and compile:
 def _cmd_lint(args: argparse.Namespace) -> int:
     source_path = Path(args.program)
     cut_path = Path(args.cut)
-    if not _check_input_files("lucille mock lint", source_path, cut_path):
+    if not _check_input_files("lu mock lint", source_path, cut_path):
         return 1
     result = run_static_checks(source_path, cut_path, args.copybook_path)
     for problem in result.problems:
-        print(f"lucille mock lint: {problem}")
+        print(f"lu mock lint: {problem}")
     if result.problems:
-        print(f"lucille mock lint: {len(result.problems)} problem(s) found.")
+        print(f"lu mock lint: {len(result.problems)} problem(s) found.")
         return 1
-    print("lucille mock lint: no problems found.")
+    print("lu mock lint: no problems found.")
     return 0
 ```
 
@@ -222,7 +222,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
   this is exactly the "two copies of one rule" risk the codebase already
   guards against elsewhere (e.g. the parser/driver expectation-validation
   sync comment in `.okf/mock/dsl.md`).
-- **`lucille mock run --dry-run` instead of a new subcommand.** Shares code
+- **`lu mock run --dry-run` instead of a new subcommand.** Shares code
   trivially (same function, early return) but less discoverable for
   CI/pre-commit/editor use, and raises awkward questions about what
   `--coverage`/`--junit-xml` should mean under dry-run. Rejected in favor

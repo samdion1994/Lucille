@@ -1,4 +1,4 @@
-# lucille mock: behaviour baselines (`run --record-baseline` / `--baseline`)
+# lu mock: behaviour baselines (`run --record-baseline` / `--baseline`)
 
 Date: 2026-11-01
 Status: implemented (v1)

@@ -18,7 +18,7 @@ inputs:
     description: >-
       Only run these rules (space, comma or new-line separated). Default:
       every rule, including ones added in later lucille releases. See
-      `lucille cobol lint --help` for the rule ids.
+      `lu cobol lint --help` for the rule ids.
     default: ""
   disable:
     description: Never run these rules.
@@ -74,7 +74,7 @@ inputs:
     description: Also write a SARIF 2.1.0 log here, for github/codeql-action/upload-sarif.
     default: ""
   args:
-    description: Extra arguments passed to `lucille cobol lint` as is.
+    description: Extra arguments passed to `lu cobol lint` as is.
     default: ""
   python-version:
     description: Python used to run lucille (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
@@ -82,7 +82,7 @@ inputs:
 
 outputs:
   exit-code:
-    description: "lucille cobol lint's exit code: 0 clean, 1 a finding reached fail-on, 2 a file could not be linted or bad arguments."
+    description: "lu cobol lint's exit code: 0 clean, 1 a finding reached fail-on, 2 a file could not be linted or bad arguments."
     value: ${{ steps.lint.outputs.exit-code }}
   scope:
     description: The default scope the run used (new or all).

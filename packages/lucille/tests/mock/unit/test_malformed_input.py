@@ -29,7 +29,7 @@ from lucille.mock.report.results import parse_stdout
 #   parse -- never a bare exception of some other type, never an unbounded
 #   hang/recursion.
 # - `report.results.parse_stdout` must never raise at all: a compiled
-#   binary's stdout is not something lucille mock controls the shape of (a
+#   binary's stdout is not something lu mock controls the shape of (a
 #   crash mid-DISPLAY, binary garbage on a mocked ACCEPT echo, truncated
 #   output from a killed process), so this parser's whole contract is
 #   fail-soft -- worst case, an empty/partial TestSuiteResult.

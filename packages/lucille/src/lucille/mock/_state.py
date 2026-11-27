@@ -1,4 +1,4 @@
-"""Where ``lucille mock`` keeps per-user state: the shared layout (#66).
+"""Where ``lu mock`` keeps per-user state: the shared layout (#66).
 
 :mod:`lucille.core.state` holds it: the GnuCOBOL download and the toolchain
 work directories under ``toolchains/``, the generated Claude plugin under
@@ -56,7 +56,7 @@ def ensure_migrated() -> None:
         return
     _migration_armed = False
     for old, new in migrate_state_dir():
-        print(f"lucille mock: moved {old} to {new}", file=sys.stderr)
+        print(f"lu mock: moved {old} to {new}", file=sys.stderr)
 
 
 def migrate_state_dir() -> list[tuple[Path, Path]]:

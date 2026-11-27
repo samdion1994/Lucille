@@ -1,6 +1,6 @@
 """A generated "error status" case takes the error branch it is named for.
 
-lucille cobol names such a scenario after the failure (`error status: CALL
+lu cobol names such a scenario after the failure (`error status: CALL
 PRICER ON EXCEPTION`) but gives the failing status only to a statement that
 has a status field. A CALL and a file without FILE STATUS have none, so the
 case used to come out as the happy path's and took NOT ON EXCEPTION / NOT

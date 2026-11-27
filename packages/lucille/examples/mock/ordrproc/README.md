@@ -7,10 +7,10 @@ mock plus `CAPTURE ARG <n> INTO <target>` — capturing the real
 ordinary `EXPECT`.
 
 ```bash
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut
 ```
 
 Try changing `EXPECT WS-CAPTURED-AMOUNT TO BE 100.00` to a wrong value
-and re-running to see a FAIL case, or `lucille mock generate ORDRPROC.cbl`
+and re-running to see a FAIL case, or `lu mock generate ORDRPROC.cbl`
 to see what auto-scaffolding produces for this program from scratch
 (`CAPTURE` is hand-authoring only — the scaffold won't emit it).

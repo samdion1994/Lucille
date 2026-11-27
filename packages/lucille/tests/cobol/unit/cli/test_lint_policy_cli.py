@@ -44,7 +44,7 @@ ONLINE = """\
 
 def _run(capsys, *argv: str) -> tuple[int, str, str]:
     code = 0
-    with patch("sys.argv", ["lucille cobol", "lint", "--no-config", *argv]):
+    with patch("sys.argv", ["lu cobol", "lint", "--no-config", *argv]):
         try:
             main()
         except SystemExit as exc:
@@ -288,9 +288,7 @@ unused-variables = "error"
         (tmp_path / "none.json").write_text('{"version": 1, "findings": []}')
         monkeypatch.chdir(tmp_path)
         code = 0
-        with patch(
-            "sys.argv", ["lucille cobol", "lint", str(prog), "--fail-on", "error"]
-        ):
+        with patch("sys.argv", ["lu cobol", "lint", str(prog), "--fail-on", "error"]):
             try:
                 main()
             except SystemExit as exc:

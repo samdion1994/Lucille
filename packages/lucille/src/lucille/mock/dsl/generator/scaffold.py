@@ -73,7 +73,7 @@ from lucille.mock.splicer.naming import TallyRegistry
 def _capture_stub_lines(targets: list[str]) -> list[str]:
     """One `*> STUB EXPECT` comment per scaffolded capture, so the value a
     capture makes visible does not sit in the file with nothing pointing at
-    it. `lucille mock run --record-expectations` promotes these to real
+    it. `lu mock run --record-expectations` promotes these to real
     `EXPECT` lines from an actual run, which is exactly the workflow that
     makes a captured argument useful without the author having to guess the
     value up front."""
@@ -97,7 +97,7 @@ def _capture_targets(lines: list[str]) -> list[str]:
 
 
 def _verification_comment_lines(scenario: Scenario) -> list[str]:
-    """A `*>` note when lucille cobol could not verify that this scenario's
+    """A `*>` note when lu cobol could not verify that this scenario's
     own generated data actually reaches the branch it is named for.
 
     A scenario name is a claim; before the bundle carried a verdict, the
@@ -139,7 +139,7 @@ def _duplicate_scenarios_note(count: int, entries: list[str]) -> str:
     """Why `count` scenarios got no TESTCASE of their own (NIST CCVS85,
     2026-11-02: 72 of 112 green suites ran one case up to 83 times).
 
-    lucille cobol plans its scenarios (branch arms, failing boundaries,
+    lu cobol plans its scenarios (branch arms, failing boundaries,
     boundary values) over the program's whole main-line run, which can
     carry on past the entry paragraph: falling through into the next
     paragraphs, or `GO TO` onward (NIST's `OPEN-FILES ... GO TO
@@ -177,7 +177,7 @@ def scaffold_cut(
     With a bundle: one TESTCASE per scenario, mock bodies built from the
     bundle's own generated fixture data. See the module docstring.
 
-    `placeholder_keys` (`lucille mock generate --placeholder CATEGORY:KEY`,
+    `placeholder_keys` (`lu mock generate --placeholder CATEGORY:KEY`,
     bundle-side string category paired with the fixture's own key,
     e.g. `("READ", "ORDER-FILE")`) only has an effect with a bundle --
     without one, every site already gets a placeholder body, so there is
@@ -232,8 +232,7 @@ def _scaffold_placeholder(
             "than one SECTION,"
         )
         lines.append(
-            "*> which lucille mock cannot tell apart. Rename them to test "
-            "their boundaries."
+            "*> which lu mock cannot tell apart. Rename them to test their boundaries."
         )
         lines.extend(f"*>   {name}" for name in ambiguous)
         lines.append("")
@@ -356,7 +355,7 @@ def _first_paragraph(program: Any) -> str | None:
     """The first named PROCEDURE DIVISION section or paragraph, by source
     line -- where the program itself enters.
 
-    The fallback entry for a scenario lucille cobol left without one: an IMS
+    The fallback entry for a scenario lu cobol left without one: an IMS
     program opening with `ENTRY 'DLITCBL' USING ...` comes back with
     `entry=''` because the ENTRY statement sits in an unnamed leading
     paragraph (issue #150). A section-structured program (`A000-MAIN
@@ -543,7 +542,7 @@ def _scaffold_with_bundle(
         lines.append("")
     for note in dict.fromkeys([*bundle.unresolved, *fixture_notes]):
         print(
-            f"lucille mock generate: note: the fixture bundle could not generate "
+            f"lu mock generate: note: the fixture bundle could not generate "
             f"everything -- {note}",
             file=sys.stderr,
         )
@@ -757,10 +756,10 @@ def _scaffold_with_bundle(
         )
         note = _duplicate_scenarios_note(len(duplicate_scenarios), entries)
         lines[2:2] = [f"*> NOTE: {note}", ""]
-        print(f"lucille mock generate: note: {note}", file=sys.stderr)
+        print(f"lu mock generate: note: {note}", file=sys.stderr)
     if skipped_scenarios:
         print(
-            f"lucille mock generate --with-data: WARNING: {skipped_scenarios} "
+            f"lu mock generate --with-data: WARNING: {skipped_scenarios} "
             f"scenario(s) had no entry paragraph and could not be scaffolded "
             f"as a TESTCASE",
             file=sys.stderr,

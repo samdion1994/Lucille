@@ -1,5 +1,5 @@
 """Tests for lucille.mock.project.skills -- the copy-out logic behind
-`lucille mock skills install`, kept separate from cli/main.py so that
+`lu mock skills install`, kept separate from cli/main.py so that
 module's _cmd_skills_install can defer-import it like every other
 subcommand's dependencies."""
 

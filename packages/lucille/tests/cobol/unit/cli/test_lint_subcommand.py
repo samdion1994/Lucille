@@ -56,7 +56,7 @@ def program(tmp_path: Path) -> str:
 
 
 def _run(*argv: str) -> None:
-    with patch("sys.argv", ["lucille cobol", "lint", *argv]):
+    with patch("sys.argv", ["lu cobol", "lint", *argv]):
         main()
 
 

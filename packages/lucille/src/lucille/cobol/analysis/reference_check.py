@@ -1,5 +1,5 @@
 """
-Broken-reference check for an edit: what ``lucille cobol check edits`` runs.
+Broken-reference check for an edit: what ``lu cobol check edits`` runs.
 
 An agent (or a person) changes one COBOL program, copybook or JCL member.
 The change compiles in their head, but the things that break are usually
@@ -25,7 +25,7 @@ rule                   severity  meaning
 ``unresolved-call``    warning   a static CALL to a program with no source
                                  on the callee path (LE services and the
                                  usual subsystem stubs are left out)
-``jcl-error``          error     a JCL statement lucille jcl rejects
+``jcl-error``          error     a JCL statement lu jcl rejects
 ``missing-proc``       error     ``EXEC proc`` / ``INCLUDE`` of a member
                                  neither in the file nor on the procedure
                                  path

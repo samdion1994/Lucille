@@ -834,9 +834,7 @@ def test_case_output_past_the_cap_is_counted_and_hashed(monkeypatch) -> None:
     monkeypatch.setattr(results, "MAX_CASE_OUTPUT_LINES", 3)
     output = _case_output(["L1", "L2", "L3", "L4", "L5"])
     assert output[:3] == ["L1", "L2", "L3"]
-    assert output[3].startswith(
-        "(lucille mock: 3 more output line(s) not kept, sha256 "
-    )
+    assert output[3].startswith("(lu mock: 3 more output line(s) not kept, sha256 ")
     # A baseline still tells two outputs apart past the cap.
     other = _case_output(["L1", "L2", "L3", "L4", "XX"])
     assert other[3] != output[3]

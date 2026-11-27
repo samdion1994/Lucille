@@ -1,8 +1,8 @@
 ---
 type: Integration Contract
 title: Backend Integration Contract
-description: Dict shape returned by the lucille asm and consumed by the backend adapter
-tags: [integration, backend, contract, lucille asm]
+description: Dict shape returned by the lu asm and consumed by the backend adapter
+tags: [integration, backend, contract, lu asm]
 timestamp: 2026-10-04T00:00:00Z
 resource: ../interface-contract.md
 ---
@@ -12,7 +12,7 @@ This concept documents the exact API that `lucille.asm` exposes and that the bac
 
 > Full canonical contract: [interface-contract.md](../../design/asm/interface-contract.md)
 
-**Integration method:** `lucille asm` is an **editable install** (`pip install -e ../hlasm-parser`). Changes to `src/lucille/asm/` propagate immediately to the backend — no copy step needed.
+**Integration method:** `lu asm` is an **editable install** (`pip install -e ../hlasm-parser`). Changes to `src/lucille/asm/` propagate immediately to the backend — no copy step needed.
 
 **Import path in backend:**
 ```python

@@ -71,7 +71,7 @@ def test_generate_without_copybook_path_leaves_copy_unresolved(tmp_path: Path, c
     list for WORKING-STORAGE) -- so asserting a "PARSE_ERROR" refusal here
     would be asserting something that is not true of the underlying parser.
 
-    Since lucille mock cannot safely proceed with missing data items, `generate`
+    Since lu mock cannot safely proceed with missing data items, `generate`
     now refuses cleanly with UNRESOLVED_COPYBOOK (exit 1) instead of the
     previous silent no-op (exit 0) -- replacing what would otherwise surface
     as a confusing downstream crash once splicing/compiling depended on the

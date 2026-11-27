@@ -1,7 +1,7 @@
 ---
 okf_version: "0.1"
 ---
-# lucille asm — OKF Knowledge Bundle
+# lu asm — OKF Knowledge Bundle
 
 Knowledge bundle for the **lucille.asm** Python library — HLASM → dependency graph for IBM High Level Assembler source.
 
@@ -12,7 +12,7 @@ Knowledge bundle for the **lucille.asm** Python library — HLASM → dependency
 * [Lexer](lexer.md) — `HlasmLexer`, `TokenType` (9 declared / 8 emitted), blank-delimited fields (columns are convention), column-72 continuation records merged into one statement, `EXEC` operands kept whole
 * [Parser](parser.md) — `HlasmParser`, `ParseResult`, `HlasmProgram` AST, CSECT/DSECT detection, error recovery modes
 * [Dependency Extraction](deps.md) — `DependencyExtractor`, `DependencyType`, IMS/MQ/CICS/DB2 detection flow, symbol-table variable resolution, dynamic-load macros (`LINK`/`LOAD`/`XCTL`/`ATTACH`), `EPLOC=` resolution
-* [CLI](cli.md) — `lucille asm parse|deps` (`lint`/`analyze` not yet supported), `lucille.asm.api.main` and `command_help`
+* [CLI](cli.md) — `lu asm parse|deps` (`lint`/`analyze` not yet supported), `lucille.asm.api.main` and `command_help`
 * [Testing](testing.md) — Test layout (unit / integration / contract, 413 tests, all passing), coverage floor (80%, currently 98.80%), pytest markers, CI
 * [Integration Contract](integration.md) — Dict shape returned by `lucille.asm` and consumed by `backend/src/parsers/hlasm/parser.py`; dependency-type → relationship mapping
 * [Macro Expansion](macros.md) — `MacroLibrary` (dict / directories / composite, `$HLASM_MACLIB_PATH`), macro calls expanded with conditional assembly, `COPY` / `EXEC SQL INCLUDE` members included, `MacroInvocation` records, `MACRO` dependencies, `expanded_from`

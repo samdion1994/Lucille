@@ -382,7 +382,7 @@ def test_a_literal_argument_is_mirrored_as_the_literal_not_a_same_named_item():
 
 def test_literal_declarations_mirror_the_literal_itself():
     """Numeric literals are covered here rather than end to end: PyPI
-    lucille cobol 1.8.4 drops a numeric USING operand (and everything after
+    lu cobol 1.8.4 drops a numeric USING operand (and everything after
     it) from `using_parameters`, which the gate already refuses as
     CAPTURE_ARG_OUT_OF_RANGE."""
     from lucille.mock.splicer.captures import _literal_declaration
@@ -417,7 +417,7 @@ _LITERAL_VS_ITEM = """\
 def test_generate_never_scaffolds_a_capture_of_a_literal_argument():
     """`USING "ABC"` with an item named ABC in the program: the bare names
     matched ABC, so a capture of a value the source fixes was scaffolded.
-    (No numeric literal here: lucille cobol 1.8.x drops one from
+    (No numeric literal here: lu cobol 1.8.x drops one from
     `using_parameters`, and the text re-scan then trusts nothing.)"""
     text = _scaffold(_LITERAL_VS_ITEM.format(first='"ABC"', second='"ABC"'))
     assert "CAPTURE ARG 1" not in text

@@ -42,7 +42,7 @@ def test_pre_commit_hooks_install_the_distribution() -> None:
     text = (REPO / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
     assert (REPO / "packages/lucille/pyproject.toml").is_file()
     for entry in re.findall(r"^  entry: (.+)$", text, re.MULTILINE):
-        assert entry.startswith("lucille "), entry
+        assert entry.startswith("lu "), entry
 
 
 def test_workspace_root_is_an_installable_empty_distribution() -> None:

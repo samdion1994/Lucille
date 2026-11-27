@@ -6,7 +6,7 @@ Two of its tables matter here:
 
 1. **``[cobol.project]``** -- the settings every lucille tool shares
    (copybook paths, seed), read and validated by `lucille.cobol.config`.
-2. **``[mock]``** -- the settings only ``lucille mock`` understands. They
+2. **``[mock]``** -- the settings only ``lu mock`` understands. They
    override ``[cobol.project]`` key by key, so a project can share a seed
    and still pin a different one for test generation.
 
@@ -15,7 +15,7 @@ explicit CLI flag > config file > built-in default. This module never
 overrides a flag the user actually passed.
 
 ``mockymock.toml``, ``[tool.mockymock]`` and ``cobol.yml``'s ``mockymock:``
-section are no longer read: ``lucille config migrate`` moves them into
+section are no longer read: ``lu config migrate`` moves them into
 ``[mock]``.
 """
 
@@ -78,11 +78,11 @@ class MockConfig:
     # How much the packaged AI assistant checks in while it builds a
     # suite (src/lucille/mock/project/ai_mode.py). None means "no ai_mode key
     # anywhere", which is distinct from the default mode being written
-    # out explicitly -- `lucille mock skills mode` reports the provenance,
+    # out explicitly -- `lu mock skills mode` reports the provenance,
     # so the two must stay distinguishable.
     ai_mode: str | None = None
     # Relative to the config file that declared it (like copybook_path),
-    # so `lucille mock run` from a subdirectory still finds the same suites
+    # so `lu mock run` from a subdirectory still finds the same suites
     # as from the project root. "." with no config file means cwd.
     test_root: str = "."
     # Where the programs live, for mirroring tests/ (project/discovery.py).
@@ -104,7 +104,7 @@ class MockConfig:
 
 
 def _expanded(entry: str) -> Path:
-    """`entry` with `~` and `$VAR` / `${VAR}` expanded, as lucille cobol does
+    """`entry` with `~` and `$VAR` / `${VAR}` expanded, as lu cobol does
     for `copybook_path` in `[cobol.project]`: without it a `${HOME}/...`
     alias in `[mock]` was joined onto the config folder and refused as "not
     a file", while the same path worked in `[cobol.project]`."""
@@ -118,8 +118,7 @@ def _normalize_copybook_path(value: object, source: Path) -> tuple[str, ...]:
         value = [value]
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ConfigError(
-            f"lucille mock: {source}: 'copybook_path' must be a string or a "
-            f"list of strings"
+            f"lu mock: {source}: 'copybook_path' must be a string or a list of strings"
         )
     base = source.parent
     resolved = []
@@ -134,19 +133,18 @@ def _normalize_copybook_path(value: object, source: Path) -> tuple[str, ...]:
 def _normalize_copybook_aliases(value: object, source: Path) -> dict[str, str]:
     if not isinstance(value, dict):
         raise ConfigError(
-            f"lucille mock: {source}: '{_ALIASES_KEY}' must be a table of "
-            f"member name = file"
+            f"lu mock: {source}: '{_ALIASES_KEY}' must be a table of member name = file"
         )
     aliases: dict[str, str] = {}
     for member, file_name in value.items():
         if not isinstance(member, str) or not _MEMBER_NAME.fullmatch(member):
             raise ConfigError(
-                f"lucille mock: {source}: '{_ALIASES_KEY}' key {member!r} is not "
+                f"lu mock: {source}: '{_ALIASES_KEY}' key {member!r} is not "
                 f"a copybook member name"
             )
         if not isinstance(file_name, str):
             raise ConfigError(
-                f"lucille mock: {source}: '{_ALIASES_KEY}.{member}' must be a "
+                f"lu mock: {source}: '{_ALIASES_KEY}.{member}' must be a "
                 f"file path string"
             )
         path = _expanded(file_name)
@@ -154,7 +152,7 @@ def _normalize_copybook_aliases(value: object, source: Path) -> dict[str, str]:
             path = source.parent / path
         if not path.is_file():
             raise ConfigError(
-                f"lucille mock: {source}: '{_ALIASES_KEY}.{member}' names "
+                f"lu mock: {source}: '{_ALIASES_KEY}.{member}' names "
                 f"{path}, which is not a file"
             )
         aliases[member.upper()] = str(path)
@@ -164,7 +162,7 @@ def _normalize_copybook_aliases(value: object, source: Path) -> dict[str, str]:
 def _normalize_copybook_extensions(value: object, source: Path) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ConfigError(
-            f"lucille mock: {source}: '{_EXTENSIONS_KEY}' must be a list of strings"
+            f"lu mock: {source}: '{_EXTENSIONS_KEY}' must be a list of strings"
         )
     extensions = []
     for ext in value:
@@ -172,7 +170,7 @@ def _normalize_copybook_extensions(value: object, source: Path) -> tuple[str, ..
             ext = f".{ext}"
         if "/" in ext or "\\" in ext:
             raise ConfigError(
-                f"lucille mock: {source}: '{_EXTENSIONS_KEY}' entry {ext!r} is "
+                f"lu mock: {source}: '{_EXTENSIONS_KEY}' entry {ext!r} is "
                 f"not a file extension"
             )
         extensions.append(ext)
@@ -182,12 +180,12 @@ def _normalize_copybook_extensions(value: object, source: Path) -> tuple[str, ..
 def _normalize_ims_call_names(value: object, source: Path) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ConfigError(
-            f"lucille mock: {source}: '{_IMS_CALLS_KEY}' must be a list of strings"
+            f"lu mock: {source}: '{_IMS_CALLS_KEY}' must be a list of strings"
         )
     for name in value:
         if not _MEMBER_NAME.fullmatch(name):
             raise ConfigError(
-                f"lucille mock: {source}: '{_IMS_CALLS_KEY}' entry {name!r} is "
+                f"lu mock: {source}: '{_IMS_CALLS_KEY}' entry {name!r} is "
                 f"not a program name"
             )
     return tuple(name.upper() for name in value)
@@ -203,7 +201,7 @@ def _validated_values(data: dict[str, Any], source: Path) -> dict[str, Any]:
     unknown = sorted(set(data) - _KNOWN_KEYS)
     if unknown:
         raise ConfigError(
-            f"lucille mock: {source}: unknown key(s) {', '.join(unknown)} "
+            f"lu mock: {source}: unknown key(s) {', '.join(unknown)} "
             f"(recognized: {', '.join(sorted(_KNOWN_KEYS))})"
         )
     for key in _INT_KEYS:
@@ -211,10 +209,10 @@ def _validated_values(data: dict[str, Any], source: Path) -> dict[str, Any]:
         if key in data and (
             isinstance(data[key], bool) or not isinstance(data[key], int)
         ):
-            raise ConfigError(f"lucille mock: {source}: '{key}' must be an integer")
+            raise ConfigError(f"lu mock: {source}: '{key}' must be an integer")
     for key in _STRING_KEYS:
         if key in data and not isinstance(data[key], str):
-            raise ConfigError(f"lucille mock: {source}: '{key}' must be a string")
+            raise ConfigError(f"lu mock: {source}: '{key}' must be a string")
 
     values: dict[str, Any] = {}
     if _STRING_LIST_KEY in data:
@@ -239,7 +237,7 @@ def _validated_values(data: dict[str, Any], source: Path) -> dict[str, Any]:
         ai_mode = data[_AI_MODE_KEY]
         if ai_mode not in _AI_MODES:
             raise ConfigError(
-                f"lucille mock: {source}: '{_AI_MODE_KEY}' must be one of "
+                f"lu mock: {source}: '{_AI_MODE_KEY}' must be one of "
                 f"{', '.join(_AI_MODES)} (got {ai_mode!r})"
             )
         values["ai_mode"] = ai_mode
@@ -268,7 +266,7 @@ def _cobol_values(path: Path) -> dict[str, Any]:
     try:
         project = load_project_config(path=path)
     except ParserConfigError as exc:
-        raise ConfigError(f"lucille mock: {exc}") from exc
+        raise ConfigError(f"lu mock: {exc}") from exc
     values: dict[str, Any] = {}
     if project.copybook_path:
         values["copybook_path"] = tuple(project.copybook_path)
@@ -306,7 +304,7 @@ def selected_config(path: Path | None, *, disabled: bool = False) -> Iterator[No
 
 def config_argv() -> list[str]:
     """The `--config` / `--no-config` words that pass the current choice
-    on to a `lucille mock` child process (empty when nothing was chosen).
+    on to a `lu mock` child process (empty when nothing was chosen).
 
     The path is absolute: a child may run in another working directory
     (#73)."""
@@ -340,7 +338,7 @@ def load_config(start_dir: Path | None = None) -> MockConfig:
         found = _find_project_file(start_dir)
         mock = None if found is None else found.table("mock")
     except shared_config.ConfigError as exc:
-        raise ConfigError(f"lucille mock: {exc}") from exc
+        raise ConfigError(f"lu mock: {exc}") from exc
     if found is None:
         return MockConfig()
     values = _cobol_values(found.path)

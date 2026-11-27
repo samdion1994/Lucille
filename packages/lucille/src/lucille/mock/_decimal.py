@@ -2,10 +2,10 @@
 
 Under that clause a COBOL numeric literal is written `1,25`, and `1.25` is
 the literal `1` followed by a sentence period. Every numeric literal
-lucille mock writes into COBOL or a `.cut` file -- the reset paragraph's
+lu mock writes into COBOL or a `.cut` file -- the reset paragraph's
 VALUE restores, a scaffold's mock-body MOVEs, a recorded EXPECT golden --
 goes through `localize_numeric` so the program keeps compiling.
-lucille cobol normalizes `VALUE 1,25` to `1.25`, so the literals arrive in
+lu cobol normalizes `VALUE 1,25` to `1.25`, so the literals arrive in
 period form whatever the program wrote.
 """
 
@@ -20,7 +20,7 @@ _MOVE_NUMERIC_RE = re.compile(r"^(\s*MOVE\s+[+-]?\d*)\.(\d+\s+TO\s)", re.IGNOREC
 
 def decimal_point_is_comma(program: Any) -> bool:
     """True when the program's CONFIGURATION SECTION declares
-    `DECIMAL-POINT IS COMMA` (lucille cobol records it as the section's
+    `DECIMAL-POINT IS COMMA` (lu cobol records it as the section's
     `special_names.decimal_point_is_comma` metadata)."""
     if program is None:
         return False

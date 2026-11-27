@@ -1,5 +1,5 @@
 # GnuCOBOL 3.2 toolchain image for mockymock. Built once by
-# `lucille mock setup` (or implicitly by `lucille mock run`) and kept running as
+# `lu mock setup` (or implicitly by `lu mock run`) and kept running as
 # the long-lived `mockymock-cobc` container with ~/.lucille/work mounted
 # at /work.
 #

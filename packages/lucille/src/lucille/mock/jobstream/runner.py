@@ -1,11 +1,11 @@
-"""`lucille mock job`: run a whole JCL job end to end (integration tests level 3).
+"""`lu mock job`: run a whole JCL job end to end (integration tests level 3).
 
 design/mock/2026-11-06-real-files-and-job-runs-design.md. The job's steps run in
 order through one shared set of datasets:
 
-* the JCL is read by lucille jcl (through `lucille.cobol.api.parse_jcl`), PROCs expanded;
+* the JCL is read by lu jcl (through `lucille.cobol.api.parse_jcl`), PROCs expanded;
 * a COBOL step runs its program as a one-case level-2 suite
-  (`lucille mock run`): each sequential file the step's DDs bind is a real
+  (`lu mock run`): each sequential file the step's DDs bind is a real
   file, staged from the job's datasets and saved back after the step;
   subprograms with source in `--src` run for real (USE REAL CALL); DB2,
   CICS, MQ, IMS and calls without source stay mocked with the generated
@@ -151,19 +151,19 @@ class JobOptions:
     #: job deleted is removed. SYSOUT is not a dataset and stays out.
     carry: Path | None = None
     #: Program (upper case) -> the step it stands for when it has no source
-    #: (`lucille mock app`'s `[[stub]]`): see `StubSpec`.
+    #: (`lu mock app`'s `[[stub]]`): see `StubSpec`.
     stubs: dict[str, StubSpec] = field(default_factory=dict)
     #: Program (upper case) -> MOCK header (`SQL "SELECT ..."`, `CALL "X"`)
-    #: -> the body to use instead of the generated one (`lucille mock app`'s
+    #: -> the body to use instead of the generated one (`lu mock app`'s
     #: `[[program.mock]]`).
     mocks: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     #: Program (upper case) -> DD -> a file of records appended to what the
-    #: step reads through that DD (`lucille mock app`'s probes: lucille cobol
+    #: step reads through that DD (`lu mock app`'s probes: lu cobol
     #: scenario records for the program itself, so a guard in a later stage
     #: sees values the module's own data flow may never hand it).
     probes: dict[str, dict[str, Path]] = field(default_factory=dict)
-    #: The `lucille mock` command line, run in-process for each COBOL step
-    #: (`generate`, then `run`): a job step IS a `lucille mock run`. The CLI
+    #: The `lu mock` command line, run in-process for each COBOL step
+    #: (`generate`, then `run`): a job step IS a `lu mock run`. The CLI
     #: passes its own `main`; passing it in keeps this package from
     #: importing the CLI above it (tests/unit/test_layering.py).
     command: Callable[[list[str]], int] | None = None
@@ -991,7 +991,7 @@ class JobRun:
                 program,
                 "cobol",
                 "gap",
-                detail="lucille mock generate could not scaffold the step's suite",
+                detail="lu mock generate could not scaffold the step's suite",
                 log=log.getvalue(),
             )
         files, problem = self._step_files(name, source, bindings, program, reals)
@@ -1737,7 +1737,7 @@ def _expanded(text: str, source: Path, copybook_paths: list[str]) -> str:
 def _conditions(step: Any) -> list[str | None]:
     """What must allow `step` to run, in the order z/OS decides it: the
     enclosing IF/ELSE (`JobStep.if_condition`), then the step's own `COND=`
-    (`JobStep.cond`). lucille cobol 4.0 keeps the two apart (#896); its
+    (`JobStep.cond`). lu cobol 4.0 keeps the two apart (#896); its
     `condition` holds only the `COND=` when both are coded, so reading it
     alone would run both branches of the IF. A step object without the two
     fields (a hand-built one) is decided by `condition` alone."""

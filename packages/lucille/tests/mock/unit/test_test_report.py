@@ -1,4 +1,4 @@
-"""lucille.mock.report.test_report: the joined report behind `lucille mock report`.
+"""lucille.mock.report.test_report: the joined report behind `lu mock report`.
 Docker-free: run/coverage/mutation results are fed in as the JSON files
 those commands write, which is exactly the --run-json path."""
 
@@ -433,7 +433,7 @@ def test_an_incomplete_mutation_score_neither_passes_nor_earns_l2(ordrproc):
 
 def test_a_run_that_never_compiled_fails_the_run_step(ordrproc):
     """Issue #260: `run` records a failure before any case started (a
-    compile error) as a synthetic "lucille mock run" case. The report dropped
+    compile error) as a synthetic "lu mock run" case. The report dropped
     it, marked the run step ok and raised no finding."""
     path = _write(
         ordrproc / "run.json",
@@ -441,7 +441,7 @@ def test_a_run_that_never_compiled_fails_the_run_step(ordrproc):
             "version": 1,
             "cases": [
                 {
-                    "name": "lucille mock run",
+                    "name": "lu mock run",
                     "line": None,
                     "status": "failed",
                     "failures": [
@@ -518,11 +518,11 @@ def test_execute_and_mutate_reuse_saved_results(ordrproc, monkeypatch):
         _options(ordrproc, execute=True, mutate=True, probe_toolchain=False)
     )
     run = _step(report, "run")
-    assert "Reused the saved result of `lucille mock run`" in run["summary"]
+    assert "Reused the saved result of `lu mock run`" in run["summary"]
     assert run["status"] == "ok"
     assert report["summary"]["coverage"] == pytest.approx(83.33)
     assert (
-        "Reused the saved result of `lucille mock mutate`"
+        "Reused the saved result of `lu mock mutate`"
         in (_step(report, "mutation")["summary"])
     )
     assert [c["level"] for c in report["cases"]] == ["L3", "L3"]

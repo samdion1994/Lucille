@@ -1,4 +1,4 @@
-# lucille mock — Argument-Capture Assertions on Mocked `CALL`s
+# lu mock — Argument-Capture Assertions on Mocked `CALL`s
 
 Date: 2026-08-11
 Status: proposed
@@ -53,7 +53,7 @@ a "spy" mock is for.
   already directly readable/writable via ordinary `MOVE`s in the mock
   body today (no LINKAGE-crossing indirection exists there the way a
   CALL's `USING` clause has), so there's no equivalent gap to close.
-- `lucille mock generate`/`generate --with-data` emitting `CAPTURE`
+- `lu mock generate`/`generate --with-data` emitting `CAPTURE`
   automatically. Hand-authoring only for v1, same as the `ROWS`/`TERMINAL`
   inline sugar (see `.okf/mock/dsl.md`).
 

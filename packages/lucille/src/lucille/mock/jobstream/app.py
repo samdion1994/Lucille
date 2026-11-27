@@ -1,18 +1,18 @@
-"""`lucille mock app`: map a whole batch application and run it end to end.
+"""`lu mock app`: map a whole batch application and run it end to end.
 
-`lucille mock job` runs one job. An application module is dozens of jobs that
+`lu mock job` runs one job. An application module is dozens of jobs that
 hand datasets to each other, over programs some of which have no source
 here and resources (DB2, CICS, MQ, called programs) that do not exist off
 the mainframe. Two steps:
 
 * `init` (:func:`map_application`, :func:`write_app_toml`) finds every job,
   PROC library, program and copybook folder under a root; reads each job
-  with lucille jcl (PROCs and INCLUDEs expanded, symbols resolved); orders
+  with lu jcl (PROCs and INCLUDEs expanded, symbols resolved); orders
   the jobs so that each runs after the jobs that write the datasets it
   reads; lists the datasets that come from outside the module; and writes
   every mock the run needs into one editable `app.toml`: per program the
   DB2 tables it uses and the body of each SQL / CICS / DLI / CALL / MQ /
-  ACCEPT mock (`lucille mock generate`'s placeholders, seeded), and a stub for
+  ACCEPT mock (`lu mock generate`'s placeholders, seeded), and a stub for
   each step program with no source (what it writes to each output DD).
 * `run` (:func:`run_application`) runs the jobs in that order through one
   catalog of datasets (`JobOptions.carry`), each with the app's mocks and
@@ -354,7 +354,7 @@ def map_application(
     order: list[str] | None = None,
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
-    `command` is the lucille mock CLI, run in-process to generate each
+    `command` is the lu mock CLI, run in-process to generate each
     program's mocks; without it the programs carry no mock bodies. With
     `scenario_inputs` (and `command`), each outside dataset with no file in
     the inputs folder yet is written there from lucille cobol's fixture
@@ -997,7 +997,7 @@ def _program(
             code = _quiet(command, argv)
         if code != 0 or not cut.is_file():
             app.notes.append(
-                f"program {program}: lucille mock generate could not scaffold it, so it has no mocks here (its steps will gap)"
+                f"program {program}: lu mock generate could not scaffold it, so it has no mocks here (its steps will gap)"
             )
             return entry
         entry.mocks = resource_mocks(cut.read_text(encoding="utf-8"))
@@ -1124,8 +1124,8 @@ def write_app_toml(app: AppMap, path: Path) -> str:
         return _rel(p if p.is_absolute() else app.root / p, base) if p else ""
 
     out = [
-        f"# lucille mock app: the {app.name} application module, mapped by `lucille mock app init`.",
-        "# Edit freely: `lucille mock app run --record` records a run, `lucille mock app run`",
+        f"# lu mock app: the {app.name} application module, mapped by `lu mock app init`.",
+        "# Edit freely: `lu mock app run --record` records a run, `lu mock app run`",
         "# compares a later one. Paths are relative to this file.",
         "",
         "[app]",
@@ -1203,9 +1203,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
     out.append(
         "# probes: DD = file of records appended to what the program reads there in"
     )
-    out.append(
-        "# every run (lucille cobol scenarios for the program, so its own IFs are"
-    )
+    out.append("# every run (lu cobol scenarios for the program, so its own IFs are")
     out.append("# exercised whatever earlier stages hand it); delete one to drop it.")
     for program in app.programs:
         out += [

@@ -1,6 +1,6 @@
 """``check_changes``, ``unused_code`` and ``ask``: the edit-time commands.
 
-Each runs the CLI subcommand of the same job (``lucille cobol check edits``,
+Each runs the CLI subcommand of the same job (``lu cobol check edits``,
 ``unused``, ``ask``) in a child process rooted at the workspace, so an agent
 in any MCP client gets the answer a Claude Code hook gives: what an edit
 broke, what nothing uses, and the routed answer to a plain question.
@@ -36,7 +36,7 @@ from .common import BaseTools
 COMMAND_TIMEOUT = 600
 
 #: The ``--config <temp>/lucille.toml`` the child ``ask`` shows on each command.
-_TEMP_CONFIG = re.compile(r"^lucille cobol --config \S+ ")
+_TEMP_CONFIG = re.compile(r"^lu cobol --config \S+ ")
 
 #: Lines of ``ask`` output kept per command it runs.
 ASK_MAX_LINES = 80
@@ -51,7 +51,7 @@ _TASKKILL_TIMEOUT = 10
 def _new_process_group() -> dict[str, Any]:
     """Popen keywords that start the child in its own process group, so
     :func:`_kill_tree` reaches what it starts (``check`` runs git, ``ask``
-    runs more ``lucille cobol``)."""
+    runs more ``lu cobol``)."""
     if sys.platform == "win32":
         return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     return {"start_new_session": True}
@@ -125,7 +125,7 @@ class MaintenanceTools(BaseTools):
                     )
 
     def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
-        """``(exit status, stdout, stderr)`` of ``lucille cobol *argv*`` run in
+        """``(exit status, stdout, stderr)`` of ``lu cobol *argv*`` run in
         the workspace root, with the server's effective config (#102): the
         child never reads a ``lucille.toml`` itself, so ``--config`` /
         ``--no-config`` and the copybook guard hold for it too."""
@@ -151,7 +151,7 @@ class MaintenanceTools(BaseTools):
                 **_new_process_group(),
             )
         except OSError as exc:
-            raise ToolError(f"lucille cobol {argv[0]} could not start: {exc}") from exc
+            raise ToolError(f"lu cobol {argv[0]} could not start: {exc}") from exc
         deadline = time.monotonic() + COMMAND_TIMEOUT
         with proc:
             while True:
@@ -168,7 +168,7 @@ class MaintenanceTools(BaseTools):
                 if time.monotonic() >= deadline:
                     _kill_tree(proc)
                     raise ToolError(
-                        f"lucille cobol {argv[0]} ran past {COMMAND_TIMEOUT}s; narrow "
+                        f"lu cobol {argv[0]} ran past {COMMAND_TIMEOUT}s; narrow "
                         "it (name the files, or a folder)"
                     ) from None
         return proc.returncode, out, err
@@ -177,17 +177,17 @@ class MaintenanceTools(BaseTools):
         status, out, err = self._run_cli(argv)
         if status not in ok:
             raise ToolError(
-                f"lucille cobol {argv[0]} failed (exit {status}): "
+                f"lu cobol {argv[0]} failed (exit {status}): "
                 + (err.strip() or out.strip())[-2000:]
             )
         try:
             data = json.loads(out)
         except json.JSONDecodeError as exc:
             raise ToolError(
-                f"lucille cobol {argv[0]} did not answer in JSON: {out[:500]!r}"
+                f"lu cobol {argv[0]} did not answer in JSON: {out[:500]!r}"
             ) from exc
         if not isinstance(data, dict):
-            raise ToolError(f"lucille cobol {argv[0]} answered {type(data).__name__}")
+            raise ToolError(f"lu cobol {argv[0]} answered {type(data).__name__}")
         return data
 
     def _copybook_args(self) -> list[str]:
@@ -294,9 +294,9 @@ class MaintenanceTools(BaseTools):
             ["ask", "--root", ".", "--max-lines", str(keep), "--", question]
         )
         if status != 0:
-            raise ToolError(f"lucille ask failed (exit {status}): {err.strip()}")
+            raise ToolError(f"lu ask failed (exit {status}): {err.strip()}")
         text = out.strip()
-        if text.startswith("lucille ask:"):
+        if text.startswith("lu ask:"):
             response = Response()
             self._dropped_caveats(response)
             return response.build({"question": question, "ran": [], "note": text})
@@ -305,7 +305,7 @@ class MaintenanceTools(BaseTools):
             block = block.removeprefix("$ ")
             command, _, output = block.partition("\n")
             # The temporary config is gone by now: show the command without it.
-            command = _TEMP_CONFIG.sub("lucille cobol ", command, count=1)
+            command = _TEMP_CONFIG.sub("lu cobol ", command, count=1)
             ran.append({"command": command, "output": output})
         response = Response()
         self._dropped_caveats(response)

@@ -1,4 +1,4 @@
-# lucille asm
+# lu asm
 
 Python library for parsing IBM High Level Assembler (HLASM) source code. Primary goal is dependency identification — detecting subprogram calls and service invocations (IMS, CICS, MQ, Db2) for dependency graph generation.
 

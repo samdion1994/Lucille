@@ -1,4 +1,4 @@
-"""lucille scan on the shapes public mainframe samples use: names IBM ships
+"""lu scan on the shapes public mainframe samples use: names IBM ships
 resolve to the system (a scanned member still wins), JOBLIB datasets, rows of
 expanded PROCs at the job's own lines, symbols kept rather than invented or
 blanked, a PROC statement label that is not the member name, backward

@@ -16,7 +16,7 @@ analyzers themselves are in [flow.md](flow.md), [data-use.md](data-use.md) and
 [sql-cics-ims.md](sql-cics-ims.md)). The same module owns the source-map
 helpers that stamp each finding (and every analyzer CLI's JSON report) with the
 file, line and column it really came from after copybook expansion. Entry
-point: `LintAnalyzer(rules=None).analyze(ast)`; CLI `lucille cobol lint`.
+point: `LintAnalyzer(rules=None).analyze(ast)`; CLI `lu cobol lint`.
 
 ## API and rules
 
@@ -45,7 +45,7 @@ tuple, in that order, followed by the seven bug-pattern rules of
 rules](#code-pattern-rules), which have no subcommand) rather
 than a second private
 vocabulary, so
-`lint --rule dead-code` and `lucille cobol analyze dead-code` are visibly the same
+`lint --rule dead-code` and `lu cobol analyze dead-code` are visibly the same
 analyzer. One more id appears in output but not in `RULES`: `parse`, the
 error-severity findings `add_parse_errors()` makes from `ParseResult.errors`
 (the `lint` CLI adds them; see cli.md, #249). The `sql-cics-check` caveat on a
@@ -112,7 +112,7 @@ so it does not produce such duplicates itself.
 Recursion's `LOW` (a self-CALL into an `IS RECURSIVE` program) maps to `info`
 (`_SEVERITY_RECURSION`).
 
-CLI: `lucille cobol lint <file.cbl>` (see cli.md), including `--format text`,
+CLI: `lu cobol lint <file.cbl>` (see cli.md), including `--format text`,
 `--min-severity`, and `--fail-on` (exit 1).
 
 ## Bug-pattern rules
@@ -427,7 +427,7 @@ inside an expanded copybook points at the copybook and its on-disk column;
 without `origin`, the source file and the bare line. `call_check_results`
 maps each `CallInterfaceFinding` to rule `call-check/<kind>` at the CALL's
 line. `sarif_log(results, notifications, base=cwd)` calls
-`lucille.core.output.sarif.sarif_log` with tool name `lucille cobol` and
+`lucille.core.output.sarif.sarif_log` with tool name `lu cobol` and
 `RULE_DESCRIPTIONS`; `SarifResult` / `SarifNotification` are core's
 classes, re-exported. Paths are resolved (symlinks followed) on both sides,
 and a severity outside error / warning / info raises `ValueError`:

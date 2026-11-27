@@ -198,7 +198,7 @@ def unsupported_use(program: Any) -> str | None:
         elif kind != "DEBUGGING":
             return (
                 f"section '{section}' (line {line}) holds a USE statement of "
-                f"a kind lucille mock does not know ({kind or 'none'})"
+                f"a kind lu mock does not know ({kind or 'none'})"
             )
     return None
 

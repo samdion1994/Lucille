@@ -1,4 +1,4 @@
-# lucille mock — Docker GnuCOBOL Toolchain Design
+# lu mock — Docker GnuCOBOL Toolchain Design
 
 **Status:** Approved 2026-07-04 (supersedes the local-`cobc` toolchain described
 in §7–8 of `2026-06-30-lucille-mock-mvp-design.md`).
@@ -27,7 +27,7 @@ never touches the host OS's application-control policy.
 Made with the user on 2026-07-04:
 
 - **Docker-only, fail loudly.** The local-`cobc` toolchain is removed, not
-  kept as a fallback. If the Docker daemon is unreachable, `lucille mock run`
+  kept as a fallback. If the Docker daemon is unreachable, `lu mock run`
   exits 1 with a clear message telling the user to start Docker. There is no
   `--toolchain` flag.
 - **Persistent container + `docker exec`.** One long-lived container is
@@ -39,7 +39,7 @@ Made with the user on 2026-07-04:
 ## 3. Architecture
 
 ```
-lucille mock run
+lu mock run
    │
    ├─ ensure_toolchain()          docker_toolchain.py
    │     daemon unreachable ──▶ DockerNotAvailableError (exit 1, loud)

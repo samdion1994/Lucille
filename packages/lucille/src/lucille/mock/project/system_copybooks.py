@@ -1,6 +1,6 @@
 """lucille mock's CICS system copybook stand-ins, derived from lucille cobol's.
 
-lucille cobol ships one stand-in per IBM member a CICS program COPYs but an
+lu cobol ships one stand-in per IBM member a CICS program COPYs but an
 application export never holds (DFHAID, DFHBMSCA; see
 ``lucille.cobol.api.SYSTEM_COPYBOOK_DIR``): IBM's field names and PICTUREs,
 with each VALUE the member's EBCDIC code as a hex literal. Static analysis

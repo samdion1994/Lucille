@@ -41,7 +41,7 @@ from ..parser import ParseResult, PL1Parser, add_source_warnings
 from ..plugins.options import ErrorRecoveryMode
 
 #: The program name in usage lines; ``lucille`` sets the verb the user typed.
-PROG = "lucille pl1"
+PROG = "lu pl1"
 
 #: Exit code of a parse that returned an AST with errors (collect-all
 #: skipped statements), or of a file whose reading warned (a lossy decode,
@@ -89,7 +89,7 @@ def main(argv: Sequence[str] | None = None, prog: str | None = None) -> int:
 
 def _base_prog(prog: str) -> str:
     """*prog* without a trailing subcommand word: ``lucille`` passes the verb
-    the user typed (``lucille pl1 parse``), and argparse adds it again."""
+    the user typed (``lu pl1 parse``), and argparse adds it again."""
     head, _, last = prog.rpartition(" ")
     return head if head and last in COMMANDS else prog
 

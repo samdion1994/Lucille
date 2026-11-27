@@ -55,9 +55,9 @@ def _build_lineage_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze lineage program.cbl --copybook-path ./copybooks\n"
-            "  lucille cobol analyze lineage program.cbl --format text\n"
-            "  lucille cobol analyze lineage program.cbl --field WS-AMOUNT "
+            "  lu cobol analyze lineage program.cbl --copybook-path ./copybooks\n"
+            "  lu cobol analyze lineage program.cbl --format text\n"
+            "  lu cobol analyze lineage program.cbl --field WS-AMOUNT "
             "--direction backward"
         ),
     )
@@ -171,11 +171,11 @@ def _build_field_impact_parser(subparsers: Subparsers) -> None:
         epilog=(
             "Exactly one of FIELD, --table or --dataset names the start.\n\n"
             "Examples:\n"
-            "  lucille cobol analyze field-impact HV-TRAN-AMOUNT ./cobol --program CHKCLR "
+            "  lu cobol analyze field-impact HV-TRAN-AMOUNT ./cobol --program CHKCLR "
             "--copybook-path ./copybook\n"
-            "  lucille cobol analyze field-impact --table TRANSACTION_HIST.AMOUNT ./cobol "
+            "  lu cobol analyze field-impact --table TRANSACTION_HIST.AMOUNT ./cobol "
             "--direction backward\n"
-            "  lucille cobol analyze field-impact --dataset BANK.PROD.TRAN.DAILY ./cobol "
+            "  lu cobol analyze field-impact --dataset BANK.PROD.TRAN.DAILY ./cobol "
             "--jcl ./jcl --proc-path ./proc --format text\n\n"
             "Exit status: 0 when the start was found (hits or not); 1 when no "
             "source produced a report, the start matches nothing (the report "
@@ -244,7 +244,7 @@ def _add_binding_args(p: argparse.ArgumentParser) -> None:
         default=[],
         metavar="PATH",
         help="JCL file or directory whose DD statements bind programs to "
-        "datasets (repeatable; needs lucille jcl installed)",
+        "datasets (repeatable; needs lu jcl installed)",
     )
     p.add_argument(
         "--proc-path",
@@ -377,7 +377,7 @@ def _json_rows(value: Any, key: str) -> list[dict[str, Any]]:
 
 def _binding_rows(value: Any) -> list[dict[str, Any]]:
     """The usable ``--bindings`` rows. A row with no ``program`` or no
-    ``dataset`` binds nothing (``lucille jcl analyze programs --bindings`` writes such
+    ``dataset`` binds nothing (``lu jcl analyze programs --bindings`` writes such
     rows for SYSOUT / DUMMY DDs and ``EXEC proc`` steps) and is skipped; a
     row that is not a binding at all is an error naming it."""
     rows: list[dict[str, Any]] = []
@@ -518,9 +518,9 @@ def _build_widen_check_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol check widen CUST-ID --to '9(9)' ./cobol "
+            "  lu cobol check widen CUST-ID --to '9(9)' ./cobol "
             "--copybook-path ./copybook\n"
-            "  lucille cobol check widen WS-AMT --to 'S9(11)V99' --usage COMP-3 "
+            "  lu cobol check widen WS-AMT --to 'S9(11)V99' --usage COMP-3 "
             "./cobol --program PAYCALC --jcl ./jcl --format text\n\n"
             "A narrowing (--to smaller than today) is checked the other way: "
             "every field that feeds FIELD with more than the new PICTURE holds."
@@ -666,10 +666,10 @@ def _build_reach_parser(subparsers: Subparsers) -> None:
             "performed, does not count. Decisions that read the value are "
             "listed, and what they control counts as reached.\n\n"
             "Examples:\n"
-            "  lucille cobol analyze reach IN-BAL src/ --program PAYEDIT\n"
-            "  lucille cobol analyze reach IN-BAL src/ --program PAYEDIT --jcl jcl/ "
+            "  lu cobol analyze reach IN-BAL src/ --program PAYEDIT\n"
+            "  lu cobol analyze reach IN-BAL src/ --program PAYEDIT --jcl jcl/ "
             "--format text\n"
-            "  lucille cobol analyze reach IN-BAL src/ --dataset PROD.CUST.MASTER "
+            "  lu cobol analyze reach IN-BAL src/ --dataset PROD.CUST.MASTER "
             "--jcl jcl/\n\n"
             "Exit status: 0 when the start was found; 1 when it was not, or "
             "the arguments are wrong."

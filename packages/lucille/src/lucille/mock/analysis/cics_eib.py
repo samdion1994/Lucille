@@ -4,7 +4,7 @@ declaring them anywhere itself -- see
 design/mock/2026-08-27-cics-eib-linkage-support-design.md.
 
 A real CICS translator inserts `DFHEIBLK`'s LINKAGE SECTION layout ahead of
-`cobc`/the native compiler ever seeing the source; lucille mock never runs a
+`cobc`/the native compiler ever seeing the source; lu mock never runs a
 CICS translator (`splicer.injector.build_exec_trap` already avoids needing
 one for `EXEC CICS` command syntax itself, see the design doc's problem
 statement), so a program referencing an EIB field from ordinary COBOL
@@ -98,7 +98,7 @@ _EIB_NAME_RE = re.compile(
 
 # The EXEC DLI interface block (DIB). Like the EIB, the DL/I translator
 # normally supplies it, so a program testing DIBSTAT after an EXEC DLI call
-# did not compile under lucille mock -- behind a clean lint (issue #145).
+# did not compile under lu mock -- behind a clean lint (issue #145).
 DLIDIB_NAME = "DLIDIB"
 DIB_FIELD_NAMES: frozenset[str] = frozenset(
     {

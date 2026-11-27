@@ -397,7 +397,7 @@ def test_mcp_floorplan_map(repo: Path, built: Path) -> None:
     assert "floorplan_map" in select_tools("auto", workspace)
     (built / "graph.json").unlink()
     assert "floorplan_map" not in select_tools("auto", workspace)
-    with pytest.raises(ToolError, match="lucille floorplan build"):
+    with pytest.raises(ToolError, match="lu floorplan build"):
         tools.floorplan_map("overview")
 
 

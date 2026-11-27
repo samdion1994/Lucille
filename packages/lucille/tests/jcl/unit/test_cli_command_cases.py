@@ -82,7 +82,7 @@ def test_external_proc_member_keeps_its_line_numbers(tmp_path: Path) -> None:
 def test_directory_graph_format_without_the_lineage_word(
     tmp_path: Path, capsys, fmt: str
 ) -> None:
-    """CMD-J4: 'lucille jcl analyze DIR [lineage] [dot|mermaid]': DIR mermaid was
+    """CMD-J4: 'lu jcl analyze DIR [lineage] [dot|mermaid]': DIR mermaid was
     refused although lineage is the default query of a directory."""
     (tmp_path / "A.jcl").write_text(
         "//A JOB 1\n//S EXEC PGM=X\n//O DD DSN=X.Y,DISP=(NEW,CATLG)\n"

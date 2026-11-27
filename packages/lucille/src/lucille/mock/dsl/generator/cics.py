@@ -124,7 +124,7 @@ def _cics_loop_end_lines(
 
 
 #: CICS options whose operand the command only READS, for every command
-#: `_cics_input_operand_names` filters (issue #222). lucille cobol marks every
+#: `_cics_input_operand_names` filters (issue #222). lu cobol marks every
 #: EXEC CICS boundary BIDIRECTIONAL and lays out every resolved operand, so
 #: without this a generated mock overwrote what the program had just put in
 #: `FROM(rec)` / `SEND TEXT FROM(msg)` with random text -- state the real

@@ -133,7 +133,7 @@ def tree(tmp_path_factory) -> tuple[str, str, str]:
 
 
 def _run_json(argv: list[str], capsys) -> dict:
-    with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+    with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
         try:
             main()
         except SystemExit as exit_:  # a report with findings may exit nonzero

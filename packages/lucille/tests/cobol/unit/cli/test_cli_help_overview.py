@@ -20,7 +20,7 @@ def _registered() -> set[str]:
 
 
 def _run(argv: list[str]) -> int:
-    with patch.object(sys, "argv", ["lucille cobol", *argv]):
+    with patch.object(sys, "argv", ["lu cobol", *argv]):
         with pytest.raises(SystemExit) as exc:
             main()
     return int(exc.value.code or 0)
@@ -35,7 +35,7 @@ class TestGroupedOverview:
     def test_help_lists_groups_not_the_flat_choice_block(self, capsys):
         assert _run(["--help"]) == 0
         out = capsys.readouterr().out
-        assert "usage: lucille cobol <command> [options] FILE ..." in out
+        assert "usage: lu cobol <command> [options] FILE ..." in out
         assert "Analyze one program:" in out
         assert "Quick start:" in out
         assert "Exit codes:" in out
@@ -57,7 +57,7 @@ class TestMistypedCommand:
         assert "did you mean 'dead-code'?" in err
 
     def test_file_like_word_is_still_a_file(self, capsys):
-        # The legacy `lucille cobol FILE` form: a name with an extension is
+        # The legacy `lu cobol FILE` form: a name with an extension is
         # never second-guessed as a command.
         assert _run(["pars.cbl"]) == 2
         assert "File not found: pars.cbl" in capsys.readouterr().err
@@ -69,7 +69,7 @@ class TestMistypedCommand:
         (tmp_path / "pars").write_text(
             "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n"
         )
-        with patch.object(sys, "argv", ["lucille cobol", "pars"]):
+        with patch.object(sys, "argv", ["lu cobol", "pars"]):
             main()
         assert '"program_id": "P"' in capsys.readouterr().out
 
@@ -94,7 +94,7 @@ class TestFirstRunErrors:
             sys,
             "argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "--no-config",
                 "parse",
                 str(prog),
@@ -116,7 +116,7 @@ class TestFirstRunErrors:
             "           STOP RUN.\n"
         )
         with patch.object(
-            sys, "argv", ["lucille cobol", "--no-config", "dead-code", str(prog)]
+            sys, "argv", ["lu cobol", "--no-config", "dead-code", str(prog)]
         ):
             main()
         err = capsys.readouterr().err

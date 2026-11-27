@@ -1,4 +1,4 @@
-"""End-to-end proof for `lucille mock debug --dap-stdio` against real
+"""End-to-end proof for `lu mock debug --dap-stdio` against real
 GnuCOBOL + gdb.
 
 The unit tests (test_gdb_session.py, test_variable_map.py,

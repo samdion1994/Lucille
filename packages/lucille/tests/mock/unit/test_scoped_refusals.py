@@ -34,7 +34,7 @@ from tests.cobol._builders import FAIL_FAST, parse
 # which this fixture used before, included -- a parser of its own) so it
 # parses "clean" (success=True) but is dropped from the AST with only a
 # ParseResult.warnings entry -- the same "clean parse, silent drop" shape
-# INVOKE used to have before lucille cobol shipped a first-class
+# INVOKE used to have before lu cobol shipped a first-class
 # InvokeStatement AST node for it (see
 # test_invoke_no_longer_produces_a_parse_warning below). Here it sits in a
 # paragraph (DIRTY-PARA) no edge from CLEAN-PARA ever reaches.
@@ -79,11 +79,11 @@ def _invoke_result():
 
 
 def test_invoke_no_longer_produces_a_parse_warning():
-    """Regression pin (audit finding F-0b): lucille cobol now has a
+    """Regression pin (audit finding F-0b): lu cobol now has a
     first-class InvokeStatement AST node, so INVOKE parses clean with zero
     warnings -- it's why this suite's scoping fixtures use RECOVER instead
     to exercise the "clean parse, silently dropped content" shape. If this
-    ever starts failing, lucille cobol dropped INVOKE support again."""
+    ever starts failing, lu cobol dropped INVOKE support again."""
     result = parse(
         "       IDENTIFICATION DIVISION.\n"
         "       PROGRAM-ID. INVOKEW.\n"
@@ -473,7 +473,7 @@ def test_paragraph_owning_line_in_sections():
 # STARTS -- it says nothing about whether recovery might have skipped past
 # a real paragraph header while resynchronizing, silently merging that
 # paragraph's content into the one the warning is attributed to and
-# erasing it from the AST's own paragraph list. lucille mock has no way to
+# erasing it from the AST's own paragraph list. lu mock has no way to
 # inspect lucille.cobol's recovery-loop internals to rule that out, so
 # instead of trusting the line number on faith, `_paragraph_owning_line`
 # cross-checks the candidate owner's body against lucille mock's own re-lexed

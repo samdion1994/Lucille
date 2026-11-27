@@ -1,4 +1,4 @@
-"""CLI behavior tests for `lucille mock fixtures`."""
+"""CLI behavior tests for `lu mock fixtures`."""
 
 import json
 from pathlib import Path
@@ -36,7 +36,7 @@ def test_fixtures_rejects_negative_rows(tmp_path, capsys):
     assert rc == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "lucille mock fixtures: --rows must be >= 0, got -1" in captured.err
+    assert "lu mock fixtures: --rows must be >= 0, got -1" in captured.err
 
 
 def test_fixtures_parse_failure_exits_1(tmp_path, capsys):
@@ -74,7 +74,7 @@ def test_fixtures_rows_0_is_honored_not_treated_as_falsy(capsys):
     assert read_sequence_len(rc_zero) == 0
 
 
-# --- lucille mock fixtures --copybook-path ------------------------------------
+# --- lu mock fixtures --copybook-path ------------------------------------
 
 SOURCE_WITH_COPY = """\
        IDENTIFICATION DIVISION.
@@ -134,7 +134,7 @@ def test_fixtures_copy_bearing_program_without_copybook_path_refuses(tmp_path, c
     assert "UNRESOLVED_COPYBOOK" in captured.err
 
 
-# --- lucille mock fixtures: PARSE_WARNING (dropped statements) ----------------
+# --- lu mock fixtures: PARSE_WARNING (dropped statements) ----------------
 
 UNSUPPORTED_VERB_SOURCE = """\
        IDENTIFICATION DIVISION.
@@ -152,7 +152,7 @@ UNSUPPORTED_VERB_SOURCE = """\
 
 
 def test_fixtures_parse_warning_refuses(tmp_path, capsys):
-    """RECOVER (one of the three verb-shaped reserved words lucille cobol
+    """RECOVER (one of the three verb-shaped reserved words lu cobol
     still warns-and-discards -- every real COBOL verb, EXHIBIT included,
     has had its own parser since lucille cobol's 2026-09-02 statement-
     coverage work) parses "clean" (success=True, no errors) but is dropped

@@ -1,4 +1,4 @@
-"""CLI tests for ``lucille bench``."""
+"""CLI tests for ``lu bench``."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def test_cli_help_and_formats_and_out(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert lucille_main(["bench", "--help"]) == 0
-    assert "usage: lucille bench" in capsys.readouterr().out
+    assert "usage: lu bench" in capsys.readouterr().out
 
     repo = _tiny_repo(tmp_path / "repo")
     json_out = tmp_path / "nested" / "bench.json"
@@ -71,7 +71,7 @@ def test_cli_help_and_formats_and_out(
         )
         == 0
     )
-    assert "# lucille bench:" in md_out.read_text(encoding="utf-8")
+    assert "# lu bench:" in md_out.read_text(encoding="utf-8")
 
 
 def test_cli_quick_with_floorplan_writes_map(

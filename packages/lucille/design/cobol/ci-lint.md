@@ -1,6 +1,6 @@
 # Linting COBOL in CI
 
-`lucille cobol lint` is built to gate a pull request: it lints many programs in
+`lu cobol lint` is built to gate a pull request: it lints many programs in
 one run, can pick only the programs a change touched, prints GitHub
 annotations, and exits 1 when a finding reaches the severity you choose.
 
@@ -28,9 +28,9 @@ that COPY it, and a finding inside one names the copybook's own file and line.
 ## Commands
 
 ```bash
-lucille cobol lint src/*.cbl --format text                  # many files, one exit code
-lucille cobol lint --glob 'src/**/*.cbl' --format sarif -o lint.sarif
-lucille cobol lint --changed-since origin/main --format github
+lu cobol lint src/*.cbl --format text                  # many files, one exit code
+lu cobol lint --glob 'src/**/*.cbl' --format sarif -o lint.sarif
+lu cobol lint --changed-since origin/main --format github
 ```
 
 * **Several files** (more than one FILE, or `--glob`, `--files-from`,
@@ -71,8 +71,8 @@ any of them never goes green. Three tools get it there:
   known findings into new ones.
 
   ```bash
-  lucille cobol lint --glob 'src/**/*.cbl' --write-baseline lint-baseline.json
-  lucille cobol lint --glob 'src/**/*.cbl' --baseline lint-baseline.json --fail-on warning
+  lu cobol lint --glob 'src/**/*.cbl' --write-baseline lint-baseline.json
+  lu cobol lint --glob 'src/**/*.cbl' --baseline lint-baseline.json --fail-on warning
   ```
 
 * **Inline suppression**, for a finding you have looked at and accept:
@@ -159,7 +159,7 @@ count and byte lengths). It runs only when lint can find the callees: pass
 A callee it cannot find or parse becomes a caveat, never a finding.
 
 ```bash
-lucille cobol lint src/PAYMAIN.cbl --callee-path src/ --fail-on error
+lu cobol lint src/PAYMAIN.cbl --callee-path src/ --fail-on error
 ```
 
 ## GitHub Actions
@@ -201,10 +201,10 @@ jobs:
       - run: pip install "lucille @ git+https://github.com/Landparty/lucille@v1.0.0#subdirectory=packages/lucille"
       - name: Lint changed programs
         if: github.event_name == 'pull_request'
-        run: lucille cobol lint --changed-since "origin/${{ github.base_ref }}" --format github
+        run: lu cobol lint --changed-since "origin/${{ github.base_ref }}" --format github
       - name: Lint every program
         if: github.event_name != 'pull_request'
-        run: lucille cobol lint --glob 'src/**/*.cbl' --format github
+        run: lu cobol lint --glob 'src/**/*.cbl' --format github
 ```
 
 The gate comes from `lucille.toml` (`fail_on: error`); add `--fail-on` to the

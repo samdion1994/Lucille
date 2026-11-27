@@ -1,15 +1,15 @@
-# `lucille cobol analyze`: a folder of programs
+# `lu cobol analyze`: a folder of programs
 
 Analyzers that search across the programs in a folder. They take `--root` (default: the current folder) and keep a cache on disk; `--no-disk-cache` turns the cache off.
 
 [Back to the COBOL index](README.md) · [All commands](../README.md)
 
-## `lucille cobol analyze slice`
+## `lu cobol analyze slice`
 
 Shows only the statements that affect one variable (a program slice).
 
 ```bash
-lucille cobol analyze slice tests/cobol/samples/lineage/WRITER.cbl WS-FEE --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze slice tests/cobol/samples/lineage/WRITER.cbl WS-FEE --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-38:
@@ -55,12 +55,12 @@ statements:
 ...
 ```
 
-## `lucille cobol analyze brief`
+## `lu cobol analyze brief`
 
 Gives a one-page summary of a program: size, entry points, files, calls.
 
 ```bash
-lucille cobol analyze brief tests/cobol/samples/lineage/WRITER.cbl --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze brief tests/cobol/samples/lineage/WRITER.cbl --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Output:**
@@ -97,12 +97,12 @@ calls:
 ...
 ```
 
-## `lucille cobol analyze callers-of`
+## `lu cobol analyze callers-of`
 
 Finds every program in a folder that calls a given program.
 
 ```bash
-lucille cobol analyze callers-of SUBPGM --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze callers-of SUBPGM --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 40:
@@ -133,12 +133,12 @@ callers:
 ...
 ```
 
-## `lucille cobol analyze where-from`
+## `lu cobol analyze where-from`
 
 Finds where a field's value comes from, across the programs of a folder.
 
 ```bash
-lucille cobol analyze where-from WS-FEE --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze where-from WS-FEE --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-38:
@@ -182,12 +182,12 @@ trail_ends:
 ...
 ```
 
-## `lucille cobol analyze find-statements`
+## `lu cobol analyze find-statements`
 
 Searches a folder for statements by verb (for example every `MOVE`).
 
 ```bash
-lucille cobol analyze find-statements --verb MOVE --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze find-statements --verb MOVE --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Output:**
@@ -214,12 +214,12 @@ statements:
 ...
 ```
 
-## `lucille cobol analyze change-scope`
+## `lu cobol analyze change-scope`
 
 Lists what is affected if you change a field: programs, paragraphs and jobs.
 
 ```bash
-lucille cobol analyze change-scope WS-FEE --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze change-scope WS-FEE --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Output:**
@@ -246,12 +246,12 @@ Caveats (what could not be checked):
     every one of them; pass copybook to keep one member's declaration
 ```
 
-## `lucille cobol analyze dataset-users`
+## `lu cobol analyze dataset-users`
 
 Finds the programs (and jobs) that use a dataset.
 
 ```bash
-lucille cobol analyze dataset-users PROD.ACCT.MASTER --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze dataset-users PROD.ACCT.MASTER --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), line 14:
@@ -284,12 +284,12 @@ uses:
 ...
 ```
 
-## `lucille cobol analyze jobs-running`
+## `lu cobol analyze jobs-running`
 
 Finds the JCL jobs that run a given program.
 
 ```bash
-lucille cobol analyze jobs-running WRITER --root tests/cobol/samples/lineage --no-disk-cache
+lu cobol analyze jobs-running WRITER --root tests/cobol/samples/lineage --no-disk-cache
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 1-2:
@@ -319,12 +319,12 @@ steps:
 ...
 ```
 
-## `lucille cobol analyze codebase-graph`
+## `lu cobol analyze codebase-graph`
 
 Builds the `CALL` graph and the copybook dependency graph for a whole source tree.
 
 ```bash
-lucille cobol analyze codebase-graph tests/cobol/samples/lineage
+lu cobol analyze codebase-graph tests/cobol/samples/lineage
 ```
 
 **Output:**
@@ -359,12 +359,12 @@ lucille cobol analyze codebase-graph tests/cobol/samples/lineage
 ...
 ```
 
-## `lucille cobol analyze copybook-impact`
+## `lu cobol analyze copybook-impact`
 
 Lists the programs that include a copybook, directly or through other copybooks.
 
 ```bash
-lucille cobol analyze copybook-impact CUSTREC examples/mock/custprog
+lu cobol analyze copybook-impact CUSTREC examples/mock/custprog
 ```
 
 **Output:**
@@ -389,12 +389,12 @@ lucille cobol analyze copybook-impact CUSTREC examples/mock/custprog
 ...
 ```
 
-## `lucille cobol analyze unused`
+## `lu cobol analyze unused`
 
 Finds copybooks no program `COPY`s and programs that nothing calls and no JCL step runs.
 
 ```bash
-lucille cobol analyze unused tests/cobol/samples/lineage --jcl examples/jcl/lineage
+lu cobol analyze unused tests/cobol/samples/lineage --jcl examples/jcl/lineage
 ```
 
 **Output:**
@@ -429,12 +429,12 @@ lucille cobol analyze unused tests/cobol/samples/lineage --jcl examples/jcl/line
 ...
 ```
 
-## `lucille cobol analyze field-impact`
+## `lu cobol analyze field-impact`
 
 Follows a field across programs, tables and datasets and lists everything its value reaches (or comes from, with `--direction backward`).
 
 ```bash
-lucille cobol analyze field-impact WS-FEE tests/cobol/samples/lineage
+lu cobol analyze field-impact WS-FEE tests/cobol/samples/lineage
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-38:
@@ -482,12 +482,12 @@ lucille cobol analyze field-impact WS-FEE tests/cobol/samples/lineage
 ...
 ```
 
-## `lucille cobol analyze reach`
+## `lu cobol analyze reach`
 
 Shows which output fields a change to one field would change, following statement order and joining job steps through datasets.
 
 ```bash
-lucille cobol analyze reach IN-AMT tests/cobol/samples/lineage --jcl examples/jcl/lineage
+lu cobol analyze reach IN-AMT tests/cobol/samples/lineage --jcl examples/jcl/lineage
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 13:

@@ -29,7 +29,7 @@ edit, and it just needs an empty `MOCK ... END-MOCK`).
 - Every `UNMOCKED_*` `RefusalReason` message ends with the literal `.cut`
   snippet that would resolve it, reusing the scaffold's own directive
   renderer so the two can never drift apart.
-- `lucille mock generate --fill <existing.cut>` inserts only the missing
+- `lu mock generate --fill <existing.cut>` inserts only the missing
   mock blocks for a `.cut` file's own `TESTCASE`s into that file in
   place, leaving every existing directive, `EXPECT`, `VERIFY`, and
   comment untouched.
@@ -78,7 +78,7 @@ duplication). Pass the result as `suggested_fix`.
 
 Console/JSON refusal rendering (wherever `RefusalReason.message` is
 printed today -- `_cmd_lint`, `_cmd_run`'s pre-splice gate, VS Code's
-`lintDiagnostics.ts` which parses `lucille mock lint`'s output) appends,
+`lintDiagnostics.ts` which parses `lu mock lint`'s output) appends,
 when `suggested_fix` is set:
 
 ```
@@ -91,7 +91,7 @@ matches it
         END-MOCK
 ```
 
-`lucille mock lint --format json` (the machine-readable path the extension
+`lu mock lint --format json` (the machine-readable path the extension
 consumes) adds `"suggested_fix"` as a new key on the finding object --
 additive, so an older client parsing the JSON ignores it safely.
 
@@ -106,7 +106,7 @@ Algorithm, in `src/lucille/mock/dsl/generator.py`:
 1. Parse the existing `.cut` with `dsl.parser.parse_cut` (already used by
    `collect`/`lint`).
 2. For each `TESTCASE`, run the *same* reachability + refusal analysis
-   `lucille mock lint` already runs (`refusal.check_test_case`), and collect
+   `lu mock lint` already runs (`refusal.check_test_case`), and collect
    every `UNMOCKED_*` `RefusalReason` for that case along with its now-
    populated `suggested_fix`.
 3. For each such reason, insert the fix snippet as a new `MOCK ... END-MOCK`
@@ -122,7 +122,7 @@ Algorithm, in `src/lucille/mock/dsl/generator.py`:
    numbers, not a re-serialization of the parsed model (re-serializing
    would risk reformatting hand-written directives, e.g. reflowing a
    `PROVIDER` table, which `--fill` must never touch).
-5. Print a summary: `lucille mock generate --fill: added N mock block(s)
+5. Print a summary: `lu mock generate --fill: added N mock block(s)
    across M test case(s)` and, for each, `<file>:<line>: MOCK <category>
    <key>` so the user can review the diff before committing it.
 6. If a `TESTCASE` has zero `UNMOCKED_*` reasons, it is left completely

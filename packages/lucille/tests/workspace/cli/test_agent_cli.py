@@ -1,4 +1,4 @@
-"""``lucille ask`` (and its UserPromptSubmit hook) and ``lucille init``."""
+"""``lu ask`` (and its UserPromptSubmit hook) and ``lu init``."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def test_plan_routes_each_kind_of_question(shop: Path) -> None:
 def test_ask_runs_reach(shop: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = _run(["ask", QUESTION], capsys, shop)
     assert out.startswith(
-        "$ lucille cobol analyze reach IN-A src --jcl jcl --dataset P.MASTER"
+        "$ lu cobol analyze reach IN-A src --jcl jcl --dataset P.MASTER"
     )
     assert "P.REPORT" in out and "OUT-B" in out
 
@@ -180,7 +180,7 @@ def test_init_writes_and_refreshes(
     assert claude.startswith("# House rules\n\nBe nice.\n\n" + agent.MARK_START)
     assert "reach X src/ --jcl jcl/ --dataset INPUT.DSN" in claude
     assert "Copybooks: `copy/`" in claude
-    assert "lucille jcl analyze lineage jcl   (--json" in claude
+    assert "lu jcl analyze lineage jcl   (--json" in claude
     assert 'copybook_path = ["copy"]' in (shop / "lucille.toml").read_text()
     # Rerun: nothing changes; an edited block is replaced, the rest kept.
     assert "up to date" in _run(["init"], capsys, shop)
@@ -220,7 +220,7 @@ def test_init_creates_no_folder_outside_the_root(
 ) -> None:
     outside = shop.parent / "elsewhere"
     assert _init_fails(["init", "--file", "../elsewhere/AGENTS.md"], shop) == 1
-    assert "lucille init: cannot write" in capsys.readouterr().err
+    assert "lu init: cannot write" in capsys.readouterr().err
     assert not outside.exists()
 
 
@@ -230,7 +230,7 @@ def test_init_reports_a_file_where_a_folder_should_be(
     (shop / ".github").write_text("not a folder\n")
     argv = ["init", "--file", ".github/copilot-instructions.md"]
     assert _init_fails(argv, shop) == 1
-    assert "lucille init: cannot write" in capsys.readouterr().err
+    assert "lu init: cannot write" in capsys.readouterr().err
 
 
 def test_init_dry_run_and_no_config(
@@ -261,7 +261,7 @@ def test_plugin_prompt_hook_end_to_end(shop: Path, tmp_path_factory) -> None:
     if shutil.which("sh") is None:  # pragma: no cover - Windows without sh
         pytest.skip("no POSIX shell")
     bin_dir = tmp_path_factory.mktemp("bin")
-    shim = bin_dir / "lucille"
+    shim = bin_dir / "lu"
     shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m lucille "$@"\n')
     shim.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
@@ -322,7 +322,7 @@ def test_ask_answers_a_dataset_question_with_jcl_lineage(
         capsys,
         tmp_path,
     )
-    assert out.startswith("$ lucille jcl analyze lineage jcl --proc-path proclib")
+    assert out.startswith("$ lu jcl analyze lineage jcl --proc-path proclib")
     assert "writer job JOBA step STEP010.EXTRACT DD OUT" in out
     assert "reader job JOBB step STEP010 DD IN" in out
     assert "JOBA -> JOBB: PROD.ACCT.EXTRACT" in out
@@ -380,6 +380,6 @@ def test_ask_shows_the_config_its_commands_ran_with() -> None:
     from lucille.workspace.cli.ask import shown
 
     assert shown(["--config", "c.toml", "change-scope", "X"]) == (
-        "lucille cobol --config c.toml analyze change-scope X"
+        "lu cobol --config c.toml analyze change-scope X"
     )
-    assert shown(["dead-code", "P.cbl"]) == "lucille cobol analyze dead-code P.cbl"
+    assert shown(["dead-code", "P.cbl"]) == "lu cobol analyze dead-code P.cbl"

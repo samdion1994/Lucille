@@ -78,7 +78,7 @@ SKIPPED_DIRECTORIES: frozenset[str] = frozenset(
     }
 )
 
-HOOK_MARKER = "lucille cobol check edits:"
+HOOK_MARKER = "lu cobol check edits:"
 
 _PROGRAM_ID = re.compile(r"PROGRAM-ID\s*\.?\s*['\"]?([A-Za-z0-9@#$-]+)", re.IGNORECASE)
 
@@ -580,10 +580,10 @@ def _build_check_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol check edits --format text        # working-tree changes vs HEAD\n"
-            "  lucille cobol check edits src/PROG1.cbl         # one file, new findings vs HEAD\n"
-            "  lucille cobol check edits --since origin/main --format github   # CI\n"
-            "  lucille cobol check edits --hook                # Claude Code PostToolUse hook\n"
+            "  lu cobol check edits --format text        # working-tree changes vs HEAD\n"
+            "  lu cobol check edits src/PROG1.cbl         # one file, new findings vs HEAD\n"
+            "  lu cobol check edits --since origin/main --format github   # CI\n"
+            "  lu cobol check edits --hook                # Claude Code PostToolUse hook\n"
             "\n"
             "Only findings the baseline did not have count (--all: every one).\n"
             "Exit 0: nothing at --fail-on or worse; 1: something is; 2: the\n"
@@ -719,7 +719,7 @@ def _cmd_check(args: argparse.Namespace) -> None:
         if hook:
             # Never block the agent on our own failure: exit 1 shows the
             # message to the user only.
-            print(f"lucille cobol check edits could not run: {exc}", file=sys.stderr)
+            print(f"lu cobol check edits could not run: {exc}", file=sys.stderr)
             sys.exit(1)
         _fail(str(exc))
 
@@ -826,7 +826,7 @@ def _run(args: argparse.Namespace, hook: bool) -> None:
                     via = f" (checked through {f.program})"
                 lines.append(f"  {where}: {f.severity} [{f.rule}] {f.message}{via}")
             lines.append(
-                "Fix them, or say why they are intended. Rerun: lucille cobol check edits "
+                "Fix them, or say why they are intended. Rerun: lu cobol check edits "
                 + " ".join(_posix_rel(f, root) for f in files)
             )
             print("\n".join(lines), file=sys.stderr)

@@ -1,4 +1,4 @@
-"""IDCAMS and VSAM in `lucille mock job` / `lucille mock app` (found on AWS
+"""IDCAMS and VSAM in `lu mock job` / `lu mock app` (found on AWS
 CardDemo, whose load jobs DELETE / DEFINE a KSDS and REPRO a sequential
 file into it, and whose nightly batch reads those KSDS files): the
 emulated commands, the catalog carrying each cluster from job to job,

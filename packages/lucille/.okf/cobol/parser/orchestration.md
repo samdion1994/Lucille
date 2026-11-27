@@ -65,7 +65,7 @@ initial_warnings=None, preprocess_fixed=None, debug_lines=False)`.
 `parse_cobol(source, filename="<string>", dialect=..., error_recovery=FAIL_FAST,
 free_form=False, preprocess_fixed=None, debug_lines=False,
 enable_profiling=False, top_n=50, prof_output=None)`. Both default to
-**FAIL_FAST**; `lucille cobol` defaults to `--error-recovery collect-all`.
+**FAIL_FAST**; `lu cobol` defaults to `--error-recovery collect-all`.
 
 `parse_cobol()` reads a path if given one, then hands the source to a
 `CobolParser` (`preprocess_fixed=None` maps to the parser's auto-detect with

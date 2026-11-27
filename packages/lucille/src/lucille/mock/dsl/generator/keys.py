@@ -142,12 +142,12 @@ def _unique_prefix(site: BoundarySite, surface: MockSurface) -> str:
     return key
 
 
-# --- bundle-driven scaffold (lucille mock generate --with-data) -----------------
+# --- bundle-driven scaffold (lu mock generate --with-data) -----------------
 
 
 def _directive_header(category: MockCategory, key: str, site: BoundarySite) -> str:
     """The `MOCK ...` opening line for `(category, key)`, in the exact
-    syntax `site` (a matching lucille mock BoundarySite) requires -- mirrors
+    syntax `site` (a matching lu mock BoundarySite) requires -- mirrors
     `_directive_for`'s header logic exactly, factored out so the
     bundle-driven path can reuse it without also inheriting the
     placeholder-body choice."""
@@ -249,7 +249,7 @@ def _bundle_boundary_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
 
 def _known_unmockable_keys(surface: MockSurface) -> set[tuple[str, str]]:
     """(category, key) pairs whose only sites are nested inside a clause
-    body with no span -- the shape lucille mock already reports as "not
+    body with no span -- the shape lu mock already reports as "not
     mockable" and `_mock_boundary_keys` skips. lucille cobol's bundle
     still lists them, so without this set every such key showed up as a
     "boundary key mismatch ... should not happen" (issue #164). A key with
@@ -257,11 +257,11 @@ def _known_unmockable_keys(surface: MockSurface) -> set[tuple[str, str]]:
     reaches this filter.
 
     A non-interactive ACCEPT (`ACCEPT X FROM DATE YYYYMMDD`) is in the same
-    position: lucille mock records it as nothing to mock, while lucille cobol's
+    position: lu mock records it as nothing to mock, while lucille cobol's
     bundle can still list it when a date-format qualifier follows the
     source (BATCHSEQ).
 
-    So is `EXEC SQL WHENEVER`: a precompiler declaration lucille mock emulates
+    So is `EXEC SQL WHENEVER`: a precompiler declaration lu mock emulates
     instead of mocking (issue #195), which lucille cobol's bundle lists as
     an SQL boundary keyed `WHENEVER` -- and a PROCEDURE DIVISION `DECLARE
     ... CURSOR` / `INCLUDE` / `BEGIN DECLARE SECTION` (issue #267), keyed by
@@ -339,7 +339,7 @@ def _warn_on_key_mismatch(
     `_bundle_directive_for`); a bundle-only key has nothing to attach a
     MOCK directive to at all and is simply not mocked -- its `EXPECT`/
     `VERIFY` lines are dropped too (`_render_expectation`), since emitting
-    either without a matching MOCK directive would fail `lucille mock lint`.
+    either without a matching MOCK directive would fail `lu mock lint`.
     """
     mock_set = {(category.value, key) for category, key in mock_keys}
     # The bundle has no fixtures for a SORT's RELEASE / RETURN (they
@@ -351,13 +351,13 @@ def _warn_on_key_mismatch(
         if category not in _BUNDLELESS_CATEGORIES
         and (category, key) not in (program_supplied_keys or set())
     }
-    # A key lucille mock already lists as "not mockable" is an expected gap,
+    # A key lu mock already lists as "not mockable" is an expected gap,
     # not a disagreement between the two walks.
     only_in_bundle = bundle_keys - mock_set - unmockable_keys
     if not only_in_mock and not only_in_bundle:
         return
     print(
-        "lucille mock generate --with-data: WARNING: boundary key mismatch "
+        "lu mock generate --with-data: WARNING: boundary key mismatch "
         "between this program's own boundary analysis and the fixture "
         "bundle. This should not happen for a program the two independent "
         "walks agree on (see this repo's own "
@@ -365,7 +365,7 @@ def _warn_on_key_mismatch(
         "keys are handled defensively, not silently: a lucille-mock-only key "
         "falls back to a placeholder mock body; a bundle-only key is left "
         "unmocked (its expectations are dropped rather than emitted "
-        "without a matching MOCK directive, which lucille mock lint would "
+        "without a matching MOCK directive, which lu mock lint would "
         "refuse).",
         file=sys.stderr,
     )

@@ -1,6 +1,6 @@
 """Code before a SECTION's first paragraph header (2026-11-13 benchmark).
 
-lucille cobol names the paragraph holding it "" in every section, so the
+lu cobol names the paragraph holding it "" in every section, so the
 reachability walk keyed by name treated them as one paragraph: only the
 first section's leading code was walked, everything later sections'
 leading code PERFORMs counted as unreachable, `generate` dropped its MOCK

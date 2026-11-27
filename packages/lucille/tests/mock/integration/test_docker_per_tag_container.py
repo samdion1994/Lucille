@@ -49,7 +49,7 @@ def test_another_versions_setup_leaves_this_versions_run_alone(monkeypatch):
     )
     try:
         time.sleep(2)
-        # What the other version's `lucille mock run` does on this machine.
+        # What the other version's `lu mock run` does on this machine.
         monkeypatch.setattr(docker_toolchain, "IMAGE", other_image)
         monkeypatch.setattr(docker_toolchain, "CONTAINER", other)
         docker_toolchain.ensure_toolchain()

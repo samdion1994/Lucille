@@ -1,4 +1,4 @@
-"""`lucille mock generate`: scaffold (or `--fill`) a .cut file for a program."""
+"""`lu mock generate`: scaffold (or `--fill`) a .cut file for a program."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _reindent_snippet(snippet: str, indent_unit: str) -> str:
 
 
 def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) -> int:
-    """`lucille mock generate --fill CUT_FILE`: insert only the missing MOCK
+    """`lu mock generate --fill CUT_FILE`: insert only the missing MOCK
     blocks CUT_FILE's own test cases need (from the same UNMOCKED_*
     analysis `lint` runs), writing back to CUT_FILE in place. Every
     existing directive, EXPECT, VERIFY, and comment is preserved
@@ -68,7 +68,7 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
     )
     from lucille.mock.engine.checks import run_static_checks
 
-    if not _check_input_files("lucille mock generate", cut_path):
+    if not _check_input_files("lu mock generate", cut_path):
         return FINDINGS
 
     checked = run_static_checks(source_path, cut_path, args.copybook_path)
@@ -77,7 +77,7 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
             if problem.startswith("  "):
                 print(problem)
             else:
-                print(f"lucille mock generate: {problem}")
+                print(f"lu mock generate: {problem}")
         return FINDINGS
 
     suite = checked.suite
@@ -218,7 +218,7 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
         )
 
     print(
-        f"lucille mock generate --fill: added {added_blocks} mock block(s) "
+        f"lu mock generate --fill: added {added_blocks} mock block(s) "
         f"across {filled_cases} test case(s)"
     )
     _json_fields(
@@ -227,7 +227,7 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
     for line_no, header in inserted_headers:
         print(f"{cut_path}:{line_no}: {header}")
     for warning in warnings:
-        print(f"lucille mock generate: {warning}")
+        print(f"lu mock generate: {warning}")
 
     # Everything `lint` would still refuse that no MOCK block can fix
     # (a flow-mock target that doesn't exist, a terminator layout, an
@@ -250,7 +250,7 @@ def _fill_cut_file(source_path: Path, cut_path: Path, args: argparse.Namespace) 
         if not problem.startswith("  ") and problem not in filled
     ]
     for problem in remaining:
-        print(f"lucille mock generate: {problem}")
+        print(f"lu mock generate: {problem}")
     if remaining or warnings:
         return FINDINGS
     return OK
@@ -274,7 +274,7 @@ def _header_line(raw: str) -> str:
 def _refused(reasons: list[Any]) -> bool:
     """Print each refusal reason; True when there was any."""
     for reason in reasons:
-        print(f"lucille mock generate: refused ({reason.code}): {reason.message}")
+        print(f"lu mock generate: refused ({reason.code}): {reason.message}")
     return bool(reasons)
 
 
@@ -291,7 +291,7 @@ def _generate_fill(args: argparse.Namespace, source_path: Path) -> int:
     ]
     if conflicting:
         print(
-            f"lucille mock generate: --fill is not valid together with "
+            f"lu mock generate: --fill is not valid together with "
             f"{', '.join(conflicting)} -- --fill always writes back to "
             f"the file it read"
         )
@@ -311,8 +311,7 @@ def _placeholder_pairs(args: argparse.Namespace) -> list[tuple[str, str]] | None
     for value in args.placeholder:
         if ":" not in value:
             print(
-                f"lucille mock generate: --placeholder must be CATEGORY:KEY, "
-                f"got {value!r}",
+                f"lu mock generate: --placeholder must be CATEGORY:KEY, got {value!r}",
                 file=sys.stderr,
             )
             return None
@@ -330,15 +329,15 @@ def _load_fixtures_bundle(args: argparse.Namespace) -> tuple[bool, Any]:
 
     fixtures_path = Path(args.fixtures)
     if not fixtures_path.is_file():
-        print(f"lucille mock generate: no such file: {fixtures_path}")
+        print(f"lu mock generate: no such file: {fixtures_path}")
         return False, None
     try:
         return True, load_fixture_bundle_file(fixtures_path)
     except UnsupportedBundleVersionError as exc:
-        print(f"lucille mock generate: {exc}")
+        print(f"lu mock generate: {exc}")
         return False, None
     except Exception as exc:  # malformed JSON, missing required keys, ...
-        print(f"lucille mock generate: invalid fixture bundle {fixtures_path}: {exc}")
+        print(f"lu mock generate: invalid fixture bundle {fixtures_path}: {exc}")
         return False, None
 
 
@@ -383,11 +382,11 @@ def _generated_bundle(args: argparse.Namespace, source_path: Path) -> tuple[bool
             bundle_data, str(source_path), args.copybook_path
         )
         for line in filled_arguments:
-            print(f"lucille mock generate: note: {line}", file=sys.stderr)
+            print(f"lu mock generate: note: {line}", file=sys.stderr)
         return True, load_fixture_bundle(bundle_data)
     except Exception as exc:
-        print(f"lucille mock generate: fixture bundle generation failed: {exc}")
-        # lucille cobol wraps the not-found error in a ProgramLayoutError;
+        print(f"lu mock generate: fixture bundle generation failed: {exc}")
+        # lu cobol wraps the not-found error in a ProgramLayoutError;
         # the actionable hint applies to the cause just the same.
         if isinstance(exc, CopybookNotFoundError) or isinstance(
             exc.__cause__, CopybookNotFoundError
@@ -397,7 +396,7 @@ def _generated_bundle(args: argparse.Namespace, source_path: Path) -> tuple[bool
         if args.with_data:
             return False, None
         print(
-            "lucille mock generate: falling back to one test case per "
+            "lu mock generate: falling back to one test case per "
             "paragraph (--per-paragraph)"
         )
         return True, None
@@ -418,7 +417,7 @@ def _warn_unmatched_placeholders(
     for category, key in placeholder_pairs:
         if (category, key) not in bundle_fixture_keys:
             print(
-                f"lucille mock generate: warning: --placeholder "
+                f"lu mock generate: warning: --placeholder "
                 f"{category}:{key} matched no fixture",
                 file=sys.stderr,
             )
@@ -448,11 +447,11 @@ def _expand_and_parse(
                 preserve_source_locations=True,
             )
         except CopybookNotFoundError as exc:
-            print(f"lucille mock generate: {exc}")
+            print(f"lu mock generate: {exc}")
             print(copybook_not_found_hint(exc))
             return None
         except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
-            print(f"lucille mock generate: {exc}")
+            print(f"lu mock generate: {exc}")
             return None
         if _refused(check_expansion_warnings(expansion)):
             return None
@@ -462,7 +461,7 @@ def _expand_and_parse(
     result = parse_cobol(raw_source, filename=source_path.name)
     normalize_flow_targets(result.ast)
     if not result.success or result.ast is None:
-        print(f"lucille mock generate: {len(result.errors)} parse error(s):")
+        print(f"lu mock generate: {len(result.errors)} parse error(s):")
         for error in result.errors:
             print(f"  {error}")
         return None
@@ -517,7 +516,7 @@ def _checked_lines(
     # Same translator-exact DFHRESP expansion `run_static_checks` applies.
     lines, resp_expansions = expand_dfhresp(lines)
     if resp_expansions:
-        print(f"lucille mock generate: {expansion_note(resp_expansions)}")
+        print(f"lu mock generate: {expansion_note(resp_expansions)}")
     if _refused(check_cics_eib_layout(result.ast, lines)):
         return None
     cics_eib = cics_eib_plan(result.ast, lines)
@@ -536,7 +535,7 @@ def _usable_bundle(args: argparse.Namespace, bundle: Any) -> tuple[bool, Any]:
     ):
         # Implicit scenario mode: degrade like a generator failure does.
         print(
-            "lucille mock generate: the fixture bundle has zero scenarios -- "
+            "lu mock generate: the fixture bundle has zero scenarios -- "
             "falling back to one test case per paragraph (--per-paragraph)"
         )
         bundle = None
@@ -548,7 +547,7 @@ def _usable_bundle(args: argparse.Namespace, bundle: Any) -> tuple[bool, Any]:
         # always produces exactly one scenario, so this cannot happen
         # there.
         print(
-            "lucille mock generate: the fixture bundle has zero scenarios -- "
+            "lu mock generate: the fixture bundle has zero scenarios -- "
             "nothing to scaffold. Try --scenarios happy (the default), or "
             "check the program has any branch arms/fixed-family matches at "
             "all for --scenarios branches|all to target"
@@ -613,7 +612,7 @@ class _Scaffold:
             # matches what plain `generate` wrote before scenarios became
             # the default.
             print(
-                "lucille mock generate: no scenario could be scaffolded as a "
+                "lu mock generate: no scenario could be scaffolded as a "
                 "test case -- falling back to one test case per paragraph "
                 "(--per-paragraph)"
             )
@@ -650,7 +649,7 @@ class _Scaffold:
             # A suite with no TESTCASE runs as "0 run, 0 failed" and fails;
             # writing it and exiting 0 read as success (issue #275).
             print(
-                f"lucille mock generate: no test case to write -- no paragraph of "
+                f"lu mock generate: no test case to write -- no paragraph of "
                 f"{self.source_path} touches a boundary to mock, so "
                 f"{self.output_path} was not written. Write a TESTCASE by hand "
                 f"(PERFORM the paragraph, EXPECT what it computes), or try "
@@ -711,7 +710,7 @@ class _Scaffold:
         flag = "--real-files" if every else "--real-file"
         if args.per_paragraph:
             print(
-                f"lucille mock generate: {flag} needs scenario cases (each "
+                f"lu mock generate: {flag} needs scenario cases (each "
                 "runs the program from its entry, OPENs included); drop "
                 "--per-paragraph"
             )
@@ -728,13 +727,13 @@ class _Scaffold:
             seed=args.seed or 0,
         )
         for note in [*file_notes, *more_notes]:
-            print(f"lucille mock generate: {flag}: {note}")
+            print(f"lu mock generate: {flag}: {note}")
         for data_path, content in self.data_files.items():
             try:
                 data_path.parent.mkdir(parents=True, exist_ok=True)
                 data_path.write_bytes(content)
             except OSError as exc:
-                print(f"lucille mock generate: cannot write {data_path}: {exc}")
+                print(f"lu mock generate: cannot write {data_path}: {exc}")
                 return FINDINGS
         return None
 
@@ -747,9 +746,7 @@ class _Scaffold:
             "generate", "-o/--output", str(output_path), self.cut_text
         ):
             return FINDINGS
-        print(
-            f"lucille mock generate: wrote {case_count} test case(s) -> {output_path}"
-        )
+        print(f"lu mock generate: wrote {case_count} test case(s) -> {output_path}")
         _json_fields(
             args,
             cutFile=str(output_path),
@@ -769,14 +766,14 @@ class _Scaffold:
             # plain `generate` on a program with no boundary to mock writes
             # an empty suite on purpose and still exits 0.
             print(
-                "lucille mock generate: no scenario could be scaffolded as a test "
+                "lu mock generate: no scenario could be scaffolded as a test "
                 "case -- the file holds an empty TESTSUITE",
                 file=sys.stderr,
             )
             return FINDINGS
         if self.bundle is not None:
             print(
-                f"lucille mock generate: data-driven from a fixture bundle "
+                f"lu mock generate: data-driven from a fixture bundle "
                 f"(seed={self.bundle.seed})"
             )
         _report_unsupported_boundaries(self.surface, "generate", source_location_map)
@@ -825,7 +822,7 @@ def _checked_real_files(
     plans, _notes = plan_real_files(ast, surface)
     chosen = _chosen_real_files(args.real_file, plans, group_dependencies(ast, surface))
     if isinstance(chosen, str):
-        print(f"lucille mock generate: --real-file: {chosen}")
+        print(f"lu mock generate: --real-file: {chosen}")
         return False, None
     return True, chosen
 
@@ -842,7 +839,7 @@ def _validated_placeholders(
     existing = _default_output(args, source_path)
     if existing.exists() and not args.force:
         print(
-            f"lucille mock generate: {existing} already exists -- pass --force "
+            f"lu mock generate: {existing} already exists -- pass --force "
             f"to overwrite it, -o/--output to write somewhere else, or "
             f"--fill {existing} to add only its missing mocks"
         )
@@ -853,7 +850,7 @@ def _validated_placeholders(
 
     if getattr(args, "real_files", False) and getattr(args, "real_file", None):
         print(
-            "lucille mock generate: --real-file is not valid together with "
+            "lu mock generate: --real-file is not valid together with "
             "--real-files -- --real-files already makes every sequential "
             "file real; name the files with --real-file alone",
             file=sys.stderr,
@@ -862,7 +859,7 @@ def _validated_placeholders(
 
     if args.per_paragraph and (args.with_data or args.fixtures):
         print(
-            "lucille mock generate: --per-paragraph is not valid together with "
+            "lu mock generate: --per-paragraph is not valid together with "
             "--with-data or --fixtures -- those build one case per scenario",
             file=sys.stderr,
         )
@@ -879,7 +876,7 @@ def _validated_placeholders(
 
     if args.rows is not None and args.fixtures:
         print(
-            "lucille mock generate: --rows is not valid together with "
+            "lu mock generate: --rows is not valid together with "
             "--fixtures -- that bundle's row count is already baked in; "
             "use --rows with --with-data's self-generating path instead",
             file=sys.stderr,
@@ -934,7 +931,7 @@ def _scenario_bundle(
 
 def _cmd_generate(args: argparse.Namespace) -> int:
     source_path = Path(args.program)
-    if not _check_input_files("lucille mock generate", source_path):
+    if not _check_input_files("lu mock generate", source_path):
         return FINDINGS
 
     if args.fill is not None:
@@ -1070,30 +1067,28 @@ def _link_real_programs(
     for raw in args.real:
         path = Path(raw).resolve()
         if not path.is_file():
-            print(f"lucille mock generate: --real {raw}: no such file")
+            print(f"lu mock generate: --real {raw}: no such file")
             return None
         try:
             text = read_utf8_source(path)
         except SourceEncodingError as exc:
-            print(f"lucille mock generate: --real {raw}: {exc}")
+            print(f"lu mock generate: --real {raw}: {exc}")
             return None
         name = getattr(parse_cobol(text, filename=path.name).ast, "program_name", "")
         if not name:
-            print(f"lucille mock generate: --real {raw}: no PROGRAM-ID found")
+            print(f"lu mock generate: --real {raw}: no PROGRAM-ID found")
             return None
         prepared, reasons = prepare_real_program(
             RealSpec(str(name), path, 0), args.copybook_path
         )
         if prepared is None:
             for reason in reasons:
-                print(
-                    f"lucille mock generate: refused ({reason.code}): {reason.message}"
-                )
+                print(f"lu mock generate: refused ({reason.code}): {reason.message}")
             return None
         links.append(RealLink(prepared))
     linked, notes = link_real_programs(cut_text, links, output_path.resolve())
     for note in notes:
-        print(f"lucille mock generate: {note}")
+        print(f"lu mock generate: {note}")
     return linked
 
 
@@ -1121,9 +1116,9 @@ def _note_pending_stubs(command: str, cut_text: str) -> None:
     if not pending:
         return
     print(
-        f"lucille mock {command}: {len(pending)} test case(s) have no EXPECT yet, "
-        "only `*> STUB EXPECT` comments; `lucille mock lint` reports them as "
-        "NO_ASSERTION until `lucille mock run --record-expectations` turns the "
+        f"lu mock {command}: {len(pending)} test case(s) have no EXPECT yet, "
+        "only `*> STUB EXPECT` comments; `lu mock lint` reports them as "
+        "NO_ASSERTION until `lu mock run --record-expectations` turns the "
         "comments into EXPECTs:"
     )
     for label in pending:
@@ -1168,7 +1163,7 @@ def _main_line_or_bare(
     alternative = bare()
     if _refused_cases(source_path, cut_path, alternative, args) < refused:
         print(
-            "lucille mock generate: note: running the whole main line (PERFORM "
+            "lu mock generate: note: running the whole main line (PERFORM "
             "THRU the last paragraph) would reach statements lint refuses -- "
             "the cases PERFORM their entry paragraph alone instead",
             file=sys.stderr,
@@ -1216,9 +1211,9 @@ def _refuse_unusable_scaffold(source_path: Path, cut_path: Path, args: Any) -> i
     if not remaining:
         return OK
     for problem in remaining:
-        print(f"lucille mock generate: {problem}")
+        print(f"lu mock generate: {problem}")
     print(
-        f"lucille mock generate: {cut_path} was written, but `lint` refuses it "
+        f"lu mock generate: {cut_path} was written, but `lint` refuses it "
         f"for the reason(s) above -- no MOCK block can fix them",
         file=sys.stderr,
     )
@@ -1228,7 +1223,7 @@ def _refuse_unusable_scaffold(source_path: Path, cut_path: Path, args: Any) -> i
 def register_generate(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock generate` to the top-level parser."""
+    """Add `lu mock generate` to the top-level parser."""
     generate_parser = subparsers.add_parser(
         "generate", help="Scaffold a starter .cut file from a COBOL program"
     )
@@ -1280,7 +1275,7 @@ def register_generate(
         action="store_true",
         help=(
             "Data-driven mode, the default: one TESTCASE per scenario from "
-            "a lucille cobol fixture bundle, mock bodies built from its own "
+            "a lu cobol fixture bundle, mock bodies built from its own "
             "generated data. Passing it explicitly makes a generator "
             "failure fatal instead of falling back to --per-paragraph. "
             "Calls lucille cobol's Python API directly unless --fixtures is "
@@ -1389,7 +1384,7 @@ def register_generate(
             "Like --real-files, for the named file only (repeatable; the FD "
             "name, e.g. CUST-IN): the other files stay mocked. A file named "
             "in the same OPEN or CLOSE as another must be real together "
-            "with it. 'lucille mock dependencies PROG.cbl' lists the files "
+            "with it. 'lu mock dependencies PROG.cbl' lists the files "
             "that can be real"
         ),
     )

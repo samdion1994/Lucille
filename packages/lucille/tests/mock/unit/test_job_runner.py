@@ -1,4 +1,4 @@
-"""lucille mock job: running a job stream (staging, dispositions, temporaries, step names, dataset paths)."""
+"""lu mock job: running a job stream (staging, dispositions, temporaries, step names, dataset paths)."""
 
 from pathlib import Path
 from types import SimpleNamespace

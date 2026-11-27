@@ -212,7 +212,7 @@ class _OutputCap:
     def finish(self) -> None:
         for result, count, digest in self._over.values():
             result.output.append(
-                f"(lucille mock: {count[0]} more output line(s) not kept, "
+                f"(lu mock: {count[0]} more output line(s) not kept, "
                 f"sha256 {digest.hexdigest()})"
             )
         self._over.clear()

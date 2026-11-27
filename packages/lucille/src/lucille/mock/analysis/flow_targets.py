@@ -1,6 +1,6 @@
 """Upper-case the PERFORM / GO TO targets of a parsed program.
 
-COBOL names are case-insensitive. lucille cobol upper-cases paragraph and
+COBOL names are case-insensitive. lu cobol upper-cases paragraph and
 section names (`CobolParagraph.paragraph_name`, the PROCEDURE DIVISION's
 `_sections` keys) but keeps a PERFORM or GO TO target as written, so in a
 lowercase program `perform read-one` names `read-one` while the paragraph
@@ -10,7 +10,7 @@ refused every such program. Normalizing the targets once, right after
 parsing, keeps all of those lookups exact.
 
 It also names an unnamed main line (#385): statements straight after the
-PROCEDURE DIVISION header sit in a paragraph lucille cobol names `""`. The
+PROCEDURE DIVISION header sit in a paragraph lu cobol names `""`. The
 splicer gives that code the header `UT-ORIGINAL-ENTRY` in the compiled
 source, so the parsed program carries the same name and a test case can
 `PERFORM UT-ORIGINAL-ENTRY` like any other paragraph.
@@ -64,7 +64,7 @@ def name_unnamed_main_line(program: Any) -> bool:
 
 def detach_contained_programs(program: Any) -> None:
     """Take the units nested in (or stacked after) *program* out of its
-    child list, in place: lucille mock tests the outermost unit, and every
+    child list, in place: lu mock tests the outermost unit, and every
     `find_all_by_type` walk over it must not see a contained unit's
     paragraphs, data items or boundaries (2026-11-03). They stay in
     `contained_programs`, and their source is compiled with the program;

@@ -1,4 +1,4 @@
-"""``lucille cobol deps``: JSON on stdout, one object per file (a single file:
+"""``lu cobol deps``: JSON on stdout, one object per file (a single file:
 the object itself). Exit 0, or 2 on a missing file."""
 
 from __future__ import annotations

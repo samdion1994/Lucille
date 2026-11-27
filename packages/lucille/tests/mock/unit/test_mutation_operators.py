@@ -227,7 +227,7 @@ def test_fixture_yields_expected_mutant_set():
 
 # --- fixed-format column discipline -----------------------------------
 #
-# lucille mock normalizes every source it compiles by slicing columns 8-72,
+# lu mock normalizes every source it compiles by slicing columns 8-72,
 # so a mutant that pushes its own code past column 72, or that drags the
 # identification area (columns 73-80) back into it, is a guaranteed
 # stillborn. Traditional 80-column mainframe source -- the kind this tool

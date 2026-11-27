@@ -7,7 +7,7 @@
 
 ## 2026-11-25 (#373)
 
-* **A COPY member missing from the library warns** (`macros/expander.py`; [macros.md](macros.md), [cli.md](cli.md)): `_include` only set the invocation's reason, so `ParseResult.warnings` stayed empty and `lucille asm parse|deps` exited 0 with the member's statements absent. It now warns `COPY X at line N not expanded: member not found in the library` (`EXEC SQL INCLUDE X ...` for that form), so the CLI prints it and exits 1 (#156). No library configured: still quiet. Tests: `tests/asm/integration/test_macro_expansion.py` (+2, one extended), `tests/asm/unit/test_cli.py` (+1; three #226 tests now match the library warning as the first stderr line).
+* **A COPY member missing from the library warns** (`macros/expander.py`; [macros.md](macros.md), [cli.md](cli.md)): `_include` only set the invocation's reason, so `ParseResult.warnings` stayed empty and `lu asm parse|deps` exited 0 with the member's statements absent. It now warns `COPY X at line N not expanded: member not found in the library` (`EXEC SQL INCLUDE X ...` for that form), so the CLI prints it and exits 1 (#156). No library configured: still quiet. Tests: `tests/asm/integration/test_macro_expansion.py` (+2, one extended), `tests/asm/unit/test_cli.py` (+1; three #226 tests now match the library warning as the first stderr line).
 * Review follow-ups: a missing `EXEC SQL INCLUDE` member no longer warns (a DCLGEN library is separate from the macro library, so every DB2 program would have exited 1); a nested missing COPY names the member it sits in (`COPY INNER (in OUTER) at line 2`); the recursion and budget warnings name `EXEC SQL INCLUDE` for that form; `tests/asm/conftest.py` (new) and the e2e `ws` fixture clear `$HLASM_MACLIB_PATH`, so a developer's library cannot flip exit codes; the #226 CLI tests compare all of stderr again. Tests: `test_macro_expansion.py` (+2, one rewritten).
 
 ## 2026-11-25 (#377: the staleness map covers macros/)
@@ -28,7 +28,7 @@
 
 ## 2026-11-23 (#226)
 
-* **A macro library path that is not a directory warns** (`cli.py`; [cli.md](cli.md)): `parse` / `deps` print `lucille asm <verb>: warning: --macro-path DIR is not an existing directory` for each such `--macro-path` entry (or, without `--macro-path`, `$HLASM_MACLIB_PATH entry DIR ...`), once per run, and exit 1 like any asm warning. `DirectoryMacroLibrary` skips an unlistable entry silently, so a mistyped path dropped every library macro and COPY member from a clean-looking run. Tests: `tests/asm/unit/test_cli.py` (+4).
+* **A macro library path that is not a directory warns** (`cli.py`; [cli.md](cli.md)): `parse` / `deps` print `lu asm <verb>: warning: --macro-path DIR is not an existing directory` for each such `--macro-path` entry (or, without `--macro-path`, `$HLASM_MACLIB_PATH entry DIR ...`), once per run, and exit 1 like any asm warning. `DirectoryMacroLibrary` skips an unlistable entry silently, so a mistyped path dropped every library macro and COPY member from a clean-looking run. Tests: `tests/asm/unit/test_cli.py` (+4).
 
 ## 2026-11-23 (#213)
 
@@ -40,11 +40,11 @@
 
 ## 2026-11-22 (#149)
 
-* **An unreadable file is a usage error** (`cli.py`; [cli.md](cli.md)): `parse` / `deps` catch `OSError` around the read and exit 2 with `lucille asm <verb>: error: cannot read <file>: <reason>`, instead of a `PermissionError` traceback with exit 1 (the code for "partial output"). `lucille pl1 tokenize` got the same fix. Tests: `tests/asm/unit/test_cli.py` (37 -> 40).
+* **An unreadable file is a usage error** (`cli.py`; [cli.md](cli.md)): `parse` / `deps` catch `OSError` around the read and exit 2 with `lu asm <verb>: error: cannot read <file>: <reason>`, instead of a `PermissionError` traceback with exit 1 (the code for "partial output"). `lu pl1 tokenize` got the same fix. Tests: `tests/asm/unit/test_cli.py` (37 -> 40).
 
 ## 2026-11-22 (#156)
 
-* **`lucille asm` reports parse warnings** (`cli.py`; [cli.md](cli.md)): `parse` and `deps` print each `ParseResult.warnings` entry as `lucille asm <verb>: warning: <file>: <message>` on stderr, `deps` adds `"warnings"` to each entry, and a warning makes the run exit 1 (FINDINGS). Before, `deps` dropped them: a macro left unexpanded hid the `CALL` it would have generated behind a clean-looking list and exit 0. Tests: `tests/asm/unit/test_cli.py` (33 -> 37).
+* **`lu asm` reports parse warnings** (`cli.py`; [cli.md](cli.md)): `parse` and `deps` print each `ParseResult.warnings` entry as `lu asm <verb>: warning: <file>: <message>` on stderr, `deps` adds `"warnings"` to each entry, and a warning makes the run exit 1 (FINDINGS). Before, `deps` dropped them: a macro left unexpanded hid the `CALL` it would have generated behind a clean-looking list and exit 0. Tests: `tests/asm/unit/test_cli.py` (33 -> 37).
 
 ## 2026-11-21
 
@@ -52,7 +52,7 @@
 
 ## 2026-11-23
 
-* **P4 shared flags (BREAKING, ships with the P4 release)** ([cli.md](cli.md)): `parse` / `deps` build their flags with `lucille.core.cli_flags`: `--format json` (was rejected) and `--json`, `-o/--output`, `--indent` (now at least 0), `--macro-path` via `add_search_path`, and `--error-recovery` (default `collect-all`): a file with a statement that fails now gives a partial AST and exit 1 instead of no output and exit 2. Messages are `lucille asm <verb>: error: ...` (was `error: ...`, and `lucille asm <verb>: not yet supported for HLASM`). Tests: `tests/asm/unit/test_cli.py` (21 -> 33).
+* **P4 shared flags (BREAKING, ships with the P4 release)** ([cli.md](cli.md)): `parse` / `deps` build their flags with `lucille.core.cli_flags`: `--format json` (was rejected) and `--json`, `-o/--output`, `--indent` (now at least 0), `--macro-path` via `add_search_path`, and `--error-recovery` (default `collect-all`): a file with a statement that fails now gives a partial AST and exit 1 instead of no output and exit 2. Messages are `lu asm <verb>: error: ...` (was `error: ...`, and `lu asm <verb>: not yet supported for HLASM`). Tests: `tests/asm/unit/test_cli.py` (21 -> 33).
 
 ## 2026-11-22
 

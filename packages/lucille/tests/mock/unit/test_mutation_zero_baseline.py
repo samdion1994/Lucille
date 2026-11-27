@@ -233,7 +233,7 @@ def test_no_hint_when_nothing_observes_the_field(unasserted_ast):
     names it and nothing the suite can see reads it. Seeding it would not
     kill the swap either -- the survivor is a missing assertion, and a
     hint calling it untestable (filed as `untestable-mutant` instead of
-    `missing-assertion` by `lucille mock report`) sends the author to the
+    `missing-assertion` by `lu mock report`) sends the author to the
     wrong fix."""
     mutant = _swap_in(UNASSERTED_PROGRAM, "ADD 1 TO WS-READ-COUNT")
     assert zero_baseline_hint(mutant, unasserted_ast, parse_cut(UNASSERTED_CUT)) == ""

@@ -69,7 +69,7 @@ CODE = "CSV_ROWS_INVALID"
 
 #: Fields a ROWS block commonly sets that the program's own DATA DIVISION
 #: may not declare at check time (a special register, the SQLCA an EXEC
-#: SQL INCLUDE brings in later, the EIB / DIB lucille mock synthesizes).
+#: SQL INCLUDE brings in later, the EIB / DIB lu mock synthesizes).
 _SPECIAL_PICTURES = {
     "RETURN-CODE": "S9(9)",
     "SQLCODE": "S9(9)",

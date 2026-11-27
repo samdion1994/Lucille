@@ -12,7 +12,7 @@ timestamp: 2026-10-15T00:00:00Z
 `DotFlowchartGenerator` consume a `ProgramFlowReport` (see
 [analysis.md](../analysis.md)) and emit a diagram string. `FlowchartOptions`
 controls statement counts, edge labels, fall-through edges, unreachable nodes,
-and synthetic external-CALL nodes. CLI: `lucille cobol analyze program-flow --format
+and synthetic external-CALL nodes. CLI: `lu cobol analyze program-flow --format
 mermaid|dot` ([cli.md](../cli.md)). Both generators render the same things,
 differing only in each target format's attribute syntax. Start with
 [Nodes and ids](#nodes-and-ids), then [Edges](#edges).

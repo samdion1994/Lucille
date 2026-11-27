@@ -1,4 +1,4 @@
-"""`lucille mock app init` / `lucille mock app run`: map a whole batch application
+"""`lu mock app init` / `lu mock app run`: map a whole batch application
 module and run it end to end (`lucille.mock.jobstream.app`)."""
 
 from __future__ import annotations
@@ -19,15 +19,15 @@ def _paths(values: list[str] | None) -> list[Path] | None:
 
 
 def _cmd_app_init(args: argparse.Namespace) -> int:
-    """`lucille mock app init`: 0 written, 2 bad arguments."""
+    """`lu mock app init`: 0 written, 2 bad arguments."""
     root = Path(args.root)
     if not root.is_dir():
-        print(f"lucille mock app init: no such folder {root}", file=sys.stderr)
+        print(f"lu mock app init: no such folder {root}", file=sys.stderr)
         return USAGE
     output = Path(args.output) if args.output else root / "app.toml"
     if output.exists() and not args.force:
         print(
-            f"lucille mock app init: {output} exists (use --force to replace it)",
+            f"lu mock app init: {output} exists (use --force to replace it)",
             file=sys.stderr,
         )
         return USAGE
@@ -40,10 +40,10 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
     try:
         app = _map(args, root, order)
     except ValueError as exc:
-        print(f"lucille mock app init: {exc}", file=sys.stderr)
+        print(f"lu mock app init: {exc}", file=sys.stderr)
         return USAGE
     if not app.jobs:
-        print(f"lucille mock app init: no JCL job under {root}", file=sys.stderr)
+        print(f"lu mock app init: no JCL job under {root}", file=sys.stderr)
         return USAGE
     return _report_init(app, output, args.inputs)
 
@@ -105,12 +105,12 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
         print(f"  run order: {', '.join(app.order)}")
     for note in app.notes:
         print(f"  note: {note}")
-    print("next: lucille mock app run --record, then lucille mock app run")
+    print("next: lu mock app run --record, then lu mock app run")
     return OK
 
 
 def _cmd_app_run(args: argparse.Namespace) -> int:
-    """`lucille mock app run`: 0 passed / recorded, 1 failed, 3 incomplete."""
+    """`lu mock app run`: 0 passed / recorded, 1 failed, 3 incomplete."""
     from lucille.core.output import render
     from lucille.mock.jobstream.app import (
         format_app_console,
@@ -123,7 +123,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
         path = path / "app.toml"
     if not path.is_file():
         print(
-            f"lucille mock app run: no {path} (write one with lucille mock app init)",
+            f"lu mock app run: no {path} (write one with lu mock app init)",
             file=sys.stderr,
         )
         return USAGE
@@ -159,7 +159,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_app_diff(args: argparse.Namespace) -> int:
-    """`lucille mock app diff`: 0 ran (whatever differs), 2 bad arguments or the
+    """`lu mock app diff`: 0 ran (whatever differs), 2 bad arguments or the
     module could not be run. As a hook it never blocks the prompt: any
     problem exits 0 with nothing added."""
     import json
@@ -227,7 +227,7 @@ def _cmd_app_diff(args: argparse.Namespace) -> int:
         if not args.hook:
             raise
         print(
-            f"lucille mock app diff --hook: {type(exc).__name__}: {exc}",
+            f"lu mock app diff --hook: {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
         return OK
@@ -249,7 +249,7 @@ def _cmd_app_diff(args: argparse.Namespace) -> int:
 
 #: What the hook tells the agent about its output.
 HOOK_PREAMBLE = (
-    "lucille mock ran this checkout's whole batch with GnuCOBOL before you "
+    "lu mock ran this checkout's whole batch with GnuCOBOL before you "
     "started: every job in order on the module's own input data, once at HEAD "
     "and once with the uncommitted change, comparing every dataset the jobs "
     "write. Its list is what the change does to the run. Answer with it; "
@@ -283,7 +283,7 @@ def _order(args: argparse.Namespace) -> list[str]:
 def register_app(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock app init|run|diff` to the top-level parser."""
+    """Add `lu mock app init|run|diff` to the top-level parser."""
     app_parser = subparsers.add_parser(
         "app",
         help=(
@@ -354,7 +354,7 @@ def register_app(
         action="store_true",
         help=(
             "Do not give programs that read a dataset made inside the module probe "
-            "records (lucille cobol scenarios for the program, appended to what it "
+            "records (lu cobol scenarios for the program, appended to what it "
             "reads in every run)"
         ),
     )

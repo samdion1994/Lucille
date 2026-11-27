@@ -314,9 +314,7 @@ def format_trace_console(payload: dict[str, Any]) -> str:
                 f"    line {entry['line']:>6}  paragraph  {entry['paragraph']}{origin}"
             )
         else:
-            spliced = (
-                " (mocked or linked by lucille mock)" if entry.get("spliced") else ""
-            )
+            spliced = " (mocked or linked by lu mock)" if entry.get("spliced") else ""
             lines.append(
                 f"    line {entry['line']:>6}             {entry['statement']}"
                 f"{spliced}{origin}"

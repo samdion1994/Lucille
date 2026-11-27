@@ -3,7 +3,7 @@
 `run_static_checks`' `StaticCheckResult.notes` -- a paragraph-scoped
 PARSE_WARNING/UNRESOLVED_COPYBOOK waived rather than refused (see
 src/lucille/mock/analysis/refusal.py's module docstring) -- must never go silent.
-`run`/`debug`/`export`/`lint` all print it; `lucille mock mutate` reaches the
+`run`/`debug`/`export`/`lint` all print it; `lu mock mutate` reaches the
 same `run_static_checks` gate once per baseline/mutant via
 `_run_suite_once`, and a waived COPY is compiled with its line commented
 out regardless of whether the caller is watching. These tests exercise the

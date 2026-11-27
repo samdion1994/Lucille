@@ -242,14 +242,14 @@ class TestCmdProgramFlow:
 
 class TestMainEntryPoint:
     def test_legacy_syntax_prepends_parse(self, tmp_path, capsys):
-        """Legacy invocation: lucille cobol <file> runs as 'parse <file>'."""
-        with patch("sys.argv", ["lucille cobol", _SIMPLE]):
+        """Legacy invocation: lu cobol <file> runs as 'parse <file>'."""
+        with patch("sys.argv", ["lu cobol", _SIMPLE]):
             main()
         out = capsys.readouterr().out
         data = json.loads(out)
         assert "node_type" in data or "program_name" in data
 
     def test_no_args_prints_help_and_exits(self, capsys):
-        with patch("sys.argv", ["lucille cobol"]):
+        with patch("sys.argv", ["lu cobol"]):
             with pytest.raises(SystemExit):
                 main()

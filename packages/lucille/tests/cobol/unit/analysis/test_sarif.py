@@ -52,7 +52,7 @@ CALLER = """\
 
 
 def _run(argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> tuple[Any, int]:
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", "--no-config", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", "--no-config", *argv])
     code = 0
     try:
         main()
@@ -240,7 +240,7 @@ class TestScanCli:
             sys,
             "argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "--no-config",
                 "scan",
                 str(ENTERPRISE / "SUBPROG.cbl"),

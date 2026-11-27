@@ -1,4 +1,4 @@
-"""The question commands lucille.workspace adds to ``lucille cobol``: cobol's
+"""The question commands lucille.workspace adds to ``lu cobol``: cobol's
 tables that name them (subcommands, help groups, the lucille.toml rules) stay
 in step with ``lucille.workspace.api.QUESTION_COMMANDS``, and the envelope
 text renderer they print with."""

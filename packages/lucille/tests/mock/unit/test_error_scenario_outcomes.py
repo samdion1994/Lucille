@@ -1,5 +1,5 @@
 """generate's `_with_error_outcomes`: an "error status" scenario's failure
-reaches its mock body even where lucille cobol writes no failing status (a
+reaches its mock body even where lu cobol writes no failing status (a
 CALL, a file without FILE STATUS, a WRITE it gives no fixture)."""
 
 from lucille.mock.analysis.mock_surface import analyze

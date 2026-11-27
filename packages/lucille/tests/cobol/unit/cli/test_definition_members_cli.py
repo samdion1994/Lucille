@@ -1,6 +1,6 @@
 """Tests for the definition flags of two cobol analyzers: `dclgen-check --ddl`
 and `ims-dli --psb` read their members through the loaders in
-cli/commands/definition_members.py. (`lucille defs` is tested in
+cli/commands/definition_members.py. (`lu defs` is tested in
 tests/workspace/cli/test_defs_cli.py.)
 """
 
@@ -20,7 +20,7 @@ DEFS = Path(__file__).parents[3] / "defs" / "samples"
 
 def _run(argv: list[str], capsys) -> tuple[int, dict | None, str]:
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     code = 0
     try:
         main()

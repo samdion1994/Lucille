@@ -102,7 +102,7 @@ def test_the_first_use_of_the_state_directory_moves_it_once(
     assert _moved(home)
     assert not (home / ".mockymock").exists()
     assert (home / "state" / "plugins" / "claude-plugin").is_dir()
-    assert "lucille mock: moved" in capsys.readouterr().err
+    assert "lu mock: moved" in capsys.readouterr().err
 
 
 def test_the_newer_lucille_mock_directory_moves_part_by_part(

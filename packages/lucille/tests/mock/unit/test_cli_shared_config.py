@@ -1,4 +1,4 @@
-"""lucille mock reading the shared ``lucille.toml`` project config.
+"""lu mock reading the shared ``lucille.toml`` project config.
 
 Covers:
 - ``[cobol.project]`` supplies the settings shared with every other
@@ -72,7 +72,7 @@ seed = 2
 
 def test_legacy_files_are_not_read(tmp_path):
     # cobol.yml and mockymock.toml were migrated, not read side by side:
-    # `lucille config migrate` moves them into lucille.toml.
+    # `lu config migrate` moves them into lucille.toml.
     (tmp_path / "cobol.yml").write_text("project:\n  seed: 1\n")
     (tmp_path / "mockymock.toml").write_text("seed = 2\n")
     assert load_config(tmp_path) == MockConfig()

@@ -199,7 +199,7 @@ def test_trace_collapses_a_spliced_statement_into_one_entry():
     console = format_trace_console(payload)
     assert "mocks and real calls, in order:" in console
     assert "1. CALL PAYCALC (real program, not mocked)" in console
-    assert "CALL (mocked or linked by lucille mock)" in console
+    assert "CALL (mocked or linked by lu mock)" in console
 
 
 def test_trace_keeps_plain_statements_on_one_line_apart():

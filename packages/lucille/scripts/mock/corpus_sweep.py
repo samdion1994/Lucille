@@ -1,6 +1,6 @@
-"""Corpus-sweep harness for `lucille mock generate`.
+"""Corpus-sweep harness for `lu mock generate`.
 
-Runs `lucille mock generate <program.cbl>` over every COBOL program in a corpus
+Runs `lu mock generate <program.cbl>` over every COBOL program in a corpus
 and tallies the outcomes into a Markdown report: which programs generate
 cleanly, and which blocker categories (`refused (<CODE>)` codes, parse
 errors, missing copybooks, crashes, timeouts) and unmockable-boundary
@@ -69,7 +69,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 LEGACY_APP_ROOT = REPO_ROOT.parent / "legacy-application"
 
 _PROGRAM_PATTERNS = ("*.cbl", "*.cob", "*.CBL", "*.COB")
-# Runs `lucille mock generate` in a child process, so a hung program can be
+# Runs `lu mock generate` in a child process, so a hung program can be
 # killed at --timeout. Same entry point as the in-process path.
 _CHILD = (
     "import sys; from lucille.mock.cli.main import main; sys.exit(main(sys.argv[1:]))"
@@ -177,7 +177,7 @@ def _generate_argv(entry: CorpusEntry, output_path: Path) -> list[str]:
 
 
 def run_generate(entry: CorpusEntry, output_path: Path) -> ProgramResult:
-    """Invoke `lucille mock generate` in-process for one program and tally
+    """Invoke `lu mock generate` in-process for one program and tally
     what it printed. An exception raised inside generate is recorded
     rather than allowed to abort the sweep."""
     from lucille.mock.cli.main import main
@@ -237,7 +237,7 @@ def sweep(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Sweep `lucille mock generate` over a COBOL corpus and "
+        description="Sweep `lu mock generate` over a COBOL corpus and "
         "tally blockers per category."
     )
     parser.add_argument(

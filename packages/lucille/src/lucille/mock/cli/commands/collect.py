@@ -1,4 +1,4 @@
-"""`lucille mock collect` (test discovery for editors) and `explain` (refusal codes).
+"""`lu mock collect` (test discovery for editors) and `explain` (refusal codes).
 
 Also holds `_print_command_error`, the per-command fatal-error printer
 `main` and `collect` share (it compares `args.func` against
@@ -114,7 +114,7 @@ def _main_file_lines(source_map: dict[int, tuple[str, int]]) -> dict[int, int]:
 
 
 def _cmd_explain(args: argparse.Namespace) -> int:
-    """`lucille mock explain <CODE>`: print (or list) the catalogued
+    """`lu mock explain <CODE>`: print (or list) the catalogued
     explanation for a refusal code, so `.cut` authors and editor
     tooltips get one shared source of truth instead of re-deriving what
     a code means from the message text alone. See
@@ -145,8 +145,8 @@ def _cmd_explain(args: argparse.Namespace) -> int:
                 }
             )
         else:
-            print(f"lucille mock explain: {code!r} is not a catalogued refusal code.")
-            print("Run 'lucille mock explain --list' to see every code this covers.")
+            print(f"lu mock explain: {code!r} is not a catalogued refusal code.")
+            print("Run 'lu mock explain --list' to see every code this covers.")
         return FINDINGS
 
     if args.json:
@@ -175,7 +175,7 @@ def _cmd_collect(args: argparse.Namespace) -> int:
     from lucille.mock.dsl.parser import CutParseError, parse_cut
 
     if args.boundaries and not args.json:
-        print("lucille mock collect: --boundaries requires --json")
+        print("lu mock collect: --boundaries requires --json")
         return FINDINGS
     if args.boundaries and not args.program:
         # With --json every failure is a JSON error object on stdout: the
@@ -200,7 +200,7 @@ def _cmd_collect(args: argparse.Namespace) -> int:
                 args, "; ".join(f"no such file: {path}" for path in missing)
             )
             return FINDINGS
-    elif not _check_input_files("lucille mock collect", *check_paths):
+    elif not _check_input_files("lu mock collect", *check_paths):
         return FINDINGS
     suite = None
     suite_error: str | None = None
@@ -212,7 +212,7 @@ def _cmd_collect(args: argparse.Namespace) -> int:
                 if args.json:
                     emit({"version": 1, "error": str(exc)})
                 else:
-                    print(f"lucille mock collect: invalid .cut file {cut_path}: {exc}")
+                    print(f"lu mock collect: invalid .cut file {cut_path}: {exc}")
                 return FINDINGS
             suite_error = str(exc)
 
@@ -261,21 +261,21 @@ def _print_command_error(args: argparse.Namespace, message: str) -> None:
     """Print a fatal error the way `main`'s config-error path does:
     `collect --json` as a JSON error object on stdout (the VS Code
     extension parses it), `fixtures` on stderr (its stdout is JSON-only),
-    everything else as a plain `lucille mock <command>:` line on stdout."""
+    everything else as a plain `lu mock <command>:` line on stdout."""
     if args.func is _cmd_collect and getattr(args, "json", False):
         from lucille.core.output import emit
 
         emit({"version": 1, "error": message})
     elif args.func is _cmd_fixtures:
-        print(f"lucille mock fixtures: {message}", file=sys.stderr)
+        print(f"lu mock fixtures: {message}", file=sys.stderr)
     else:
-        print(f"lucille mock {args.command}: {message}")
+        print(f"lu mock {args.command}: {message}")
 
 
 def register_collect(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock collect` to the top-level parser."""
+    """Add `lu mock collect` to the top-level parser."""
     collect_parser = subparsers.add_parser(
         "collect",
         help=(
@@ -323,7 +323,7 @@ def register_collect(
 def register_explain(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock explain` to the top-level parser."""
+    """Add `lu mock explain` to the top-level parser."""
     explain_parser = subparsers.add_parser(
         "explain",
         help="Print the catalogued explanation for a refusal code",

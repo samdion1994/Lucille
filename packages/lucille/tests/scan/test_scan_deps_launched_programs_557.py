@@ -1,4 +1,4 @@
-"""#557: ``lucille jcl deps`` and ``lucille scan`` list the same programs for a
+"""#557: ``lu jcl deps`` and ``lu scan`` list the same programs for a
 job whose steps run launchers (IKJEFT01/1A/1B, DFSRRC00/02, BPXBATCH), PROC
 steps included: both read them with ``lucille.jcl.api.step_launched_programs``.
 """

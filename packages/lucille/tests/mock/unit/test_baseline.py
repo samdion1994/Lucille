@@ -262,7 +262,7 @@ def test_baseline_round_trips_and_bad_files_are_refused(tmp_path):
     with pytest.raises(BaselineError):
         load_baseline(tmp_path / "junk.json")
     (tmp_path / "other.json").write_text(json.dumps({"format": "x"}))
-    with pytest.raises(BaselineError, match="not a lucille mock baseline"):
+    with pytest.raises(BaselineError, match="not a lu mock baseline"):
         load_baseline(tmp_path / "other.json")
     (tmp_path / "v9.json").write_text(
         json.dumps({"format": "lucille-mock-baseline", "version": 9, "cases": []})

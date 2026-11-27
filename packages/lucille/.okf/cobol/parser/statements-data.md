@@ -277,7 +277,7 @@ verb token's location first); there is no node factory (removed in R15).
   BELL. Without `WITH` / `AT`, a word the program declares as a data item
   (`ParseContext.known_data_names`) is always an item: `COLOR`, `POS`, `COL`
   are ordinary names in IBM Enterprise COBOL (#821). `is_screen_display` is true with any screen phrase or `UPON CRT`
-  (lucille mock splices such a DISPLAY out: GnuCOBOL's curses mode hides its
+  (lu mock splices such a DISPLAY out: GnuCOBOL's curses mode hides its
   run markers). `DISPLAY OMITTED` keeps `OMITTED` as its item.
 
 ## ACCEPT

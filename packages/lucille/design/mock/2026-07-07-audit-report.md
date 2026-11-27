@@ -1,4 +1,4 @@
-# lucille mock audit — 2026-07-07
+# lu mock audit — 2026-07-07
 
 > **Status (2026-08-01): re-verified.** 39 of these 48 findings are now
 > fixed, 6 are partially fixed, and 3 remain open — see
@@ -28,7 +28,7 @@ loud or narrow; **LOW** = polish, latent traps, docs.
 
 ## 1. The headline theme: the fail-closed gate has fail-open holes
 
-The safety story of lucille mock is *"anything we can't handle is refused"*
+The safety story of lu mock is *"anything we can't handle is refused"*
 (`refusal.py`), and the splicer relies on it: unmocked non-EXEC boundary
 sites are left as **real, live COBOL** on the assumption that the gate
 proved them unreachable (`orchestrator.py:66-73`). That assumption —
@@ -100,8 +100,8 @@ catch:
 
 | # | Finding | Where | Severity |
 |---|---------|-------|----------|
-| 6.1 | **CI checks out lucille cobol unpinned** (no `ref:`), and `requirements-dev.txt` is `-e ../cobol-parser` with no version constraint. The `PARSE_WARNING` refusal gate's teeth live in the sibling repo ("2026-07-07 silent-drop remediation"); a sibling regression silently weakens lucille mock's guarantees with no signal here. Pin a ref/tag, or add a contract-test job that fails loudly on drift. | `.github/workflows/ci.yml:43-48`, `requirements-dev.txt:1` | **HIGH** |
-| 6.2 | **No linter, formatter, or type-checker at all** — zero `[tool.*]` config, no ruff/black/mypy/pre-commit, and no CI lint/typecheck job. The sibling lucille cobol runs ruff + black + strict mypy in CI; this repo has nothing. | `pyproject.toml`, `repo-meta/mock/.github/workflows/ci.yml` | MEDIUM |
+| 6.1 | **CI checks out lu cobol unpinned** (no `ref:`), and `requirements-dev.txt` is `-e ../cobol-parser` with no version constraint. The `PARSE_WARNING` refusal gate's teeth live in the sibling repo ("2026-07-07 silent-drop remediation"); a sibling regression silently weakens lucille mock's guarantees with no signal here. Pin a ref/tag, or add a contract-test job that fails loudly on drift. | `.github/workflows/ci.yml:43-48`, `requirements-dev.txt:1` | **HIGH** |
+| 6.2 | **No linter, formatter, or type-checker at all** — zero `[tool.*]` config, no ruff/black/mypy/pre-commit, and no CI lint/typecheck job. The sibling lu cobol runs ruff + black + strict mypy in CI; this repo has nothing. | `pyproject.toml`, `repo-meta/mock/.github/workflows/ci.yml` | MEDIUM |
 | 6.3 | **No coverage threshold** — pytest-cov is installed but never invoked with `--cov-fail-under` (sibling enforces 81%); no `[tool.pytest.ini_options]` at all. | `pyproject.toml` | MEDIUM |
 | 6.4 | Corpus sweep is stale: `docs/mock/corpus-sweep-report.md` names 5/17 real-world programs blocked by a lucille.cobol EVALUATE bug that has since been fixed upstream (`d8ad880`), but the sweep was never re-run; also `scripts/corpus_sweep.py:40-46` scrapes human-readable CLI stdout with regexes, so any wording change silently zeroes categories. | `docs/mock/corpus-sweep-report.md`, `scripts/mock/corpus_sweep.py` | MEDIUM |
 | 6.5 | `src/lucille/mock/py.typed` is missing — the code is fully annotated but PEP 561-invisible to downstream mypy. | packaging | LOW |
@@ -177,7 +177,7 @@ current"), which makes these worse than ordinary staleness:
    splicer** (2.1, 2.2) — these silently corrupt the program under test.
 3. **Surface stderr/exit-code in `run`** (4.2/5.1) and recreate the
    container on image-hash change (4.1).
-4. **Pin the lucille cobol dependency in CI** (6.1).
+4. **Pin the lu cobol dependency in CI** (6.1).
 5. Bring QA parity with the sibling repo: ruff + black + mypy + coverage
    floor + py.typed (6.2, 6.3, 6.5).
 6. Fix the reset-clause compile blockers (2.3, 2.4), widen tally fields or

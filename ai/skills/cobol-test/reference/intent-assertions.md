@@ -38,11 +38,11 @@ TESTCASE "2000-CALC-DISCOUNT gives 5% over 1000.00"
 - `*> INTENT:` -- the value follows from the program's intent: a business
   rule from `business-rules` (cite its id, `BR-004`), a spec, a copybook
   comment, or the developer's own words. If it fails, the program is the
-  likelier culprit, and `lucille mock report` files it as a **suspected bug**.
+  likelier culprit, and `lu mock report` files it as a **suspected bug**.
 - `*> CHARACTERIZATION:` -- the value is what the program did. It pins
   current behavior (useful before a refactor) and proves nothing about
   correctness. `run --record-expectations` writes
-  `*> CHARACTERIZATION: recorded by lucille mock run --record-expectations`
+  `*> CHARACTERIZATION: recorded by lu mock run --record-expectations`
   above everything it records.
 - No label -- counted as unlabelled, and reported as a low finding.
 
@@ -52,7 +52,7 @@ intent assertion and which do not.
 
 ## Deriving the expected value, per rule kind
 
-`lucille cobol analyze business-rules PROGRAM.cbl` classifies each rule:
+`lu cobol analyze business-rules PROGRAM.cbl` classifies each rule:
 
 | Kind | What it gives you | Tests you owe |
 |---|---|---|
@@ -65,7 +65,7 @@ Level-88 names in a condition are spelled out in the rule's
 
 ## When an INTENT assertion fails
 
-1. `lucille mock run ... --case "<name>" --trace`: did your inputs and mocks
+1. `lu mock run ... --case "<name>" --trace`: did your inputs and mocks
    select the arm you meant? Most failures are test setup.
 2. If the setup is right, the program disagrees with the rule. Do not edit
    the program and do not change the assertion. Report: paragraph, rule id

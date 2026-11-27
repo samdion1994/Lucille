@@ -240,7 +240,7 @@ def test_run_binary_names_a_trace_it_could_not_keep(
     binary = _stub_binary(tmp_path, writer, 100_000)
     result = native_toolchain.run_binary(binary, timeout_seconds=60, trace_path=trace)
     assert result.exit_code == 3
-    assert f"lucille mock: could not write the trace to {trace}" in result.stderr
+    assert f"lu mock: could not write the trace to {trace}" in result.stderr
     assert result.stderr.endswith("; the trace kept may be incomplete\n")
 
 

@@ -1,8 +1,8 @@
 """The `--help` and `--hook` paths stay cheap to start.
 
-lucille mock reads its COBOL suffixes from `lucille.cobol.api`, which loads only
+lu mock reads its COBOL suffixes from `lucille.cobol.api`, which loads only
 the package facade and the suffix module for them. The test fails if a
-module on those paths starts importing more of lucille cobol (the parser,
+module on those paths starts importing more of lu cobol (the parser,
 the analyzers) at import time.
 """
 
@@ -14,8 +14,8 @@ import sys
 from lucille.cobol.api import SOURCE_SUFFIXES
 from lucille.mock.project.discovery import COBOL_SOURCE_EXTENSIONS
 
-#: Modules loaded by `lucille mock --help`, `lucille mock affected --hook` and
-#: `lucille mock app diff --hook` before they do any COBOL work.
+#: Modules loaded by `lu mock --help`, `lu mock affected --hook` and
+#: `lu mock app diff --hook` before they do any COBOL work.
 START_UP_MODULES = (
     "lucille.mock.cli.main",
     "lucille.mock.cli.parser",
@@ -30,7 +30,7 @@ START_UP_MODULES = (
     "lucille.mock.jobstream.runner",
 )
 
-#: All of lucille cobol those modules may load.
+#: All of lu cobol those modules may load.
 ALLOWED_COBOL_MODULES = {
     "lucille.cobol",
     "lucille.cobol._suffixes",

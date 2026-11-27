@@ -1,21 +1,21 @@
 # JCL commands
 
-Every `lucille jcl` command. The sample job is [`FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl).
+Every `lu jcl` command. The sample job is [`FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl).
 
 [Back to the JCL index](README.md) · [All commands](../README.md)
 
-## `lucille jcl`
+## `lu jcl`
 
-Shows the verbs of `lucille jcl`. Every verb has its own `--help`.
+Shows the verbs of `lu jcl`. Every verb has its own `--help`.
 
 ```bash
-lucille jcl --help
+lu jcl --help
 ```
 
 **Output:**
 
 ```text
-usage: lucille jcl <verb> [options]
+usage: lu jcl <verb> [options]
 
 JCL: parse, analyze, show, lint, check
 
@@ -36,15 +36,15 @@ JCL: parse, analyze, show, lint, check
   check syntax       Validate files or a directory
   deps               Programs and PROCs the job runs
 
-Run `lucille jcl <verb> --help` for a verb's flags.
+Run `lu jcl <verb> --help` for a verb's flags.
 ```
 
-## `lucille jcl parse`
+## `lu jcl parse`
 
 Parses a JCL job and prints its structure (job, steps, DD statements) as JSON.
 
 ```bash
-lucille jcl parse examples/jcl/lineage/FEEJOB.jcl
+lu jcl parse examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 1-4:
@@ -86,12 +86,12 @@ lucille jcl parse examples/jcl/lineage/FEEJOB.jcl
 ...
 ```
 
-## `lucille jcl show`
+## `lu jcl show`
 
 Prints one step, one DD (`STEP.DD`) or the whole job.
 
 ```bash
-lucille jcl show examples/jcl/lineage/FEEJOB.jcl
+lu jcl show examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 1-4:
@@ -116,12 +116,12 @@ Steps:  3
   STEP030  PGM=READER           DDs: 2
 ```
 
-## `lucille jcl lint`
+## `lu jcl lint`
 
 Lints a job against the JCL rules and lists the findings.
 
 ```bash
-lucille jcl lint examples/jcl/lineage/FEEJOB.jcl
+lu jcl lint examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), lines 1-4:
@@ -145,12 +145,12 @@ examples/jcl/lineage/FEEJOB.jcl:14: INFO [JCL-LINT-001] DD 'MASTER' in step 'STE
 6 finding(s) in 1 of 1 file(s)
 ```
 
-## `lucille jcl check syntax`
+## `lu jcl check syntax`
 
 Checks only that the JCL is well formed, and exits non-zero when it is not.
 
 ```bash
-lucille jcl check syntax examples/jcl/lineage/FEEJOB.jcl
+lu jcl check syntax examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Output:**
@@ -159,7 +159,7 @@ lucille jcl check syntax examples/jcl/lineage/FEEJOB.jcl
 OK - no errors found.
 ```
 
-## `lucille jcl deps`
+## `lu jcl deps`
 
 Lists the programs and procedures a job runs. `programs` includes the programs
 run inside the job's PROCs: in-stream PROCs, PROCs found on `--proc-path`, and
@@ -180,7 +180,7 @@ reference that names no earlier DD, or a dataset without a member, has
 `steps` still shows the reference as coded.
 
 A step whose program is a launcher runs another program on its behalf, and
-that program is listed in `programs` too, beside the launcher (`lucille scan`
+that program is listed in `programs` too, beside the launcher (`lu scan`
 records the same programs):
 
 - IKJEFT01, IKJEFT1A and IKJEFT1B: `RUN PROGRAM(X)` and `CALL X` in the TSO
@@ -202,7 +202,7 @@ temporary `&&` dataset and empty in-stream data name no dataset and get no
 warning.
 
 ```bash
-lucille jcl deps examples/jcl/lineage/FEEJOB.jcl
+lu jcl deps examples/jcl/lineage/FEEJOB.jcl
 ```
 
 **Input:** [`examples/jcl/lineage/FEEJOB.jcl`](../../examples/jcl/lineage/FEEJOB.jcl), line 2:

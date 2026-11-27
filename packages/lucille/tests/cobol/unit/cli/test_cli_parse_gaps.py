@@ -130,12 +130,12 @@ class TestMainNoSubcommand:
     def test_no_args_exits(self):
         # main() reads sys.argv directly. With no args, it prepends "parse"
         # which then fails because file argument is missing → argparse SystemExit.
-        with patch.object(sys, "argv", ["lucille cobol"]):
+        with patch.object(sys, "argv", ["lu cobol"]):
             with pytest.raises(SystemExit):
                 main()
 
     def test_help_flag_exits_zero(self):
-        with patch.object(sys, "argv", ["lucille cobol", "--help"]):
+        with patch.object(sys, "argv", ["lu cobol", "--help"]):
             with pytest.raises(SystemExit) as exc_info:
                 main()
         assert exc_info.value.code == 0

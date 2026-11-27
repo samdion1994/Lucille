@@ -1,4 +1,4 @@
-"""Tests for cross-job dataset lineage (lucille.jcl.lineage) and `lucille jcl analyze DIR`."""
+"""Tests for cross-job dataset lineage (lucille.jcl.lineage) and `lu jcl analyze DIR`."""
 
 from __future__ import annotations
 
@@ -396,7 +396,7 @@ class TestCLI:
         (tmp_path / "junk.txt").write_text("nope\n")
         assert main([str(tmp_path)]) == 2
         err = capsys.readouterr().err
-        assert err.startswith("lucille jcl: error: no JCL jobs found")
+        assert err.startswith("lu jcl: error: no JCL jobs found")
         assert "junk.txt" in err
 
 

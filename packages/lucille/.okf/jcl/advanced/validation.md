@@ -81,7 +81,7 @@ record and stray bytes in in-stream data do not count, `parser._looks_binary`), 
 (empty input keeps "No JOB statement found"). The line-by-line pass reports the first
 20 "Invalid JCL statement (must start with //)" records and sums up the rest as one
 `N more record(s) do not start with //` finding (`parser._MAX_NON_JCL_RECORD_ERRORS`),
-so `lucille jcl check syntax DIR --glob '**/*'` over a repository with PDFs and archives
+so `lu jcl check syntax DIR --glob '**/*'` over a repository with PDFs and archives
 stays small.
 
 ## What It Checks
@@ -191,7 +191,7 @@ findings = lint_job(job, config=LintConfig())
 sarif = lint_to_sarif(findings, artifact_uri="jobs/MYJOB.jcl")
 ```
 
-`lint_job` also runs the rules over the steps of each PROC body coded in the job's own source (an in-stream `PROC ... PEND`, or the PROCs of a PROC member; not an external PROC loaded from elsewhere), through `lint.runner.procedure_body_job(proc)`: a JOB-less job whose steps are named `PROC.step`, so the job-card rules (004, 005) do not fire. With `--explode` the job's expanded copy and the body report the same DD; a body finding with the same code and line as one already reported is dropped (#149). `lucille.jcl.lint.to_sarif_files([(uri, findings), ...])` renders several files as one run (what `lucille jcl lint` and `lucille jcl lint DIR --format sarif` emit); a finding with no line but a URI points at the whole file. `informationUri` is the project's GitHub URL. TOML configuration (`load_lint_config`) and `//* jcl-lint: disable=` comments (`lint_job(..., source=text)`) are described in [api/cli-reference](../api/cli-reference.md#lint-configuration-and-suppressions).
+`lint_job` also runs the rules over the steps of each PROC body coded in the job's own source (an in-stream `PROC ... PEND`, or the PROCs of a PROC member; not an external PROC loaded from elsewhere), through `lint.runner.procedure_body_job(proc)`: a JOB-less job whose steps are named `PROC.step`, so the job-card rules (004, 005) do not fire. With `--explode` the job's expanded copy and the body report the same DD; a body finding with the same code and line as one already reported is dropped (#149). `lucille.jcl.lint.to_sarif_files([(uri, findings), ...])` renders several files as one run (what `lu jcl lint` and `lu jcl lint DIR --format sarif` emit); a finding with no line but a URI points at the whole file. `informationUri` is the project's GitHub URL. TOML configuration (`load_lint_config`) and `//* jcl-lint: disable=` comments (`lint_job(..., source=text)`) are described in [api/cli-reference](../api/cli-reference.md#lint-configuration-and-suppressions).
 
 The log is `lucille.core.output.sarif.sarif_log`'s (`$schema` `https://json.schemastore.org/sarif-2.1.0.json`, `tool.driver.version`, `ruleIndex`, `originalUriBaseIds`, `invocations`). `artifact_uri` is the linted file's path: under the working directory it becomes a URI relative to `%SRCROOT%` (`uriBaseId`), elsewhere an absolute `file:` URI. A finding without a line points at the file as a whole (`file_locations=True`); omit `artifact_uri` and a result has no `locations` at all, since SARIF requires an `artifactLocation` in every `physicalLocation`.
 

@@ -11,7 +11,7 @@
       "name": "cobol",
       "source": "./",
       "version": "1.0.0",
-      "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye: the cobol-analysis skill (which lucille command answers which question, and how to read its caveats and evidence), the lucille-floorplan skill (an interactive, named map of the checkout), the lucille MCP server (program briefs, callers, record layouts, value reach across job steps, lint), and hooks that run `lucille cobol check edits` after every edit to a program, copybook or JCL member and `lucille ask` before a prompt that names COBOL fields, datasets or programs (run through uvx, nothing to install but uv).",
+      "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye: the cobol-analysis skill (which lucille command answers which question, and how to read its caveats and evidence), the lucille-floorplan skill (an interactive, named map of the checkout), the lucille MCP server (program briefs, callers, record layouts, value reach across job steps, lint), and hooks that run `lu cobol check edits` after every edit to a program, copybook or JCL member and `lu ask` before a prompt that names COBOL fields, datasets or programs (run through uvx, nothing to install but uv).",
       "author": {
         "name": "Samuel Dion"
       },
@@ -60,7 +60,7 @@
           "args": [
             "--from",
             "${CLAUDE_PLUGIN_ROOT}/packages/lucille[mcp]",
-            "lucille",
+            "lu",
             "mcp",
             "--root",
             "."
@@ -72,7 +72,7 @@
       "name": "cobol-testing",
       "source": "./",
       "version": "1.0.0",
-      "description": "Test COBOL programs with AI: understand a program with lucille cobol, build and run a lucille mock suite under GnuCOBOL with assertions grounded in its business rules, and get an HTML report of every step and what each test proves.",
+      "description": "Test COBOL programs with AI: understand a program with lu cobol, build and run a lu mock suite under GnuCOBOL with assertions grounded in its business rules, and get an HTML report of every step and what each test proves.",
       "author": {
         "name": "Samuel Dion"
       },
@@ -99,7 +99,7 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lucille >/dev/null 2>&1 || lucille mock affected --hook",
+                "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || lu mock affected --hook",
                 "timeout": 300
               }
             ]
@@ -110,7 +110,7 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lucille >/dev/null 2>&1 || lucille mock app diff --hook",
+                "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || lu mock app diff --hook",
                 "timeout": 600
               }
             ]

@@ -2,7 +2,7 @@
 // the busiest dataset, the batch work; Developer: copybooks, updates, callers; Architect: shared
 // data) show above the bar when it is empty and on the first screen's details;
 // every answer is kept in this browser (like a saved flow) and listed under "Your answers", where
-// one press shows it again with its cards. Only where `lucille floorplan serve` answers the bar.
+// one press shows it again with its cards. Only where `lu floorplan serve` answers the bar.
 (() => {
   const SC = window.Floorplan;
   if (!SC || !window.FLOORPLAN_SERVER || SC.exported) return;

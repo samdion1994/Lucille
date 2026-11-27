@@ -7,7 +7,7 @@
     core        dsl, analysis, splicer,      the pipeline's transforms
                 report (the rest)
     infra       runtime, runner              processes and I/O
-    root        lucille mock                    `__version__`
+    root        lu mock                    `__version__`
 
 A module may import its own layer or any layer below it, never one above.
 Imports made only for type checking (`if TYPE_CHECKING:`) don't count;
@@ -95,7 +95,7 @@ _RANK = {name: len(LAYERS) - i for i, (name, _) in enumerate(LAYERS)}
 KNOWN_CYCLES: list[frozenset[str]] = [
     # The CLI's own: the parser imports each command to register it,
     # `init` reuses `build_parser`, and `job` hands `cli.main.main` to the
-    # job runner (a job step IS a `lucille mock run`). Both call-time imports.
+    # job runner (a job step IS a `lu mock run`). Both call-time imports.
     frozenset(
         {
             "lucille.mock.cli.main",
@@ -132,7 +132,7 @@ def _type_checking_nodes(tree: ast.AST) -> set[int]:
 
 
 def _imports(module: str, path: Path) -> set[str]:
-    """lucille mock modules `module` imports at runtime (top-level or lazy)."""
+    """lu mock modules `module` imports at runtime (top-level or lazy)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     skip = _type_checking_nodes(tree)
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]

@@ -1,13 +1,13 @@
 """Regression coverage for normalize_fixed_format's column-73+ overflow
 warning (added 2026-08-03).
 
-Found during a whole-branch review of mocky-mock's ``lucille mock export``
+Found during a whole-branch review of mocky-mock's ``lu mock export``
 command: a hand-written 77-character source line (a ``DISPLAY "X"
 WS-FIELD.`` statement indented 56 columns) was silently chopped to 72
 columns -- ``line[TEXT_START_COL - 1 : TEXT_END_COL]`` never bounds-checks
 the line length -- producing ``DISPLAY "X" WS-F`` (no closing quote, no
 period) with no warning, no error, and no indication to the caller that
-truncation occurred. lucille mock still wrote the corrupted line to its
+truncation occurred. lu mock still wrote the corrupted line to its
 "durable deliverable" output and exited 0.
 
 Columns 73-80 are the identification area; real fixed-format compilers
@@ -83,7 +83,7 @@ style) stamps a **5-digit** code at column 73 -- non-sequential
 statement happened to end exactly on column 72 warned
 ``content beyond column 72 was dropped mid-token``. Nothing was split:
 column 73 was always the stamp. Those warnings are load-bearing downstream
-(lucille mock refuses fail-closed on any ``ParseResult.warnings`` entry), so
+(lu mock refuses fail-closed on any ``ParseResult.warnings`` entry), so
 the whole program was rejected.
 
 Per line the shape is genuinely ambiguous; across the file it is not. A file

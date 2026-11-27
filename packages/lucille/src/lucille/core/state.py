@@ -18,7 +18,7 @@ Under it, one directory per area (:data:`AREAS`)::
 The ``cache/`` areas are bounded: :func:`evict` drops their least recently
 used entries (by mtime) until they fit :func:`cache_max_bytes` (2 GiB, or
 ``$LUCILLE_CACHE_MAX_BYTES``). Toolchains and plugins are never evicted (they
-are slow to rebuild); ``lucille cache clear --all`` removes them too.
+are slow to rebuild); ``lu cache clear --all`` removes them too.
 
 An *entry* is the files of one area that share a name up to the first dot
 (``facts-<sha>.sqlite`` and its ``-journal`` are one entry), or one
@@ -76,7 +76,7 @@ AREAS: dict[str, str] = {
     "toolchains": "toolchains",
     "plugins": "plugins",
 }
-#: The areas :func:`evict` bounds and ``lucille cache clear`` empties by default.
+#: The areas :func:`evict` bounds and ``lu cache clear`` empties by default.
 CACHE_AREAS = ("facts", "scan")
 
 
@@ -278,7 +278,7 @@ def migrate_dir(old: Path, new: Path) -> Path | None:
 
 
 # ---------------------------------------------------------------------------
-# lucille cache
+# lu cache
 # ---------------------------------------------------------------------------
 
 
@@ -324,8 +324,8 @@ def _clear(args: argparse.Namespace) -> int:
     return 0
 
 
-def command(argv: list[str], prog: str = "lucille cache") -> int:
-    """``lucille cache info|clear``: see and empty the per-user state."""
+def command(argv: list[str], prog: str = "lu cache") -> int:
+    """``lu cache info|clear``: see and empty the per-user state."""
     p = argparse.ArgumentParser(
         prog=prog,
         description=(

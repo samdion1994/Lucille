@@ -1,8 +1,8 @@
 ---
 type: Module
 title: JCL
-description: The ddname -> dataset join a COBOL SELECT resolves through, read from z/OS JCL by the lucille jcl package; lucille.cobol.jcl is the adapter that shapes its model for this toolchain.
-tags: [jcl, zos, dd, dataset, job, step, proc, bindings, lucille jcl]
+description: The ddname -> dataset join a COBOL SELECT resolves through, read from z/OS JCL by the lu jcl package; lucille.cobol.jcl is the adapter that shapes its model for this toolchain.
+tags: [jcl, zos, dd, dataset, job, step, proc, bindings, lu jcl]
 timestamp: 2026-10-28T00:00:00Z
 ---
 
@@ -18,10 +18,10 @@ SELECT INV-FILE ASSIGN TO INVFILE.
 RECFM/LRECL are live in the JCL that runs the program.
 
 **This package does not parse JCL.** The JCL is read by the sibling
-**`lucille jcl`** package (`lucille.jcl`), the same library the LegacyLens
+**`lu jcl`** package (`lucille.jcl`), the same library the LegacyLens
 backend uses. `lucille.cobol.jcl` converts its `Job` model into the
 `JclParseResult` shape below and adds the bindings. JCL parsing fixes belong
-in lucille jcl; this package has no card scanner or statement parser of its
+in lu jcl; this package has no card scanner or statement parser of its
 own, and must not grow one.
 
 Modules: `jcl/parser.py` (the adapter: `JclParser`, `parse_jcl`),
@@ -30,12 +30,12 @@ The program a launcher step runs (`JobStep.effective_programs`: the
 programs IKJEFT01/1A/1B's PARM or in-stream SYSTSIN runs by `RUN
 PROGRAM(x)` / `CALL x`, the second PARM field of a DFSRRC00/02
 `DLI|DBB|BMP` region) comes from `lucille.jcl.api.launched_programs` (`JobStep.launched()` returns
-its finds whole, REXX execs included), the one copy of those rules, which field lineage's `lineage_jcl`, `lucille scan`
+its finds whole, REXX execs included), the one copy of those rules, which field lineage's `lineage_jcl`, `lu scan`
 and the MCP `dataset_users` tool read too, so they agree about a deck
 (#493, R1; `jcl/programs.py` was removed).
 Entry points: `parse_jcl(text, *, filename="<jcl>", proc_paths=None)`,
 `JclParser(proc_paths=None, member_suffixes=None, library=None).parse(text, *, filename=...)` / `.parse_file(path)`,
-then `resolve_dd_bindings(result)`. CLI: `lucille jcl analyze programs` (below).
+then `resolve_dd_bindings(result)`. CLI: `lu jcl analyze programs` (below).
 
 `lucille.jcl` ships in the same distribution, so it is always there; nothing
 here guards against its absence (2026-11-19: the `_require_lucille_jcl`
@@ -202,7 +202,7 @@ dataset bind nothing there and are skipped, #547).
 
 ### Known gaps
 
-lucille jcl does not report these at all: IF without THEN, a continuation card in the wrong
+lu jcl does not report these at all: IF without THEN, a continuation card in the wrong
 columns or missing, `DD DATA` / `DLM=` data never terminated, SET with no
 operands, positional parameters on EXEC, a nameless DD with nothing to
 concatenate to, nested PROC definitions and PEND without PROC. A quoted string
@@ -212,19 +212,19 @@ continued from a trailing-blank-stripped card loses the blanks up to column 71
 ## CLI
 
 ```bash
-lucille jcl analyze programs JOB.jcl                          # the whole job structure
-lucille jcl analyze programs JOB.jcl --dd-map                 # ddname -> datasets
-lucille jcl analyze programs JOB.jcl --bindings               # one row per binding
-lucille jcl analyze programs JOB.jcl --program INVUPDT        # only steps running it
-lucille jcl analyze programs JOB.jcl --proc-path proclib/     # expand cataloged PROCs
-lucille jcl analyze programs JOB.jcl --strict                 # exit 1 on any error
+lu jcl analyze programs JOB.jcl                          # the whole job structure
+lu jcl analyze programs JOB.jcl --dd-map                 # ddname -> datasets
+lu jcl analyze programs JOB.jcl --bindings               # one row per binding
+lu jcl analyze programs JOB.jcl --program INVUPDT        # only steps running it
+lu jcl analyze programs JOB.jcl --proc-path proclib/     # expand cataloged PROCs
+lu jcl analyze programs JOB.jcl --strict                 # exit 1 on any error
 ```
 
 See [cli.md](cli.md).
 
 ## Other JCL consumers
 
-* **Field lineage reads lucille jcl directly, not through this package.**
+* **Field lineage reads lu jcl directly, not through this package.**
   `analysis/lineage_jcl.py` (`load_jobs`, `jobs_from_sources`,
   `bindings_from_jobs`) is duck-typed over lucille.jcl's own `Job` model and
   produces `lineage_graph.DatasetBinding` / `Passthrough` objects — a
@@ -243,12 +243,12 @@ See [cli.md](cli.md).
 `tests/cobol/unit/test_jcl.py` (the shape and semantics through the adapter),
 `tests/cobol/unit/cli/` / `tests/cobol/unit/test_jcl_adapter.py` / `tests/cobol/unit/parser/` (programs
 under IKJEFT01 / DFSRRC00, `--program` matching nothing),
-`tests/cobol/unit/test_jcl_adapter.py` (what the adapter adds), the `lucille jcl analyze programs` command in
+`tests/cobol/unit/test_jcl_adapter.py` (what the adapter adds), the `lu jcl analyze programs` command in
 `tests/workspace/cli/test_jcl_cli.py` (the command is `lucille.workspace`'s), and `tests/cobol/unit/test_path_resolver_gaps.py` / `tests/cobol/unit/test_jcl_adapter.py` / `tests/cobol/unit/test_portfolio.py`.
 Sample decks: `tests/cobol/samples/jcl/` (`invupdt.jcl`, `payproc.jcl`).
 
 ## See also
 
 * [cli.md](cli.md) — the `jcl` subcommand
-* [analysis.md](analysis.md) — field lineage, which reads lucille jcl analyze directly (`lineage_jcl.py`)
-* [history](history/jcl.md) — archived dated notes (the in-repo JCL scanner that lucille jcl replaced)
+* [analysis.md](analysis.md) — field lineage, which reads lu jcl analyze directly (`lineage_jcl.py`)
+* [history](history/jcl.md) — archived dated notes (the in-repo JCL scanner that lu jcl replaced)

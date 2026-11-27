@@ -81,8 +81,8 @@ rejects fails before the alias runs, so it gives no warning. `add_jobs(aliases=[
 common cases. `--json` is not deprecated.
 
 `add_removed_alias(parser, old, replacement, *, takes_value=False)` is what an
-alias becomes when a major release removes it (2.0.0: `lucille jcl --sarif`,
-`lucille mock report --json`): a hidden option that exits 2 with `<old> was
+alias becomes when a major release removes it (2.0.0: `lu jcl --sarif`,
+`lu mock report --json`): a hidden option that exits 2 with `<old> was
 removed; use <replacement>`. Without it argparse's prefix matching would read
 `--json` as an abbreviation of `--json-report` with no message. `takes_value`
 lets `old VALUE` reach that error.

@@ -1,4 +1,4 @@
-"""`lucille mock runner`: claim and run LegacyLens change-impact oracle jobs."""
+"""`lu mock runner`: claim and run LegacyLens change-impact oracle jobs."""
 
 from __future__ import annotations
 
@@ -22,16 +22,16 @@ def _cmd_runner(args: argparse.Namespace) -> int:
     try:
         configure_logging(args.log_level, args.log_format, args.log_file)
     except (OSError, ValueError) as exc:
-        print(f"lucille mock runner: cannot open the log: {exc}")
+        print(f"lu mock runner: cannot open the log: {exc}")
         return USAGE
     url = args.url or os.environ.get("LEGACYLENS_URL", "")
     token = os.environ.get(args.token_env, "")
     if not url:
-        print("lucille mock runner: no backend URL (--url or LEGACYLENS_URL)")
+        print("lu mock runner: no backend URL (--url or LEGACYLENS_URL)")
         return USAGE
     if not token:
         print(
-            f"lucille mock runner: {args.token_env} is not set (the backend's RUNNER_TOKEN)"
+            f"lu mock runner: {args.token_env} is not set (the backend's RUNNER_TOKEN)"
         )
         return USAGE
     client = RunnerClient(url, token)
@@ -50,20 +50,20 @@ def _cmd_runner(args: argparse.Namespace) -> int:
         )
     except RunnerClientError as exc:
         LOGGER.error("runner stopped", extra={"error": str(exc)})
-        print(f"lucille mock runner: {exc}")
+        print(f"lu mock runner: {exc}")
         return FINDINGS
     except KeyboardInterrupt:
         LOGGER.info("runner interrupted")
         return OK
     LOGGER.info("runner finished", extra={"jobs": ran})
-    print(f"lucille mock runner: ran {ran} job(s)")
+    print(f"lu mock runner: ran {ran} job(s)")
     return OK
 
 
 def register_runner(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock runner` to the top-level parser."""
+    """Add `lu mock runner` to the top-level parser."""
     runner_parser = subparsers.add_parser(
         "runner",
         help=(

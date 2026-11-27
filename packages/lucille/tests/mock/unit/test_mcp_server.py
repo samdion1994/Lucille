@@ -1,5 +1,5 @@
-"""The `lucille mcp` mock tools (src/lucille/mock/agent.py) as plain methods, each
-a child `lucille mock` run rooted at the served folder; the SDK server over an
+"""The `lu mcp` mock tools (src/lucille/mock/agent.py) as plain methods, each
+a child `lu mock` run rooted at the served folder; the SDK server over an
 in-memory session is in tests/mcp/test_mock_server.py. No Docker: the runs
 used here never compile."""
 
@@ -128,7 +128,7 @@ class TestPaths:
             )
         assert app["report"]["verdict"] == "failed"
         assert app["exit_code"] == 1 and app["outcome"] == "failed"
-        assert app["command"] == "lucille mock app run app.toml -q --record --job RUN"
+        assert app["command"] == "lu mock app run app.toml -q --record --job RUN"
         assert app["output"] == "job RUN failed" and app["messages"] == "progress"
         assert job["report"]["argv"][:6] == [
             "job", "jcl/RUN.jcl", "--data", "data", "--expected", "expected",
@@ -166,7 +166,7 @@ class TestRealRuns:
     def test_generate_datasets_writes_a_program_s_inputs(self, custprog: Path) -> None:
         result = MockyTools(custprog).generate_datasets(["CUSTPROG.cbl"], rows=2)
         assert result["exit_code"] in (0, 1), result
-        assert result["command"].startswith("lucille mock datasets CUSTPROG.cbl")
+        assert result["command"].startswith("lu mock datasets CUSTPROG.cbl")
 
     def test_affected_lists_nothing_outside_git(self, custprog: Path) -> None:
         result = MockyTools(custprog).affected_tests(["CUSTPROG.cbl"], list_only=True)

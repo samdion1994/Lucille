@@ -4,7 +4,7 @@
 
 Writing a `.cut` suite for a program starts with knowing what leaves it:
 the subprograms it CALLs, the files it reads and writes, its DB2, CICS and
-IMS statements, its console ACCEPTs. `lucille mock generate` mocks all of
+IMS statements, its console ACCEPTs. `lu mock generate` mocks all of
 them; `--real SUB.cbl` keeps one subprogram real and `--real-files` makes
 every sequential file real, but nothing lists the choices first, there is
 no way to keep *one* file real, and the floorplan, where a user already
@@ -14,7 +14,7 @@ suite from a selection.
 
 ## The dependency list
 
-`lucille mock dependencies PROGRAM [--json] [--copybook-path DIR ...]` prints
+`lu mock dependencies PROGRAM [--json] [--copybook-path DIR ...]` prints
 what the program depends on, one entry per thing a `.cut` can decide about,
 not one per statement. The authority is `analysis.mock_surface` (the same
 sites `collect --boundaries` lists, COPY expanded the same way); a new
@@ -114,7 +114,7 @@ locked with the reason.
 
 ## The floorplan
 
-Served map (`lucille floorplan serve`): a COBOL program's card gets a section
+Served map (`lu floorplan serve`): a COBOL program's card gets a section
 "Unit test with mocks" (`floorplan/ui/90-mock.js`, registered in
 `page.LUCILLE_UI`). It loads the list on demand (one child process per click,
 not at build time: parsing every program would slow `build` for nothing),
@@ -122,7 +122,7 @@ then shows the entries grouped as Calls, Files, DB2, CICS, IMS, Console,
 each with its line and paragraph, the dataset name and callee card when the
 map knows them, and a Mock / Real toggle (Real disabled with the reason
 where it cannot be). A Scenarios select (happy, branches, all), a Generate
-button, and the `lucille mock generate ...` command the selection stands for.
+button, and the `lu mock generate ...` command the selection stands for.
 After generating: the `.cut` path written (as `generate` chose it:
 `tests/<folder>/PROG.cut`, or beside the program), the test case count and
 `generate`'s messages. "already exists" shows an Overwrite button
@@ -147,7 +147,7 @@ live command for the current picks itself, from the same entries.
 ## Layering
 
 `lucille.workspace` must not import `lucille.mock`. The server runs
-`lucille mock dependencies --json` and `lucille mock generate --json` as child
+`lu mock dependencies --json` and `lu mock generate --json` as child
 processes in the repository through `agents.lucille_command()` (the PATH's
 `lucille`, the binary itself, or `python -P -m lucille`), in a new
 `floorplan/mocks.py` that builds the argv, runs the child and shapes the
@@ -184,14 +184,14 @@ line, no new runtime dependency.
 `examples/mock/oraclemix/src` (a JCL job whose CUSTEXT CALLs CUSTFMT and
 reads and writes sequential files; PRTINQ with DL/I, SQL and a file through
 its callees) and `examples/mock/invupdt` (files, SQL, MQ, ACCEPT): the list,
-a generate keeping CUSTFMT and CUST-IN real, `lucille mock lint` on the result,
-`lucille mock run` where GnuCOBOL is installed, and the panel in a browser.
+a generate keeping CUSTFMT and CUST-IN real, `lu mock lint` on the result,
+`lu mock run` where GnuCOBOL is installed, and the panel in a browser.
 
 ## Out of scope
 
 Keeping a dynamically CALLed program real from the list (it needs the
 target's name; `USE REAL CALL` by hand still works); mocking some SQL /
 CICS / DLI statements and not others; running the suite from the map
-(needs GnuCOBOL; the panel shows the `lucille mock run` line); editing mock
+(needs GnuCOBOL; the panel shows the `lu mock run` line); editing mock
 bodies in the browser; an MCP tool for the list; the exported map doing
 anything but showing the commands; computing the list at build time.

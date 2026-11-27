@@ -44,9 +44,9 @@ def kinds(result: dict) -> list[str]:
     return [c["kind"] for c in result["caveats"]]
 
 
-# #102: check_changes, unused_code and ask run ``lucille cobol`` in a child
+# #102: check_changes, unused_code and ask run ``lu cobol`` in a child
 # process. The child must work with the server's effective config: a copybook
-# directory the guard refused is not searched, and ``lucille mcp --config`` /
+# directory the guard refused is not searched, and ``lu mcp --config`` /
 # ``--no-config`` hold, instead of the child reading lucille.toml itself.
 
 PROGRAM = (

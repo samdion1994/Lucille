@@ -567,7 +567,7 @@ and each JCL member (`lucille.cobol.jcl.JclParser(proc_paths).parse_file`) for
 member X not found` unresolved notes), `unknown-program` (warning: a step's
 `effective_programs()` with no file on the callee path, not in
 `program_names`, and not `is_system_program` -- `SYSTEM_PROGRAM_PREFIXES`
-or a lucille jcl program profile, `lucille.jcl.api.get_profile`; lucille jcl is always imported, so JCL is
+or a lu jcl program profile, `lucille.jcl.api.get_profile`; lu jcl is always imported, so JCL is
 always checked) and `missing-dd` (warning: the step runs
 one of our programs, which OPENs a file whose static, non-OPTIONAL `ASSIGN`
 -- `normalize_ddname` -- is a DD name the step does not code). No callee

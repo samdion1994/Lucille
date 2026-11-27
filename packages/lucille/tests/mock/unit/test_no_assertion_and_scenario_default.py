@@ -50,11 +50,11 @@ def test_lint_warns_on_a_case_with_no_assertions_without_failing(tmp_path, capsy
     assert main(["lint", str(_ORDRPROC_CBL), "--cut", str(cut)]) == 0
     out = capsys.readouterr().out
     assert (
-        f'lucille mock lint: warning (NO_ASSERTION): .cut line {line}: TESTCASE "bare" '
+        f'lu mock lint: warning (NO_ASSERTION): .cut line {line}: TESTCASE "bare" '
         "asserts nothing" in out
     )
-    assert "lucille mock lint: 1 warning(s)." in out
-    assert "lucille mock lint: no problems found." in out
+    assert "lu mock lint: 1 warning(s)." in out
+    assert "lu mock lint: no problems found." in out
 
 
 def test_lint_clean_example_has_no_warning(capsys):
@@ -209,7 +209,7 @@ def test_lint_warns_on_a_label_that_covers_no_assertion(tmp_path, capsys):
     assert main(["lint", str(_ORDRPROC_CBL), "--cut", str(cut)]) == 0
     out = capsys.readouterr().out
     assert f"warning (ORPHAN_ASSERTION_LABEL): .cut line {line}:" in out
-    assert "lucille mock lint: no problems found." in out
+    assert "lu mock lint: no problems found." in out
 
 
 # Regression: open gaps the cobol-test run on PAYMAIN + PAYCALC found

@@ -1,4 +1,4 @@
-"""The flags `lucille mock` shares with the other languages (lucille.core.cli_flags):
+"""The flags `lu mock` shares with the other languages (lucille.core.cli_flags):
 --format/--json, --config/--no-config, --copybook-path, -j/--jobs, -v, and
 report's --json-report with its deprecated --json spelling."""
 

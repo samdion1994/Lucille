@@ -1,8 +1,8 @@
-# `lucille mock init`: a first scaffold that asserts something (2026-09-15)
+# `lu mock init`: a first scaffold that asserts something (2026-09-15)
 
 ## Problem
 
-The default path to a first test suite is `lucille mock generate PROG.cbl`,
+The default path to a first test suite is `lu mock generate PROG.cbl`,
 which emits one `TESTCASE` per paragraph with empty `MOCK ... END-MOCK`
 bodies and no `EXPECT`/`VERIFY` at all (confirmed by scaffolding
 `examples/mock/invupdt/INVUPDT.cbl` with plain `generate`: every case is
@@ -50,7 +50,7 @@ one exists two commands away.
 ### Command shape
 
 ```
-lucille mock init PROG.cbl [--seed N] [--scenarios happy|branches|all]
+lu mock init PROG.cbl [--seed N] [--scenarios happy|branches|all]
                          [--copybook-path DIR]... [--force] [-o OUT.cut]
 ```
 
@@ -67,10 +67,10 @@ default-output convention).
    - **Docker not reachable at all**: fall back to plain
      `generate --with-data` (real generated mock data, `*> STUB EXPECT`
      comments left as-is, no `run` attempted) and print exactly why:
-     `lucille mock init: Docker isn't available, so I generated a suite with
+     `lu mock init: Docker isn't available, so I generated a suite with
      real test data but could not run it to record expected values. Run
-     'lucille mock run PROG.cbl --cut PROG.cut --record-expectations' once
-     Docker is set up (see 'lucille mock doctor').` This is still strictly
+     'lu mock run PROG.cbl --cut PROG.cut --record-expectations' once
+     Docker is set up (see 'lu mock doctor').` This is still strictly
      better than plain `generate` today (real data beats empty bodies)
      and never silently pretends to have done the recording step.
    - **Docker reachable**: proceed to step 2.
@@ -86,7 +86,7 @@ default-output convention).
    `record_rewrite.py`'s own summary counts --
    `docs/mock/2026-08-04-record-expectations-design.md`'s "recorded/skipped
    counts" contract), and the next suggested command
-   (`lucille mock run PROG.cbl --cut PROG.cut` to re-run the now-fixed suite).
+   (`lu mock run PROG.cbl --cut PROG.cut` to re-run the now-fixed suite).
 5. If `run --record-expectations` itself fails outright (compile error,
    refusal) rather than merely leaving some stubs unrecorded, `init`
    still leaves the `generate --with-data` output on disk (a suite with
@@ -106,7 +106,7 @@ lands. `init`'s summary prints one line surfacing this for
 ```
 Note: branch-targeted scenarios are not yet verified to reach their
 named arm -- see docs/2026-09-04-scenario-branch-verification.md.
-Confirm with 'lucille mock run --trace' for anything security- or
+Confirm with 'lu mock run --trace' for anything security- or
 correctness-critical.
 ```
 
@@ -132,7 +132,7 @@ goal in the README.
 3. Add `init` to the "Everyday" group in the grouped help epilog from
    `2026-09-15-cli-ergonomics-design.md`.
 4. README: replace the current lead example
-   (`lucille mock generate ORDRPROC.cbl` alone) with `lucille mock init
+   (`lu mock generate ORDRPROC.cbl` alone) with `lu mock init
    ORDRPROC.cbl` as the very first command shown, keeping `generate`
    documented immediately after for users who want the bare scaffold
    (hand-authoring workflow, `CAPTURE ARG` cases the scaffold can't emit,
@@ -146,10 +146,10 @@ goal in the README.
 - Unit: `_cmd_init`'s Docker-unavailable branch (mock the doctor probe
   down) -- asserts a `.cut` file was written via `--with-data` and no
   attempt was made to invoke the runtime, plus the exact fallback message.
-- Integration (Docker-gated): `lucille mock init` on
+- Integration (Docker-gated): `lu mock init` on
   `examples/mock/ordrproc/ORDRPROC.cbl` in a tmp dir end-to-end -- assert the
   resulting `.cut` has real `EXPECT` lines (not `*> STUB EXPECT`
-  comments) and that re-running `lucille mock run` against it passes.
+  comments) and that re-running `lu mock run` against it passes.
 - Integration: `init --scenarios branches` prints the branch-verification
   caveat line; `init` (default `happy`) does not.
 - Integration: `init` without `--force` on a program that already has a

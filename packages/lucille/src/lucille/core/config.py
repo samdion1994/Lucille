@@ -63,7 +63,7 @@ _T = TypeVar("_T")
 
 CONFIG_FILE = "lucille.toml"
 
-#: The files ``lucille config migrate`` reads; none is read at run time.
+#: The files ``lu config migrate`` reads; none is read at run time.
 LEGACY_FILES: tuple[str, ...] = ("cobol.yml", "cobol.yaml", "mockymock.toml")
 
 # A config file could sit at the root of a deeply nested checkout; this bounds
@@ -160,7 +160,7 @@ def _meant_as_lucille(text: str) -> bool:
 
 
 def _has_lucille_table(pyproject: Path) -> bool:
-    """Whether *pyproject* is a lucille config. One that cannot be parsed is
+    """Whether *pyproject* is a lu config. One that cannot be parsed is
     walked past unless its text holds the table (:func:`_meant_as_lucille`):
     someone else's broken project file above the checkout must not fail
     every command (#375). One that cannot be read at all still fails: it may
@@ -220,7 +220,7 @@ def legacy_config_hint(start_dir: Path | None = None) -> str | None:
             if (directory / name).is_file():
                 return (
                     f"{directory / name} is no longer read; run "
-                    f"`lucille config migrate` in {directory} to move its "
+                    f"`lu config migrate` in {directory} to move its "
                     f"settings into {CONFIG_FILE}"
                 )
         pyproject = directory / "pyproject.toml"
@@ -234,7 +234,7 @@ def legacy_config_hint(start_dir: Path | None = None) -> str | None:
             ):
                 return (
                     f"{pyproject}: [tool.jcl-parser] and [tool.mockymock] are "
-                    f"no longer read; run `lucille config migrate` in {directory}"
+                    f"no longer read; run `lu config migrate` in {directory}"
                 )
     return None
 
@@ -414,12 +414,12 @@ def _migrate_pyproject(pyproject: Path, out: dict[str, Any]) -> bool:
 
 def migrate_command(
     argv: list[str],
-    prog: str = "lucille config migrate",
+    prog: str = "lu config migrate",
     *,
     read_yaml: YamlReader | None = None,
     read_errors: tuple[type[Exception], ...] | None = None,
 ) -> int:
-    """``lucille config migrate [DIRECTORY] [--dry-run]``: write the settings of
+    """``lu config migrate [DIRECTORY] [--dry-run]``: write the settings of
     *directory*'s old config files into ``lucille.toml``. *read_yaml* reads
     ``cobol.yml`` (default: the built-in reader) and *read_errors* are the
     errors it raises for a bad file (default: the built-in reader's when
@@ -467,7 +467,7 @@ def migrate_command(
     if not sources:
         print(f"error: no old config file in {directory}", file=sys.stderr)
         return 2
-    header = "# Migrated by `lucille config migrate` from: " + ", ".join(
+    header = "# Migrated by `lu config migrate` from: " + ", ".join(
         s.name for s in sources
     )
     text = f"{header}\n\n{text}" if text else header + "\n"

@@ -225,7 +225,7 @@ class TestDefinedSymbolsReachCopybooks:
         assert _records(out.expanded_source) == ["DBG-REC"]
 
     def _run_cli(self, capsys, *argv):
-        with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+        with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
             try:
                 main()
             except SystemExit as exc:
@@ -299,7 +299,7 @@ class TestCopyInExcludedConditionalBlock:
         prog = tmp_path / "P.cbl"
         prog.write_text(_GUARDED_COPY)
         argv = ["parse", str(prog), "--copybook-path", str(tmp_path), "--compact"]
-        with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+        with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
             try:
                 main()
             except SystemExit as exc:

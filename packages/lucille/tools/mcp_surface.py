@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The MCP ``tools/list`` golden: what a client of ``lucille mcp`` can see (#63).
+"""The MCP ``tools/list`` golden: what a client of ``lu mcp`` can see (#63).
 
 ``MCP_SURFACE_VERSION`` (``lucille.workspace.agent.envelope``) promises a bump on
 any change a client could notice. This pins it: ``tests/mcp/golden_tools_list.json``
@@ -48,7 +48,7 @@ def _strip(value: Any) -> Any:
 
 
 def served_surface() -> dict[str, Any]:
-    """Every tool ``lucille mcp --tools all`` lists, by name, as a client sees
+    """Every tool ``lu mcp --tools all`` lists, by name, as a client sees
     it over a session."""
     from mcp.shared.memory import create_connected_server_and_client_session
 

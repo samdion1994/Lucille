@@ -6,7 +6,7 @@ refused as "target unknown at parse time; still future work".
 
 ## 1. The insight that makes this cheap
 
-lucille mock never *links* a mocked CALL: the splicer comments the whole CALL
+lu mock never *links* a mocked CALL: the splicer comments the whole CALL
 statement out and replaces it with an EVALUATE dispatch block. Nothing at
 runtime resolves a program name, so "target unknown at parse time" is not
 actually a blocker — what the machinery needs is a *static match key* for

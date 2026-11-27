@@ -1,8 +1,8 @@
 """DD -> dataset bindings from parsed JCL (``analysis.lineage_jcl``).
 
 ``bindings_from_jobs`` is duck-typed over lucille jcl's model, so most tests
-feed it plain namespaces; the end-to-end test runs lucille jcl itself and is
-skipped where it is not installed (lucille cobol does not depend on it).
+feed it plain namespaces; the end-to-end test runs lu jcl itself and is
+skipped where it is not installed (lu cobol does not depend on it).
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ class TestConcatenationAndOperands:
         assert [p.input for p in passthroughs] == ["PROD.ONE", "PROD.THREE"]
 
     def test_dummy_and_nullfile_bind_nothing(self) -> None:
-        # lucille jcl keeps DUMMY as the first positional parameter.
+        # lu jcl keeps DUMMY as the first positional parameter.
         dummy = NS(
             name="OUT1",
             dataset_name="A.B",
@@ -456,7 +456,7 @@ def step_2(name: str, program: str, *dds: NS) -> NS:
     return NS(name=name, program=program, dd_statements=list(dds))
 
 
-# What lucille jcl hands over once MYPROC (S1 writes &OUTDS, S2 reads
+# What lu jcl hands over once MYPROC (S1 writes &OUTDS, S2 reads
 # *.S1.OUT) is expanded twice, as RUNA and RUNB.
 EXPANDED = [
     step_2("RUNA.S1", "WRITER", dd_2("OUT", "PROD.A.FILE")),
@@ -492,7 +492,7 @@ def test_plain_referbacks_still_resolve_issue_565() -> None:
 
 def test_a_referback_never_means_a_step_by_its_last_names_issue_489() -> None:
     """``*.RUNB.S1.DD1`` names step S1 of the PROC call RUNB. With no such
-    step it names nothing, not the job's own S1 (the rule lucille jcl uses)."""
+    step it names nothing, not the job's own S1 (the rule lu jcl uses)."""
     caveats: list[str] = []
     steps = [
         step_2("S1", "WRITER", dd_2("DD1", "PROD.X")),

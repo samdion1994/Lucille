@@ -59,7 +59,7 @@ def terminate_program_id(lines: list[str]) -> list[str]:
     program left it out.
 
     IBM Enterprise COBOL accepts `PROGRAM-ID. NAME` with no closing period
-    (a warning) and lucille cobol tolerates it, but GnuCOBOL rejects the
+    (a warning) and lu cobol tolerates it, but GnuCOBOL rejects the
     whole program ("syntax error, unexpected DATA"), so three programs of a
     2026-11-16 batch were refused although nothing was lost. The period
     goes at the end of the name's line (after any `IS INITIAL PROGRAM`

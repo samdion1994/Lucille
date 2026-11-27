@@ -1,36 +1,36 @@
 # PL/I commands
 
-Every `lucille pl1` command.
+Every `lu pl1` command.
 
 [Back to the PL/I index](README.md) · [All commands](../README.md)
 
-## `lucille pl1`
+## `lu pl1`
 
-Shows the verbs of `lucille pl1`.
+Shows the verbs of `lu pl1`.
 
 ```bash
-lucille pl1 --help
+lu pl1 --help
 ```
 
 **Output:**
 
 ```text
-usage: lucille pl1 <verb> [options]
+usage: lu pl1 <verb> [options]
 
 PL/I: parse, deps
 
   parse  Parse PL/I to a JSON AST (a DIR: every file)
   deps   CALL, FETCH and %INCLUDE dependencies
 
-Run `lucille pl1 <verb> --help` for a verb's flags.
+Run `lu pl1 <verb> --help` for a verb's flags.
 ```
 
-## `lucille pl1 parse`
+## `lu pl1 parse`
 
 Parses a PL/I program and prints its structure (procedures, declarations) as JSON.
 
 ```bash
-lucille pl1 parse examples/pl1/sample1.pl1
+lu pl1 parse examples/pl1/sample1.pl1
 ```
 
 **Input:** [`examples/pl1/sample1.pl1`](../../examples/pl1/sample1.pl1), lines 1-12:
@@ -80,12 +80,12 @@ lucille pl1 parse examples/pl1/sample1.pl1
 ...
 ```
 
-## `lucille pl1 deps`
+## `lu pl1 deps`
 
 Lists what a PL/I program depends on: called procedures, `%INCLUDE` members and files.
 
 ```bash
-lucille pl1 deps examples/pl1/sample1.pl1
+lu pl1 deps examples/pl1/sample1.pl1
 ```
 
 **Output:**
@@ -108,12 +108,12 @@ lucille pl1 deps examples/pl1/sample1.pl1
 }
 ```
 
-## `lucille pl1 tokenize`
+## `lu pl1 tokenize`
 
 Splits a PL/I program into tokens and prints them.
 
 ```bash
-lucille pl1 tokenize examples/pl1/sample1.pl1
+lu pl1 tokenize examples/pl1/sample1.pl1
 ```
 
 **Input:** [`examples/pl1/sample1.pl1`](../../examples/pl1/sample1.pl1), lines 1-3:

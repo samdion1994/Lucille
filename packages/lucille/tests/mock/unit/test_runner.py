@@ -1,5 +1,5 @@
-"""`lucille mock runner` without a toolchain: pack checks, suite steps run by a
-fake lucille mock, and the claim / run / report loop against a fake backend."""
+"""`lu mock runner` without a toolchain: pack checks, suite steps run by a
+fake lu mock, and the claim / run / report loop against a fake backend."""
 
 from __future__ import annotations
 
@@ -44,10 +44,10 @@ FAKE_MOCK = textwrap.dedent("""
         cut = Path(after("--cut"))
         if "--record-expectations" in args:
             if "NOCOMPILE" in cut.read_text():
-                print("lucille mock run: compile failed:")
+                print("lu mock run: compile failed:")
                 sys.exit(1)
             cut.write_text(cut.read_text().replace("*> STUB EXPECT X", "EXPECT X TO BE 1"))
-            print("lucille mock run: --record-expectations: recorded 1, skipped 0")
+            print("lu mock run: --record-expectations: recorded 1, skipped 0")
         if after("--json-report"):
             status = "passed" if "EXPECT X TO BE 1" in cut.read_text() else "failed"
             Path(after("--json-report")).write_text(json.dumps(
@@ -69,7 +69,7 @@ def _manifest(kind: str = "baseline", **suite: object) -> dict:
         "program": "src/PAYMAIN.cbl",
         "cut": "tests/PAYMAIN.cut",
         "generate": (
-            "lucille mock generate src/PAYMAIN.cbl --scenarios branches"
+            "lu mock generate src/PAYMAIN.cbl --scenarios branches"
             " --real src/PAYCALC.cbl"
         ),
         "baseline": None,
@@ -207,15 +207,15 @@ def test_compare_suite_without_its_frozen_cut_is_an_error(tmp_path: Path, fake_c
     [
         ({"program": "../outside.cbl"}, "leaves the pack"),
         ({"cut": "/tmp/x.cut"}, "leaves the pack"),
-        ({"generate": "rm -rf /"}, "not a lucille mock generate"),
-        ({"generate": "lucille mock generate src/P.cbl --output /x"}, "not allowed"),
+        ({"generate": "rm -rf /"}, "not a lu mock generate"),
+        ({"generate": "lu mock generate src/P.cbl --output /x"}, "not allowed"),
         (
-            {"generate": "lucille mock generate src/P.cbl --real ../../x"},
+            {"generate": "lu mock generate src/P.cbl --real ../../x"},
             "leaves the pack",
         ),
         ({"generate": None}, "no generate command"),
         (
-            {"generate": "lucille mock generate src/P.cbl --scenarios evil"},
+            {"generate": "lu mock generate src/P.cbl --scenarios evil"},
             "--scenarios not allowed",
         ),
     ],
@@ -296,7 +296,7 @@ def test_a_run_that_writes_nothing_is_reported(tmp_path: Path):
         _zip(_pack_files(_manifest(), **{"tests/PAYMAIN.cut": "T"})), tmp_path
     )
     (suite,) = run_pack(pack, command=[sys.executable, "-c", "pass"])["suites"]
-    assert suite["error"] == "lucille mock run produced no baseline"
+    assert suite["error"] == "lu mock run produced no baseline"
 
 
 def test_a_suite_that_hangs_times_out(tmp_path: Path):
@@ -305,7 +305,7 @@ def test_a_suite_that_hangs_times_out(tmp_path: Path):
     )
     hang = [sys.executable, "-c", "import time; time.sleep(30)"]
     (suite,) = run_pack(pack, command=hang, timeout=0.5)["suites"]
-    assert suite["error"] == "lucille mock run timed out"
+    assert suite["error"] == "lu mock run timed out"
     assert "timed out after" in suite["log"]
 
 
@@ -391,7 +391,7 @@ def test_cli_needs_a_url_and_a_token(monkeypatch, capsys):
 def test_cli_reports_an_unreachable_backend(monkeypatch, capsys):
     monkeypatch.setenv("RUNNER_TOKEN", "t")
     assert main(["runner", "--once", "--url", "http://127.0.0.1:9"]) == 1
-    assert "lucille mock runner:" in capsys.readouterr().out
+    assert "lu mock runner:" in capsys.readouterr().out
 
 
 def test_client_speaks_the_runner_api(tmp_path: Path, fake_command):
@@ -658,7 +658,7 @@ def test_tests_job_without_a_report_is_an_error(tmp_path: Path):
     files = _pack_files(_manifest("tests"), **{"tests/PAYMAIN.cut": "T"})
     pack = extract_pack(_zip(files), tmp_path)
     (suite,) = run_pack(pack, command=[sys.executable, "-c", "pass"])["suites"]
-    assert suite["error"].startswith("lucille mock run produced no report")
+    assert suite["error"].startswith("lu mock run produced no report")
     assert "report" not in suite
 
 
@@ -667,7 +667,7 @@ def test_tests_job_recording_that_hangs_times_out(tmp_path: Path):
     pack = extract_pack(_zip(files), tmp_path)
     hang = [sys.executable, "-c", "import time; time.sleep(30)"]
     (suite,) = run_pack(pack, command=hang, timeout=0.5)["suites"]
-    assert suite["error"] == "lucille mock run --record-expectations timed out"
+    assert suite["error"] == "lu mock run --record-expectations timed out"
 
 
 def test_nul_characters_never_reach_the_backend():
@@ -756,7 +756,7 @@ def test_a_record_step_that_did_not_compile_is_not_a_recording(
     (suite,) = run_pack(pack, command=fake_command)["suites"]
     assert suite.get("recorded") is not True
     assert "report" not in suite
-    assert suite["error"].startswith("lucille mock run --record-expectations recorded")
+    assert suite["error"].startswith("lu mock run --record-expectations recorded")
     assert suite["exit_code"] == 1
     assert "compile failed" in suite["log"]
     assert "STUB EXPECT X" in suite["cut_text"]
@@ -854,7 +854,7 @@ except SystemExit:
 
 
 def test_runner_timeout_kills_the_compiler_mockymock_started(tmp_path):
-    """A child lucille mock starts in its own session (as cobc and the test
+    """A child lu mock starts in its own session (as cobc and the test
     binary do) must die with the suite that timed out."""
     import os
     import sys

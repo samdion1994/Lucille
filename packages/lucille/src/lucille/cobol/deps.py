@@ -1,4 +1,4 @@
-"""The CALL and COPY dependencies of COBOL programs (``lucille cobol deps``)."""
+"""The CALL and COPY dependencies of COBOL programs (``lu cobol deps``)."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 """Unit tests for the bundle-driven half of `dsl.generator.scaffold_cut`
-(`lucille mock generate --with-data`, Phase 8 of the gen-fixtures initiative).
+(`lu mock generate --with-data`, Phase 8 of the gen-fixtures initiative).
 See design/cobol/plans/2026-08-02-program-data-generation-implementation.md and
 lucille cobol's design/cobol/fixture-bundle-schema.md."""
 
@@ -76,7 +76,7 @@ MULTI_FILE_SOURCE = """\
 
 
 def _surface_and_bundle(source, filename, seed=7, rows=None):
-    """Build lucille mock's own surface and a real lucille cobol bundle from
+    """Build lucille mock's own surface and a real lu cobol bundle from
     the SAME parsed AST, independently -- generate() (not
     generate_from_file, which needs a real path on disk) over an AST built
     the ordinary way, so these tests don't need temp files."""
@@ -1284,7 +1284,7 @@ def _bundle_of(scenario):
 
 
 def test_unverified_scenario_gets_a_comment_naming_every_reason():
-    """A scenario name is a claim. lucille cobol now says whether its own
+    """A scenario name is a claim. lu cobol now says whether its own
     generated data actually reaches the branch; surfacing an `unverified`
     verdict here means the reader sees the caveat next to the TESTCASE
     instead of having to run the case under `--trace` to find out."""

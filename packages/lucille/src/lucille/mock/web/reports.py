@@ -1,6 +1,6 @@
-"""Finds the `lucille mock report` HTML pages the dashboard lists and serves.
+"""Finds the `lu mock report` HTML pages the dashboard lists and serves.
 
-`lucille mock report` writes `.lucille/<suite>.report.html` next to the
+`lu mock report` writes `.lucille/<suite>.report.html` next to the
 suite by default (older versions wrote `<program>.report.html` next to the
 program), so the dashboard looks for that suffix under one root directory
 (the directory the dashboard was started in, or `--reports-dir`). Nothing

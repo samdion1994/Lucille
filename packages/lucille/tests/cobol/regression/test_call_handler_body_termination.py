@@ -11,7 +11,7 @@ the terminator check only ran between statements. A handler body such as
     STOP RUN.
 
 therefore swallowed STOP RUN into on_exception, and the nested CALL's USING
-clause swallowed END-CALL as a bogus parameter. Downstream, lucille mock marks
+clause swallowed END-CALL as a bogus parameter. Downstream, lu mock marks
 the swallowed statements as nested-in-boundary and refuses to mock them even
 though they are top-level.
 """

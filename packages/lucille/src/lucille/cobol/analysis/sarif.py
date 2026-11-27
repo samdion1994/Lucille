@@ -181,11 +181,11 @@ def sarif_log(
     *,
     base: str | Path | None = None,
 ) -> dict[str, Any]:
-    """A SARIF 2.1.0 log of one ``lucille cobol`` run holding *results*."""
+    """A SARIF 2.1.0 log of one ``lu cobol`` run holding *results*."""
     return core_sarif_log(
         results,
         notifications,
-        tool_name="lucille cobol",
+        tool_name="lu cobol",
         rule_descriptions=RULE_DESCRIPTIONS,
         base=base,
     )

@@ -1,6 +1,6 @@
 """Behaviour trace: what a run sends out of the program, for baselines.
 
-`lucille mock run --record-baseline FILE` and `--baseline FILE` compile the
+`lu mock run --record-baseline FILE` and `--baseline FILE` compile the
 suite with this instrumentation on. Every mocked boundary a case reaches
 prints one `EVENT` marker, followed by one `DATA` marker per value the
 program hands to that boundary:

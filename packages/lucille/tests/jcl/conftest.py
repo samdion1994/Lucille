@@ -1,4 +1,4 @@
-"""jcl's tests run with warnings as errors, as they did in the lucille jcl analyze repo."""
+"""jcl's tests run with warnings as errors, as they did in the lu jcl analyze repo."""
 
 from pathlib import Path
 

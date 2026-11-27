@@ -1,6 +1,6 @@
 """Generates MOVE statements that reset WORKING-STORAGE between test cases.
 
-Necessary because lucille mock compiles one binary per TESTSUITE (see Global
+Necessary because lu mock compiles one binary per TESTSUITE (see Global
 Constraints): without an explicit reset, case N's leftover state leaks
 into case N+1. Resets to the item's declared VALUE clause if present,
 otherwise to COBOL's conventional type default (ZERO for numeric --
@@ -110,7 +110,7 @@ def reset_move_lines(program: Any) -> list[str]:
     for section_name in ("WORKING-STORAGE", "LOCAL-STORAGE"):
         for section in _sections(data_division, section_name):
             lines.extend(reset_lines_for_items(_top_level_items(section)))
-    # lucille cobol hands `VALUE 1,25` back as `1.25`; under DECIMAL-POINT IS
+    # lu cobol hands `VALUE 1,25` back as `1.25`; under DECIMAL-POINT IS
     # COMMA that is the literal 1 and a period, and cobc rejects the
     # reset paragraph (issue #230).
     comma = decimal_point_is_comma(program)
@@ -391,7 +391,7 @@ def cobol_literal(value_clause: str) -> str:
     of the program, surfacing as a bogus `invalid symbol` error lines away
     from the real cause.
 
-    Fixed upstream (lucille cobol, `_literals.quote_literal`); normalizing
+    Fixed upstream (lu cobol, `_literals.quote_literal`); normalizing
     here is kept as defence in depth, and is idempotent against the fixed
     parser: a run of quotes is only ever grown to the next even length, so
     an already-doubled pair is left alone. The one shape this cannot
@@ -434,7 +434,7 @@ def _is_filler(item: Any) -> bool:
     """FILLER items are unaddressable in COBOL: MOVE/INITIALIZE cannot target
     them by name, so reset generation must never emit a line for one. An
     entry written without a data-name (`10 PIC X(20) VALUE 'A'.`, CardDemo's
-    COPAUS1C) is FILLER too: lucille cobol flags it `is_filler` and names it
+    COPAUS1C) is FILLER too: lu cobol flags it `is_filler` and names it
     `ANONYMOUS-<level>-<line>`, a name the compiler never saw."""
     if getattr(item, "is_filler", False) is True:
         return True

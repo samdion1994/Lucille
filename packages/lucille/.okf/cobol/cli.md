@@ -1,14 +1,14 @@
 ---
 type: Module
 title: CLI
-description: lucille cobol command-line interface — every subcommand with their flags and defaults, exit codes, output identification, shared flags, and the lucille.toml project config (src/lucille/cobol/cli/, src/lucille/cobol/config/, __main__.py).
+description: lu cobol command-line interface — every subcommand with their flags and defaults, exit codes, output identification, shared flags, and the lucille.toml project config (src/lucille/cobol/cli/, src/lucille/cobol/config/, __main__.py).
 tags: [cli, command-line, subcommands, output-identification, cobol-yml, project-config]
 timestamp: 2026-11-18T00:00:00Z
 ---
 
 # CLI
 
-The `lucille cobol` command: <!-- okf:gen cli-subcommand-count -->54<!-- /okf:gen --> subcommands that parse, tokenize, preprocess,
+The `lu cobol` command: <!-- okf:gen cli-subcommand-count -->54<!-- /okf:gen --> subcommands that parse, tokenize, preprocess,
 expand, analyze, generate/decode/compare record data for, and graph COBOL
 (plus one for JCL and one for the LE catalogue), all built with `argparse`
 (top-level parser in `src/lucille/cobol/cli/parse.py`, subcommands in
@@ -28,30 +28,30 @@ table (every flag and default), then [Exit codes](#exit-codes) and
 
 ## Entry points and `main()`
 
-All entry points reach `lucille.cobol.cli.parse.main`: the `lucille cobol`
+All entry points reach `lucille.cobol.cli.parse.main`: the `lu cobol`
 console script (`[project.scripts]` → `lucille.cobol.cli:main`, which
 `cli/__init__.py` re-exports), `python -m lucille.cobol` (`__main__.py`), and
 `python -m lucille.cobol.cli.parse` (a `__main__` guard). `python -m
 lucille.cobol.cli.coverage` is a **separate** program (see
 [IO coverage tools](#io-coverage-tools-srclucillecobolclicoveragepy)).
 
-**`lucille.cobol.api.main(argv, prog="lucille cobol") -> int`** (`cli/entry.py`)
-is `lucille cobol` as a function: it reads the shared verb words, not cobol's
+**`lucille.cobol.api.main(argv, prog="lu cobol") -> int`** (`cli/entry.py`)
+is `lu cobol` as a function: it reads the shared verb words, not cobol's
 command names, and returns the exit code (a `SystemExit` inside becomes the
 return value; `sys.argv` and `PROG_NAMES` are left alone). `cli/verbs.py`
 holds the table: `VERBS` (`parse`, `preprocess`, `tokenize` (hidden),
 `lint`, `deps`, `analyze` (= `health`), `analyze NAME` (`ANALYZE`),
 `check NAME` (`CHECK`), `generate data|decode|fixtures`, plus the `lucille`
 verbs cobol owns: `config`, `ask`, `init`, `defs`, and the hidden `jcl` for
-`lucille jcl analyze programs`, also spelled `jcl analyze programs` so the
-usage line the controller prints, `prog="lucille"`, names the lucille verb),
+`lu jcl analyze programs`, also spelled `jcl analyze programs` so the
+usage line the controller prints, `prog="lu"`, names the lucille verb),
 matched longest first, and
 `command_argv()` with the special forms: `parse` of several files, a
 directory or `--jobs` is `batch` (`--jobs` becomes `--workers`),
 `preprocess --expand` is `expand`, `analyze [NAME] --tree` is `scan
 [--analyzer NAME]`. A verb's usage line is `{prog} {verb words}` (passed to
 `parse.run(argv, prog_names)`); the `lucille` verbs are reached with
-`prog="lucille"`. No argument or `--help` prints the group help (exit 2 / 0),
+`prog="lu"`. No argument or `--help` prints the group help (exit 2 / 0),
 an unknown verb exits 2. A first word that only starts longer verbs
 (`check`, `generate`: `_group()`, #414) prints those verbs the same way
 (exit 2 alone, 0 with `--help`); anything else after it is an unknown verb. `command_help()` is `{verb words: help}` of the
@@ -78,7 +78,7 @@ plus a `_cmd_<name>()` in one module of `cli/commands/`:
 | `commands/codebase.py` | `scan`, `diff`, `codebase-graph`, `copybook-impact`, `call-check`, `unused` |
 | `commands/check.py` | `check` (change set from git, folder discovery, the baseline run) |
 | `commands/definition_members.py` | the `--ddl` / `--psb` members `dclgen-check` and `ims-dli` read (`_load_ddl`, `_load_psb`) |
-| `commands/project.py` | `config` (the MCP server is `lucille mcp`, `lucille.mcp.api`) |
+| `commands/project.py` | `config` (the MCP server is `lu mcp`, `lucille.mcp.api`) |
 | `commands/deps.py` | `deps` (a verb of `lucille.cobol.api.main` only, not a subcommand of the parser) |
 
 `cli/_format.py` adds `--format` / `--json` to every subcommand and
@@ -92,7 +92,7 @@ A command module imports from `_common`, never from another command module.
 Also `cli/_project_config.py` (the `lucille.toml` → argv merge),
 `cli/coverage.py`, `src/lucille/cobol/config/` (`project.py` schema + discovery).
 
-`lucille cobol --help` prints the subcommands grouped by task (`cli/_help.py`
+`lu cobol --help` prints the subcommands grouped by task (`cli/_help.py`
 `COMMAND_GROUPS`, listed flat by `grouped_command_names()`, rendered by
 `TopLevelParser.format_help()` instead of
 argparse's flat `{parse,batch,...}` block), then a quick start, the exit
@@ -104,7 +104,7 @@ defaults and runnable examples: subparsers are built with
 `argparse.ArgumentParser` whose `format_help()` adds the
 `SUBCOMMAND_CONFIG_NOTE` (`--config` / `--no-config`). They used to inherit
 `TopLevelParser`, so every `<name> --help` printed the top-level overview.
-`lucille mcp` is not a `lucille cobol` subcommand: it is its own command in
+`lu mcp` is not a `lu cobol` subcommand: it is its own command in
 `lucille.mcp.api` (see [mcp.md](mcp.md)). **Adding a single-file analyzer:** add an
 `AnalyzerCommand(help=..., examples=..., profiling=...)` entry to
 `ANALYZERS` in `cli/commands/analyze.py` and an `_add_analyzer(subparsers,
@@ -121,10 +121,10 @@ and origin-stamped.
 
 **`main()`:**
 
-* `--version` prints `lucille cobol <version>`; `--config FILE` / `--no-config`
+* `--version` prints `lu cobol <version>`; `--config FILE` / `--no-config`
   are global and may sit on either side of the subcommand.
 * **Legacy spelling**: if the first non-flag argument is not in
-  `_SUBCOMMANDS`, `parse` is prepended (`lucille cobol parse prog.cbl` is `parse
+  `_SUBCOMMANDS`, `parse` is prepended (`lu cobol parse prog.cbl` is `parse
   prog.cbl`). Before that, a first word that does not exist on disk, has no
   `/` or `.`, and is a close match of a command is rejected as a typo:
   `error: unknown command 'dead-cod' (did you mean 'dead-code'?)`, exit 2
@@ -352,7 +352,7 @@ pinned by `tests/cobol/unit/cli/test_output_identification.py`):
 ## Project config file (`lucille.toml`)
 
 The **universal** project config the tool family reads — this CLI,
-`lucille mock`, and the COBOL Analyzer extension — so a shop states copybook
+`lu mock`, and the COBOL Analyzer extension — so a shop states copybook
 paths, layout, dialect and record encoding once. User-facing reference:
 `design/cobol/project-config.md`. Tests:
 `tests/cobol/unit/test_project_config.py`, `tests/cobol/unit/cli/test_project_config_cli.py`.
@@ -376,11 +376,11 @@ stated" stays distinct from "equals the default"):
 
 | Section | Keys → `ProjectConfig` field |
 |---|---|
-| top level | `version`, `project`, `data`, `lint`, `limits`, `lucille mock`, `analyzer` (anything else is an error) |
+| top level | `version`, `project`, `data`, `lint`, `limits`, `lu mock`, `analyzer` (anything else is an error) |
 | `project:` | `copybook_path`, `callee_path`, `proc_path` (lists, resolved against the file's directory), `source_format` (`auto\|fixed\|free`), `debug_lines` (bool), `dialect` (`ibm-enterprise`), `error_recovery` (`collect-all\|fail-fast`), `seed`, `extensions`, `define` (normalized to `SYMBOL=VALUE`) |
 | `data:` → `DataDefaults` | `charset`, `endian`, `record_format`, `record_separator`, `rows` |
 | `lint:` → `LintDefaults` | `rules`, `min_severity`, `fail_on`, `disable`, `severity` (`rule` or `rule/KIND` → level), `exclude` (globs, resolved against the file's folder), `baseline` (path, likewise), `scope` (`new`/`all` or `{default, rule: new\|all}`, stored as `--scope` values) |
-| `limits:` → `LimitDefaults` | `timeout_seconds` (number > 0), `max_file_bytes` (int > 0); fill `batch`/`scan`/`lint`'s `--timeout` / `--max-file-bytes` (see [batch.md](batch.md)) and `lucille mcp`'s `--file-timeout` / `--max-file-bytes` (#42) |
+| `limits:` → `LimitDefaults` | `timeout_seconds` (number > 0), `max_file_bytes` (int > 0); fill `batch`/`scan`/`lint`'s `--timeout` / `--max-file-bytes` (see [batch.md](batch.md)) and `lu mcp`'s `--file-timeout` / `--max-file-bytes` (#42) |
 | `mockymock:` / `analyzer:` | validated only as mappings, carried verbatim on `ProjectConfig.tools`; `tool_section(name)` returns the mapping or `{}` |
 
 * **Discovery** — `lucille.toml` then `lucille.toml` in the cwd and each parent,
@@ -434,7 +434,7 @@ stated" stays distinct from "equals the default"):
   for YAML syntax, the line); exit 2 under `compare` (`main()` routes it via
   `_config_fail()`). Never a silent fallback to defaults.
 
-The old `cobol.yml` YAML subset reader, which only `lucille config migrate`
+The old `cobol.yml` YAML subset reader, which only `lu config migrate`
 uses, is not part of lucille.cobol since 2.0.0: see
 [`../core/config.md`](../core/config.md) ("The cobol.yml reader").
 
@@ -1080,7 +1080,7 @@ data item (a single-report `LineageGraph`). See [analysis.md](analysis.md).
 `scan_files(..., analyzers=("lineage",))` and joins the reports in a
 `LineageGraph`. Start: FIELD (narrow with `--program`), `--table
 [SCHEMA.]TABLE.COLUMN` or `--dataset DSN` — exactly one. Bindings: `--jcl`
-(needs lucille jcl; `--proc-path` is a flat PROC folder or a JCLLIB base,
+(needs lu jcl; `--proc-path` is a flat PROC folder or a JCLLIB base,
 repeatable and searched in order, the first folder doubling as the JCLLIB base)
 and/or `--bindings` (`{"bindings": [...], "passthroughs": [...]}`, dict forms
 of `DatasetBinding` / `Passthrough`; `jcl --bindings` output works as-is: a
@@ -1117,7 +1117,7 @@ each builds its own parser (`_cmd_diff`, `_cmd_codebase_graph`,
 
 ### `diff`
 
-`lucille cobol analyze diff old/PROG.cbl new/PROG.cbl`. `--format text` renders
+`lu cobol analyze diff old/PROG.cbl new/PROG.cbl`. `--format text` renders
 `DiffReport.to_text()` (`+`/`-`/`~`); `--rename-threshold` (0.0–1.0, default
 0.8; 1.0 = identical bodies only; out of range exits 1) is the similarity
 before an unmatched pair is a rename rather than remove + add. Both sides go
@@ -1133,8 +1133,8 @@ side's expanded text, so `_stamp_diff_origin` adds `old_origin` /
 ### `codebase-graph` / `copybook-impact`
 
 ```bash
-lucille cobol analyze codebase-graph ./src --copybook-path ./copybooks --format mermaid -o graph.mmd
-lucille cobol analyze copybook-impact CUSTREC ./src --copybook-path ./copybooks
+lu cobol analyze codebase-graph ./src --copybook-path ./copybooks --format mermaid -o graph.mmd
+lu cobol analyze copybook-impact CUSTREC ./src --copybook-path ./copybooks
 ```
 
 Both take **one directory to walk, or any number of source files**.
@@ -1161,7 +1161,7 @@ the same distribution. See [jcl.md](jcl.md).
 
 ### `le-info`
 
-`lucille cobol analyze le-info [CEEDAYS NUMVAL-C ...] [--kind service|function|all]`.
+`lu cobol analyze le-info [CEEDAYS NUMVAL-C ...] [--kind service|function|all]`.
 The only subcommand reading **no source**: it dumps
 `dialects/le_signatures.py`'s catalogue for the COBOL Analyzer's LE hover, so
 its shape is pinned by `catalog_version`. No name: `{catalog_version,
@@ -1176,19 +1176,19 @@ both forms.
 
 ## check
 
-`lucille cobol check edits` is the post-edit safety net: the references a change
+`lu cobol check edits` is the post-edit safety net: the references a change
 broke, in the files it touched **and** in every program and job those
 reach. `cli/commands/check.py` decides what to check and runs the baseline;
 `analysis/reference_check.py` (`ReferenceChecker`) checks
 ([codebase.md](analysis/codebase.md#referencechecker--unusedcodeanalyzer)).
 Findings, renamed-file keys and the rerun hint name files relative to the
-root with `/` on every OS, like `lucille cobol lint`, and so do the paths
-`lucille cobol init` and `ask` put into commands and `lucille.toml`.
+root with `/` on every OS, like `lu cobol lint`, and so do the paths
+`lu cobol init` and `ask` put into commands and `lucille.toml`.
 
 ```bash
-lucille cobol check edits --format text                 # working tree vs HEAD
-lucille cobol check edits --since origin/main --format github   # CI on a pull request
-lucille cobol check edits --hook                        # Claude Code PostToolUse hook
+lu cobol check edits --format text                 # working tree vs HEAD
+lu cobol check edits --since origin/main --format github   # CI on a pull request
+lu cobol check edits --hook                        # Claude Code PostToolUse hook
 ```
 
 1. **Change set.** FILE arguments; else git: `git diff --name-status -M`
@@ -1225,7 +1225,7 @@ lucille cobol check edits --hook                        # Claude Code PostToolUs
 the reason each file reached through the change was checked, then caveats.
 `--format github`: `::error`/`::warning`/`::notice` workflow commands (a
 finding at or above `--fail-on` is `::error`). `--hook` prints only the
-findings at or above `--fail-on` to stderr, headed `lucille cobol check edits:`,
+findings at or above `--fail-on` to stderr, headed `lu cobol check edits:`,
 each naming the program it came through (`(src/PROG2.cbl COPYs CUSTREC)`),
 and exits 2 -- which Claude Code hands back to the agent. A failure of the
 check itself exits 1 under `--hook` (shown to the user, never blocking).
@@ -1244,7 +1244,7 @@ cached build, #184);
 ## unused
 
 ```bash
-lucille cobol analyze unused ./src --copybook-path ./copybooks --jcl ./jcl --proc-path ./proc
+lu cobol analyze unused ./src --copybook-path ./copybooks --jcl ./jcl --proc-path ./proc
 ```
 
 `_cmd_unused` (`commands/codebase.py`) builds the graph like
@@ -1256,7 +1256,7 @@ and prints `UnusedCodeAnalyzer(...).analyze()` (`--format text`:
 
 ## ask, init and the question subcommands
 
-`ask`, `init`, `defs`, `jcl` (`lucille jcl analyze programs`) and the question
+`ask`, `init`, `defs`, `jcl` (`lu jcl analyze programs`) and the question
 subcommands (`slice`, `brief`, `callers-of`, `where-from`, `find-statements`,
 `change-scope`, `dataset-users`, `jobs-running`) are `lucille.workspace`'s
 commands: [../workspace/index.md](../workspace/index.md). They still run in
@@ -1301,9 +1301,9 @@ error, exit 1. Tests: `tests/cobol/unit/cli/test_coverage_cli.py`,
 * [parser.md](parser.md) — `parse_cobol`, `ProfilerContext`
 * [preprocessing.md](preprocessing.md) — expansion, source map, comment restoration, D lines
 * [batch.md](batch.md) — `scan_files` behind `scan`, and why it is not `batch.py`
-* [jcl.md](jcl.md) — the lucille jcl adapter behind `jcl`
+* [jcl.md](jcl.md) — the lu jcl adapter behind `jcl`
 * [tests.md](tests.md) — `tests/cobol/unit/cli/` covers the subcommands
 * [`design/cobol/fixture-bundle-schema.md`](../../design/cobol/fixture-bundle-schema.md) — the `FixtureBundle` JSON shape
 * [history](history/cli.md) — archived dated notes (former "Recent changes", per-fix narratives)
 
-`config.project.config_to_toml(config)` writes a `ProjectConfig` back as a `lucille.toml` that loads to the same settings from any directory (paths absolute; #102). `lucille cobol ask` forwards the `--config FILE` / `--no-config` it was given to every command it runs (`config_flags` in `lucille.workspace`'s `cli/ask.py`), and with one of them its `--copybook-path` fallback reads that config, not the root's `lucille.toml`; each command it shows carries those flags. `extract_config_flags` stops at `--`, so a question that looks like `--no-config` stays a question.
+`config.project.config_to_toml(config)` writes a `ProjectConfig` back as a `lucille.toml` that loads to the same settings from any directory (paths absolute; #102). `lu cobol ask` forwards the `--config FILE` / `--no-config` it was given to every command it runs (`config_flags` in `lucille.workspace`'s `cli/ask.py`), and with one of them its `--copybook-path` fallback reads that config, not the root's `lucille.toml`; each command it shows carries those flags. `extract_config_flags` stops at `--`, so a question that looks like `--no-config` stays a question.

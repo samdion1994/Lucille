@@ -1,4 +1,4 @@
-# COBOL unit tests (`lucille mock`)
+# COBOL unit tests (`lu mock`)
 
 Write and run COBOL unit tests with the calls, files and SQL replaced by test data.
 
@@ -15,29 +15,29 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 
 | Command | What it does |
 | --- | --- |
-| [`lucille mock`](author-tests.md#lucille-mock) | Shows the verbs of `lucille mock`. Every verb has its own `--help`. |
-| [`lucille mock init`](author-tests.md#lucille-mock-init) | Writes a starter test file (`.cut`) for a program, with one test case per branch it can reach. |
-| [`lucille mock generate`](author-tests.md#lucille-mock-generate) | Generates a full test file for a program, with mocks for its calls, files and SQL. |
-| [`lucille mock lint`](author-tests.md#lucille-mock-lint) | Checks a test file against the program: unknown names, unmocked calls, bad mock syntax. |
-| [`lucille mock collect`](author-tests.md#lucille-mock-collect) | Lists the test cases of a suite without running them. |
-| [`lucille mock dependencies`](author-tests.md#lucille-mock-dependencies) | Lists what a program depends on and which of those a generated test can keep real. |
-| [`lucille mock suites`](author-tests.md#lucille-mock-suites) | Lists the test suites (`.cut` files) found in the project and the program each one tests. |
-| [`lucille mock affected`](author-tests.md#lucille-mock-affected) | Lists which suites to re-run after a source change: the suites whose program or copybooks changed. |
-| [`lucille mock fixtures`](author-tests.md#lucille-mock-fixtures) | Prints the generated fixture bundle (test inputs) for a program as JSON. |
-| [`lucille mock export`](author-tests.md#lucille-mock-export) | Writes a copy of the program that compiles on the mainframe, with the test harness taken out. |
-| [`lucille mock run`](run-and-debug.md#lucille-mock-run) | Compiles a program with its mocks and runs every test case. Needs GnuCOBOL (see `mock setup`). |
-| [`lucille mock debug`](run-and-debug.md#lucille-mock-debug) | Starts a debugger session (Debug Adapter Protocol) on one test case, for an editor such as VS Code. |
-| [`lucille mock report`](run-and-debug.md#lucille-mock-report) | Builds an HTML report (results, coverage, mutation score) for a suite. |
-| [`lucille mock mutate`](run-and-debug.md#lucille-mock-mutate) | Mutation testing: changes the program in small ways and checks that the tests notice. `--list` shows the planned mutants. |
-| [`lucille mock explain`](run-and-debug.md#lucille-mock-explain) | Explains a refusal code in plain words, with the fix. `--list` shows every code. |
-| [`lucille mock dashboard`](run-and-debug.md#lucille-mock-dashboard) | Starts a local web page that shows the suites of the project and their latest results. |
-| [`lucille mock doctor`](project.md#lucille-mock-doctor) | Checks that everything `lucille mock` needs is in place (toolchain, config, optional Docker) and says what is missing. |
-| [`lucille mock setup`](project.md#lucille-mock-setup) | Installs or checks the GnuCOBOL that the other commands compile with. Safe to run again. |
-| [`lucille mock journal`](project.md#lucille-mock-journal) | Appends a note about a step to the project's journal (a log that an AI assistant or a person keeps). |
-| [`lucille mock clean`](project.md#lucille-mock-clean) | Removes the files `lucille mock` wrote (journals, reports, build output). `--dry-run` only lists them. |
-| [`lucille mock skills`](project.md#lucille-mock-skills) | Installs the lucille AI skills (instructions for Claude Code, Codex and others) into a project or your home folder. |
-| [`lucille mock runner`](project.md#lucille-mock-runner) | Runs as a worker that picks up test jobs from a LegacyLens backend and reports the results back. |
-| [`lucille mock job`](jobs-and-apps.md#lucille-mock-job) | Runs a whole JCL job against sample data: utilities run for real, COBOL steps run with their mocks. |
-| [`lucille mock app`](jobs-and-apps.md#lucille-mock-app) | Describes an application as an ordered list of jobs (`app.toml`) and runs it end to end. `init` writes the file. |
-| [`lucille mock datasets`](jobs-and-apps.md#lucille-mock-datasets) | Generates the input datasets a program needs, one file per DD name, from its copybooks. |
+| [`lu mock`](author-tests.md#lucille-mock) | Shows the verbs of `lu mock`. Every verb has its own `--help`. |
+| [`lu mock init`](author-tests.md#lucille-mock-init) | Writes a starter test file (`.cut`) for a program, with one test case per branch it can reach. |
+| [`lu mock generate`](author-tests.md#lucille-mock-generate) | Generates a full test file for a program, with mocks for its calls, files and SQL. |
+| [`lu mock lint`](author-tests.md#lucille-mock-lint) | Checks a test file against the program: unknown names, unmocked calls, bad mock syntax. |
+| [`lu mock collect`](author-tests.md#lucille-mock-collect) | Lists the test cases of a suite without running them. |
+| [`lu mock dependencies`](author-tests.md#lucille-mock-dependencies) | Lists what a program depends on and which of those a generated test can keep real. |
+| [`lu mock suites`](author-tests.md#lucille-mock-suites) | Lists the test suites (`.cut` files) found in the project and the program each one tests. |
+| [`lu mock affected`](author-tests.md#lucille-mock-affected) | Lists which suites to re-run after a source change: the suites whose program or copybooks changed. |
+| [`lu mock fixtures`](author-tests.md#lucille-mock-fixtures) | Prints the generated fixture bundle (test inputs) for a program as JSON. |
+| [`lu mock export`](author-tests.md#lucille-mock-export) | Writes a copy of the program that compiles on the mainframe, with the test harness taken out. |
+| [`lu mock run`](run-and-debug.md#lucille-mock-run) | Compiles a program with its mocks and runs every test case. Needs GnuCOBOL (see `mock setup`). |
+| [`lu mock debug`](run-and-debug.md#lucille-mock-debug) | Starts a debugger session (Debug Adapter Protocol) on one test case, for an editor such as VS Code. |
+| [`lu mock report`](run-and-debug.md#lucille-mock-report) | Builds an HTML report (results, coverage, mutation score) for a suite. |
+| [`lu mock mutate`](run-and-debug.md#lucille-mock-mutate) | Mutation testing: changes the program in small ways and checks that the tests notice. `--list` shows the planned mutants. |
+| [`lu mock explain`](run-and-debug.md#lucille-mock-explain) | Explains a refusal code in plain words, with the fix. `--list` shows every code. |
+| [`lu mock dashboard`](run-and-debug.md#lucille-mock-dashboard) | Starts a local web page that shows the suites of the project and their latest results. |
+| [`lu mock doctor`](project.md#lucille-mock-doctor) | Checks that everything `lu mock` needs is in place (toolchain, config, optional Docker) and says what is missing. |
+| [`lu mock setup`](project.md#lucille-mock-setup) | Installs or checks the GnuCOBOL that the other commands compile with. Safe to run again. |
+| [`lu mock journal`](project.md#lucille-mock-journal) | Appends a note about a step to the project's journal (a log that an AI assistant or a person keeps). |
+| [`lu mock clean`](project.md#lucille-mock-clean) | Removes the files `lu mock` wrote (journals, reports, build output). `--dry-run` only lists them. |
+| [`lu mock skills`](project.md#lucille-mock-skills) | Installs the lucille AI skills (instructions for Claude Code, Codex and others) into a project or your home folder. |
+| [`lu mock runner`](project.md#lucille-mock-runner) | Runs as a worker that picks up test jobs from a LegacyLens backend and reports the results back. |
+| [`lu mock job`](jobs-and-apps.md#lucille-mock-job) | Runs a whole JCL job against sample data: utilities run for real, COBOL steps run with their mocks. |
+| [`lu mock app`](jobs-and-apps.md#lucille-mock-app) | Describes an application as an ordered list of jobs (`app.toml`) and runs it end to end. `init` writes the file. |
+| [`lu mock datasets`](jobs-and-apps.md#lucille-mock-datasets) | Generates the input datasets a program needs, one file per DD name, from its copybooks. |
 

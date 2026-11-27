@@ -66,7 +66,7 @@ def tree(tmp_path: Path) -> Path:
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, *argv: str) -> int:
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", *argv])
     try:
         main()
     except SystemExit as exc:

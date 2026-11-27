@@ -245,9 +245,7 @@ class TestJobsRunning:
             for c in job_result["caveats"]
         )
         job = job_result["answer"]
-        assert job["procedures"] == [
-            {"name": "DLIBATCH", "source": "lucille jcl template"}
-        ]
+        assert job["procedures"] == [{"name": "DLIBATCH", "source": "lu jcl template"}]
         users = tools.dataset_users("PROD.FEE.IMS")["answer"]
         assert users["by_access"] == {"read": ["READER"]}
 

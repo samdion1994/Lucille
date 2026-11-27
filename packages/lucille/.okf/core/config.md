@@ -33,7 +33,7 @@ wrong shape raises `ConfigError` naming the file.
   (`cobol.yml`, `mockymock.toml`, `[tool.jcl-parser]`) sits in the
   directory and no new file does.
 - `migrate(start, read_yaml=None)` and `dump_toml(data)`: build and write the
-  `lucille.toml` tables from the legacy files (`lucille config migrate`).
+  `lucille.toml` tables from the legacy files (`lu config migrate`).
   `cobol.yml` is read with *read_yaml*, by default the stdlib-only subset
   reader in `lucille.core._legacy_yaml` (moved from `lucille.cobol.config._yaml`
   in 2.0.0; imported on first use, so loading `lucille.core.config` stays
@@ -41,7 +41,7 @@ wrong shape raises `ConfigError` naming the file.
   leaves out `None` values (an empty YAML key; TOML has no null) and quotes
   any key that is not ASCII `A-Za-z0-9_-` (#75).
 - `migrate_command(argv, prog, *, read_yaml=None, read_errors=None)` (the default *read_errors* is the built-in reader's `YamlError` only with the default reader): the
-  `lucille config migrate [DIRECTORY] [--dry-run]` command line. It returns
+  `lu config migrate [DIRECTORY] [--dry-run]` command line. It returns
   the exit code (0 written or printed; 2 for a usage error, no old file, a
   bad file or a value `dump_toml` cannot write, i.e. one of `ConfigError` or
   *read_errors*, or a `lucille.toml` already there) and never raises `SystemExit`.
@@ -51,7 +51,7 @@ type alias).
 
 ## The cobol.yml reader
 
-`lucille.core._legacy_yaml` (private) is the YAML subset `lucille config migrate`
+`lucille.core._legacy_yaml` (private) is the YAML subset `lu config migrate`
 reads an old `cobol.yml` with. Stdlib only — the package has no runtime
 dependencies. It was `lucille.cobol.config._yaml` until 2.0.0, when
 `parse_yaml` / `YamlError` also left `lucille.cobol.api` and

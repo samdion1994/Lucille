@@ -1,8 +1,8 @@
 ---
 type: Integration Contract
 title: Backend Integration Contract
-description: Dict shape returned by the lucille pl1 and consumed by the backend adapter
-tags: [integration, backend, contract, lucille pl1]
+description: Dict shape returned by the lu pl1 and consumed by the backend adapter
+tags: [integration, backend, contract, lu pl1]
 timestamp: 2026-10-04T00:00:00Z
 resource: ../interface-contract.md
 ---
@@ -12,7 +12,7 @@ This concept documents the exact API that `lucille.pl1` exposes and that the bac
 
 > Full canonical contract: [interface-contract.md](../../design/pl1/interface-contract.md)
 
-**Integration method:** `lucille pl1` is an **editable install** (`pip install -e ../pl1-parser`). Changes to `src/lucille/pl1/` propagate immediately to the backend — no copy step needed.
+**Integration method:** `lu pl1` is an **editable install** (`pip install -e ../pl1-parser`). Changes to `src/lucille/pl1/` propagate immediately to the backend — no copy step needed.
 
 **Import path in backend:**
 ```python

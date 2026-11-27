@@ -1,7 +1,7 @@
 ---
 okf_version: "0.1"
 ---
-# lucille pl1 — OKF Knowledge Bundle
+# lu pl1 — OKF Knowledge Bundle
 
 Knowledge bundle for the **lucille.pl1** Python library — PL/1 → AST with dependency extraction and JSON serialization.
 
@@ -15,7 +15,7 @@ Knowledge bundle for the **lucille.pl1** Python library — PL/1 → AST with de
 * [Testing](testing.md) — 259 tests in 9 files (lexer / parser / nesting / edge / enterprise / include regression / CLI), coverage (no floor, 74% branch), CI (lint on push/PR, tests on manual dispatch), TDD workflow
 * [Integration Contract](integration.md) — Dict shape returned by `lucille.pl1` and consumed by `backend/src/parsers/pl1/parser.py`; Call/Fetch/Include sub-object contracts
 * [Gotchas](gotchas.md) — Non-obvious parsing behaviors, discrepancies between OKF docs and actual code, nesting edge cases, EXEC SQL / ON condition gaps
-* [CLI Reference](cli.md) — `lucille pl1` command: subcommands (`parse`, `deps`, `batch`, `tokenize`), global flags, JSON output shape, exit codes, and example invocations
+* [CLI Reference](cli.md) — `lu pl1` command: subcommands (`parse`, `deps`, `batch`, `tokenize`), global flags, JSON output shape, exit codes, and example invocations
 
 ## Tech Summary
 

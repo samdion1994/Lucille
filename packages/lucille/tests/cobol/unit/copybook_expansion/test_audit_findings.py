@@ -235,7 +235,7 @@ class TestA7GenFixturesCopybookError:
             )
         )
         for extra in ([], ["--list-boundaries"]):
-            argv = ["lucille cobol", "gen-fixtures", str(path)]
+            argv = ["lu cobol", "gen-fixtures", str(path)]
             argv += ["--copybook-path", str(binary_copybook), *extra]
             with patch("sys.argv", argv), pytest.raises(SystemExit) as exc:
                 main()

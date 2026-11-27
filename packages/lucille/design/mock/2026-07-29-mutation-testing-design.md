@@ -1,4 +1,4 @@
-# lucille mock — Mutation Testing (`lucille mock mutate`)
+# lu mock — Mutation Testing (`lu mock mutate`)
 
 Date: 2026-07-29
 Status: v1 implemented (this doc); site-discovery hardened and the
@@ -19,7 +19,7 @@ real assertion) scores 83.3%.
 
 Mutation testing never took hold in COBOL — not because COBOL is hard to
 mutate, but because a mutation tester is meaningless without an automated
-suite to kill mutants with, and until lucille mock that harness didn't
+suite to kill mutants with, and until lu mock that harness didn't
 exist off-mainframe. The ingredients are all already in this repo:
 
 - a **source rewriter with location data** (the splicer does far more
@@ -42,7 +42,7 @@ exist off-mainframe. The ingredients are all already in this repo:
   performs → classify. Serial by default; see "Cost levers" below for the
   coverage gate and `--jobs`.
 - `src/lucille/mock/mutation/report.py` — outcome model, console + JSON.
-- CLI: `lucille mock mutate <prog> --cut <file> [--copybook-path DIR ...]
+- CLI: `lu mock mutate <prog> --cut <file> [--copybook-path DIR ...]
   [--list] [--timeout S] [--jobs N] [--no-coverage-gate]
   [--json-report PATH] [--fail-under PCT]`.
 
@@ -174,7 +174,7 @@ Three rules keep it safe:
   doubling the wait on a red suite would help nobody. `SuiteRun.phase`
   ("checks" / "compile" / "run") is what makes that distinction possible.
 - **Nothing goes silent.** A gcov pass that produces nothing appends a
-  note, printed like every other `lucille mock mutate:` note, and the run
+  note, printed like every other `lu mock mutate:` note, and the run
   builds everything.
 
 Gated survivors are scored exactly like built ones — the score is the
@@ -291,7 +291,7 @@ per machine beats guessing on the user's behalf.
 - **Skipping the per-mutant static re-check** (parse once, splice N
   times) — rejected for v1: a mutant can change what the refusal gate
   sees (e.g. reachability), and re-running the same pipeline `run` uses
-  guarantees a mutant verdict never diverges from what `lucille mock run`
+  guarantees a mutant verdict never diverges from what `lu mock run`
   would say about that program. Revisit only with schemata.
 - **Counting stillborns against the score** — rejected: they measure
   operator precision, not suite quality; they are reported separately

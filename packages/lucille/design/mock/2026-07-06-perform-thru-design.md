@@ -21,7 +21,7 @@ the program under test (reachability) and as a `.cut` entry point
 (driver), keeping narrowed fail-closed refusals for degenerate ranges.
 
 Crucially, `PERFORM ... THRU` is **not a boundary statement — nothing
-needs splicing**. Its only effect on lucille mock is reachability: the range
+needs splicing**. Its only effect on lu mock is reachability: the range
 A..B executes every paragraph from A to B in source order (fall-through
 included), so the gate must treat all boundary sites in that range as
 reachable. Matching, splicing, tallies, and reset are untouched.
@@ -48,7 +48,7 @@ reachable. Matching, splicing, tallies, and reset are untouched.
 4. lucille.cobol's `ProgramFlowAnalyzer._range_members` implements the same
    first-occurrence, source-order slice semantics (order[i..j] inclusive,
    best-effort endpoints when out of order) — confirming the expansion
-   semantics, though lucille mock does not depend on it (see approaches).
+   semantics, though lu mock does not depend on it (see approaches).
 
 ## Approaches considered
 

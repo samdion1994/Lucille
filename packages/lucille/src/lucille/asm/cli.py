@@ -1,4 +1,4 @@
-"""The ``lucille asm`` command line: ``parse`` and ``deps`` of HLASM programs.
+"""The ``lu asm`` command line: ``parse`` and ``deps`` of HLASM programs.
 
 ``lint`` and ``analyze`` are listed by the shared command set but not yet
 supported for HLASM: they exit 2 whatever their arguments (``--help``
@@ -40,7 +40,7 @@ from lucille.core.source_io import read_source
 from .macros.library import MACLIB_PATH_ENV
 from .parser import parse_hlasm
 
-#: The verbs ``lucille asm`` lists, with their one-line help.
+#: The verbs ``lu asm`` lists, with their one-line help.
 COMMAND_HELP = {
     "parse": "Parse HLASM to a JSON AST",
     "deps": "Subprogram, CICS, IMS, MQ, Db2 and COPY dependencies",
@@ -51,7 +51,7 @@ COMMAND_HELP = {
 _NOT_SUPPORTED = ("lint", "analyze")
 
 
-def build_parser(prog: str = "lucille asm") -> argparse.ArgumentParser:
+def build_parser(prog: str = "lu asm") -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog=prog, description="Parse IBM High Level Assembler (HLASM) source."
     )
@@ -71,7 +71,7 @@ def build_parser(prog: str = "lucille asm") -> argparse.ArgumentParser:
     return ap
 
 
-def main(argv: Sequence[str] | None = None, prog: str = "lucille asm") -> int:
+def main(argv: Sequence[str] | None = None, prog: str = "lu asm") -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in _NOT_SUPPORTED:
         return usage_error(f"{prog} {argv[0]}", "not yet supported for HLASM")

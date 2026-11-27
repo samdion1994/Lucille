@@ -225,7 +225,7 @@ def expand_dfhresp_text(text: str) -> tuple[str, list[str]]:
 
 def expansion_note(expansions: list[RespExpansion]) -> str:
     """One transparency line naming every condition expanded (callers add
-    their own `lucille mock <command>:` prefix, as for every other note)."""
+    their own `lu mock <command>:` prefix, as for every other note)."""
     pairs = sorted({(e.condition, e.value) for e in expansions}, key=lambda p: p[1])
     listed = ", ".join(f"{name}={value}" for name, value in pairs)
     return (

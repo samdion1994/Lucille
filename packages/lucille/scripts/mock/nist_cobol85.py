@@ -2,14 +2,14 @@
 
 What LegacyLens "Create tests" does to each program of a load module, done
 to the NIST COBOL-85 validation suite: the runner's `tests` job scaffolds
-the suite (`lucille mock generate --scenarios all`), fills its expected values
-from a run (`lucille mock run --record-expectations`) and plays it
+the suite (`lu mock generate --scenarios all`), fills its expected values
+from a run (`lu mock run --record-expectations`) and plays it
 (`--json-report`); then "Run tests" plays the recorded suite again, and it
 must give the same result. Run this after a change to the generator, the
 refusal gates or the splicer, and compare the summary with the last one
 (examples/nist-cobol85/generated/README.md has the 2026-11-03 numbers).
 
-The programs as lucille cobol ships them (`examples/cobol/`) are the raw
+The programs as lu cobol ships them (`examples/cobol/`) are the raw
 population file entries: NIST's EXEC85 still has to substitute the X-cards
 (`XXXXX055` -> the printer file's name, `XXXXX084` -> a LABEL RECORDS
 value, ...) and drop the optional-code lines (a letter in column 7) before
@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 # X-card values, as GnuCOBOL's tests/cobol85/EXEC85.conf.in sets them. The
-# file names only have to be distinct: lucille mock mocks every file.
+# file names only have to be distinct: lu mock mocks every file.
 X_CARDS: dict[int, str] = {
     **{n: f'"XXXXX{n:03d}"' for n in range(1, 30)},
     30: '"INPUTQUEUE1"',
@@ -220,7 +220,7 @@ def write_pack(
         "entry": name,
         "program": f"src/{name}.CBL",
         "cut": f"tests/{name}.cut",
-        "generate": f"lucille mock generate src/{name}.CBL --scenarios all",
+        "generate": f"lu mock generate src/{name}.CBL --scenarios all",
         "record": record,
     }
     manifest = {

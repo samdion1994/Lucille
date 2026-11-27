@@ -1,4 +1,4 @@
-"""`lucille mock mutate`: mutation testing of a program against its suite."""
+"""`lu mock mutate`: mutation testing of a program against its suite."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
     )
     from lucille.mock.mutation.runner import run_mutation
 
-    pair = _resolve_program_and_cut("lucille mock mutate", args)
+    pair = _resolve_program_and_cut("lu mock mutate", args)
     if pair is None:
         return FINDINGS
     source_path, cut_path = pair
@@ -55,7 +55,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         ]
         if ignored:
             print(
-                f"lucille mock mutate: --list only lists mutants and would "
+                f"lu mock mutate: --list only lists mutants and would "
                 f"ignore {', '.join(ignored)} -- drop --list to run the "
                 f"mutation suite, or drop the other flag(s)"
             )
@@ -67,7 +67,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         return OK
 
     if args.jobs < 1:
-        print(f"lucille mock mutate: --jobs must be at least 1 (got {args.jobs})")
+        print(f"lu mock mutate: --jobs must be at least 1 (got {args.jobs})")
         return FINDINGS
 
     def on_progress(result: MutantResult) -> None:
@@ -99,10 +99,10 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         coverage_gate=args.coverage_gate,
     )
     for note in notes:
-        print(f"lucille mock mutate: {note}")
+        print(f"lu mock mutate: {note}")
     if problems or outcome is None:
         for problem in problems:
-            print(f"lucille mock mutate: {problem}")
+            print(f"lu mock mutate: {problem}")
         return FINDINGS
 
     print(format_console(outcome))
@@ -128,7 +128,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
             args.json_report,
             mutation_text,
         ):
-            print(f"lucille mock mutate: wrote JSON report -> {args.json_report}")
+            print(f"lu mock mutate: wrote JSON report -> {args.json_report}")
 
     score = outcome.score
     if not outcome.complete:
@@ -137,7 +137,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         # exiting 0 on it would let a dying container pass (or fail) a
         # gate on a number it made up (issue #347).
         print(
-            f"lucille mock mutate: {outcome.errors} mutant(s) could not be "
+            f"lu mock mutate: {outcome.errors} mutant(s) could not be "
             "evaluated because the Docker toolchain failed -- the score is "
             "incomplete; re-run once Docker is healthy"
         )
@@ -146,7 +146,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
         if outcome.score_below(args.fail_under):
             shown = "n/a" if score is None else f"{score * 100:.1f}%"
             print(
-                f"lucille mock mutate: mutation score {shown} is below "
+                f"lu mock mutate: mutation score {shown} is below "
                 f"--fail-under {args.fail_under}"
             )
             return FINDINGS
@@ -156,7 +156,7 @@ def _cmd_mutate(args: argparse.Namespace) -> int:
 def register_mutate(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock mutate` to the top-level parser."""
+    """Add `lu mock mutate` to the top-level parser."""
     mutate_parser = subparsers.add_parser(
         "mutate",
         help=(

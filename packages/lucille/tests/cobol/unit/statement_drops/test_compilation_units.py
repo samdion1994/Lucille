@@ -379,7 +379,7 @@ class TestCliExitCodes:
 
         from lucille.cobol.cli.parse import main
 
-        monkeypatch.setattr(_sys, "argv", ["lucille cobol", *argv])
+        monkeypatch.setattr(_sys, "argv", ["lu cobol", *argv])
         main()
 
     def test_parse_exits_nonzero_on_errored_parse(self, tmp_path, monkeypatch, capsys):

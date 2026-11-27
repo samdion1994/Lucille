@@ -14,7 +14,7 @@ process pool or per-file error handling:
 | Module | Entry points | Returns | Use when |
 |--------|--------------|---------|----------|
 | `src/lucille/cobol/batch.py` | `parse_files`, `parse_files_with_copybooks` | `list[BatchResult]`, one `ParseResult` (AST included) per file | the caller wants the trees |
-| `src/lucille/cobol/portfolio.py` (lucille.cobol.scan until R12; that alias was removed in 2.0.0) | `scan_files`, `scan_one`, `cross_file_clone_groups` | `ScanReport` of JSON-shaped analyzer report dicts | "grade this whole checkout" (`lucille cobol analyze --tree`) |
+| `src/lucille/cobol/portfolio.py` (lucille.cobol.scan until R12; that alias was removed in 2.0.0) | `scan_files`, `scan_one`, `cross_file_clone_groups` | `ScanReport` of JSON-shaped analyzer report dicts | "grade this whole checkout" (`lu cobol analyze --tree`) |
 
 `parse_files`, `parse_files_with_copybooks`, `BatchResult`, `scan_files`,
 `ScanOptions`, `ScanReport` and `cross_file_clone_groups` are also
@@ -220,7 +220,7 @@ Config: `lucille.toml`'s `limits:` section (`timeout_seconds`,
 `max_file_bytes`; `ProjectConfig.limits`, a `LimitDefaults`), see
 [docs/project-config.md](../../design/cobol/project-config.md). `lint` takes them as
 `--timeout` / `--max-file-bytes` (multi-file runs, #58), like `parse` and
-`scan`; `lucille mcp` reads them too, as defaults for its `--max-file-bytes` / `--file-timeout` (#42, see [mcp.md](mcp.md)). Pinned by `tests/cobol/unit/test_file_limits.py` (process-starting
+`scan`; `lu mcp` reads them too, as defaults for its `--max-file-bytes` / `--file-timeout` (#42, see [mcp.md](mcp.md)). Pinned by `tests/cobol/unit/test_file_limits.py` (process-starting
 tests marked `slow`). Its end-to-end tests run real parses under a 5 s
 timeout against a ~27 s program, so a machine loaded by parallel test runs
 cannot push the small programs past the deadline.
@@ -232,7 +232,7 @@ from lucille.cobol import scan_files, ScanOptions, cross_file_clone_groups
 
 report = scan_files(paths, ScanOptions(analyzers=("health", "redundancy")), workers=8)
 report.ok_files / report.failed_files          # list[FileScan]
-report.to_dict()                               # the `lucille cobol analyze --tree` document
+report.to_dict()                               # the `lu cobol analyze --tree` document
 groups = cross_file_clone_groups(report)       # across programs, not within one
 ```
 
@@ -434,7 +434,7 @@ contributes nothing.
   and would bury a sixteen-statement paragraph copy-pasted into two
   programs — the finding the feature exists for.
 
-Backs `lucille cobol analyze --tree` (`--analyzer`, `--clones`, `--min-clone-members`,
+Backs `lu cobol analyze --tree` (`--analyzer`, `--clones`, `--min-clone-members`,
 `--min-clone-statements`, `--workers`, `--glob`, `--files-from`; see
 [cli.md](cli.md)) and the COBOL Analyzer extension's Analyze Workspace.
 

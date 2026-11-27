@@ -1,10 +1,10 @@
 # Paragraph first, whole program second
 
-The order a lucille mock suite gets built in, and what to tell the
+The order a lu mock suite gets built in, and what to tell the
 developer at each step. `SKILL.md` has the short version; this is the
 loop in full.
 
-The loop itself is the same whatever mode you're in (`lucille mock skills
+The loop itself is the same whatever mode you're in (`lu mock skills
 mode`); the mode decides how much of it comes back to the developer.
 This file is written in `guided` terms -- the default. In `hands-on`,
 every command below waits for a yes first. In `hands-off`, the
@@ -41,7 +41,7 @@ CALL "X" WAS CALLED <n> TIMES`.
 ## 1. Build the checklist
 
 ```bash
-lucille cobol analyze program-flow PROGRAM.cbl
+lu cobol analyze program-flow PROGRAM.cbl
 ```
 
 JSON, and the fields that matter here:
@@ -70,7 +70,7 @@ then an end-to-end case through 0000-MAIN. Starting with
 ## 2. Scaffold once
 
 ```bash
-lucille mock generate PROGRAM.cbl --per-paragraph
+lu mock generate PROGRAM.cbl --per-paragraph
 ```
 
 (Plain `generate` is the data-driven mode: one case per scenario through
@@ -80,7 +80,7 @@ One `TESTCASE` per paragraph **that touches at least one boundary**,
 named `"<PARAGRAPH> boundaries: <categories>"`, each with placeholder
 mock bodies and every boundary reachable from that paragraph already
 mocked (an unmocked reachable boundary is a refusal, not a warning -- see
-`UNMOCKED_*` in `lucille mock explain --list`).
+`UNMOCKED_*` in `lu mock explain --list`).
 
 Two things to say out loud after this:
 
@@ -98,7 +98,7 @@ Never re-run plain `generate` over a `.cut` you've started editing -- it
 overwrites the output path silently. To add mocks to a file in progress:
 
 ```bash
-lucille mock generate PROGRAM.cbl --fill PROGRAM.cut
+lu mock generate PROGRAM.cbl --fill PROGRAM.cut
 ```
 
 `--fill` inserts only the `MOCK` blocks the file's existing cases are
@@ -120,7 +120,7 @@ the paragraph will actually see -- a realistic record, a status code, a
 **c. Lint.**
 
 ```bash
-lucille mock lint PROGRAM.cbl --cut PROGRAM.cut
+lu mock lint PROGRAM.cbl --cut PROGRAM.cut
 ```
 
 No Docker, no compile -- the fast inner loop. Every refusal `run` would
@@ -131,7 +131,7 @@ would insert).
 **d. Run that case alone.**
 
 ```bash
-lucille mock run PROGRAM.cbl --cut PROGRAM.cut --case "<the one case's name>"
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --case "<the one case's name>"
 ```
 
 `--case` takes the exact `TESTCASE` name and is repeatable; the suite
@@ -176,11 +176,11 @@ Don't start the next paragraph while this one is red.
 
 In order, and say which one you're doing:
 
-1. `lucille mock run ... --case "<name>" --trace` -- replays that one case's
+1. `lu mock run ... --case "<name>" --trace` -- replays that one case's
    executed path and the mocks that fired, in order. `--trace` requires
    exactly one `--case`. This is the fastest way to see a mock that never
    fired or a branch that went the other way.
-2. `lucille mock explain <CODE>` for any refusal code -- the catalogued
+2. `lu mock explain <CODE>` for any refusal code -- the catalogued
    meaning, rather than your paraphrase of the message.
 3. `--verbose` (prints the instrumented source path on a compile failure)
    and `--keep-sandbox` (keeps the sandbox for inspection) when the
@@ -198,7 +198,7 @@ In order, and say which one you're doing:
    paragraph is a reported finding, never a quietly relaxed assertion.
 6. **Where a confirmed program bug lives**: move the case that shows it,
    with its assertion unchanged, into a second suite of the same program,
-   `PROG.known-bugs.cut` beside the main one (lucille mock pairs
+   `PROG.known-bugs.cut` beside the main one (lu mock pairs
    `PROG.<topic>.cut` with `PROG.cbl` by name; elsewhere, give it a
    `PROGRAM` line). The main suite then stays green, which `mutate` and `report`
    need (mutation compares against a passing baseline), and the bug suite
@@ -222,8 +222,8 @@ TESTCASE "0000-MAIN runs end-to-end via its real entry point"
 ```
 
 ```bash
-lucille mock generate PROGRAM.cbl --fill PROGRAM.cut   # adds every MOCK the chain needs
-lucille mock run PROGRAM.cbl --cut PROGRAM.cut         # whole suite
+lu mock generate PROGRAM.cbl --fill PROGRAM.cut   # adds every MOCK the chain needs
+lu mock run PROGRAM.cbl --cut PROGRAM.cut         # whole suite
 ```
 
 What these cases are for -- assert on what a paragraph case *cannot* see:
@@ -247,9 +247,9 @@ Mechanics worth knowing:
   RETURN`/`XCTL`/`ABEND`, which runs its mock body and then ends the
   case (with `RESP(field)`, only while the field is still 0 -- set it in
   the mock to simulate a failed command) -- that's exactly what makes an end-to-end
-  case possible at all. A layout lucille mock can't neutralize soundly
+  case possible at all. A layout lu mock can't neutralize soundly
   refuses with `UNSUPPORTED_TERMINATOR_LAYOUT` instead of guessing;
-  `lucille mock explain UNSUPPORTED_TERMINATOR_LAYOUT` has the detail, and
+  `lu mock explain UNSUPPORTED_TERMINATOR_LAYOUT` has the detail, and
   the message itself usually names the safe rewrite.
 - `PERFORM <first> THRU <last>` is available when a program's entry
   paragraph doesn't perform everything -- a straight-line PROCEDURE
@@ -262,7 +262,7 @@ For data-driven scenario coverage on top of that, generate into a
 separate file and copy across the cases you want:
 
 ```bash
-lucille mock generate PROGRAM.cbl --with-data --seed 7 --scenarios branches -o scenarios.cut
+lu mock generate PROGRAM.cbl --with-data --seed 7 --scenarios branches -o scenarios.cut
 ```
 
 Each scenario case is itself a whole-program case (it `PERFORM`s the
@@ -274,8 +274,8 @@ scenario's own entry paragraph) with generated data and
 ## 5. Finish by testing the tests
 
 ```bash
-lucille mock run PROGRAM.cbl --cut PROGRAM.cut --coverage
-lucille mock mutate PROGRAM.cbl --cut PROGRAM.cut
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage
+lu mock mutate PROGRAM.cbl --cut PROGRAM.cut
 ```
 
 Coverage says which lines the suite reached; mutation says which changes

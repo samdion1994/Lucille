@@ -1,4 +1,4 @@
-# lucille mock — `PROVIDER` Parameterized Test Cases
+# lu mock — `PROVIDER` Parameterized Test Cases
 
 Date: 2026-07-20
 Status: proposed
@@ -172,7 +172,7 @@ single-row provider (no special-casing "1 row means don't rename").
 
 Its `.line` is set to that row's own `ROW` line (from
 `DataProvider.row_lines`), not the shared `TESTCASE` header — better for
-editor "jump to failing case" navigation (`lucille mock collect --json`,
+editor "jump to failing case" navigation (`lu mock collect --json`,
 the VS Code extension) than pointing every row at the same line.
 
 One consequence, documented rather than solved in v1: `--case "lookup
@@ -190,7 +190,7 @@ whole family with `--tag`.
   new, just more splice sites.
 - `TAGS` are copied onto every generated row unchanged, so `--tag`
   selection covers the whole family "for free."
-- `lucille mock generate` (scaffolding from static `.cbl` analysis) is
+- `lu mock generate` (scaffolding from static `.cbl` analysis) is
   unaffected — `PROVIDER` is purely a hand-authored `.cut` construct; a
   user can add it to a generated file afterward.
 

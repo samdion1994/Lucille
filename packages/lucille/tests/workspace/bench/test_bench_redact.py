@@ -1,4 +1,4 @@
-"""Privacy redaction tests for ``lucille bench --redact``."""
+"""Privacy redaction tests for ``lu bench --redact``."""
 
 from __future__ import annotations
 

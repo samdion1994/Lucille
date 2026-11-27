@@ -111,7 +111,7 @@ class FileFacts:
     recording_mode: str | None = None
     record_names: tuple[str, ...] = ()
     #: "FD" or "SD" -- an SD is a SORT/MERGE work file, not a file a program
-    #: OPENs; lucille mock refuses SORT/MERGE outright, and later phases key off
+    #: OPENs; lu mock refuses SORT/MERGE outright, and later phases key off
     #: this to mark such files ``unconstrained`` rather than mock-eligible.
     record_type: str = "FD"
 
@@ -354,7 +354,7 @@ class ProgramLayoutIndex:
                 raise ProgramLayoutError(f"{path}: not a regular file")
             raise ProgramLayoutError(f"{path}: no such file")
 
-        # Decoded as `lucille cobol parse` reads it (cp1252, EBCDIC records
+        # Decoded as `lu cobol parse` reads it (cp1252, EBCDIC records
         # detected); parse_cobol(path) would read UTF-8 (#367). A lossy
         # decode is a caveat of the bundle, so --strict sees it.
         decode_warnings: list[str] = []

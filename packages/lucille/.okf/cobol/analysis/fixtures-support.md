@@ -39,7 +39,7 @@ Phase 2 of program-scoped test-data generation (the `gen-fixtures` initiative
 PROCEDURE DIVISION and emits one `Boundary` per mockable statement, using the
 same `(category, key)` convention lucille mock's own `mock_surface` module uses
 -- two independent walks over the same AST that must agree on keys (the
-dependency direction is lucille mock -> lucille cobol, never the reverse; the
+dependency direction is lu mock -> lu cobol, never the reverse; the
 unique-prefix key algorithm and the non-interactive-ACCEPT-sources list are
 re-derived independently against that module's source, not imported).
 
@@ -922,7 +922,7 @@ records the env value at every `DISPLAY`/`WRITE` site; a field is reported
 only when every site saw the same known value *and* the env at the end of
 the entry paragraph (or where a STOP RUN / GOBACK ended the walk inside it)
 holds that value too. The second rule is there because the bundle's consumer
-checks it there: lucille mock PERFORMs the entry paragraph and runs every
+checks it there: lu mock PERFORMs the entry paragraph and runs every
 `EXPECT` after the PERFORM, so `MOVE 1 TO N3. DISPLAY N3. MOVE 2 TO N3.`
 used to give `N3 = 1` and a generated `EXPECT N3 TO BE 1` that failed on its
 first run; it now gives nothing. A change made only after the entry

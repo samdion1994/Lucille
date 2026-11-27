@@ -1,14 +1,14 @@
 """Regression test: the gen-fixtures initiative's worked example (Phase 9 of
 lucille cobol's design/cobol/plans/2026-08-02-program-data-generation-*.md).
 examples/fixtures/FIXTUREDEMO.cbl and FIXTUREDEMO.bundle.json are copied
-verbatim from the sibling lucille cobol repo's own examples/fixtures/ (see
+verbatim from the sibling lu cobol repo's own examples/fixtures/ (see
 that repo's own golden test, tests/regression/test_fixturedemo_golden.py) --
 FIXTUREDEMO.cut is generated here, from that exact checked-in bundle, and
 checked in as this repo's own golden.
 
 Deliberately loads the bundle from the checked-in JSON file rather than
 regenerating it via ProgramFixtureGenerator: this test's job is to pin
-lucille mock's OWN generator output, decoupled from whatever lucille cobol
+lucille mock's OWN generator output, decoupled from whatever lu cobol
 commit happens to be pinned in pyproject.toml at any given moment -- see
 --fixtures PATH's own reason for existing (dsl/generator.py's module
 docstring, .okf/cli.md's `generate` flow: "CI use, and it keeps the JSON
@@ -46,7 +46,7 @@ def _generate_cut_text() -> str:
 
     # The same ProgramContext `_cmd_generate` passes: without it the scaffold
     # emits no CAPTURE ARG lines (and no `*> STUB EXPECT` for them), so the
-    # text would silently diverge from what `lucille mock generate --fixtures`
+    # text would silently diverge from what `lu mock generate --fixtures`
     # actually writes -- which is what this golden pins.
     return scaffold_cut(
         result.ast.program_name,

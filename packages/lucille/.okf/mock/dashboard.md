@@ -1,21 +1,21 @@
 ---
 type: Module
 title: Web Dashboard
-description: lucille mock dashboard — a loopback-only static page that polls a read-only Docker toolchain health probe, lists and shows lucille mock report HTML pages, and verifies/installs the cobol-testing skills; plus the runtime.status probe behind it.
+description: lu mock dashboard — a loopback-only static page that polls a read-only Docker toolchain health probe, lists and shows lu mock report HTML pages, and verifies/installs the cobol-testing skills; plus the runtime.status probe behind it.
 tags: [cli, web, docker, runtime]
 timestamp: 2026-10-04T00:00:00Z
 ---
 
 # Overview
 
-`lucille mock dashboard` serves a small static web page on loopback that
+`lu mock dashboard` serves a small static web page on loopback that
 answers one question live: **is Docker running, and is the GnuCOBOL
-toolchain ready?** It is the eyes-version of what `lucille mock setup`
+toolchain ready?** It is the eyes-version of what `lu mock setup`
 already prints as text, minus the side effects.
 
-**`lucille mock doctor` (2026-09-15, `cli/doctor.py`)** is the terminal-native
+**`lu mock doctor` (2026-09-15, `cli/doctor.py`)** is the terminal-native
 equivalent: same `runtime.status.probe()`, no browser or HTTP server, plus
-two checks of its own (lucille cobol importability, which project config
+two checks of its own (lu cobol importability, which project config
 file this invocation would load). `--json` for scripting; exits 0 when
 ready, 1 otherwise -- where doctor's `ready` is "no check is `DOWN`" (a
 `WARN` such as a stopped container or a malformed config file still
@@ -25,7 +25,7 @@ starts anything, same as this page.
 See design/mock/2026-09-15-doctor-command-design.md.
 
 ```
-lucille mock dashboard [--port N] [--no-browser]
+lu mock dashboard [--port N] [--no-browser]
    │
    └─ web/server.py   ThreadingHTTPServer bound to 127.0.0.1
          ├─ GET /            -> web/static/index.html  (+ /app.js, /style.css)
@@ -116,7 +116,7 @@ and why (`toolchain.decision()`) — each with a state:
 | State | Meaning |
 |-------|---------|
 | `ok` | the step would succeed |
-| `warn` | the container exists but is stopped, or was created from a stale image tag — `lucille mock setup` fixes it |
+| `warn` | the container exists but is stopped, or was created from a stale image tag — `lu mock setup` fixes it |
 | `down` | the step would fail outright (daemon unreachable, image never built, container absent, cobc broken inside the image) |
 | `unknown` | an earlier step failed, so this one was never reached |
 
@@ -128,7 +128,7 @@ information.
 The `warn` states map exactly onto the two conditions `ensure_toolchain`
 step 3 repairs (stopped container -> `docker start`; container created
 from a different image tag -> `rm -f` + recreate), which is why the page
-tells the user to run `lucille mock setup` rather than offering a button.
+tells the user to run `lu mock setup` rather than offering a button.
 
 # JSON contract
 

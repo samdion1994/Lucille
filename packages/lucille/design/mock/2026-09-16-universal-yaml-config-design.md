@@ -2,13 +2,13 @@
 
 **Date:** 2026-09-16
 **Status:** implemented
-**Repos:** lucille cobol (the file format and reader), mocky-mock (this
+**Repos:** lu cobol (the file format and reader), mocky-mock (this
 document), cobol-analyzer (copybook paths in the editor)
 
 ## Problem
 
 A COBOL shop using all three tools configures the same project three times:
-`--copybook-path` on every `lucille cobol` and `lucille mock` invocation (or in
+`--copybook-path` on every `lu cobol` and `lu mock` invocation (or in
 `lucille.toml`), and `cobolAnalyzer.copybookPaths` in VS Code settings.
 The three drift, and a copybook that resolves on the command line fails to
 resolve in the editor — or worse, resolves to a different member.
@@ -21,7 +21,7 @@ file cannot by construction be read by the other two tools.
 ## Decision
 
 One file, `lucille.toml` (or `lucille.toml`), at the project root, read by all
-three. **The schema and the reader live in lucille cobol**, which is already a
+three. **The schema and the reader live in lu cobol**, which is already a
 hard dependency of this package — duplicating either here would create a
 second schema to keep in step with the first, and the two drifting is exactly
 what a single universal file exists to prevent.
@@ -33,7 +33,7 @@ project:            # shared by every tool
   copybook_path: [copybooks]
   seed: 42
 
-lucille mock:          # this CLI's own keys; overrides `project:`
+lu mock:          # this CLI's own keys; overrides `project:`
   test_root: tests
   ai_mode: guided
 ```
@@ -64,13 +64,13 @@ the normal monorepo shape work: a `lucille.toml` at the repo root and a
 
 `MockConfig.sources` lists every file that contributed, base first;
 `source` stays the file that had the last word, which is where
-`skills mode --set` would write. `lucille mock doctor` reports the whole chain,
+`skills mode --set` would write. `lu mock doctor` reports the whole chain,
 since reporting only the winner would leave the other file invisible — the
 exact question that check exists to answer.
 
 ## Version coordination
 
-`lucille.cobol.config` lands in lucille cobol 1.10. The dependency floor here is
+`lucille.cobol.config` lands in lu cobol 1.10. The dependency floor here is
 **deliberately not raised** for it: everything else in this package works on
 1.7.7, and a project that never writes a `lucille.toml` should not be forced to
 upgrade. `_universal_values()` soft-imports, and only when a `lucille.toml`

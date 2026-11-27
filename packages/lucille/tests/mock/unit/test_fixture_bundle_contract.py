@@ -14,7 +14,7 @@ initiative's own Phase 8 work found empirically -- .okf/log.md), not have
 its mismatch silently accepted here.
 
 The one documented exception is custprog/CUSTPROG.cbl, marked
-`xfail(strict=True)` below *on lucille cobol releases that cannot expand
+`xfail(strict=True)` below *on lu cobol releases that cannot expand
 `EXEC SQL INCLUDE`*: there it is lucille-mock-only on `(SQL, FETCH)` because
 `expand_copybooks()` had no equivalent of lucille mock's own
 `splicer/sqlca.py` DCLGEN `EXEC SQL INCLUDE <member>` resolver, so
@@ -34,7 +34,7 @@ from pathlib import Path
 from lucille.cobol.api import CopyStatementLexer
 from tests.cobol._builders import FAIL_FAST, parse
 
-#: True on a lucille cobol that expands ``EXEC SQL INCLUDE member END-EXEC``
+#: True on a lu cobol that expands ``EXEC SQL INCLUDE member END-EXEC``
 #: like ``COPY`` (2026-09-15 and later): its COPY lexer takes the
 #: ``sql_include`` switch the expander turns on.
 PARSER_EXPANDS_SQL_INCLUDE = (
@@ -99,7 +99,7 @@ PROGRAMS = [
                 "safely: `generate --with-data` emits a placeholder `MOCK "
                 'SQL "FETCH"` body via the lucille-mock-only-key fallback in '
                 "_bundle_mock_directives, and the resulting .cut passes "
-                "`lucille mock lint` clean. Extending lucille cobol's copybook "
+                "`lu mock lint` clean. Extending lucille cobol's copybook "
                 "expansion to handle EXEC SQL INCLUDE is a real but "
                 "separate preprocessing feature, out of scope for the "
                 "gen-fixtures initiative."

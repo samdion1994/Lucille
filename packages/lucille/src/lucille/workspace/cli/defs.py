@@ -43,12 +43,12 @@ def _build_defs_parser(subparsers: Subparsers) -> None:
         epilog=(
             "The kind is detected from the content; --kind overrides it.\n\n"
             "Examples:\n"
-            "  lucille defs BANKCSD.csd\n"
-            "  lucille defs ACCTSET.bms\n"
-            "  lucille defs BANKDDL.ddl --kind ddl\n"
-            "  lucille defs CUSTPSB.psb --strict\n"
-            "  lucille defs ACBGEN.acb --kind acb\n"
-            "  lucille defs --link *.dbd *.psb ACBGEN.acb --strict\n"
+            "  lu defs BANKCSD.csd\n"
+            "  lu defs ACCTSET.bms\n"
+            "  lu defs BANKDDL.ddl --kind ddl\n"
+            "  lu defs CUSTPSB.psb --strict\n"
+            "  lu defs ACBGEN.acb --kind acb\n"
+            "  lu defs --link *.dbd *.psb ACBGEN.acb --strict\n"
             "See also: dclgen-check --ddl FILE, ims-dli --psb FILE"
         ),
     )

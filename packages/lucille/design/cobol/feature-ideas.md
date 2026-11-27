@@ -31,7 +31,7 @@ for expanding sample coverage beyond the IBM-flavored NIST/shamrice corpora.
 
 > **Shipped** as `analysis/complexity.py` (`ComplexityAnalyzer`) and
 > `analysis/technical_debt.py` (`TechnicalDebtAnalyzer`), behind
-> `lucille cobol analyze complexity` and `lucille cobol analyze`. See `.okf/cobol/analysis.md`.
+> `lu cobol analyze complexity` and `lu cobol analyze`. See `.okf/cobol/analysis.md`.
 
 
 `analysis/program_flow/` already builds a CFG with typed edges and classified
@@ -40,13 +40,13 @@ paragraph/section (`edges - nodes + 2`) and a program-level maintainability
 score fall out of that graph almost for free — no new parsing needed, just a
 new report class consuming `flow_report.edges`. Pairs naturally with
 `DeadCodeAnalyzer` and `UnusedVariableAnalyzer` for a combined
-`lucille cobol analyze <file.cbl>` subcommand that flags "this paragraph has
+`lu cobol analyze <file.cbl>` subcommand that flags "this paragraph has
 complexity 40 and three PERFORM cycles" the way a modernization audit would.
 
 ## 3. Whole-codebase call graph and copybook dependency graph (M) — SHIPPED
 
 > **Shipped** as `analysis/codebase.py` (`CodebaseGraphBuilder`), behind
-> `lucille cobol analyze codebase-graph` with JSON/DOT/Mermaid output. See
+> `lu cobol analyze codebase-graph` with JSON/DOT/Mermaid output. See
 > `.okf/cobol/analysis.md`.
 
 
@@ -75,7 +75,7 @@ formatter that ignores comments is closer to M.
 ## 5. XREF / cross-reference report (S) — SHIPPED
 
 > **Shipped** as `analysis/xref.py` (`XrefAnalyzer`), behind
-> `lucille cobol analyze xref`, with per-reference roles and
+> `lu cobol analyze xref`, with per-reference roles and
 > `duplicate_declarations`. See `.okf/cobol/analysis.md`.
 
 
@@ -85,13 +85,13 @@ that reads/writes/PERFORMs it. `UnusedVariableAnalyzer` already builds most
 of the reference-collection machinery to answer "is this used at all" —
 extending it to record *where* (line numbers, statement kind: MOVE-source vs
 MOVE-target vs condition vs subscript) turns "unused" into "fully
-cross-referenced." Backs a `lucille cobol analyze xref <file.cbl>` subcommand and is a
+cross-referenced." Backs a `lu cobol analyze xref <file.cbl>` subcommand and is a
 common ask when onboarding someone to an unfamiliar program.
 
 ## 6. Copybook change-impact analysis (S, depends on idea 3) — SHIPPED
 
 > **Shipped** as `CopybookImpactAnalyzer` in `analysis/codebase.py`, behind
-> `lucille cobol analyze copybook-impact`, including transitive COPY chains. See
+> `lu cobol analyze copybook-impact`, including transitive COPY chains. See
 > `.okf/cobol/analysis.md`.
 
 
@@ -106,7 +106,7 @@ transitive nesting) is doable standalone against `parse_files_with_copybooks`.
 ## 7. Security/lint analyzer for EXEC SQL and EXEC CICS (M) — SHIPPED
 
 > **Shipped** as `analysis/sql_cics_lint.py` (`SqlCicsAnalyzer`), behind
-> `lucille cobol check sql-cics` and as the `sql-cics-check` lint rule. Two
+> `lu cobol check sql-cics` and as the `sql-cics-check` lint rule. Two
 > known gaps remain, recorded in `.okf/cobol/analysis.md`.
 
 
@@ -136,7 +136,7 @@ want.
 ## 9. Structural AST diff between two program versions (M) — SHIPPED
 
 > **Shipped** as `analysis/ast_diff.py` (`ProgramDiffer`), behind
-> `lucille cobol analyze diff`, with fingerprint-based rename matching. Contained
+> `lu cobol analyze diff`, with fingerprint-based rename matching. Contained
 > programs are not yet compared. See `.okf/cobol/analysis.md`.
 
 
@@ -162,7 +162,7 @@ and `pyproject.toml` change plus a discovery test.
 
 ## Shipped but never listed here
 
-**z/OS JCL front end** (`src/lucille/cobol/jcl/`, `lucille jcl analyze programs`) — card
+**z/OS JCL front end** (`src/lucille/cobol/jcl/`, `lu jcl analyze programs`) — card
 scanning, jobs/steps/DD statements, in-stream procedure expansion, and the
 `ddname -> dataset` binding a COBOL `SELECT ... ASSIGN TO` resolves through.
 Roughly 1,900 lines, and it reached `main` without ever appearing on this
@@ -176,7 +176,7 @@ program reads" is not. See `.okf/cobol/jcl.md`.
 # Batch 2 — 2026-09-17
 
 Everything below was added in one pass after re-reading both repos at
-`lucille cobol@bda94e7` and `cobol-analyzer@3e89db1`. Ideas 1-10 above are the
+`lu cobol@bda94e7` and `cobol-analyzer@3e89db1`. Ideas 1-10 above are the
 original list and keep their numbers; these continue it. Same rules: each entry
 names what already exists, the concrete hook point, and a size.
 
@@ -185,7 +185,7 @@ names what already exists, the concrete hook point, and a size.
 ### 11. Cross-program CALL interface checking (S/M) — SHIPPED
 
 > **Shipped** as `analysis/call_interface.py` (`CallInterfaceChecker`) behind
-> `lucille cobol check calls` (text, JSON or SARIF). See `.okf/cobol/analysis/codebase.md`.
+> `lu cobol check calls` (text, JSON or SARIF). See `.okf/cobol/analysis/codebase.md`.
 
 `LinkageChecker` correlates CALL ↔ ENTRY *within one source unit* only — its
 own docstring says so. `ProgramSignatureExtractor` already derives a callee's
@@ -200,7 +200,7 @@ because both halves are built and tested.
 ### 12. Field-level data lineage / def-use (M/L) — SHIPPED
 
 > **Shipped** as `analysis/field_lineage.py` (`FieldFlowAnalyzer`) and
-> `analysis/lineage_graph.py` (`LineageGraph`), behind `lucille cobol analyze lineage`,
+> `analysis/lineage_graph.py` (`LineageGraph`), behind `lu cobol analyze lineage`,
 > `field-impact` and `scan --analyzer lineage`. See `.okf/cobol/analysis/lineage.md`.
 
 Nothing answers "where does this field's value come from, and everywhere it
@@ -213,7 +213,7 @@ for 13 and 31 below. The biggest genuine capability gap in the analysis suite.
 ### 13. Field-widening impact check (M, depends on 12) — SHIPPED
 
 > **Shipped** as `analysis/field_widening.py` (`FieldWideningAnalyzer`) behind
-> `lucille cobol check widen FIELD PATH... --to PIC`: truncations along every
+> `lu cobol check widen FIELD PATH... --to PIC`: truncations along every
 > forward path (new vs. already-present), narrowing feeders, shifted layouts,
 > REDEFINES and group overlays, and the file / CALL / LINKAGE interfaces the
 > record crosses, and every DB2 column the value is stored in (named, not
@@ -272,7 +272,7 @@ front of the mainframe" project, and it is a serializer over data already
 computed. The same machinery gives **copybook → SQL DDL**, which is
 `DclgenChecker` run backwards.
 
-### 18. `lucille cobol convert` — data file migration in one command (S)
+### 18. `lu cobol convert` — data file migration in one command (S)
 
 `decoding.py` reads a real EBCDIC / COMP-3 / RDW record image and
 `encoding.py` writes one, but the CLI exposes only `decode` → csv/json/hex. A
@@ -292,7 +292,7 @@ is currently answered with grep.
 
 ## Documentation — the deliverable nobody emits
 
-### 20. `lucille cobol doc <file.cbl>` — a generated program specification (M)
+### 20. `lu cobol doc <file.cbl>` — a generated program specification (M)
 
 Every analyzer returns JSON for machines; there is no Markdown or HTML output
 anywhere in the CLI. A doc subcommand assembling what already exists — program
@@ -306,7 +306,7 @@ webview.
 
 
 > **Shipped** as `analysis/business_rules.py` (`BusinessRuleExtractor`) and
-> `lucille cobol analyze business-rules`. Built on the AST directly rather than on
+> `lu cobol analyze business-rules`. Built on the AST directly rather than on
 > `constraints.py`, which only models conditions on boundary-fed fields and
 > would miss rules on computed WORKING-STORAGE items. See `.okf/cobol/analysis.md`.
 
@@ -332,7 +332,7 @@ than by design doc.
 `encoding.py`'s byte-level behavior was verified against GnuCOBOL by hand. A CI
 lane that compiles a sample, runs it against generated fixtures and compares
 makes the generator stack self-checking rather than trusting one manual pass.
-lucille mock already runs GnuCOBOL in Docker, so the runner exists in the family.
+lu mock already runs GnuCOBOL in Docker, so the runner exists in the family.
 
 ## Scale and ops
 
@@ -348,7 +348,7 @@ checkout. Key on `(path, mtime, size, analyzer set, parser version)` → cached
 report dicts. On a 5,000-program estate this is the difference between a coffee
 break and a keystroke.
 
-### 25. `lucille cobol serve` — a resident process (M)
+### 25. `lu cobol serve` — a resident process (M)
 
 The extension spawns the CLI per save and per command. A long-lived process
 holding parsed ASTs removes that cost, and is the stepping stone to 16 (same
@@ -370,7 +370,7 @@ break.
 ### 27. IMS PSB / DBD front end (M) — PARTLY SHIPPED
 
 > **Partly shipped**: `lucille.defs` (formerly `lucille.cobol.definitions`) parses PSBs and DBDs
-> (`lucille defs`), and `ims-dli --psb FILE`
+> (`lu defs`), and `ims-dli --psb FILE`
 > (`analysis/ims_psb_check.py`) maps PCB parameters and `EXEC DLI PCB(n)` to
 > the PSB when the I/O PCB's place is certain, and reports SSAs naming a
 > segment with no SENSEG and functions the PROCOPT does not allow. Still
@@ -428,7 +428,7 @@ handed it.
 
 ### 30. An agent-shaped MCP server (S/M) — SHIPPED
 
-> **Shipped** as `src/lucille/workspace/agent/` (`lucille mcp`, the `[mcp]` extra):
+> **Shipped** as `src/lucille/workspace/agent/` (`lu mcp`, the `[mcp]` extra):
 > question-shaped tools, `file:line` on every fact, and a closed-vocabulary
 > caveats envelope. See `docs/cobol/mcp-server.md` and `.okf/cobol/mcp.md`.
 
@@ -445,7 +445,7 @@ better answer. Nothing MCP-related exists in either repo today.
 > **Shipped** as the MCP server's `slice` tool (`mcp/slicing.py`). There is no
 > `slice` CLI subcommand.
 
-`lucille cobol analyze slice --field CUST-BAL --direction backward` → only the
+`lu cobol analyze slice --field CUST-BAL --direction backward` → only the
 statements that can affect that field, with their paragraph context. A
 20,000-line program does not fit in any useful working context, and truncation
 is what makes models hallucinate about COBOL specifically. Slicing converts
@@ -454,7 +454,7 @@ feature on this list, and the flagship consumer of 12.
 
 ### 32. Structure-aware chunking for retrieval (S)
 
-`lucille cobol chunks`: paragraph/section-bounded chunks with copybooks already
+`lu cobol chunks`: paragraph/section-bounded chunks with copybooks already
 expanded, each carrying its xref neighbourhood, callers, and the data items it
 touches, under a stable id. Sliding-window chunking is uniquely wrong for
 COBOL — a paragraph's meaning lives in a DATA DIVISION entry 4,000 lines above
@@ -463,7 +463,7 @@ leave embedding to the consumer, so the zero-dependency rule holds.
 
 ### 33. A typed query surface (M)
 
-`lucille cobol query` over xref + codebase graph + JCL. Models are reliable at
+`lu cobol query` over xref + codebase graph + JCL. Models are reliable at
 writing a query against a documented schema and unreliable at reading source to
 answer the same question. "Which programs write the dataset this job creates"
 becomes one tool call with a checkable answer instead of a plausible guess.
@@ -479,7 +479,7 @@ raw source and hope.
 ### 35. Fixture bundles as an equivalence oracle for AI-written migrations (M/L)
 
 The pieces exist across the family: `gen-fixtures` produces seeded scenarios
-with expectations, and lucille mock already runs GnuCOBOL in Docker. Wire them
+with expectations, and lu mock already runs GnuCOBOL in Docker. Wire them
 into: run the COBOL program and the model-generated Java/Python against the
 *same* fixture rows, diff the outputs field by field. That turns "the AI
 rewrote this program" from a leap of faith into a test result. Strategically
@@ -540,7 +540,7 @@ the rule's *name* is the model's, and every rule cites its lines.
 
 A skill that teaches an agent working in a COBOL checkout which subcommand
 answers which question (`scan` vs `lint` vs `xref` vs `slice`), and to cite
-`file:line` and read the caveats before asserting. Precedent: lucille mock already
+`file:line` and read the caveats before asserting. Precedent: lu mock already
 ships one.
 
 ### 42. An eval corpus you already own (S/M)
@@ -597,7 +597,7 @@ on the list. What remains from the original ten is **1** (dialect classes),
 In the order I would do them next:
 
 1. **8** (`gen-fixtures --emit-test`) — the cheapest closed loop left: bundles
-   already carry exact expectations, and lucille mock already runs them.
+   already carry exact expectations, and lu mock already runs them.
 2. **38** (caveat envelope) — the MCP server has one; the CLI reports still
    differ in shape. About a day, felt everywhere.
 3. **35** (fixtures as an equivalence oracle) — the strategic bet: it is what

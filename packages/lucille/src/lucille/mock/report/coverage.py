@@ -447,7 +447,7 @@ def format_coverage_console(
 ) -> str:
     """The human-readable coverage report.
 
-    When `original` is supplied (which every `lucille mock run --coverage`
+    When `original` is supplied (which every `lu mock run --coverage`
     invocation does), the ORIGINAL .cbl's own numbers lead and its own
     uncovered lines are what get listed -- that is the number a reader can
     act on. The instrumented sandbox copy's number is still printed, once,
@@ -463,23 +463,23 @@ def format_coverage_console(
     have."""
     if original is None:
         lines = [
-            f"lucille mock run: coverage: {report.percentage:.2f}% lines executed "
+            f"lu mock run: coverage: {report.percentage:.2f}% lines executed "
             f"({report.total_covered}/{report.total_executable}) in {source_name}"
         ]
         if report.uncovered_lines:
-            lines.append("lucille mock run: coverage: uncovered lines:")
+            lines.append("lu mock run: coverage: uncovered lines:")
             for uncovered in report.uncovered_lines:
                 lines.append(f"  {uncovered.line_number}: {uncovered.text}")
         return "\n".join(lines)
 
     shown_program = program_name or "the original program"
     lines = [
-        f"lucille mock run: coverage: {original.percentage:.2f}% of "
+        f"lu mock run: coverage: {original.percentage:.2f}% of "
         f"{shown_program}'s own lines executed "
         f"({original.total_covered}/{original.total_executable})"
     ]
     if original.uncovered_lines:
-        lines.append(f"lucille mock run: coverage: uncovered lines in {shown_program}:")
+        lines.append(f"lu mock run: coverage: uncovered lines in {shown_program}:")
         for uncovered in original.uncovered_lines:
             lines.append(f"  {uncovered.line_number}: {uncovered.text}")
     # The injected lines can pull the sandbox figure either way: driver
@@ -494,7 +494,7 @@ def format_coverage_console(
     else:
         direction = "different in composition"
     lines.append(
-        f"lucille mock run: coverage: (instrumented sandbox copy {source_name}: "
+        f"lu mock run: coverage: (instrumented sandbox copy {source_name}: "
         f"{report.percentage:.2f}%, {report.total_covered}/"
         f"{report.total_executable} -- {direction} because it also counts "
         f"lucille mock's own injected dispatch/driver lines; the figure above "

@@ -31,7 +31,7 @@
       "args": [
         "--from",
         "${PLUGIN_ROOT}/packages/lucille[mcp]",
-        "lucille",
+        "lu",
         "mcp",
         "--root",
         "."

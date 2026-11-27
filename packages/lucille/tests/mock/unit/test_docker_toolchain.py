@@ -165,7 +165,7 @@ def test_other_containers_is_empty_when_docker_cannot_list(cli_missing):
 def test_docker_context_dockerfile_is_bundled_under_the_package():
     """Regression test for a real bug: the Dockerfile must live under
     src/lucille/mock/runtime/docker/, not repo-root docker/, so it ships inside the
-    wheel and `lucille mock setup` doesn't FileNotFoundError under a real `uv
+    wheel and `lu mock setup` doesn't FileNotFoundError under a real `uv
     tool install` (no sibling checkout, no editable install)."""
     from lucille.mock.runtime import docker_toolchain as dt
 

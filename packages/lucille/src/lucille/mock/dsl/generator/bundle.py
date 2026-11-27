@@ -80,13 +80,13 @@ def _bundle_directive_for(
 ) -> tuple[list[str], CallCountOverride | None] | None:
     """The full `MOCK ... END-MOCK` (or `MOCK ... ROWS ... END-MOCK`) block
     for one scenario's boundary fixture, or None if this (category, key)
-    has no matching lucille mock boundary site (already reported by
+    has no matching lu mock boundary site (already reported by
     `_warn_on_key_mismatch`). Also returns a `CallCountOverride` when this
     fixture's downgrade also changes its real call count (see that
     class's own docstring) -- `None` when the bundle's original tier-1
     `call_count` expectation still holds.
 
-    `placeholder_keys` (`lucille mock generate --placeholder CATEGORY:KEY`,
+    `placeholder_keys` (`lu mock generate --placeholder CATEGORY:KEY`,
     repeatable) names fixtures whose body should be DOWNGRADED to strip
     the seeded data while KEEPING any loop-termination machinery that
     data drove -- checked against the fixture's own `(category, key)`
@@ -413,7 +413,7 @@ def _bundle_directive_for_group(
     target_paragraph: str | None = None,
 ) -> tuple[list[str], CallCountOverride | None] | None:
     """Like `_bundle_directive_for`, but for every fixture that resolves
-    to the SAME physical lucille mock `BoundarySite` (only possible for
+    to the SAME physical lu mock `BoundarySite` (only possible for
     STATUS_ONLY -- a multi-file `OPEN`/`CLOSE` is one physical statement
     even though lucille cobol's `BoundaryInventoryAnalyzer` reports one
     `Boundary` per file, see `_mock_boundary_keys`). Declaring a
@@ -435,7 +435,7 @@ def _bundle_directive_for_group(
     exists to catch, made worse by staying silent instead.
 
     A group holding any non-STATUS_ONLY fixture is not a multi-file
-    statement: it is several statements on one file that lucille mock mocks
+    statement: it is several statements on one file that lu mock mocks
     as one site (a priming READ plus the READ inside the loop). Those
     render from the first fixture alone, whose rows end the loop; merging
     them as status-only left the READ mock empty and the loop endless."""
@@ -485,7 +485,7 @@ def _target_paragraph(scenario: Scenario) -> str | None:
 
 
 def _pinned_fields(scenario: Scenario) -> frozenset[str]:
-    """Leaf names (uppercased) of the fields lucille cobol pinned to reach
+    """Leaf names (uppercased) of the fields lu cobol pinned to reach
     the branch `scenario` is named for (`verification.fields`): their
     generated values are the point of the scenario and are never replaced
     by a success default. Empty for the happy path."""

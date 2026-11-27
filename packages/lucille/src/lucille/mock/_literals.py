@@ -3,7 +3,7 @@
 cobc compiles the instrumented copy `-free`, where a source line over 512
 bytes is truncated. The driver, the injector and the refusal gate's
 MOCK_LINE_TOO_LONG check all need the same answer to "how would this line
-be split", so it lives here, in a leaf module with no lucille mock imports:
+be split", so it lives here, in a leaf module with no lu mock imports:
 anything may use it without joining an import cycle."""
 
 from __future__ import annotations

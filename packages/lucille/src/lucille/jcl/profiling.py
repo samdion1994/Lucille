@@ -2,7 +2,7 @@
 
 :class:`ProfilerContext` here resets an outer ``tracemalloc`` session's peak
 at entry by default, so the peak memory ``parse_jcl(enable_profiling=True)``
-and ``lucille jcl ... --profile`` report is the parse's own (issue #131). CPU
+and ``lu jcl ... --profile`` report is the parse's own (issue #131). CPU
 time comes from :func:`os.times`; psutil is not needed.
 """
 

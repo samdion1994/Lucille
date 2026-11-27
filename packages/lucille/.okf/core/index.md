@@ -29,7 +29,7 @@ stay with their language until a second language needs the same thing.
 | Page | Covers |
 |---|---|
 | [config.md](config.md) | `lucille.core.config`: `lucille.toml` discovery, `ProjectFile`, `resolve()`, `migrate` |
-| [modules.md](modules.md) | `lines`, `errors`, `ast`, `location`, `recovery`, `severity`, `exit_codes`, `paths`, `discovery`, `isolated` (the worker pool, #58), `state` (per-user layout and `lucille cache`, #66), `profiling` |
+| [modules.md](modules.md) | `lines`, `errors`, `ast`, `location`, `recovery`, `severity`, `exit_codes`, `paths`, `discovery`, `isolated` (the worker pool, #58), `state` (per-user layout and `lu cache`, #66), `profiling` |
 | [output.md](output.md) | `lucille.core.output` (`Format`, `render`, `emit`) and `lucille.core.output.sarif` |
 | [cli-flags.md](cli-flags.md) | `lucille.core.cli_flags`: the shared flag builders and deprecated aliases |
 | [testing.md](testing.md) | `tests/core/` and the coverage floor |

@@ -1,8 +1,8 @@
-"""The `lucille mock` argument parser.
+"""The `lu mock` argument parser.
 
 `build_parser` creates the top-level parser and asks each subcommand
 module in `cli/commands/` to add its own subparser (`register_<name>`),
-in the order `lucille mock --help` lists them. Each command's flags live
+in the order `lu mock --help` lists them. Each command's flags live
 next to its handler; this module holds only the top-level parser and the
 help polish applied to all of them."""
 
@@ -63,7 +63,7 @@ commands, grouped by how often you'll reach for them:
   Reporting:
     report     one HTML/JSON report: every step, a proof level per test
     journal    record an assistant's step for the report's timeline
-    clean      remove the reports and saved results lucille mock wrote
+    clean      remove the reports and saved results lu mock wrote
 
   Advanced:
     mutate     mutation-test a program against its .cut suite
@@ -77,15 +77,15 @@ commands, grouped by how often you'll reach for them:
     datasets   write every dataset a program or JCL job reads, from its copybooks
 
 Quick start:
-  lucille mock doctor                     is GnuCOBOL ready?
-  lucille mock init PROG.cbl              a first .cut suite with real assertions
-  lucille mock run PROG.cbl               run PROG.cut beside it
-  lucille mock run                        every .cut suite under this folder
-  lucille mock lint PROG.cbl              static checks only, no Docker
+  lu mock doctor                     is GnuCOBOL ready?
+  lu mock init PROG.cbl              a first .cut suite with real assertions
+  lu mock run PROG.cbl               run PROG.cut beside it
+  lu mock run                        every .cut suite under this folder
+  lu mock lint PROG.cbl              static checks only, no Docker
 
 Toolchain: commands that compile use GnuCOBOL on this machine: the tree in
 LUCILLE_MOCK_GNUCOBOL_HOME, else a GnuCOBOL 3.2 or later cobc on PATH (an
-older or -dev/-rc one is ignored), else the one 'lucille mock setup' downloads where
+older or -dev/-rc one is ignored), else the one 'lu mock setup' downloads where
 this lucille pins one (none yet: install GnuCOBOL 3.2). LUCILLE_MOCK_TOOLCHAIN=docker uses the hardened lucille-cobc
 Docker container instead (auto, the default, is native when a GnuCOBOL is
 found or can be downloaded here, else Docker).
@@ -94,7 +94,7 @@ Defaults: the nearest lucille.toml (or pyproject.toml [tool.lucille.mock])
 and lucille.toml, searched from this folder up, supply copybook paths,
 test_root and per-command defaults; flags always win.
 
-Run 'lucille mock <command> --help' for a command's own options.
+Run 'lu mock <command> --help' for a command's own options.
 """
 
 
@@ -108,7 +108,7 @@ _GROUPED_COMMANDS = tuple(
 
 
 class _TopLevelParser(argparse.ArgumentParser):
-    """`lucille mock` itself: the commands are listed once, grouped (the
+    """`lu mock` itself: the commands are listed once, grouped (the
     epilog), not a second time as argparse's flat `{setup,init,...}`
     block. Only the help screen changes; the subparsers action keeps
     every choice."""
@@ -156,16 +156,16 @@ class _WrapDescriptionRawEpilog(argparse.HelpFormatter):
 _COMMAND_EXAMPLES = {
     "init": """\
 examples:
-  lucille mock init PROG.cbl
-  lucille mock init PROG.cbl --copybook-path ./copybooks
+  lu mock init PROG.cbl
+  lu mock init PROG.cbl --copybook-path ./copybooks
 """,
     "run": """\
 examples:
-  lucille mock run PROG.cbl                     PROG.cut beside it
-  lucille mock run PROG.cbl --cut tests/PROG.happy.cut
-  lucille mock run                              every .cut under this folder
-  lucille mock run PROG.cbl --case "valid customer" --junit-xml junit.xml
-  lucille mock run PROG.cbl --coverage-fail-under 80
+  lu mock run PROG.cbl                     PROG.cut beside it
+  lu mock run PROG.cbl --cut tests/PROG.happy.cut
+  lu mock run                              every .cut under this folder
+  lu mock run PROG.cbl --case "valid customer" --junit-xml junit.xml
+  lu mock run PROG.cbl --coverage-fail-under 80
 
 exit codes:
   0  every selected test case passed
@@ -175,9 +175,9 @@ exit codes:
 """,
     "lint": """\
 examples:
-  lucille mock lint PROG.cbl
-  lucille mock lint PROG.cut
-  lucille mock lint                             every .cut under this folder
+  lu mock lint PROG.cbl
+  lu mock lint PROG.cut
+  lu mock lint                             every .cut under this folder
 
 exit codes:
   0  no problems found
@@ -185,8 +185,8 @@ exit codes:
 """,
     "generate": """\
 examples:
-  lucille mock generate PROG.cbl                PROG.cut with empty mock bodies
-  lucille mock generate PROG.cbl --with-data    generated rows in the mocks
+  lu mock generate PROG.cbl                PROG.cut with empty mock bodies
+  lu mock generate PROG.cbl --with-data    generated rows in the mocks
 """,
 }
 
@@ -226,7 +226,7 @@ def _tidy_metavar(option: argparse.Action) -> None:
         option.metavar = "SECONDS"
 
 
-PROG = "lucille mock"
+PROG = "lu mock"
 
 
 def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
@@ -288,7 +288,7 @@ def _add_config_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def command_help() -> dict[str, str]:
-    """`{command: one-line help}` of every `lucille mock` command, in help
+    """`{command: one-line help}` of every `lu mock` command, in help
     order."""
     for action in build_parser()._actions:
         if isinstance(action, argparse._SubParsersAction):

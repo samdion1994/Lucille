@@ -64,53 +64,53 @@ class _Recorder:
         (
             ["cobol", "parse", "a.cbl"],
             "lucille.cobol.api",
-            (["parse", "a.cbl"], "lucille cobol"),
+            (["parse", "a.cbl"], "lu cobol"),
         ),
         (
             ["jcl", "analyze", "steps", "j"],
             "lucille.jcl.api",
-            (["analyze", "steps", "j"], "lucille jcl"),
+            (["analyze", "steps", "j"], "lu jcl"),
         ),
         (
             ["jcl", "analyze", "steps", "-o", "out.json", "j.jcl"],
             "lucille.jcl.api",
-            (["analyze", "steps", "-o", "out.json", "j.jcl"], "lucille jcl"),
+            (["analyze", "steps", "-o", "out.json", "j.jcl"], "lu jcl"),
         ),
         (
             ["jcl", "deps", "--json", "-o", "o", "j.jcl"],
             "lucille.jcl.api",
-            (["deps", "--json", "-o", "o", "j.jcl"], "lucille jcl"),
+            (["deps", "--json", "-o", "o", "j.jcl"], "lu jcl"),
         ),
         (
             ["jcl", "lint", "--proc-path", "p", "j.jcl"],
             "lucille.jcl.api",
-            (["lint", "--proc-path", "p", "j.jcl"], "lucille jcl"),
+            (["lint", "--proc-path", "p", "j.jcl"], "lu jcl"),
         ),
         (
             ["asm", "deps", "a.asm"],
             "lucille.asm.api",
-            (["deps", "a.asm"], "lucille asm"),
+            (["deps", "a.asm"], "lu asm"),
         ),
         (
             ["pl1", "deps", "p.pli"],
             "lucille.pl1.api",
-            (["deps", "p.pli"], "lucille pl1"),
+            (["deps", "p.pli"], "lu pl1"),
         ),
-        (["mock", "run", "x"], "lucille.mock.api", (["run", "x"], "lucille mock")),
+        (["mock", "run", "x"], "lucille.mock.api", (["run", "x"], "lu mock")),
         (
             ["jcl", "analyze", "programs", "j.jcl"],
             "lucille.cobol.api",
-            (["jcl", "analyze", "programs", "j.jcl"], "lucille"),
+            (["jcl", "analyze", "programs", "j.jcl"], "lu"),
         ),
-        (["config", "x"], "lucille.cobol.api", (["config", "x"], "lucille")),
-        (["ask", "x"], "lucille.cobol.api", (["ask", "x"], "lucille")),
-        (["init", "x"], "lucille.cobol.api", (["init", "x"], "lucille")),
-        (["defs", "x"], "lucille.cobol.api", (["defs", "x"], "lucille")),
-        (["mcp", "--root", "x"], "lucille.mcp.api", (["--root", "x"], "lucille mcp")),
+        (["config", "x"], "lucille.cobol.api", (["config", "x"], "lu")),
+        (["ask", "x"], "lucille.cobol.api", (["ask", "x"], "lu")),
+        (["init", "x"], "lucille.cobol.api", (["init", "x"], "lu")),
+        (["defs", "x"], "lucille.cobol.api", (["defs", "x"], "lu")),
+        (["mcp", "--root", "x"], "lucille.mcp.api", (["--root", "x"], "lu mcp")),
         (
             ["bench", "repo", "--quick"],
             "lucille.workspace.api",
-            (["repo", "--quick"], "lucille bench"),
+            (["repo", "--quick"], "lu bench"),
         ),
     ],
 )
@@ -140,7 +140,7 @@ def test_the_language_exit_code_is_returned_unchanged(
 def test_top_help_and_bare_invocation(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--help"]) == 0
     out = capsys.readouterr().out
-    assert "usage: lucille <command>" in out
+    assert "usage: lu <command>" in out
     for name in [*controller.GROUPS, *controller.TOP]:
         assert name in out
     assert main([]) == 2
@@ -157,7 +157,7 @@ def test_group_help_lists_the_language_verbs(
 ) -> None:
     assert main([group, "--help"]) == 0
     out = capsys.readouterr().out
-    assert f"usage: lucille {group} <verb>" in out
+    assert f"usage: lu {group} <verb>" in out
     verbs = controller.command_help(group)
     assert verbs
     for words, text in verbs.items():
@@ -196,11 +196,11 @@ def test_old_commands_are_not_installed() -> None:
 
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     scripts = tomllib.loads(pyproject.read_text())["project"]["scripts"]
-    assert scripts == {"lucille": "lucille.cli:run"}
+    assert scripts == {"lu": "lucille.cli:run"}
 
 
 def test_run_exits_with_main_s_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("sys.argv", ["lucille", "--version"])
+    monkeypatch.setattr("sys.argv", ["lu", "--version"])
     with pytest.raises(SystemExit) as exc:
         controller.run()
     assert exc.value.code == 0
@@ -269,7 +269,7 @@ def test_jcl_analyze_programs_runs_through_cobol(
     sources: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["jcl", "analyze", "programs", "--help"]) == 0
-    assert "usage: lucille jcl analyze programs" in capsys.readouterr().out
+    assert "usage: lu jcl analyze programs" in capsys.readouterr().out
     assert main(["jcl", "analyze", "programs", str(sources["jcl"])]) == 0
     assert "MAINPGM" in capsys.readouterr().out
 
@@ -315,14 +315,14 @@ def test_pl1_flags_after_the_verb(
 
 def test_mock_help_runs(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["mock", "doctor", "--help"]) == 0
-    assert "lucille mock doctor" in capsys.readouterr().out
+    assert "lu mock doctor" in capsys.readouterr().out
 
 
 def test_prog_names_in_usage(capsys: pytest.CaptureFixture[str]) -> None:
     main(["jcl", "lint", "--help"])
-    assert "lucille jcl lint" in capsys.readouterr().out
+    assert "lu jcl lint" in capsys.readouterr().out
     main(["cobol", "analyze", "dead-code", "--help"])
-    assert "lucille cobol analyze dead-code" in capsys.readouterr().out
+    assert "lu cobol analyze dead-code" in capsys.readouterr().out
 
 
 def test_jcl_deps_walks_if_blocks(
@@ -350,7 +350,7 @@ def test_help_moves_no_mock_state(tmp_path: Path) -> None:
     assert not (tmp_path / ".lucille" / "mock").exists()
 
 
-# -- lucille config migrate (lucille.core.config.migrate_command) -------------------
+# -- lu config migrate (lucille.core.config.migrate_command) -------------------
 
 
 def test_config_migrate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

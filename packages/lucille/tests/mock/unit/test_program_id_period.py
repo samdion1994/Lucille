@@ -1,7 +1,7 @@
 """`PROGRAM-ID. NAME` with no closing period (2026-11-16 batch: three
-programs refused with "the AST is missing content", although lucille cobol
+programs refused with "the AST is missing content", although lu cobol
 had only tolerated the missing period). IBM compiles it; GnuCOBOL does not,
-so lucille mock adds the period to the copy it splices."""
+so lu mock adds the period to the copy it splices."""
 
 from pathlib import Path
 

@@ -2,7 +2,7 @@
 type: Module
 title: Program Fixtures
 description: The gen-fixtures program-scoped test-data stack in generators/ — ProgramLayoutIndex (data/program_layout.py), ProgramFixtureGenerator and the FixtureBundle shapes (program_fixtures.py, data/bundle.py), scenario-mode generation, self-verification (verification.py), path conditions, call_count/field_equals expectations, and ScenarioPlanner (scenarios.py).
-tags: [generators, fixtures, gen-fixtures, program-layout, scenarios, verification, expectations, bundle, lucille mock]
+tags: [generators, fixtures, gen-fixtures, program-layout, scenarios, verification, expectations, bundle, lu mock]
 timestamp: 2026-11-24T00:00:00Z
 ---
 
@@ -83,7 +83,7 @@ naturally returns every variant.
 **FD vs SD.** The parser also tags `fd_record_type` (`"FD"` or `"SD"`). An SD
 is a SORT/MERGE work file, not a file a program `OPEN`s;
 `FileFacts.record_type` surfaces it so a later phase can mark it
-`unconstrained` instead of mock-eligible (lucille mock refuses SORT/MERGE
+`unconstrained` instead of mock-eligible (lu mock refuses SORT/MERGE
 outright).
 
 **`FileFacts`** merges two independent parses by uppercased file name: the
@@ -244,7 +244,7 @@ seed=...)` (and `_from_file`), Phase 6: `mode="happy"` routes straight to
 `ScenarioPlanner` internally and turn every `PlannedScenario` into a real
 `Scenario` with populated fixtures. The happy-path scenario from `generate()`
 (same seed) is always prepended, so a program with no targetable arm still
-gets one scenario rather than an empty bundle (lucille mock `generate
+gets one scenario rather than an empty bundle (lu mock `generate
 --with-data` fails on an empty one).
 
 ```python

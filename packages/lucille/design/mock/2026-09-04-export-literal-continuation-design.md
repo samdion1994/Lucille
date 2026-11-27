@@ -7,7 +7,7 @@ fail-closed. This note covers the second wrapping path added on 2026-09-04.
 
 ## The report
 
-`lucille mock export` on a real 52-boundary program (`DTBC7D01.cbl`) refused
+`lu mock export` on a real 52-boundary program (`DTBC7D01.cbl`) refused
 with 52 `COLUMN_OVERFLOW` problems. Fifty were the documented,
 user-fixable trigger: `.cut` MOCK body text that `injector.py` re-indents
 by 19 columns when splicing it in, shortened by hand in the `.cut` file.
@@ -118,7 +118,7 @@ literal", which is no longer the remedy.
   overflow warnings under `-Wcolumn-overflow`. The same generator is the
   standing zero-dependency guard in
   `tests/unit/test_mainframe_export.py::test_continuation_round_trips_under_randomized_shapes`.
-- The reported program's shape end-to-end: `lucille mock export` on a
+- The reported program's shape end-to-end: `lu mock export` on a
   `DEBUT-/FIN-WORKING-STORAGE` fixture now writes a file that compiles
   clean in fixed format and whose 5 test cases pass.
 - As with Adjustment 2, no IBM Enterprise COBOL compiler is reachable from

@@ -34,8 +34,8 @@ def _build_gen_data_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol generate data CUSTOMER.cpy --rows 100 --seed 7 -o out.csv\n"
-            "  lucille cobol generate data CUSTOMER.cpy --list-records"
+            "  lu cobol generate data CUSTOMER.cpy --rows 100 --seed 7 -o out.csv\n"
+            "  lu cobol generate data CUSTOMER.cpy --list-records"
         ),
     )
     p.add_argument("file", help="Path to the copybook (or COBOL source) file")
@@ -505,13 +505,13 @@ def _build_decode_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol generate decode CUSTOMER.DAT --copybook CUSTOMER.cpy "
+            "  lu cobol generate decode CUSTOMER.DAT --copybook CUSTOMER.cpy "
             "--charset ebcdic\n"
-            "  lucille cobol generate decode ORDER.VB --copybook ORDER.cpy "
+            "  lu cobol generate decode ORDER.VB --copybook ORDER.cpy "
             "--record-format variable --format hex\n"
-            "  lucille cobol generate decode CUSTOMER.DAT --copybook CUSTOMER.cpy "
+            "  lu cobol generate decode CUSTOMER.DAT --copybook CUSTOMER.cpy "
             "--list-views\n"
-            "  lucille cobol generate decode CUSTOMER.DAT --copybook CUSTOMER.cpy "
+            "  lu cobol generate decode CUSTOMER.DAT --copybook CUSTOMER.cpy "
             "--view ADDR-OVERSEAS --max-records 20"
         ),
     )
@@ -726,11 +726,11 @@ def _build_compare_parser(
             "and 2 when\nthe comparison could not be made -- like cmp and "
             "diff, so a test or CI\nstep can gate on it directly.\n\n"
             "Examples:\n"
-            "  lucille cobol check records CUST.EXPECTED CUST.ACTUAL --copybook "
+            "  lu cobol check records CUST.EXPECTED CUST.ACTUAL --copybook "
             "CUSTOMER.cpy --charset ebcdic\n"
-            "  lucille cobol check records BASE.DAT OUT.DAT -c CUSTOMER.cpy "
+            "  lu cobol check records BASE.DAT OUT.DAT -c CUSTOMER.cpy "
             "--key CUST-ID --ignore LAST-UPDATE-TS\n"
-            "  lucille cobol check records BASE.VB OUT.VB -c ORDER.cpy "
+            "  lu cobol check records BASE.VB OUT.VB -c ORDER.cpy "
             "--record-format variable --format json"
         ),
     )
@@ -888,8 +888,8 @@ def _build_gen_fixtures_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol generate fixtures INVUPDT.cbl --seed 7 -o fixtures.json\n"
-            "  lucille cobol generate fixtures INVUPDT.cbl --scenarios all --format csv-dir -o fixtures/"
+            "  lu cobol generate fixtures INVUPDT.cbl --seed 7 -o fixtures.json\n"
+            "  lu cobol generate fixtures INVUPDT.cbl --scenarios all --format csv-dir -o fixtures/"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")

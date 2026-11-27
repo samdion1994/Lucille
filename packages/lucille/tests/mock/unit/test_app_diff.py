@@ -1,4 +1,4 @@
-"""`lucille mock app diff` helpers and the hook's decision to stay silent; the
+"""`lu mock app diff` helpers and the hook's decision to stay silent; the
 end-to-end runs are in tests/integration/test_app_diff.py."""
 
 from __future__ import annotations

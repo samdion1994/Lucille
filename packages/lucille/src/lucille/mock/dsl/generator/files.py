@@ -575,7 +575,7 @@ def _read_body(
     `fixture.terminal` alone: a file with no `FILE STATUS` clause (e.g.
     INVUPDT's `INV-FILE`) has `fixture.terminal is None` -- correctly, per
     `_resolve_status_field`'s "exact by construction, or absent" rule on
-    the lucille cobol side -- even though the program's own `AT END`
+    the lu cobol side -- even though the program's own `AT END`
     handler still fires and still needs replicating; gating on
     `fixture.terminal` alone silently produced an `EVALUATE` with no
     `WHEN OTHER` at all for exactly that program (found via a real Docker

@@ -37,5 +37,5 @@ is reserved — this example's section is `RPT-BLOCK` for that reason).
 Run it:
 
 ```bash
-lucille mock run examples/flowmock/FLOWMOCK.cbl --cut examples/flowmock/FLOWMOCK.cut
+lu mock run examples/flowmock/FLOWMOCK.cbl --cut examples/flowmock/FLOWMOCK.cut
 ```

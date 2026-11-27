@@ -1,4 +1,4 @@
-"""Issue #400: ``lucille scan`` records the table a ``SET :hv = (SELECT ...)``
+"""Issue #400: ``lu scan`` records the table a ``SET :hv = (SELECT ...)``
 or ``VALUES (SELECT ...) INTO :hv`` reads."""
 
 from __future__ import annotations

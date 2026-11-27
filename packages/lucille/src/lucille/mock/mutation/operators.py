@@ -16,7 +16,7 @@ path.
 
 **Column discipline.** Every mutated line is rewritten *within columns
 1-72* with the identification area (columns 73-80) pinned exactly where
-it was. This is not cosmetic: lucille mock feeds the patched source through
+it was. This is not cosmetic: lu mock feeds the patched source through
 `normalize_fixed_format`, which slices columns 8-72 and discards the
 rest, so a rewrite that grows the code (`ADD..TO` -> `SUBTRACT..FROM`
 adds seven characters) silently loses its own tail, and one that shrinks

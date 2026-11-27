@@ -1,6 +1,6 @@
-"""No program lookup in lucille mock searches the current folder. On Windows
+"""No program lookup in lu mock searches the current folder. On Windows
 shutil.which searches it before PATH, even with path=, so a cobc.cmd or
-gcov.cmd in the project lucille mock runs from would run. git and docker are
+gcov.cmd in the project lu mock runs from would run. git and docker are
 spawned by absolute path for the same reason: given a bare name, subprocess
 looks in the current folder too (CreateProcess on Windows), and so does a
 ".", empty or relative PATH entry everywhere (#482)."""

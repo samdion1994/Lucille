@@ -179,7 +179,7 @@ def _resolve_include_member(
         # A member that COPYs itself, an over-deep/oversized chain, ...:
         # lucille.cobol raises (CircularReferenceError, NestingDepthError,
         # ...). The program's own COPY expansion already reports these
-        # (checks.py); lucille cobol releases that do not expand EXEC SQL
+        # (checks.py); lu cobol releases that do not expand EXEC SQL
         # INCLUDE themselves (1.8.x) only ever reach them here, where the
         # traceback escaped `lint`/`run`/`export`.
         return None, [
