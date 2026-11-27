@@ -31,6 +31,21 @@ class ScanFile:
     parse_status: str
     error: str = ""
     sha256: str = ""
+    #: What the member defines, by kind (``ims_segment``, ``table``, ...).
+    defines: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _defines(raw: str | None) -> dict[str, list[str]]:
+    """The ``defines_json`` of a ``files`` row; ``{}`` when absent or bad."""
+    try:
+        found = json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {
+        str(k): [str(x) for x in v] for k, v in found.items() if isinstance(v, list)
+    }
 
 
 @dataclass(frozen=True)
@@ -135,13 +150,23 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     run = con.execute(
         "SELECT repo_root, finished_at FROM scans ORDER BY id DESC LIMIT 1"
     ).fetchone()
+    columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+    defines_col = "defines_json" if "defines_json" in columns else "NULL"
     files = [
         ScanFile(
-            row[0], row[1], row[2], row[3], row[4], row[5], row[6] or "", row[7] or ""
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6] or "",
+            row[7] or "",
+            _defines(row[8]),
         )
         for row in con.execute(
-            "SELECT id, path, language, kind, name, parse_status, error, sha256"
-            " FROM files ORDER BY path"
+            "SELECT id, path, language, kind, name, parse_status, error, sha256,"
+            f" {defines_col} FROM files ORDER BY path"
         )
     ]
     links = [

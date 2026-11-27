@@ -154,35 +154,59 @@
   }
 
   const fileName = (p) => files.get(p)?.name || p.split('/').pop();
+  const isHiddenNode = (id) => !!(window.ZL_HIDDEN && window.ZL_HIDDEN('n:' + id));
+  const hasBmsScreens = screens.some((s) => (s.tags || []).includes('BMS'));
+  const cleanScreenName = (name) => String(name || '').replace(/\s*\([A-Z0-9]{2,8}\)\s*$/, '').trim() || name;
   let screenMenu = null;
   if (screens.length) {
     const presentTags = ['CICS', 'BMS', 'IMS', 'MQ'].filter((t) => screens.some((s) => (s.tags || []).includes(t)));
     screenMenu = makeMenu({
-      id: 'zl-screens', label: 'Transactions', icon: 'tx', placeholder: 'Find a transaction, screen or program…',
-      title: 'Pick a transaction to follow the journey to it',
+      id: 'zl-screens', label: 'Screens', icon: 'ui', placeholder: 'Find a screen or business area…',
+      title: 'Pick a screen to follow the journey to it',
       tags: presentTags,
       groups: () => {
+        const dev = isDev();
         const byArea = new Map();
-        for (const s of screens) { if (!byArea.has(s.app)) byArea.set(s.app, []); byArea.get(s.app).push(s); }
-        return [...byArea].map(([app, list]) => [byArea.size > 1 ? areaName(app) : '', list.map((s) => ({
-          name: s.name, sub: `${s.url.replace(/^MAPSET /, 'Map ')} · ${fileName(s.file)}${s.journey ? '' : ' · no journey reaches it'}`,
-          tags: s.tags || [],
-          find: `${s.name} ${s.url} ${(s.tags || []).join(' ')} ${fileName(s.file)} ${areaName(app)} ${s.description || ''}`.toLowerCase(), go: () => playScreen(s),
-        }))]);
+        for (const s of screens) {
+          const areaId = files.get(s.file)?.n || s.app;
+          if (!dev) {
+            if (isHiddenNode(areaId)) continue;
+            if (hasBmsScreens && !(s.tags || []).includes('BMS')) continue;
+          }
+          if (!byArea.has(areaId)) byArea.set(areaId, []);
+          byArea.get(areaId).push(s);
+        }
+        return [...byArea]
+          .sort((a, b) => areaName(a[0]).localeCompare(areaName(b[0])))
+          .map(([app, list]) => [byArea.size > 1 ? areaName(app) : '', list.map((s) => ({
+            name: dev ? s.name : cleanScreenName(s.name),
+            sub: dev
+              ? `${s.url.replace(/^MAPSET /, 'Map ')} · ${fileName(s.file)}${s.journey ? '' : ' · no journey reaches it'}`
+              : (s.description || `${areaName(app)} screen`),
+            tags: s.tags || [],
+            find: `${s.name} ${s.url} ${(s.tags || []).join(' ')} ${fileName(s.file)} ${areaName(app)} ${s.description || ''}`.toLowerCase(), go: () => playScreen(s),
+          }))]);
       },
     });
   }
   let jobMenu = null;
   if (jobFlows.length) {
     jobMenu = makeMenu({
-      id: 'zl-jobs', label: 'Batch', icon: 'worker', placeholder: 'Find a batch job, program or dataset…',
+      id: 'zl-jobs', label: 'Batch', icon: 'worker', placeholder: 'Find a batch job or business process…',
       title: 'Pick a batch job to follow it step by step',
-      groups: () => [['', jobFlows.map((f) => {
-        const file = files.get(f.about);
-        const what = (file?.d || '').replace(/^Job:\s*/, '');
-        const words = f.steps.map((s) => s.note || '').join(' ');
-        return { name: file?.name || f.title, sub: what, find: `${file?.name} ${f.about} ${what} ${words}`.toLowerCase(), go: () => playJob(f) };
-      }).sort((a, b) => a.name.localeCompare(b.name))]],
+      groups: () => {
+        const dev = isDev();
+        const kept = dev ? jobFlows : jobFlows.filter((f) => {
+          const areaId = files.get(f.about)?.n || '';
+          return areaId && !isHiddenNode(areaId);
+        });
+        return [['', kept.map((f) => {
+          const file = files.get(f.about);
+          const what = (file?.d || '').replace(/^Job:\s*/, '');
+          const words = f.steps.map((s) => s.note || '').join(' ');
+          return { name: file?.name || f.title, sub: what, find: `${file?.name} ${f.about} ${what} ${words}`.toLowerCase(), go: () => playJob(f) };
+        }).sort((a, b) => a.name.localeCompare(b.name))]];
+      },
     });
   }
 

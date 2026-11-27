@@ -878,9 +878,9 @@ def _what_it_does(graph: dict[str, Any], files: list[ScanFile]) -> str:
         return f"{said}, mapped from a lucille scan. {graph['project']['summary']}"
     listed = ", ".join(areas[:-1]) + f" and {areas[-1]}" if len(areas) > 1 else areas[0]
     return (
-        f"{said}. The online work falls into {len(areas)} areas: {listed}. "
-        "Each box on this first screen is one of them; batch jobs, copybooks "
-        "and data definitions sit beside them."
+        f"{said}. The work falls into {len(areas)} business areas: {listed}. "
+        "Each box on this first screen is a business area; the data stores they "
+        "read and update sit beside them."
     )
 
 
@@ -939,6 +939,7 @@ def build_graph(
     builder.file_links()
     model = build_batch(scan, base)
     builder.dataset_links(model)
+    _add_bms_links(builder, scan, base)
     words = _words(scan, base, model)
     if arch is None:
         owner, raw_nodes = _assign(scan.files, _areas(scan, base, builder, words))
@@ -993,6 +994,7 @@ def build_graph(
         graph["datasets"] = build_datasets(scan, base, builder.by_id, _dataset, notes)
     graph["meta"]["mode"] = default_mode(mode, arch.audience if arch else None)
     graph["code"] = build_code(scan)
+    graph["devres"] = _devres(scan)
     graph["rules"], complexity = build_rules(scan)
     if 0 < scan.version < 4:
         notes.append(
@@ -1005,6 +1007,55 @@ def build_graph(
     return graph
 
 
+def _add_bms_links(builder: _Builder, scan: ScanData, root: Path) -> None:
+    """Link each BMS screen map to the program(s) sending it, so screens
+    connect directly to their backing programs in Analyst and Developer views."""
+    defined, sends = mapsets(scan, root)
+    for prog_path, names in sends.items():
+        for name in names:
+            bms_path = defined.get(name)
+            if bms_path and bms_path != prog_path:
+                builder.links.add(f"f:{bms_path}", f"f:{prog_path}", "call", name=name)
+
+
+def _devres(scan: ScanData) -> list[dict[str, str]]:
+    """The IMS segments and DB2 tables the definition members declare, for
+    Developer mode's drill-down of the IMS and DB2 database boxes."""
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for f in scan.files:
+        if f.kind == "dbd":
+            for name in f.defines.get("ims_segment", []):
+                if ("ims", name) in seen:
+                    continue
+                seen.add(("ims", name))
+                db = f.name or Path(f.path).stem
+                out.append(
+                    {
+                        "kind": "ims_segment",
+                        "parent": "ims_databases",
+                        "name": name,
+                        "summary": f"IMS segment of database {db} ({f.path}).",
+                        "file": f.path,
+                    }
+                )
+        elif f.kind == "ddl":
+            for name in f.defines.get("table", []):
+                if ("db2", name) in seen or name.upper().startswith("SYSIBM."):
+                    continue
+                seen.add(("db2", name))
+                out.append(
+                    {
+                        "kind": "db2_table",
+                        "parent": "db2_databases",
+                        "name": name,
+                        "summary": f"DB2 table defined in {f.path}.",
+                        "file": f.path,
+                    }
+                )
+    return out
+
+
 def _areas(scan: ScanData, root: Path, builder: _Builder, words: _Words) -> list[Area]:
     """The business areas of the online programs, plus batch jobs and
     non-screen programs grouped by execution, purpose, or shared data."""
@@ -1015,6 +1066,7 @@ def _areas(scan: ScanData, root: Path, builder: _Builder, words: _Words) -> list
     programs = {f.path for f in scan.files if f.kind == "program"}
     calls: dict[str, set[str]] = defaultdict(set)
     exec_links: dict[str, set[str]] = defaultdict(set)
+    exec_programs: set[str] = set()
     data_links: dict[str, set[str]] = defaultdict(set)
     for row in builder.links.as_json():
         a, b = row["a"], row["b"]
@@ -1023,6 +1075,8 @@ def _areas(scan: ScanData, root: Path, builder: _Builder, words: _Words) -> list
             if fa != fb:
                 if row["k"] == "call" and fa in programs and fb in programs:
                     calls[fa].add(fb)
+                if row["k"] == "call" and fb in programs:
+                    exec_programs.add(fa)
                 if row["k"] in ("call", "import"):
                     exec_links[fa].add(fb)
                     exec_links[fb].add(fa)
@@ -1030,7 +1084,10 @@ def _areas(scan: ScanData, root: Path, builder: _Builder, words: _Words) -> list
             data_links[a[2:]].add(b)
     areas = business_areas(senders, calls, words.titles, words.purposes)
     candidates = sorted(
-        f.path for f in scan.files if f.kind in ("program", "job", "proc")
+        f.path
+        for f in scan.files
+        if f.kind == "program"
+        or (f.kind in ("job", "proc") and f.path in exec_programs)
     )
     return extend_areas_with_batch(
         areas, candidates, exec_links, words.purposes, data_links

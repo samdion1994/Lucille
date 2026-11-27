@@ -58,6 +58,8 @@
   --n-ui: #7cc4ff; --n-tx: #fb923c; --n-service: #b49cff; --n-worker: #f0c36b; --n-library: #6fd7a8; --n-feature: #8fb4ff; --n-data: #63d2b8; --n-config: #a3a3a3;
   --n-test: #f19ac7; --n-script: #f5a66b; --n-infra: #f28b8b; --n-external: #e3a6f0; --n-misc: #8b8b8b; --n-dir: #a3a3a3; --n-file: #a3a3a3;
   --n-module: #a3a3a3; --n-symbol: #c7b8ff; --n-route: #7aa7ff; --n-connector: #8b8b8b;
+  --n-cobol: #60a5fa; --n-pl1: #c084fc; --n-asm: #fb7185; --n-rexx: #f59e0b; --n-jcl: #f0c36b; --n-proc: #eab308;
+  --n-copybook: #6fd7a8; --n-bms: #38bdf8; --n-csd: #fb923c; --n-sql: #2dd4bf; --n-ims: #34d399; --n-psb: #4ade80; --n-code: #818cf8;
   --m-GET: #6fd7a8; --m-POST: #7aa7ff; --m-PUT: #f0c36b; --m-PATCH: #c7a3ff; --m-DELETE: #f28b8b; --m-CALL: #6fcfd9; --m-ANY: #a3a3a3;
   --panel-w: 360px; --pw: calc(var(--panel-w) + 32px); --gutter: 28px;
   color-scheme: dark;
@@ -86,6 +88,8 @@
   --n-ui: #1f7ac4; --n-tx: #c2410c; --n-service: #7a5ad8; --n-worker: #a8710c; --n-library: #1a8a5b; --n-feature: #3b6fd1; --n-data: #0f8a76; --n-config: #666666;
   --n-test: #c43c86; --n-script: #c06a1d; --n-infra: #c94a4a; --n-external: #a24dbb; --n-misc: #666666; --n-dir: #666666; --n-file: #666666;
   --n-module: #666666; --n-symbol: #6a55c4; --n-route: #2f6fe0; --n-connector: #666666;
+  --n-cobol: #2563eb; --n-pl1: #7e22ce; --n-asm: #be123c; --n-rexx: #b45309; --n-jcl: #a8710c; --n-proc: #a16207;
+  --n-copybook: #1a8a5b; --n-bms: #0284c7; --n-csd: #c2410c; --n-sql: #0d9488; --n-ims: #059669; --n-psb: #16a34a; --n-code: #4f46e5;
   --m-GET: #1a8a5b; --m-POST: #2f6fe0; --m-PUT: #a8710c; --m-PATCH: #7a4fd0; --m-DELETE: #c94a4a; --m-CALL: #0d7f8c; --m-ANY: #666666;
 }
 :root[data-theme="light"] .mark { filter: invert(1); } /* the logo image is white, so it is inverted to black */
@@ -760,6 +764,19 @@ const P = {
   external: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.5 5.7 3.5 9s-1 6.3-3.5 9c-2.5-2.7-3.5-5.7-3.5-9s1-6.3 3.5-9z"/>',
   misc: '<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>',
   dir: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  cobol: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7.5 4v16M11 9h6.5M11 13h6.5M11 17h4"/>',
+  pl1: '<path d="M8 4H6a2 2 0 0 0-2 2v3.5a2 2 0 0 1-2 2 2 2 0 0 1 2 2V17a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v3.5a2 2 0 0 0 2 2 2 2 0 0 0-2 2V17a2 2 0 0 1-2 2h-2M13.5 7.5l-3 9"/>',
+  asm: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="4" height="4" rx=".5"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  rexx: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+  jcl: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="6" cy="18" r="2"/><path d="M6 8v2M6 14v2M11 6h9M11 12h9M11 18h6"/>',
+  proc: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 8 7 16M13.5 8 11 16M15.5 12h2.5"/>',
+  copybook: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/>',
+  bms: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h4M13 13h4M7 16.5h10"/>',
+  csd: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4m4 0h2M7 15h2m4 0h4"/><circle cx="13" cy="9" r="1.8"/><circle cx="11" cy="15" r="1.8"/>',
+  sql: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 14.5h18M9.5 9.5V20"/>',
+  ims: '<rect x="9" y="3" width="6" height="4" rx="1"/><rect x="3" y="16" width="6" height="4" rx="1"/><rect x="15" y="16" width="6" height="4" rx="1"/><path d="M12 7v4.5M6 16v-4.5h12V16"/>',
+  psb: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 7v3M8 13v-3h8v3M8 16h.01M16 16h.01"/>',
+  code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 13l-2 2 2 2M14 13l2 2-2 2"/>',
   module: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   function: '<path d="M10 20c2 0 2.5-1.5 3-4l2-9c.5-2.5 1-4 3-4M8 10h8"/>',
@@ -799,12 +816,14 @@ const chainCache = new Map();
 let useTechTree = false;
 
 const langNodes = new Set();
+const devresUsers = new Map();
 function rebuildModel(tech) {
   useTechTree = !!tech;
   parentOf.clear();
   kids.clear();
   dirs.clear();
   chainCache.clear();
+  devresUsers.clear();
   for (const id of langNodes) nodes.delete(id);
   langNodes.clear();
   const devExtParent = { 'ext.ims': 'ims_databases', 'ext.db2': 'db2_databases' };
@@ -815,6 +834,7 @@ function rebuildModel(tech) {
   const bmsFiles = [];
   for (const f of G.files) {
     let nid = (useTechTree && f.tn && nodes.has(f.tn)) ? f.tn : f.n;
+    if (useTechTree && nid.startsWith('batch.')) nid = 'batch';
     if (useTechTree && f.kind === 'bms') {
       nid = 'screens_bms';
       bmsFiles.push(f);
@@ -837,13 +857,54 @@ function rebuildModel(tech) {
     nodes.set(id, { id, parent: null, label: st.label, kind: 'service', summary: `${st.label} programs.`, stats: { files: st.files, loc: st.loc, langs: { [st.lang]: st.loc }, repos: ['.'] } });
     langNodes.add(id);
   }
+  const dbParts = new Set(['ims_databases', 'db2_databases']);
+  const dbRoot = (id) => { const r = String(id).split('.')[0]; return dbParts.has(r) ? r : null; };
+  const hasDevres = (G.devres || []).length > 0;
   for (const n of G.nodes) {
     if (useTechTree && n.parent === 'online' && (G.screens || []).length) continue;
-    const devP = useTechTree && !n.parent && devExtParent[n.id] && nodes.has(devExtParent[n.id]) ? devExtParent[n.id] : n.parent;
+    if (useTechTree && n.id.startsWith('batch.')) { parentOf.set('n:' + n.id, 'n:batch'); continue; }
+    if ((useTechTree || hasDevres) && dbRoot(n.id) && n.parent) { parentOf.set('n:' + n.id, 'n:' + dbRoot(n.id)); continue; }
+    if (!n.parent && devExtParent[n.id] && nodes.has(devExtParent[n.id])) { parentOf.set('n:' + n.id, 'n:' + devExtParent[n.id]); continue; }
+    const devP = n.parent;
     addChild(devP ? 'n:' + devP : 'root', 'n:' + n.id);
     if (useTechTree && n.id === 'online' && nodes.has('screens_bms')) addChild('root', 'n:screens_bms');
     if (useTechTree && n.id === 'programs') {
       for (const id of [...langNodes].sort()) if (id.startsWith('lang.')) addChild('root', 'n:' + id);
+    }
+  }
+  if (hasDevres) {
+    const byFull = new Map(), byShort = new Map(), shortDup = new Set();
+    for (const r of G.devres || []) {
+      if (!nodes.has(r.parent)) continue;
+      const rid = `dr.${r.kind}.${r.name}`;
+      if (nodes.has(rid)) continue;
+      nodes.set(rid, { id: rid, parent: r.parent, label: r.name, kind: 'data', summary: r.summary, file: r.file, stats: { files: 1, loc: 0, langs: {}, repos: ['.'] } });
+      langNodes.add(rid);
+      addChild('n:' + r.parent, 'n:' + rid);
+      const nid = 'n:' + rid;
+      const full = String(r.name).toUpperCase();
+      byFull.set(full, nid);
+      const short = full.includes('.') ? full.split('.').pop() : '';
+      if (short) {
+        if (byShort.has(short)) { shortDup.add(short); byShort.delete(short); }
+        else if (!shortDup.has(short)) byShort.set(short, nid);
+      }
+    }
+    const seenUse = new Set();
+    for (const l of G.links) {
+      if (l.k !== 'data' || !l.a.startsWith('f:') || !(l.names || []).length) continue;
+      const sf = files.get(l.a.slice(2));
+      if (sf && (sf.kind === 'dbd' || sf.kind === 'psb' || sf.kind === 'ddl')) continue;
+      for (const nm of l.names) {
+        const key = String(nm).toUpperCase();
+        const rid = byFull.get(key) || byShort.get(key);
+        if (!rid) continue;
+        const uk = `${rid}|${l.a}`;
+        if (seenUse.has(uk)) continue;
+        seenUse.add(uk);
+        if (!devresUsers.has(rid)) devresUsers.set(rid, []);
+        devresUsers.get(rid).push({ a: l.a, l });
+      }
     }
   }
   if (useTechTree && !nodes.has('programs')) {
@@ -871,10 +932,57 @@ function rebuildModel(tech) {
     }
   }
   const GROUP_AT = 24;
+  function groupByNamePattern(list) {
+    let rem = list.slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const groups = [];
+    const keyOf = (f) => (f.name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const validPrefix = (p, len) => {
+      if (p.length !== len) return false;
+      if (len >= 4) return /^[A-Z]+$/.test(p);
+      if (len === 3) return /^[A-Z][A-Z0-9]{2}$/.test(p) && !/^[A-Z]{2}0$/.test(p);
+      return /^[A-Z][A-Z0-9]$/.test(p);
+    };
+    for (const len of [5, 4, 3, 2]) {
+      const buckets = new Map();
+      for (const f of rem) {
+        const p = keyOf(f).slice(0, len);
+        if (!validPrefix(p, len)) continue;
+        if (!buckets.has(p)) buckets.set(p, []);
+        buckets.get(p).push(f);
+      }
+      const taken = new Set();
+      for (const [p, fs] of buckets) {
+        if (fs.length < 2) continue;
+        groups.push([p, fs]);
+        fs.forEach((f) => taken.add(f));
+      }
+      if (taken.size) rem = rem.filter((f) => !taken.has(f));
+    }
+    groups.sort((a, b) => a[0].localeCompare(b[0]));
+    return { groups, rest: rem };
+  }
   for (const [nid, list] of filesByNode) {
     if (useTechTree && (nid === 'online' || nodes.get(nid)?.parent === 'online') && (G.screens || []).length) { list.forEach((f) => parentOf.set('f:' + f.p, 'n:online')); continue; }
     const parent = 'n:' + nid;
-    if (list.length <= GROUP_AT || nid.startsWith('lang.')) { list.forEach((f) => addChild(parent, 'f:' + f.p)); continue; }
+    if ((useTechTree || hasDevres) && dbRoot(nid)) { list.forEach((f) => parentOf.set('f:' + f.p, 'n:' + dbRoot(nid))); continue; }
+    if (useTechTree && nid.startsWith('lang.') && list.length >= 6) {
+      const { groups, rest } = groupByNamePattern(list);
+      if (groups.length >= 2) {
+        const langName = nodes.get(nid)?.label || 'Program';
+        for (const [prefix, fs] of groups) {
+          const gid = `${nid}.p_${prefix.toLowerCase()}`;
+          const loc = fs.reduce((s, f) => s + (f.loc || 0), 0);
+          const sample = fs.slice(0, 4).map((f) => f.name).join(', ') + (fs.length > 4 ? ', …' : '');
+          nodes.set(gid, { id: gid, parent: nid, label: `${prefix}*`, kind: 'service', summary: `${fs.length} ${langName} programs: ${sample}.`, stats: { files: fs.length, loc, langs: { [langName]: loc }, repos: ['.'] } });
+          langNodes.add(gid);
+          addChild(parent, 'n:' + gid);
+          fs.forEach((f) => addChild('n:' + gid, 'f:' + f.p));
+        }
+        rest.forEach((f) => addChild(parent, 'f:' + f.p));
+        continue;
+      }
+    }
+    if (list.length <= GROUP_AT || nid.startsWith('lang.') || (useTechTree && nid === 'batch')) { list.forEach((f) => addChild(parent, 'f:' + f.p)); continue; }
     const dirsOf = list.map((f) => dirname(f.p).split('/'));
     let common = dirsOf[0].slice();
     for (const d of dirsOf) { let i = 0; while (i < common.length && d[i] === common[i]) i++; common = common.slice(0, i); }
@@ -942,8 +1050,88 @@ const nameOf = (item) => info(item.startsWith('x:') ? connEntity(item) : item).n
 const visibleKids = (item) => (kids.get(item) || []).filter((k) => technical() || !k.startsWith('s:'));
 const drillable = (item) => /^(n:|d:|f:)/.test(item) && visibleKids(item).length > 0;
 const methodVar = (m) => `var(--m-${m in METHODS ? m : 'ANY'})`;
-const colorOf = (i) => i.type === 'route' ? methodVar(i.r.m) : `var(--n-${i.type === 'node' ? (i.n?.id === 'online' || i.n?.id?.startsWith('tx.') ? 'tx' : i.kind) : i.type === 'symbol' ? 'symbol' : i.type})`;
-const iconKey = (i) => i.type === 'node' ? (i.n?.id === 'online' || i.n?.id?.startsWith('tx.') ? 'tx' : i.kind) : i.type === 'symbol' ? i.kind : i.type;
+function businessRole(f) {
+  if (!f) return 'Component';
+  if (f.kind === 'bms') return 'Screen';
+  if (f.kind === 'job' || f.kind === 'proc' || f.kind === 'member') return 'Batch job';
+  if (f.kind === 'ddl' || f.kind === 'dbd' || f.kind === 'psb') return 'Data definition';
+  if (f.kind === 'csd') return 'Configuration';
+  if (f.kind === 'program') return 'Business logic';
+  return 'Component';
+}
+function businessDesc(t) {
+  if (!t || technical()) return t || '';
+  let s = String(t)
+    .replace(/^(?:COBOL|PL\/I|Assembler|REXX)\s+program\s+behind\s+the\s+/i, 'Behind the ')
+    .replace(/^(?:COBOL|PL\/I|Assembler|REXX)\s+program:\s*/i, '')
+    .replace(/^BMS\s+map\s+of\s+the\s+/i, 'Screen layout of the ')
+    .replace(/^BMS\s+map\.\s*Connections out:.*$/i, 'Screen layout.')
+    .replace(/^(?:Job|Procedure):\s*/i, '')
+    .replace(/\s*Connections out:.*$/i, '')
+    .trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : t;
+}
+function fileKindLabel(f) {
+  if (!technical()) return businessRole(f);
+  if (!f) return 'File';
+  if (f.kind === 'bms') return 'BMS map';
+  if (f.kind === 'copybook') return 'Copybook';
+  if (f.kind === 'csd') return 'CICS CSD';
+  if (f.kind === 'ddl') return 'DB2 DDL';
+  if (f.kind === 'dbd') return 'IMS DBD';
+  if (f.kind === 'psb') return 'IMS PSB';
+  if (f.kind === 'proc') return 'JCL PROC';
+  if (f.kind === 'job' || f.kind === 'member' || f.l === 'JCL') return 'JCL';
+  if (f.kind === 'exec' || f.l === 'REXX') return 'REXX';
+  const l = (f.l || '').toLowerCase();
+  if (l === 'cobol') return 'COBOL';
+  if (l === 'pl/i' || l === 'pl1' || l === 'pli') return 'PL/I';
+  if (l === 'assembler' || l === 'asm' || l === 'hlasm') return 'Assembler';
+  if (l === 'sql') return 'SQL';
+  if (l === 'definition') return 'Definition';
+  return f.l || 'File';
+}
+function fileIconOf(f) {
+  if (!f) return 'file';
+  if (f.kind === 'bms') return 'bms';
+  if (f.kind === 'copybook') return 'copybook';
+  if (f.kind === 'csd') return 'csd';
+  if (f.kind === 'ddl') return 'sql';
+  if (f.kind === 'dbd') return 'ims';
+  if (f.kind === 'psb') return 'psb';
+  if (f.kind === 'proc') return 'proc';
+  if (f.kind === 'job' || f.kind === 'member' || f.l === 'JCL') return 'jcl';
+  if (f.kind === 'exec' || f.l === 'REXX') return 'rexx';
+  const l = (f.l || '').toLowerCase();
+  if (l === 'cobol') return 'cobol';
+  if (l === 'pl/i' || l === 'pl1' || l === 'pli') return 'pl1';
+  if (l === 'assembler' || l === 'asm' || l === 'hlasm') return 'asm';
+  if (l === 'sql') return 'sql';
+  if (l === 'definition' || f.kind === 'other') return 'config';
+  if (l || f.kind === 'program') return 'code';
+  return 'file';
+}
+function nodeIconOf(n) {
+  if (!n) return 'misc';
+  const id = n.id || '';
+  if (id === 'online' || id.startsWith('tx.')) return 'tx';
+  if (id === 'screens_bms') return 'bms';
+  if (id === 'copybooks' || id.startsWith('copybooks.')) return 'copybook';
+  if (id === 'scripts' || id.startsWith('scripts.') || id === 'lang.rexx' || id.startsWith('lang.rexx.')) return 'rexx';
+  if (id === 'lang.cobol' || id.startsWith('lang.cobol.')) return 'cobol';
+  if (id === 'lang.pl_i' || id.startsWith('lang.pl_i.') || id === 'lang.pl1' || id.startsWith('lang.pl1.') || id === 'lang.pli' || id.startsWith('lang.pli.')) return 'pl1';
+  if (id === 'lang.assembler' || id.startsWith('lang.assembler.') || id === 'lang.asm' || id.startsWith('lang.asm.') || id === 'lang.hlasm' || id.startsWith('lang.hlasm.')) return 'asm';
+  if (id === 'lang.jcl' || id.startsWith('lang.jcl.')) return 'jcl';
+  if (id === 'lang.sql' || id.startsWith('lang.sql.')) return 'sql';
+  if (id.startsWith('lang.')) return 'code';
+  if (id === 'db2_databases' || id.startsWith('db2_databases.') || id === 'ext.db2' || id.startsWith('ext.db2.') || id.startsWith('dr.db2_table.')) return 'sql';
+  if (id === 'ims_databases' || id.startsWith('ims_databases.') || id === 'ext.ims' || id.startsWith('ext.ims.') || id.startsWith('dr.ims_segment.')) return 'ims';
+  if (id === 'ext.datasets' || id.startsWith('ext.datasets.') || id === 'ext.cics' || id.startsWith('ext.cics.')) return 'data';
+  if (id === 'ext.missing') return 'misc';
+  return n.kind;
+}
+const iconKey = (i) => i.type === 'node' ? nodeIconOf(i.n) : (i.type === 'file' || i.type === 'module') ? fileIconOf(i.f) : (i.type === 'symbol' || i.type === 'unknown') ? i.kind : i.type;
+const colorOf = (i) => i.type === 'route' ? methodVar(i.r.m) : `var(--n-${i.type === 'symbol' ? 'symbol' : iconKey(i)})`;
 
 function statsOf(item) {
   const i = info(item);
@@ -1056,12 +1244,19 @@ function buildView(container) {
   if (useTechTree && container === 'root' && ctx.vis.has('n:screens_bms') && ctx.vis.has('n:online') && state.kinds.call) {
     add('n:screens_bms', 'n:online', { a: 'n:screens_bms', b: 'n:online', k: 'call', w: (G.screens || []).filter((s) => (s.tags || []).includes('BMS')).length || 1 });
   }
+  if (container === 'n:ims_databases' || container === 'n:db2_databases') {
+    for (const v of visible) {
+      for (const u of devresUsers.get(v) || []) {
+        if (state.kinds[effKind(u.l.k)]) add(conn('in', u.a), v, u.l, u.l.w);
+      }
+    }
+  }
   for (const l of G.links) {
     if (!state.kinds[effKind(l.k)]) continue;
     if (isFile) {
       const fid = container, f = files.get(fid.slice(2));
       if (l.b === fid && l.a !== fid) {
-        const pa = project(l.a, ctx); if (!pa?.outside) continue;
+        const pa = project(l.a, ctx); if (!pa?.outside || (window.ZL_HIDDEN && window.ZL_HIDDEN(pa.outside))) continue;
         const src = conn('in', pa.outside);
         if (l.calls?.length) { let hit = false; for (const [ri] of l.calls) if (ri != null && ctx.vis.has('r:' + ri)) { add(src, 'r:' + ri, l, 1); hit = true; } if (!hit) add(src, 'm:' + f.p, l); continue; }
         const targets = new Set();
@@ -1069,7 +1264,7 @@ function buildView(container) {
         if (!targets.size) targets.add('m:' + f.p);
         for (const t of targets) add(src, t, l);
       } else if (l.a === fid && l.b !== fid) {
-        const pb = project(l.b, ctx); if (!pb?.outside) continue;
+        const pb = project(l.b, ctx); if (!pb?.outside || (window.ZL_HIDDEN && window.ZL_HIDDEN(pb.outside))) continue;
         const dst = conn('out', pb.outside);
         if (l.calls?.length) { for (const [, line] of l.calls) add(enclosingSymbol(f, line) || 'm:' + f.p, dst, l, 1); continue; }
         add('m:' + f.p, dst, l);
@@ -1079,8 +1274,8 @@ function buildView(container) {
     const pa = project(l.a, ctx), pb = project(l.b, ctx);
     if (!pa || !pb) continue;
     if (pa.item && pb.item) { if (pa.item !== pb.item) add(pa.item, pb.item, l); }
-    else if (pa.item && pb.outside) add(pa.item, conn('out', pb.outside), l);
-    else if (pa.outside && pb.item) add(conn('in', pa.outside), pb.item, l);
+    else if (pa.item && pb.outside) { if (!(window.ZL_HIDDEN && window.ZL_HIDDEN(pb.outside))) add(pa.item, conn('out', pb.outside), l); }
+    else if (pa.outside && pb.item) { if (!(window.ZL_HIDDEN && window.ZL_HIDDEN(pa.outside))) add(conn('in', pa.outside), pb.item, l); }
   }
   const edges = [...agg.values()];
   let hidden = 0;
@@ -1108,8 +1303,8 @@ function cardFoot(item) {
   let size = '';
   if (i.type === 'node' && i.n.kind !== 'external') { const sub = (kids.get(item) || []).filter((k) => k.startsWith('n:')).length; size = sub ? plural(sub, 'module') : plural(statsOf(item).files, 'file'); }
   else if (i.type === 'dir') size = plural(statsOf(item).files, 'file');
-  else if (i.type === 'module') size = 'this file';
-  else if (i.type === 'file') { const nr = (routesByFile.get(i.f.p) || []).length; size = nr ? plural(nr, 'endpoint') : ''; }
+  else if (i.type === 'module') size = `${fileKindLabel(i.f)} · this file`;
+  else if (i.type === 'file') { const nr = (routesByFile.get(i.f.p) || []).length; size = nr ? plural(nr, 'endpoint') : ''; const fl = fileKindLabel(i.f); size = size ? `${fl} · ${size}` : fl; }
   const rec = recentOf(item), inside = recentIn.get(item.startsWith('m:') ? 'f:' + item.slice(2) : item);
   const pill = rec ? `<span class="rw">${recentLabel(rec)}</span>` : inside ? `<span class="rw soft">${inside.length} changed</span>` : '';
   return size || pill ? `<div class="foot">${size ? `<span class="meta">${size}</span>` : '<span></span>'}${pill}</div>` : '';
@@ -1144,8 +1339,9 @@ function cardHTML(item) {
   } else if (i.type === 'file' || i.type === 'module') {
     const f = i.f;
     if (f.note) cls += ' has-note';
-    head = `<span class="ico">${icon(f.kind === 'bms' ? 'ui' : i.type)}</span><div class="title">${h(f.name)}</div>`;
-    desc = f.kind === 'bms' && f.d ? `<div class="desc full">${h(f.d)}</div>` : dsc(f.d, 2);
+    head = `<span class="ico">${icon(iconKey(i))}</span><div class="title">${h(f.name)}</div>`;
+    const bd = businessDesc(f.d);
+    desc = f.kind === 'bms' && bd ? `<div class="desc full">${h(bd)}</div>` : dsc(bd, 2);
   } else if (i.type === 'route') {
     const r = i.r;
     head = `<span class="method" style="--m:${methodVar(r.m)}">${h(r.m)}</span><span class="rpath">${h(r.p)}</span>`;
@@ -1173,11 +1369,11 @@ function cardTip(id) {
   }
   const i = info(id);
   const st = statsOf(id);
-  const kind = i.type === 'node' ? i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : i.type === 'module' ? 'file' : i.type;
-  const where = i.type === 'node' ? (i.n.paths || []).join('\n') : i.type === 'route' ? `${i.f.p}${i.r.h ? ` · ${i.r.h}()` : ''}` : i.path || '';
-  const size = !st?.files ? '' : PLAN ? (i.type === 'file' || i.type === 'module' ? 'planned' : plural(st.files, 'planned file')) : i.type === 'file' || i.type === 'module' ? `${fmt(st.loc)} lines` : `${plural(st.files, 'file')} · ${fmt(st.loc)} lines`;
+  const kind = i.type === 'node' ? i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : (i.type === 'file' || i.type === 'module') ? fileKindLabel(i.f) : i.type;
+  const where = !technical() ? '' : i.type === 'node' ? (i.n.paths || []).join('\n') : i.type === 'route' ? `${i.f.p}${i.r.h ? ` · ${i.r.h}()` : ''}` : i.path || '';
+  const size = !st?.files ? '' : PLAN ? (i.type === 'file' || i.type === 'module' ? 'planned' : plural(st.files, 'planned file')) : !technical() ? (i.type === 'file' || i.type === 'module' ? '' : plural(st.files, 'component')) : i.type === 'file' || i.type === 'module' ? `${fmt(st.loc)} lines` : `${plural(st.files, 'file')} · ${fmt(st.loc)} lines`;
   const hints = [drillable(id) && state.container !== id ? '<span><span class="kbd">2×click</span> open</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
-  return `<div class="tt">${h(i.name)}</div><div class="td" style="text-transform:capitalize">${h(kind)}${size ? ` · ${size}` : ''}</div>${where ? `<div class="tp">${h(where)}</div>` : ''}${recentTip(id)}<div class="th">${hints}</div>`;
+  return `<div class="tt">${h(i.name)}</div><div class="td"${(i.type === 'file' || i.type === 'module') ? '' : ' style="text-transform:capitalize"'}>${h(kind)}${size ? ` · ${size}` : ''}</div>${where ? `<div class="tp">${h(where)}</div>` : ''}${recentTip(id)}<div class="th">${hints}</div>`;
 }
 /** Hover lines for recent work: what changed on this card and how it serves the request, or what changed inside it. */
 function recentTip(id) {
@@ -1204,8 +1400,11 @@ async function layout(view) {
   const children = [];
   for (const item of view.visible) {
     const [w, hh] = SIZES[info(item).type] || SIZES.file;
-    const ext = item.startsWith('n:') && nodes.get(item.slice(2)).kind === 'external';
-    children.push({ id: item, width: w, height: Math.max(hh + cardExtraH(item) + (answerNote(item) ? NOTE_H : 0), (deg.get(item) || 0) * 7 + 28), ...(ext ? { layoutOptions: { 'elk.layered.layering.layerConstraint': 'LAST' } } : {}) });
+    const nd = item.startsWith('n:') ? nodes.get(item.slice(2)) : null;
+    const isFirst = view.container === 'root' && item === 'n:area.start';
+    const isLast = nd && (nd.kind === 'external' || (view.container === 'root' && nd.kind === 'data'));
+    const layerConstraint = isFirst ? 'FIRST' : isLast ? 'LAST' : null;
+    children.push({ id: item, width: w, height: Math.max(hh + cardExtraH(item) + (answerNote(item) ? NOTE_H : 0), (deg.get(item) || 0) * 7 + 28), ...(layerConstraint ? { layoutOptions: { 'elk.layered.layering.layerConstraint': layerConstraint } } : {}) });
   }
   for (const c of view.connectors) {
     children.push({ id: c.id, width: clamp(textW(info(c.entity).name, 13) + 84, 150, 320), height: Math.max(42, (deg.get(c.id) || 0) * 7 + 14),
@@ -1651,7 +1850,7 @@ function renderContext() {
     return;
   }
   const i = info(state.container);
-  const kind = state.container === 'root' ? 'Overview' : i.type === 'node' ? i.kind.charAt(0).toUpperCase() + i.kind.slice(1) : i.type === 'dir' ? 'Folder' : i.type === 'file' ? 'File' : i.type;
+  const kind = state.container === 'root' ? 'Overview' : i.type === 'node' ? i.kind.charAt(0).toUpperCase() + i.kind.slice(1) : i.type === 'dir' ? 'Folder' : (i.type === 'file' || i.type === 'module') ? fileKindLabel(i.f) : i.type;
   const badge = state.container === 'root' ? '' : `<span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span>`;
   $('#context').innerHTML = `<div class="k">${badge}${h(kind)}</div><h1>${h(i.name)}</h1>${i.desc ? `<p class="cd" id="ctx-desc">${h(i.desc)}</p>` : ''}${state.view?.hidden ? `<p class="cx" style="color:var(--text-3);font-size:12.5px;margin-top:8px">${state.view.hidden} more exports aren't imported by name anywhere; they're listed in the details panel.</p>` : ''}${i.desc ? '<button type="button" class="ctx-more" aria-controls="ctx-desc" hidden></button>' : ''}`;
   foldContext();
@@ -1746,9 +1945,10 @@ const routeRow = (ri, extra = '') => {
 const listSec = (title, rows, count, max = 30) => rows.length ? `<div class="sec"><h3>${h(title)} <span class="c">${count ?? rows.length}</span></h3><div class="list">${rows.slice(0, max).join('')}${rows.length > max ? `<div class="more">+${rows.length - max} more</div>` : ''}</div></div>` : '';
 const pathBox = (p) => `<div class="pp"><span>${h(p)}</span><button data-copy="${hk(p)}" title="Copy">${iconI('copy')}</button></div>`;
 function header(i) {
-  const kind = i.type === 'node' ? i.kind : i.type === 'symbol' ? i.symKind : i.type === 'route' ? 'Endpoint' : i.type === 'module' ? 'file' : i.type;
+  const kind = i.type === 'node' ? i.kind : i.type === 'symbol' ? i.symKind : i.type === 'route' ? 'Endpoint' : (i.type === 'file' || i.type === 'module') ? fileKindLabel(i.f) : i.type;
+  const desc = (i.type === 'file' || i.type === 'module') ? businessDesc(i.desc) : i.desc;
   return `<div class="ph"><span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span><span class="kindlabel">${h(kind)}</span></div>
-    <h2 class="pt">${h(i.name)}</h2>${i.desc ? `<p class="pd">${h(i.desc)}</p>` : '<p class="pd empty">No description yet.</p>'}`;
+    <h2 class="pt">${h(i.name)}</h2>${desc ? `<p class="pd">${h(desc)}</p>` : '<p class="pd empty">No description yet.</p>'}`;
 }
 
 function renderPanel() {
@@ -1824,14 +2024,15 @@ function systemsSection(tops) {
 function overviewPanel() {
   const p = G.project;
   const tops = visibleKids('root');
+  const areasCount = tops.filter((t) => t.startsWith('n:area.')).length;
   const undescribed = G.files.filter((f) => f.auto).length + routes.filter((r) => r.auto).length;
   return `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--accent)">${icon('feature')}</span><span class="kind">${PLAN ? 'Blueprint' : 'Codebase'}</span></div><h2 class="pt">${h(p.name)}</h2>${p.summary ? `<p class="pd">${h(p.summary)}</p>` : ''}
-      <div class="stats" style="margin-top:14px"><div><b>${fmt(G.meta.counts.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? `<div><b>${fmt((G.screens || []).length)}</b><span>screens</span></div>` : `<div><b>${fmt(G.meta.counts.loc)}</b><span>lines</span></div>`}<div><b>${fmt(routes.length)}</b><span>endpoints</span></div></div>
+      <div class="stats" style="margin-top:14px">${!technical() && !PLAN ? `<div><b>${fmt(areasCount || tops.length)}</b><span>areas</span></div><div><b>${fmt((G.flows || []).length)}</b><span>flows</span></div>` : `<div><b>${fmt(G.meta.counts.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? `<div><b>${fmt((G.screens || []).length)}</b><span>screens</span></div>` : `<div><b>${fmt(G.meta.counts.loc)}</b><span>lines</span></div>`}`}<div><b>${fmt(routes.length)}</b><span>endpoints</span></div></div>
       ${undescribed ? `<div class="callout">${undescribed} files and endpoints still use generated names. Run the skill again to describe them.</div>` : ''}</div>
     ${systemsSection(tops)}
     ${listSec('Guided flows', G.flows.map((f) => `<a class="row" data-flow="${hk(f.id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(f.title)}</div>${f.description ? `<div class="rd">${h(f.description)}</div>` : ''}</span><span class="rc">${f.steps.length} steps</span></a>`))}
-    ${listSec('Repositories', G.meta.repos.map((r) => `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(r.name)}</div><div class="rp">${h(r.branch || '')} @ ${h((r.head || '').slice(0, 7))}</div></span></div>`))}
-    ${p.entrypoints?.length ? listSec('Entrypoints', p.entrypoints.filter((e) => files.has(e)).map((e) => rowFor('f:' + e))) : ''}
+    ${technical() ? listSec('Repositories', G.meta.repos.map((r) => `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(r.name)}</div><div class="rp">${h(r.branch || '')} @ ${h((r.head || '').slice(0, 7))}</div></span></div>`)) : ''}
+    ${technical() && p.entrypoints?.length ? listSec('Entrypoints', p.entrypoints.filter((e) => files.has(e)).map((e) => rowFor('f:' + e))) : ''}
     <div class="sec" style="color:var(--text-3);line-height:1.7;font-size:12px">Click a card to inspect it · double-click to open it<br><span class="kbd">/</span> search · <span class="kbd">⌫</span> up · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector</div>`;
 }
 
@@ -1850,6 +2051,11 @@ function connections(item) {
     const cur = m.get(key) || { peer, k: l.k, w: 0 };
     cur.w += l.w; m.set(key, cur);
   }
+  for (const u of devresUsers.get(item) || []) {
+    const key = u.a + '|' + u.l.k;
+    const cur = inn.get(key) || { peer: u.a, k: u.l.k, w: 0 };
+    cur.w += u.l.w; inn.set(key, cur);
+  }
   const rows = (m) => [...m.values()].sort((a, b) => b.w - a.w).map((c) => rowFor(c.peer, `${KIND_LABEL[c.k]} · ${c.w}`, `var(--k-${c.k})`));
   return { out: rows(out), inn: rows(inn) };
 }
@@ -1863,7 +2069,7 @@ function itemPanel(item, viaConnector) {
   if (i.type === 'node' || i.type === 'dir') {
     const n = i.n, s = statsOf(item);
     if (n?.details) html += n.details.split(/\n\n+/).map((p) => `<p class="pd" style="margin-top:8px">${h(p)}</p>`).join('');
-    if (n?.paths?.length || i.d) html += pathBox(i.d ? i.d.path + '/' : n.paths.join('  '));
+    if (technical() && (n?.paths?.length || i.d)) html += pathBox(i.d ? i.d.path + '/' : n.paths.join('  '));
     if (actions.length) html += `<div class="actions">${actions.join('')}</div>`;
     html += '</div>';
     if (s?.files) {
@@ -1871,27 +2077,44 @@ function itemPanel(item, viaConnector) {
       const tot = langs.reduce((a, [, v]) => a + v, 0) || 1;
       const palette = ['#a78bfa', '#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
       const nr = routes.filter((r) => chain('f:' + r.f).includes(item)).length;
-      html += `<div class="sec"><div class="stats"><div><b>${fmt(s.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? '' : `<div><b>${fmt(s.loc)}</b><span>lines</span></div>`}<div><b>${nr}</b><span>endpoints</span></div></div>
-        ${langs.length && !PLAN ? `<div class="bar">${langs.map(([, v], k) => `<span style="flex:${v};background:${palette[k]}"></span>`).join('')}</div><div class="legend-row">${langs.map(([l, v], k) => `<span><span class="dot" style="background:${palette[k]}"></span>${h(l)} ${Math.round((v / tot) * 100)}%</span>`).join('')}</div>` : ''}</div>`;
+      html += `<div class="sec"><div class="stats"><div><b>${fmt(s.files)}</b><span>${PLAN ? 'planned files' : technical() ? 'files' : 'components'}</span></div>${PLAN || !technical() ? '' : `<div><b>${fmt(s.loc)}</b><span>lines</span></div>`}<div><b>${nr}</b><span>endpoints</span></div></div>
+        ${technical() && langs.length && !PLAN ? `<div class="bar">${langs.map(([, v], k) => `<span style="flex:${v};background:${palette[k]}"></span>`).join('')}</div><div class="legend-row">${langs.map(([l, v], k) => `<span><span class="dot" style="background:${palette[k]}"></span>${h(l)} ${Math.round((v / tot) * 100)}%</span>`).join('')}</div>` : ''}</div>`;
     }
     if (n?.packages?.length || n?.hosts?.length || n?.tags?.length) html += `<div class="sec"><h3>Matched by</h3><div class="tags">${[...n.packages.map((p) => 'pkg ' + p), ...n.hosts.map((p) => 'host ' + p), ...n.tags.map((t) => '#' + t)].map((t) => `<span class="tag">${h(t)}</span>`).join('')}</div></div>`;
     html += listSec('Inside', (kids.get(item) || []).filter((k) => !k.startsWith('f:')).map((k) => rowFor(k)));
     const c = connections(item);
     html += listSec('Used by', c.inn) + listSec('Depends on', c.out);
+    if (n?.id?.startsWith('dr.')) {
+      if (n.file && files.has(n.file)) html += listSec('Defined in', [rowFor('f:' + n.file)]);
+      const progs = new Set((devresUsers.get(item) || []).map((u) => u.a));
+      if (progs.size) {
+        const seenTitle = new Set();
+        const flowRows = [];
+        for (const fl of [...(G.flows || []), ...(G.more_flows || [])]) {
+          if (!fl || !fl.id || seenTitle.has(fl.title)) continue;
+          if ((fl.steps || []).some((st) => progs.has(st.ref))) {
+            seenTitle.add(fl.title);
+            flowRows.push(`<a class="row" data-flow="${hk(fl.id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(fl.title)}</div>${fl.description ? `<div class="rd">${h(fl.description)}</div>` : ''}</span><span class="rc">${(fl.steps || []).length} steps</span></a>`);
+          }
+        }
+        html += listSec('Flows using this', flowRows);
+      }
+    }
     const fl = (i.d ? i.d.files : G.files.filter((f) => chain('f:' + f.p).includes(item))).slice().sort((a, b) => b.loc - a.loc);
-    html += listSec(PLAN ? 'Planned files' : 'Files', fl.map((f) => rowFor('f:' + f.p, PLAN ? '' : fmt(f.loc))), fl.length, 25);
+    html += listSec(PLAN ? 'Planned files' : technical() ? 'Files' : 'Components', fl.map((f) => rowFor('f:' + f.p, PLAN ? '' : technical() ? fmt(f.loc) : businessRole(f))), fl.length, 25);
   } else if (i.type === 'file' || i.type === 'module') {
     const f = i.f, fid = 'f:' + f.p, url = editorUrl(f.p);
     if (f.note) html += `<div class="callout">${h(f.note)}</div>`;
     if (f.tooLarge) html += `<div class="callout">Too big for Floorplan to read, so what it uses, its endpoints and any secrets in it weren’t checked. Ask Claude or Codex to update the floorplan with a bigger file limit to include it.</div>`;
-    html += pathBox(f.p);
-    if (url) actions.push(`<a class="btn soft" href="${hk(url)}">${iconI('open')}Open in editor</a>`);
+    if (technical()) html += pathBox(f.p);
+    if (technical() && url) actions.push(`<a class="btn soft" href="${hk(url)}">${iconI('open')}Open in editor</a>`);
     if (actions.length) html += `<div class="actions">${actions.join('')}</div>`;
     const owner = nodes.get(f.n);
-    html += `</div><div class="sec"><div class="stats">${PLAN ? `<div><b>${fmt(G.links.filter((l) => l.a === fid).length)}</b><span>uses</span></div>` : `<div><b>${fmt(f.loc)}</b><span>lines</span></div>`}<div><b>${(routesByFile.get(f.p) || []).length}</b><span>endpoints</span></div><div><b>${technical() ? (f.s || []).length : fmt(G.links.filter((l) => l.b === 'f:' + f.p).length)}</b><span>${technical() ? 'exports' : 'used by'}</span></div></div>
+    const hidePeer = (id) => !technical() && window.ZL_HIDDEN && chain(id).some((x) => window.ZL_HIDDEN(x));
+    const inL = G.links.filter((l) => l.b === fid && !hidePeer(l.a)), outL = G.links.filter((l) => l.a === fid && !hidePeer(l.b));
+    html += `</div><div class="sec"><div class="stats">${PLAN || !technical() ? `<div><b>${fmt(outL.length)}</b><span>uses</span></div>` : `<div><b>${fmt(f.loc)}</b><span>lines</span></div>`}<div><b>${(routesByFile.get(f.p) || []).length}</b><span>endpoints</span></div><div><b>${technical() ? (f.s || []).length : fmt(inL.length)}</b><span>${technical() ? 'exports' : 'used by'}</span></div></div>
       ${owner ? `<div class="list" style="margin-top:12px">${rowFor('n:' + owner.id, 'module')}</div>` : ''}</div>`;
     html += listSec('Endpoints', (routesByFile.get(f.p) || []).map((ri) => routeRow(ri)), undefined, 60);
-    const inL = G.links.filter((l) => l.b === fid), outL = G.links.filter((l) => l.a === fid);
     const rowL = (l, other) => rowFor(other, l.calls?.length ? plural(l.calls.length, 'call') : KIND_LABEL[l.k], `var(--k-${l.k})`);
     html += listSec('Used by', inL.map((l) => rowL(l, l.a)));
     html += listSec('Depends on', outL.map((l) => rowL(l, l.b)));

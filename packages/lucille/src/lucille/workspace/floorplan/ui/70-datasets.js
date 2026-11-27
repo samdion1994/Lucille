@@ -9,7 +9,8 @@
   const datasets = (G.datasets || []).filter((d) => d && d.name);
   const imsNodes = (G.nodes || []).filter((n) => n && n.id.startsWith('ext.ims.'));
   const db2Nodes = (G.nodes || []).filter((n) => n && n.id.startsWith('ext.db2.'));
-  if (!datasets.length && !imsNodes.length && !db2Nodes.length) return;
+  const devres = (G.devres || []).filter((r) => r && r.name);
+  if (!datasets.length && !imsNodes.length && !db2Nodes.length && !devres.length) return;
   const { h, hk } = SC;
   const SERVER = window.FLOORPLAN_SERVER;
   const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
@@ -73,7 +74,7 @@
   const typeOf = (f) => [f.pic ? 'PIC ' + f.pic : '', f.use || ''].filter(Boolean).join(' ') || (f.cat || '');
   const fileName = (p) => p.split('/').pop();
   const fileRow = (p, extra = '') => SC.exists('f:' + p)
-    ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:var(--n-service)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
+    ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:${SC.colorOf(SC.info('f:' + p))}"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
     : `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span></div>`;
 
   // ---------- the dataset panel ----------
@@ -220,14 +221,21 @@
       sub: sub(d),
       go: () => showDataset(d),
     })),
-    ...imsNodes.map((n) => ({
+    ...devres.map((r) => ({
+      id: `n:dr.${r.kind}.${r.name}`,
+      name: r.name,
+      tag: r.kind === 'ims_segment' ? 'IMS' : 'DB2',
+      sub: r.summary || (r.kind === 'ims_segment' ? 'IMS segment' : 'DB2 table'),
+      go: () => { closeMenu(); SC.reveal(`n:dr.${r.kind}.${r.name}`); },
+    })),
+    ...imsNodes.filter((n) => !devres.some((r) => r.kind === 'ims_segment' && r.name === n.label)).map((n) => ({
       id: 'n:' + n.id,
       name: n.label,
       tag: 'IMS',
       sub: n.summary || 'IMS database / segment',
       go: () => { closeMenu(); SC.reveal('n:' + n.id); },
     })),
-    ...db2Nodes.map((n) => ({
+    ...db2Nodes.filter((n) => !devres.some((r) => r.kind === 'db2_table' && r.name === n.label)).map((n) => ({
       id: 'n:' + n.id,
       name: n.label,
       tag: 'DB2',

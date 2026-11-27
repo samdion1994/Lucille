@@ -13,15 +13,13 @@
   const { h, hk } = SC;
   const MODES = [
     { id: 'analyst', label: 'Analyst', title: 'Business areas, journeys, screens and data in plain names' },
-    { id: 'developer', label: 'Developer', title: 'Members, calls, copybooks, files with line numbers, and Health' },
-    { id: 'architect', label: 'Architect', title: 'Online and batch side by side, the data they share, and hot spots' },
   ];
   const IDS = MODES.map((m) => m.id);
   // top-level parts that are code detail, left off the first screen outside Developer
   const DETAIL = new Set(['n:copybooks', 'n:ext.system', 'n:ext.missing']);
   const TECH_BUCKETS = new Set([
     'n:batch', 'n:online', 'n:programs', 'n:scripts',
-    'n:copybooks', 'n:definitions', 'n:db2_databases', 'n:ims_databases',
+    'n:copybooks', 'n:definitions',
     'n:other', 'n:ext.system', 'n:ext.missing',
   ]);
   const hasFunctionalAreas = (G.nodes || []).some((n) => n.id.startsWith('area.'));
@@ -81,7 +79,7 @@ html:not(.zl-analyst) #tour { display: none !important; }
     if (b) { ev.stopPropagation(); setMode(b.dataset.mode); }
   });
   const slot = document.getElementById('hdr-ext');
-  if (slot) slot.prepend(bar);
+  if (slot && MODES.length > 1) slot.prepend(bar);
 
   const KINDS_OFF = { analyst: ['import'], developer: [], architect: ['import'] };
   /** The mode's links: copies off outside Developer; Developer unifies data into imports (in the data color). */
@@ -166,5 +164,5 @@ html:not(.zl-analyst) #tour { display: none !important; }
     developer: 'Developer mode: members, what each program calls, copies and reads or writes, with line numbers, and Health.',
     architect: 'Architect mode: online and batch side by side, the data they share, and where the code is biggest.',
   };
-  SC.addPanelSection('overview', () => ({ html: `<div class="sec"><p class="pd" style="margin:0">${h(ABOUT[mode])} Switch modes at the top.</p></div>`, top: true }));
+  SC.addPanelSection('overview', () => ({ html: `<div class="sec"><p class="pd" style="margin:0">${h(ABOUT[mode])}${MODES.length > 1 ? ' Switch modes at the top.' : ''}</p></div>`, top: true }));
 })();

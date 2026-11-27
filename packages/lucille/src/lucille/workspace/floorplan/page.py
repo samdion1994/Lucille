@@ -316,7 +316,7 @@ VIEWER_TEXT = [
     (
         "<span class=\"rk\">${h(it.kind === 'route' ? ii.r.p : it.kind)}</span>",
         "<span class=\"rk\">${h(it.kind === 'route' ? ii.r.p : it.kind === 'file' "
-        "? 'member' : ZL_KIND[it.kind] || it.kind)}</span>",
+        "? fileKindLabel(ii.f) : ZL_KIND[it.kind] || it.kind)}</span>",
     ),
     (
         'aria-label="Search files, routes, modules"',

@@ -358,12 +358,98 @@ def test_the_page_has_the_mode_switch_and_board() -> None:
     assert "rebuildModel" in template and "techStats" in template
     assert "const tops = visibleKids('root');" in template
     assert "isMappedDataset" in template and "langNodes" in template
+    assert "G.devres" in template and "devresUsers" in template
+    assert "function fileIconOf(f)" in template and "function nodeIconOf(n)" in template
+    assert "function fileKindLabel(f)" in template
+    assert (
+        "function businessRole(f)" in template
+        and "function businessDesc(t)" in template
+    )
+    assert "function groupByNamePattern(list)" in template
+    for lang_icon in (
+        "cobol:",
+        "pl1:",
+        "asm:",
+        "rexx:",
+        "jcl:",
+        "proc:",
+        "copybook:",
+        "bms:",
+        "csd:",
+        "sql:",
+        "ims:",
+        "psb:",
+        "code:",
+    ):
+        assert lang_icon in template
     assert "audience: window.ZL_MODE" in template
     assert "L.appendChild(techRow());" not in template  # the switch replaces the toggle
     scripts = page._ui_scripts()
     assert "ui/10-modes.js" in scripts and "ui/15-architect.js" in scripts
     assert "TECH_BUCKETS" in scripts and "n:area." in scripts
+    assert "MODES.length > 1" in scripts
     assert scripts.index("ui/10-modes.js") < scripts.index("ui/80-ask.js")
+
+
+def test_devres_lists_ims_segments_and_db2_tables() -> None:
+    from lucille.workspace.floorplan.graph import _devres
+
+    scan = ScanData(
+        "/r",
+        "t",
+        [
+            ScanFile(
+                1,
+                "ims/A.dbd",
+                "defs",
+                "dbd",
+                "A",
+                "ok",
+                defines={"ims_segment": ["SEGA", "SEGB"]},
+            ),
+            ScanFile(
+                2,
+                "ddl/T.ddl",
+                "defs",
+                "ddl",
+                "T",
+                "ok",
+                defines={"table": ["S.T1", "SYSIBM.SYSDUMMY1"]},
+            ),
+        ],
+        [],
+    )
+    found = {(r["kind"], r["name"], r["parent"]) for r in _devres(scan)}
+    assert found == {
+        ("ims_segment", "SEGA", "ims_databases"),
+        ("ims_segment", "SEGB", "ims_databases"),
+        ("db2_table", "S.T1", "db2_databases"),
+    }
+
+
+def test_bms_screens_link_to_their_programs(tmp_path: Path) -> None:
+    (tmp_path / "bms").mkdir()
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "bms" / "COUSR00.bms").write_text("COUSR00 DFHMSD TYPE=MAP\n")
+    (tmp_path / "cbl" / "COUSR00C.cbl").write_text(
+        "       EXEC CICS SEND MAP('COUSR0A') MAPSET('COUSR00') END-EXEC.\n"
+    )
+    scan = ScanData(
+        str(tmp_path),
+        "t",
+        [
+            ScanFile(1, "bms/COUSR00.bms", "defs", "bms", "COUSR00", "ok"),
+            ScanFile(2, "cbl/COUSR00C.cbl", "cobol", "program", "COUSR00C", "ok"),
+        ],
+        [],
+    )
+    graph = build_graph(scan, tmp_path)
+    assert any(
+        link["a"] == "f:bms/COUSR00.bms"
+        and link["b"] == "f:cbl/COUSR00C.cbl"
+        and link["k"] == "call"
+        for link in graph["links"]
+    )
 
 
 def test_the_ask_bar_words_answers_for_the_mode() -> None:

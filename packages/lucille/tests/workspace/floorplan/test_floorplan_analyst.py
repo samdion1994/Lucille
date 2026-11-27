@@ -286,7 +286,7 @@ def test_the_page_speaks_mainframe_not_web() -> None:
         assert all(source.count(old) == 1 for old, _ in pairs), name
     scripts = page._ui_scripts()
     assert "zl-screens" in scripts and "zl-answer" in scripts
-    assert "label: 'Transactions'" in scripts and "label: 'Batch'" in scripts
+    assert "label: 'Screens'" in scripts and "label: 'Batch'" in scripts
     assert "label: 'Resources'" in scripts and "VSAM_RE" in scripts
     assert "Pick a screen of the app to see everything behind it" not in scripts
 
