@@ -279,7 +279,7 @@ def _adopt_race_winner(running: bool, image: str, recreate_on_stale: bool) -> No
                 f"{image!r} (expected {IMAGE}) and could not be "
                 f"removed for recreation:\n{rm.stderr.strip()}"
             )
-        _create_container(_recreate_on_stale=False)
+        _create_container(_recreate_on_stale=False, _rerun_if_none_appears=False)
         return
     if not running:
         _start_container()

@@ -629,6 +629,38 @@ def test_race_adoption_runs_again_when_the_winner_s_create_failed(tmp_path):
     assert IMAGE in run_calls[1]
 
 
+def test_a_recreate_after_a_stale_race_winner_is_not_run_again(tmp_path):
+    """The recreate that replaces a stale-image winner does not get a
+    rerun of its own, so a lost race costs at most three `docker run`s."""
+    runs = []
+    inspects = []
+
+    def fake_run(argv, **kwargs):
+        if argv[:2] == ["docker", "inspect"]:
+            inspects.append(argv)
+            if len(inspects) == 2:  # the first race's winner: another image
+                return _completed(argv, stdout="true lucille-gnucobol:deadbeef\n")
+            return _completed(argv, returncode=1, stderr="No such object")
+        if argv[:2] == ["docker", "run"]:
+            runs.append(argv)
+            return _completed(argv, returncode=125, stderr="name already in use")
+        return _completed(argv)
+
+    with (
+        mock.patch(
+            "lucille.mock.runtime.docker_toolchain.subprocess.run", side_effect=fake_run
+        ),
+        mock.patch(
+            "lucille.mock.runtime.docker_toolchain.WORK_ROOT", tmp_path / "work"
+        ),
+        mock.patch("lucille.mock.runtime.docker_toolchain.time.sleep"),
+        pytest.raises(DockerNotAvailableError, match="already in use"),
+    ):
+        ensure_toolchain()
+
+    assert len(runs) == 2  # the lost race, then the recreate; no third
+
+
 def test_race_adoption_gives_up_when_no_container_appears(tmp_path):
     from lucille.mock.runtime import docker_toolchain as dt
 
