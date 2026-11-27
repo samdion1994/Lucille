@@ -2847,7 +2847,7 @@ window.Floorplan = Object.freeze({
   addPanelSection(where, fn) { (ext.sections[where] ||= []).push(fn); },
   showPanel(html, bind) { custom.panel = { html, bind }; setPanel(true); renderPanel(); },
   closePanel() { custom.panel = null; renderPanel(); },
-  modal: showModal, toast, copy: (text, o) => copy(text, o), openWindow: (url, o) => openWindow(url, o), showAddress: (url) => showAddress(url),
+  modal: showModal, toast, copy: (text, o) => copy(text, o), openWindow: (url, o) => openWindow(url, o), showAddress: (url) => showAddress(url), editorUrl,
   icons: P,
   technical, setTechnical,
   store,

@@ -40,6 +40,9 @@
 :root[data-theme="light"] .zl-rules li .b.val { color: #0284c7; }
 :root[data-theme="light"] .zl-rules li .b.calc { color: #059669; }
 .zl-rules li.io { opacity: .72; }
+.zl-ropen { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); opacity: .55; text-decoration: none; cursor: pointer; margin-top: 0; }
+.zl-ropen svg.i { width: 13px; height: 13px; }
+.zl-rules li:hover .zl-ropen, .zl-ropen:focus-visible { opacity: 1; color: var(--text); background: rgba(var(--ink), .08); }
 .zl-rcount { font-size: 12px; color: var(--text-3); margin: 6px 0 0; }
 .zl-rmore { border: 0; background: none; padding: 6px 0 0; font: inherit; font-size: 12px; font-weight: 500; color: var(--accent); cursor: pointer; }
 .zl-rmore:hover { text-decoration: underline; }
@@ -97,11 +100,21 @@
     }
     return text;
   };
+  const byName = new Map();
+  for (const f of G.files || []) if (f && f.name) byName.set(String(f.name).toUpperCase(), f.p);
   const isIoRule = (r) => r[3] === 'code' && /\b(?:IO-STAT|FILE-STAT|SQLCODE|EIBRESP|RETURN-CODE)\b/i.test(String(r[0] || ''));
-  const item = (r) => {
+  const item = (r, path) => {
     const isCalc = r[1] === 'calculation';
     const cls = isIoRule(r) ? ' class="io"' : '';
-    return `<li${cls}><span class="b ${isCalc ? 'calc' : 'val'}">${isCalc ? 'Calc' : 'Check'}</span><span class="t">${h(formatRule(r))}</span></li>`;
+    const targetPath = (r[5] && byName.get(String(r[5]).toUpperCase())) || path;
+    const line = r[2] || 1;
+    const loc = `${targetPath}${r[2] ? ':' + r[2] : ''}${r[4] ? ' · ' + r[4] : ''}`;
+    const url = targetPath && SC.editorUrl ? SC.editorUrl(targetPath, line) : null;
+    const ico = SC.iconI ? SC.iconI('open') : '';
+    const openBtn = url
+      ? `<a class="zl-ropen" href="${hk(url)}" title="Open in editor (${h(loc)})" aria-label="Open in editor (${h(loc)})">${ico}</a>`
+      : targetPath ? `<a class="zl-ropen" data-go="f:${hk(targetPath)}" title="Show in map (${h(loc)})" aria-label="Show in map (${h(loc)})">${ico}</a>` : '';
+    return `<li${cls}><span class="b ${isCalc ? 'calc' : 'val'}">${isCalc ? 'Calc' : 'Check'}</span><span class="t">${h(formatRule(r))}</span>${openBtn}</li>`;
   };
   /** Plain-English validation messages first, then calculations, then other checks (low-level I/O last). */
   const ordered = (list) => [
@@ -132,7 +145,7 @@
     const shown = list.slice(0, SHOW);
     return {
       html: `<div class="sec"><h3>Business rules</h3>${pillsHTML(R.counts || {})}${
-        list.length ? `<ul class="zl-rules">${shown.map(item).join('')}</ul>${list.length > SHOW ? `<button type="button" class="zl-rmore" data-all="1">Show all ${list.length} rules</button>` : ''}` : '<p class="zl-rcount">Branching logic only; no explicit validation messages or formulas extracted.</p>'}</div>`,
+        list.length ? `<ul class="zl-rules">${shown.map((r) => item(r, path)).join('')}</ul>${list.length > SHOW ? `<button type="button" class="zl-rmore" data-all="1">Show all ${list.length} rules</button>` : ''}` : '<p class="zl-rcount">Branching logic only; no explicit validation messages or formulas extracted.</p>'}</div>`,
       top: true,
       bind: (el) => {
         const btn = el?.querySelector('.zl-rmore');
@@ -141,7 +154,7 @@
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           open = !open;
-          el.querySelector('.zl-rules').innerHTML = (open ? list : shown).map(item).join('');
+          el.querySelector('.zl-rules').innerHTML = (open ? list : shown).map((r) => item(r, path)).join('');
           btn.textContent = open ? 'Show fewer' : `Show all ${list.length} rules`;
         });
       },
@@ -161,7 +174,7 @@
       const badge = list.length ? plural(list.length, 'rule') : c.decision ? plural(c.decision, 'decision') : '';
       return `<div class="zl-rcard" data-rprog="${idx}"><div class="zl-rhead"><a data-go="f:${hk(p)}">${h(label)}</a>${badge ? `<span class="rcnt">${h(badge)}</span>` : ''}</div>${desc ? `<div class="rd">${h(desc)}</div>` : ''}${
         list.length
-          ? `<ul class="zl-rules">${list.slice(0, PER).map(item).join('')}</ul>${list.length > PER ? `<button type="button" class="zl-rmore" data-expand="${idx}">Show all ${list.length} rules</button>` : ''}`
+          ? `<ul class="zl-rules">${list.slice(0, PER).map((r) => item(r, p)).join('')}</ul>${list.length > PER ? `<button type="button" class="zl-rmore" data-expand="${idx}">Show all ${list.length} rules</button>` : ''}`
           : `<p class="zl-rcount">${h(countLine(c) || 'No rules listed')}</p>`}</div>`;
     };
     return {
@@ -175,12 +188,13 @@
             if (btn.dataset.wired) return;
             btn.dataset.wired = '1';
             const idx = +btn.dataset.expand;
-            const list = lists.get(sorted[idx]) || [];
+            const prog = sorted[idx];
+            const list = lists.get(prog) || [];
             let open = false;
             btn.addEventListener('click', (ev) => {
               ev.stopPropagation();
               open = !open;
-              btn.closest('.zl-rcard').querySelector('.zl-rules').innerHTML = (open ? list : list.slice(0, PER)).map(item).join('');
+              btn.closest('.zl-rcard').querySelector('.zl-rules').innerHTML = (open ? list : list.slice(0, PER)).map((r) => item(r, prog)).join('');
               btn.textContent = open ? 'Show fewer' : `Show all ${list.length} rules`;
             });
           });

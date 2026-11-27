@@ -307,11 +307,63 @@
   }, true);
   window.addEventListener('resize', () => { if (isOpen()) place(); });
 
+  const devresById = new Map(devres.map((r) => [`n:dr.${r.kind}.${r.name}`, r]));
+  const sqlColor = (t) => {
+    const u = String(t || '').toUpperCase();
+    if (/DEC|NUM|INT|FLOAT|DOUBLE/.test(u)) return '#2f9e72';
+    if (/DATE|TIME/.test(u)) return '#8a6fd1';
+    return '#4f8fd6';
+  };
+  const imsColor = (f) => f.key ? '#c07a2c' : f.filler ? '#8a8a8a' : '#2f9e72';
+  function devresSchemaHTML(r) {
+    const sc = r && r.schema;
+    if (!sc) return '';
+    if (sc.kind === 'db2' && (sc.columns || []).length) {
+      const cols = sc.columns;
+      const total = Math.max(cols.reduce((s, c) => s + (c.len || 4), 0), 1);
+      const bar = cols.map((c) => `<span style="flex:${c.len || 4} 0 0;background:${sqlColor(c.type)}" title="${h(`${c.n}  ${c.type}${c.pk ? ' · PRIMARY KEY' : ''}${c.nullable ? '' : ' · NOT NULL'}`)}">${(c.len || 4) * 260 / total > 26 ? h(c.n) : ''}</span>`).join('');
+      const rows = cols.map((c) => `<tr><td>${c.pos}</td><td class="n"><span class="ds-sw" style="background:${sqlColor(c.type)}"></span>${h(c.n)}</td><td>${h(c.type)}</td><td>${c.pk ? 'PK' : c.nullable ? 'NULL' : 'NOT NULL'}</td></tr>`).join('');
+      const pkNote = (sc.pk || []).length ? ` · PK: ${sc.pk.join(', ')}` : '';
+      return `<div class="sec"><h3>Table format <span class="c">${cols.length} columns${h(pkNote)}</span></h3>
+        <div class="ds-bar">${bar}</div>
+        <div class="ds-wrap"><table class="ds-t"><thead><tr><th>#</th><th>Column</th><th>Type</th><th>Key / Null</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+        + (sc.text ? `<div class="sec"><h3>DDL definition</h3><pre class="ds-src">${h(sc.text)}</pre></div>` : '');
+    }
+    if (sc.kind === 'ims') {
+      const totalBytes = sc.bytes || (sc.fields || []).reduce((m, f) => Math.max(m, (f.off || 0) + (f.len || 0)), 0) || 1;
+      const segs = [];
+      let cur = 0;
+      const sorted = (sc.fields || []).slice().sort((a, b) => (a.off || 0) - (b.off || 0));
+      for (const f of sorted) {
+        if ((f.off || 0) > cur) segs.push({ off: cur, len: f.off - cur, n: '(data)', type: 'Unmapped bytes', filler: true });
+        segs.push(f);
+        cur = Math.max(cur, (f.off || 0) + (f.len || 0));
+      }
+      if (cur < totalBytes) segs.push({ off: cur, len: totalBytes - cur, n: '(segment data)', type: 'Unkeyed segment bytes', filler: true });
+      const bar = segs.map((f) => `<span style="flex:${Math.max(f.len || 1, 1)} 0 0;background:${imsColor(f)}" title="${h(`${f.n}  ${f.type}  bytes ${(f.off || 0) + 1}–${(f.off || 0) + (f.len || 0)}`)}">${(f.len || 1) * 260 / totalBytes > 28 ? h(f.n) : ''}</span>`).join('');
+      const rows = segs.map((f) => `<tr class="${f.filler ? 'f' : ''}"><td>${(f.off || 0) + 1}</td><td>${f.len || ''}</td><td class="n"><span class="ds-sw" style="background:${imsColor(f)}"></span>${h(f.n)}${f.key ? (f.unique ? ' (SEQ, U)' : ' (SEQ)') : ''}</td><td>${h(f.type)}</td></tr>`).join('');
+      const parentInfo = sc.parent ? ` · parent ${sc.parent}` : ' · root segment';
+      const psbs = (sc.psbs || []).length
+        ? `<div class="sec"><h3>PSB views <span class="c">${sc.psbs.length}</span></h3><div class="ds-wrap"><table class="ds-t"><thead><tr><th>PSB</th><th>PROCOPT</th><th>Sensitive fields</th></tr></thead><tbody>${sc.psbs.map((p) => `<tr><td class="n">${h(p.psb)}</td><td>${h(p.procopt || '—')}</td><td>${p.fields.length ? h(p.fields.map((x) => x.n).join(', ')) : 'All fields'}</td></tr>`).join('')}</tbody></table></div></div>`
+        : '';
+      return `<div class="sec"><h3>Segment format <span class="c">${totalBytes} bytes${h(parentInfo)}</span></h3>
+        <div class="ds-bar">${bar}</div><div class="ds-scale"><span>1</span><span>${totalBytes}</span></div>
+        <div class="ds-wrap"><table class="ds-t"><thead><tr><th>Pos</th><th>Len</th><th>Field</th><th>Type</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+        + psbs
+        + (sc.text ? `<div class="sec"><h3>DBD definition</h3><pre class="ds-src">${h(sc.text)}</pre></div>` : '');
+    }
+    return '';
+  }
+
   // ---------- sections on other panels ----------
   const dsRow = (d) => `<a class="row" data-ds="${h(d.name)}"><span class="dot" style="background:var(--n-data)"></span><span class="rt"><div class="rn" style="font-family:var(--mono);font-size:12.5px">${h(d.name)}</div><div class="rd">${h(sub(d))}</div></span></a>`;
   const bindDs = (el) => el?.querySelectorAll('[data-ds]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); showDataset(byName.get(a.dataset.ds)); }));
   SC.addPanelSection('item', (id) => {
     if (typeof id !== 'string') return null;
+    if (devresById.has(id)) {
+      const html = devresSchemaHTML(devresById.get(id));
+      return html ? { html, top: true } : null;
+    }
     let list = [];
     const node = id.startsWith('n:') ? G.nodes.find((n) => 'n:' + n.id === id) : null;
     if (id === 'n:ext.datasets') list = datasets;

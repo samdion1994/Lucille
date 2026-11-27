@@ -994,7 +994,7 @@ def build_graph(
         graph["datasets"] = build_datasets(scan, base, builder.by_id, _dataset, notes)
     graph["meta"]["mode"] = default_mode(mode, arch.audience if arch else None)
     graph["code"] = build_code(scan)
-    graph["devres"] = _devres(scan)
+    graph["devres"] = _devres(scan, base)
     graph["rules"], complexity = build_rules(scan)
     if 0 < scan.version < 4:
         notes.append(
@@ -1018,41 +1018,190 @@ def _add_bms_links(builder: _Builder, scan: ScanData, root: Path) -> None:
                 builder.links.add(f"f:{bms_path}", f"f:{prog_path}", "call", name=name)
 
 
-def _devres(scan: ScanData) -> list[dict[str, str]]:
-    """The IMS segments and DB2 tables the definition members declare, for
-    Developer mode's drill-down of the IMS and DB2 database boxes."""
-    out: list[dict[str, str]] = []
+_IMS_FIELD_TYPE = {
+    "C": "Character",
+    "P": "Packed decimal",
+    "X": "Hexadecimal",
+    "F": "Fullword binary",
+    "H": "Halfword binary",
+    "Z": "Zoned decimal",
+}
+_SQL_LEN_RE = re.compile(r"\((\d+)(?:,\s*(\d+))?\)")
+
+
+def _sql_byte_len(data_type: str) -> int:
+    upper = data_type.upper()
+    if "TIMESTAMP" in upper:
+        return 26
+    if "DATE" in upper:
+        return 10
+    if "TIME" in upper:
+        return 8
+    if "SMALLINT" in upper:
+        return 2
+    if "BIGINT" in upper:
+        return 8
+    if "INT" in upper:
+        return 4
+    m = _SQL_LEN_RE.search(upper)
+    if m:
+        n = int(m.group(1))
+        return (n // 2) + 1 if "DEC" in upper or "NUM" in upper else max(1, n)
+    return 8
+
+
+def _read_def_text(root: Path | None, rel: str) -> str:
+    if root is None:
+        return ""
+    path = root / rel
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _psb_views_by_seg(
+    scan: ScanData, root: Path | None
+) -> dict[str, list[dict[str, Any]]]:
+    if root is None:
+        return {}
+    from lucille.defs import api as defs_api
+
+    by_seg: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for f in scan.files:
+        if f.kind != "psb":
+            continue
+        text = _read_def_text(root, f.path)
+        if not text:
+            continue
+        parsed = defs_api.parse_psb(text)
+        for psb in parsed.psbs:
+            psb_name = psb.name or f.name or Path(f.path).stem
+            for pcb in psb.pcbs:
+                for seg in pcb.sensitive_segments:
+                    by_seg[seg.name.upper()].append(
+                        {
+                            "psb": psb_name,
+                            "dbd": pcb.dbdname or "",
+                            "procopt": seg.procopt or pcb.procopt or "",
+                            "fields": [
+                                {"n": sf.name, "start": sf.start or 0}
+                                for sf in seg.fields
+                            ],
+                        }
+                    )
+    return by_seg
+
+
+def _dbd_schemas(
+    text: str, rel: str, psb_views: dict[str, list[dict[str, Any]]]
+) -> dict[str, dict[str, Any]]:
+    if not text:
+        return {}
+    from lucille.defs import api as defs_api
+
+    parsed = defs_api.parse_dbd(text)
+    out: dict[str, dict[str, Any]] = {}
+    for db in parsed.databases:
+        for seg in db.segments:
+            fields = [
+                {
+                    "off": max(0, (fld.start or 1) - 1),
+                    "len": fld.bytes or 0,
+                    "n": fld.name,
+                    "type": _IMS_FIELD_TYPE.get(
+                        (fld.type or "C").upper(), fld.type or "C"
+                    ),
+                    "key": bool(fld.sequence),
+                    "unique": bool(fld.unique),
+                }
+                for fld in seg.fields
+            ]
+            out[seg.name.upper()] = {
+                "kind": "ims",
+                "source": rel,
+                "database": db.name,
+                "parent": seg.parent or "",
+                "bytes": seg.bytes or 0,
+                "fields": fields,
+                "psbs": psb_views.get(seg.name.upper(), []),
+                "text": text[:6000],
+            }
+    return out
+
+
+def _ddl_schemas(text: str, rel: str) -> dict[str, dict[str, Any]]:
+    if not text:
+        return {}
+    from lucille.defs import api as defs_api
+
+    parsed = defs_api.parse_ddl(text)
+    out: dict[str, dict[str, Any]] = {}
+    for tbl in parsed.tables:
+        pk_set = {k.upper() for k in tbl.primary_key}
+        cols = [
+            {
+                "pos": col.position,
+                "n": col.name,
+                "type": col.data_type,
+                "nullable": col.nullable,
+                "pk": col.name.upper() in pk_set,
+                "len": _sql_byte_len(col.data_type),
+            }
+            for col in tbl.columns
+        ]
+        out[tbl.name.upper()] = {
+            "kind": "db2",
+            "source": rel,
+            "pk": list(tbl.primary_key),
+            "columns": cols,
+            "text": text[:6000],
+        }
+    return out
+
+
+def _devres(scan: ScanData, root: Path | None = None) -> list[dict[str, Any]]:
+    """The IMS segments and DB2 tables the definition members declare, with
+    their DBD/PSB or DDL field layouts for the database drill-downs."""
+    out: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    psb_views = _psb_views_by_seg(scan, root)
     for f in scan.files:
         if f.kind == "dbd":
+            schemas = _dbd_schemas(_read_def_text(root, f.path), f.path, psb_views)
             for name in f.defines.get("ims_segment", []):
                 if ("ims", name) in seen:
                     continue
                 seen.add(("ims", name))
                 db = f.name or Path(f.path).stem
-                out.append(
-                    {
-                        "kind": "ims_segment",
-                        "parent": "ims_databases",
-                        "name": name,
-                        "summary": f"IMS segment of database {db} ({f.path}).",
-                        "file": f.path,
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "kind": "ims_segment",
+                    "parent": "ims_databases",
+                    "name": name,
+                    "summary": f"IMS segment of database {db} ({f.path}).",
+                    "file": f.path,
+                }
+                if name.upper() in schemas:
+                    entry["schema"] = schemas[name.upper()]
+                out.append(entry)
         elif f.kind == "ddl":
+            schemas = _ddl_schemas(_read_def_text(root, f.path), f.path)
             for name in f.defines.get("table", []):
                 if ("db2", name) in seen or name.upper().startswith("SYSIBM."):
                     continue
                 seen.add(("db2", name))
-                out.append(
-                    {
-                        "kind": "db2_table",
-                        "parent": "db2_databases",
-                        "name": name,
-                        "summary": f"DB2 table defined in {f.path}.",
-                        "file": f.path,
-                    }
-                )
+                entry = {
+                    "kind": "db2_table",
+                    "parent": "db2_databases",
+                    "name": name,
+                    "summary": f"DB2 table defined in {f.path}.",
+                    "file": f.path,
+                }
+                if name.upper() in schemas:
+                    entry["schema"] = schemas[name.upper()]
+                out.append(entry)
     return out
 
 
