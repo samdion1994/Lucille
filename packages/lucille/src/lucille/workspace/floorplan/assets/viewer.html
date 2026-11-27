@@ -55,7 +55,7 @@
   --shadow-card: 0 1px 0 rgba(var(--ink), .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
   --shadow-float: 0 0 0 1px rgba(var(--ink), .05), 0 24px 64px -24px rgba(0, 0, 0, .9);
   --k-import: #6e6e6e; --k-http: #7aa7ff; --k-call: #b49cff; --k-rpc: #8f9bff; --k-event: #f19ac7; --k-queue: #f0c36b; --k-data: #63d2b8; --k-config: #6b7280; --k-contains: #4a4a4a;
-  --n-ui: #7cc4ff; --n-service: #b49cff; --n-worker: #f0c36b; --n-library: #6fd7a8; --n-feature: #8fb4ff; --n-data: #63d2b8; --n-config: #a3a3a3;
+  --n-ui: #7cc4ff; --n-tx: #fb923c; --n-service: #b49cff; --n-worker: #f0c36b; --n-library: #6fd7a8; --n-feature: #8fb4ff; --n-data: #63d2b8; --n-config: #a3a3a3;
   --n-test: #f19ac7; --n-script: #f5a66b; --n-infra: #f28b8b; --n-external: #e3a6f0; --n-misc: #8b8b8b; --n-dir: #a3a3a3; --n-file: #a3a3a3;
   --n-module: #a3a3a3; --n-symbol: #c7b8ff; --n-route: #7aa7ff; --n-connector: #8b8b8b;
   --m-GET: #6fd7a8; --m-POST: #7aa7ff; --m-PUT: #f0c36b; --m-PATCH: #c7a3ff; --m-DELETE: #f28b8b; --m-CALL: #6fcfd9; --m-ANY: #a3a3a3;
@@ -83,7 +83,7 @@
   --shadow-lift: 0 16px 32px -18px rgba(0, 0, 0, .4);
   --shadow-deep: 0 20px 48px -22px rgba(0, 0, 0, .4);
   --k-import: #50555c; --k-http: #1f5fd6; --k-call: #6a45d6; --k-rpc: #4450cf; --k-event: #c43a85; --k-queue: #a8710c; --k-data: #0b7f6b; --k-config: #4f5661; --k-contains: #8d8d8d;
-  --n-ui: #1f7ac4; --n-service: #7a5ad8; --n-worker: #a8710c; --n-library: #1a8a5b; --n-feature: #3b6fd1; --n-data: #0f8a76; --n-config: #666666;
+  --n-ui: #1f7ac4; --n-tx: #c2410c; --n-service: #7a5ad8; --n-worker: #a8710c; --n-library: #1a8a5b; --n-feature: #3b6fd1; --n-data: #0f8a76; --n-config: #666666;
   --n-test: #c43c86; --n-script: #c06a1d; --n-infra: #c94a4a; --n-external: #a24dbb; --n-misc: #666666; --n-dir: #666666; --n-file: #666666;
   --n-module: #666666; --n-symbol: #6a55c4; --n-route: #2f6fe0; --n-connector: #666666;
   --m-GET: #1a8a5b; --m-POST: #2f6fe0; --m-PUT: #a8710c; --m-PATCH: #7a4fd0; --m-DELETE: #c94a4a; --m-CALL: #0d7f8c; --m-ANY: #666666;
@@ -102,12 +102,13 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .kbd { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 6px; padding: 1px 6px; line-height: 17px; }
 
 /* ---------- top bar: brand + path left, search centered, actions right ---------- */
-header { position: fixed; inset: 0 0 auto 0; height: 64px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 0 16px; z-index: 10; pointer-events: none;
+header { position: fixed; inset: 0 0 auto 0; height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 16px; z-index: 10; pointer-events: none;
   background: linear-gradient(to bottom, rgba(var(--bg-rgb), .96) 35%, rgba(var(--bg-rgb), 0)); }
 header > * { pointer-events: auto; }
-.hl { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.hc { display: flex; justify-content: center; }
-.hr { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.hl { flex: 0 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.hc { flex: 1 1 160px; min-width: 120px; max-width: 380px; display: flex; justify-content: center; }
+.hr { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
+.hr .btn { padding: 0 10px; gap: 6px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; padding-right: 6px; }
 .mark { height: 22px; width: auto; display: block; flex: none; }
 #crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; }
@@ -127,11 +128,15 @@ header > * { pointer-events: auto; }
 .btn:disabled { opacity: .35; cursor: default; }
 .btn .badge { min-width: 16px; height: 16px; border-radius: 999px; background: var(--on); color: var(--on-text); font-size: 10px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; }
 #btn-up[hidden] { display: none; }
-#search-btn { width: min(460px, 36vw); height: 40px; justify-content: flex-start; gap: 10px; padding: 0 8px 0 16px; background: var(--raise); color: var(--text-3); }
-/* the Theme button adds 48px (44px and a gap) to the right side, so the search box gives up the same, and the project name and buttons fit as before. Under 701px the bar is the phone layout's job and is left as it was. */
-@media (min-width: 701px) { #search-btn { width: min(460px, max(calc(36vw - 48px), 250px)); } }
+#search-btn { width: 100%; min-width: 0; height: 40px; justify-content: flex-start; gap: 10px; padding: 0 8px 0 14px; background: var(--raise); color: var(--text-3); overflow: hidden; }
+#search-btn .st { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #search-btn:hover { background: var(--raise-2); color: var(--text-2); }
-#search-btn .kbd { margin-left: auto; }
+#search-btn .kbd { margin-left: auto; flex: none; }
+@media (max-width: 1280px) {
+  .hr .btn:not(.icon) { padding: 0 8px; }
+  .hr .btn .bl { display: none; }
+  .hr .btn { width: 36px; justify-content: center; padding: 0; }
+}
 .rel { position: relative; }
 
 /* ---------- canvas ---------- */
@@ -188,6 +193,7 @@ svg.lod-low .foot .meta { visibility: hidden; }
 .meta { font-size: 11.5px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; background: rgba(var(--ink), .05); border-radius: 999px; padding: 2px 8px; }
 .desc { color: var(--text-2); font-size: 13px; line-height: 19px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; max-height: calc(var(--lines, 2) * 19px); }
 .desc[style*="--lines:1"] { -webkit-line-clamp: 1; } .desc[style*="--lines:2"] { -webkit-line-clamp: 2; } .desc[style*="--lines:3"] { -webkit-line-clamp: 3; }
+.desc.full { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; max-height: calc(6 * 19px); }
 .desc.empty { color: var(--text-4); }
 .method { font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 8px; color: var(--m); background: color-mix(in srgb, var(--m) 14%, transparent); letter-spacing: .02em; flex: none; }
 .rpath { font-family: var(--mono); font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -741,6 +747,7 @@ function el(tag, attrs = {}, parent) {
 // ---------- icons ----------
 const P = {
   ui: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  tx: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   service: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   worker: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   library: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
@@ -778,49 +785,122 @@ const symIcon = (kind) => (['class', 'interface', 'protocol', 'actor', 'struct',
 
 // ======================= model =======================
 const nodes = new Map(G.nodes.map((n) => [n.id, n]));
+const mappedDatasets = new Set((G.datasets || []).filter((d) => d && d.layouts && d.layouts.length).map((d) => d.name));
+const isMappedDataset = (n) => (n.dataset && mappedDatasets.has(n.dataset)) || (n.id === 'ext.datasets' && mappedDatasets.size > 0);
 const files = new Map(G.files.map((f) => [f.p, f]));
 const routes = G.routes || [];
 const parentOf = new Map();
 const kids = new Map();
 const addChild = (p, item) => { parentOf.set(item, p); if (!kids.has(p)) kids.set(p, []); kids.get(p).push(item); };
 const dirs = new Map();
-
-for (const n of G.nodes) addChild(n.parent ? 'n:' + n.parent : 'root', 'n:' + n.id);
-const filesByNode = new Map();
-for (const f of G.files) { if (!filesByNode.has(f.n)) filesByNode.set(f.n, []); filesByNode.get(f.n).push(f); }
-const GROUP_AT = 24;
-for (const [nid, list] of filesByNode) {
-  const parent = 'n:' + nid;
-  if (list.length <= GROUP_AT) { list.forEach((f) => addChild(parent, 'f:' + f.p)); continue; }
-  const dirsOf = list.map((f) => dirname(f.p).split('/'));
-  let common = dirsOf[0].slice();
-  for (const d of dirsOf) { let i = 0; while (i < common.length && d[i] === common[i]) i++; common = common.slice(0, i); }
-  const groups = new Map();
-  list.forEach((f, i) => {
-    const seg = dirsOf[i][common.length];
-    const key = seg === undefined ? '' : [...common, seg].join('/');
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(f);
-  });
-  for (const [key, fs] of groups) {
-    if (!key || fs.length < 2) { fs.forEach((f) => addChild(parent, 'f:' + f.p)); continue; }
-    const did = `d:${nid}|${key}`;
-    dirs.set(did, { node: nid, path: key, files: fs });
-    addChild(parent, did);
-    fs.forEach((f) => addChild(did, 'f:' + f.p));
-  }
-}
-// inside a file: its endpoints, then the exports that aren't route handlers
 const routesByFile = new Map();
 routes.forEach((r, i) => { if (!routesByFile.has(r.f)) routesByFile.set(r.f, []); routesByFile.get(r.f).push(i); });
-for (const f of G.files) {
-  const rs = routesByFile.get(f.p) || [];
-  const handlers = new Set(rs.map((i) => routes[i].h));
-  rs.forEach((i) => addChild('f:' + f.p, 'r:' + i));
-  (f.s || []).forEach((s, i) => { if (!handlers.has(s[0])) addChild('f:' + f.p, `s:${f.p}#${i}`); });
-}
-
 const chainCache = new Map();
+let useTechTree = false;
+
+const langNodes = new Set();
+function rebuildModel(tech) {
+  useTechTree = !!tech;
+  parentOf.clear();
+  kids.clear();
+  dirs.clear();
+  chainCache.clear();
+  for (const id of langNodes) nodes.delete(id);
+  langNodes.clear();
+  const devExtParent = { 'ext.ims': 'ims_databases', 'ext.db2': 'db2_databases' };
+  const langIdOf = (l) => 'lang.' + (l || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const langLabelOf = (l) => (!l ? 'Other programs' : l === 'assembler' ? 'Assembler' : l);
+  const filesByNode = new Map();
+  const langStats = new Map();
+  const bmsFiles = [];
+  for (const f of G.files) {
+    let nid = (useTechTree && f.tn && nodes.has(f.tn)) ? f.tn : f.n;
+    if (useTechTree && f.kind === 'bms') {
+      nid = 'screens_bms';
+      bmsFiles.push(f);
+    } else if (useTechTree && (nid === 'programs' || f.kind === 'program') && nid !== 'scripts') {
+      nid = langIdOf(f.l);
+      if (!langStats.has(nid)) langStats.set(nid, { label: langLabelOf(f.l), lang: f.l || 'Other', files: 0, loc: 0 });
+      const st = langStats.get(nid);
+      st.files += 1;
+      st.loc += f.loc || 0;
+    }
+    if (!filesByNode.has(nid)) filesByNode.set(nid, []);
+    filesByNode.get(nid).push(f);
+  }
+  if (useTechTree && bmsFiles.length) {
+    const bmsLoc = bmsFiles.reduce((s, f) => s + (f.loc || 0), 0);
+    nodes.set('screens_bms', { id: 'screens_bms', parent: null, label: 'Screens', kind: 'ui', summary: `BMS screen definitions (${bmsFiles.length} maps).`, stats: { files: bmsFiles.length, loc: bmsLoc, langs: { BMS: bmsLoc }, repos: ['.'] } });
+    langNodes.add('screens_bms');
+  }
+  for (const [id, st] of langStats) {
+    nodes.set(id, { id, parent: null, label: st.label, kind: 'service', summary: `${st.label} programs.`, stats: { files: st.files, loc: st.loc, langs: { [st.lang]: st.loc }, repos: ['.'] } });
+    langNodes.add(id);
+  }
+  for (const n of G.nodes) {
+    if (useTechTree && n.parent === 'online' && (G.screens || []).length) continue;
+    const devP = useTechTree && !n.parent && devExtParent[n.id] && nodes.has(devExtParent[n.id]) ? devExtParent[n.id] : n.parent;
+    addChild(devP ? 'n:' + devP : 'root', 'n:' + n.id);
+    if (useTechTree && n.id === 'online' && nodes.has('screens_bms')) addChild('root', 'n:screens_bms');
+    if (useTechTree && n.id === 'programs') {
+      for (const id of [...langNodes].sort()) if (id.startsWith('lang.')) addChild('root', 'n:' + id);
+    }
+  }
+  if (useTechTree && !nodes.has('programs')) {
+    for (const id of [...langNodes].sort()) if (id.startsWith('lang.')) addChild('root', 'n:' + id);
+  }
+  if (useTechTree && !nodes.has('online') && nodes.has('screens_bms')) addChild('root', 'n:screens_bms');
+  if (useTechTree && nodes.has('online') && (G.screens || []).length) {
+    const techDefs = [
+      ['CICS', 'tx.cics', 'CICS transactions'],
+      ['IMS', 'tx.ims', 'IMS transactions'],
+      ['MQ', 'tx.mq', 'MQ message transactions'],
+    ];
+    for (const [tag, tid, desc] of techDefs) {
+      const items = (G.screens || []).filter((s) => s && (s.tags || []).includes(tag));
+      if (!items.length) continue;
+      nodes.set(tid, { id: tid, parent: 'online', label: tag, kind: 'ui', summary: `${desc} (${items.length}).`, stats: { files: items.length, loc: 0, langs: {}, repos: ['.'] } });
+      langNodes.add(tid);
+      addChild('n:online', 'n:' + tid);
+      items.forEach((s, idx) => {
+        const lid = `${tid}.${idx}`;
+        nodes.set(lid, { id: lid, parent: tid, label: s.name || s.url, kind: 'ui', summary: `${s.url} · ${s.file}`, stats: { files: 1, loc: 0, langs: {}, repos: ['.'] } });
+        langNodes.add(lid);
+        addChild('n:' + tid, 'n:' + lid);
+      });
+    }
+  }
+  const GROUP_AT = 24;
+  for (const [nid, list] of filesByNode) {
+    if (useTechTree && (nid === 'online' || nodes.get(nid)?.parent === 'online') && (G.screens || []).length) { list.forEach((f) => parentOf.set('f:' + f.p, 'n:online')); continue; }
+    const parent = 'n:' + nid;
+    if (list.length <= GROUP_AT || nid.startsWith('lang.')) { list.forEach((f) => addChild(parent, 'f:' + f.p)); continue; }
+    const dirsOf = list.map((f) => dirname(f.p).split('/'));
+    let common = dirsOf[0].slice();
+    for (const d of dirsOf) { let i = 0; while (i < common.length && d[i] === common[i]) i++; common = common.slice(0, i); }
+    const groups = new Map();
+    list.forEach((f, i) => {
+      const seg = dirsOf[i][common.length];
+      const key = seg === undefined ? '' : [...common, seg].join('/');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(f);
+    });
+    for (const [key, fs] of groups) {
+      if (!key || fs.length < 2) { fs.forEach((f) => addChild(parent, 'f:' + f.p)); continue; }
+      const did = `d:${nid}|${key}`;
+      dirs.set(did, { node: nid, path: key, files: fs });
+      addChild(parent, did);
+      fs.forEach((f) => addChild(did, 'f:' + f.p));
+    }
+  }
+  for (const f of G.files) {
+    const rs = routesByFile.get(f.p) || [];
+    const handlers = new Set(rs.map((i) => routes[i].h));
+    rs.forEach((i) => addChild('f:' + f.p, 'r:' + i));
+    (f.s || []).forEach((s, i) => { if (!handlers.has(s[0])) addChild('f:' + f.p, `s:${f.p}#${i}`); });
+  }
+}
+rebuildModel(false);
 function chain(item) {
   if (chainCache.has(item)) return chainCache.get(item);
   const out = [item];
@@ -862,12 +942,12 @@ const nameOf = (item) => info(item.startsWith('x:') ? connEntity(item) : item).n
 const visibleKids = (item) => (kids.get(item) || []).filter((k) => technical() || !k.startsWith('s:'));
 const drillable = (item) => /^(n:|d:|f:)/.test(item) && visibleKids(item).length > 0;
 const methodVar = (m) => `var(--m-${m in METHODS ? m : 'ANY'})`;
-const colorOf = (i) => i.type === 'route' ? methodVar(i.r.m) : `var(--n-${i.type === 'node' ? i.kind : i.type === 'symbol' ? 'symbol' : i.type})`;
-const iconKey = (i) => i.type === 'node' ? i.kind : i.type === 'symbol' ? i.kind : i.type;
+const colorOf = (i) => i.type === 'route' ? methodVar(i.r.m) : `var(--n-${i.type === 'node' ? (i.n?.id === 'online' || i.n?.id?.startsWith('tx.') ? 'tx' : i.kind) : i.type === 'symbol' ? 'symbol' : i.type})`;
+const iconKey = (i) => i.type === 'node' ? (i.n?.id === 'online' || i.n?.id?.startsWith('tx.') ? 'tx' : i.kind) : i.type === 'symbol' ? i.kind : i.type;
 
 function statsOf(item) {
   const i = info(item);
-  if (i.type === 'node') return i.n.stats;
+  if (i.type === 'node') return (useTechTree && i.n.techStats) ? i.n.techStats : i.n.stats;
   if (i.type === 'dir') return { files: i.d.files.length, loc: i.d.files.reduce((s, f) => s + f.loc, 0) };
   if (i.type === 'file' || i.type === 'module') return { files: 1, loc: i.f.loc };
   return null;
@@ -911,14 +991,19 @@ function buildAnswerView() {
   for (const l of G.links) if (l.k === 'import' && l.b.startsWith('f:')) { if (!importersOf.has(l.b)) importersOf.set(l.b, []); importersOf.get(l.b).push(l.a); }
   const viaHidden = (x) => [...new Set((importersOf.get(x) || []).map(up).filter(Boolean))];
   const agg = new Map();
+  const effKind = (k) => (useTechTree && k === 'data') ? 'import' : k;
   const add = (a, b, l, w) => {
-    const key = `${a}>${b}>${l.k}`;
+    const k = effKind(l.k);
+    const key = `${a}>${b}>${k}`;
     let e = agg.get(key);
-    if (!e) { e = { id: 'e' + agg.size, a, b, k: l.k, w: 0, links: [] }; agg.set(key, e); }
+    if (!e) { e = { id: 'e' + agg.size, a, b, k, w: 0, links: [] }; agg.set(key, e); }
     e.w += w; if (!e.links.includes(l)) e.links.push(l);
   };
+  for (const l of state.answer.edges || []) {
+    if (vis.has(l.a) && vis.has(l.b)) add(l.a, l.b, l, l.w || 1);
+  }
   for (const l of G.links) {
-    if (!state.kinds[l.k]) continue;
+    if (!state.kinds[effKind(l.k)]) continue;
     let srcs = proj(l.a), dsts = proj(l.b, l.names);
     if (!srcs.length && l.k === 'http' && l.a.startsWith('f:') && dsts.length) srcs = viaHidden(l.a);
     if (l.calls?.length) {
@@ -944,20 +1029,35 @@ const answerNote = (item) => {
 function buildView(container) {
   if (container === 'q:answer') return buildAnswerView();
   const isFile = container.startsWith('f:');
-  const visible = visibleKids(container).slice();
-  if (isFile) visible.unshift('m:' + container.slice(2));
+  let visible = visibleKids(container).slice();
+  if (isFile) {
+    const hasTxConn = G.links.some((l) => l.b === container && l.a !== container && chain(l.a).includes('n:online'));
+    if (hasTxConn) visible = visible.filter((v) => !v.startsWith('r:'));
+    visible.unshift('m:' + container.slice(2));
+  }
   const ctx = { container, vis: new Set(visible), cchain: new Set(chain(container)) };
   const agg = new Map(), connectors = new Map();
+  const effKind = (k) => (useTechTree && k === 'data') ? 'import' : k;
   const add = (a, b, l, w = l.w) => {
-    const key = `${a}>${b}>${l.k}`;
+    const k = effKind(l.k);
+    const key = `${a}>${b}>${k}`;
     let e = agg.get(key);
-    if (!e) { e = { id: 'e' + agg.size, a, b, k: l.k, w: 0, links: [] }; agg.set(key, e); }
+    if (!e) { e = { id: 'e' + agg.size, a, b, k, w: 0, links: [] }; agg.set(key, e); }
     e.w += w; if (!e.links.includes(l)) e.links.push(l);
   };
   const conn = (side, entity) => { const id = `x:${side}:${entity}`; if (!connectors.has(id)) connectors.set(id, { id, side, entity }); return id; };
 
+  if (isFile) {
+    const mid = 'm:' + container.slice(2);
+    for (const v of visible) {
+      if (v.startsWith('r:') && state.kinds.call) add(v, mid, { a: v, b: mid, k: 'call', w: 1 });
+    }
+  }
+  if (useTechTree && container === 'root' && ctx.vis.has('n:screens_bms') && ctx.vis.has('n:online') && state.kinds.call) {
+    add('n:screens_bms', 'n:online', { a: 'n:screens_bms', b: 'n:online', k: 'call', w: (G.screens || []).filter((s) => (s.tags || []).includes('BMS')).length || 1 });
+  }
   for (const l of G.links) {
-    if (!state.kinds[l.k]) continue;
+    if (!state.kinds[effKind(l.k)]) continue;
     if (isFile) {
       const fid = container, f = files.get(fid.slice(2));
       if (l.b === fid && l.a !== fid) {
@@ -1020,16 +1120,23 @@ function cardExtraH(item) {
   const [w] = SIZES[i.type] || SIZES.file;
   const name = i.type === 'route' ? i.r.name : i.type === 'symbol' ? i.s[0] : i.name;
   const room = w - 36 - (i.type === 'route' ? 0 : 40); // padding, and the icon beside the title
-  return (cardFoot(item) ? FOOT_H : 0) + (textW(name, 15, 600) > room ? TITLE2_H : 0);
+  let extra = (cardFoot(item) ? FOOT_H : 0) + (textW(name, 15, 600) > room ? TITLE2_H : 0);
+  const descText = i.type === 'node' ? i.n?.summary : (i.type === 'file' || i.type === 'module') ? i.f?.d : i.type === 'route' ? i.r?.d : i.type === 'symbol' ? i.desc : '';
+  if (descText) {
+    const baseLines = i.type === 'node' ? 3 : 2;
+    const lines = Math.min(6, Math.ceil(textW(descText, 13, 400) / Math.max(120, w - 36)));
+    if (lines > baseLines) extra += (lines - baseLines) * 19 + 6;
+  }
+  return extra;
 }
 function cardHTML(item) {
   const i = info(item);
   let head = '', title = '', desc = '', cls = i.type;
-  const dsc = (t, lines = 2) => t ? `<div class="desc" style="--lines:${lines}">${h(t)}</div>` : `<div class="desc empty">No description yet</div>`;
+  const dsc = (t) => t ? `<div class="desc full">${h(t)}</div>` : `<div class="desc empty">No description yet</div>`;
   if (i.type === 'node') {
     const n = i.n;
-    if (n.kind === 'external') cls += ' external';
-    head = `<span class="ico">${icon(n.kind)}</span><div class="title">${h(n.label)}</div>`;
+    if (n.kind === 'external' && !isMappedDataset(n)) cls += ' external';
+    head = `<span class="ico">${icon(iconKey(i))}</span><div class="title">${h(n.label)}</div>`;
     desc = dsc(n.summary, 3);
   } else if (i.type === 'dir') {
     head = `<span class="ico">${icon('dir')}</span><div class="title">${h(i.name)}</div>`;
@@ -1037,8 +1144,8 @@ function cardHTML(item) {
   } else if (i.type === 'file' || i.type === 'module') {
     const f = i.f;
     if (f.note) cls += ' has-note';
-    head = `<span class="ico">${icon(i.type)}</span><div class="title">${h(f.name)}</div>`;
-    desc = dsc(f.d, 2);
+    head = `<span class="ico">${icon(f.kind === 'bms' ? 'ui' : i.type)}</span><div class="title">${h(f.name)}</div>`;
+    desc = f.kind === 'bms' && f.d ? `<div class="desc full">${h(f.d)}</div>` : dsc(f.d, 2);
   } else if (i.type === 'route') {
     const r = i.r;
     head = `<span class="method" style="--m:${methodVar(r.m)}">${h(r.m)}</span><span class="rpath">${h(r.p)}</span>`;
@@ -1214,13 +1321,19 @@ function drawColumns(g, view, res) {
   const mid = res.children.filter((c) => !c.id.startsWith('x:'));
   const y = Math.min(...res.children.map((c) => c.y)) - 26;
   const cols = [[span(ins), 'Used by'], [span(mid), `Inside ${info(state.container).name}`], [span(outs), 'Uses']];
+  const placed = [];
   for (const [s, label] of cols) {
     if (!s) continue;
     const [x0, x1] = s, cx = (x0 + x1) / 2;
-    const half = Math.min(textW(label, 13, 500) / 2 + 10, (x1 - x0) / 2 - 12);
+    const tw = textW(label, 13, 500) / 2 + 10;
+    const half = Math.min(tw, (x1 - x0) / 2 - 12);
+    const left = Math.min(x0, cx - tw), right = Math.max(x1, cx + tw);
+    let rowY = y;
+    while (placed.some((p) => p.y === rowY && !(right + 16 < p.left || left - 16 > p.right))) rowY -= 26;
+    placed.push({ y: rowY, left, right });
     // ⌐—— label ——¬ : end ticks curl down toward the cards, with a gap in the line for the label
-    el('path', { d: `M${x0},${y + 9} v-5 q0,-4 4,-4 H${cx - half} M${cx + half},${y} H${x1 - 4} q4,0 4,4 v5` }, g);
-    el('text', { x: cx, y }, g).textContent = revealHidden(label);
+    el('path', { d: `M${x0},${rowY + 9} v-5 q0,-4 4,-4 H${cx - half} M${cx + half},${rowY} H${x1 - 4} q4,0 4,4 v5` }, g);
+    el('text', { x: cx, y: rowY }, g).textContent = revealHidden(label);
   }
 }
 
@@ -1471,6 +1584,12 @@ async function go(container, { select: sel = null, push = true, zoomFrom = null,
 function open(item) {
   if (item.startsWith('x:')) { reveal(connEntity(item)); return; }
   if (item.startsWith('m:')) return;
+  if (item.startsWith('f:') && files.get(item.slice(2))?.kind === 'bms' && window.FloorplanScreens?.openScreenFlow?.(item)) return;
+  if (item.startsWith('n:tx.') && !drillable(item)) {
+    const n = nodes.get(item.slice(2));
+    const file = n?.summary?.split(' · ')[1];
+    if (file && window.FloorplanScreens?.openScreenFlow?.('f:' + file)) return;
+  }
   if (state.container === 'q:answer' && !drillable(item)) { reveal(item); return; }
   if (!drillable(item)) { select(item); return; }
   closeSheet();
@@ -1565,7 +1684,8 @@ function renderCrumbs() {
   $('#btn-up').hidden = state.container === 'root';
 }
 function renderLegend(view) {
-  const total = {}; for (const l of G.links) total[l.k] = (total[l.k] || 0) + 1;
+  const effKind = (k) => (useTechTree && k === 'data') ? 'import' : k;
+  const total = {}; for (const l of G.links) { const k = effKind(l.k); total[k] = (total[k] || 0) + 1; }
   const here = {}; for (const e of view.edges) here[e.k] = (here[e.k] || 0) + 1;
   const L = $('#legend'); L.innerHTML = '<div class="lh">Show connections</div>';
   const techRow = () => { const lab = document.createElement('label'); lab.className = 'tech' + (technical() ? '' : ' off'); lab.innerHTML = `<input type="checkbox" ${technical() ? 'checked' : ''}><span>Show technical detail</span><span class="tog" style="margin-left:auto"></span>`; lab.querySelector('input').onchange = (ev) => setTechnical(ev.target.checked); return lab; };
@@ -1683,9 +1803,15 @@ const SYSTEM_GROUPS = [
   { label: 'Outside services', hint: 'other companies your app relies on', kinds: ['external'] },
   { label: 'Developer tools', hint: 'scripts, tests, deployment', kinds: ['script', 'test', 'infra'] },
 ];
+const DEV_GROUPS = [
+  { label: 'Code and definitions', hint: 'transactions, batch, programs, copybooks and definitions', kinds: ['ui', 'service', 'worker', 'library', 'feature', 'data', 'config'] },
+  { label: 'Data and outside programs', hint: 'datasets, databases and system utilities', kinds: ['external'] },
+  { label: 'Scripts and tools', hint: 'scripts, tests, deployment', kinds: ['script', 'test', 'infra'] },
+];
 function systemsSection(tops) {
   const placed = new Set();
-  const parts = SYSTEM_GROUPS.map((g) => {
+  const activeGroups = technical() ? DEV_GROUPS : SYSTEM_GROUPS;
+  const parts = activeGroups.map((g) => {
     const items = tops.filter((t) => g.kinds.includes(info(t).kind));
     items.forEach((t) => placed.add(t));
     return items.length ? `<div class="group-h">${h(g.label)}<span class="gd">${h(g.hint)}</span></div><div class="list">${items.map((t) => rowFor(t, info(t).kind === 'external' ? '' : technical() && !PLAN && statsOf(t)?.files ? fmt(statsOf(t).loc) + ' loc' : statsOf(t)?.files ? plural(statsOf(t).files, 'file') : '')).join('')}</div>` : '';
@@ -1697,7 +1823,7 @@ function systemsSection(tops) {
 
 function overviewPanel() {
   const p = G.project;
-  const tops = kids.get('root') || [];
+  const tops = visibleKids('root');
   const undescribed = G.files.filter((f) => f.auto).length + routes.filter((r) => r.auto).length;
   return `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--accent)">${icon('feature')}</span><span class="kind">${PLAN ? 'Blueprint' : 'Codebase'}</span></div><h2 class="pt">${h(p.name)}</h2>${p.summary ? `<p class="pd">${h(p.summary)}</p>` : ''}
       <div class="stats" style="margin-top:14px"><div><b>${fmt(G.meta.counts.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? `<div><b>${fmt((G.screens || []).length)}</b><span>screens</span></div>` : `<div><b>${fmt(G.meta.counts.loc)}</b><span>lines</span></div>`}<div><b>${fmt(routes.length)}</b><span>endpoints</span></div></div>
@@ -1718,6 +1844,7 @@ function connections(item) {
     const ia = inside(l.a), ib = inside(l.b);
     if (ia === ib) continue;
     const peer = peerOf(ia ? l.b : l.a);
+    if (window.ZL_HIDDEN && window.ZL_HIDDEN(peer)) continue;
     const m = ia ? out : inn;
     const key = peer + '|' + l.k;
     const cur = m.get(key) || { peer, k: l.k, w: 0 };
@@ -2425,7 +2552,8 @@ window.addEventListener('keydown', (ev) => {
 // window.Floorplan. Keep this surface small and stable.
 function setTechnical(on) {
   technicalFlag = !!on; store.set('technical', technicalFlag);
-  chainCache.clear();
+  if (technicalFlag !== useTechTree) rebuildModel(technicalFlag);
+  else chainCache.clear();
   render({ keepTransform: true, after: renderPanel });
   emit('technical', technicalFlag);
 }
@@ -2441,9 +2569,9 @@ function showModal({ title = '', html = '', actions = [] } = {}) {
 }
 let toastTimer = null;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); }
-function showBoard({ title, question = '', answer = '', items = [], steps = [], kind = '', icon: ic = '' }) {
+function showBoard({ title, question = '', answer = '', items = [], steps = [], edges = [], kind = '', icon: ic = '' }) {
   const clean = (arr) => (arr || []).map((x) => typeof x === 'string' ? { id: x, note: '' } : x).filter((x) => x && Q.exists(String(x.id))).map((x) => ({ id: String(x.id), note: String(x.note || '') }));
-  const a = { title: title || 'Board', question, answer, items: clean(items).slice(0, 24), steps: clean(steps), followups: [], ...(kind ? { kind } : {}), ...(ic ? { icon: ic } : {}) };
+  const a = { title: title || 'Board', question, answer, items: clean(items).slice(0, 24), steps: clean(steps), ...(edges.length ? { edges } : {}), followups: [], ...(kind ? { kind } : {}), ...(ic ? { icon: ic } : {}) };
   if (!a.items.length) { toast('Nothing on the map matches that.'); return; }
   state.answer = a; askState.last = a;
   go('q:answer', { force: true });

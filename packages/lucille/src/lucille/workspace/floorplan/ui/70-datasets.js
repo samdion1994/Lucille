@@ -7,7 +7,9 @@
   if (!SC) return;
   const G = SC.graph;
   const datasets = (G.datasets || []).filter((d) => d && d.name);
-  if (!datasets.length) return;
+  const imsNodes = (G.nodes || []).filter((n) => n && n.id.startsWith('ext.ims.'));
+  const db2Nodes = (G.nodes || []).filter((n) => n && n.id.startsWith('ext.db2.'));
+  if (!datasets.length && !imsNodes.length && !db2Nodes.length) return;
   const { h, hk } = SC;
   const SERVER = window.FLOORPLAN_SERVER;
   const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
@@ -20,6 +22,16 @@
 #ds-menu .ds-r { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 9px 12px; border-radius: 12px; cursor: pointer; }
 #ds-menu .ds-r:hover, #ds-menu .ds-r.on { background: rgba(var(--ink), .07); }
 #ds-menu .ds-r b { font-weight: 500; display: block; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ds-menu .ds-top { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+#ds-menu .ds-top b { flex: 1; min-width: 0; }
+#ds-menu .ds-tag { flex-shrink: 0; font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: rgba(var(--ink), .08); color: var(--text-2); }
+#ds-menu .ds-tag[data-t="Dataset"] { background: rgba(56, 189, 248, .16); color: #0284c7; }
+#ds-menu .ds-tag[data-t="VSAM"] { background: rgba(167, 139, 250, .16); color: #7c3aed; }
+#ds-menu .ds-tag[data-t="IMS"] { background: rgba(52, 211, 153, .16); color: #059669; }
+#ds-menu .ds-tag[data-t="DB2"] { background: rgba(251, 191, 36, .18); color: #b45309; }
+#ds-menu .ds-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+#ds-menu .ds-pill { border: 0; font: inherit; font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 999px; background: rgba(var(--ink), .06); color: var(--text-2); cursor: pointer; }
+#ds-menu .ds-pill.on { background: var(--accent); color: #fff; }
 #ds-menu .ds-r span { font-size: 11.5px; color: var(--text-3); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #ds-menu .ds-none { padding: 14px 12px; color: var(--text-3); font-size: 12.5px; }
 .ds-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
@@ -199,22 +211,61 @@
   document.body.appendChild(menu);
   let btn = null;
   const sub = (d) => d.layouts.length ? `${d.layouts[0].source.member ? 'copybook ' + d.layouts[0].source.member : 'FD ' + d.layouts[0].fd} · ${d.layouts[0].records[0].length} bytes` : 'no record layout found';
+  const VSAM_RE = /(?:^|\.)(?:VSAM|KSDS|ESDS|RRDS|LDS|AIX|PATH)(?:\.|$)/i;
+  const resources = [
+    ...datasets.map((d) => ({
+      id: 'ds:' + d.name,
+      name: d.name,
+      tag: VSAM_RE.test(d.name) ? 'VSAM' : 'Dataset',
+      sub: sub(d),
+      go: () => showDataset(d),
+    })),
+    ...imsNodes.map((n) => ({
+      id: 'n:' + n.id,
+      name: n.label,
+      tag: 'IMS',
+      sub: n.summary || 'IMS database / segment',
+      go: () => { closeMenu(); SC.reveal('n:' + n.id); },
+    })),
+    ...db2Nodes.map((n) => ({
+      id: 'n:' + n.id,
+      name: n.label,
+      tag: 'DB2',
+      sub: n.summary || 'DB2 table',
+      go: () => { closeMenu(); SC.reveal('n:' + n.id); },
+    })),
+  ];
+  const resById = new Map(resources.map((r) => [r.id, r]));
+  const presentTags = ['Dataset', 'VSAM', 'IMS', 'DB2'].filter((t) => resources.some((r) => r.tag === t));
+  let activeTag = '';
 
   function renderList(q = '') {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const hit = (d) => !words.length || words.every((w) => `${d.name} ${sub(d)}`.toLowerCase().includes(w));
-    const rows = datasets.filter(hit).slice(0, 200);
+    const hit = (r) => (!activeTag || r.tag === activeTag) && (!words.length || words.every((w) => `${r.name} ${r.tag} ${r.sub}`.toLowerCase().includes(w)));
+    const rows = resources.filter(hit).slice(0, 200);
     const list = menu.querySelector('.ds-l');
-    list.innerHTML = rows.length ? rows.map((d) => `<button class="ds-r" data-dsm="${h(d.name)}"><b>${h(d.name)}</b><span>${h(sub(d))}</span></button>`).join('') : `<div class="ds-none">No dataset matches “${h(q)}”.</div>`;
-    list.querySelectorAll('[data-dsm]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); showDataset(byName.get(b.dataset.dsm)); });
+    list.innerHTML = rows.length
+      ? rows.map((r) => `<button class="ds-r" data-dsm="${hk(r.id)}"><div class="ds-top"><b>${h(r.name)}</b><em class="ds-tag" data-t="${hk(r.tag)}" style="font-style:normal">${h(r.tag)}</em></div><span>${h(r.sub)}</span></button>`).join('')
+      : `<div class="ds-none">No resource matches “${h(q || activeTag)}”.</div>`;
+    list.querySelectorAll('[data-dsm]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); resById.get(b.dataset.dsm)?.go(); });
     list.querySelector('.ds-r')?.classList.add('on');
   }
   function openMenu() {
     document.body.click();
-    menu.innerHTML = '<div class="ds-f"><input id="ds-q" placeholder="Find a dataset…" spellcheck="false" autocomplete="off"></div><div class="ds-l"></div>';
+    activeTag = '';
+    const pills = presentTags.length
+      ? `<div class="ds-pills"><button type="button" class="ds-pill on" data-tag="">All</button>${presentTags.map((t) => `<button type="button" class="ds-pill" data-tag="${hk(t)}">${h(t)}</button>`).join('')}</div>`
+      : '';
+    menu.innerHTML = `<div class="ds-f"><input id="ds-q" placeholder="Find a dataset, VSAM, IMS or DB2 resource…" spellcheck="false" autocomplete="off">${pills}</div><div class="ds-l"></div>`;
     renderList('');
     const input = menu.querySelector('#ds-q');
     input.oninput = () => renderList(input.value);
+    menu.querySelectorAll('.ds-pill').forEach((p) => p.onclick = (ev) => {
+      ev.stopPropagation();
+      activeTag = p.dataset.tag || '';
+      menu.querySelectorAll('.ds-pill').forEach((x) => x.classList.toggle('on', x === p));
+      renderList(input.value);
+    });
     input.onkeydown = (ev) => {
       const rows = [...menu.querySelectorAll('.ds-r')];
       const cur = rows.findIndex((r) => r.classList.contains('on'));
@@ -239,7 +290,7 @@
   }
   function closeMenu() { menu.classList.remove('open'); }
   const isOpen = () => menu.classList.contains('open');
-  btn = SC.addHeaderButton({ id: 'datasets-btn', label: 'Datasets', icon: 'data', title: 'Pick a dataset to see its record layout and generate mock records', onClick: () => (isOpen() ? closeMenu() : openMenu()) });
+  btn = SC.addHeaderButton({ id: 'datasets-btn', label: 'Resources', icon: 'data', title: 'Pick a dataset, VSAM file, IMS segment or DB2 table', onClick: () => (isOpen() ? closeMenu() : openMenu()) });
   window.addEventListener('pointerdown', (ev) => { if (isOpen() && !menu.contains(ev.target) && !btn.contains(ev.target)) closeMenu(); }, true);
   window.addEventListener('keydown', (ev) => {
     if (!isOpen()) return;

@@ -19,6 +19,12 @@
   const IDS = MODES.map((m) => m.id);
   // top-level parts that are code detail, left off the first screen outside Developer
   const DETAIL = new Set(['n:copybooks', 'n:ext.system', 'n:ext.missing']);
+  const TECH_BUCKETS = new Set([
+    'n:batch', 'n:online', 'n:programs', 'n:scripts',
+    'n:copybooks', 'n:definitions', 'n:db2_databases', 'n:ims_databases',
+    'n:other', 'n:ext.system', 'n:ext.missing',
+  ]);
+  const hasFunctionalAreas = (G.nodes || []).some((n) => n.id.startsWith('area.'));
   // the viewer's choice, per map, kept with the mode the map was built with: a rebuild with another
   // --mode opens in that one again
   const KEY = 'zl-mode:' + (G.project?.name || 'map');
@@ -26,12 +32,20 @@
   let stored = null;
   try { stored = SC.store.get(KEY, null); } catch { /* the browser keeps nothing */ }
   let mode = stored && stored.built === built && IDS.includes(stored.mode) ? stored.mode : built;
+  const isHidden = (id) => {
+    if (mode === 'developer') {
+      if (id === 'n:programs' && [...SC.nodes.keys()].some((k) => k.startsWith('lang.'))) return true;
+      return hasFunctionalAreas && typeof id === 'string' && id.startsWith('n:area.');
+    }
+    if (mode === 'analyst' && hasFunctionalAreas) return TECH_BUCKETS.has(id);
+    return DETAIL.has(id);
+  };
   /** Whether *id* sits in a part this mode leaves out (the part itself or anything inside it). */
-  const inDetail = (id) => { for (let x = id; x && x !== 'root'; x = SC.parentOf(x)) if (DETAIL.has(x)) return true; return false; };
+  const inDetail = (id) => { for (let x = id; x && x !== 'root'; x = SC.parentOf(x)) if (isHidden(x)) return true; return false; };
 
   window.ZL_MODE = () => mode;
   window.ZL_TECHNICAL = () => mode === 'developer';
-  window.ZL_HIDDEN = (id) => mode !== 'developer' && DETAIL.has(id);
+  window.ZL_HIDDEN = isHidden;
 
   const style = document.createElement('style');
   style.textContent = `
@@ -43,6 +57,7 @@
 html.zl-analyst #btn-health, html.zl-analyst #btn-recent,
 html.zl-developer #tour-btn,
 html.zl-architect #tour-btn, html.zl-architect #btn-recent, html.zl-architect #btn-health { display: none !important; }
+html.zl-developer { --k-import: var(--k-data); }
 html:not(.zl-architect) #zl-arch-btn { display: none !important; }
 html:not(.zl-analyst) #tour { display: none !important; }
 .zl-code td, .zl-code th { padding: 4px 6px 4px 0; text-align: left; vertical-align: top; font-size: 12.5px; border-bottom: 1px solid rgba(var(--ink), .08); }
@@ -69,7 +84,7 @@ html:not(.zl-analyst) #tour { display: none !important; }
   if (slot) slot.prepend(bar);
 
   const KINDS_OFF = { analyst: ['import'], developer: [], architect: ['import'] };
-  /** The mode's links: copies only in Developer (the legend can change them until the next switch). */
+  /** The mode's links: copies off outside Developer; Developer unifies data into imports (in the data color). */
   function modeKinds() { for (const k of Object.keys(SC.state.kinds)) SC.state.kinds[k] = !KINDS_OFF[mode].includes(k); }
   function apply() {
     for (const id of IDS) document.documentElement.classList.toggle('zl-' + id, id === mode);
@@ -81,15 +96,16 @@ html:not(.zl-analyst) #tour { display: none !important; }
     try { SC.store.set(KEY, { mode, built }); } catch { /* the browser keeps nothing */ }
     apply();
     modeKinds();
-    if (mode !== 'developer' && inDetail(SC.state.container)) SC.go('root');
+    if (inDetail(SC.state.container)) SC.go('root');
     window.dispatchEvent(new CustomEvent('zl-mode', { detail: mode }));
     SC.setTechnical(mode === 'developer'); // redraws the map and the panel with this mode's detail
   }
   apply();
-  let savedKinds = null;
-  try { savedKinds = SC.store.get('kinds', null); } catch { /* the browser keeps nothing */ }
-  if (!savedKinds) modeKinds(); // a viewer's own legend choices stand
-  SC.on('ready', () => { if (mode !== 'developer' && inDetail(SC.state.container)) SC.go('root'); }); // a shared link into a hidden part
+  modeKinds();
+  SC.on('ready', () => {
+    if (mode === 'developer') SC.setTechnical(true);
+    if (inDetail(SC.state.container)) SC.go('root');
+  }); // a shared link into a hidden part
   // The first-visit tour is Analyst's (its button and card are hidden in the other modes). Left running out
   // of sight it would still move the map, replace the panel and swallow Esc and the arrow keys.
   const quietTour = () => { if (mode !== 'analyst' && window.FloorplanTour?.active()) window.FloorplanTour.end(); };

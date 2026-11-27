@@ -232,3 +232,118 @@ def _summary(
         return f"{programs}."
     more = f" and {len(seen) - 5} more" if len(seen) > 5 else ""
     return f"{lead}: {', '.join(seen[:5])}{more}. {programs}."
+
+
+def _sole_area(targets: set[str], member_area: dict[str, str]) -> str | None:
+    found = {member_area[t] for t in targets if t in member_area}
+    return found.pop() if len(found) == 1 else None
+
+
+def _attach_by_links(
+    unassigned: list[str],
+    member_area: dict[str, str],
+    links: dict[str, set[str]],
+) -> None:
+    changed = True
+    while changed:
+        changed = False
+        for path in unassigned:
+            if path in member_area:
+                continue
+            area_id = _sole_area(links.get(path, set()), member_area)
+            if area_id:
+                member_area[path] = area_id
+                changed = True
+
+
+_TECH_WORDS = frozenset(
+    """vsam cics ims db2 dli jcl cobol asm pli rexx name names compile
+    compiles wait waits execute executes step steps job jobs batch utility
+    utilities dataset datasets copybook copybooks idcams sort iebgener
+    iefbr14 dfhcsdup ikjeft01 sdsf ftp map mapset bms csd ddl dbd psb""".split()
+)
+
+
+def _attach_by_nouns(
+    remaining: list[str],
+    purposes: dict[str, str],
+    area_by_key: dict[str, Area],
+    member_area: dict[str, str],
+) -> list[Area]:
+    extra: list[Area] = []
+    texts = {p: ("", purposes[p]) for p in remaining if purposes.get(p)}
+    keys = _keys(texts)
+    groups: dict[str, list[str]] = defaultdict(list)
+    for path in remaining:
+        nouns = _nouns(purposes.get(path, ""))
+        matched = next((n for n in nouns if n in area_by_key), None)
+        if matched:
+            member_area[path] = area_by_key[matched].id
+        elif path in keys and keys[path] not in _TECH_WORDS:
+            groups[keys[path]].append(path)
+    for key, members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        if len(members) < MIN_PROGRAMS:
+            continue
+        if key in area_by_key:
+            for p in members:
+                member_area[p] = area_by_key[key].id
+        else:
+            area = Area(
+                f"area.{key}",
+                _label(key, [purposes.get(p, "") for p in members]),
+                _summary(members, {}, purposes),
+                list(members),
+            )
+            extra.append(area)
+            area_by_key[key] = area
+            for p in members:
+                member_area[p] = area.id
+    return extra
+
+
+def extend_areas_with_batch(
+    areas: list[Area],
+    candidates: list[str],
+    links: dict[str, set[str]],
+    purposes: dict[str, str],
+    data_links: dict[str, set[str]],
+) -> list[Area]:
+    """Extend online *areas* with batch jobs and non-screen programs.
+
+    Assigns *candidates* (batch jobs, procs, and programs not yet in *areas*)
+    by: (1) execution/call affinity to an existing area, (2) shared noun in
+    their header comment (*purposes*), and (3) datasets/tables used solely by
+    one area.
+    """
+    if not areas and not candidates:
+        return areas
+    member_area = {p: a.id for a in areas for p in a.paths}
+    area_by_id = {a.id: a for a in areas}
+    area_by_key = {a.id.removeprefix("area."): a for a in areas}
+    todo = [p for p in candidates if p not in member_area]
+    _attach_by_links(todo, member_area, links)
+    remaining = [p for p in todo if p not in member_area]
+    extra = _attach_by_nouns(remaining, purposes, area_by_key, member_area)
+    for area in extra:
+        area_by_id[area.id] = area
+    _attach_by_links([p for p in todo if p not in member_area], member_area, data_links)
+    # Assign by shared dataset/table if all area users of that store agree.
+    store_areas: dict[str, set[str]] = defaultdict(set)
+    for path, aid in member_area.items():
+        for store in data_links.get(path, ()):
+            store_areas[store].add(aid)
+    for path in todo:
+        if path in member_area:
+            continue
+        store_found: set[str] = {
+            next(iter(store_areas[s]))
+            for s in data_links.get(path, ())
+            if len(store_areas.get(s, ())) == 1
+        }
+        if len(store_found) == 1:
+            member_area[path] = store_found.pop()
+    for path in todo:
+        area_id = member_area.get(path)
+        if area_id and path not in area_by_id[area_id].paths:
+            area_by_id[area_id].paths.append(path)
+    return areas + extra

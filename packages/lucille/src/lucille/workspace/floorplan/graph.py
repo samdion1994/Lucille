@@ -34,7 +34,11 @@ from lucille.workspace.floorplan.architecture import (
     Descriptions,
     assign_files,
 )
-from lucille.workspace.floorplan.areas import Area, business_areas
+from lucille.workspace.floorplan.areas import (
+    Area,
+    business_areas,
+    extend_areas_with_batch,
+)
 from lucille.workspace.floorplan.batch import (
     BatchModel,
     build_batch,
@@ -90,7 +94,7 @@ PARTS = {
     ),
     "online": Part(
         "online",
-        "Online screens and transactions",
+        "Transactions",
         "ui",
         "CICS definitions and BMS maps: the transactions people start and the "
         "screens they see.",
@@ -110,11 +114,17 @@ PARTS = {
         "library",
         "Shared record layouts and code that programs COPY in.",
     ),
-    "definitions": Part(
-        "definitions",
-        "Database definitions",
+    "db2_databases": Part(
+        "db2_databases",
+        "DB2 databases",
         "data",
-        "DB2 DDL and IMS DBD/PSB members describing the data.",
+        "DB2 DDL definitions describing the tables and databases.",
+    ),
+    "ims_databases": Part(
+        "ims_databases",
+        "IMS databases",
+        "data",
+        "IMS DBD and PSB definitions describing the databases and segments.",
     ),
     "other": Part("other", "Other members", "config", "Members of no other kind."),
 }
@@ -128,9 +138,9 @@ _PART_OF_KIND = {
     "program": "programs",
     "exec": "scripts",
     "copybook": "copybooks",
-    "ddl": "definitions",
-    "dbd": "definitions",
-    "psb": "definitions",
+    "ddl": "db2_databases",
+    "dbd": "ims_databases",
+    "psb": "ims_databases",
 }
 
 #: Outside parts: id -> (label, summary).
@@ -728,14 +738,15 @@ def _assign(
         if f.path not in owner:
             by_part[part_of(f)].append(f)
     for part_id in PARTS:
+        all_members = [f for f in files if part_of(f) == part_id]
         members = by_part.get(part_id)
-        if not members:
+        if not members and not (areas and all_members):
             continue
         part = PARTS[part_id]
-        paths = [f.path for f in members]
+        paths = [f.path for f in (members or [])]
         nodes.append((part.id, None, part.label, part.kind, part.summary, paths))
         owner.update((p, part.id) for p in paths)
-        for child, (label, child_paths) in _children(part_id, members).items():
+        for child, (label, child_paths) in _children(part_id, members or []).items():
             summary = f"{len(child_paths)} members of {part.label.lower()}."
             nodes.append((child, part.id, label, "feature", summary, child_paths))
             owner.update((p, child) for p in child_paths)
@@ -887,6 +898,22 @@ def _project(scan: ScanData, files: list[ScanFile]) -> dict[str, Any]:
     }
 
 
+def _add_tech_stats(
+    nodes: list[dict[str, Any]],
+    files: list[ScanFile],
+    loc: dict[str, int],
+    lang: dict[str, str],
+) -> None:
+    """Attach ``techStats`` to technical nodes whose files moved to areas."""
+    tech_paths: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        tech_paths[part_of(f)].append(f.path)
+    for node in nodes:
+        all_paths = tech_paths.get(node["id"])
+        if all_paths and len(all_paths) != node["stats"]["files"]:
+            node["techStats"] = _stats(all_paths, loc, lang)
+
+
 def build_graph(
     scan: ScanData,
     root: Path | None = None,
@@ -923,6 +950,8 @@ def build_graph(
         _node(i, parent, label, kind, summary, _stats(paths, loc, lang))
         for i, parent, label, kind, summary, paths in raw_nodes
     ]
+    if arch is None:
+        _add_tech_stats(nodes, scan.files, loc, lang)
     used = builder.links.ends()
     for ext_id, (label, summary) in OUTSIDE.items():
         if f"n:{ext_id}" in used or builder.stores.get(ext_id):
@@ -977,18 +1006,35 @@ def build_graph(
 
 
 def _areas(scan: ScanData, root: Path, builder: _Builder, words: _Words) -> list[Area]:
-    """The business areas of the online programs (``areas.py``)."""
+    """The business areas of the online programs, plus batch jobs and
+    non-screen programs grouped by execution, purpose, or shared data."""
     defined, sends = mapsets(scan, root)
     senders = {
         p: [defined[m] for m in names if m in defined] for p, names in sends.items()
     }
     programs = {f.path for f in scan.files if f.kind == "program"}
     calls: dict[str, set[str]] = defaultdict(set)
+    exec_links: dict[str, set[str]] = defaultdict(set)
+    data_links: dict[str, set[str]] = defaultdict(set)
     for row in builder.links.as_json():
-        a, b = row["a"][2:], row["b"][2:]
-        if row["k"] == "call" and a in programs and b in programs and a != b:
-            calls[a].add(b)
-    return business_areas(senders, calls, words.titles, words.purposes)
+        a, b = row["a"], row["b"]
+        if a.startswith("f:") and b.startswith("f:"):
+            fa, fb = a[2:], b[2:]
+            if fa != fb:
+                if row["k"] == "call" and fa in programs and fb in programs:
+                    calls[fa].add(fb)
+                if row["k"] in ("call", "import"):
+                    exec_links[fa].add(fb)
+                    exec_links[fb].add(fa)
+        elif a.startswith("f:") and b.startswith("n:ext.") and row["k"] == "data":
+            data_links[a[2:]].add(b)
+    areas = business_areas(senders, calls, words.titles, words.purposes)
+    candidates = sorted(
+        f.path for f in scan.files if f.kind in ("program", "job", "proc")
+    )
+    return extend_areas_with_batch(
+        areas, candidates, exec_links, words.purposes, data_links
+    )
 
 
 def _files(
@@ -1020,6 +1066,8 @@ def _files(
             "d": _describe(f, out_kinds[f.path], words),
             "auto": not words.about(f.path),
         }
+        if owner[f.path].startswith("area."):
+            entry["tn"] = part_of(f)
         symbols = _symbols(f, by_source[f.id])
         if symbols:
             entry["s"] = symbols

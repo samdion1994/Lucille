@@ -355,10 +355,14 @@ def test_build_mode_flag(repo: Path, tmp_path: Path) -> None:
 def test_the_page_has_the_mode_switch_and_board() -> None:
     template = page.viewer_template()
     assert "window.ZL_TECHNICAL" in template and "window.ZL_HIDDEN" in template
+    assert "rebuildModel" in template and "techStats" in template
+    assert "const tops = visibleKids('root');" in template
+    assert "isMappedDataset" in template and "langNodes" in template
     assert "audience: window.ZL_MODE" in template
     assert "L.appendChild(techRow());" not in template  # the switch replaces the toggle
     scripts = page._ui_scripts()
     assert "ui/10-modes.js" in scripts and "ui/15-architect.js" in scripts
+    assert "TECH_BUCKETS" in scripts and "n:area." in scripts
     assert scripts.index("ui/10-modes.js") < scripts.index("ui/80-ask.js")
 
 
