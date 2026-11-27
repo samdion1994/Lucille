@@ -71,7 +71,7 @@ Licensed under the GNU AGPL v3.0 or later ([LICENSE](LICENSE)).
 
 ## See Lucille!
 
-I probably like her a little too much.
+I probably like her a little too much...
 
 <p align="center">
   <img src="assets/lucille/lucille-1-sitting.jpg" alt="Lucille sitting, a black-and-white curly-coated dog with a white chest and white socks" width="32%">
