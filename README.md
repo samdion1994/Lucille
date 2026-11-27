@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lucille-logo-dark.svg">
+    <img src="assets/logo/lucille-logo.svg" alt="Lucille, a black-and-white shaggy dog in a sage-green circle" width="200">
+  </picture>
+</p>
+
 # lucille
 
 lucille reads IBM mainframe code (COBOL, JCL, PL/I and assembler) and tells you
