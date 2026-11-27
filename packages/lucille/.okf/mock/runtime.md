@@ -768,11 +768,15 @@ environment from `_trace_target(trace_path)`:
   5 s after for a writer that outlived it. No trace, no file; the FIFO is
   removed. A reader failure is never silent (`CappedTraceFifo.error`, and
   one more stderr line from `run_binary`): when the head cannot be written
-  (a full disk) the reader goes on draining, so the run is unchanged; when
-  reading fails it closes the read end and removes the FIFO, so the binary
-  meets a closed pipe (or, not yet opened, writes a plain file that is
-  removed after the run) instead of blocking on a full pipe, or on an open
-  no reader answers, until its timeout.
+  (a full disk, which may show only when the head is closed) the reader
+  goes on draining, so the run is unchanged; when reading fails it removes
+  the FIFO, then closes the read end, so the binary meets a closed pipe
+  (or, not yet opened, writes a plain file that is removed after the run)
+  instead of blocking on a full pipe, or on an open no reader answers,
+  until its timeout. That plain file is why the FIFO path is watched with
+  `file_cap=(fifo, TRACE_DISK_LIMIT)` too, as below. A failure does not
+  set `traceCut` (that comes from the file's size alone); the stderr line
+  says the trace kept may be incomplete.
 - **Windows** (no FIFOs, or a file system where `mkfifo` fails): the trace
   goes to the file and the run goes on as on POSIX, so a
   `--branch-coverage` run without `--case` (the whole suite in one binary)
@@ -783,7 +787,9 @@ environment from `_trace_target(trace_path)`:
   `TRACE_DISK_LIMIT` (2 GiB, a disk-safety limit about 45 s into a loop,
   past the default 30 s timeout) is the binary's tree killed and
   `FileCapReached` raised; `run_binary` then returns the binary's exit
-  status with one more stderr line naming the limit.
+  status with one more stderr line naming the limit. The worst case on
+  disk during a run is about 1.4 GB per looping case at the 30 s timeout,
+  so some 11 GB with eight cases at once (`-n 8`).
 
 **Not kept.** The container's hardening (`_HARDENING_FLAGS`: no network,
 pids/memory limits, dropped capabilities) has no equivalent: tests run as the
