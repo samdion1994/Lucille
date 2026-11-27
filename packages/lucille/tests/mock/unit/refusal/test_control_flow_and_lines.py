@@ -95,13 +95,13 @@ def test_whole_program_check_refuses_declaratives_via_use_statement_fallback():
     structural signal that the same refusal fires on. Simulates the loss
     directly (renaming the AST paragraph) since the pinned lucille.cobol
     reliably leaves the artifact behind for every DECLARATIVES shape tried
-    -- the whole point is that lucille mock must not depend on that holding
+    -- the whole point is that lu mock must not depend on that holding
     forever."""
     result = parse(DECLARATIVES_SOURCE, recovery=FAIL_FAST, filename="declsamp.cbl")
     assert result.success, result.errors
     procedure = result.ast.get_division("PROCEDURE")
     # Remove every primary signal: the modelled ``declarative`` section flag
-    # (lucille cobol 2026-09-15+) and, on an older parser, the stray
+    # (lu cobol 2026-09-15+) and, on an older parser, the stray
     # DECLARATIVES paragraph artifact. Only the USE statement remains.
     removed = False
     for section in procedure._sections.values():
@@ -186,7 +186,7 @@ LEGITIMATE_END_PARAGRAPH_SOURCE = """\
 
 
 def _assert_phantom_terminator_handled(result, terminator: str) -> None:
-    """The guard's contract is version-dependent on purpose. lucille cobol
+    """The guard's contract is version-dependent on purpose. lu cobol
     releases before its 2026-09-02 statement-coverage work parse a
     standalone `END-ADD.` (and the four siblings) as a PARAGRAPH named
     END-ADD, silently reparenting everything after it -- the refusal gate
@@ -204,11 +204,11 @@ def _assert_phantom_terminator_handled(result, terminator: str) -> None:
     reasons = check_whole_program(result)
     phantom = [r for r in reasons if r.code == "UNSUPPORTED_PHANTOM_PARAGRAPH"]
     if terminator in paragraph_names:
-        # older lucille cobol: the upstream bug reproduces, the guard fires
+        # older lu cobol: the upstream bug reproduces, the guard fires
         assert len(phantom) == 1
         assert terminator in phantom[0].message
     else:
-        # fixed lucille cobol: the terminator was consumed, every statement
+        # fixed lu cobol: the terminator was consumed, every statement
         # stayed in MAIN-PARA, and the guard has nothing to refuse
         assert paragraph_names == {"MAIN-PARA"}
         assert phantom == []
@@ -229,7 +229,7 @@ def test_whole_program_check_refuses_phantom_arithmetic_terminator_paragraph():
 
 
 # A paragraph header written END-ADD (no ADD precedes it). Up to 3.x
-# lucille cobol parsed it as a paragraph; 4.0 reads the reserved word as a
+# lu cobol parsed it as a paragraph; 4.0 reads the reserved word as a
 # stray terminator and keeps its statements in MAIN-PARA. The guard is kept
 # for an AST that still carries such a paragraph, so the test below renames
 # a real paragraph to reach it.
@@ -506,7 +506,7 @@ def test_unmocked_top_level_exec_sharing_its_line_refuses_program_wide():
 
 
 def test_cp1252_copybook_refuses_only_when_the_decode_is_lossy(tmp_path):
-    """The round-10 finding: lucille cobol now decodes a non-UTF-8 byte near
+    """The round-10 finding: lu cobol now decodes a non-UTF-8 byte near
     the top of a copybook as cp1252 (lossless), so no EXPANSION_WARNING
     must fire for it; the refusal stays pinned by
     refusal/test_whole_program.py::test_expansion_warnings_refuse_lossy_copybook_decode
@@ -519,7 +519,7 @@ def test_cp1252_copybook_refuses_only_when_the_decode_is_lossy(tmp_path):
     expansion = expand_copybooks(COPY_PROGRAM_SOURCE, copybook_paths=[str(tmp_path)])
     refusals = check_expansion_warnings(expansion)
     if "abÿcd" in expansion.expanded_source:
-        # lucille cobol releases that detect cp1252 decode the byte
+        # lu cobol releases that detect cp1252 decode the byte
         # losslessly: nothing to refuse.
         assert refusals == []
     else:

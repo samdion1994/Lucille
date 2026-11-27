@@ -1,4 +1,4 @@
-"""The ``lucille mcp`` server over a lucille.mock root, over an in-memory MCP
+"""The ``lu mcp`` server over a lucille.mock root, over an in-memory MCP
 session: the runners alone and beside the COBOL tools. The tools as plain
 methods are tested in ``tests/mock/unit/test_mcp_server.py``. The #244 tests
 at the end run real child processes (no MCP session for two of them) to check
@@ -87,7 +87,7 @@ class TestServer:
         assert "affected_tests" in server.instructions
 
     def test_cobol_tools_none_serves_the_runners_only(self, custprog: Path) -> None:
-        # The COBOL server used to be optional (a separate lucille cobol[mcp]
+        # The COBOL server used to be optional (a separate lu cobol[mcp]
         # install); in lucille it always ships, and `--cobol-tools none` is the
         # one way to leave it out.
         server, listed, _ = _session(custprog, [], "none")
@@ -95,8 +95,8 @@ class TestServer:
         assert "value_reach" not in (server.instructions or "")
 
 
-# #244: a cancelled or timed-out lucille mock tool call stops its child
-# ``lucille mock`` run and everything that run started.
+# #244: a cancelled or timed-out lu mock tool call stops its child
+# ``lu mock`` run and everything that run started.
 
 #: A child that starts a grandchild, writes the grandchild's pid and
 #: creation time, then sleeps; nobody stopping it would keep both alive for
@@ -120,7 +120,7 @@ Identity = tuple[int, float]
 
 @pytest.fixture
 def pids(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Every child ``lucille mock`` run is :data:`PARENT`; the grandchild's
+    """Every child ``lu mock`` run is :data:`PARENT`; the grandchild's
     identity (``pid creation-time``) lands in the returned file, the
     child's in ``<file>.child``."""
     psutil = pytest.importorskip("psutil")

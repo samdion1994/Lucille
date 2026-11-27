@@ -1,4 +1,4 @@
-"""`lucille mock journal`: append an entry to a suite's assistant journal."""
+"""`lu mock journal`: append an entry to a suite's assistant journal."""
 
 from __future__ import annotations
 
@@ -47,23 +47,21 @@ def _journal_suite(args: argparse.Namespace) -> Path | None:
     elif given.is_file():
         program = given
     else:
-        print(f"lucille mock journal: {given} does not exist; pass the suite's .cut")
+        print(f"lu mock journal: {given} does not exist; pass the suite's .cut")
         return None
     suites = find_suites(program, layout)
     if len(suites) > 1:
         listed = ", ".join(str(s) for s in suites)
-        print(
-            f"lucille mock journal: {program} has several suites ({listed}); pass --cut"
-        )
+        print(f"lu mock journal: {program} has several suites ({listed}); pass --cut")
         return None
     try:
         target = suites[0] if suites else default_suite_path(program, layout)
     except DiscoveryError as exc:
-        print(f"lucille mock journal: {exc}")
+        print(f"lu mock journal: {exc}")
         return None
     if target.resolve() != given.resolve():
         print(
-            f"lucille mock journal: using the suite {target} ('lucille mock report' "
+            f"lu mock journal: using the suite {target} ('lu mock report' "
             "reads the journal beside it)"
         )
     return target
@@ -71,7 +69,7 @@ def _journal_suite(args: argparse.Namespace) -> Path | None:
 
 def _cmd_journal(args: argparse.Namespace) -> int:
     """Append one entry to a suite's assistant journal (report/journal.py),
-    which `lucille mock report` shows as a timeline."""
+    which `lu mock report` shows as a timeline."""
     from lucille.mock.report.journal import (
         JournalError,
         append_entry,
@@ -88,13 +86,13 @@ def _cmd_journal(args: argparse.Namespace) -> int:
             return FINDINGS
         path = default_journal_path(cut_path)
     else:
-        print("lucille mock journal: pass --cut (journal next to it) or --file")
+        print("lu mock journal: pass --cut (journal next to it) or --file")
         return FINDINGS
     single = (args.step, args.summary, args.command_text, args.decision)
     if args.from_file is not None:
         if any(value is not None for value in single):
             print(
-                "lucille mock journal: --from takes every entry from its input -- "
+                "lu mock journal: --from takes every entry from its input -- "
                 "drop --step/--summary/--command/--decision"
             )
             return FINDINGS
@@ -105,7 +103,7 @@ def _cmd_journal(args: argparse.Namespace) -> int:
                 else read_utf8_source(Path(args.from_file))
             )
         except OSError as exc:
-            print(f"lucille mock journal: could not read {args.from_file}: {exc}")
+            print(f"lu mock journal: could not read {args.from_file}: {exc}")
             return FINDINGS
         try:
             entries = parse_batch(text)
@@ -121,12 +119,12 @@ def _cmd_journal(args: argparse.Namespace) -> int:
                     now=entry_time(entry),
                 )
         except JournalError as exc:
-            print(f"lucille mock journal: {exc}")
+            print(f"lu mock journal: {exc}")
             return FINDINGS
-        print(f"lucille mock journal: appended {len(entries)} entries to {path}")
+        print(f"lu mock journal: appended {len(entries)} entries to {path}")
         return OK
     if args.step is None or args.summary is None:
-        print("lucille mock journal: pass --step and --summary, or --from FILE")
+        print("lu mock journal: pass --step and --summary, or --from FILE")
         return FINDINGS
     try:
         append_entry(
@@ -138,19 +136,19 @@ def _cmd_journal(args: argparse.Namespace) -> int:
             decision=args.decision,
         )
     except JournalError as exc:
-        print(f"lucille mock journal: {exc}")
+        print(f"lu mock journal: {exc}")
         return FINDINGS
-    print(f"lucille mock journal: appended to {path}")
+    print(f"lu mock journal: appended to {path}")
     return OK
 
 
 def register_journal(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock journal` to the top-level parser."""
+    """Add `lu mock journal` to the top-level parser."""
     journal_parser = subparsers.add_parser(
         "journal",
-        help="Append one assistant step to a suite's journal for 'lucille mock report'",
+        help="Append one assistant step to a suite's journal for 'lu mock report'",
     )
     journal_parser.add_argument(
         "--cut",

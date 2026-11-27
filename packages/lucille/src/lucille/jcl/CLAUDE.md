@@ -81,8 +81,8 @@ See [`.okf/jcl/core/parsing-pipeline.md`](../../../.okf/jcl/core/parsing-pipelin
 | `program_profiles/` | Known z/OS program analysis (SORT, IEBGENER, IDCAMS, …) |
 | `serialization.py` | JSON export — `job_to_dict()`, `JOB_JSON_SCHEMA`, `SCHEMA_VERSION` (also `Job.to_dict()`) |
 | `lineage.py` | Cross-job dataset lineage — `load_job_stream()`, `build_lineage()` (run order, dependencies, DOT/Mermaid) |
-| `cli.py` | `lucille jcl` CLI — `steps`, `procs`, `detect`, `metrics`, `lint`, `datasets`, `sql`, `analyze`, `paths`; `DIR lineage`, `DIR lint`, `DIR --validate` |
-| `checks.py` | Multi-file lint/validate for CI — `lint_paths()`, `validate_paths()`, SARIF/JSON/text renderers, the `lucille jcl lint` script |
+| `cli.py` | `lu jcl` CLI — `steps`, `procs`, `detect`, `metrics`, `lint`, `datasets`, `sql`, `analyze`, `paths`; `DIR lineage`, `DIR lint`, `DIR --validate` |
+| `checks.py` | Multi-file lint/validate for CI — `lint_paths()`, `validate_paths()`, SARIF/JSON/text renderers, the `lu jcl lint` script |
 | `builtin_procs.py` | Last-resort IBM utility PROC templates (IMS, DB2, COBOL) |
 
 Full inventory with line counts: [`.okf/jcl/development/workflow.md`](../../../.okf/jcl/development/workflow.md).

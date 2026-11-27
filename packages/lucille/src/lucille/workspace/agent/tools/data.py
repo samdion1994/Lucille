@@ -395,7 +395,7 @@ class DataTools(BaseTools):
             ],
             "replay": (
                 f"the same file, mode and seed ({bundle.seed}) give the same "
-                "data; lucille cobol generate fixtures writes the bundle to disk "
+                "data; lu cobol generate fixtures writes the bundle to disk "
                 "(JSON or one CSV per boundary)"
             ),
         }

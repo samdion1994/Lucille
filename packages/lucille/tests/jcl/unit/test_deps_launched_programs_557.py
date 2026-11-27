@@ -1,10 +1,10 @@
-"""#557: ``lucille jcl deps`` lists the programs a launcher step runs.
+"""#557: ``lu jcl deps`` lists the programs a launcher step runs.
 
 A step whose ``PGM=`` is a launcher (IKJEFT01/1A/1B, DFSRRC00/02, BPXBATCH)
 runs another program: ``RUN PROGRAM`` / ``CALL`` in its TSO commands, the
 second field of an IMS batch region's PARM, BPXBATCH's ``PGM name``. deps
 listed only the launcher; it now adds what ``step_launched_programs`` reads,
-as ``lucille scan`` does, and lists each find in ``launched_programs``.
+as ``lu scan`` does, and lists each find in ``launched_programs``.
 """
 
 from __future__ import annotations

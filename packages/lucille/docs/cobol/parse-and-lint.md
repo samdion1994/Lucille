@@ -4,18 +4,18 @@ The commands that read one COBOL file.
 
 [Back to the COBOL index](README.md) · [All commands](../README.md)
 
-## `lucille cobol`
+## `lu cobol`
 
-Shows the verbs of `lucille cobol`. Every verb has its own `--help`.
+Shows the verbs of `lu cobol`. Every verb has its own `--help`.
 
 ```bash
-lucille cobol --help
+lu cobol --help
 ```
 
 **Output:**
 
 ```text
-usage: lucille cobol <verb> [options]
+usage: lu cobol <verb> [options]
 
 COBOL: parse, lint, analyze, check, generate
 
@@ -48,12 +48,12 @@ COBOL: parse, lint, analyze, check, generate
 ...
 ```
 
-## `lucille cobol parse`
+## `lu cobol parse`
 
 Parses a COBOL program and prints its syntax tree as JSON.
 
 ```bash
-lucille cobol parse tests/cobol/samples/lineage/WRITER.cbl
+lu cobol parse tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-31:
@@ -96,12 +96,12 @@ lucille cobol parse tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol preprocess`
+## `lu cobol preprocess`
 
 Expands `COPY` and `REPLACE` statements and prints the source the parser sees.
 
 ```bash
-lucille cobol preprocess tests/cobol/samples/lineage/WRITER.cbl
+lu cobol preprocess tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 1-6:
@@ -135,12 +135,12 @@ FD  OUT-FILE.
 ...
 ```
 
-## `lucille cobol tokenize`
+## `lu cobol tokenize`
 
 Splits a program into tokens (keywords, names, literals) and prints them as JSON.
 
 ```bash
-lucille cobol tokenize tests/cobol/samples/lineage/WRITER.cbl
+lu cobol tokenize tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 1-3:
@@ -179,12 +179,12 @@ lucille cobol tokenize tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol lint`
+## `lu cobol lint`
 
 Checks a program against the lint rules and lists the findings.
 
 ```bash
-lucille cobol lint tests/cobol/samples/lineage/WRITER.cbl
+lu cobol lint tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
@@ -227,12 +227,12 @@ lucille cobol lint tests/cobol/samples/lineage/WRITER.cbl
 ...
 ```
 
-## `lucille cobol deps`
+## `lu cobol deps`
 
 Lists what a program depends on: called programs, copybooks and files.
 
 ```bash
-lucille cobol deps tests/cobol/samples/lineage/WRITER.cbl
+lu cobol deps tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 40:

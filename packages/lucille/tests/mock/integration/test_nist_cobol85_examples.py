@@ -1,7 +1,7 @@
 """End-to-end proof for the NIST COBOL-85 CALL examples under
 ``examples/nist-cobol85/``.
 
-These programs come straight from the lucille cobol project's example corpus
+These programs come straight from the lu cobol project's example corpus
 (the public-domain NIST COBOL-85 validation suite). Each one is spliced with
 its committed ``.cut``, compiled with GnuCOBOL in the lucille-cobc
 container, and executed for real -- proving lucille mock's static-CALL mocking

@@ -86,7 +86,7 @@ def test_analyzer_subcommands_say_so_on_stderr(
     with_path: bool,
 ) -> None:
     src = _write(tmp_path)
-    argv = ["lucille cobol", "xref", str(src), "--no-config"]
+    argv = ["lu cobol", "xref", str(src), "--no-config"]
     if with_path:
         argv += ["--copybook-path", str(tmp_path)]
     monkeypatch.setattr(sys, "argv", argv)

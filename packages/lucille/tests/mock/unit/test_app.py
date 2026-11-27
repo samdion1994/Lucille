@@ -1,4 +1,4 @@
-"""`lucille mock app`: map a whole batch application (jobs in lineage order,
+"""`lu mock app`: map a whole batch application (jobs in lineage order,
 outside inputs, programs' resource mocks, stubs) and run it end to end.
 
 The runs here use only steps the job runner emulates or stubs (no COBOL

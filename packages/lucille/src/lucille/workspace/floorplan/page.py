@@ -62,7 +62,7 @@ UI_TEXT = {
             "security audit.",
             "We looked for members lucille could not read in full, copybooks and "
             "programs named in the code but not in the repository, CALLs "
-            "through a variable, and (when built with --lint) what lucille cobol "
+            "through a variable, and (when built with --lint) what lu cobol "
             "lint reports. It’s a quick check, not a code review.",
         )
     ],
@@ -583,7 +583,7 @@ def _ui_scripts() -> str:
 
 def render_page(graph: dict[str, Any], server: dict[str, Any] | None = None) -> str:
     """The self-contained map page for *graph*; *server* (the settings
-    ``lucille floorplan serve`` hands the page as ``window.FLOORPLAN_SERVER``)
+    ``lu floorplan serve`` hands the page as ``window.FLOORPLAN_SERVER``)
     turns on the Ask bar, saved flows and dismissals, Export and reload."""
     template = viewer_template()
     elk = (ASSETS / "vendor" / "elk.bundled.js").read_text("utf-8")

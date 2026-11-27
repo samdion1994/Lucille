@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The "Lint COBOL" step of action.yml: turns the action's inputs (IN_*) and
-# the triggering event into one `lucille cobol lint` command, makes sure git
+# the triggering event into one `lu cobol lint` command, makes sure git
 # history reaches the new-code base, runs it, and reports its exit code.
 #
 # Inputs arrive as environment variables, never spliced into the script, so

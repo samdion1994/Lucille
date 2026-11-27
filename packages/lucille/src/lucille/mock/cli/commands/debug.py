@@ -1,4 +1,4 @@
-"""`lucille mock debug`: splice and compile with -g, then drive a DAP debug session."""
+"""`lu mock debug`: splice and compile with -g, then drive a DAP debug session."""
 
 from __future__ import annotations
 
@@ -53,13 +53,13 @@ def _cmd_debug(args: argparse.Namespace) -> int:
     # surface section).
     if not args.dap_stdio:
         print(
-            "lucille mock debug: a DAP session has no useful terminal-attached "
+            "lu mock debug: a DAP session has no useful terminal-attached "
             "mode; drive it from the mocky-mock VS Code extension, or pass "
             "--dap-stdio to speak the protocol directly"
         )
         return FINDINGS
 
-    pair = _resolve_program_and_cut("lucille mock debug", args)
+    pair = _resolve_program_and_cut("lu mock debug", args)
     if pair is None:
         return FINDINGS
     source_path, cut_path = pair
@@ -67,7 +67,7 @@ def _cmd_debug(args: argparse.Namespace) -> int:
 
     if len(args.case or []) != 1:
         print(
-            "lucille mock debug: requires exactly one --case: the suite runs "
+            "lu mock debug: requires exactly one --case: the suite runs "
             "as a single binary and one execution stream, so a debug "
             "session cannot be attributed to more than one case"
         )
@@ -79,10 +79,10 @@ def _cmd_debug(args: argparse.Namespace) -> int:
     if checked.real_programs:
         from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
 
-        print(f"lucille mock debug: {REAL_CALL_UNSUPPORTED}")
+        print(f"lu mock debug: {REAL_CALL_UNSUPPORTED}")
         return FINDINGS
     for note in checked.notes:
-        print(f"lucille mock debug: {note}")
+        print(f"lu mock debug: {note}")
     if checked.linkage is not None:
         _print_linkage_neutralization(
             "debug",
@@ -97,13 +97,13 @@ def _cmd_debug(args: argparse.Namespace) -> int:
             if problem.startswith("  "):
                 print(problem)
             else:
-                print(f"lucille mock debug: {problem}")
+                print(f"lu mock debug: {problem}")
         return FINDINGS
 
     try:
         toolchain.ensure_toolchain()
     except toolchain.ToolchainNotAvailableError as exc:
-        print(f"lucille mock debug: {exc}")
+        print(f"lu mock debug: {exc}")
         return FINDINGS
 
     result = checked.parse_result
@@ -179,7 +179,7 @@ def _cmd_debug(args: argparse.Namespace) -> int:
 def register_debug(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock debug` to the top-level parser."""
+    """Add `lu mock debug` to the top-level parser."""
     debug_parser = subparsers.add_parser(
         "debug",
         help=(

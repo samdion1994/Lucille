@@ -1,4 +1,4 @@
-"""lucille scan --incremental: an incremental scan writes the same database as a
+"""lu scan --incremental: an incremental scan writes the same database as a
 full rebuild, whatever changed; it falls back to a rebuild when there is no
 usable database; an interrupted scan leaves the old database."""
 

@@ -5,7 +5,7 @@ feed" / "where does this field's value come from".
 Input is one ``FieldFlowReport`` per program (``field_lineage.py``), as an
 object or as its ``to_dict()`` form -- the form the LegacyLens backend
 stores -- plus, for files, which dataset each program's DD names are bound
-to. Bindings come from whatever parsed the JCL (lucille jcl, or the
+to. Bindings come from whatever parsed the JCL (lu jcl, or the
 backend's ``COBOL_DATASET_READS/WRITES`` rows); this module has no JCL
 reader of its own and depends on none.
 

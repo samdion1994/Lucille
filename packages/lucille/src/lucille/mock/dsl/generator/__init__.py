@@ -1,5 +1,5 @@
 """Scaffolds a starter .cut file from a MockSurface -- with or without a
-lucille cobol fixture bundle.
+lu cobol fixture bundle.
 
 **Without a bundle** (`bundle=None`): one TESTCASE per paragraph that has
 at least one mockable boundary site; the TESTCASE mocks ALL of that
@@ -16,7 +16,7 @@ the CLI's unsupported-boundaries listing instead. The scaffold only covers
 each paragraph's OWN sites: boundaries reached transitively through
 PERFORM still need their MOCK directives added by hand.
 
-**With a bundle** (`lucille mock generate --with-data`, Phase 8 of the
+**With a bundle** (`lu mock generate --with-data`, Phase 8 of the
 `gen-fixtures` program-scoped test-data initiative): one TESTCASE per
 *scenario* instead of per paragraph, `PERFORM <scenario.entry>`, mock
 bodies built from the scenario's own generated fixture data (a plain body

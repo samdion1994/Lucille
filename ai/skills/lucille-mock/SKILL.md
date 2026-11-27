@@ -1,6 +1,6 @@
 ---
 name: lucille-mock
-description: Use when writing or running .cut test files for lucille mock (a COBOL unit-test framework that mocks CALL/file-I-O/EXEC SQL·CICS·DLI/ACCEPT boundaries and runs the real program under GnuCOBOL), when a lucille mock run fails or refuses and the reason needs interpreting, or when the developer asks to change how hands-on or hands-off the assistant should be while building a suite.
+description: Use when writing or running .cut test files for lu mock (a COBOL unit-test framework that mocks CALL/file-I-O/EXEC SQL·CICS·DLI/ACCEPT boundaries and runs the real program under GnuCOBOL), when a lu mock run fails or refuses and the reason needs interpreting, or when the developer asks to change how hands-on or hands-off the assistant should be while building a suite.
 ---
 
 <!--
@@ -9,13 +9,13 @@ in the mocky-mock repo, adapted for agent consumption. A .cut directive or
 CLI flag change should be reflected in reference/cut-dsl.md and
 reference/cli-flags.md here too, and an AI-mode change (src/lucille/mock/cli/
 ai_mode.py) in reference/modes.md. A FixtureBundle schema change
-(design/cobol/fixture-bundle-schema.md in lucille cobol) should be reflected in
+(design/cobol/fixture-bundle-schema.md in lu cobol) should be reflected in
 reference/scenario-generation.md.
 -->
 
-# lucille mock: COBOL unit testing
+# lu mock: COBOL unit testing
 
-lucille mock mocks a COBOL program's external boundaries (subprogram `CALL`s
+lu mock mocks a COBOL program's external boundaries (subprogram `CALL`s
 including MQ, file I/O, `EXEC SQL`/`CICS`/`DLI`, console `ACCEPT`),
 compiles the instrumented copy with real GnuCOBOL (on the machine, or in Docker), runs it,
 and reports pass/fail. Use it to write and run `.cut` test files against
@@ -56,7 +56,7 @@ not a guess. Read it once at the start of a session, before the first
 command:
 
 ```bash
-lucille mock skills mode      # also on `lucille mock doctor`'s "AI assistant mode" line
+lu mock skills mode      # also on `lu mock doctor`'s "AI assistant mode" line
 ```
 
 | Mode | What it changes |
@@ -73,7 +73,7 @@ mock skills mode --set hands-off` to make it stick for next time.
 **The floor holds in every mode, `hands-off` included**: never edit the
 `.cbl` under test, never overwrite a `.cut` containing cases you didn't
 write this session, never turn a suspected program bug into a passing
-assertion, never act outside the lucille mock loop (git, installs) on the
+assertion, never act outside the lu mock loop (git, installs) on the
 developer's behalf. Hands-off means *don't interrupt* -- not *decide
 anything*. An unanswerable question becomes a written open item, not a
 silent assumption.
@@ -107,7 +107,7 @@ may never have run mockymock. Narrate, in this shape:
   that list; in `hands-off`, only the floor above does -- decide the
   rest, and record each decision in the final report.
 - **On a refusal or failure** -- name the code, say what it means in one
-  line (`lucille mock explain <CODE>` is the catalogue), and give the
+  line (`lu mock explain <CODE>` is the catalogue), and give the
   concrete fix. An `UNMOCKED_*` refusal prints a ready-to-paste
   `Add to this TESTCASE:` block; show it rather than paraphrasing it.
 - **Read results as JSON, not text** -- add `--json` to `lint`, `generate`
@@ -121,7 +121,7 @@ A status report after one loop iteration looks like this:
 
 ```
 Paragraph 2 of 5 -- 2000-POST-PAYMENT (inserts the DL/I payment segment)
-  ran:  lucille mock run CLAIMSEG.cbl --cut CLAIMSEG.cut \
+  ran:  lu mock run CLAIMSEG.cbl --cut CLAIMSEG.cut \
           --case "2000-POST-PAYMENT inserts a payment segment for a found claim"
   PASS: WS-PAYMENT-POSTED flips to "Y", ISRT fired exactly once
   next: 3000-WRITE-AUDIT (writes the audit record) -- say the word if
@@ -133,11 +133,11 @@ Paragraph 2 of 5 -- 2000-POST-PAYMENT (inserts the DL/I payment segment)
 ### 0. Check the ground (once per program)
 
 ```bash
-lucille mock skills mode                             # hands-on / guided / hands-off -- how much to check in
-lucille mock doctor                                  # GnuCOBOL toolchain, config, mode, in one screen
-lucille cobol analyze program-flow PROGRAM.cbl        # every paragraph, the entry point, who PERFORMs what
-lucille mock fixtures PROGRAM.cbl --scenarios all    # what's mockable (no .cut yet)
-lucille mock collect PROGRAM.cbl --cut PROGRAM.cut --json --boundaries   # ... or, with a .cut already
+lu mock skills mode                             # hands-on / guided / hands-off -- how much to check in
+lu mock doctor                                  # GnuCOBOL toolchain, config, mode, in one screen
+lu cobol analyze program-flow PROGRAM.cbl        # every paragraph, the entry point, who PERFORMs what
+lu mock fixtures PROGRAM.cbl --scenarios all    # what's mockable (no .cut yet)
+lu mock collect PROGRAM.cbl --cut PROGRAM.cut --json --boundaries   # ... or, with a .cut already
 ```
 
 `program-flow`'s paragraph list is your checklist for the paragraph
@@ -151,7 +151,7 @@ need Docker -- the paragraph pass's `lint` loop works without it.
 ### 1. Scaffold once
 
 ```bash
-lucille mock generate PROGRAM.cbl --per-paragraph   # one TESTCASE per paragraph, placeholder mocks
+lu mock generate PROGRAM.cbl --per-paragraph   # one TESTCASE per paragraph, placeholder mocks
 ```
 
 Pass `--per-paragraph`: plain `generate` is the data-driven mode (one
@@ -167,10 +167,10 @@ mocking every boundary reachable from that paragraph.
   paragraphs most worth testing.
 - `generate` **refuses to overwrite** an existing `.cut` without
   `--force` (don't pass it on the developer's behalf). Run it once, at
-  the start. After that, use `lucille mock generate PROGRAM.cbl --fill
+  the start. After that, use `lu mock generate PROGRAM.cbl --fill
   PROGRAM.cut`, which inserts only the missing `MOCK` blocks and never
   edits a line you wrote.
-- `lucille mock init PROGRAM.cbl` is the data-first alternative (`generate
+- `lu mock init PROGRAM.cbl` is the data-first alternative (`generate
   --with-data` plus `run --record-expectations` in one step): real
   generated data and recorded expected values instead of empty bodies. It
   refuses to overwrite an existing `.cut` without `--force`, and needs
@@ -181,8 +181,8 @@ mocking every boundary reachable from that paragraph.
 For each paragraph, in PROCEDURE DIVISION order:
 
 ```bash
-lucille mock lint PROGRAM.cbl --cut PROGRAM.cut                 # fast, no Docker
-lucille mock run PROGRAM.cbl --cut PROGRAM.cut --case "<that one case>"
+lu mock lint PROGRAM.cbl --cut PROGRAM.cut                 # fast, no Docker
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --case "<that one case>"
 ```
 
 a. Fill that case's mock bodies with behavior the paragraph will actually
@@ -210,8 +210,8 @@ hand -- `TESTCASE "<program> runs end-to-end via its real entry point"`,
 every boundary in the chain:
 
 ```bash
-lucille mock generate PROGRAM.cbl --fill PROGRAM.cut    # add the MOCK blocks the new case needs
-lucille mock run PROGRAM.cbl --cut PROGRAM.cut          # whole suite now
+lu mock generate PROGRAM.cbl --fill PROGRAM.cut    # add the MOCK blocks the new case needs
+lu mock run PROGRAM.cbl --cut PROGRAM.cut          # whole suite now
 ```
 
 Assert on the program's *end state*, and `VERIFY` call counts across the
@@ -219,14 +219,14 @@ whole chain -- that's the part paragraph cases can't check. A
 `GOBACK`/`STOP RUN` reached through a plain `PERFORM` chain from the
 entry paragraph is neutralized rather than fatal; a layout that can't be
 neutralized soundly refuses with `UNSUPPORTED_TERMINATOR_LAYOUT`, which
-`lucille mock explain` will spell out.
+`lu mock explain` will spell out.
 
 For broader data-driven coverage, generate scenario cases into a
 *separate* file and copy across the ones you want -- never over the file
 you've been editing:
 
 ```bash
-lucille mock generate PROGRAM.cbl --with-data --seed 7 --scenarios <mode> -o scenarios.cut
+lu mock generate PROGRAM.cbl --with-data --seed 7 --scenarios <mode> -o scenarios.cut
 ```
 
 Recommend `<mode>` from the program's own `scenario_coverage.total_arms`
@@ -237,14 +237,14 @@ silently.
 ### 4. Prove the suite is worth something
 
 ```bash
-lucille mock run PROGRAM.cbl --cut PROGRAM.cut --coverage    # which lines the suite actually reaches
-lucille mock mutate PROGRAM.cbl --cut PROGRAM.cut            # which changes it would actually catch
+lu mock run PROGRAM.cbl --cut PROGRAM.cut --coverage    # which lines the suite actually reaches
+lu mock mutate PROGRAM.cbl --cut PROGRAM.cut            # which changes it would actually catch
 ```
 
 A surviving mutant is a missing assertion -- report it as such ("nothing
 fails if the discount rate is never applied"), and offer to fix it.
 
-To hand the result over, `lucille mock report PROGRAM.cbl --cut PROGRAM.cut
+To hand the result over, `lu mock report PROGRAM.cbl --cut PROGRAM.cut
 --execute --mutate` runs both and writes one HTML page of every step,
 finding and test case. For testing a whole program end to end (plan from
 business rules, INTENT vs CHARACTERIZATION assertions, verification
@@ -252,10 +252,10 @@ levels), follow the `cobol-test` skill, which drives this one.
 
 ### 5. When a run fails or refuses
 
-Read the printed reason literally: lucille mock is deliberately fail-closed,
+Read the printed reason literally: lu mock is deliberately fail-closed,
 so a refusal names exactly what it couldn't soundly rewrite (`GO TO` into
 a mock target, `ALTER`, a parse warning) rather than silently skipping or
-mis-mocking. `lucille mock explain <CODE>` gives the catalogued explanation
+mis-mocking. `lu mock explain <CODE>` gives the catalogued explanation
 for any refusal code (`--list` for all of them). `run --verbose` prints
 the instrumented source path on a compile failure; `--keep-sandbox` keeps
 the evidence. Translate the code for the developer instead of forwarding
@@ -268,14 +268,14 @@ with its in-module subprograms for real: `USE REAL CALL "PAYCALC" FROM
 "PAYCALC.cbl"` links the subprogram instead of mocking the CALL, and the
 suite's MOCKs answer the subprogram's own files, SQL, CICS and outside
 CALLs (a mock body names the data of the program its statement is in).
-Scaffold one with `lucille mock generate MAIN.cbl --real SUB.cbl`, then
+Scaffold one with `lu mock generate MAIN.cbl --real SUB.cbl`, then
 `run --record-expectations`. Every boundary of a real program must be
 mocked in every case that makes it real; `lint` names each missing one.
 Example: `examples/mock/paymod/`.
 
 ## After you change a program or copybook
 
-Run `lucille mock affected` (or let the cobol-testing plugin's post-edit hook
+Run `lu mock affected` (or let the cobol-testing plugin's post-edit hook
 run it): it runs every suite that depends on what changed, the program's
 own and those of every program that COPYs an edited copybook, and lists
 the cases that passed before the change and fail now. A failure the

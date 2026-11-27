@@ -432,7 +432,7 @@ def test_rewrite_replaces_the_stub_line_with_a_real_expect():
     assert rewritten is not None
     lines = rewritten.splitlines()
     assert lines[4] == (
-        "    *> CHARACTERIZATION: recorded by lucille mock run --record-expectations"
+        "    *> CHARACTERIZATION: recorded by lu mock run --record-expectations"
     )
     assert lines[5] == "    EXPECT WS-NET-TOTAL TO BE 145.50"
     # Every other line is untouched.

@@ -1,9 +1,9 @@
-# `lucille mock report` and `lucille mock journal`
+# `lu mock report` and `lu mock journal`
 
 ## Writing the report
 
 ```bash
-lucille mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
+lu mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
     [--execute] [--mutate] [--rerun]            # run now (GnuCOBOL)
     [--run-json R] [--coverage-json C] [--mutation-json M]   # or reuse results
     [--journal FILE] [--scenarios happy|branches|all|none] [--seed N]
@@ -18,7 +18,7 @@ lucille mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PAT
   `<cut stem>.<kind>`: `report.html` (default `-o`), `run.json` /
   `coverage.json` / `mutation.json` (saved by `run` and `mutate`, reused by
   `--execute` / `--mutate` while the program, suite and copybooks are
-  unchanged), `journal.jsonl`. `lucille mock clean` removes them; journals are
+  unchanged), `journal.jsonl`. `lu mock clean` removes them; journals are
   kept unless `--all`.
 - The journal defaults to `.lucille/<cut stem>.journal.jsonl` (an older
   `<cut stem>.journal.jsonl` next to the `.cut` keeps being used).
@@ -52,7 +52,7 @@ lucille mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PAT
    each field is written and read), the interface (calling signature,
    touchpoints to mock, CRUD, SQL/CICS checks), dead code and duplicates.
    Each panel opens with a sentence saying what it shows. Sections an older
-   lucille cobol cannot produce are named in a note at the top, not silently
+   lu cobol cannot produce are named in a note at the top, not silently
    left out. Cite it when picking what to test next: an untested
    high-complexity paragraph is the obvious first target.
 7. **Business rules** -- condition/formula, arms, which tests cite it.
@@ -62,7 +62,7 @@ lucille mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PAT
    (environment, understand, rules, analysis, inventory, lint, scenarios, run,
    coverage, mutation, dialect, verdict), each with the equivalent command,
    its summary, details and timing.
-11. **Assistant journal** -- your `lucille mock journal` entries.
+11. **Assistant journal** -- your `lu mock journal` entries.
 12. **Verification levels** and a **glossary** of the words the page uses.
 
 ## Finding categories and what to do
@@ -88,7 +88,7 @@ lucille mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PAT
 ## Journal entries
 
 ```bash
-lucille mock journal --cut PROGRAM.cut --step <name> --summary "<what and result>" \
+lu mock journal --cut PROGRAM.cut --step <name> --summary "<what and result>" \
     [--status ok|warn|fail|skipped|info] [--command "<cmd>"] [--decision "<why>"]
 ```
 

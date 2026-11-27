@@ -1,4 +1,4 @@
-"""`lucille mock skills plugin`: the cobol-testing plugin written out as a
+"""`lu mock skills plugin`: the cobol-testing plugin written out as a
 local marketplace, for installs with no clone and no network."""
 
 import json
@@ -82,7 +82,7 @@ def test_force_never_deletes_a_directory_that_is_not_an_export(tmp_path, capsys)
     target.mkdir()
     (target / "notes.txt").write_text("keep me")
     assert main(["skills", "plugin", str(target), "--force"]) == 1
-    assert "not an earlier lucille mock plugin export" in capsys.readouterr().out
+    assert "not an earlier lu mock plugin export" in capsys.readouterr().out
     assert (target / "notes.txt").read_text() == "keep me"
 
 

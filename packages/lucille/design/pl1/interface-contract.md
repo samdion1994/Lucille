@@ -1,4 +1,4 @@
-# Backend Integration Contract — lucille pl1
+# Backend Integration Contract — lu pl1
 
 This document describes exactly what `backend/src/parsers/pl1/parser.py` (the `Pl1LegacyParser` adapter) calls into `lucille.pl1`, and what shapes it expects back.
 
@@ -224,7 +224,7 @@ One `Include` per member: `%INCLUDE A, LIB(B), 'C';` yields three objects sharin
 
 ## Integration Method
 
-`lucille pl1` is an **editable install** (`pip install -e ../pl1-parser`). Changes to `src/lucille/pl1/` propagate immediately to the backend — no copy step needed.
+`lu pl1` is an **editable install** (`pip install -e ../pl1-parser`). Changes to `src/lucille/pl1/` propagate immediately to the backend — no copy step needed.
 
 ---
 

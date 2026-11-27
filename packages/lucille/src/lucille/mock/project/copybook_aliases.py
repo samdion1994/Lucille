@@ -1,6 +1,6 @@
 """Member-name aliasing for copybooks the search cannot match as written.
 
-lucille cobol looks a `COPY GTTLBI0A` member up as `GTTLBI0A` with one of
+lu cobol looks a `COPY GTTLBI0A` member up as `GTTLBI0A` with one of
 `.cpy`/`.cbl`/`.cob` (either case) or no extension. A mainframe export
 seldom lands like that: `gttlbi0a.copy`, `DMTREN0A.dcl`, `Gttlbi0a.txt`.
 On a case-sensitive filesystem no search path ever finds those, and every
@@ -30,7 +30,7 @@ otherwise: a symlink would resolve outside the staging directory, which
 lucille cobol's path-traversal check rejects.
 
 Beside each staging directory, `<digest>.sources` lists the files it was
-staged from, so `lucille mock clean` can remove the copies of one project's
+staged from, so `lu mock clean` can remove the copies of one project's
 copybooks (`staged_directories_for`) without touching another's.
 """
 
@@ -45,7 +45,7 @@ from pathlib import Path
 #: The extensions an unmatched file may carry and still be staged, compared
 #: without regard to case. `""` is a file with no extension at all (a PDS
 #: member downloaded verbatim, in lower case). The first three are the ones
-#: lucille cobol already tries, listed so a lower-case `gttlbi0a.cpy` is
+#: lu cobol already tries, listed so a lower-case `gttlbi0a.cpy` is
 #: staged too.
 DEFAULT_COPYBOOK_EXTENSIONS: tuple[str, ...] = (
     ".cpy",
@@ -64,7 +64,7 @@ DEFAULT_COPYBOOK_EXTENSIONS: tuple[str, ...] = (
 #: exactly as the member. Since 4.0 it also tries `.copy` / `.dcl` and
 #: falls back to another letter case (`case_fallback`), so some files staged
 #: here it would find unaided; staging them anyway is harmless (the staged
-#: copy has the same content) and keeps the search order lucille mock chose.
+#: copy has the same content) and keeps the search order lu mock chose.
 _RESOLVER_EXTENSIONS = frozenset({".cpy", ".CPY", ".cbl", ".CBL", ".cob", ".COB"})
 
 #: Where staging directories live. A module attribute so tests can point
@@ -190,7 +190,7 @@ def _is_under(path: Path, roots: list[Path]) -> bool:
 
 def staged_directories_for(roots: list[Path]) -> list[Path]:
     """The staging directories holding a copy of any file under one of
-    `roots`, for `lucille mock clean`. A directory whose manifest is missing
+    `roots`, for `lu mock clean`. A directory whose manifest is missing
     or unreadable (staged before manifests existed) belongs to no one we
     can name, and is only a cache, so it is listed too; `.building-`
     directories of a run in progress never are."""

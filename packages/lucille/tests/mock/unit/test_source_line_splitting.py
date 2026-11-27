@@ -1,11 +1,11 @@
 """COBOL source is split into records on `\\n` / `\\r\\n` / `\\r` only.
 
 lucille.cobol numbers a source's records that way (`SourceLocation.line`), but
-lucille mock split the same text with `str.splitlines()`, which also breaks on
+lu mock split the same text with `str.splitlines()`, which also breaks on
 form feed, vertical tab, `\\x1c`-`\\x1e`, NEL and U+2028/2029. A legacy
 source carrying a page-eject form feed inside a comment line therefore had
 one more line in lucille mock's `lines` than in the parser's view, and every
-splice after it landed one line early: `lucille mock run` commented out the
+splice after it landed one line early: `lu mock run` commented out the
 statement BEFORE a mocked CALL, spliced the mock dispatch there, and left
 the real `CALL "SUB"` in place to execute (reproduced against the
 lucille-cobc container: `libcob: error: module 'SUB' not found`).

@@ -1,8 +1,8 @@
 """Lightweight loader for lucille.cobol's FixtureBundle JSON -- the
 `gen-fixtures` program-scoped test-data initiative's Phase 3/5/6/7
-deliverable. Backs `lucille mock generate --with-data`.
+deliverable. Backs `lu mock generate --with-data`.
 
-lucille mock never imports lucille.cobol's bundle *classes* -- only the JSON
+lu mock never imports lucille.cobol's bundle *classes* -- only the JSON
 shape, parsed here into its own plain dataclasses. That keeps the
 independently-checkable-attributes principle from `.okf/analysis.md`
 intact: the contract between the two repos is the serialized form, not a
@@ -23,10 +23,10 @@ from typing import Any
 #: key's type/meaning changed under an unchanged name) -- see the schema
 #: doc's "Versioning and compatibility policy". This loader fails closed
 #: on anything else rather than guess at a schema that changed underneath
-#: it. Version 2 (lucille cobol 4.0) writes each distinct fixture once in a
+#: it. Version 2 (lu cobol 4.0) writes each distinct fixture once in a
 #: top-level `fixtures` table and has each scenario list fixture ids;
 #: `inline_fixtures` turns it back into version 1's shape, which is what
-#: every consumer in lucille mock reads.
+#: every consumer in lu mock reads.
 SUPPORTED_BUNDLE_VERSIONS = (1, 2)
 
 
@@ -202,9 +202,9 @@ def _check_version(version: Any) -> None:
         supported = ", ".join(str(v) for v in SUPPORTED_BUNDLE_VERSIONS)
         raise UnsupportedBundleVersionError(
             f"unsupported fixture bundle_version {version!r} -- this "
-            f"lucille mock understands {supported}. "
+            f"lu mock understands {supported}. "
             f"Regenerate the bundle with this lucille "
-            f"(`lucille cobol generate fixtures`)."
+            f"(`lu cobol generate fixtures`)."
         )
 
 

@@ -1,7 +1,7 @@
 """The batch jobs and online transactions a scan database records.
 
 The rules follow the LandParty backend's ``entry_point_detector``, read from
-the rows ``lucille scan`` writes rather than from parser output:
+the rows ``lu scan`` writes rather than from parser output:
 
 - ``batch_job``: a JCL job with a step that executes a program
   (``EXEC PGM=``, directly or through its PROCs and the TSO, IMS and USS

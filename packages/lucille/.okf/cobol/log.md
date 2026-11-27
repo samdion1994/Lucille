@@ -19,9 +19,9 @@ deliberate. Anything else appended to the bottom is a mistake: five
 entries, including both 2026-09-15 sections, were found there on
 2026-09-15 and moved back up.
 
-## 2026-11-25 -- `lucille cobol check` / `generate` list their verbs (#414)
+## 2026-11-25 -- `lu cobol check` / `generate` list their verbs (#414)
 
-* [cli.md](cli.md): `entry._group()`: a first word that only starts longer verbs (`check`, `generate`) prints those verbs, `usage: lucille cobol check <verb>`, exit 0 with `--help` and 2 alone; followed by anything else it is `unknown verb 'check X'` (exit 2). It was `unknown verb 'check'` though the help names it. `tests/cli/golden_commands.tsv` and `test_e2e_commands.py` gain `cobol check`, `cobol generate` and `jcl check`.
+* [cli.md](cli.md): `entry._group()`: a first word that only starts longer verbs (`check`, `generate`) prints those verbs, `usage: lu cobol check <verb>`, exit 0 with `--help` and 2 alone; followed by anything else it is `unknown verb 'check X'` (exit 2). It was `unknown verb 'check'` though the help names it. `tests/cli/golden_commands.tsv` and `test_e2e_commands.py` gain `cobol check`, `cobol generate` and `jcl check`.
 ## 2026-11-25 -- floorplan_map checks find's kind (#392)
 
 * [mcp.md](mcp.md): `floorplan_map`'s `kind` (find only) is checked by `GraphQuery.find_kind` (`lucille.workspace.floorplan.query.KINDS`): `module`, `file`, `endpoint`, `symbol`, and the item types `find` answers with, `function` (= `symbol`) and `external` (only parts outside the codebase), in any case; a blank `kind` means none; anything else is a `ToolError` instead of an empty answer. The schema text lists every kind. `MCP_SURFACE_VERSION` stays 2: no tool, argument or field changed, only which values are refused.
@@ -110,7 +110,7 @@ entries, including both 2026-09-15 sections, were found there on
   `copybook_expander`; only `lucille.cobol.parser` has them. `KNOWN_UPWARD`
   ([index.md](index.md)) is empty.
 - [cli.md](cli.md): the `cobol.yml` YAML reader moved to
-  `lucille.core._legacy_yaml` (its one user is `lucille config migrate`);
+  `lucille.core._legacy_yaml` (its one user is `lu config migrate`);
   `parse_yaml` / `YamlError` left `lucille.cobol.api` and
   `lucille.cobol.config`, and their tests moved to
   `tests/core/test_legacy_yaml.py`.
@@ -196,7 +196,7 @@ byte-identical copy under `tests/mock/fixtures/enterprise/` (deleted).
 
 - New `analysis/io_facts.py`: typed per-statement facts (`FileIOFact`,
   `SqlFact`, `CicsFileFact`) read once from the AST. `CRUDMatrixGenerator`,
-  `lucille scan`'s `cobol_sql` / `cobol_data` (through `lucille.cobol.api`, which
+  `lu scan`'s `cobol_sql` / `cobol_data` (through `lucille.cobol.api`, which
   now exports them) and the MCP `codebase_index.cics_file_uses()` format them
   instead of each reading OPEN modes, SQL targets and `FILE(...)` itself.
   The CRUD output and the scan database on `examples/` and the test samples
@@ -360,28 +360,28 @@ byte-identical copy under `tests/mock/fixtures/enterprise/` (deleted).
   was a pipe, so a live pipe's caller (the VS Code extension, CI) got a
   quiet 141 in place of a real error. The guard's own flush of `sys.stdout`
   still counts without a probe. The same rule holds on POSIX: a
-  `BrokenPipeError` from another pipe (a child's stdin in `lucille mock`) is
+  `BrokenPipeError` from another pipe (a child's stdin in `lu mock`) is
   shown, not swallowed.
 - Correction: the entry below called POSIX behaviour unchanged. That held
-  for `lucille cobol parse` only; on POSIX the controller, jcl, pl1, asm and
+  for `lu cobol parse` only; on POSIX the controller, jcl, pl1, asm and
   mock commands used to print a `BrokenPipeError` traceback (or exit 120 at
   the exit flush) on `| head`, and now exit 141 quietly.
 - `sys.stdout` being `None` (pythonw, a service) no longer crashes
-  `lucille --version` / `--help` in the guard's flush.
+  `lu --version` / `--help` in the guard's flush.
 
 ## 2026-11-20 -- a closed stdout exits 141 on Windows too
 
 - The Windows closed-pipe error appeared only at the interpreter's exit
-  flush, after the guard in `run()`, so `lucille cobol parse x | head` ended
+  flush, after the guard in `run()`, so `lu cobol parse x | head` ended
   with exit 120. The guard is now `lucille.core.closed_stdout.guard`, which
   flushes inside its `try`; `lucille.cli.run`, `python -m lucille.jcl` and
   `python -m lucille.mock` use it as well (pl1 and asm run through the
   controller).
 
-## 2026-11-20 -- `lucille mcp` leaves the cobol CLI
+## 2026-11-20 -- `lu mcp` leaves the cobol CLI
 
-- `lucille mcp` is its own command, `lucille.mcp.api.main` (also
-  `python -m lucille.mcp`); `lucille cobol` no longer has an `mcp` subcommand
+- `lu mcp` is its own command, `lucille.mcp.api.main` (also
+  `python -m lucille.mcp`); `lu cobol` no longer has an `mcp` subcommand
   and imports nothing from `lucille.mcp`. `mcp --config` / `--no-config` are
   the command's own flags.
 - `lucille.cobol.agent` is the facade `lucille.mcp` imports; `languages.py`

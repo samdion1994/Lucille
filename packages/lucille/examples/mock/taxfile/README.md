@@ -30,5 +30,5 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lucille mock run examples/taxfile/TAXFILE.cbl --cut examples/taxfile/TAXFILE.cut
+lu mock run examples/taxfile/TAXFILE.cbl --cut examples/taxfile/TAXFILE.cut
 ```

@@ -139,7 +139,7 @@ def _items(ast: object) -> dict[str, list[object]]:
 
 def _condition_parent(name: str, items: dict[str, list[object]]) -> str | None:
     """The conditional variable a level-88 `name` belongs to, when `name`
-    is declared exactly once program-wide (lucille cobol hangs each one off
+    is declared exactly once program-wide (lu cobol hangs each one off
     its variable as a ConditionNameItem child)."""
     if name in items:
         return None  # also a data item's name: which one is meant is unclear

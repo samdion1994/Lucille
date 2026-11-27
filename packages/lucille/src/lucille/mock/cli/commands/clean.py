@@ -1,4 +1,4 @@
-"""`lucille mock clean`: remove the reports and saved results lucille mock wrote."""
+"""`lu mock clean`: remove the reports and saved results lu mock wrote."""
 
 from __future__ import annotations
 
@@ -74,17 +74,17 @@ def _clean_candidates(target: Path, include_journal: bool) -> list[Path]:
 
 
 def _cmd_clean(args: argparse.Namespace) -> int:
-    """Remove the reports and saved results lucille mock wrote (issue #353).
+    """Remove the reports and saved results lu mock wrote (issue #353).
     Journals are the assistant's own record, not something a command can
     recompute, so they stay unless --all."""
     target = Path(args.target) if args.target else Path.cwd()
     if not target.exists():
-        print(f"lucille mock clean: {target} does not exist")
+        print(f"lu mock clean: {target} does not exist")
         return FINDINGS
     candidates = _clean_candidates(target, include_journal=args.all)
     staged = _clean_staged_aliases(target, getattr(args, "_config", None))
     if not candidates and not staged:
-        print("lucille mock clean: nothing to remove")
+        print("lu mock clean: nothing to remove")
         return OK
     failed = _remove_staged_aliases(staged, args.dry_run)
     for path in candidates:
@@ -94,7 +94,7 @@ def _cmd_clean(args: argparse.Namespace) -> int:
         try:
             path.unlink()
         except OSError as exc:
-            print(f"lucille mock clean: could not remove {path}: {exc}")
+            print(f"lu mock clean: could not remove {path}: {exc}")
             failed += 1
             continue
         print(f"removed {path}")
@@ -108,7 +108,7 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     summary = f"{len(candidates) + len(staged) - failed} file(s)"
     if staged:
         summary += f", {len(staged)} of them folder(s) of staged copybook copies"
-    print(f"lucille mock clean: {verb} {summary}")
+    print(f"lu mock clean: {verb} {summary}")
     return FINDINGS if failed else OK
 
 
@@ -139,7 +139,7 @@ def _remove_staged_aliases(staged: list[Path], dry_run: bool) -> int:
             shutil.rmtree(directory)
             manifest_path(directory).unlink(missing_ok=True)
         except OSError as exc:
-            print(f"lucille mock clean: could not remove {directory}: {exc}")
+            print(f"lu mock clean: could not remove {directory}: {exc}")
             failed += 1
             continue
         print(f"removed {directory}")
@@ -149,11 +149,11 @@ def _remove_staged_aliases(staged: list[Path], dry_run: bool) -> int:
 def register_clean(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock clean` to the top-level parser."""
+    """Add `lu mock clean` to the top-level parser."""
     clean_parser = subparsers.add_parser(
         "clean",
         help=(
-            "Remove the reports and saved run/mutation results lucille mock "
+            "Remove the reports and saved run/mutation results lu mock "
             "wrote (the .lucille/ folders); journals are kept unless --all"
         ),
     )

@@ -1,7 +1,7 @@
 ---
 type: Known Limitations
 title: Known Limitations & Unimplemented Features
-description: Features that appear in the API or enum surface but are not yet implemented in lucille asm
+description: Features that appear in the API or enum surface but are not yet implemented in lu asm
 tags: [hlasm, limitations, not-implemented, gotchas]
 timestamp: 2026-10-04T00:00:00Z
 ---

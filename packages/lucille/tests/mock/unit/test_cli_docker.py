@@ -150,15 +150,15 @@ def test_run_reports_missing_input_files_before_touching_docker(tmp_path, capsys
     assert exit_code == 1
     ensure.assert_not_called()
     out = capsys.readouterr().out
-    assert f"lucille mock run: no such file: {tmp_path / 'NOPE.cbl'}" in out
-    assert f"lucille mock run: no such file: {tmp_path / 'NOPE.cut'}" in out
+    assert f"lu mock run: no such file: {tmp_path / 'NOPE.cbl'}" in out
+    assert f"lu mock run: no such file: {tmp_path / 'NOPE.cut'}" in out
 
 
 def test_generate_reports_missing_program_cleanly(tmp_path, capsys):
     exit_code = main(["generate", str(tmp_path / "NOPE.cbl")])
     assert exit_code == 1
     out = capsys.readouterr().out
-    assert f"lucille mock generate: no such file: {tmp_path / 'NOPE.cbl'}" in out
+    assert f"lu mock generate: no such file: {tmp_path / 'NOPE.cbl'}" in out
 
 
 def test_generate_describes_future_neutralization_not_past_tense(tmp_path, capsys):
@@ -295,7 +295,7 @@ def test_run_surfaces_timeout_hint_and_fails_on_exit_124(tmp_path, capsys):
         "__LUCILLE__ TESTSUITE: ORDRPROC\n__LUCILLE__ CASE 001 START: calls discrate\n"
     )
     hint = (
-        "lucille mock: binary timed out after 30s (a mocked CALL may have "
+        "lu mock: binary timed out after 30s (a mocked CALL may have "
         "removed a loop's terminating condition, producing an infinite loop)\n"
     )
     junit_path = tmp_path / "report.xml"
@@ -367,7 +367,7 @@ def test_run_reports_cut_parse_error_cleanly(tmp_path, capsys):
         exit_code = main(["run", str(program), "--cut", str(cut)])
     assert exit_code == 1
     out = capsys.readouterr().out
-    assert f"lucille mock run: invalid .cut file {cut}" in out
+    assert f"lu mock run: invalid .cut file {cut}" in out
     assert "line 2" in out
 
 
@@ -459,7 +459,7 @@ from lucille.mock.runtime.docker_toolchain import GcovResult
 
 def _gcov_side_effect(*uncovered_substrings: str):
     """A `run_gcov` stand-in that produces gcov text for the REAL
-    instrumented file lucille mock just wrote, marking every line containing
+    instrumented file lu mock just wrote, marking every line containing
     one of `uncovered_substrings` as never-executed and every other
     non-blank, non-comment line as executed once.
 
@@ -741,7 +741,7 @@ def test_coverage_fail_under_fails_when_no_coverage_was_measured(tmp_path, capsy
     fails the gate rather than silently satisfying it."""
     executed = ExecutionResult(exit_code=0, stdout=CLEAN_STDOUT, stderr="")
     gcov_result = GcovResult(
-        success=False, gcov_text="", stderr="lucille mock: no coverage data produced\n"
+        success=False, gcov_text="", stderr="lu mock: no coverage data produced\n"
     )
     program = tmp_path / "ORDRPROC.cbl"
     program.write_text(RUN_PROGRAM)
@@ -783,14 +783,14 @@ def test_run_coverage_reports_missing_data_without_failing_the_run(tmp_path, cap
     change the pass/fail exit code -- coverage is purely additive."""
     executed = ExecutionResult(exit_code=0, stdout=CLEAN_STDOUT, stderr="")
     gcov_result = GcovResult(
-        success=False, gcov_text="", stderr="lucille mock: no coverage data produced\n"
+        success=False, gcov_text="", stderr="lu mock: no coverage data produced\n"
     )
     exit_code, _ = _run_cli_with_coverage(
         tmp_path, executed, lambda *a, **k: gcov_result
     )
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "coverage: lucille mock: no coverage data produced" in out
+    assert "coverage: lu mock: no coverage data produced" in out
 
 
 # --- --json-report and --case/--tag selection (Docker toolchain mocked) ------

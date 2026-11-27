@@ -1,4 +1,4 @@
-"""``lucille floorplan serve``: the map on 127.0.0.1, with its Ask bar.
+"""``lu floorplan serve``: the map on 127.0.0.1, with its Ask bar.
 
 A Python port of the parts of floorplan's ``serve.mjs`` a mainframe map
 uses. The served page is the built map without ``meta.exported``, so the
@@ -7,7 +7,7 @@ viewer shows what a file copy hides:
 - the Ask bar: each question (or requested flow) runs the Claude Code CLI
   (``claude -p``) or the GitHub Copilot CLI (``copilot --prompt``) in the
   repository on the person's own account, with read-only tools (read and
-  search files, and run ``lucille floorplan query`` on this map; see
+  search files, and run ``lu floorplan query`` on this map; see
   :mod:`lucille.workspace.floorplan.agents`), and streams its progress and
   answer back;
 - flows asked for from the map, saved to ``custom-flows.json``, and Health
@@ -15,7 +15,7 @@ viewer shows what a file copy hides:
   next build folds both in);
 - Export: a read-only copy to share, with only the parts asked for;
 - a COBOL program's dependencies, and a `.cut` suite generated with the
-  ones picked kept real (`lucille mock`, see
+  ones picked kept real (`lu mock`, see
   :mod:`lucille.workspace.floorplan.mocks`);
 - reload: open tabs reload when ``graph.json`` changes (a new build).
 

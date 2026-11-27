@@ -1,6 +1,6 @@
 """Integration tests levels 2 and 3 on a real compiler: `generate
 --real-files` + `run --record-expectations` on a real input file, and
-`lucille mock job` over examples/jobflow (IEFBR14, a COBOL step with DB2
+`lu mock job` over examples/jobflow (IEFBR14, a COBOL step with DB2
 mocked, a SORT, a report step, COND= on the real return codes)."""
 
 from __future__ import annotations

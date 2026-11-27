@@ -8,8 +8,8 @@ three ordinary test cases -- one per `ROW` -- each substituting
 Run it:
 
 ```bash
-lucille mock collect --cut STATELKUP.cut
-lucille mock run STATELKUP.cbl --cut STATELKUP.cut
+lu mock collect --cut STATELKUP.cut
+lu mock run STATELKUP.cbl --cut STATELKUP.cut
 ```
 
 `collect` lists three cases even though the `.cut` file only has one

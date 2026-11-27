@@ -12,7 +12,7 @@
 - ``BPXBATCH`` runs the program of ``PGM name`` in ``STDPARM`` or ``PARM``.
 
 This is the one copy of those rules: the profiles, the COBOL JCL model,
-field lineage, ``lucille scan`` and the mock job runner all read them here.
+field lineage, ``lu scan`` and the mock job runner all read them here.
 """
 
 from __future__ import annotations
@@ -156,7 +156,7 @@ def launched_programs(
 
 
 def step_launched_programs(step: Step) -> list[LaunchedProgram]:
-    """:func:`launched_programs` of a parsed lucille jcl *step*: its ``PARM``
+    """:func:`launched_programs` of a parsed lu jcl *step*: its ``PARM``
     and the in-stream ``SYSTSIN`` (TSO) or ``STDPARM`` (BPXBATCH).
 
     A ``STDPARM`` naming a dataset or file is not read, so BPXBATCH then

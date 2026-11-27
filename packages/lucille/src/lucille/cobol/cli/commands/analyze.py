@@ -92,8 +92,8 @@ def _build_unused_variables_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze unused-variables program.cbl\n"
-            "  lucille cobol analyze unused-variables program.cbl --copybook-path ./copybooks "
+            "  lu cobol analyze unused-variables program.cbl\n"
+            "  lu cobol analyze unused-variables program.cbl --copybook-path ./copybooks "
             "--exclude-copybook-variables"
         ),
     )
@@ -229,8 +229,8 @@ def _build_program_flow_parser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze program-flow program.cbl\n"
-            "  lucille cobol analyze program-flow program.cbl --format mermaid"
+            "  lu cobol analyze program-flow program.cbl\n"
+            "  lu cobol analyze program-flow program.cbl --format mermaid"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -337,8 +337,8 @@ def _build_redundancy_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze redundancy program.cbl\n"
-            "  lucille cobol analyze redundancy program.cbl --min-clone-statements 5"
+            "  lu cobol analyze redundancy program.cbl\n"
+            "  lu cobol analyze redundancy program.cbl --min-clone-statements 5"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -559,9 +559,9 @@ def _build_business_rules_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze business-rules program.cbl\n"
-            "  lucille cobol analyze business-rules program.cbl --format text\n"
-            "  lucille cobol analyze business-rules program.cbl --include-technical"
+            "  lu cobol analyze business-rules program.cbl\n"
+            "  lu cobol analyze business-rules program.cbl --format text\n"
+            "  lu cobol analyze business-rules program.cbl --include-technical"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -629,10 +629,10 @@ def _build_le_info_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille cobol analyze le-info                # the whole catalogue\n"
-            "  lucille cobol analyze le-info CEEDAYS        # one service\n"
-            "  lucille cobol analyze le-info NUMVAL-C       # one intrinsic function\n"
-            "  lucille cobol analyze le-info --kind service # every catalogued service\n"
+            "  lu cobol analyze le-info                # the whole catalogue\n"
+            "  lu cobol analyze le-info CEEDAYS        # one service\n"
+            "  lu cobol analyze le-info NUMVAL-C       # one intrinsic function\n"
+            "  lu cobol analyze le-info --kind service # every catalogued service\n"
         ),
     )
     p.add_argument(
@@ -754,7 +754,7 @@ def _unknown_le_names(names: list[str]) -> str:
             "function)"
         )
     return (
-        f"{label}: {shown}{hint}. Run `lucille cobol analyze le-info` with no arguments "
+        f"{label}: {shown}{hint}. Run `lu cobol analyze le-info` with no arguments "
         "to list everything the catalogue knows."
     )
 
@@ -777,7 +777,7 @@ def _build_analyzer_parser(
     Shared by the analyzer subcommands whose argument set is identical:
     a ``file`` positional plus the common compact/free-form/dialect/
     error-recovery/copybook/define/output flags. ``profiling=True`` also adds
-    the profiling flags. ``examples`` is a "lucille cobol <name> ..." example
+    the profiling flags. ``examples`` is a "lu cobol <name> ..." example
     block (one or two lines, no leading "Example(s):" label) shown in --help.
     """
     label = "Example:" if "\n" not in examples else "Examples:"
@@ -845,59 +845,59 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         help="Analyze dynamic CALL targets in COBOL source",
         handler=_cmd_analyze,
         profiling=True,
-        examples="  lucille cobol analyze dynamic-calls program.cbl",
+        examples="  lu cobol analyze dynamic-calls program.cbl",
     ),
     "dead-code": AnalyzerCommand(
         help="Detect unreachable paragraphs/sections (dead code)",
         analyzer=("dead_code", "DeadCodeAnalyzer", "analyze"),
         profiling=True,
-        examples="  lucille cobol analyze dead-code program.cbl",
+        examples="  lu cobol analyze dead-code program.cbl",
     ),
     "recursion-check": AnalyzerCommand(
         help="Detect PERFORM/GO TO cycles and self-recursive CALLs that risk an "
         "infinite loop",
         handler=_cmd_recursion_check,
         profiling=True,
-        examples="  lucille cobol check recursion program.cbl",
+        examples="  lu cobol check recursion program.cbl",
     ),
     "complexity": AnalyzerCommand(
         help="Compute per-paragraph cyclomatic complexity and maintainability metrics",
         analyzer=("complexity", "ComplexityAnalyzer", "analyze"),
         profiling=True,
-        examples="  lucille cobol analyze complexity program.cbl",
+        examples="  lu cobol analyze complexity program.cbl",
     ),
     "health": AnalyzerCommand(
         help="Compute a composite technical-debt score (complexity, redundancy, "
         "control-flow smells, size) with a top-offenders breakdown",
         handler=_cmd_health,
         profiling=True,
-        examples="  lucille cobol analyze program.cbl",
+        examples="  lu cobol analyze program.cbl",
     ),
     "io-sequence": AnalyzerCommand(
         help="Validate file I/O operation ordering (OPEN/READ/WRITE/CLOSE lifecycle)",
         analyzer=("io_sequence", "IOSequenceAnalyzer", "analyze"),
-        examples="  lucille cobol analyze io-sequence program.cbl",
+        examples="  lu cobol analyze io-sequence program.cbl",
     ),
     "move-type-check": AnalyzerCommand(
         help="Check MOVE statement data category compatibility",
         analyzer=("move_type_checker", "MoveTypeChecker", "check"),
-        examples="  lucille cobol check move-types program.cbl",
+        examples="  lu cobol check move-types program.cbl",
     ),
     "linkage-check": AnalyzerCommand(
         help="Validate LINKAGE SECTION items against CALL/ENTRY USING clauses",
         analyzer=("linkage_checker", "LinkageChecker", "check"),
-        examples="  lucille cobol check linkage program.cbl",
+        examples="  lu cobol check linkage program.cbl",
     ),
     "language-env": AnalyzerCommand(
         help="Detect COBOL intrinsic functions and IBM Language Environment service calls",
         handler=_cmd_language_env,
-        examples="  lucille cobol analyze language-env program.cbl",
+        examples="  lu cobol analyze language-env program.cbl",
     ),
     "ims-dli": AnalyzerCommand(
         help="Extract IMS DLI segment references from CBLTDLI/AIBTDLI/CEETDLI calls",
         handler=_cmd_ims_dli,
-        examples="  lucille cobol analyze ims-dli program.cbl\n"
-        "  lucille cobol analyze ims-dli program.cbl --psb PROGPSB.psb",
+        examples="  lu cobol analyze ims-dli program.cbl\n"
+        "  lu cobol analyze ims-dli program.cbl --psb PROGPSB.psb",
         extra_args=_add_psb_arg,
     ),
     "dclgen-check": AnalyzerCommand(
@@ -906,8 +906,8 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         "indicator)",
         handler=_cmd_dclgen_check,
         profiling=True,
-        examples="  lucille cobol check dclgen program.cbl\n"
-        "  lucille cobol check dclgen program.cbl --ddl tables.ddl",
+        examples="  lu cobol check dclgen program.cbl\n"
+        "  lu cobol check dclgen program.cbl --ddl tables.ddl",
         extra_args=_add_ddl_arg,
     ),
     "data-items": AnalyzerCommand(
@@ -915,7 +915,7 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         "condition values for every data item in the program",
         handler=_cmd_data_items,
         profiling=True,
-        examples="  lucille cobol analyze data-items program.cbl",
+        examples="  lu cobol analyze data-items program.cbl",
     ),
     "program-signature": AnalyzerCommand(
         help="Report a program's calling interface: every entry point's USING "
@@ -923,15 +923,15 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         "the callee uses each one in",
         handler=_cmd_program_signature,
         profiling=True,
-        examples="  lucille cobol analyze signature SUBPGM.cbl\n"
-        "  lucille cobol analyze signature SUBPGM.cbl --copybook-path ./copybooks",
+        examples="  lu cobol analyze signature SUBPGM.cbl\n"
+        "  lu cobol analyze signature SUBPGM.cbl --copybook-path ./copybooks",
     ),
     "xref": AnalyzerCommand(
         help="Cross-reference listing: every symbol's definition and every "
         "reference to it, with the role each reference plays",
         handler=_cmd_xref,
         profiling=True,
-        examples="  lucille cobol analyze xref program.cbl",
+        examples="  lu cobol analyze xref program.cbl",
     ),
     "sql-cics-check": AnalyzerCommand(
         help="Lint embedded SQL and CICS: unchecked SQLCODE, dynamic SQL built by "
@@ -939,7 +939,7 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         "HANDLE CONDITION",
         analyzer=("sql_cics_lint", "SqlCicsAnalyzer", "analyze"),
         profiling=True,
-        examples="  lucille cobol check sql-cics program.cbl",
+        examples="  lu cobol check sql-cics program.cbl",
     ),
 }
 

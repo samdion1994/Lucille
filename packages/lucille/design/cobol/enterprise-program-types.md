@@ -11,10 +11,10 @@ constructs that make a program *that* type must survive into the AST and
 into the analyzers that consume them.
 
 `tests/mock/unit/test_enterprise_corpus.py` reads the same corpus in place
-and pins what `lucille mock generate` does with each program (scaffold /
+and pins what `lu mock generate` does with each program (scaffold /
 nothing to mock / refused, and under which refusal code).
 
-| Program | Type | Distinguishing constructs | Parser | Analyzers | lucille mock generate |
+| Program | Type | Distinguishing constructs | Parser | Analyzers | lu mock generate |
 |---|---|---|---|---|---|
 | `BATCHSEQ` | QSAM batch job step | `SORT ... INPUT/OUTPUT PROCEDURE`, `RELEASE`/`RETURN`, `I-O-CONTROL` (`RERUN`, `SAME RECORD AREA`, `APPLY WRITE-ONLY`), `ACCEPT FROM DATE YYYYMMDD` / `DAY-OF-WEEK`, `SPECIAL-NAMES`, `WRITE ... AFTER ADVANCING PAGE`, `RETURN-CODE` | clean | SORT procedures are flow edges, not dead code; file boundaries inventoried | scaffolds (SORT refused at `run`) |
 | `VSAMKSDS` | VSAM maintenance | KSDS with `ALTERNATE RECORD KEY ... WITH DUPLICATES`, `ACCESS DYNAMIC`, two-part `FILE STATUS`, RRDS (`RELATIVE KEY`), `START KEY IS NOT LESS THAN`, `READ NEXT`, `READ KEY IS`, `REWRITE`, `DELETE ... INVALID KEY` | clean | `FileFacts` carries organization, access, keys; `START`/`REWRITE`/`DELETE` boundaries | scaffolds |
@@ -49,7 +49,7 @@ unit parses with `unit_kind` `"FUNCTION"`, `END FUNCTION` closes it, and a
 
 * `SPECIAL-NAMES. DECIMAL-POINT IS COMMA` is recorded in metadata but the
   lexer does not honour it: a numeric literal written `3,14` misparses. The
-  parser warns; lucille mock refuses on that warning. (`BATCHSEQ` deliberately
+  parser warns; lu mock refuses on that warning. (`BATCHSEQ` deliberately
   does not use it.)
 * `D` debugging lines (column 7) are dropped as comments by default, with a
   warning when the program declares `SOURCE-COMPUTER ... WITH DEBUGGING
@@ -57,8 +57,8 @@ unit parses with `unit_kind` `"FUNCTION"`, `END FUNCTION` closes it, and a
   `CobolParser`, `--debug-lines` on the CLI, or `debug_lines = true` under
   `[cobol.project]` in `lucille.toml`. The integration test parses the corpus with
   `debug_lines=True`, since `COMPDIR` declares `WITH DEBUGGING MODE`.
-* lucille mock: CICS programs that use `DFHRESP`/`DFHVALUE`, programs whose
+* lu mock: CICS programs that use `DFHRESP`/`DFHVALUE`, programs whose
   default entry has its own `PROCEDURE DIVISION USING`, DECLARATIVES and
   multi-unit compilation units are refused with the codes above; those are
-  lucille mock design limits, each with its own honest refusal code, not parser
+  lu mock design limits, each with its own honest refusal code, not parser
   gaps.

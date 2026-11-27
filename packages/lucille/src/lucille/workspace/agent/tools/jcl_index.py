@@ -4,7 +4,7 @@ A COBOL program names its files by DD name (``SELECT INV-FILE ASSIGN TO
 INVFILE``); only the JCL that runs it says which dataset ``INVFILE`` is,
 which step runs the program, with what ``PARM=`` and under what condition.
 These tools read that JCL, through :mod:`lucille.cobol.jcl` and so the
-``lucille jcl`` package (``lucille.jcl``), and join it to the
+``lu jcl`` package (``lucille.jcl``), and join it to the
 COBOL source under the same root:
 
 * :func:`jcl_job` -- one JCL file: its jobs, steps, DD statements, the
@@ -15,7 +15,7 @@ COBOL source under the same root:
 * :func:`dataset_users` -- every job, step and program that touches a
   dataset, and how (``DISP=``).
 
-Without ``lucille jcl`` each tool answers with a :class:`ToolError` naming the
+Without ``lu jcl`` each tool answers with a :class:`ToolError` naming the
 install command, never with an empty answer that would read as "no JCL".
 
 Like the other tool modules, nothing here imports the MCP SDK. The JCL files under the

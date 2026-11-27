@@ -1,4 +1,4 @@
-"""`lucille mock lint --case/--tag`: per-case refusals are scoped to the
+"""`lu mock lint --case/--tag`: per-case refusals are scoped to the
 selection, as `debug --case` scopes them (the extension's debug preflight
 runs lint, so a refusal in one TESTCASE used to block debugging another --
 mocky-mock-vscode#95)."""

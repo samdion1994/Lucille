@@ -454,7 +454,7 @@ class RealFile:
 class FileCheck:
     """`EXPECT FILE <file> MATCHES "<path>"` (`kind` "EXPECT": the file as
     the case left it must equal the golden file) or `SAVE FILE <file> TO
-    "<path>"` (`kind` "SAVE": copy it out, used by `lucille mock job`). Paths
+    "<path>"` (`kind` "SAVE": copy it out, used by `lu mock job`). Paths
     are relative to the `.cut` file; both are checked after the run."""
 
     file: str

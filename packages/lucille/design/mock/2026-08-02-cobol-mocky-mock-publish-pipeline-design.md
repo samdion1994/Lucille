@@ -1,4 +1,4 @@
-# lucille mock — Public Binary Publish Pipeline Design
+# lu mock — Public Binary Publish Pipeline Design
 
 Date: 2026-08-02
 Status: proposed
@@ -8,7 +8,7 @@ Status: proposed
 `mocky-mock` and its `lucille.cobol` dependency are both private repos.
 `docs/mock/PUBLISHING.md` already documents that `release-please.yml`'s existing
 `build-nuitka-executables` job — which compiles a single-file, source-free
-`lucille mock` executable per OS (bundling the pinned `lucille.cobol` dependency
+`lu mock` executable per OS (bundling the pinned `lucille.cobol` dependency
 straight into machine code via Nuitka) — only solves *what* a collaborator
 gets, not *who* can reach it: "A GitHub Release on a private repo is only
 downloadable by people who already have read access to the repo... If the
@@ -20,13 +20,13 @@ permissions... Someone with repo-admin context needs to decide that part."
 releases. This is that distribution point. This design wires up how it gets
 populated.
 
-**Confirmed during design: the compiled `lucille mock` binary already carries
+**Confirmed during design: the compiled `lu mock` binary already carries
 lucille mock's complete feature set** (`setup`/`generate`/`run`/`debug`/`lint`/
 `mutate`/`collect`) with no external access needed at runtime —
 `lucille.cobol` is consumed as an internal library, fully compiled in, and the
 bundled `src/lucille/mock/runtime/docker/Dockerfile` (`FROM debian:trixie-slim`, a
 public base image) needs no private registry auth either. The one confirmed
-gap — `lucille.cobol`'s own separate standalone CLI (its `lucille cobol`
+gap — `lucille.cobol`'s own separate standalone CLI (its `lu cobol`
 console script: `parse`/`batch`/`tokenize`/`preprocess`/`expand`/
 `gen-data`/`program-flow`/coverage tooling) is not part of this build and
 stays unavailable to a binary-only user — is accepted as out of scope (see
@@ -75,8 +75,8 @@ Scope).
   Python library), stays on the private `Landparty/cobol-parser` repo only.
   Confirmed with the user during design.
 - Publishing `lucille.cobol`'s own standalone CLI (the separate
-  `lucille cobol` console-script entry point, distinct from anything
-  `lucille mock` calls internally) as its own compiled binary. Confirmed
+  `lu cobol` console-script entry point, distinct from anything
+  `lu mock` calls internally) as its own compiled binary. Confirmed
   accepted as a known gap, not a goal, during design.
 - Automatic triggering tied to `release-please` cutting a release — the
   user explicitly wants manual control over when the public repo gets a
@@ -163,8 +163,8 @@ jobs:
           TAG="${{ steps.tag.outputs.tag }}"
           gh release view "$TAG" --repo samdion1994/cobol-mocky-mock >/dev/null 2>&1 || \
             gh release create "$TAG" --repo samdion1994/cobol-mocky-mock \
-              --title "lucille mock $TAG" \
-              --notes "lucille mock $TAG. Download the binary for your platform below. Requires Docker at runtime. See README for usage."
+              --title "lu mock $TAG" \
+              --notes "lu mock $TAG. Download the binary for your platform below. Requires Docker at runtime. See README for usage."
       - name: Upload binaries and license (clobber lets a re-dispatch replace a bad build)
         env:
           GH_TOKEN: ${{ secrets.PUBLISH_REPO_PAT }}
@@ -195,7 +195,7 @@ Key decisions embedded above:
 
 ### `cobol-mocky-mock/README.md` (new, one-time)
 
-Short — what the repo is (binary-only distribution of `lucille mock`, no
+Short — what the repo is (binary-only distribution of `lu mock`, no
 source), that Docker is required at runtime, and a link to the latest
 release. Not a mirror of mocky-mock's own README.
 

@@ -14,7 +14,7 @@ no controller (``.importlinter``).
 - :mod:`.discovery`: ``iter_sources``
 - :mod:`.isolated`: ``iter_isolated`` / ``map_isolated``, the worker pool
   where a dead worker costs one item, and the per-file limits
-- :mod:`.state`: the per-user state layout, cache eviction, ``lucille cache``
+- :mod:`.state`: the per-user state layout, cache eviction, ``lu cache``
 - :mod:`.profiling`: ``ProfilerContext``
 - :mod:`.output`: ``Format``, ``emit``; :mod:`.output.sarif`: SARIF 2.1.0 logs
 - :mod:`.closed_stdout`: a closed stdout (``| head``) exits 141 quietly

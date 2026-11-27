@@ -3,7 +3,7 @@ name: lucille-mock-dev
 description: Use when making changes to lucille mock's own source (`packages/lucille/src/lucille/mock/`: CLI, DSL parser, splicer, analysis, runtime, report, debug adapter) -- orients into the .okf/ knowledge bundle and names the load-bearing invariants that don't show up from reading one file in isolation.
 ---
 
-# lucille mock contributor orientation
+# lu mock contributor orientation
 
 lucille mock's own knowledge lives in `packages/lucille/.okf/mock/`, not in this file. Read
 [`.okf/mock/index.md`](../../../packages/lucille/.okf/mock/index.md) before any non-trivial change --
@@ -16,7 +16,7 @@ replacement for those docs. Paths below are relative to `packages/lucille/`.
 
 `src/lucille/mock/cli/main.py` is the single argparse entry point. Every
 subcommand defers its heavy imports into its own `_cmd_*` function body --
-`lucille mock --version`/`--help` must stay fast and Docker-free. The
+`lu mock --version`/`--help` must stay fast and Docker-free. The
 pipeline most subcommands share:
 
 ```
@@ -47,8 +47,8 @@ it covers; this list exists so you know to look, not as a substitute.
 - `annotate_nested_sites` ordering is load-bearing in both `generate` and
   `run`. See `.okf/mock/cli.md`'s Gotchas section, the "`annotate_nested_sites`
   ordering is load-bearing..." bullet, and `.okf/mock/splicer.md`.
-- `lucille mock lint` never importing `docker_toolchain` is a structural
-  guarantee, tested directly. See `.okf/mock/cli.md`'s "`lucille mock lint`"
+- `lu mock lint` never importing `docker_toolchain` is a structural
+  guarantee, tested directly. See `.okf/mock/cli.md`'s "`lu mock lint`"
   subsection.
 - Docker-dependent tests are opt-in, not opt-out: `tests/mock/integration/`
   needs a reachable Docker daemon and is skipped automatically when one

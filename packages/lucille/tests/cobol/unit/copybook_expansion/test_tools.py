@@ -15,7 +15,7 @@ from lucille.workspace.agent import CobolTools, Workspace
 
 
 def _run(argv: list[str], capsys) -> tuple[int, str, str]:
-    with patch.object(sys, "argv", ["lucille cobol", "--no-config", *argv]):
+    with patch.object(sys, "argv", ["lu cobol", "--no-config", *argv]):
         try:
             main()
             code = 0
@@ -65,7 +65,7 @@ EXPECTED = {
 
 def _run_2(argv: list[str]) -> int:
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         main()
     except SystemExit as exc:
@@ -176,7 +176,7 @@ def test_field_impact_follows_an_icetool_copy_issue_566(
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "field-impact",
             "WS-AMT",

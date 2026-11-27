@@ -394,7 +394,7 @@ class TestCli:
         assert data["errors"] == [
             "line 3, column 3: Parser error: boom; statement skipped"
         ]
-        assert f"lucille pl1 parse: error: {path}: line 3, column 3" in err
+        assert f"lu pl1 parse: error: {path}: line 3, column 3" in err
 
     def test_collect_all_is_the_default(self, failing_calls, tmp_path, capsys):
         rc = main(["parse", _write(tmp_path)])
@@ -409,7 +409,7 @@ class TestCli:
         data = json.loads(out)
         assert "calls" not in data
         assert data["errors"] == ["line 1, column 1: Parser error: boom"]
-        assert err == f"lucille pl1 parse: error: failed to parse: {path}\n"
+        assert err == f"lu pl1 parse: error: failed to parse: {path}\n"
 
     def test_deps_collect_all(self, failing_calls, tmp_path, capsys):
         path = _write(tmp_path)
@@ -431,7 +431,7 @@ class TestCli:
         out, err = capsys.readouterr()
         (program,) = json.loads(out)
         assert program["call_targets"] == ["A", "C"]
-        assert "lucille pl1 batch: error: prog.pli: line 3" in err
+        assert "lu pl1 batch: error: prog.pli: line 3" in err
 
     def test_batch_fail_fast(self, failing_calls, tmp_path, capsys):
         _write(tmp_path)
@@ -447,7 +447,7 @@ class TestCli:
         data = json.loads(out)
         assert data["warnings"] == ["Unterminated string literal starting at line 2"]
         assert "errors" not in data
-        assert f"lucille pl1 parse: warning: {path}: Unterminated string literal" in err
+        assert f"lu pl1 parse: warning: {path}: Unterminated string literal" in err
 
     def test_help_describes_the_modes(self, capsys):
         with pytest.raises(SystemExit):

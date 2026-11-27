@@ -33,7 +33,7 @@ MAIN-EXIT.
 
 is common enough that `.okf/mock/analysis.md` calls it out by name ("idiomatic
 mainframe shape is `MAIN-PROCESS ... GO TO MAIN-EXIT ... MAIN-EXIT.
-EXIT.`"). It causes two, related problems for lucille mock today:
+EXIT.`"). It causes two, related problems for lu mock today:
 
 1. **A reachable `STOP RUN`/`GOBACK` anywhere on this shape's chain is
    permanently unsupported.** `find_terminator_plans` refuses
@@ -114,7 +114,7 @@ out before calling this "supported" rather than "should work."
 
 The first implementation of this design got the span computation wrong
 for the textbook idiom itself, and the bug was only caught by actually
-running the splice through `lucille mock export` on the sample program
+running the splice through `lu mock export` on the sample program
 below (a step worth doing early, not just at the end): the original text
 below claimed *"a GO TO has no nested clause body of its own, so a single
 `statement_top_level_problem` check is sufficient, no terminator-style
@@ -152,7 +152,7 @@ the first implementation produced:
 
 `MOVE 99 TO WS-RESULT` became permanently unreachable dead code -- exactly
 the class of silent, unsound splice this codebase's fail-closed culture
-exists to prevent, caught only because `lucille mock export`'s output was
+exists to prevent, caught only because `lu mock export`'s output was
 actually read, not because any check refused it. Fixed by giving a nested
 `GO TO` the same validated-span treatment `_nested_site_span` already
 gives a nested `BoundarySite`: a new `nested_statement_span` in
@@ -217,7 +217,7 @@ as Revision note 1. Fixed the same day, before the PR left draft:
    (`_go_statement_raw_targets`, deliberately ignoring
    `depending_on_variable`) that disqualifies a target named by ANY GO
    TO the per-site loop can't resolve, before the per-site loop runs.
-4. **`lucille mock mutate`'s fourth `find_terminator_plans` call site was
+4. **`lu mock mutate`'s fourth `find_terminator_plans` call site was
    never updated** (`src/lucille/mock/mutation/runner.py`) — it got the
    goto-narrowed terminator plans but never computed or passed
    `goto_exit_plans` to `splice_program`, so mutants (and the baseline
@@ -230,7 +230,7 @@ All four are pinned by new/updated tests in `tests/mock/unit/test_goto_exit.py`
 `test_find_goto_exit_plans_declines_section_scoped_enclosing_paragraph`,
 `test_find_goto_exit_plans_declines_when_a_computed_goto_also_names_the_target`)
 and verified against the exact failing programs the review constructed.
-The `lucille mock mutate` fix has no dedicated test — `tests/mock/unit/` doesn't
+The `lu mock mutate` fix has no dedicated test — `tests/mock/unit/` doesn't
 exercise `mutation/runner.py`'s splice wiring directly, matching that
 module's existing test coverage shape; flagged here rather than silently
 left uncovered.
@@ -353,7 +353,7 @@ textbook idiom above. There, the "normal" path's fall-through into
 `MAIN-EXIT` was already a no-op, so dropping THRU changes nothing on that
 path either.
 
-lucille mock does not rewrite a `.cut` file's own `TESTCASE ... PERFORM`
+lu mock does not rewrite a `.cut` file's own `TESTCASE ... PERFORM`
 line — that is user-authored DSL, not splicer output. What this buys is
 narrower and more important: a `.cut` author who writes plain `PERFORM
 MAIN-PROCESS` (no THRU) against this exact shape, whether by choice or by

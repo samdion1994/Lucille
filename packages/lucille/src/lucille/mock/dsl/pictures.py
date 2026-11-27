@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 _NUMERIC_RE = re.compile(r"^-?\d+(\.\d+)?$")
-# How GnuCOBOL -std=mvs (the only mode lucille mock compiles in, see
+# How GnuCOBOL -std=mvs (the only mode lu mock compiles in, see
 # runtime/docker_toolchain.py) DISPLAYs a plain numeric item: its digits
 # with NO decimal point for an implied `V`, and -- for a signed item -- a
 # separate sign, trailing for USAGE DISPLAY (`005+`, `00350-`) and leading

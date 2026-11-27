@@ -1,15 +1,15 @@
-# `lucille mock doctor`: one command for "is my setup okay?" (2026-09-15)
+# `lu mock doctor`: one command for "is my setup okay?" (2026-09-15)
 
 ## Problem
 
-Checking whether lucille mock is ready to run is currently spread across
+Checking whether lu mock is ready to run is currently spread across
 three places that don't talk to each other:
 
-1. `lucille mock setup` builds the image and starts the container, but has
+1. `lu mock setup` builds the image and starts the container, but has
    no `--check`/dry-run mode and no flags at all
    (`src/lucille/mock/cli/main.py:13-26`, `setup --help` prints only `-h`)
    -- it mutates (build/start) rather than reports.
-2. `lucille mock dashboard` serves a loopback web page backed by
+2. `lu mock dashboard` serves a loopback web page backed by
    `runtime/status.py`'s `probe() -> ToolchainStatus`, which is read-only
    by design (`status.py`'s own docstring: "nothing here mutates
    anything") and checks Docker daemon reachability, image presence,
@@ -31,7 +31,7 @@ terminal-native yes/no with fix suggestions.
 
 ## Goals
 
-- One command, `lucille mock doctor`, gives a terminal-native pass/fail
+- One command, `lu mock doctor`, gives a terminal-native pass/fail
   report of everything needed to run a suite, reusing the *existing*
   read-only probe rather than a fourth implementation of it.
 - Each failing check names the fix (matching this repo's existing
@@ -49,7 +49,7 @@ terminal-native yes/no with fix suggestions.
 
 - `doctor` never builds an image, starts a container, or otherwise
   mutates state -- that's `setup`'s job, unchanged. `doctor` may
-  *suggest* running `lucille mock setup`, never run it itself.
+  *suggest* running `lu mock setup`, never run it itself.
 - `dashboard` is not removed or deprecated; it stays useful for anyone
   who wants a persistent status page (e.g. left open during a long
   editing session). `doctor` is the one-shot terminal equivalent.
@@ -71,8 +71,8 @@ present/current, container running, `cobc` version detectable.
 
 `doctor` adds two checks `status.probe()` doesn't own, both cheap and
 read-only:
-- **lucille cobol importable and version-compatible** -- import
-  `lucille.cobol`, read `__version__`, compare against the floor lucille mock
+- **lu cobol importable and version-compatible** -- import
+  `lucille.cobol`, read `__version__`, compare against the floor lu mock
   pins (`pyproject.toml`'s dependency spec) -- surfaces the exact failure
   mode `docs/mock/interface-contract.md`'s version-probing fallbacks exist to
   tolerate, but as a clear message instead of a silent capability
@@ -89,17 +89,17 @@ Text mode (default), one line per check, worst-first ordering (matching
 `status.py`'s own `OK`/`WARN`/`DOWN`/`UNKNOWN` severity ordering):
 
 ```
-$ lucille mock doctor
+$ lu mock doctor
 [FAIL] Docker daemon        not reachable
        -> Start Docker Desktop (or the docker service), then re-run.
 [SKIP] GnuCOBOL image       unknown (daemon unreachable)
 [SKIP] lucille-cobc       unknown (daemon unreachable)
 [SKIP] cobc version         unknown (daemon unreachable)
-[ OK ] lucille cobol         importable, 2026-09-15 release (>= required 2026-08-01)
+[ OK ] lu cobol         importable, 2026-09-15 release (>= required 2026-08-01)
 [ OK ] config file          ./lucille.toml
 
-lucille mock doctor: not ready -- fix the Docker daemon check above, then
-re-run 'lucille mock doctor' or 'lucille mock setup'.
+lu mock doctor: not ready -- fix the Docker daemon check above, then
+re-run 'lu mock doctor' or 'lu mock setup'.
 ```
 
 `--json` mode emits `ToolchainStatus.to_dict()` (already a stable,
@@ -109,7 +109,7 @@ parsing `dashboard`'s JSON (`.okf/mock/dashboard.md`) can add `doctor` as an
 equivalent source with no shape change.
 
 Exit code: 0 if every check is `OK` (or `WARN` for something usable but
-not ideal, e.g. an older lucille cobol still within a tolerated floor);
+not ideal, e.g. an older lu cobol still within a tolerated floor);
 1 if anything is `DOWN`/`FAIL` or a hard version-floor violation.
 
 ### Reuse, not fork
@@ -122,14 +122,14 @@ not ideal, e.g. an older lucille cobol still within a tolerated floor);
   config checks), `format_doctor_text(report)`, `format_doctor_json(report)`.
   `_cmd_doctor` in `main.py` is a thin wrapper calling these.
 - `_cmd_init` (from the `init` design) imports `gather_full_status`
-  directly rather than shelling out to `lucille mock doctor` as a
+  directly rather than shelling out to `lu mock doctor` as a
   subprocess -- same in-process reuse principle as everywhere else in
   this CLI.
 
 ### Fast-follow noted, not built here
 
 `mocky-mock-vscode`'s `checkEnvironment` command could eventually call
-`lucille mock doctor --json` instead of its own multi-subprocess `--help`
+`lu mock doctor --json` instead of its own multi-subprocess `--help`
 probing for the toolchain-level checks (keeping its own subcommand
 `--help` probing for CLI-version/capability skew, which `doctor` doesn't
 cover). Left as a follow-up in that repo rather than bundled here, since
@@ -157,16 +157,16 @@ surface.
 
 - Unit: `gather_full_status()` with `status.probe` mocked to return each
   of daemon-down / image-missing / container-down / all-ok, asserting
-  the doctor-only checks (lucille cobol version, config file) run and
+  the doctor-only checks (lu cobol version, config file) run and
   report correctly regardless of toolchain state (they don't depend on
   Docker).
 - Unit: `format_doctor_text`/`format_doctor_json` snapshot tests for the
   worst-first ordering and exit-code derivation.
-- Unit: lucille cobol version check against a monkeypatched
+- Unit: lu cobol version check against a monkeypatched
   `lucille.cobol.__version__` below/at/above the pinned floor.
-- Integration (Docker-gated): `lucille mock doctor` against the real
-  toolchain reports all-`OK` after `lucille mock setup` has run, matching
-  what `lucille mock dashboard`'s JSON endpoint reports at the same moment
+- Integration (Docker-gated): `lu mock doctor` against the real
+  toolchain reports all-`OK` after `lu mock setup` has run, matching
+  what `lu mock dashboard`'s JSON endpoint reports at the same moment
   (cross-check the two surfaces agree, since they now share the same
   `status.probe()` call).
 

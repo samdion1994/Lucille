@@ -24,7 +24,7 @@ purpose, update the key in `tasks.json` and the test together.
 
 ## A model run
 
-Needs the `claude` CLI on `PATH` and `lucille cobol` installed with the
+Needs the `claude` CLI on `PATH` and `lu cobol` installed with the
 `[mcp,jcl]` extras. Runs and grades go to `.eval-runs/` (git-ignored) and an
 existing run is never repeated, so an interrupted run resumes.
 

@@ -411,7 +411,7 @@ def test_per_case_check_refuses_unmocked_call_nested_in_on_size_error():
 def test_per_case_check_refuses_mocking_call_nested_in_on_size_error():
     """Mirrors test_per_case_check_refuses_mock_call_targeting_nested_call_site:
     now that the CALL is visible to the analysis layer at all (this fix),
-    lucille mock correctly falls back to the same fail-closed treatment as any
+    lu mock correctly falls back to the same fail-closed treatment as any
     other unsplicable nested clause body (IF/EVALUATE/...) rather than
     silently allowing a splice lucille.cobol gives no location data for."""
     result = _result()

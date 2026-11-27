@@ -33,14 +33,14 @@ direct_out before and after.
 
 ## 2026-11-25 -- swallowed errors are logged
 
-* The 43 best-effort fallbacks in `lucille.mock` that swallowed an error with no trace (analysis `io_copy` / `mock_surface`; `cli/commands/generate`, `lint`, `run`; `debug/variable_map`; `dsl/call_arguments`, `cut_names`, `entry_parameters`, `pictures` and `generator/_context`, `keys`, `rows`; `engine/checks`, `csv_rows`; `jobstream/app`, `datasets`, `runner`; `mutation/equivalence`, `runner`, `zero_baseline`; `report/artifacts`, `test_report`, `unreachable`; `splicer/real_files`) now log it at debug with the traceback through their module's logger (`lucille.mock.<module>`); each fallback returns what it did before. `logging.basicConfig(level=logging.DEBUG)` in-process shows them (`lucille mock runner --log-level` configures only `lucille.mock.runner`). With this, `silent-except-baseline.txt` is empty: `tools/silent_except_ratchet.py` fails on any new `except Exception` that leaves no trace.
+* The 43 best-effort fallbacks in `lucille.mock` that swallowed an error with no trace (analysis `io_copy` / `mock_surface`; `cli/commands/generate`, `lint`, `run`; `debug/variable_map`; `dsl/call_arguments`, `cut_names`, `entry_parameters`, `pictures` and `generator/_context`, `keys`, `rows`; `engine/checks`, `csv_rows`; `jobstream/app`, `datasets`, `runner`; `mutation/equivalence`, `runner`, `zero_baseline`; `report/artifacts`, `test_report`, `unreachable`; `splicer/real_files`) now log it at debug with the traceback through their module's logger (`lucille.mock.<module>`); each fallback returns what it did before. `logging.basicConfig(level=logging.DEBUG)` in-process shows them (`lu mock runner --log-level` configures only `lucille.mock.runner`). With this, `silent-except-baseline.txt` is empty: `tools/silent_except_ratchet.py` fails on any new `except Exception` that leaves no trace.
 
 ## 2026-11-25 -- the copybook staging manifest is UTF-8 (#412)
 
 `_write_manifest` wrote `<digest>.sources` in the locale encoding and
 `staged_directories_for` read it as UTF-8, catching only `OSError`. The
 manifest holds absolute paths, usually with the user's home folder in
-them, so on Windows (cp1252) a `José` path made `lucille mock clean` crash
+them, so on Windows (cp1252) a `José` path made `lu mock clean` crash
 with `UnicodeDecodeError`, and a `日本語` path made staging itself raise
 `UnicodeEncodeError` during a run (both reproduced on Windows). The
 manifest is now written as UTF-8, and one that is not (written before
@@ -79,7 +79,7 @@ on the path to it) to another host sent `X-Runner-Token` there, and a
 POST was replayed there as a GET. The client now opens through
 `_BackendRedirectsOnly`: a redirect within the base URL's scheme, host
 and port is followed as before, any other raises `RunnerClientError`
-before the new server is contacted. cli.md, `lucille mock runner`.
+before the new server is contacted. cli.md, `lu mock runner`.
 Review follow-up: an http-to-https upgrade on the same host is still
 followed (a runner pointed at `http://` kept working through such a
 proxy before), a redirect of a POST is refused instead of replayed as a
@@ -122,7 +122,7 @@ gap. cli.md, IDCAMS. Tests: `tests/mock/unit/test_idcams_vsam.py` (+11).
 ## 2026-11-24 -- IDCAMS SET: a bad value is a gap, 16 flushes the rest (#326)
 
 `SET MAXCC = X` ran `int()` outside the handlers' `try`, so a typo ended
-`lucille mock job` with a `ValueError` traceback; and setting LASTCC or MAXCC
+`lu mock job` with a `ValueError` traceback; and setting LASTCC or MAXCC
 to 16 did not stop the command stream, so `IF LASTCC > 0 THEN SET MAXCC =
 16` returned 16 but the later DELETE / REPRO still changed the catalog.
 The value must now be digits from 0 to 16 (anything else is a gap), and
@@ -147,11 +147,11 @@ test_idcams_vsam.py` (+6).
 
 ## 2026-11-24 -- lucille-floorplan joins SKILL_NAMES
 
-* `project/skills.py`: `SKILL_NAMES` ends with `lucille-floorplan` (the floorplan map skill, `.okf/workspace/index.md`), so `lucille mock skills install` and the plugin export carry it; [cli.md](cli.md) lists it.
+* `project/skills.py`: `SKILL_NAMES` ends with `lucille-floorplan` (the floorplan map skill, `.okf/workspace/index.md`), so `lu mock skills install` and the plugin export carry it; [cli.md](cli.md) lists it.
 
 ## 2026-11-24 -- the cobol agent moved (R11)
 
-`src/lucille/mcp/mock.py` (the `lucille mock mcp` server) imports the facts store
+`src/lucille/mcp/mock.py` (the `lu mock mcp` server) imports the facts store
 and index warm-up from `lucille.workspace.agent` (formerly `lucille.cobol.agent`,
 now a deprecated alias). No behaviour change.
 
@@ -264,7 +264,7 @@ raises `ImportError` (`tests/test_removed_aliases.py`).
 
 ## 2026-11-24 -- the JOB-card test from lucille.jcl (R2a)
 
-`jobstream/app.py` (`lucille mock app`: which members are jobs, which are
+`jobstream/app.py` (`lu mock app`: which members are jobs, which are
 PROC libraries) and `app_diff.job_members` (`app diff --hook`) call
 `lucille.jcl.api.has_job_card` instead of their own regexes: a member is a
 job when it holds a named JOB card. `app diff` no longer counts a
@@ -418,8 +418,8 @@ longer produced a lossy decode.
 
 ## 2026-11-24 -- skills install help names the lucille-mock skill
 
-`lucille mock skills install --help` and its docstring listed the first skill
-as "lucille mock" (a leftover of the rename); they now say `lucille-mock`, the
+`lu mock skills install --help` and its docstring listed the first skill
+as "lu mock" (a leftover of the rename); they now say `lucille-mock`, the
 name `--skill` takes. The GitHub Copilot plugin (`.github/plugin/plugin.json`)
 ships the same four skills as the cobol-testing plugin, with the lucille MCP
 server and no hooks.
@@ -444,7 +444,7 @@ the catalog and the app's inputs folder unchecked: under `--record`, a
 `../X` or absolute name read a file outside the catalog and copied it
 outside `inputs`. The name is now listed only when the file was kept, and
 `run_application` resolves both sides through `catalog_file`, skipping a
-refused name. cli.md, `lucille mock job` / `app run`. Tests:
+refused name. cli.md, `lu mock job` / `app run`. Tests:
 `tests/mock/unit/test_issue_155_carry_dsn_escape.py` (+3).
 
 ## 2026-11-23 -- SORT OUTREC constants are copied as coded (#211)
@@ -457,18 +457,18 @@ and a blank or comma inside it, or a parenthesis, made the step a gap.
 field ends at the first blank outside quotes (`_operand_field`),
 `_split_top_level` ignores commas and parentheses inside quotes,
 `apply_symnames` leaves quoted text alone, and `outrec_plan` reads `''`
-as one apostrophe. cli.md, `lucille mock job`. Tests:
+as one apostrophe. cli.md, `lu mock job`. Tests:
 `tests/mock/unit/test_issue_211_outrec_constants.py`.
 
 ## 2026-11-23 -- IF ranks AND and OR equally, as z/OS does (#225)
 
-`_IfParser` bound AND tighter than OR (C style), so `lucille mock job` read
+`_IfParser` bound AND tighter than OR (C style), so `lu mock job` read
 `(S1.RC = 0 | S2.RC = 0 & S3.RC = 0)` as `S1 | (S2 & S3)` and ran a step
 the real job bypasses, with no gap. The z/OS MVS JCL Reference puts AND
 and OR at one level, left to right, which `lucille.jcl.condition_parser`
 already follows: `or_expr` is now one chain over `not_expr` operands,
 keeping the not-evaluated right operand per operator. cli.md,
-`lucille mock job`. Tests: `tests/mock/unit/test_issue_225_if_precedence.py`
+`lu mock job`. Tests: `tests/mock/unit/test_issue_225_if_precedence.py`
 (the two orders, mock and lucille.jcl agreeing on a table of mixed
 conditions, a skipped operand still no gap).
 
@@ -497,13 +497,13 @@ failed, and `_new_failures` counted every current failure as new (`--hook`
 exit 2 for failures the edit did not cause). `_add_revision_copybooks`
 now re-expands the copied programs and fetches each missing member from
 REF's copybook folders (`SuiteDeps.copybook_paths`, new) until none is
-added. cli.md, `lucille mock affected`.
+added. cli.md, `lu mock affected`.
 
 ## 2026-11-22 -- a path-like DSN stays inside the catalog (#155)
 
 `JobRun` built the carry target as `folder / dataset_key(dsn)`, the name
 upper-cased and nothing more, so `DSN=../X` was written (and, deleted by the
-job, unlinked) next to the catalog of `lucille mock app run` / `app diff`, and
+job, unlinked) next to the catalog of `lu mock app run` / `app diff`, and
 an absolute DSN replaced the folder. `--record` (`expected / key`) and a
 generated input (`data / dataset`) had the same hole. All three now go
 through `catalog_file`, which refuses a name with `/`, `\`, `:` or NUL,
@@ -578,7 +578,7 @@ files drift from the generator.
 ## 2026-11-21 -- MCP-driven native runs documented (#62)
 
 Samuel decided native stays the default for runs an agent starts through
-`lucille mcp`, as for the CLI. The mock README's "Any MCP client" section now
+`lu mcp`, as for the CLI. The mock README's "Any MCP client" section now
 says what that means (the agent compiles and runs the checkout's COBOL as
 the user) and names `LUCILLE_MOCK_TOOLCHAIN=docker` for untrusted
 repositories; `runtime/native_toolchain.py`'s threat model says the same.
@@ -592,7 +592,7 @@ files stay in the report as before.
 
 ## 2026-11-21 -- `affected` baseline reads HEAD's copybooks (#82)
 
-The HEAD baseline run of `lucille mock affected` was handed the user's
+The HEAD baseline run of `lu mock affected` was handed the user's
 absolute `--copybook-path` / `--config` unchanged, so it compiled the
 edited copybook and a real regression was counted as pre-existing.
 `project.affected.rebase_paths` moves those paths into the scratch copy
@@ -620,7 +620,7 @@ log always counts, so a mock commit asks for one OKF line. The index no
 longer says Docker-only, PyPI or `release-please.yml`. Also in this round:
 `--config` reaches child runs as an absolute path (#73, [cli](cli.md));
 `affected --since` / `app diff --base` refuse a value starting with `-`
-(#25); `lucille mock ... --help` exits 141 on a closed stdout (#29, through
+(#25); `lu mock ... --help` exits 141 on a closed stdout (#29, through
 `core.closed_stdout.guard`).
 
 ## 2026-11-21 -- the skills and plugin hooks ship under `lucille/_data/`
@@ -640,7 +640,7 @@ P4f of the monorepo refactor; see [cli](cli.md) "Shared flags". Every
 command that printed JSON with `--json` takes `--format text|json`
 (`--json` stays as its short form); every command takes `--config FILE` /
 `--no-config`, which every `load_config()` in the command honours and
-child `lucille mock` processes inherit; `--copybook-path` defaults to `[]`;
+child `lu mock` processes inherit; `--copybook-path` defaults to `[]`;
 `mutate -j` validates N >= 1; `run -v`. Breaking: `report --json PATH` is
 `--json-report PATH` (the old spelling warns for one release). Discovery:
 none of the remaining walks moved to `lucille.core.discovery.iter_sources`,
@@ -722,7 +722,7 @@ Fixes from the review of the install hardening (see
 - A complete tree renamed aside by a crash mid-swap is restored rather
   than deleted (`.old-*` vs `.stale-*`); access-denied errors say what to
   close.
-- `lucille mock --help`, the lucille-mock-setup skill, its settings reference
+- `lu mock --help`, the lucille-mock-setup skill, its settings reference
   and cli-flags now state the order `LUCILLE_MOCK_GNUCOBOL_HOME`, then a
   GnuCOBOL 3.2+ cobc on PATH, then the downloaded tree.
 - Second review: a tree set aside is renamed `.stale-*` before it is
@@ -743,7 +743,7 @@ Every generated text file is now written with `newline="\n"`, so it is LF
 on every OS: `cli._common._write_report_file` (`generate -o`, `init`,
 `export --output` and every `--*-json`/`--*-xml` report of `run`, `mutate`,
 `job`, `app`), `report`'s HTML and JSON, `run`'s saved run report, the
-`.cut` and `app.toml` that `lucille mock runner`/`app` write
+`.cut` and `app.toml` that `lu mock runner`/`app` write
 (`jobstream.runner`, `jobstream.app.write_app_toml`), `report.artifacts`,
 `report.baseline.write_baseline` and `report.sweep.SweepSnapshot.save`. On
 Windows `generate -o` wrote CRLF while the runner froze the `.cut` back as
@@ -772,7 +772,7 @@ keep raw bytes. Test: `tests/mock/unit/test_baseline.py`.
 P3e of the monorepo refactor. [publishing](publishing.md): `lucille.mock.api`
 gained `main(argv, prog) -> int` (mock's own entry point: no `sys.argv`,
 no `SystemExit`, `prog` in the usage lines) and `command_help()`, the
-verbs and their help, which must match the controller's `lucille mock`
+verbs and their help, which must match the controller's `lu mock`
 routes. [cli](cli.md): `cli/main.py`'s `run_command_line(argv, prog,
 prepare_process=)` does the work; `main(None)` (`python -m lucille.mock`)
 prepares the process only after the command line parsed. Bug fixed: `lucille
@@ -792,7 +792,7 @@ about 30 ms on the `--hook` paths instead of 0.7 s. The readers import the
 constants from there; `project/discovery.py`'s `COBOL_SOURCE_EXTENSIONS`
 (each suffix, then its upper-case form) is built from them and `generate`
 uses it. `tests/mock/unit/test_suffixes.py` now pins that the start-up
-modules load no lucille cobol module beyond those four
+modules load no lu cobol module beyond those four
 ([integration](integration.md)).
 
 ## 2026-11-20 -- mock uses lucille.core's shared helpers
@@ -832,7 +832,7 @@ private `_state` / `runtime._proc` modules (two `.importlinter` baseline
 lines gone). Tests: `tests/mock/unit/test_public_api.py`,
 `tests/mcp/test_server_wiring.py::test_module_entry_point_prepares_the_process`.
 
-## 2026-11-19 -- mock reaches lucille cobol through its public API only
+## 2026-11-19 -- mock reaches lu cobol through its public API only
 
 Every mock module and test imports cobol through `lucille.cobol`,
 `lucille.cobol.api` or `lucille.cobol.ast` (P5c of the monorepo refactor);
@@ -842,7 +842,7 @@ runner and `app` read decks through `lucille.cobol.api.parse_jcl`.
 `_cobol_layout.py` is deleted (its two functions come from the API). The
 seven base COBOL suffix tuples are one module, `_suffixes.py`, kept equal to
 cobol's constants by test and copied rather than imported so the hook paths
-stay free of the 0.7 s lucille cobol import ([integration](integration.md)).
+stay free of the 0.7 s lu cobol import ([integration](integration.md)).
 Readers that accept extra copybook members keep their own extras on top
 (`jobstream.app`: `.cbk`/`.dcl`; `project.affected`: `.cpyb`/`.cbk`/`.inc`).
 `COBOL_SOURCE_SUFFIXES_ANY_CASE` tries each suffix then its upper-case form,

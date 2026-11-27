@@ -11,7 +11,7 @@ the other ~30 fields of the CICS Execute Interface Block (`DFHEIBLK`). In a
 real mainframe build, the CICS translator inserts `DFHEIBLK`'s LINKAGE
 SECTION layout and an implicit `PROCEDURE DIVISION USING DFHEIBLK,
 DFHCOMMAREA` ahead of `cobc`/the native compiler ever seeing the source —
-neither is visible in the `.cbl` a programmer writes or lucille mock parses.
+neither is visible in the `.cbl` a programmer writes or lu mock parses.
 
 lucille mock's own CICS support (resolved 2026-07-10, `examples/mock/custinq/`) only
 proved out `EXEC CICS` statements themselves: `injector.build_exec_trap`
@@ -133,7 +133,7 @@ WORKING-STORAGE, reset between test cases, `.cut` authors read/write
 `DFHCOMMAREA` fields directly as ordinary `MOCK`/`EXPECT` targets.
 
 Zero regression risk: per the IMS design doc, *"No fixture or example
-anywhere in lucille mock today has any LINKAGE SECTION"* — broadening the gate
+anywhere in lu mock today has any LINKAGE SECTION"* — broadening the gate
 changes behavior for zero currently-passing programs.
 
 A `DFHCOMMAREA` referenced but never declared anywhere (no `LINKAGE

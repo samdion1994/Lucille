@@ -5,15 +5,15 @@ description: Draw an interactive map (a floorplan) of a mainframe checkout with 
 
 <!--
 Maintainer note: this file is the one source of the `lucille-floorplan`
-skill. lucille ships it in the cobol plugin and through `lucille mock skills
+skill. lucille ships it in the cobol plugin and through `lu mock skills
 install`, so keep it free of anything true only inside this repo.
 tests/workspace/floorplan/test_floorplan_skill.py checks the commands and
 flags it names against the real `lucille` CLI.
 -->
 
-# lucille floorplan
+# lu floorplan
 
-`lucille floorplan` turns a checkout into `floorplan/index.html`, a zoomable
+`lu floorplan` turns a checkout into `floorplan/index.html`, a zoomable
 map you open in a browser. lucille does the parsing: it scans every program,
 copybook, job, PROC and definition member, and draws the calls, COPY
 includes, job steps, DB2 tables, IMS segments and datasets between them.
@@ -30,7 +30,7 @@ git, so nothing is committed):
 ## First map
 
 1. **Build the plain map.** From the checkout root:
-   `lucille floorplan build .`
+   `lu floorplan build .`
    It scans (incrementally on later runs) and writes the map with parts
    grouped by kind (batch jobs, online, programs, copybooks, definitions)
    and generated names. Read its summary: parts, files, links,
@@ -92,11 +92,11 @@ git, so nothing is committed):
    - Leave `audience` as `everyone` (plain words for owners and new staff)
      unless asked for a map for developers.
 
-4. **Build and fix.** `lucille floorplan build .` reports each problem by
+4. **Build and fix.** `lu floorplan build .` reports each problem by
    field and stops; fix and rebuild until it is clean and the unassigned
    count is small.
 
-5. **Describe every member.** `lucille floorplan describe .` writes a
+5. **Describe every member.** `lu floorplan describe .` writes a
    worksheet per part in `floorplan/.cache/worksheets/` (each member's
    kind, size, header comments, what it calls, copies, runs and reads, and
    who calls or runs it) and empty entries in
@@ -107,18 +107,18 @@ git, so nothing is committed):
    them, each editing only its own files. Run `describe` again: it lists
    only what is still missing.
 
-6. **Build again and show it.** `lucille floorplan build .` reports
+6. **Build again and show it.** `lu floorplan build .` reports
    `descriptions: files X/Y, transactions X/Y`; get both to 100%. Then
    give the person the path to `floorplan/index.html` with the shape of
    the system in 3 to 5 lines.
 
 ## Updating the map
 
-After code changes, run `lucille floorplan describe .`: it rescans and lists
+After code changes, run `lu floorplan describe .`: it rescans and lists
 new or undescribed members, and once, with their current description, the
 described members whose source changed since (fix an entry only if it is no
 longer right). Fill those in, adjust `architecture.json` globs if new
-folders landed in Unassigned, and `lucille floorplan build .`. The build
+folders landed in Unassigned, and `lu floorplan build .`. The build
 reports how many described members changed, and the map's Recent work shows
 the members new or changed since the previous build.
 
@@ -138,7 +138,7 @@ clears the highlights.
 
 ## Asking questions on the map
 
-`lucille floorplan serve .` serves the built map on 127.0.0.1 (port 4378 or
+`lu floorplan serve .` serves the built map on 127.0.0.1 (port 4378 or
 the next free one) and opens it. Served, the map's Ask bar answers questions
 and draws requested flows through the Claude Code CLI or the GitHub Copilot
 CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
@@ -147,16 +147,16 @@ problem" go into `floorplan/custom-flows.json` and
 `floorplan/health-dismissed.json`, which the next build keeps. Open tabs
 reload when the map is built again. Start it in the background (it runs
 until stopped), give the person the URL it prints, and stop it with
-`lucille floorplan serve . --stop`. Answers lean on the scan: the names a
+`lu floorplan serve . --stop`. Answers lean on the scan: the names a
 question spells are looked up in it first, each answer ends with how many of
 its facts the scan confirms, and the same question on the same map gets its
 saved answer (`--no-cache` asks again).
 
 To answer a question about the codebase from the map yourself:
-`lucille floorplan query floorplan overview`, `... find "<words>"`,
+`lu floorplan query floorplan overview`, `... find "<words>"`,
 `... show <id>` and `... path <from> <to>` print JSON with ids (`n:<part>`,
 `f:<path>`, `r:<n>`, or a bare path, part id or `TRAN <id>`).
-`lucille floorplan query floorplan facts <NAME>...` prints what the scan
+`lu floorplan query floorplan facts <NAME>...` prints what the scan
 database says about a program, job, transaction, file, dataset or table: who
 writes, reads, uses, calls, copies or runs it, and what it does, each with
 member and line. Base lists of programs or jobs on it rather than on a grep.
@@ -169,7 +169,7 @@ FD written in the program), the record's byte map with one tab per
 REDEFINES, and mock data. On the served map, Generate writes records from
 that layout (a table, an EBCDIC hex dump or the record file), through the
 REDEFINES view picked above. The file copy shows the matching
-`lucille cobol generate data <program> --record <01> [--view <redefines>]`
+`lu cobol generate data <program> --record <01> [--view <redefines>]`
 command instead.
 
 ## Unit tests with mocks
@@ -186,16 +186,16 @@ only when a `<program>.cut` is already there or the program is outside the
 source root), and the data files for real files to `data/<PROG>/` next to
 the `.cut`, then shows the command it ran and the lint command to check it.
 The file copy shows the commands instead. From a terminal,
-`lucille mock dependencies <program>` prints the same list and ends with the
-matching `lucille mock generate <program> --real <called>.cbl --real-file <FILE>`
+`lu mock dependencies <program>` prints the same list and ends with the
+matching `lu mock generate <program> --real <called>.cbl --real-file <FILE>`
 command (with the copybook flags you gave); drop the ones to mock.
 ## Flags
 
 - `--out DIR`: the map folder (default `floorplan/` in the checkout).
-- `--db FILE`: use an existing `lucille scan` database instead of scanning.
+- `--db FILE`: use an existing `lu scan` database instead of scanning.
 - `--no-progress`: no progress line on stderr.
 - `--port N`, `--no-open`, `--stop` (serve only): where to serve, whether
   to open a browser, and stopping the server.
-- `--lint` (build only): also run lucille cobol lint on every COBOL program and
+- `--lint` (build only): also run lu cobol lint on every COBOL program and
   list its errors and warnings in the map's Health panel. It reads each
   program on its own, so it takes a while on a large checkout.

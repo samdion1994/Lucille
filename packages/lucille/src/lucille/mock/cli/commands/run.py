@@ -1,4 +1,4 @@
-"""`lucille mock run`: splice, compile and run a suite (or a directory of
+"""`lu mock run`: splice, compile and run a suite (or a directory of
 suites), with the crash-isolation reruns, baseline and coverage reports."""
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ def _write_failure_reports(
         results=[
             TestResult(
                 case_id="0",
-                case_name=f"lucille mock {command}",
+                case_name=f"lu mock {command}",
                 failure_reasons=[reason],
                 ended=True,
             )
@@ -136,7 +136,7 @@ def _hint_pending_stubs(
     ]
     if pending:
         print(
-            f"lucille mock run: {len(pending)} risky case(s) still hold "
+            f"lu mock run: {len(pending)} risky case(s) still hold "
             "`*> STUB EXPECT` comments -- re-run with --record-expectations "
             "to turn them into EXPECTs, then check the values recorded: "
             + ", ".join(repr(name) for name in pending)
@@ -202,12 +202,12 @@ _RUN_OUTPUT_PATH_FLAGS = (
 def _run_directory(
     args: argparse.Namespace, cut_files: list[Path] | None = None
 ) -> int:
-    """`lucille mock run` with neither a program nor --cut given: discover
+    """`lu mock run` with neither a program nor --cut given: discover
     every .cut file under the test root (the config file's own
     test_root, default '.') and run each against its sibling program.
     Reuses _cmd_run's own single-pair code path unchanged, via a shallow
     copy of args with program/cut filled in, rather than a parallel
-    implementation -- so a plain `lucille mock run PROG.cbl --cut PROG.cut`
+    implementation -- so a plain `lu mock run PROG.cbl --cut PROG.cut`
     invocation is completely untouched by this function ever existing.
     See design/mock/2026-09-15-cli-ergonomics-design.md."""
     import copy
@@ -225,7 +225,7 @@ def _run_directory(
     if cut_files is None:
         cut_files = discover_cut_files(test_root)
     if not cut_files:
-        print(f"lucille mock run: no .cut files found under {test_root}")
+        print(f"lu mock run: no .cut files found under {test_root}")
         return FINDINGS
 
     # --case/--tag pick a subset across the whole project, like `pytest
@@ -275,9 +275,9 @@ def _run_directory(
         exit_code = _cmd_run(sub_args) or exit_code
 
     for reason in unresolved:
-        print(f"lucille mock run: {reason}")
+        print(f"lu mock run: {reason}")
     summary = (
-        f"lucille mock run: {ran} suite(s) run, {len(unresolved)} .cut file(s) "
+        f"lu mock run: {ran} suite(s) run, {len(unresolved)} .cut file(s) "
         f"skipped (no program found)"
     )
     if skipped_unselected:
@@ -361,7 +361,7 @@ def _directory_selections(
     ]
     if unmatched:
         for problem in unmatched:
-            print(f"lucille mock run: {problem}")
+            print(f"lu mock run: {problem}")
         return None
     return selections
 
@@ -400,7 +400,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     stalled = 0
     for _ in range(_MAX_ISOLATION_RERUNS):
         print(
-            f"lucille mock run: the test binary stopped before {len(remaining)} "
+            f"lu mock run: the test binary stopped before {len(remaining)} "
             f"case(s) could run; running them again without the case that "
             f"stopped it"
         )
@@ -424,7 +424,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         stalled = stalled + 1 if len(left) == len(remaining) - 1 else 0
         if stalled >= _MAX_STALLED_RERUNS:
             print(
-                f"lucille mock run: {len(left)} case(s) left not run -- the "
+                f"lu mock run: {len(left)} case(s) left not run -- the "
                 f"cases before them each stopped the binary too, so they "
                 f"likely share the cause"
             )
@@ -468,7 +468,7 @@ def _apply_file_checks(
         result = by_id.get(f"{outcome.case_index:03d}")
         if outcome.recorded:
             print(
-                f"lucille mock run: --record-expectations: recorded golden file "
+                f"lu mock run: --record-expectations: recorded golden file "
                 f"{outcome.check.path} for EXPECT FILE {outcome.check.file}"
             )
         if outcome.failure is None or result is None:
@@ -512,7 +512,7 @@ def _write_branch_coverage(
 
     if not trace:
         print(
-            "lucille mock run: branch coverage not written -- the binary wrote "
+            "lu mock run: branch coverage not written -- the binary wrote "
             "no trace (it may have died before running a statement)"
         )
         return
@@ -643,7 +643,7 @@ def _report_boundary_coverage(
     threshold = getattr(args, "boundary_coverage_fail_under", None)
     if threshold is not None and coverage.percent < threshold:
         print(
-            f"lucille mock run: boundary coverage {coverage.percent:.1f}% is under "
+            f"lu mock run: boundary coverage {coverage.percent:.1f}% is under "
             f"--boundary-coverage-fail-under {threshold:g}%"
         )
         return True
@@ -824,7 +824,7 @@ class _SuiteRun:
             try:
                 self.baseline_document = load_baseline(Path(args.baseline))
             except BaselineError as exc:
-                print(f"lucille mock run: --baseline: {exc}")
+                print(f"lu mock run: --baseline: {exc}")
                 return USAGE
 
         # --record-expectations: scan the raw .cut text (not the parsed suite --
@@ -888,7 +888,7 @@ class _SuiteRun:
             )
             if loader_problems:
                 for problem in loader_problems:
-                    print(f"lucille mock run: {problem}")
+                    print(f"lu mock run: {problem}")
                 return FINDINGS
         self.instrumented = instrumented
         # --branch-coverage reads the statement trace of the whole run, so the
@@ -910,7 +910,7 @@ class _SuiteRun:
             root=toolchain.WORK_ROOT, keep=args.keep_sandbox or args.verbose
         ) as tmp:
             if args.keep_sandbox:
-                print(f"lucille mock run: keeping sandbox {tmp}")
+                print(f"lu mock run: keeping sandbox {tmp}")
 
             instrumented_path = tmp / self.source_path.with_suffix(".cbl").name
             instrumented_path.write_text(
@@ -981,7 +981,7 @@ class _SuiteRun:
         self, tmp: Path, instrumented_path: Path, compiled: Any
     ) -> None:
         args = self.args
-        print("lucille mock run: compile failed:")
+        print("lu mock run: compile failed:")
         print(compiled.stderr)
         diagnosis = _compile_failure_diagnosis(
             self.toolchain,
@@ -999,9 +999,9 @@ class _SuiteRun:
             ],
         )
         if diagnosis:
-            print(f"lucille mock run: {diagnosis}")
+            print(f"lu mock run: {diagnosis}")
         if args.verbose or args.keep_sandbox:
-            print(f"lucille mock run: instrumented source at {instrumented_path}")
+            print(f"lu mock run: instrumented source at {instrumented_path}")
         _write_failure_reports(
             args,
             "run",
@@ -1038,7 +1038,7 @@ class _SuiteRun:
             self.trace = read_trace(trace_path)
             if self.trace.cut:
                 print(
-                    f"lucille mock run: the execution trace passed "
+                    f"lu mock run: the execution trace passed "
                     f"{TRACE_BYTE_CAP // (1024 * 1024)} MiB; only its start is "
                     f"read, so --trace / --branch-coverage stop where it was "
                     f"cut (a case that loops until the timeout writes that much)"
@@ -1062,7 +1062,7 @@ class _SuiteRun:
                 self.coverage_report = parse_gcov(gcov_result.gcov_text)
             else:
                 self.coverage_text = (
-                    f"lucille mock run: coverage: {gcov_result.stderr.rstrip()}"
+                    f"lu mock run: coverage: {gcov_result.stderr.rstrip()}"
                 )
 
     def suite_position(self, position: int | None) -> int | None:
@@ -1145,7 +1145,7 @@ class _SuiteRun:
         if risky:
             _hint_pending_stubs(self.cut_text, suite, suite_result, risky)
         if executed.stderr:
-            print("lucille mock run: binary stderr:")
+            print("lu mock run: binary stderr:")
             print(executed.stderr.rstrip("\n"))
 
         if self.stub_scan is not None:
@@ -1231,13 +1231,13 @@ class _SuiteRun:
             rewritten = demoted
         if demoted is not None:
             print(
-                "lucille mock run: --record-expectations: demoted the generated "
+                "lu mock run: --record-expectations: demoted the generated "
                 "reach check(s) of case(s) that never reached their arm to a NOTE"
             )
         if rewritten is not None:
             cut_path.write_text(rewritten, encoding="utf-8", newline="")
         print(
-            f"lucille mock run: --record-expectations: recorded "
+            f"lu mock run: --record-expectations: recorded "
             f"{len(recording.recorded)}, skipped {len(recording.skipped)}"
         )
         for item in recording.recorded:
@@ -1248,7 +1248,7 @@ class _SuiteRun:
         for skip in recording.skipped:
             print(f"  skipped {skip.data_name} (line {skip.line}): {skip.reason}")
         if rewritten is not None:
-            print(f"lucille mock run: rewrote {cut_path}")
+            print(f"lu mock run: rewrote {cut_path}")
 
     def _write_run_report(
         self,
@@ -1363,9 +1363,9 @@ class _SuiteRun:
             # Every case printed a clean END, yet the driver never reached its
             # SUMMARY line: something the program ran after the last case
             # ended the binary before AFTER-ALL. Exiting 1 under an all-PASS
-            # report without saying why read as a lucille mock bug (issue #264).
+            # report without saying why read as a lu mock bug (issue #264).
             print(
-                "lucille mock run: every case passed, but the test binary ended "
+                "lu mock run: every case passed, but the test binary ended "
                 "without printing its SUMMARY line -- program code that ran "
                 "after the last case (a STOP RUN, GOBACK, or abend) stopped it "
                 "before AFTER-ALL, so the run is not counted as passed"
@@ -1395,7 +1395,7 @@ def _cmd_run_suite(args: argparse.Namespace) -> int:
 
     toolchain = active_toolchain()
 
-    # `lucille mock run PROG.cut` is the natural mistake: the positional is the
+    # `lu mock run PROG.cut` is the natural mistake: the positional is the
     # COBOL source, so a .cut there is the suite. Take it as --cut and let the
     # program be inferred from it, rather than failing on a missing file.
     if args.program and args.program.lower().endswith(".cut") and args.cut is None:
@@ -1411,7 +1411,7 @@ def _cmd_run_suite(args: argparse.Namespace) -> int:
 
     # Input existence is the one check that runs even before anything else:
     # a typo'd path must fail in milliseconds with no traceback.
-    pair = _resolve_program_and_cut("lucille mock run", args)
+    pair = _resolve_program_and_cut("lu mock run", args)
     if pair is None:
         return FINDINGS
     source_path, cut_path = pair
@@ -1447,7 +1447,7 @@ def _cmd_run_suite(args: argparse.Namespace) -> int:
     try:
         toolchain.ensure_toolchain()
     except toolchain.ToolchainNotAvailableError as exc:
-        print(f"lucille mock run: {exc}")
+        print(f"lu mock run: {exc}")
         return FINDINGS
 
     run = _SuiteRun(
@@ -1529,7 +1529,7 @@ def _report_coverage(
             )
     elif args.coverage_json:
         print(
-            "lucille mock run: coverage JSON not written -- the gcov pass "
+            "lu mock run: coverage JSON not written -- the gcov pass "
             "failed (see the coverage error above)"
         )
 
@@ -1552,7 +1552,7 @@ def _report_coverage(
     if args.coverage_fail_under is not None:
         if original_coverage is None:
             print(
-                f"lucille mock run: coverage gate failed -- no coverage was "
+                f"lu mock run: coverage gate failed -- no coverage was "
                 f"measured (the gcov pass failed; see above), so "
                 f"--coverage-fail-under {args.coverage_fail_under} cannot "
                 f"be satisfied"
@@ -1560,7 +1560,7 @@ def _report_coverage(
             coverage_gate_failed = True
         elif original_coverage.percentage < args.coverage_fail_under:
             print(
-                f"lucille mock run: coverage {original_coverage.percentage:.2f}% "
+                f"lu mock run: coverage {original_coverage.percentage:.2f}% "
                 f"is below --coverage-fail-under {args.coverage_fail_under}"
             )
             coverage_gate_failed = True
@@ -1593,7 +1593,7 @@ def _imply_run_flags(args: argparse.Namespace) -> bool:
         # by. Requiring a single case makes attribution true by
         # construction. See design/mock/2026-07-21-debug-trace-design.md.
         print(
-            "lucille mock run: --trace requires exactly one --case (and no "
+            "lu mock run: --trace requires exactly one --case (and no "
             "--tag): the suite runs as a single binary, so an unscoped "
             "trace cannot be attributed to one case"
         )
@@ -1610,9 +1610,9 @@ def _report_checks(
     """Print the static checks' notes and warnings; False, after printing
     the problems and writing the failure reports, when the run must stop."""
     for note in checked.notes:
-        print(f"lucille mock run: {note}")
+        print(f"lu mock run: {note}")
     for warning in checked.warnings:
-        print(f"lucille mock run: {warning}")
+        print(f"lu mock run: {warning}")
     if checked.linkage is not None:
         _print_linkage_neutralization(
             "run",
@@ -1627,7 +1627,7 @@ def _report_checks(
             if problem.startswith("  "):
                 print(problem)  # indented parse-error detail lines
             else:
-                print(f"lucille mock run: {problem}")
+                print(f"lu mock run: {problem}")
         _write_failure_reports(
             args,
             "run",
@@ -1681,7 +1681,7 @@ def _stage_real_files(
             )
     if assign_problems:
         for problem in assign_problems:
-            print(f"lucille mock run: {problem}")
+            print(f"lu mock run: {problem}")
         return None
     return lines, real_fixtures
 
@@ -1715,7 +1715,7 @@ def _print_trace(
 
     if not trace:
         print(
-            "lucille mock run: no execution trace produced -- the binary "
+            "lu mock run: no execution trace produced -- the binary "
             "wrote no trace file (it may have died before executing a "
             "single statement)"
         )
@@ -1806,10 +1806,10 @@ def _finish_baseline(
         try:
             write_baseline(target, document)
         except OSError as exc:
-            print(f"lucille mock run: --record-baseline: cannot write {target}: {exc}")
+            print(f"lu mock run: --record-baseline: cannot write {target}: {exc}")
             return True
         print(
-            f"lucille mock run: recorded a baseline of {len(document['cases'])} "
+            f"lu mock run: recorded a baseline of {len(document['cases'])} "
             f"case(s) to {target}"
         )
     return differs
@@ -1889,7 +1889,7 @@ def _compile_failure_diagnosis(
     returncode: int | None = None,
 ) -> str | None:
     """Whose compile failure this is, when that can be told: the program
-    as lucille mock read it (copybooks expanded, nothing spliced) is compiled
+    as lu mock read it (copybooks expanded, nothing spliced) is compiled
     on its own. It failing too means the program itself does not compile
     under GnuCOBOL; it compiling means lucille mock's changes broke it. None
     when the program holds EXEC blocks (cobc cannot compile those without
@@ -1899,13 +1899,13 @@ def _compile_failure_diagnosis(
     A cobc that rejects one of the flags the run itself asked for
     (`--coverage` on GnuCOBOL older than 3.2) is told apart first: the
     probe compiles without that flag, so it succeeded and the failure
-    used to be reported as a lucille mock bug.
+    used to be reported as a lu mock bug.
 
     `real_programs` are the USE REAL CALL programs linked into the run, as
-    (file name in the sandbox, PROGRAM-ID, lines as lucille mock read them):
+    (file name in the sandbox, PROGRAM-ID, lines as lu mock read them):
     they are compiled with the probe, unchanged. A real program that does
     not compile was reported as "the program compiles on its own, so ... a
-    lucille mock bug" (2026-11-05): only the program under test was probed."""
+    lu mock bug" (2026-11-05): only the program under test was probed."""
     if _compile_was_killed(stderr, returncode):
         return _killed_compile_diagnosis(returncode, toolchain)
     option = _UNRECOGNIZED_OPTION_RE.search(stderr)
@@ -1962,8 +1962,8 @@ def _compile_failure_diagnosis(
                 )
     if result.success:
         return (
-            "the program compiles on its own, so the code lucille mock added "
-            "broke the compile -- a lucille mock bug; please report it with "
+            "the program compiles on its own, so the code lu mock added "
+            "broke the compile -- a lu mock bug; please report it with "
             "this program"
         )
     first = next(
@@ -1989,7 +1989,7 @@ def _holds_exec(lines: list[str]) -> bool:
 def register_run(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock run` to the top-level parser."""
+    """Add `lu mock run` to the top-level parser."""
     run_parser = subparsers.add_parser(
         "run",
         help="Splice, compile, run, and assert a COBOL program against a .cut file",

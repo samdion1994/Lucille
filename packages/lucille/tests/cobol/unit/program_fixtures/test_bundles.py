@@ -583,7 +583,7 @@ class TestScenarioModes:
 
 
 class TestTerminalStatusFieldResolution:
-    """Regression coverage for a bug the lucille mock Phase 8 integration
+    """Regression coverage for a bug the lu mock Phase 8 integration
     uncovered: `terminal`'s field name used to fall back to the literal
     string "FILE-STATUS" whenever a boundary had no resolvable FILE STATUS
     field, instead of mirroring `_status_dict`'s safer (and pre-existing)

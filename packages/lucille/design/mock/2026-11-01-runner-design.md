@@ -1,4 +1,4 @@
-# lucille mock runner: the LegacyLens change-impact oracle worker
+# lu mock runner: the LegacyLens change-impact oracle worker
 
 Date: 2026-11-01
 Status: implemented (v1)
@@ -39,7 +39,7 @@ The load module's integration-test pack plus `oracle.json`:
  "copybook_path": "copybooks",
  "suites": [{"entry": "PAYMAIN", "program": "src/PAYMAIN.cbl",
              "cut": "tests/PAYMAIN.cut",
-             "generate": "lucille mock generate src/PAYMAIN.cbl --real src/PAYCALC.cbl",
+             "generate": "lu mock generate src/PAYMAIN.cbl --real src/PAYCALC.cbl",
              "baseline": null}]}
 ```
 
@@ -49,11 +49,11 @@ recorded with and `baselines/<ENTRY>.json`.
 ## What the runner does per suite
 
 - **Baseline:** scaffold the `.cut` with the `generate` command when the
-  pack has none, run `lucille mock run --record-baseline`, report the baseline
+  pack has none, run `lu mock run --record-baseline`, report the baseline
   document **and the `.cut` text**. The backend keeps both: every later
   compare runs the same `.cut`, so the same mocks answer the same way and a
   difference comes from the code.
-- **Compare:** run `lucille mock run --baseline --baseline-json` with the
+- **Compare:** run `lu mock run --baseline --baseline-json` with the
   frozen `.cut`, report the comparison (`matches`, counts, changed inputs,
   the first difference per case). No baseline or no frozen `.cut` for a
   suite is reported as that suite's `error`.
@@ -61,8 +61,8 @@ recorded with and `baselines/<ENTRY>.json`.
 - **Tests** (added 2026-11-02, LegacyLens's "Create integration tests"):
   scaffold the `.cut` when the pack has none; when the suite is marked
   `"record": true` (a fresh scaffold whose expected values are still `STUB
-  EXPECT` placeholders), run `lucille mock run --record-expectations` to fill
-  them from what the code does now; then play the suite with `lucille mock run
+  EXPECT` placeholders), run `lu mock run --record-expectations` to fill
+  them from what the code does now; then play the suite with `lu mock run
   --json-report` and report the per-case report (`report`), whether it was
   recorded (`recorded`) and the `.cut` text. The backend keeps the filled
   `.cut` files as the module's tests and sends them back, unrecorded, on
@@ -81,14 +81,14 @@ unless a newer job of the same kind was queued for the module since.
 
 Every `generate` and `run` is a child process with a timeout, so a suite
 that hangs or crashes is one suite's error, not a dead runner. The runner
-only runs `lucille mock generate PROGRAM [--scenarios happy|branches|all]
+only runs `lu mock generate PROGRAM [--scenarios happy|branches|all]
 [--real PATH]...` from the manifest,
 and refuses any path (in the zip or the manifest) that leaves the pack.
 
 ## Logging
 
 Each job keeps a timeline (`src/lucille/mock/runner/logs.py`): claimed, the
-runner's environment (lucille mock, Python, toolchain, `cobc --version`),
+runner's environment (lu mock, Python, toolchain, `cobc --version`),
 pack downloaded and unpacked, and per suite the generate and run with exit
 code, timeout and duration. The runner posts it with the result as `log`,
 so the backend stores it with the job and LegacyLens shows it next to the
@@ -100,7 +100,7 @@ to the `lucille.mock.runner` logger: stderr by default, `--log-file`, and
 
 `docker/mock/runner/Dockerfile`: Debian trixie's GnuCOBOL 3.2, lucille mock's
 native toolchain (no Docker-in-Docker), a non-root user, entrypoint
-`lucille mock runner`. Give it `LEGACYLENS_URL` and `RUNNER_TOKEN`; run it
+`lu mock runner`. Give it `LEGACYLENS_URL` and `RUNNER_TOKEN`; run it
 with memory and pid limits on a network that only reaches the backend. The
 backend's docker-compose starts it under the `runner` profile.
 

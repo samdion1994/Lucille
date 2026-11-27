@@ -9,7 +9,7 @@ of a compatible type before writing a single capture, which is why
 `generate` never scaffolded one and every capture stayed hand-written.
 
 This module removes that step. A capture target whose name starts with
-`CAPTURE_TARGET_PREFIX` is understood as "declare this for me": lucille mock
+`CAPTURE_TARGET_PREFIX` is understood as "declare this for me": lu mock
 synthesizes a WORKING-STORAGE item mirroring the captured argument's own
 PICTURE/USAGE, and a reset line so one case's capture never leaks into the
 next. The reserved prefix is what keeps this from being a footgun -- a
@@ -75,7 +75,7 @@ class CapturePlan:
 
 
 #: Key stamped onto every group item by `_data_item_index`: whether every
-#: byte under it is DISPLAY-encoded. lucille cobol reports a GROUP's own
+#: byte under it is DISPLAY-encoded. lu cobol reports a GROUP's own
 #: `usage` as DISPLAY regardless of its children (verified against
 #: `compute_program_data_items`), so the group's own field cannot answer
 #: this and the subtree has to be walked.
@@ -340,7 +340,7 @@ def plan_captures(
                     unresolved.append(
                         f"CAPTURE ARG {arg_index} INTO {target} in MOCK "
                         f"{directive.describe()}: {target} is already "
-                        f"declared by the program itself, so lucille mock "
+                        f"declared by the program itself, so lu mock "
                         f"cannot synthesize it -- rename the target, or "
                         f"drop the {CAPTURE_TARGET_PREFIX} prefix to "
                         f"capture into the program's own field deliberately"

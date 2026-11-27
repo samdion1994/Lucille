@@ -274,7 +274,7 @@ def test_find_goto_exit_plans_tolerates_a_phantom_paragraph_before_the_target():
     paragraph's header -- source-order adjacency between the enclosing
     paragraph and the exit-only target must tolerate that phantom the same
     way _expand_thru_range already does, instead of treating it as a real
-    intervening paragraph and declining the splice. lucille cobol 3.1 no
+    intervening paragraph and declining the splice. lu cobol 3.1 no
     longer inserts the phantom; the plan is found either way."""
     program, _, scope_map, lines = _analyze(PHANTOM_PARAGRAPH_SOURCE)
     procedure = program.get_division("PROCEDURE")

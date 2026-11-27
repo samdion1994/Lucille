@@ -1,5 +1,5 @@
-"""``lucille cobol check edits``: what a change reaches, the baseline diff, the
-hook mode and the output formats; and ``lucille cobol analyze unused``."""
+"""``lu cobol check edits``: what a change reaches, the baseline diff, the
+hook mode and the output formats; and ``lu cobol analyze unused``."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ def repo(estate: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _exit_code(*argv: str, stdin: str | None = None) -> int:
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         with patch("sys.stdin", io.StringIO(stdin or "")):
             try:
                 main()
@@ -334,7 +334,7 @@ def test_hook_blocks_on_new_breakage(
     target.write_text(PROG1.replace("       DONE-PARA.\n", "       END-PARA.\n"))
     assert _exit_code("check", "--hook", stdin=_event(target, repo)) == 2
     err = capsys.readouterr().err
-    assert err.startswith("lucille cobol check edits: this edit broke 1 reference(s)")
+    assert err.startswith("lu cobol check edits: this edit broke 1 reference(s)")
     assert "src/PROG1.cbl:11: error [undefined-name] DONE-PARA" in err
 
 

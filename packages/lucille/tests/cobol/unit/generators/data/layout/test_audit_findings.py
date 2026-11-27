@@ -130,7 +130,7 @@ DCLGEN_MEMBER = """\
 
 def _run(argv: list[str]) -> int:
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         cli_main()
     except SystemExit as exc:

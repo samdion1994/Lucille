@@ -46,7 +46,7 @@ def test_cobol_plugin_points_at_the_skill_and_the_server() -> None:
     assert args[0] == "--from"
     # The plugin's own copy of lucille, never the default branch (#85).
     assert args[1] == "${CLAUDE_PLUGIN_ROOT}/packages/lucille[mcp]"
-    assert args[2:4] == ["lucille", "mcp"]
+    assert args[2:4] == ["lu", "mcp"]
 
 
 def test_release_please_bumps_every_plugin_version() -> None:
@@ -104,7 +104,7 @@ def test_plugin_hook_runs_check_after_edits() -> None:
     assert "git+https://" not in text
     assert "/packages/lucille" in text
     # Only the check's own findings may block the agent (exit 2).
-    assert "^lucille cobol check edits:" in text
+    assert "^lu cobol check edits:" in text
 
 
 def test_plugin_hook_script_end_to_end(tmp_path: Path) -> None:
@@ -117,7 +117,7 @@ def test_plugin_hook_script_end_to_end(tmp_path: Path) -> None:
         pytest.skip("no POSIX shell")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    shim = bin_dir / "lucille"
+    shim = bin_dir / "lu"
     shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m lucille "$@"\n')
     shim.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
@@ -144,7 +144,7 @@ def test_plugin_hook_script_end_to_end(tmp_path: Path) -> None:
     event = {"tool_input": {"file_path": str(program)}, "cwd": str(tmp_path)}
     broken = run(event)
     assert broken.returncode == 2, broken.stderr
-    assert "lucille cobol check edits: this edit broke" in broken.stderr
+    assert "lu cobol check edits: this edit broke" in broken.stderr
     assert "NOWHERE" in broken.stderr
     assert run(event, COBOL_CHECK_HOOK="off").returncode == 0
 

@@ -8,10 +8,10 @@ timestamp: 2026-11-26T12:00:00Z
 
 # Overview
 
-Since 2026-11-20 lucille mock compiles and executes on the host by default,
+Since 2026-11-20 lu mock compiles and executes on the host by default,
 through the **native backend** (see **Native toolchain** below): the
 GnuCOBOL in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2+ `cobc` on
-PATH, else the pinned tree `lucille mock setup` downloads (none is pinned yet,
+PATH, else the pinned tree `lu mock setup` downloads (none is pinned yet,
 so today a host GnuCOBOL 3.2+ or Docker). Docker had been the default since
 2026-07-04 (`design/mock/2026-07-04-docker-toolchain-design.md`); it was
 swapped because Docker is the larger obstacle for most users, and the
@@ -27,7 +27,7 @@ against the image's gcc). Commands never import a backend directly: they
 call `runtime/toolchain.py`'s `active()` and use the module it returns.
 
 ```
-lucille mock setup / lucille mock run
+lu mock setup / lu mock run
    │
    ├─ ensure_toolchain()                 docker_toolchain.py
    │     docker daemon unreachable ───▶ DockerNotAvailableError (exit 1)
@@ -48,7 +48,7 @@ lucille mock setup / lucille mock run
 
 # Why everything moved into the container
 
-Before 2026-07-04 lucille mock shelled out to a host-installed `cobc` and ran the
+Before 2026-07-04 lu mock shelled out to a host-installed `cobc` and ran the
 compiled binary directly on the host. Two chronic Windows failures forced the
 move (`design/mock/2026-07-04-docker-toolchain-design.md` §1):
 
@@ -73,7 +73,7 @@ would otherwise spin up ~40 containers.
 
 `ensure_toolchain(force_rebuild: bool = False)` in
 `src/lucille/mock/runtime/docker_toolchain.py` is idempotent and is called at the
-start of **both** `lucille mock setup` and every `lucille mock run` (so a
+start of **both** `lu mock setup` and every `lu mock run` (so a
 container that died between runs is restarted automatically; `setup` is
 therefore optional). `force_rebuild=True` is passed only by `lucille
 mock setup --rebuild` — see **Forced rebuild** below. Nothing else in the CLI
@@ -142,7 +142,7 @@ side.
 
 **One container per tag (issue #523).** `CONTAINER` is `lucille-cobc-<tag>`,
 the tag `IMAGE` carries. Every version used to share `lucille-cobc`, and every
-`lucille mock run` calls `ensure_toolchain()`: two versions on one machine
+`lu mock run` calls `ensure_toolchain()`: two versions on one machine
 whose tags differed (two worktrees, an installed tool beside a dev
 checkout) each saw the other's container as stale and `docker rm -f`ed it
 while its `docker exec` calls were in flight. The killed binaries exited
@@ -174,7 +174,7 @@ under any install mode — editable sibling checkout or a real `uv tool
 install` with no repo checkout present at all. Prior to 2026-07-09 the
 Dockerfile lived at repo-root `docker/mock/` and was resolved via
 `parents[2]`, which broke `uv tool install` (FileNotFoundError on
-`lucille mock setup`) because setuptools never packaged anything outside
+`lu mock setup`) because setuptools never packaged anything outside
 `src/lucille/mock/`.
 
 `_docker(*args, timeout=600)` is the sole subprocess wrapper: any `OSError` or
@@ -198,7 +198,7 @@ the `--pids-limit` slots: three killed runs left three zombies and took
 
 # Threat model
 
-lucille mock compiles and **runs untrusted COBOL**. A hostile `.cbl` — or a
+lu mock compiles and **runs untrusted COBOL**. A hostile `.cbl` — or a
 `MOCK` body, which the splicer injects into the program *verbatim* — can reach
 `CALL "SYSTEM"` (GnuCOBOL supports it) and execute arbitrary shell inside the
 container. Docker gives no host escape here, but an unhardened container still
@@ -233,7 +233,7 @@ fine because `cobc` and the compiled binaries never need the network.
 
 **Why still root, not a non-root `USER`.** The bind-mounted work root is owned
 by the host user, whose uid is not portable across machines and is absent on
-the Windows Docker Desktop host lucille mock explicitly targets. A fixed non-root
+the Windows Docker Desktop host lu mock explicitly targets. A fixed non-root
 uid in the image would fail to write the compiled binary into `/work` on hosts
 where the uids don't line up. Root is instead *neutralized* by the flags above
 (no capabilities, no privilege escalation, no network, bounded pids/memory).
@@ -290,7 +290,7 @@ re-mounted per run. Consequences:
   implement the IBM compiler-directing statements (`EJECT`,
   `SKIP1`/`SKIP2`/`SKIP3`) that real z/OS mainframe sources use between
   paragraphs/sections — those otherwise fail to compile even though
-  lucille cobol itself already treats them as no-ops.
+  lu cobol itself already treats them as no-ops.
 - `-fno-arithmetic-osvs` undoes one setting `-std=mvs` brings with it.
   GnuCOBOL 3.2's OS/VS intermediate-result emulation is wrong:
   `COMPUTE X = P * (1 - D)` (and `P * (1 + D)`, `(1 - D) * P`,
@@ -399,10 +399,10 @@ nothing downstream of compile/run needed to change.
 
 | Command | Behavior |
 |---------|----------|
-| `lucille mock setup [--rebuild]` | Calls `ensure_toolchain(force_rebuild=args.rebuild)` then `cobc_version()` (first line of in-container `cobc --version`). Prints `container lucille-cobc ready (<version>)` and exits 0, or prints the `DockerNotAvailableError` message and exits 1. Optional — `run` brings the container up on its own. `--rebuild` forces a fresh image build *and* container recreation (see **Forced rebuild** above). |
-| `lucille mock doctor` / `lucille mock dashboard` | Never call `ensure_toolchain()` at all — they report what it *would* find, via `runtime/status.py`'s `probe()`. See [dashboard](dashboard.md). |
-| `lucille mock debug` | Adds `start_gdb_session(binary_path)`: a long-lived `docker exec -i ... gdb` process the DAP adapter drives over stdin/stdout. Same container, same `/work` mount; see [cli](cli.md)'s `debug` section. |
-| `lucille mock run <program.cbl> --cut <file.cut>` | Validates that the program and .cut paths exist (cheap, clean per-file error), then calls `ensure_toolchain()` before any parsing or sandbox creation — a down daemon fails fast with just the actionable message, no wasted parse work, and a typo'd path never pays for an image build. Then creates a sandbox under `WORK_ROOT`, writes the instrumented source with `newline="\n"`, and calls `docker_toolchain.compile_source()` / `docker_toolchain.run_binary()`. The binary's stderr and exit code are surfaced: nonzero exit fails the run even if all case markers passed. |
+| `lu mock setup [--rebuild]` | Calls `ensure_toolchain(force_rebuild=args.rebuild)` then `cobc_version()` (first line of in-container `cobc --version`). Prints `container lucille-cobc ready (<version>)` and exits 0, or prints the `DockerNotAvailableError` message and exits 1. Optional — `run` brings the container up on its own. `--rebuild` forces a fresh image build *and* container recreation (see **Forced rebuild** above). |
+| `lu mock doctor` / `lu mock dashboard` | Never call `ensure_toolchain()` at all — they report what it *would* find, via `runtime/status.py`'s `probe()`. See [dashboard](dashboard.md). |
+| `lu mock debug` | Adds `start_gdb_session(binary_path)`: a long-lived `docker exec -i ... gdb` process the DAP adapter drives over stdin/stdout. Same container, same `/work` mount; see [cli](cli.md)'s `debug` section. |
+| `lu mock run <program.cbl> --cut <file.cut>` | Validates that the program and .cut paths exist (cheap, clean per-file error), then calls `ensure_toolchain()` before any parsing or sandbox creation — a down daemon fails fast with just the actionable message, no wasted parse work, and a typo'd path never pays for an image build. Then creates a sandbox under `WORK_ROOT`, writes the instrumented source with `newline="\n"`, and calls `docker_toolchain.compile_source()` / `docker_toolchain.run_binary()`. The binary's stderr and exit code are surfaced: nonzero exit fails the run even if all case markers passed. |
 
 `cobc_version()` itself runs `docker exec <CONTAINER> cobc --version` and
 raises `DockerNotAvailableError` if that exec fails (e.g. container up but
@@ -520,7 +520,7 @@ pinned hash exists for this platform. So a lucille whose `ASSETS` hashes are
 still empty (before the release is cut) keeps the old Docker default
 everywhere instead of pointing at a download that cannot succeed, and
 macOS without Homebrew's `cobc` stays on Docker. With `native` forced and no
-GnuCOBOL, the backend fails loudly and says to run `lucille mock setup` (or to
+GnuCOBOL, the backend fails loudly and says to run `lu mock setup` (or to
 set `LUCILLE_MOCK_TOOLCHAIN=docker`). `RELEASE_PUBLISHED = True`, set in the
 commit that pins a release's hashes, makes a test fail on any empty hash.
 Downloading needs Python 3.11.4+ (tarfile's `data` filter); on older 3.11
@@ -535,7 +535,7 @@ that one class (`DockerNotAvailableError` is the same object), so every
    symlinks resolved): Homebrew on macOS, which has no tree, a distribution
    package or a hand build. An older one is skipped (version gate above).
 3. The tree `runtime/gnucobol_download.py` installed in
-   `<toolchains>/gnucobol/<RELEASE_TAG>/gnucobol` (`lucille cache info` shows `<toolchains>`): GnuCOBOL 3.2 for
+   `<toolchains>/gnucobol/<RELEASE_TAG>/gnucobol` (`lu cache info` shows `<toolchains>`): GnuCOBOL 3.2 for
    `linux-x64` (built from source in Debian 11, glibc 2.31+) and
    `win32-x64` (the Chocolatey MinGW build above, gcc included; it runs on
    every 64-bit Windows). `ASSETS` is keyed by `platform_key()`
@@ -645,7 +645,7 @@ deleted it). Any sentinel next to a marker is therefore stale, and is
 deleted (best effort, never fatal) by every install, under the lock:
 `_restore_aside` does it, and so does the no-op return of `install` for a
 tree in place (`_drop_stale_sentinel`), which `native_toolchain.install`
-(so `lucille mock setup` and every `ensure_toolchain`) always passes
+(so `lu mock setup` and every `ensure_toolchain`) always passes
 through. That return takes the lock only when a sentinel is there, never
 waits for it (a holder is installing, and drops it itself), and checks
 the marker again once it holds it, so it can never delete the sentinel of
@@ -664,7 +664,7 @@ an interrupted swap or a half-deleted rebuild is never used. Every
 `OSError` comes out as a `DownloadError`, which `native_toolchain.install`
 turns into `ToolchainNotAvailableError`, so no raw traceback reaches the
 user; an access-denied one (WinError 5, EACCES, EPERM) adds a hint to close
-whatever uses that folder (a running `lucille mock` command, a VS Code test
+whatever uses that folder (a running `lu mock` command, a VS Code test
 run, an antivirus scan). A compile running *without* the lock during a
 POSIX `setup --rebuild` can still miss cobc for the milliseconds between
 the two renames and fail that one compile. Tests pin the race, the swap failures, the marker, and hostile
@@ -697,12 +697,12 @@ and ignores `env=`, so the tree's own `gcov.exe` / `gdb.exe` were not found
 `_cobc_version`) goes through `lucille.core.paths.find_executable`, never
 `shutil.which`: on Windows `shutil.which` searches the current folder before
 `PATH`, even with `path=`, so a `cobc.cmd` or `gcov.cmd` in the project
-`lucille mock` runs from would run. A gcov that is not found is a failed
+`lu mock` runs from would run. A gcov that is not found is a failed
 `run_gcov` ("gcov is not on PATH"), not a bare `gcov` spawn, which
 CreateProcess would also look up in the current folder.
 
 **git, docker and taskkill by absolute path (#482).** The other programs
-lucille mock starts are spawned by full path too: `docker_toolchain._docker_program`
+lu mock starts are spawned by full path too: `docker_toolchain._docker_program`
 (every `docker` command: `_docker`, compile, run, gcov, gdb) and git in
 `project/affected.py` and `jobstream/app_diff.py` (`_git_program`) through
 `find_executable` (git with its working folder excluded), `taskkill` from
@@ -825,7 +825,7 @@ expectation and every oracle compare.
 # Children killed on termination
 
 The native toolchain runs cobc and the test binary in their own sessions
-(so a timeout kills the whole tree), which also means a signal to lucille mock
+(so a timeout kills the whole tree), which also means a signal to lu mock
 never reaches them. `native_toolchain._ACTIVE` tracks the running children;
 the real command line (`main(argv=None)`) installs
 `install_termination_handler()`, so SIGTERM / SIGHUP kills their trees and
@@ -836,12 +836,12 @@ suite left cobc and gcc running for 20 minutes with 9 GB of memory.
 
 # The manifest's generate command
 
-A suite with no `.cut` in a job pack names a `lucille mock generate ...`
+A suite with no `.cut` in a job pack names a `lu mock generate ...`
 command; `runner/jobs._generate_args` passes on only what it whitelists:
 `--scenarios happy|branches|all`, `--real-files` (`_GENERATE_SWITCHES`),
 `--real PATH` (`_GENERATE_PATH_FLAGS`, the path checked to stay inside the
 pack) and, since 2026-11-26, `--real-file FILE` (`_GENERATE_NAME_FLAGS`,
-repeatable; an FD name, so no path check), which `lucille mock dependencies`
+repeatable; an FD name, so no path check), which `lu mock dependencies`
 prints. Anything else is a `JobPackError`.
 
 # Oracle runner: what a pack may name
@@ -861,7 +861,7 @@ COBOL itself runs sandboxed.
 * A suite's `entry` and a job's `name` are not paths: they name the result
   files under `.oracle-results/` (`E.json`, `E.report.json`,
   `E.coverage.json`, `job-NAME.json`), which the runner deletes and the
-  `lucille mock run` / `lucille mock job` child then writes. `_result_name` takes
+  `lu mock run` / `lu mock job` child then writes. `_result_name` takes
   only a plain file name (`[A-Za-z0-9@#$._-]+`, not `.` or `..`); anything
   else is the suite's or job's `error` ("entry is not a plain name: X",
   "job name is not a plain name: X") and nothing runs. `_result_file` also

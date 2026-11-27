@@ -2,7 +2,7 @@
 
 The cobol-testing plugin is four agent skills (`project.skills.SKILL_NAMES`)
 in the open Agent Skills format, which both Claude Code and GitHub Copilot
-read. The dashboard installs them the way `lucille mock skills install
+read. The dashboard installs them the way `lu mock skills install
 --target <claude|copilot>` does -- a copy of the packaged skills into
 `~/.claude/skills/<name>` or `~/.copilot/skills/<name>` -- because that
 route needs no `/plugin` command and works in every setup of either tool.
@@ -103,7 +103,7 @@ def check_skill(name: str, target: Path) -> SkillCheck:
             name,
             OK,
             where,
-            f"{len(packaged)} file{'' if len(packaged) == 1 else 's'} match{'es' if len(packaged) == 1 else ''} this lucille mock",
+            f"{len(packaged)} file{'' if len(packaged) == 1 else 's'} match{'es' if len(packaged) == 1 else ''} this lu mock",
             len(packaged),
         )
     parts = []

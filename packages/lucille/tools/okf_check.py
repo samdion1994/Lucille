@@ -91,7 +91,7 @@ def _cli_subparsers() -> dict[str, argparse.ArgumentParser]:
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             return dict(action.choices)
-    raise RuntimeError("lucille cobol has no subcommands")
+    raise RuntimeError("lu cobol has no subcommands")
 
 
 def _cli_help(name: str) -> str:

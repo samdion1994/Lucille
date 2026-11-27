@@ -202,7 +202,7 @@ def test_run_keep_sandbox_leaves_instrumented_source_on_disk(tmp_path: Path, cap
     out = capsys.readouterr().out
 
     assert exit_code == 0
-    assert "lucille mock run: keeping sandbox " in out
+    assert "lu mock run: keeping sandbox " in out
 
     kept_line = next(line for line in out.splitlines() if "keeping sandbox " in line)
     kept_dir = Path(kept_line.split("keeping sandbox ", 1)[1].strip())
@@ -256,8 +256,8 @@ def test_run_verbose_prints_instrumented_source_path_on_compile_failure(
     out = capsys.readouterr().out
 
     assert exit_code == 1
-    assert "lucille mock run: compile failed:" in out
-    assert "lucille mock run: instrumented source at " in out
+    assert "lu mock run: compile failed:" in out
+    assert "lu mock run: instrumented source at " in out
 
     source_line = next(
         line for line in out.splitlines() if "instrumented source at " in line

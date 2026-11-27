@@ -2,7 +2,7 @@
 
 For each program under ``examples/nist-cobol85/generated/`` this does what
 the runner's ``tests`` job does for a load module (scaffold the suite with
-``lucille mock generate --scenarios all``, fill its expected values with
+``lu mock generate --scenarios all``, fill its expected values with
 ``--record-expectations``, play it), then plays the recorded suite again
 the way "Run tests" does. A program expected green must pass every case
 both times; a program expected refused must stay refused with the same

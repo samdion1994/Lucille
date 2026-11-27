@@ -1,4 +1,4 @@
-"""`lucille mock app diff`: which datasets an uncommitted change makes differ.
+"""`lu mock app diff`: which datasets an uncommitted change makes differ.
 
 The recipe the app runner documents (init with the change in place, record
 without it, run with it) as one command that never touches the work tree:
@@ -327,9 +327,9 @@ def app_diff(
 
 def format_app_diff(diff: AppDiff) -> str:
     if diff.problem:
-        return f"lucille mock app diff: {diff.problem}"
+        return f"lu mock app diff: {diff.problem}"
     lines = [
-        f"lucille mock app diff: ran the module at {diff.base} and with the change "
+        f"lu mock app diff: ran the module at {diff.base} and with the change "
         f"to {', '.join(diff.changed_files)} (jobs in order: {', '.join(diff.order)})."
     ]
     if diff.differs:

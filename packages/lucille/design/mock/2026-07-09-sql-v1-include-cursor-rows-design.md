@@ -5,7 +5,7 @@ Status: implemented
 
 ## Motivation
 
-lucille mock already has substantial `EXEC SQL` support: `EXEC SQL INCLUDE SQLCA
+lu mock already has substantial `EXEC SQL` support: `EXEC SQL INCLUDE SQLCA
 END-EXEC` is exploded into a generated SQLCA group item
 (`src/lucille/mock/splicer/sqlca.py`), and every `EXEC SQL ... END-EXEC` in the
 PROCEDURE DIVISION — including cursor `DECLARE`/`OPEN`/`FETCH`/`CLOSE`, which

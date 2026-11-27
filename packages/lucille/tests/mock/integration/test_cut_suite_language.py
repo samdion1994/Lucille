@@ -70,4 +70,4 @@ def test_an_ambiguous_expect_is_refused_before_the_compile(tmp_path, capsys):
     out = captured.out + captured.err
     assert "AMBIGUOUS_DATA_NAME" in out and ".cut line 6" in out
     assert "compile failed" not in out
-    assert "lucille mock bug" not in out
+    assert "lu mock bug" not in out

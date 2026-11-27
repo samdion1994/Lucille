@@ -351,7 +351,7 @@ def test_detects_static_call_nested_inside_not_on_size_error():
 
 
 # lucille.cobol's on_size_error/not_on_size_error attribute name is not
-# guaranteed uniform across statement types by anything lucille mock controls
+# guaranteed uniform across statement types by anything lu mock controls
 # -- ADD's parser class is not SUBTRACT's or COMPUTE's. Verify each of the
 # five arithmetic verbs individually rather than trusting ADD's shape
 # generalizes (code-review follow-up on the 2026-08-10 audit fix).

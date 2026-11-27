@@ -18,7 +18,7 @@ generator would have produced for them:
 
 An argument that is not a data item at all (a literal, a figurative
 constant, `OMITTED`, `LENGTH OF`, `ADDRESS OF`, `FUNCTION ...`) has no
-value to generate: its note is dropped, as lucille cobol 3.1 already does.
+value to generate: its note is dropped, as lu cobol 3.1 already does.
 A reference-modified argument (`WS-KEY(1:4)`), a multi-subscript one, or a
 name the walk finds more than once keeps its note -- no value rather than a
 guessed one. An argument only the program supplies (direction OUT) gets the
@@ -205,7 +205,7 @@ def _call_arguments(
 
 
 def argument_fields(index: Any, text: str) -> list[Any] | None:
-    """The lucille cobol `FieldSpec`s a mock sets for CALL argument `text`,
+    """The lu cobol `FieldSpec`s a mock sets for CALL argument `text`,
     with `column` the reference a MOVE writes and `qualified_name` the
     item's full path; None when the argument cannot be laid out exactly."""
     from lucille.cobol.api import DataGeneratorOptions, flatten_record
@@ -430,7 +430,7 @@ def _add_fields(
             }
             scenario.setdefault("fixtures", []).append(fixture)
         # A CALL fixture's direction is its arguments' (the schema has no
-        # empty value; older lucille cobol left it ""): one more argument
+        # empty value; older lu cobol left it ""): one more argument
         # going another way makes it BIDIRECTIONAL.
         current = fixture.get("direction") or ""
         if not current:
@@ -470,7 +470,7 @@ def _add_stub(
     *,
     outbound: bool,
 ) -> None:
-    """The `stub` expectation lucille cobol writes for a resolved argument."""
+    """The `stub` expectation lu cobol writes for a resolved argument."""
     provenance = argument.provenance or "assumed-bidirectional"
     note = (
         "value supplied by the program under test, not mock-generated "

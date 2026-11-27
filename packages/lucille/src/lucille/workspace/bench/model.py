@@ -1,4 +1,4 @@
-"""Data model for ``lucille bench`` self-benchmark reports."""
+"""Data model for ``lu bench`` self-benchmark reports."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ SCHEMA_VERSION = 1
 
 @dataclass(frozen=True)
 class BenchOptions:
-    """Configuration for one ``lucille bench`` run."""
+    """Configuration for one ``lu bench`` run."""
 
     repo: Path
     jobs: int | None = None

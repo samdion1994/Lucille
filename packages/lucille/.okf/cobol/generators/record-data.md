@@ -663,7 +663,7 @@ continuation line in test fixtures.
 
 Everything above works in **display form** — a CSV cell holds `72436.21`
 whether the field behind it is `PIC 9(7)V99` or `PIC S9(7)V99 COMP-3`. That
-is the right currency for a CSV, and for lucille mock (whose splicer emits `MOVE
+is the right currency for a CSV, and for lu mock (whose splicer emits `MOVE
 <literal> TO <field>` and lets the compiler pack it). It is the wrong currency
 for a **record image**: the actual bytes a program would `READ`, or a dataset
 uploaded to z/OS. `GeneratedDataset.to_records()` / `.write_records()` /

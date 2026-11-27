@@ -7,8 +7,8 @@ Where each kind of documentation lives, so a fact is written down once.
 | Guide | What it covers |
 |---|---|
 | [public-api.md](public-api.md) | What is public and semver-stable (the facade list, stable subpackages, internals), the `ProgramAnalyzer` interface, and moved names |
-| [ai-agents.md](ai-agents.md) | AI coding agents with lucille cobol, lucille jcl and mocky-mock: Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex, which command answers which question, workflows, benchmark results |
-| [mcp-server.md](mcp-server.md) | `lucille mcp`: install, connect a client, every tool and prompt, how to read an answer |
+| [ai-agents.md](ai-agents.md) | AI coding agents with lu cobol, lu jcl and mocky-mock: Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex, which command answers which question, workflows, benchmark results |
+| [mcp-server.md](mcp-server.md) | `lu mcp`: install, connect a client, every tool and prompt, how to read an answer |
 | [project-config.md](project-config.md) | `lucille.toml`: where it is looked for, every key and which subcommands it fills |
 | [ci-lint.md](ci-lint.md) | Linting in CI: many files, `--changed-since`, GitHub annotations, the `line-length` rule, a workflow and pre-commit hooks |
 | [github-action.md](github-action.md) | The COBOL lint GitHub Action (the repository root's `actions/cobol-lint/action.yml`): inputs, new-code vs whole-codebase scope per rule, job summary, SARIF |

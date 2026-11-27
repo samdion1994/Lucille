@@ -1,7 +1,7 @@
 """Boundary coverage: of the program's mockable boundaries, which the suite
 reached, and which of those a VERIFY pins.
 
-`lucille mock run --boundary-coverage FILE` builds the suite with a SITE
+`lu mock run --boundary-coverage FILE` builds the suite with a SITE
 marker on every mocked boundary site (`splicer.naming.site_marker_lines`):
 the first time a case reaches a site it prints `__LUCILLE__ SITE:
 <line>`, parsed into `TestResult.site_hits`. This module sets those hits

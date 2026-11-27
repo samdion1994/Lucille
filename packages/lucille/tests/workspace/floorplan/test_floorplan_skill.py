@@ -25,7 +25,7 @@ def test_frontmatter_names_the_skill() -> None:
 
 def test_every_command_and_flag_exists() -> None:
     text = SKILL.read_text("utf-8")
-    verbs = set(re.findall(r"`lucille floorplan (\w+)", text))
+    verbs = set(re.findall(r"`lu floorplan (\w+)", text))
     assert verbs == {"build", "describe", "serve", "query"}
     flags = set(re.findall(r"`(--[a-z-]+)", text))
     assert flags

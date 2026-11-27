@@ -1,4 +1,4 @@
-# lucille mock — CSV-Sourced `ROWS` for `SQL` and `READ` Mocks
+# lu mock — CSV-Sourced `ROWS` for `SQL` and `READ` Mocks
 
 Date: 2026-07-31
 Status: partially shipped — inline `MOCK READ ... ROWS ( ... )` with an
@@ -51,7 +51,7 @@ today's inline parens) and extends the whole `ROWS` mechanism from
     record dump gains nothing from restating field names that are already
     fixed by the copybook.)
 - CSV auto-typing: cell text is plain data (`SMITH`, `100.00`), not COBOL
-  literal syntax; lucille mock resolves each target field's `PICTURE` and
+  literal syntax; lu mock resolves each target field's `PICTURE` and
   decides bare-vs-quoted, validates the value fits, and fails closed
   instead of reproducing COBOL's native silent-corruption behavior on
   overflow (see CSV Value Typing below — every claim there was verified
@@ -159,7 +159,7 @@ exclusivity just grows a third arm.
 
 **Why the parser stores raw, untyped cell text instead of resolving field
 types itself:** `parse_cut()` takes `.cut` text only — no COBOL AST — and
-that has to stay true, because `lucille mock collect --cut PATH` parses a
+that has to stay true, because `lu mock collect --cut PATH` parses a
 `.cut` file with **no `.cbl` argument at all** (see `.okf/mock/cli.md`). Any
 signature that makes `parse_cut` depend on an AST either breaks `collect`
 or forks its behavior from every other subcommand. So the parser's job
@@ -357,7 +357,7 @@ Each independently testable, in dependency order:
 The biggest remaining ergonomic gap: nothing in this design generates a
 starter CSV. An author still has to already know the SQL cursor's host
 variable names, or the flat file's field count and order, before they can
-fill one in. The natural fix mirrors `lucille mock generate`'s existing
+fill one in. The natural fix mirrors `lu mock generate`'s existing
 pattern (AST introspection → scaffolded starter artifact, today a `.cut`
 file): a companion command that emits a pre-shaped CSV — header row +
 one placeholder data row for `SQL`, one placeholder row (no header) for
@@ -391,7 +391,7 @@ apart. This dependency is *not yet scoped* — no shape, timeline, or
 ## Alternatives considered
 
 - **Threading the COBOL AST directly into `parse_cut()`** so CSV typing
-  could be resolved in one pass — rejected: `lucille mock collect` parses a
+  could be resolved in one pass — rejected: `lu mock collect` parses a
   `.cut` file with no `.cbl` argument at all, so any AST-dependent
   parameter either breaks `collect` or forks parser behavior by caller.
   Confirmed by reading `cli.md`'s subcommand table, not assumed.

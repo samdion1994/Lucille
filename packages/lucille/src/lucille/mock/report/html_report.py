@@ -1,4 +1,4 @@
-"""Render a `lucille mock report` document (report/test_report.py) as one
+"""Render a `lu mock report` document (report/test_report.py) as one
 self-contained HTML page: inline CSS, a few lines of inline JS for the
 case filter, no network fetches, so it opens from disk, from a CI
 artifact, or behind an air gap. Every value from the program, the `.cut`
@@ -205,7 +205,7 @@ _LEVEL_DESCRIPTIONS = {
     "L1": "Passed in a real GnuCOBOL compile and run.",
     "L2": "Asserts something, and the suite's mutation score meets the threshold.",
     "L3": "No high or medium GnuCOBOL vs IBM COBOL risk is reachable from it.",
-    "L4": "Not computed here: needs the same test run on z/OS (lucille mock export).",
+    "L4": "Not computed here: needs the same test run on z/OS (lu mock export).",
 }
 
 
@@ -272,7 +272,7 @@ _CATEGORY_LABEL = {
 # "What to do next" box, so the reader does not have to work it out from
 # the finding's detail.
 _ADVICE = {
-    "refused": "Mock the boundary it names, then run `lucille mock lint` again.",
+    "refused": "Mock the boundary it names, then run `lu mock lint` again.",
     "run-failure": (
         "Fix the error the run reports (often a mock body naming a field the "
         "program does not declare), then run the suite again."
@@ -346,7 +346,7 @@ _GLOSSARY = (
     ),
     (
         "Mutation score",
-        "lucille mock changes the program one small way at a time (a + becomes -, a MOVE is removed) and re-runs the tests. The score is the share of those changes a test noticed.",
+        "lu mock changes the program one small way at a time (a + becomes -, a MOVE is removed) and re-runs the tests. The score is the share of those changes a test noticed.",
     ),
     (
         "Verification level",
@@ -523,7 +523,7 @@ def _next_steps(report: dict[str, Any]) -> str:
         steps.append(
             (
                 "Run the tests to prove them",
-                f"`lucille mock report {program} --cut {cut} {flags}` compiles and runs "
+                f"`lu mock report {program} --cut {cut} {flags}` compiles and runs "
                 "the suite under GnuCOBOL (needs Docker). Until then every test "
                 "stays at L0.",
             )
@@ -552,7 +552,7 @@ def _next_steps(report: dict[str, Any]) -> str:
         return (
             '<div class="next ok"><strong>Nothing urgent.</strong> The suite runs, '
             "checks what it should and catches planted bugs. The remaining step "
-            "is running the same tests on z/OS (level L4, <code>lucille mock export</code>).</div>"
+            "is running the same tests on z/OS (level L4, <code>lu mock export</code>).</div>"
         )
     items = "".join(
         f"<li><strong>{_e(title)}</strong><span>{_md_code(advice)}</span></li>"
@@ -847,7 +847,9 @@ def _boundaries(report: dict[str, Any]) -> str:
         target = f" <code>{_e(b['target'])}</code>" if b["target"] else ""
         if not b["mockable"]:
             state = _pill("warn", "cannot be mocked")
-            who = '<span class="muted">lucille mock cannot stand in for this statement</span>'
+            who = (
+                '<span class="muted">lu mock cannot stand in for this statement</span>'
+            )
         elif b["mockedBy"]:
             state = _pill("ok", f"mocked by {_plural(len(b['mockedBy']), 'test')}")
             who = _names(b["mockedBy"])
@@ -874,7 +876,7 @@ def _boundaries(report: dict[str, Any]) -> str:
 
 def _rules(report: dict[str, Any]) -> str:
     if not report["rulesAvailable"]:
-        return '<p class="empty">Rule extraction needs a newer lucille cobol (BusinessRuleExtractor).</p>'
+        return '<p class="empty">Rule extraction needs a newer lu cobol (BusinessRuleExtractor).</p>'
     rules = report["rules"]
     if not rules:
         return '<p class="empty">No business rules found.</p>'
@@ -1157,7 +1159,7 @@ def _analysis_lint(lint: dict[str, Any]) -> str:
     ]
     more = (
         f'<p class="note">Showing the first {len(lint["findings"])}; run '
-        "<code>lucille cobol lint</code> for the rest.</p>"
+        "<code>lu cobol lint</code> for the rest.</p>"
         if lint["truncated"]
         else ""
     )
@@ -1371,7 +1373,7 @@ def _analysis(report: dict[str, Any]) -> str:
     else:
         drawing = (
             f'<p class="note">{len(graph["nodes"])} paragraphs is too many to draw '
-            "legibly here; <code>lucille cobol analyze program-flow --format mermaid</code> "
+            "legibly here; <code>lu cobol analyze program-flow --format mermaid</code> "
             "draws the whole graph.</p>"
         )
     cycles = "".join(
@@ -1490,7 +1492,7 @@ def _journal(report: dict[str, Any]) -> str:
     if not entries and not problems:
         return (
             '<p class="empty">No assistant journal. The cobol-test skill records its '
-            "decisions with <code>lucille mock journal</code>.</p>"
+            "decisions with <code>lu mock journal</code>.</p>"
         )
     out = []
     for entry in entries:
@@ -1537,7 +1539,7 @@ def _glossary() -> str:
 
 def render_html(report: dict[str, Any], *, standalone: bool = True) -> str:
     """The report as HTML. `standalone` wraps it in a full document (what
-    `lucille mock report -o` writes); without it the result is the title,
+    `lu mock report -o` writes); without it the result is the title,
     style, content and script only, for embedding in a page that supplies
     its own document skeleton."""
     program = report["program"]
@@ -1578,7 +1580,7 @@ def render_html(report: dict[str, Any], *, standalone: bool = True) -> str:
         (
             "h-analysis",
             "Program analysis",
-            "What lucille cobol found about the program itself, independent of "
+            "What lu cobol found about the program itself, independent of "
             "the tests: how risky it is to change, how it is wired together, and "
             "what it touches. Click a panel to open it.",
             _analysis(report),
@@ -1640,7 +1642,7 @@ def render_html(report: dict[str, Any], *, standalone: bool = True) -> str:
 <style>{_CSS}</style>
 <div class="wrap">
 <header>
-  <span class="eyebrow">lucille mock report · {_e(suite)}</span>
+  <span class="eyebrow">lu mock report · {_e(suite)}</span>
   <h1><code>{_e(program["name"])}</code> test report</h1>
   <p class="lede">{_e(_verdict_sentence(report))}</p>
   <div class="meta">{"".join(meta)}</div>
@@ -1648,7 +1650,7 @@ def render_html(report: dict[str, Any], *, standalone: bool = True) -> str:
 </header>
 {_summary_strip(report)}
 {content}
-<footer>Every number on this page comes from a lucille mock or lucille cobol command run against this program; “How the verdict was reached” names each one.</footer>
+<footer>Every number on this page comes from a lu mock or lu cobol command run against this program; “How the verdict was reached” names each one.</footer>
 </div>
 <script>{_JS}</script>
 """

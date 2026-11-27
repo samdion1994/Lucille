@@ -1,6 +1,6 @@
 # The MCP server
 
-`lucille mcp` lets an AI agent ask exact questions about COBOL source:
+`lu mcp` lets an AI agent ask exact questions about COBOL source:
 what a field is and where it is used, what is wrong with a program, what the
 code at a cited line says, and, across the whole workspace, which programs
 call a program and what a copybook or field change reaches. It also extracts
@@ -27,7 +27,7 @@ lucille.asm are part of the same distribution. See
 Claude Code:
 
 ```bash
-claude mcp add cobol -- lucille mcp --root /path/to/checkout
+claude mcp add cobol -- lu mcp --root /path/to/checkout
 ```
 
 Or install the plugin, which adds this server (run through `uvx`, with the
@@ -41,7 +41,7 @@ Or install the plugin, which adds this server (run through `uvx`, with the
 GitHub Copilot CLI:
 
 ```bash
-copilot mcp add cobol -- lucille mcp --root /path/to/checkout
+copilot mcp add cobol -- lu mcp --root /path/to/checkout
 ```
 
 Or install the Copilot plugin, which adds this server and the skills
@@ -59,7 +59,7 @@ too; the Copilot CLI's `.github/mcp.json`; Claude desktop's `claude_desktop_conf
   "mcpServers": {
     "cobol": {
       "type": "stdio",
-      "command": "lucille",
+      "command": "lu",
       "args": ["mcp", "--root", "/path/to/checkout"]
     }
   }
@@ -76,7 +76,7 @@ instead, and can pass `"--root", "${workspaceFolder}"`.
 | `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core` and `edit` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
 | `--max-answer-bytes N` | 24000 | Size budget of one tool result; `0` turns it off. See [Reading an answer](#reading-an-answer). |
 | `--workers N` | CPUs, at most 8 | Processes that parse the root for the cross-program answers; `1` parses in the server itself. |
-| `--cache-dir DIR` | the facts folder of the per-user state layout (`lucille cache info` lists it) | Where what each program gave is kept between starts, one SQLite file per root, written a row per changed file. It is only ever read from a directory you chose, never from under the root. |
+| `--cache-dir DIR` | the facts folder of the per-user state layout (`lu cache info` lists it) | Where what each program gave is kept between starts, one SQLite file per root, written a row per changed file. It is only ever read from a directory you chose, never from under the root. |
 | `--no-disk-cache` | | Keep that in memory only: every start parses the whole root. |
 | `--no-warm-up` | | Do not parse the root at start; the first cross-program question does it. |
 | `--max-file-bytes N` | `lucille.toml`'s `limits.max_file_bytes`, else 16 MiB | Never parse a program larger than N bytes on disk: a tool call on it fails, and the cross-program answers list it as failed. `0` turns it off. |
@@ -169,7 +169,7 @@ out: start the server with `--tools core,data` (or `all`) to offer them.
 | `business_rules(file, program?, kind?, procedure?, include_technical?, limit?)` | "What business rules does this program implement?" Every IF / EVALUATE / SEARCH as a decision table (one branch per condition, with the actions it runs and their lines), promoted to a `validation` when a branch rejects input, and paragraph-level arithmetic as a `calculation` with its formula. Each rule has its inputs and outputs, the conditions that guard it (`guards`), the branches elsewhere that PERFORM its paragraph (`reached_via`) and why it was classified as it was; level-88 names it tests are spelled out under `condition_names`. File status, end-of-file and SQLCODE / EIB checks are counted but left out unless `include_technical` is true. `kind` and `procedure` narrow the list; the `summary` always counts the whole program. |
 | `diff_programs(old_file, new_file, old_program?, new_program?, category?, rename_threshold?, limit?)` | "What changed between these two versions?" The behaviour, not the lines: PROGRAM-ID and USING interface, files (organization, keys, status), data items (PICTURE, USAGE, VALUE, OCCURS, REDEFINES, level-88 values, field order with the byte offsets before and after), paragraphs added, removed, renamed (by body similarity, `rename_threshold`) or moved, and changed statements (PERFORM and CALL targets, MOVE targets, conditions). Each side is cited in its own file. Reformatting, comments and sequence numbers are no change. |
 | `decode_record(copybook, data_file?, record?, view?, skip?, max_records?, fields?, charset?, endian?, record_format?, record_separator?, record_length?, limit?)` | "What does this record image say?" Reads a data file under the root through a copybook's (or a program's) byte layout: the fields with offsets once, then each record's values, with bytes that do not decode as their PICTURE reported per record under `errors`. COMP-3, binary, zoned and signed fields, ASCII or EBCDIC, fixed or RDW-framed variable records. `charset`, `endian`, `record_format` and `record_separator` default to `lucille.toml`'s `data:` section. Pages of 10 records (`max_records`, `skip`, and `next` says where the next page starts); each call reads at most 16 MiB: fixed-length records with no separator are paged by seeking, so any page is reachable; any other framing is walked from the front, so records past the first 16 MiB are out of reach and the caveats say so. `view` reads the same bytes through a REDEFINES overlay; without `data_file`, the answer is the layout and its views alone. |
-| `gen_fixtures(file, program?, mode?, seed?, rows?, scenario?, limit?)` | "Give me test data for this program." The `gen-fixtures` bundle, inline: scenarios (`happy`: one; `branches`: one per reachable branch arm; `all`: those plus empty-input, error-status and boundary-value scenarios), each with the values every mocked boundary supplies (file records as `columns` and `rows`, CALL parameters, SQL rows, CICS data, FILE STATUS / SQLCODE) and the expectations to assert (`call_count`, constant-folded `field_equals`). A branch scenario carries a `verification` saying whether its own data reaches the branch it is named for, and `arm_coverage` lists every arm no scenario reaches, with the reason. Deterministic: the seed defaults to `lucille.toml`'s `seed`, else 0. `rows` (default 3) is per READ / FETCH sequence. `lucille cobol generate fixtures` writes the full bundle to disk. |
+| `gen_fixtures(file, program?, mode?, seed?, rows?, scenario?, limit?)` | "Give me test data for this program." The `gen-fixtures` bundle, inline: scenarios (`happy`: one; `branches`: one per reachable branch arm; `all`: those plus empty-input, error-status and boundary-value scenarios), each with the values every mocked boundary supplies (file records as `columns` and `rows`, CALL parameters, SQL rows, CICS data, FILE STATUS / SQLCODE) and the expectations to assert (`call_count`, constant-folded `field_equals`). A branch scenario carries a `verification` saying whether its own data reaches the branch it is named for, and `arm_coverage` lists every arm no scenario reaches, with the reason. Deterministic: the seed defaults to `lucille.toml`'s `seed`, else 0. `rows` (default 3) is per READ / FETCH sequence. `lu cobol generate fixtures` writes the full bundle to disk. |
 
 `gen_fixtures` searches `lucille.toml`'s `callee_path` for the programs a CALL
 names, to read their USING parameters; a callee directory outside the root
@@ -323,9 +323,9 @@ plugin's hooks give. `auto` offers them.
 
 | Tool | Ask it |
 |---|---|
-| `check_changes(files?, since?, report_all?, limit?)` | "Did my edit break anything?" `lucille cobol check edits`: the references an edit broke (an undeclared name, a COPY, CALL, `PGM=` or PROC with nothing to resolve to) in each changed program, copybook, JCL or PROC, and in every program or job that reads a changed copybook or runs a changed program. Inside git only findings new since HEAD (or since the merge base with `since`) are listed, unless `report_all`; with no `files`, what git reports changed. An empty `findings` list means nothing broke. |
-| `unused_code(path?, limit?)` | "What can I delete?" `lucille cobol analyze unused`: copybooks no program COPYs and programs nothing CALLs, LINKs or XCTLs, under `path` (default the whole root). With `lucille.jcl`, the JCL folders under it are read so a program a job step runs is not listed (`jcl_entry_points`). The caveats say what no file here can show (a CICS transaction, a scheduler). |
-| `ask(question, max_lines?)` | "If `IN-COST` of `BATCH.ACCT.DAILY` changes, which report fields change?" `lucille ask`: the command the question needs (value reach from an input dataset, change scope for a widening, offsets, dead code, a dataset's job lineage), run, with its output under `ran`. An empty `ran` means the question names no field, dataset or program declared here. |
+| `check_changes(files?, since?, report_all?, limit?)` | "Did my edit break anything?" `lu cobol check edits`: the references an edit broke (an undeclared name, a COPY, CALL, `PGM=` or PROC with nothing to resolve to) in each changed program, copybook, JCL or PROC, and in every program or job that reads a changed copybook or runs a changed program. Inside git only findings new since HEAD (or since the merge base with `since`) are listed, unless `report_all`; with no `files`, what git reports changed. An empty `findings` list means nothing broke. |
+| `unused_code(path?, limit?)` | "What can I delete?" `lu cobol analyze unused`: copybooks no program COPYs and programs nothing CALLs, LINKs or XCTLs, under `path` (default the whole root). With `lucille.jcl`, the JCL folders under it are read so a program a job step runs is not listed (`jcl_entry_points`). The caveats say what no file here can show (a CICS transaction, a scheduler). |
+| `ask(question, max_lines?)` | "If `IN-COST` of `BATCH.ACCT.DAILY` changes, which report fields change?" `lu ask`: the command the question needs (value reach from an input dataset, change scope for a widening, offsets, dead code, a dataset's job lineage), run, with its output under `ran`. An empty `ran` means the question names no field, dataset or program declared here. |
 
 ## Reading an answer
 
@@ -415,11 +415,11 @@ tool's arguments as positionals and flags, `--root DIR` for the workspace
 (default: the current directory) and `--copybook-path DIR`, and prints a
 text rendering of the answer; `--json` prints the tool's own result,
 without the server's answer-size budget or next-call hints. They share the
-facts cache with `lucille mcp` (`--cache-dir`, `--no-disk-cache`).
+facts cache with `lu mcp` (`--cache-dir`, `--no-disk-cache`).
 
 ```bash
-lucille cobol analyze slice src/ACCTUPD.cbl BALANCE --forward
-lucille cobol analyze where-from CUST-BAL src/ACCTUPD.cbl --depth 1 --json
+lu cobol analyze slice src/ACCTUPD.cbl BALANCE --forward
+lu cobol analyze where-from CUST-BAL src/ACCTUPD.cbl --depth 1 --json
 ```
 
 ## Design

@@ -1,4 +1,4 @@
-"""Helpers shared by more than one `lucille mock` subcommand: argument
+"""Helpers shared by more than one `lu mock` subcommand: argument
 and config resolution (`_resolve_program_and_cut`, `_apply_config_to_args`),
 report-file writing, and the console notes generate/run/debug/export all
 print. The driver-insertion splice lives in `splicer.insertion`."""
@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from lucille.mock.project.config import MockConfig
 
-#: `lucille mock job` / `lucille mock app run`: the verdict is neither passed nor
+#: `lu mock job` / `lu mock app run`: the verdict is neither passed nor
 #: failed (``incomplete``: a gap, an abend). Mock's own exit code beside the
 #: shared ``OK`` / ``FINDINGS`` / ``USAGE`` of :mod:`lucille.core.exit_codes`;
 #: documented in ``.okf/mock/cli.md`` ("Exit 0 / 1 / 3").
 INCOMPLETE = 3
 
-#: `lucille mock affected --hook`: new failures. A Claude Code hook that exits 2
+#: `lu mock affected --hook`: new failures. A Claude Code hook that exits 2
 #: has its stderr shown to the agent, so this is the hook protocol's code, not
 #: a usage error (same value as ``lucille.core.exit_codes.USAGE``).
 HOOK_FEEDBACK = 2
@@ -63,7 +63,7 @@ def _resolve_program_and_cut(
     program_arg = getattr(args, "program", None)
     cut_arg = getattr(args, "cut", None)
     if program_arg and program_arg.lower().endswith(".cut") and cut_arg is None:
-        # `lucille mock mutate PROG.cut`: the suite in the program's place, as
+        # `lu mock mutate PROG.cut`: the suite in the program's place, as
         # `run` already accepts. Take it as --cut and infer the program,
         # rather than "no .cut file found for PROG.cut".
         cut_arg, program_arg = program_arg, None
@@ -168,7 +168,7 @@ def _with_copybook_aliases(paths: list[str], config: MockConfig) -> list[str]:
         # Aliasing is a convenience: a copylib that cannot be staged
         # leaves the search exactly as configured, and a member it would
         # have supplied still fails with the usual not-found hint.
-        print(f"lucille mock: could not stage copybook aliases: {exc}", file=sys.stderr)
+        print(f"lu mock: could not stage copybook aliases: {exc}", file=sys.stderr)
         return paths
     if staged is None or str(staged) in paths:
         return paths
@@ -178,7 +178,7 @@ def _with_copybook_aliases(paths: list[str], config: MockConfig) -> list[str]:
 def _check_rows_non_negative(command: str, rows: int | None) -> bool:
     """Flag-only validation for `--rows N`, shared by `fixtures` and
     `generate` (built together in this PR). `DataGeneratorOptions.
-    __post_init__` (lucille cobol) already rejects a negative `rows` with
+    __post_init__` (lu cobol) already rejects a negative `rows` with
     `ValueError("rows must be non-negative")`, but that isn't good enough
     here on its own: `_cmd_fixtures` constructs `DataGeneratorOptions`
     outside any try/except (a negative value would crash with a raw
@@ -189,9 +189,7 @@ def _check_rows_non_negative(command: str, rows: int | None) -> bool:
     called at the same point (right after the input-file check, before
     any file parsing or generator construction)."""
     if rows is not None and rows < 0:
-        print(
-            f"lucille mock {command}: --rows must be >= 0, got {rows}", file=sys.stderr
-        )
+        print(f"lu mock {command}: --rows must be >= 0, got {rows}", file=sys.stderr)
         return False
     return True
 
@@ -215,7 +213,7 @@ def _write_report_file(command: str, flag: str, target: str, content: str) -> bo
         path.write_text(content, encoding="utf-8", newline="\n")
     except OSError as exc:
         print(
-            f"lucille mock {command}: could not write {flag} to {target}: {exc}",
+            f"lu mock {command}: could not write {flag} to {target}: {exc}",
             file=sys.stderr,
         )
         return False
@@ -247,8 +245,8 @@ def _save_result(
         )
     except OSError as exc:
         print(
-            f"lucille mock {command}: could not save the {kind} result for "
-            f"'lucille mock report' to reuse: {exc}",
+            f"lu mock {command}: could not save the {kind} result for "
+            f"'lu mock report' to reuse: {exc}",
             file=sys.stderr,
         )
 
@@ -290,7 +288,7 @@ def _warn_asserting_nothing(command: str, cut_text: str, *, stubs_count: bool) -
         return 0
     what = "no EXPECT, VERIFY or STUB EXPECT" if stubs_count else "no EXPECT or VERIFY"
     print(
-        f"lucille mock {command}: warning: {len(empty)} test case(s) assert "
+        f"lu mock {command}: warning: {len(empty)} test case(s) assert "
         f"nothing ({what}), so they pass whatever the program does -- add an "
         f"EXPECT on what each one writes:"
     )
@@ -340,7 +338,7 @@ def _print_linkage_neutralization(
             f"WORKING-STORAGE ({item_names})"
         )
     print(
-        f"lucille mock {command}: {action} -- the driver never binds LINKAGE "
+        f"lu mock {command}: {action} -- the driver never binds LINKAGE "
         f"SECTION storage, so this program's default entry gets real, "
         f"addressable storage instead"
     )
@@ -348,7 +346,7 @@ def _print_linkage_neutralization(
         targets = ", ".join(sorted({site.item_name for site in address_of}))
         verb = "redirected" if applied else "will redirect"
         print(
-            f"lucille mock {command}: {verb} {len(address_of)} "
+            f"lu mock {command}: {verb} {len(address_of)} "
             f"`SET ADDRESS OF` target(s) ({targets}) to a discarded scratch "
             f"pointer -- once folded into WORKING-STORAGE those items own "
             f"real storage, which GnuCOBOL will not let a program rebind"
@@ -357,7 +355,7 @@ def _print_linkage_neutralization(
     if applied and rebindings:
         names = ", ".join(r.item_name for r in rebindings)
         print(
-            f"lucille mock {command}: kept `SET ADDRESS OF` on {names} as a real "
+            f"lu mock {command}: kept `SET ADDRESS OF` on {names} as a real "
             f"rebind (BASED, over its own storage at the start of each case) "
             f"-- every address it is set to is one the program itself takes"
         )
@@ -390,7 +388,7 @@ def _print_cics_eib_synthesis(command: str, plan: Any, applied: bool) -> None:
             )
         field_kind = "EIB" if block == "DFHEIBLK" else "DIB"
         print(
-            f"lucille mock {command}: {action} -- no {kind} translator runs in "
+            f"lu mock {command}: {action} -- no {kind} translator runs in "
             f"this pipeline, so this program's undeclared {field_kind} field "
             f"references get real, addressable storage instead"
         )
@@ -455,7 +453,7 @@ def _report_unsupported_boundaries(
     terminator_findings = [relabel(finding) for finding in terminator_findings]
     if findings:
         print(
-            f"lucille mock {command}: {len(findings)} boundary point(s) detected "
+            f"lu mock {command}: {len(findings)} boundary point(s) detected "
             f"that are not mockable (test cases reaching them will be "
             f"refused):"
         )
@@ -463,7 +461,7 @@ def _report_unsupported_boundaries(
             print(f"  - {finding}")
     if terminator_findings:
         print(
-            f"lucille mock {command}: {len(terminator_findings)} STOP RUN/GOBACK "
+            f"lu mock {command}: {len(terminator_findings)} STOP RUN/GOBACK "
             f"site(s) detected -- whether a test case reaching one is "
             f"refused depends on how it's reached; see "
             f"design/mock/2026-07-08-goback-stop-run-support-design.md:"
@@ -497,7 +495,7 @@ def _report_broken_claims(command: str, broken_claims: int) -> bool:
     if not broken_claims:
         return False
     print(
-        f"lucille mock {command}: {broken_claims} .cut file(s) name a PROGRAM "
+        f"lu mock {command}: {broken_claims} .cut file(s) name a PROGRAM "
         f"that does not exist -- failing"
     )
     return True

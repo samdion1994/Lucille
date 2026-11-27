@@ -1,25 +1,25 @@
-"""Where lucille mock keeps the files it writes for one suite.
+"""Where lu mock keeps the files it writes for one suite.
 
 Every artifact a command writes for a `.cut` suite goes into one folder,
 `.lucille/`, next to the `.cut`, named `<cut stem>.<kind>` (issue #353):
 
-    tests/.lucille/ORDRPROC.report.html     lucille mock report
-    tests/.lucille/ORDRPROC.report.json     lucille mock report --json-report
-    tests/.lucille/ORDRPROC.run.json        lucille mock run (whole suite)
-    tests/.lucille/ORDRPROC.coverage.json   lucille mock run --coverage
-    tests/.lucille/ORDRPROC.mutation.json   lucille mock mutate
-    tests/.lucille/ORDRPROC.journal.jsonl   lucille mock journal
+    tests/.lucille/ORDRPROC.report.html     lu mock report
+    tests/.lucille/ORDRPROC.report.json     lu mock report --json-report
+    tests/.lucille/ORDRPROC.run.json        lu mock run (whole suite)
+    tests/.lucille/ORDRPROC.coverage.json   lu mock run --coverage
+    tests/.lucille/ORDRPROC.mutation.json   lu mock mutate
+    tests/.lucille/ORDRPROC.journal.jsonl   lu mock journal
     tests/.lucille/ORDRPROC.inputs.json     what each result was computed from
 
 Keyed by the `.cut`'s stem rather than the program's, because a program
 can have several suites (`PROG.cut`, `PROG.batch.cut`), and every one of
-these files describes one suite. `lucille mock clean` removes them.
+these files describes one suite. `lu mock clean` removes them.
 
 `run`, `coverage` and `mutation` results are saved automatically so that
 `report --execute --mutate` can reuse them instead of compiling and running
 everything a second time (issue #352). `inputs.json` records a fingerprint
 of what each one was computed from -- the program, the suite, the
-copybook directories and the lucille mock version -- and a saved result is
+copybook directories and the lu mock version -- and a saved result is
 reused only while that fingerprint still matches.
 """
 
@@ -228,7 +228,7 @@ def fresh_result(
     copybook_paths: list[str] | None,
 ) -> tuple[Path, str] | None:
     """(path, when it was written) for a saved result still computed from
-    exactly the current program, suite, copybooks and lucille mock version,
+    exactly the current program, suite, copybooks and lu mock version,
     or None."""
     path = artifact_path(cut_path, kind)
     stamp = _read_inputs(cut_path).get(kind)

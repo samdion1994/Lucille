@@ -99,7 +99,7 @@ doesn't.
 ## Debugging with `--trace`
 
 ```bash
-lucille mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut \
+lu mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut \
     --case "region 1 divides evenly and clears the alert threshold" --trace
 ```
 
@@ -138,5 +138,5 @@ what tells you it ran.
 ## Run it
 
 ```bash
-lucille mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut
+lu mock run examples/regnavg/REGNAVG.cbl --cut examples/regnavg/REGNAVG.cut
 ```

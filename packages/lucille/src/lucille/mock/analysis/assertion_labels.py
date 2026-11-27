@@ -2,7 +2,7 @@
 
 An `EXPECT`/`VERIFY` is only as good as the reason its value is the right
 one. Two reasons are worth telling apart, and the `cobol-test` skill (and
-`lucille mock report`) asks for them to be written down as a comment line
+`lu mock report`) asks for them to be written down as a comment line
 directly above the assertions they cover:
 
     *> INTENT: BR-003 orders over 1000.00 get 5% off (ORDRPROC.cbl:212)
@@ -70,9 +70,7 @@ _RULE_ID_RE = re.compile(r"\bBR-\d+\b", re.IGNORECASE)
 # The comment line `--record-expectations` writes above the EXPECTs it
 # recorded (see report/record_rewrite.py), so recorded values are labelled
 # without anyone having to remember to.
-RECORDED_LABEL = (
-    "*> CHARACTERIZATION: recorded by lucille mock run --record-expectations"
-)
+RECORDED_LABEL = "*> CHARACTERIZATION: recorded by lu mock run --record-expectations"
 
 
 @dataclass

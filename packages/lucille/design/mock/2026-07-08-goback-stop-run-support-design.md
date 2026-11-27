@@ -272,7 +272,7 @@ worked-example note updated once `ACCTPRG` is re-targeted.
   `"Unparsed tokens starting at 'VARYING' ... content dropped from the
   AST"` warning for this shape, and `check_whole_program` refuses any
   program with a parse warning (`PARSE_WARNING`) before
-  `find_terminator_plans` ever runs (confirmed via `lucille mock run`
+  `find_terminator_plans` ever runs (confirmed via `lu mock run`
   end-to-end: exit 1, `refused (PARSE_WARNING): ... Unparsed tokens
   starting at 'VARYING'`). This is a real but *accidental* safety net --
   if lucille.cobol is ever fixed to parse out-of-line `VARYING` without

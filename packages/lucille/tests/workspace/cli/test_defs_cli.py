@@ -1,4 +1,4 @@
-"""Tests for the `lucille defs` command.
+"""Tests for the `lu defs` command.
 
 The definition parsers themselves are covered in tests/defs/, and the
 definition flags of `check dclgen` and `analyze ims-dli` in

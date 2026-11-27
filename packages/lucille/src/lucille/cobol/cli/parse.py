@@ -1,4 +1,4 @@
-"""The `lucille cobol` entry point: builds the top-level parser and dispatches
+"""The `lu cobol` entry point: builds the top-level parser and dispatches
 to the subcommands in `cli/commands/`."""
 
 from __future__ import annotations
@@ -111,9 +111,9 @@ _SUBCOMMANDS = frozenset(
 # -- Top-level parser with subcommands ----------------------------------------
 
 #: The program name in usage and help lines.
-PROG = "lucille cobol"
+PROG = "lu cobol"
 #: Usage names of subcommands for :func:`main`
-#: (``{"dead-code": "lucille cobol analyze dead-code"}``), so a help screen shows
+#: (``{"dead-code": "lu cobol analyze dead-code"}``), so a help screen shows
 #: the command the user typed. The ``lucille`` controller sets it around a call;
 #: :func:`lucille.cobol.api.main` passes the names to :func:`run` instead.
 PROG_NAMES: dict[str, str] = {}
@@ -134,7 +134,7 @@ CommandBuilder = Callable[[_help.Subparsers], None]
 
 #: The places in this parser that ``lucille.workspace`` fills
 #: (:func:`lucille.workspace.api.cobol_commands`): the question commands,
-#: ``jcl`` (``lucille jcl analyze programs``), ``defs``, ``ask`` and ``init``.
+#: ``jcl`` (``lu jcl analyze programs``), ``defs``, ``ask`` and ``init``.
 #: cobol keeps their names (verbs, help groups, output formats, the
 #: ``lucille.toml`` rules) but not their code: they compose COBOL with the other
 #: languages, and cobol sits below the workspace layer.
@@ -143,7 +143,7 @@ COMMAND_SLOTS = ("questions", "jcl", "defs", "ask", "init")
 
 def _default_commands() -> Mapping[str, CommandBuilder]:
     """The slot builders when the caller gave none (``python -m lucille.cobol``,
-    which the agent tools and ``lucille ask`` run as a child, or a direct call
+    which the agent tools and ``lu ask`` run as a child, or a direct call
     of :func:`lucille.cobol.api.main`): loaded by name, because cobol may not
     import ``lucille.workspace``. The ``lucille`` controller passes them, so the
     import graph of the ``lucille`` command shows the dependency."""
@@ -314,8 +314,8 @@ def _warn_missing_search_dirs(args: argparse.Namespace, config: ProjectConfig) -
 def _reject_mistyped_command(word: str) -> None:
     """Exit 2 when *word* reads as a typo of a command, not a file name.
 
-    The legacy ``lucille cobol FILE`` form means any unknown first word is
-    taken as a source file, so ``lucille cobol dead-cod x.cbl`` used to say
+    The legacy ``lu cobol FILE`` form means any unknown first word is
+    taken as a source file, so ``lu cobol dead-cod x.cbl`` used to say
     "File not found: dead-cod". A word that exists on disk, or has a path
     separator or an extension, is still a file.
     """
@@ -326,7 +326,7 @@ def _reject_mistyped_command(word: str) -> None:
         return
     print(
         f"error: unknown command '{word}' (did you mean '{suggestion}'?)\n"
-        "Run 'lucille cobol --help' to list every command.",
+        "Run 'lu cobol --help' to list every command.",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -360,7 +360,7 @@ def run(
         _config_fail(str(exc), argv)
 
     if not argv:
-        # A bare `lucille cobol` used to fall through to `parse` and print
+        # A bare `lu cobol` used to fall through to `parse` and print
         # only "the following arguments are required: file". Show the grouped
         # command overview instead; still a usage error (exit 2).
         build_parser().print_help()
@@ -379,7 +379,7 @@ def run(
     args = parser.parse_args(argv)
 
     # Loaded even when nothing is found (an all-default ProjectConfig), so
-    # `lucille config` can report the "no file anywhere" case, and so a
+    # `lu config` can report the "no file anywhere" case, and so a
     # malformed file is an error naming it rather than a silent fallback.
     if config_disabled:
         config = ProjectConfig()

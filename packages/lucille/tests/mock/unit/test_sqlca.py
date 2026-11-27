@@ -6,7 +6,7 @@ from lucille.cobol.api import CopyStatementLexer
 from lucille.mock.splicer.sqlca import transform_data_division_exec
 from tests.cobol._builders import FAIL_FAST, parse
 
-#: lucille cobol expands ``EXEC SQL INCLUDE`` itself from 2026-09-15 on
+#: lu cobol expands ``EXEC SQL INCLUDE`` itself from 2026-09-15 on
 #: (``CopyStatementLexer(sql_include=True)``); see the nested-INCLUDE test.
 PARSER_EXPANDS_SQL_INCLUDE = (
     "sql_include" in inspect.signature(CopyStatementLexer.__init__).parameters
@@ -326,9 +326,9 @@ def test_include_member_with_embedded_declare_table_is_commented_out(tmp_path):
 def test_nested_include_inside_resolved_member(tmp_path):
     """A resolved member that itself says ``EXEC SQL INCLUDE INNER``.
 
-    On a lucille cobol that expands EXEC SQL INCLUDE (2026-09-15+), the
+    On a lu cobol that expands EXEC SQL INCLUDE (2026-09-15+), the
     expander inlines INNER while resolving OUTER -- the member content
-    lucille mock gets back already holds INNER-FIELD and nothing nested is
+    lu mock gets back already holds INNER-FIELD and nothing nested is
     left to refuse. On an older release only one level resolves here, and
     the nested INCLUDE is refused rather than silently left as an EXEC SQL
     block cobc cannot compile.
@@ -414,7 +414,7 @@ def test_148_the_generated_sqlca_is_reset_between_cases() -> None:
 # Regression: bug hunt round 12.
 
 
-# --- EXEC SQL INCLUDE of a copybook lucille cobol refuses to expand --------
+# --- EXEC SQL INCLUDE of a copybook lu cobol refuses to expand --------
 
 
 def test_circular_sql_include_member_refuses_instead_of_raising(tmp_path):

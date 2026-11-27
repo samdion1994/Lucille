@@ -1,6 +1,6 @@
 """Broad-corpus complement to `test_fixture_bundle_contract.py`: for every
 `examples/*/` program that qualifies (see `EXAMPLE_PROGRAMS` below), the
-(category, key) set the lucille cobol fixture bundle references must be a
+(category, key) set the lu cobol fixture bundle references must be a
 SUBSET of the (category, key) set `mock_surface.analyze()` finds -- pins
 the upstream Phase 8 design requirement that a bundle never names a
 boundary lucille mock's own walk doesn't also see.

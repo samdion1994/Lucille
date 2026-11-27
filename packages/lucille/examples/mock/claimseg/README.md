@@ -43,5 +43,5 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lucille mock run examples/claimseg/CLAIMSEG.cbl --cut examples/claimseg/CLAIMSEG.cut
+lu mock run examples/claimseg/CLAIMSEG.cbl --cut examples/claimseg/CLAIMSEG.cut
 ```

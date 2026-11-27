@@ -145,10 +145,10 @@ in that image. Re-run both on the real Debian image before merging.
 - Integration tests: the integration tier (real GnuCOBOL) is not run in
   CI and the toolchain image could not be built where this was written.
   Generated shapes are pinned by `tests/mock/unit/test_suite_hooks.py` and
-  checked by `lucille mock export` output; run `python -m pytest
+  checked by `lu mock export` output; run `python -m pytest
   tests/integration` locally before relying on it.
 - Restoring OCCURS ... DEPENDING ON groups.
-- Hook steps in `lucille mock generate --fill` (fill only edits TESTCASEs).
+- Hook steps in `lu mock generate --fill` (fill only edits TESTCASEs).
 - IMSMPP's plain (placeholder) scaffold times out under `run`: its
   `CBLTDLI` mock never returns the `QC` status that ends the message
   loop, the known limit of placeholder bodies. `generate --with-data`

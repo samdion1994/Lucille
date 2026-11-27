@@ -1,4 +1,4 @@
-"""`lucille mock datasets` and `app init`'s outside inputs: records built from
+"""`lu mock datasets` and `app init`'s outside inputs: records built from
 the copybooks that map each file, through lucille cobol's fixture scenarios
 (`lucille.mock.jobstream.datasets`). No compile: `generate --real-files` only
 writes data."""

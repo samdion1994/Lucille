@@ -2,8 +2,8 @@
 ``show`` and ``path``.
 
 A port of floorplan's ``graph-query.js`` (the viewer keeps its own copy),
-for the agent that answers the map's Ask bar (``lucille floorplan query``),
-for ``lucille floorplan serve`` and for the MCP server. Item ids: ``n:<node
+for the agent that answers the map's Ask bar (``lu floorplan query``),
+for ``lu floorplan serve`` and for the MCP server. Item ids: ``n:<node
 id>``, ``f:<member path>``, ``r:<transaction index>``, ``s:<path>#<n>``.
 :func:`norm_id` also takes a bare path, a node id or ``TRAN <id>``.
 """
@@ -530,7 +530,7 @@ class GraphQuery:
         kind: str | None = None,
         limit: int | None = None,
     ) -> Any:
-        """One query by name, as ``lucille floorplan query`` and the MCP tool
+        """One query by name, as ``lu floorplan query`` and the MCP tool
         take it."""
         if command == "overview":
             return self.overview()
@@ -691,7 +691,7 @@ def ask_instructions(
     graph: dict[str, Any], command: str, facts: str = "", audience: str = ""
 ) -> str:
     """The system prompt for a question asked from the map; *command* runs
-    ``lucille floorplan query`` on this map; *facts* is what the scan says
+    ``lu floorplan query`` on this map; *facts* is what the scan says
     about the names the question spells; *audience* is the map's mode,
     which sets the wording (:data:`READERS`)."""
     return "\n".join(

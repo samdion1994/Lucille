@@ -1,4 +1,4 @@
-"""design/mock/2026-09-15-doctor-command-design.md: lucille mock doctor. Mocks
+"""design/mock/2026-09-15-doctor-command-design.md: lu mock doctor. Mocks
 runtime.status.probe() so these never touch Docker."""
 
 import json
@@ -99,7 +99,7 @@ def test_format_doctor_text_reports_ready(monkeypatch):
     monkeypatch.setattr(status, "probe", lambda: _fake_toolchain(ready=True))
     report = doctor_mod.gather_full_status()
     text = doctor_mod.format_doctor_text(report)
-    assert "lucille mock doctor: ready." in text
+    assert "lu mock doctor: ready." in text
 
 
 def test_format_doctor_text_reports_not_ready(monkeypatch):
@@ -153,7 +153,7 @@ def test_doctor_works_when_docker_binary_is_entirely_absent(monkeypatch):
 
 
 def test_gather_full_status_warn_only_is_still_ready(monkeypatch):
-    """A stopped container is a WARN `lucille mock setup` / the next `run`
+    """A stopped container is a WARN `lu mock setup` / the next `run`
     sorts out on its own -- not a failure (design doc: WARN -> exit 0)."""
     checks = (
         status.Check("daemon", "Docker daemon", status.OK, "reachable"),

@@ -1,9 +1,9 @@
 """Behaviour baselines: record what a suite's program sends out, compare later.
 
-`lucille mock run --record-baseline FILE` writes one JSON document per suite
+`lu mock run --record-baseline FILE` writes one JSON document per suite
 run: for each test case, every mocked boundary it reached in order, the
 bytes of each value it sent there, the program's own DISPLAY output and
-the RETURN-CODE it ended with (`splicer.behaviour`). `lucille mock run
+the RETURN-CODE it ended with (`splicer.behaviour`). `lu mock run
 --baseline FILE` runs the suite the same way and compares each case with
 the recorded one.
 
@@ -107,11 +107,11 @@ def load_baseline(path: Path) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BaselineError(f"cannot read baseline {path}: {exc}") from exc
     if not isinstance(document, dict) or document.get("format") != FORMAT:
-        raise BaselineError(f"{path} is not a lucille mock baseline")
+        raise BaselineError(f"{path} is not a lu mock baseline")
     if document.get("version") not in READABLE_VERSIONS:
         raise BaselineError(
             f"{path} is baseline version {document.get('version')!r}; this "
-            f"lucille mock reads versions {', '.join(map(str, READABLE_VERSIONS))}"
+            f"lu mock reads versions {', '.join(map(str, READABLE_VERSIONS))}"
         )
     if not isinstance(document.get("cases"), list):
         raise BaselineError(f"{path} has no cases list")

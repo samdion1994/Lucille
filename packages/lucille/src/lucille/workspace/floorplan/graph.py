@@ -875,7 +875,7 @@ def _what_it_does(graph: dict[str, Any], files: list[ScanFile]) -> str:
         parts.append(f"{jobs} batch job{'s' if jobs != 1 else ''}")
     said = " and ".join(parts) or "No screens or jobs"
     if not areas:
-        return f"{said}, mapped from a lucille scan. {graph['project']['summary']}"
+        return f"{said}, mapped from a lu scan. {graph['project']['summary']}"
     listed = ", ".join(areas[:-1]) + f" and {areas[-1]}" if len(areas) > 1 else areas[0]
     return (
         f"{said}. The work falls into {len(areas)} business areas: {listed}. "
@@ -893,7 +893,7 @@ def _project(scan: ScanData, files: list[ScanFile]) -> dict[str, Any]:
     jobs = [f.path for f in files if f.kind == "job"]
     return {
         "name": name,
-        "summary": f"{listed or 'No members'}, mapped from a lucille scan.",
+        "summary": f"{listed or 'No members'}, mapped from a lu scan.",
         "entrypoints": jobs[:10],
     }
 

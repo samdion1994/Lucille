@@ -1,4 +1,4 @@
-"""End-to-end proof for `lucille mock run --record-expectations`: a
+"""End-to-end proof for `lu mock run --record-expectations`: a
 `*> STUB EXPECT` comment becomes a real `EXPECT` line after a real
 GnuCOBOL compile-and-run, the rewrite is idempotent on a second pass (the
 "golden re-run drift test" design/mock/2026-08-04-record-expectations-design.md's

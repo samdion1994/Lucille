@@ -1,4 +1,4 @@
-"""First-run friendliness of the lucille jcl CLI: help, typos, --format."""
+"""First-run friendliness of the lu jcl CLI: help, typos, --format."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ class TestHelp:
     def test_bare_invocation_prints_queries_and_exits_2(self, capsys):
         assert main([]) == 2
         out = capsys.readouterr().out
-        assert "usage: lucille jcl FILE [QUERY ...] [options]" in out
+        assert "usage: lu jcl FILE [QUERY ...] [options]" in out
         assert "queries (the words after FILE):" in out
         assert "exit codes:" in out
 

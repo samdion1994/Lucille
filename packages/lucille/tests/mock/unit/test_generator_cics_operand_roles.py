@@ -1,6 +1,6 @@
 """Issue #222: a generated CICS mock writes only the operands the command
 returns (INTO, SET, RESP, RESP2, a READ's LENGTH/RIDFLD, ...), never the
-ones it reads (FROM, a WRITE's RIDFLD). lucille cobol lays out every
+ones it reads (FROM, a WRITE's RIDFLD). lu cobol lays out every
 resolved operand of a BIDIRECTIONAL EXEC CICS boundary, so the scaffold
 used to overwrite the record the program had just built for `WRITE ...
 FROM(rec)` and the message for `SEND TEXT FROM(msg)` with random text."""

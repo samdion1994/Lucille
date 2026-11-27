@@ -1,13 +1,13 @@
 """
-Read JCL through the ``lucille jcl`` package and shape it for this toolchain.
+Read JCL through the ``lu jcl`` package and shape it for this toolchain.
 
 ``lucille.cobol.jcl`` used to carry its own card scanner and statement parser.
 It now delegates every JCL decision -- continuation, in-stream data, symbolic
 parameters, procedure expansion, overrides -- to ``lucille.jcl`` (the sibling
-``lucille jcl`` package, part of the lucille distribution),
+``lu jcl`` package, part of the lucille distribution),
 and only converts its ``Job`` model into the
 :class:`~lucille.cobol.jcl.models.JclParseResult` shape the rest of this library
-and the ``lucille jcl analyze programs`` subcommand consume.
+and the ``lu jcl analyze programs`` subcommand consume.
 
 What this module adds on top of ``lucille.jcl``:
 

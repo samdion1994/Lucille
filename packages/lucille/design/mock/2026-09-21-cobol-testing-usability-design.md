@@ -1,4 +1,4 @@
-# Making lucille mock easy: the first ten minutes with a real COBOL program (2026-09-21)
+# Making lu mock easy: the first ten minutes with a real COBOL program (2026-09-21)
 
 ## Problem
 
@@ -33,8 +33,8 @@ after the first program.
 
 ## Method
 
-Everything below was reproduced on this tree at `0706c39`, lucille mock
-`0.8.0`, published `lucille cobol 1.8.4`, **no Docker daemon** -- so this
+Everything below was reproduced on this tree at `0706c39`, lu mock
+`0.8.0`, published `lu cobol 1.8.4`, **no Docker daemon** -- so this
 covers `generate`/`init`/`lint` (the on-ramp) and not the console report
 of a real `run`. Commands are quoted inline so each claim is checkable.
 
@@ -43,7 +43,7 @@ of a real `run`. Commands are quoted inline so each claim is checkable.
 ### 1. The one-click path still emits a suite with zero assertions (HIGH)
 
 ```
-$ lucille mock generate LOANPMT.cbl -o plain.cut
+$ lu mock generate LOANPMT.cbl -o plain.cut
 $ grep -c '^TESTCASE' plain.cut        -> 7
 $ grep -c '^\s*\(EXPECT\|VERIFY\)' plain.cut -> 0
 ```
@@ -80,7 +80,7 @@ loop, not a new generator.
 ### 3. `--scenarios all` names branches it does not drive (HIGH)
 
 ```
-$ lucille mock generate LOANPMT.cbl --with-data --scenarios all -o all.cut
+$ lu mock generate LOANPMT.cbl --with-data --scenarios all -o all.cut
 TESTCASE "2400-CHECK-LATE-FEE: THEN"    -> MOVE -291 TO HV-DAYS-PAST-DUE
 TESTCASE "2400-CHECK-LATE-FEE: ELSE"    -> (same block, different random values)
 ```
@@ -141,7 +141,7 @@ and one they delete.
 ### 6. Refusal line numbers are not line numbers in the user's file (HIGH)
 
 ```
-$ lucille mock lint examples/real-world/ACCTMNT/ACCTMNT.cbl --cut .../ACCTMNT.cut
+$ lu mock lint examples/real-world/ACCTMNT/ACCTMNT.cbl --cut .../ACCTMNT.cut
 refused (UNMOCKED_FILE_OP): CLOSE boundary at line 565 (paragraph '3000-FINALIZE', ...)
 $ wc -l ACCTMNT.cbl   -> 431        # 3000-FINALIZE is at line 413
 ```
@@ -179,7 +179,7 @@ produces a green test that mocks its way past a control-flow bug.
 When the path leaves the PERFORMed paragraph by fall-through or `GO TO`,
 say so and lead with the `THRU` remedy; keep the `MOCK` snippet as the
 secondary option. This is the single highest-value line of text in the
-tool: it is where a user decides whether lucille mock is telling them
+tool: it is where a user decides whether lu mock is telling them
 something true about their program.
 
 ### 8. Messages written for the maintainer, not the user (MEDIUM)
@@ -200,7 +200,7 @@ One unedited `init` run on a shipped example prints:
   source has no space: `LOANPMT.cbl:11`).
 
 **Fix.** One pass over user-facing strings: internals behind `--verbose`,
-doc references as `lucille mock explain <topic>` rather than repo paths,
+doc references as `lu mock explain <topic>` rather than repo paths,
 `1 TIME`/`n TIMES`, fix the normalizer's `.` spacing, and shorten SQL
 match keys to `<VERB> <TABLE>` with a disambiguating suffix only when two
 sites collide.
@@ -226,7 +226,7 @@ are done.
 
 ### 10. Docker is the wall before any of the above (MEDIUM, adoption-gating)
 
-`lucille mock setup` builds `debian:trixie-slim` + `apt-get install gnucobol`
+`lu mock setup` builds `debian:trixie-slim` + `apt-get install gnucobol`
 locally (`src/lucille/mock/runtime/docker/Dockerfile`), and the runtime shells
 out to a hardcoded `"docker"` binary at six sites in
 `src/lucille/mock/runtime/docker_toolchain.py`. The target audience is
@@ -245,7 +245,7 @@ for air-gapped sites. None of this changes the sandbox model.
 Linting all 43 example/fixture pairs in the repo:
 
 ```
-5 of 43 pairs fail `lucille mock lint` today:
+5 of 43 pairs fail `lu mock lint` today:
   examples/nist-cobol85/IC101A          UNMOCKED_FILE_OP + UNSUPPORTED_TERMINATOR_LAYOUT
   examples/real-world/ACCTMNT           UNMOCKED_FILE_OP  (fall-through, finding 7)
   examples/real-world/ACHPROC           UNMOCKED_SQL
@@ -259,7 +259,7 @@ examples are the onboarding path; a user who follows the README into
 `examples/mock/real-world/` meets a refusal in 4 of its 17 programs on
 their first command.
 
-**Fix.** A `lint-examples` CI job: `lucille mock lint` over every pair,
+**Fix.** A `lint-examples` CI job: `lu mock lint` over every pair,
 Docker-free, ~40 seconds, red when an example stops passing its own
 static gate. Then repair the five (four are finding 7's fall-through
 shape and want `THRU`, not more mocks).

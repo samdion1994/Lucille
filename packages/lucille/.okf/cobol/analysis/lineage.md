@@ -1,7 +1,7 @@
 ---
 type: Module
 title: Field Lineage
-description: Field-level data lineage -- FieldFlowAnalyzer (field_lineage.py, one program's value-flow graph between data items and ports), LineageGraph (lineage_graph.py, cross-program joins through datasets, CALL arguments and DB2 columns, impact queries), FieldWideningAnalyzer (field_widening.py, what a PICTURE change truncates or misaligns), lineage_jcl.py (DD bindings from lucille jcl jobs) and _sql_flow.py (embedded SQL host variable <-> column flows).
+description: Field-level data lineage -- FieldFlowAnalyzer (field_lineage.py, one program's value-flow graph between data items and ports), LineageGraph (lineage_graph.py, cross-program joins through datasets, CALL arguments and DB2 columns, impact queries), FieldWideningAnalyzer (field_widening.py, what a PICTURE change truncates or misaligns), lineage_jcl.py (DD bindings from lu jcl jobs) and _sql_flow.py (embedded SQL host variable <-> column flows).
 tags: [analysis, field-lineage, lineage-graph, impact, widening, jcl, sql-flow, ports]
 timestamp: 2026-10-16T00:00:00Z
 ---
@@ -447,7 +447,7 @@ Tests: `tests/cobol/unit/analysis/test_field_widening.py`,
 ## Bindings from JCL
 
 **Bindings (`lineage_jcl.py`).** `bindings_from_jobs(jobs)` turns
-**lucille jcl** `Job`s (duck-typed; lucille jcl is imported, statically, only
+**lu jcl** `Job`s (duck-typed; lu jcl is imported, statically, only
 in `jobs_from_sources`)
 into bindings and pass-throughs: DFSORT/ICEMAN/SYNCSORT (`SORTIN*` ->
 `SORTOUT` + `OUTFIL FNAMES` + `OUTFIL FILES=nn` as DD `SORTOFnn`; a
@@ -466,7 +466,7 @@ A
 blank-named DD continues the concatenation of the DD before it (`_named`);
 `DD DUMMY` / `DSN=NULLFILE` bind nothing (`_dataset`); `DSN=*.STEP.DD`
 referbacks resolve to the earlier step's dataset
-(`lucille.jcl.api.resolve_dataset_reference`, the rule lucille jcl uses: the
+(`lucille.jcl.api.resolve_dataset_reference`, the rule lu jcl uses: the
 current step's PROC-invocation prefix + the referback first, so an in-PROC
 `*.S1.DD` from `RUNA.S2` is `RUNA.S1` even when the job has a step `S1`;
 then the full path, so `*.RUNB.S1.DD` works from outside; never the last

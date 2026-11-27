@@ -1,4 +1,4 @@
-"""`lucille mock dependencies`: what a program depends on, and what may stay real.
+"""`lu mock dependencies`: what a program depends on, and what may stay real.
 
 One entry per decidable thing (a CALLed program, a file, an EXEC SQL / CICS /
 DLI statement, a console ACCEPT), folded from the boundary sites
@@ -19,7 +19,7 @@ from lucille.core.exit_codes import FINDINGS, OK
 from lucille.mock.cli._args import add_copybook_path, add_format
 from lucille.mock.cli._common import _apply_config_to_args, _check_input_files, _layout
 
-#: `lucille mock dependencies --json`'s document version.
+#: `lu mock dependencies --json`'s document version.
 DEPENDENCIES_VERSION = 1
 
 
@@ -31,7 +31,7 @@ def _cmd_dependencies(args: argparse.Namespace) -> int:
     if args.json and not source_path.is_file():
         emit({"version": DEPENDENCIES_VERSION, "error": f"no such file: {source_path}"})
         return FINDINGS
-    if not _check_input_files("lucille mock dependencies", source_path):
+    if not _check_input_files("lu mock dependencies", source_path):
         return FINDINGS
     # The generate command repeats the copybook folders given here (generate
     # reads the project config itself): what the config adds is not one.
@@ -45,7 +45,7 @@ def _cmd_dependencies(args: argparse.Namespace) -> int:
         if args.json:
             emit({"version": DEPENDENCIES_VERSION, "error": str(exc)})
         else:
-            print(f"lucille mock dependencies: {source_path}: {exc}")
+            print(f"lu mock dependencies: {source_path}: {exc}")
         return FINDINGS
     document = dependencies_document(
         source_path, ast, surface, origin_line, args, given
@@ -150,7 +150,7 @@ def generate_command(
     real_files: list[str],
     copybook_flags: list[str],
 ) -> list[str]:
-    """The `lucille mock generate` argv (after `lucille`) that keeps
+    """The `lu mock generate` argv (after `lucille`) that keeps
     *real_programs* (paths relative to the program's folder) and
     *real_files* real and mocks the rest, finding the copybooks with
     *copybook_flags* (`--copybook-path DIR`, ... as `dependencies` got them)."""
@@ -231,7 +231,7 @@ def _print_text(document: dict[str, Any]) -> None:
         if real
         else "generate (every dependency is mocked)"
     )
-    print("  lucille " + " ".join(_quoted(arg) for arg in document["command"]))
+    print("  lu " + " ".join(_quoted(arg) for arg in document["command"]))
 
 
 def _entry_line(entry: dict[str, Any], folder: Path) -> str:
@@ -274,7 +274,7 @@ def _quoted(arg: str) -> str:
 def register_dependencies(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock dependencies` to the top-level parser."""
+    """Add `lu mock dependencies` to the top-level parser."""
     parser = subparsers.add_parser(
         "dependencies",
         help=(
@@ -286,7 +286,7 @@ def register_dependencies(
             "statements: the CALLed program (with its source when found beside "
             "the program or under the project's source root), each file (its "
             "organization, DD name and operations), each EXEC SQL / CICS / DLI "
-            "statement and each console ACCEPT. The last line is the `lucille "
+            "statement and each console ACCEPT. The last line is the `lu "
             "mock generate` command that keeps every dependency that can be "
             "real (--real SUB.cbl, --real-file FD) real and mocks the rest."
         ),

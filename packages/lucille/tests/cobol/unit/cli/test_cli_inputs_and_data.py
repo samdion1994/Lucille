@@ -1,4 +1,4 @@
-"""lucille cobol: error hints, directory arguments, DD map filters and generated data."""
+"""lu cobol: error hints, directory arguments, DD map filters and generated data."""
 
 import csv
 import io
@@ -34,7 +34,7 @@ def _run_3(
     src.write_text(BAD)
     out = tmp_path / "out.json"
     monkeypatch.setattr(
-        sys, "argv", ["lucille cobol", "parse", str(src), *flags, "-o", str(out)]
+        sys, "argv", ["lu cobol", "parse", str(src), *flags, "-o", str(out)]
     )
     with pytest.raises(SystemExit) as exc:
         main()
@@ -107,7 +107,7 @@ def test_double_star_glob_skips_directories_issue_737(tmp_path: Path) -> None:
 
 
 class TestJclDdMapProgramFilter:
-    """8. ``lucille jcl analyze programs --dd-map --program NAME`` ignored ``--program``
+    """8. ``lu jcl analyze programs --dd-map --program NAME`` ignored ``--program``
     and listed every step's DDs; 9. an omitted positional sub-parameter
     (``DISP=(OLD,,DELETE)``) was dropped from ``positional``, shifting the
     abnormal disposition into the normal slot (pinned in test_jcl.py)."""
@@ -125,7 +125,7 @@ class TestJclDdMapProgramFilter:
         path = tmp_path / "j.jcl"
         path.write_text(self.JCL)
         monkeypatch.setattr(
-            "sys.argv", ["lucille cobol", "jcl", str(path), "--dd-map", *extra]
+            "sys.argv", ["lu cobol", "jcl", str(path), "--dd-map", *extra]
         )
         try:
             main()
@@ -204,7 +204,7 @@ def _run_5(argv: list[str]) -> None:
     import sys
 
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         cli_main()
     except SystemExit as exc:
@@ -291,7 +291,7 @@ class TestSameSeedSameValues:
 
 def _run_6(argv: list[str]) -> int:
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         cli_main()
     except SystemExit as exc:

@@ -61,7 +61,7 @@ def _fixed(code: str, tail: str = "") -> str:
 
 
 def _run(*argv: str) -> None:
-    with patch("sys.argv", ["lucille cobol", "lint", *argv]):
+    with patch("sys.argv", ["lu cobol", "lint", *argv]):
         main()
 
 
@@ -615,10 +615,10 @@ class TestPreCommitHooks:
         text = (Path(__file__).parents[6] / ".pre-commit-hooks.yaml").read_text()
         assert "- id: cobol-lint\n" in text
         assert "- id: cobol-lint-changed\n" in text
-        assert "entry: lucille cobol lint --format text --changed-since HEAD" in text
-        assert "entry: lucille cobol check edits\n" in text
+        assert "entry: lu cobol lint --format text --changed-since HEAD" in text
+        assert "entry: lu cobol check edits\n" in text
         assert "- id: jcl-lint\n" in text
-        assert "entry: lucille jcl lint\n" in text
+        assert "entry: lu jcl lint\n" in text
         # Each hook installs the distribution from the tagged checkout.
         assert text.count("additional_dependencies: [./packages/lucille]") == 4
 

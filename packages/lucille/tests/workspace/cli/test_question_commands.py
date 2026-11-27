@@ -30,7 +30,7 @@ QUIET = ["--no-disk-cache", "--workers", "1"]
 
 
 def _question(argv: list[str], *flags: str) -> int:
-    """``lucille cobol analyze <question>`` for *argv* (``[question, *args]``)."""
+    """``lu cobol analyze <question>`` for *argv* (``[question, *args]``)."""
     return lucille_main(["cobol", "analyze", argv[0], *flags, *argv[1:]])
 
 

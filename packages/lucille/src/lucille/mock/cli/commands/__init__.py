@@ -1,4 +1,4 @@
-"""One module per `lucille mock` subcommand (or tight family of them).
+"""One module per `lu mock` subcommand (or tight family of them).
 
 Each exposes its `_cmd_*` handler(s) and, next to each, the
 `register_<name>(subparsers)` that adds its subparser and flags;

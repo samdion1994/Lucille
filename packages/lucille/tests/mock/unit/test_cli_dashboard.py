@@ -1,4 +1,4 @@
-"""Tests for `lucille mock dashboard`'s CLI wiring."""
+"""Tests for `lu mock dashboard`'s CLI wiring."""
 
 import subprocess
 import sys
@@ -44,7 +44,7 @@ def test_port_in_use_reports_cleanly_instead_of_raising(capsys):
 
 
 def test_building_the_parser_does_not_import_the_docker_toolchain():
-    """`lucille mock --help` must stay fast and daemon-free: every heavy
+    """`lu mock --help` must stay fast and daemon-free: every heavy
     import is deferred into a _cmd_* body. Adding `dashboard` regressed
     this once -- its port default was read from web.server at parser-build
     time, which pulls in docker_toolchain and its Dockerfile read."""

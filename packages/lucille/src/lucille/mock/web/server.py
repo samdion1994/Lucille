@@ -1,11 +1,11 @@
-"""Loopback-only HTTP server behind `lucille mock dashboard`.
+"""Loopback-only HTTP server behind `lu mock dashboard`.
 
 The page itself is static assets (plain HTML/CSS/JS, no build step); this
 server exists solely because a browser cannot ask Docker anything on its
 own. It serves those assets plus:
 
 * `GET /api/status` -- the read-only toolchain probe the page polls.
-* `GET /api/reports` and `GET /reports/<path>` -- the `lucille mock report`
+* `GET /api/reports` and `GET /reports/<path>` -- the `lu mock report`
   HTML pages found under the dashboard's reports root (web/reports.py).
 * `GET /api/plugin` and `POST /api/plugin/install` -- verify, and install,
   the cobol-testing skills for Claude Code and GitHub Copilot
@@ -322,8 +322,8 @@ def serve(
     root = (reports_root or Path.cwd()).resolve()
     httpd.reports_root = root  # type: ignore[attr-defined]
     url = f"http://{HOST}:{httpd.server_address[1]}/"
-    print(f"lucille mock dashboard: serving {url} (Ctrl-C to stop)")
-    print(f"lucille mock dashboard: test reports from {root}")
+    print(f"lu mock dashboard: serving {url} (Ctrl-C to stop)")
+    print(f"lu mock dashboard: test reports from {root}")
     # The socket is already bound and listening, so a browser that beats
     # serve_forever() to the punch just waits in the accept backlog.
     if open_browser:
@@ -331,6 +331,6 @@ def serve(
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nlucille mock dashboard: stopped")
+        print("\nlu mock dashboard: stopped")
     finally:
         httpd.server_close()

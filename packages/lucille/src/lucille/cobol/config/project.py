@@ -1,7 +1,7 @@
 """The COBOL settings of the project config: ``[cobol]`` in ``lucille.toml``.
 
 One file at the root of a project, read by every lucille tool -- ``lucille
-cobol`` (here), ``lucille mock`` (via `load_project_config`), and the COBOL
+cobol`` (here), ``lu mock`` (via `load_project_config`), and the COBOL
 Analyzer VS Code extension. A shop states its copybook directories, source
 format, dialect and record encoding **once** instead of repeating them on
 every invocation and in every editor's settings. Discovery is
@@ -54,7 +54,7 @@ is ``copybook_path`` in ``[cobol.project]``). Unknown keys are **rejected**,
 not ignored: a typo'd ``copybook-paths`` that quietly did nothing would be a
 config the user believes is in effect and isn't. ``analyzer`` is the
 exception -- its contents are validated by the extension and carried here
-verbatim. ``lucille mock``'s settings are the ``[mock]`` table, read by
+verbatim. ``lu mock``'s settings are the ``[mock]`` table, read by
 `lucille.mock.project.config`.
 """
 
@@ -169,13 +169,13 @@ class ProjectConfig:
 
     ``source is None`` is the "no config file anywhere" case -- distinct
     from a file that exists and sets nothing, which matters to
-    ``lucille config``'s provenance reporting.
+    ``lu config``'s provenance reporting.
     """
 
     source: Path | None = None
     version: int = SCHEMA_VERSION
     # Directories, already resolved against the config file's own directory
-    # (not the cwd) -- a `lucille cobol lint` run from a subdirectory must
+    # (not the cwd) -- a `lu cobol lint` run from a subdirectory must
     # search the same copybook libraries as one run from the project root.
     copybook_path: tuple[str, ...] = ()
     callee_path: tuple[str, ...] = ()
@@ -662,7 +662,7 @@ def load_project_config(
     from ``start_dir``.
 
     ``path`` loads exactly that file instead of searching -- what
-    ``lucille cobol --config FILE`` passes, and what the VS Code extension
+    ``lu cobol --config FILE`` passes, and what the VS Code extension
     uses, since it spawns the CLI with no cwd of its own and an upward walk
     from the extension host's cwd would find the wrong file or none at all.
     A ``path`` that does not exist is an error; a *search* that finds
@@ -674,7 +674,7 @@ def load_project_config(
             raise ConfigError(f"config file not found: {source}")
         if source.name in LEGACY_FILES:
             raise ConfigError(
-                f"{source} is no longer read; run `lucille config migrate` in "
+                f"{source} is no longer read; run `lu config migrate` in "
                 f"{source.parent} to move its settings into {CONFIG_FILE}"
             )
         return _load_file(source)

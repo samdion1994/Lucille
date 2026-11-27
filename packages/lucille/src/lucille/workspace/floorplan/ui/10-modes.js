@@ -2,7 +2,7 @@
 // data in plain names, and the business rules (20-rules.js); Developer shows members, technical
 // detail, what each program calls, copies and reads or writes with its lines, its cyclomatic
 // complexity (rules.py), and Health; Architect opens the big-picture board (15-architect.js).
-// The mode the map was built with (graph.meta.mode, `lucille floorplan build --mode`) opens first; each
+// The mode the map was built with (graph.meta.mode, `lu floorplan build --mode`) opens first; each
 // viewer's last choice is kept in this browser. Other extensions read window.ZL_MODE() and listen for
 // the window event 'zl-mode'. Talks to the viewer through window.Floorplan and the ZL_* hooks page.py
 // puts in it (technical detail, hidden top-level parts, the Ask bar's audience).

@@ -52,7 +52,7 @@ MEMBER_WARNING = re.compile(
 
 
 def _cli(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
-    with patch("sys.argv", ["lucille cobol", "--no-config", *argv]):
+    with patch("sys.argv", ["lu cobol", "--no-config", *argv]):
         main()
     captured = capsys.readouterr()
     return captured.out, captured.err

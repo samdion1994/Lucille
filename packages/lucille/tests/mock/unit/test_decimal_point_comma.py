@@ -1,6 +1,6 @@
 """Issue #230: under `SPECIAL-NAMES. DECIMAL-POINT IS COMMA.` a numeric
 literal is written `1,25` and `1.25` is the literal 1 followed by a
-sentence period. Every numeric literal lucille mock writes -- the reset
+sentence period. Every numeric literal lu mock writes -- the reset
 paragraph, a scaffold's mock bodies, a recorded EXPECT golden -- must use
 the comma, or the program stops compiling under test."""
 

@@ -1,4 +1,4 @@
-"""``floorplan_map``: look things up in the map ``lucille floorplan build``
+"""``floorplan_map``: look things up in the map ``lu floorplan build``
 wrote (``<root>/floorplan/graph.json``), as the map's own Ask bar does."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from lucille.workspace.floorplan.query import GraphQuery, QueryError, load_graph
 from ..envelope import Response, ToolError, clamp_limit
 from .common import BaseTools
 
-#: The map folder under the root, as ``lucille floorplan build`` writes it.
+#: The map folder under the root, as ``lu floorplan build`` writes it.
 MAP_DIR = "floorplan"
 
 
@@ -36,7 +36,7 @@ class MapTools(BaseTools):
         file = map_path(self.workspace.root)
         if not file.is_file():
             raise ToolError(
-                f"no map at {MAP_DIR}/graph.json: run lucille floorplan build on the root"
+                f"no map at {MAP_DIR}/graph.json: run lu floorplan build on the root"
             )
         args = {"find": [query or ""], "show": [id or ""], "path": [id or "", to or ""]}
         try:

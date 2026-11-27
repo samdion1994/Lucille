@@ -266,7 +266,7 @@ PROC_JOB = """\
 
 
 def _main(monkeypatch, *argv: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", "--no-config", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", "--no-config", *argv])
     main()
 
 

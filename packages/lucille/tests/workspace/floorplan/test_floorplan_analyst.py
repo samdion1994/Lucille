@@ -1,4 +1,4 @@
-"""lucille floorplan for an analyst: members named by their header comments,
+"""lu floorplan for an analyst: members named by their header comments,
 business areas on the first screen, a journey for every screen and job, the
 screens menu's data, the tour, and the page's mainframe wording."""
 

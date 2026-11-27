@@ -1,4 +1,4 @@
-"""lucille.mock.report.journal and `lucille mock journal`."""
+"""lucille.mock.report.journal and `lu mock journal`."""
 
 import json
 from datetime import UTC, datetime
@@ -31,9 +31,7 @@ def test_append_writes_one_json_line_per_entry(tmp_path):
     path = tmp_path / "j.jsonl"
     now = datetime(2026, 10, 4, 13, 0, tzinfo=UTC)
     append_entry(path, step="plan", summary="s1", now=now, decision="why")
-    append_entry(
-        path, step="run", summary="s2", status="warn", command="lucille mock run"
-    )
+    append_entry(path, step="run", summary="s2", status="warn", command="lu mock run")
     lines = path.read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[0]) == {
         "time": "2026-10-04T13:00:00Z",
@@ -42,7 +40,7 @@ def test_append_writes_one_json_line_per_entry(tmp_path):
         "summary": "s1",
         "decision": "why",
     }
-    assert json.loads(lines[1])["command"] == "lucille mock run"
+    assert json.loads(lines[1])["command"] == "lu mock run"
 
 
 def test_unknown_status_and_empty_text_are_refused(tmp_path):

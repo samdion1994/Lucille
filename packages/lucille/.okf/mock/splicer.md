@@ -11,7 +11,7 @@ timestamp: 2026-11-24T17:00:00Z
 The splicer is the codegen back-end: it takes a `MockSurface` (boundary
 sites found by [analysis](analysis.md)'s `mock_surface`) plus a parsed
 `MockTestSuite` ([dsl](dsl.md)) and produces the final COBOL text that
-`lucille mock run`/`lucille mock generate` compiles with GnuCOBOL. Everything it
+`lu mock run`/`lu mock generate` compiles with GnuCOBOL. Everything it
 edits is **lucille.cobol's normalized free-form text**
 (`lucille.cobol.preprocess.normalize_fixed_format` output), never the
 original file — `SourceLocation.line` values from the AST are indexed into
@@ -750,7 +750,7 @@ plus `UT-SAVE-STATE` / `UT-RESTORE-STATE` bodies, and one problem per
 item it can't copy exactly (`engine.checks` step 10 turns them into
 `UNSAVABLE_BEFORE_ALL_STATE`). The driver runs reset, BEFORE-ALL steps,
 save once; each case runs reset then restore -- the reset still handles
-harness fields and captures. The blocks lucille mock synthesizes after
+harness fields and captures. The blocks lu mock synthesizes after
 parsing -- `DFHEIBLK`, `DLIDIB` (`cics_eib`) and the generated `SQLCA`
 (`sqlca`) -- are snapshotted too, as group byte copies sized from
 `SYNTHESIZED_GROUP_BYTES` (`engine.checks._synthesized_groups` decides which
@@ -780,7 +780,7 @@ reset line per top-level (level `01` **or** `77`) WORKING-STORAGE item —
 `77`s are standalone items just like `01`s and would leak state if
 skipped.
 
-**`DECIMAL-POINT IS COMMA` (issue #230).** lucille cobol hands `VALUE 1,25`
+**`DECIMAL-POINT IS COMMA` (issue #230).** lu cobol hands `VALUE 1,25`
 back as `1.25`, which under that clause is the literal 1 and a sentence
 period. `reset_move_lines` passes every line through
 `lucille.mock._decimal.localize_move_line` when `decimal_point_is_comma(program)`
@@ -1546,7 +1546,7 @@ left draft:**
    GO TO the per-site loop can't resolve.
 
 The same review also caught a fourth `find_terminator_plans` call site
-(`mutation/runner.py`, backing `lucille mock mutate`) that was never wired
+(`mutation/runner.py`, backing `lu mock mutate`) that was never wired
 up to compute or pass `goto_exit_plans` -- fixed the same way as
 `run`/`debug`/`export`. See
 `design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md`'s
@@ -1823,7 +1823,7 @@ defensive check; the refusal gate is expected to have already refused
   SECTION (the first record of each FD -- the others share its storage),
   WORKING-STORAGE and LOCAL-STORAGE.
 - **SQLCA (#148).** `sqlca.sqlca_reset_lines` adds `INITIALIZE SQLCA` plus
-  the SQLCAID/SQLCABC eye-catchers to the reset when lucille mock generated
+  the SQLCAID/SQLCABC eye-catchers to the reset when lu mock generated
   the SQLCA, so one case's SQLCODE no longer leaks into the next.
 - **READ ... INTO / WRITE ... FROM (#149).** `analysis/io_copy.py`: the
   dispatch block moves the FROM item to the record before the body, and
@@ -1873,7 +1873,7 @@ compares `differs`. `V3_EVENT_PREFIXES` names these events for the version-1
 and version-2 comparisons. A batch keyed READ's RECORD KEY is still not
 recorded.
 
-## `record_targets` — `lucille mock run --record-expectations` (2026-08-04)
+## `record_targets` — `lu mock run --record-expectations` (2026-08-04)
 
 `build_driver` takes an optional fourth parameter,
 `record_targets: dict[int, list[str]] | None` (case index -> data-names),

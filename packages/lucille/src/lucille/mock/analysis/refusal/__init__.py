@@ -9,7 +9,7 @@ lucille.cobol's ProgramFlowAnalyzer -- because that keeps this module's
 correctness checkable against the same small set of verified attributes
 (CobolParagraph.statements, CobolParagraph.location.line,
 PerformStatement.target_paragraph, PerformStatement.thru_paragraph,
-GoStatement.target_paragraphs) the rest of lucille mock already depends on.
+GoStatement.target_paragraphs) the rest of lu mock already depends on.
 A CALL is a leaf: it is never traversed into, since the called program's
 source isn't part of this compilation unit.
 
@@ -125,7 +125,7 @@ capture -- identifier-carrying dynamic CALLs are mockable via
 MOCK CALL <identifier>, see design/mock/2026-07-06-dynamic-call-mocks-design.md)
 and UNSUPPORTED_SORT_MERGE (now only for a SORT/MERGE mixing a USING/
 GIVING file with an INPUT/OUTPUT PROCEDURE on the other side -- that
-shape touches a physical file lucille mock cannot seed/read AND runs a
+shape touches a physical file lu mock cannot seed/read AND runs a
 procedure whose other logic a whole-statement mock would silently skip,
 so it stays unsupported. Two other SORT/MERGE shapes are NOT refused
 here: a plain-file-form SORT/MERGE -- `USING ... GIVING ...`, no
@@ -199,7 +199,7 @@ meaning "treat every paragraph as executable" -- whenever any case's BFS
 reports any flow refusal (an untrusted reachable set must not waive
 anything). Why an unexecuted paragraph's incomplete AST is harmless: the
 dropped/missing content still sits verbatim in the source GnuCOBOL
-compiles (lucille mock splices raw text, not the AST), no splice is ever
+compiles (lu mock splices raw text, not the AST), no splice is ever
 derived from statements inside it, edges FROM it cannot fire at runtime
 because the paragraph never runs, and edges TO content the parser lost
 are unresolvable names that refuse (UNRESOLVED_FLOW_TARGET /

@@ -1,15 +1,15 @@
-# `lucille cobol check`
+# `lu cobol check`
 
 Checks that report problems a compiler would not catch.
 
 [Back to the COBOL index](README.md) · [All commands](../README.md)
 
-## `lucille cobol check recursion`
+## `lu cobol check recursion`
 
 Finds `PERFORM`/`GO TO` cycles and self-calling `CALL`s that could loop forever.
 
 ```bash
-lucille cobol check recursion tests/cobol/samples/lineage/WRITER.cbl
+lu cobol check recursion tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Output:**
@@ -27,12 +27,12 @@ lucille cobol check recursion tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol check move-types`
+## `lu cobol check move-types`
 
 Checks that the source and target of each `MOVE` are compatible kinds of data (for example, text moved into a number).
 
 ```bash
-lucille cobol check move-types tests/cobol/samples/lineage/WRITER.cbl
+lu cobol check move-types tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 35-38:
@@ -59,12 +59,12 @@ lucille cobol check move-types tests/cobol/samples/lineage/WRITER.cbl
 }
 ```
 
-## `lucille cobol check linkage`
+## `lu cobol check linkage`
 
 Checks the `LINKAGE SECTION` items against the `USING` lists of `CALL` and `ENTRY`.
 
 ```bash
-lucille cobol check linkage tests/cobol/samples/lineage/SUBPGM.cbl
+lu cobol check linkage tests/cobol/samples/lineage/SUBPGM.cbl
 ```
 
 **Input:** [`tests/cobol/samples/lineage/SUBPGM.cbl`](../../tests/cobol/samples/lineage/SUBPGM.cbl), lines 6-11:
@@ -101,12 +101,12 @@ lucille cobol check linkage tests/cobol/samples/lineage/SUBPGM.cbl
 }
 ```
 
-## `lucille cobol check sql-cics`
+## `lu cobol check sql-cics`
 
 Lints embedded SQL and CICS: unchecked `SQLCODE`, SQL built by joining strings, hard-coded credentials, CICS commands with no `RESP`.
 
 ```bash
-lucille cobol check sql-cics examples/mock/custprog/CUSTPROG.cbl --copybook-path examples/mock/custprog/copybooks
+lu cobol check sql-cics examples/mock/custprog/CUSTPROG.cbl --copybook-path examples/mock/custprog/copybooks
 ```
 
 **Output:**
@@ -133,12 +133,12 @@ lucille cobol check sql-cics examples/mock/custprog/CUSTPROG.cbl --copybook-path
 ...
 ```
 
-## `lucille cobol check dclgen`
+## `lu cobol check dclgen`
 
 Cross-checks SQL host variables against the DCLGEN table columns they bind to (type, length, sign, null indicator).
 
 ```bash
-lucille cobol check dclgen examples/mock/custprog/CUSTPROG.cbl --copybook-path examples/mock/custprog/copybooks
+lu cobol check dclgen examples/mock/custprog/CUSTPROG.cbl --copybook-path examples/mock/custprog/copybooks
 ```
 
 **Output:**
@@ -165,12 +165,12 @@ lucille cobol check dclgen examples/mock/custprog/CUSTPROG.cbl --copybook-path e
 ...
 ```
 
-## `lucille cobol check calls`
+## `lu cobol check calls`
 
 Checks every `CALL` against the program it reaches, across files: argument count, `BY VALUE`/`BY REFERENCE`, lengths and `RETURNING`.
 
 ```bash
-lucille cobol check calls tests/cobol/samples/lineage
+lu cobol check calls tests/cobol/samples/lineage
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 40:
@@ -209,12 +209,12 @@ lucille cobol check calls tests/cobol/samples/lineage
 ...
 ```
 
-## `lucille cobol check edits`
+## `lu cobol check edits`
 
 After an edit, finds the references it broke: missing copybooks, undefined names, `CALL` mismatches, missing PROCs and DDs.
 
 ```bash
-lucille cobol check edits tests/cobol/samples/lineage/WRITER.cbl --all --root tests/cobol/samples/lineage
+lu cobol check edits tests/cobol/samples/lineage/WRITER.cbl --all --root tests/cobol/samples/lineage
 ```
 
 **Output:**
@@ -241,12 +241,12 @@ lucille cobol check edits tests/cobol/samples/lineage/WRITER.cbl --all --root te
 ...
 ```
 
-## `lucille cobol check widen`
+## `lu cobol check widen`
 
 Shows what changing one field's `PICTURE` breaks: receivers that would truncate, and records, files and calls whose layout changes.
 
 ```bash
-lucille cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
+lu cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
 ```
 
 **Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 24:
@@ -283,13 +283,13 @@ lucille cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
 ...
 ```
 
-## `lucille cobol check records`
+## `lu cobol check records`
 
 Compares two record files field by field through a copybook (expected against actual output of a batch run).
 
 ```bash
-lucille cobol generate data tests/cobol/samples/copybooks/CUSTOMER.cpy --format record --rows 2 --seed 1 -o CUSTOMER.bin
-lucille cobol check records CUSTOMER.bin CUSTOMER.bin --copybook tests/cobol/samples/copybooks/CUSTOMER.cpy
+lu cobol generate data tests/cobol/samples/copybooks/CUSTOMER.cpy --format record --rows 2 --seed 1 -o CUSTOMER.bin
+lu cobol check records CUSTOMER.bin CUSTOMER.bin --copybook tests/cobol/samples/copybooks/CUSTOMER.cpy
 ```
 
 **Input:** [`tests/cobol/samples/copybooks/CUSTOMER.cpy`](../../tests/cobol/samples/copybooks/CUSTOMER.cpy), lines 1-8:

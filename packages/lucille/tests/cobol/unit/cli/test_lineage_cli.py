@@ -25,7 +25,7 @@ def _argv(argv: tuple[str, ...]) -> list[str]:
         if argv[0] == "field-impact" and "--workers" not in argv
         else []
     )
-    return ["lucille cobol", "--no-config", *argv, *extra]
+    return ["lu cobol", "--no-config", *argv, *extra]
 
 
 def _run(monkeypatch, capsys, *argv: str) -> str:

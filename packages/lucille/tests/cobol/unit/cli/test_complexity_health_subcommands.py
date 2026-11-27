@@ -5,7 +5,7 @@ Covers:
 - Both are in the legacy-syntax `_SUBCOMMANDS` set (regression: without this,
   `main()`'s backward-compatibility shim mistakes the subcommand name itself
   for a filename and prepends "parse", e.g. turning
-  `lucille cobol analyze foo.cbl` into `lucille cobol parse health foo.cbl`)
+  `lu cobol analyze foo.cbl` into `lu cobol parse health foo.cbl`)
 - Both run end to end via `main()` and produce the expected JSON shape
 """
 
@@ -34,7 +34,7 @@ class TestSubcommandsRegistered:
         assert subcmd in _SUBCOMMANDS
 
     def test_subcommand_via_main(self, subcmd: str, capsys) -> None:
-        with patch("sys.argv", ["lucille cobol", subcmd, _SIMPLE]):
+        with patch("sys.argv", ["lu cobol", subcmd, _SIMPLE]):
             main()
         out = capsys.readouterr().out
         data = json.loads(out)
@@ -44,7 +44,7 @@ class TestSubcommandsRegistered:
 
 class TestComplexitySubcommand:
     def test_shape(self, capsys) -> None:
-        with patch("sys.argv", ["lucille cobol", "complexity", _SIMPLE, "--compact"]):
+        with patch("sys.argv", ["lu cobol", "complexity", _SIMPLE, "--compact"]):
             main()
         data = json.loads(capsys.readouterr().out)
         assert "procedures" in data
@@ -54,7 +54,7 @@ class TestComplexitySubcommand:
 
 class TestHealthSubcommand:
     def test_shape(self, capsys) -> None:
-        with patch("sys.argv", ["lucille cobol", "health", _SIMPLE, "--compact"]):
+        with patch("sys.argv", ["lu cobol", "health", _SIMPLE, "--compact"]):
             main()
         data = json.loads(capsys.readouterr().out)
         assert "score" in data
@@ -79,7 +79,7 @@ class TestHealthWithParseErrors:
         return str(path)
 
     def _run(self, path: str, capsys) -> dict:
-        with patch("sys.argv", ["lucille cobol", "health", path, "--compact"]):
+        with patch("sys.argv", ["lu cobol", "health", path, "--compact"]):
             main()
         return json.loads(capsys.readouterr().out)
 

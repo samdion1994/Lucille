@@ -1,6 +1,6 @@
 """Paragraph, branch and statement coverage from GnuCOBOL's statement trace.
 
-`lucille mock run --branch-coverage FILE` compiles the suite with
+`lu mock run --branch-coverage FILE` compiles the suite with
 `-ftraceall` (the trace `run --trace` already uses) and reads the trace of
 the WHOLE run, every case, instead of gcov. Two reasons
 (design/mock/2026-11-06-branch-coverage-design.md):
@@ -453,7 +453,7 @@ def format_branch_coverage_console(programs: list[dict[str, object]]) -> str:
     lines = []
     for program in programs:
         lines.append(
-            f"lucille mock run: branch coverage: {program['programId']}: "
+            f"lu mock run: branch coverage: {program['programId']}: "
             f"paragraphs {_ratio(program['paragraphs'])}, "  # type: ignore[arg-type]
             f"branches {_ratio(program['branches'])}, "  # type: ignore[arg-type]
             f"statements {_ratio(program['statements'])}"  # type: ignore[arg-type]

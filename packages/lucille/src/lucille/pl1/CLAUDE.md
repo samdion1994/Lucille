@@ -1,4 +1,4 @@
-# lucille pl1 — Agent Instructions
+# lu pl1 — Agent Instructions
 
 PL/1 parser library providing an AST, dependency extraction, and JSON serialization for IBM PL/1 mainframe source code. Part of the `lucille` distribution (one version for all languages). Python 3.11+. No runtime dependencies.
 
@@ -37,10 +37,10 @@ ruff check . && ruff format .                 # one ruff config for the whole pa
 python tools/mypy_ratchet.py                  # strict mypy against mypy-baseline.txt
 
 # CLI
-lucille pl1 parse <file.pli> [--errors] [--stats]   # full AST as JSON
-lucille pl1 deps <file.pli> [--calls-only]         # dependency list only
-lucille pl1 parse <dir> [--extensions ...] [--glob ...] [--exclude ...] [-j N] [-o out.json]
-lucille pl1 tokenize <file.pli>
+lu pl1 parse <file.pli> [--errors] [--stats]   # full AST as JSON
+lu pl1 deps <file.pli> [--calls-only]         # dependency list only
+lu pl1 parse <dir> [--extensions ...] [--glob ...] [--exclude ...] [-j N] [-o out.json]
+lu pl1 tokenize <file.pli>
 # global flags go before or after the subcommand: --format json/--json, -o, --indent N,
 # --no-raw, --margins, --config/--no-config ([pl1] table),
 # --error-recovery {fail-fast,collect-all} (default collect-all: a partial AST exits 1)
@@ -56,7 +56,7 @@ src/lucille/pl1/
 ├── parser.py             ← PL1Parser: top-level parse() entry point
 ├── _errors.py            ← ParseError (LexerError lives in lexer.py)
 ├── batch.py              ← parse_files(), BatchResult for multi-file parsing
-├── cli/                  ← entry point: lucille pl1 command
+├── cli/                  ← entry point: lu pl1 command
 ├── models/
 │   ├── ast_base.py       ← ASTNode, SourceLocation, ASTValidator
 │   ├── program.py        ← PL1Program, PL1Procedure, PL1Block

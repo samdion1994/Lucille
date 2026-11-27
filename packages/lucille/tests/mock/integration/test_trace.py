@@ -1,4 +1,4 @@
-"""End-to-end proof for `lucille mock run --trace` against real GnuCOBOL.
+"""End-to-end proof for `lu mock run --trace` against real GnuCOBOL.
 
 The unit tests mock Docker away, so this is the only place the three
 independently-plausible pieces are proven to actually compose: `-ftraceall`

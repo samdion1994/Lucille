@@ -345,8 +345,8 @@ def _read_source(filepath: str, encoding: str | None = None) -> str:
     if os.path.isdir(filepath):
         _fail(
             f"{filepath} is a directory; pass a COBOL source file (for a "
-            "whole tree use `lucille cobol lint --glob 'DIR/**/*.cbl'` or "
-            "`lucille cobol analyze --tree DIR/*.cbl`)"
+            "whole tree use `lu cobol lint --glob 'DIR/**/*.cbl'` or "
+            "`lu cobol analyze --tree DIR/*.cbl`)"
         )
     warnings: list[str] = []
     try:

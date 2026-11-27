@@ -17,7 +17,7 @@ procedure are included like any other, under their ``invocation.procstep``
 name, which is how a program run out of a procedure still resolves.
 
 Each binding names the program its step runs (``program``; ``None`` for
-job-level DDs and ``EXEC proc`` steps), so ``lucille jcl analyze programs --bindings``
+job-level DDs and ``EXEC proc`` steps), so ``lu jcl analyze programs --bindings``
 output is directly usable as ``field-impact --bindings`` input.
 
 A DD backed by SYSOUT, DUMMY or in-stream data yields a binding whose

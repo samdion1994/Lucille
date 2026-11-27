@@ -1,6 +1,6 @@
-"""design/mock/2026-11-26-floorplan-mock-picker-design.md: `lucille mock
+"""design/mock/2026-11-26-floorplan-mock-picker-design.md: `lu mock
 dependencies` (grouping boundary sites into the things a user mocks or keeps
-real) and `lucille mock generate --real-file`."""
+real) and `lu mock generate --real-file`."""
 
 from __future__ import annotations
 
@@ -180,7 +180,7 @@ def test_text_output_ends_with_the_generate_command(capsys) -> None:
     assert "(together with RPT-FILE)" in out
     assert "mocked: EXEC SQL is always mocked" in out
     assert out.rstrip().splitlines()[-1].strip() == (
-        f"lucille mock generate {_INVUPDT.as_posix()} "
+        f"lu mock generate {_INVUPDT.as_posix()} "
         "--real-file INV-FILE --real-file RPT-FILE"
     )
 
@@ -314,7 +314,7 @@ def test_one_lookup_for_a_sibling_source_and_the_dli_interface(tmp_path) -> None
 
 def test_a_job_pack_generate_takes_real_file(tmp_path) -> None:
     (tmp_path / "src").mkdir()
-    command = "lucille mock generate src/P.cbl --real-file A --real-file B"
+    command = "lu mock generate src/P.cbl --real-file A --real-file B"
     assert _generate_args(tmp_path, command) == [
         "generate",
         "src/P.cbl",
@@ -324,7 +324,7 @@ def test_a_job_pack_generate_takes_real_file(tmp_path) -> None:
         "B",
     ]
     with pytest.raises(JobPackError, match="not allowed"):
-        _generate_args(tmp_path, "lucille mock generate src/P.cbl --real-file")
+        _generate_args(tmp_path, "lu mock generate src/P.cbl --real-file")
 
 
 def test_missing_program(capsys, tmp_path) -> None:

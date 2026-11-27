@@ -45,7 +45,7 @@ def program(tmp_path: Path) -> Path:
     return path
 
 
-def _run(argv: list[str], prog: str = "lucille cobol") -> tuple[int, str, str]:
+def _run(argv: list[str], prog: str = "lu cobol") -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = api.main(argv, prog)
@@ -74,9 +74,9 @@ def _golden_rows() -> list[tuple[list[str], str, int, str]]:
         path, code, usage = line.split("\t")
         words = path.split()
         if words[0] == "cobol":
-            rows.append((words[1:], "lucille cobol", int(code), usage))
+            rows.append((words[1:], "lu cobol", int(code), usage))
         elif path in top:
-            rows.append((words, "lucille", int(code), usage))
+            rows.append((words, "lu", int(code), usage))
     return rows
 
 
@@ -148,7 +148,7 @@ def test_every_verb_names_a_cobol_command() -> None:
 def test_group_help_and_bare_call() -> None:
     code, out, _ = _run(["--help"])
     assert code == 0
-    assert out.startswith("usage: lucille cobol <verb> [options]")
+    assert out.startswith("usage: lu cobol <verb> [options]")
     for words, text in api.command_help().items():
         assert f"  {words}" in out
         assert text
@@ -166,7 +166,7 @@ def test_command_help_takes_an_analyzer_help_from_its_command() -> None:
 def test_unknown_verb(capsys: pytest.CaptureFixture[str]) -> None:
     code, _, err = _run(["scan", "x"])
     assert code == 2
-    assert "lucille cobol: unknown verb 'scan'" in err
+    assert "lu cobol: unknown verb 'scan'" in err
 
 
 def test_a_run_leaves_argv_and_prog_names_alone(program: Path) -> None:
@@ -180,7 +180,7 @@ def test_a_run_leaves_argv_and_prog_names_alone(program: Path) -> None:
 def test_usage_errors_are_returned_not_raised() -> None:
     code, _, err = _run(["analyze", "dead-code", "--no-such-flag"])
     assert code == 2
-    assert "usage: lucille cobol analyze dead-code" in err
+    assert "usage: lu cobol analyze dead-code" in err
 
 
 def test_parse_of_two_files_runs_batch(program: Path, tmp_path: Path) -> None:
@@ -195,9 +195,9 @@ def test_config_as_a_lucille_verb(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    code, out, _ = _run(["config", "--help"], "lucille")
+    code, out, _ = _run(["config", "--help"], "lu")
     assert code == 0
-    assert "usage: lucille config" in out
+    assert "usage: lu config" in out
 
 
 def test_deps(program: Path) -> None:

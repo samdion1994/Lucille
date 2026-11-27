@@ -1,4 +1,4 @@
-"""The SDK-facing server and the ``lucille mcp`` command."""
+"""The SDK-facing server and the ``lu mcp`` command."""
 
 from __future__ import annotations
 
@@ -744,11 +744,11 @@ class TestStatusAndLogging:
     def test_lucille_mcp_takes_the_log_flags(self) -> None:
         from lucille.mcp.api import build_parser
 
-        args = build_parser("lucille mcp").parse_args(
+        args = build_parser("lu mcp").parse_args(
             ["--log-level", "info", "--log-file", "x.log"]
         )
         assert (args.log_level, args.log_file) == ("INFO", "x.log")
-        assert build_parser("lucille mcp").parse_args([]).log_level == "WARNING"
+        assert build_parser("lu mcp").parse_args([]).log_level == "WARNING"
 
 
 @pytest.mark.parametrize("kind", ["missing", "file"])

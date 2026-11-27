@@ -179,7 +179,7 @@ def _procedures(
                     "source": workspace.display(jfile.members[name]),
                 }
             elif name in jfile.result.template_procedures:
-                seen[name] = {"name": name, "source": "lucille jcl template"}
+                seen[name] = {"name": name, "source": "lu jcl template"}
             else:
                 seen[name] = {"name": name, "source": None, "expanded": False}
     return list(seen.values())

@@ -1,4 +1,4 @@
-"""Debug Adapter Protocol server on stdio for `lucille mock debug --dap-stdio`.
+"""Debug Adapter Protocol server on stdio for `lu mock debug --dap-stdio`.
 
 Speaks the standard DAP wire format (`Content-Length: N\\r\\n\\r\\n<json>`)
 over whatever input/output streams it is given -- real stdio in
@@ -195,7 +195,7 @@ class DapAdapter:
                 # same way an EOF does, instead of letting the exception
                 # propagate out of the loop and kill the process
                 # (audit finding F17).
-                self._on_output(f"lucille mock debug: {exc}")
+                self._on_output(f"lu mock debug: {exc}")
                 self._shutdown()
                 return
             if message is None:
@@ -233,7 +233,7 @@ class DapAdapter:
             if not self._responded:
                 self._send_response(request, success=False, message=str(exc))
             else:
-                self._on_output(f"lucille mock debug: session error: {exc}")
+                self._on_output(f"lu mock debug: session error: {exc}")
                 self._send_event("terminated")
                 self._done = True
             if isinstance(exc, GdbSessionClosedError):

@@ -52,8 +52,8 @@ ruff check . && ruff format .                 # one ruff config for the whole pa
 python tools/mypy_ratchet.py                  # strict mypy against mypy-baseline.txt
 
 # CLI
-lucille asm parse <file.asm> [...]              # ParseResult as JSON
-lucille asm deps <file.asm> [...]               # dependencies only
+lu asm parse <file.asm> [...]              # ParseResult as JSON
+lu asm deps <file.asm> [...]               # dependencies only
 # flags: --format json/--json, -o FILE, --indent N, --macro-path DIR (repeatable),
 # --error-recovery {fail-fast,collect-all} (default collect-all: a partial AST exits 1;
 # fail-fast: no output, exit 2). Full reference: .okf/asm/cli.md
@@ -78,7 +78,7 @@ HLASM Source → HlasmLexer.tokenize() → List[Token]
 src/lucille/asm/
 ├── __init__.py           # Public API: parse_hlasm(), tokenize_hlasm(), re-exports
 ├── api.py                # Surface for other packages; main(argv, prog) and command_help()
-├── cli.py                # lucille asm parse|deps (lint/analyze: not yet supported)
+├── cli.py                # lu asm parse|deps (lint/analyze: not yet supported)
 ├── lexer.py              # HlasmLexer — fixed-column tokenization
 ├── parser.py             # HlasmParser — AST construction, CSECT/DSECT detection
 ├── models/

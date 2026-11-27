@@ -2,7 +2,7 @@
 type: Integration Contract
 title: Backend Integration Contract
 description: Summary of interface-contract.md — what the LegacyLens backend adapter (parser, DynamicCallAnalyzer, ProgramFlowAnalyzer, field lineage, program_structure dict) and lucille.mock (ProgramFixtureGenerator / FixtureBundle, bundle_version gate) call into lucille.cobol and expect back.
-tags: [integration, backend, contract, lucille cobol, lucille.mock, fixtures, lineage]
+tags: [integration, backend, contract, lu cobol, lucille.mock, fixtures, lineage]
 timestamp: 2026-11-24T00:00:00Z
 resource: ../interface-contract.md
 ---
@@ -16,8 +16,8 @@ the shapes they get back, breaks them:
 1. **The LegacyLens backend adapter** — `CobolLegacyParser` in
    `backend/src/parsers/cobol/parser.py`. Sections "Entry Points" through
    "File Extensions Handled" below.
-2. **`lucille.mock`** — `lucille mock generate --with-data` /
-   `lucille mock fixtures` call the generators package directly. Section
+2. **`lucille.mock`** — `lu mock generate --with-data` /
+   `lu mock fixtures` call the generators package directly. Section
    "Generators Surface (lucille.mock)".
 
 > Canonical, authoritative text: [`design/cobol/interface-contract.md`](../../design/cobol/interface-contract.md)
@@ -104,7 +104,7 @@ from lucille.cobol.analysis.lineage_graph import LineageGraph
 from lucille.cobol.analysis.lineage_jcl import bindings_from_jobs, jobs_from_sources
 
 report = FieldFlowAnalyzer().analyze(parse_result.ast).to_dict()   # per program
-jobs, problems = jobs_from_sources({name: jcl_text}, {proc: proc_text})  # needs lucille jcl
+jobs, problems = jobs_from_sources({name: jcl_text}, {proc: proc_text})  # needs lu jcl
 graph = LineageGraph(reports, *bindings_from_jobs(jobs))           # per organization
 stored = graph.join_edges()                                         # list[dict]
 graph = LineageGraph(reports, join_edges=stored)                    # query time
@@ -253,12 +253,12 @@ accept more members (`check`'s `.cpyb`/`.cbk`/`.inc`). `lucille.cobol.ast`'s
 `CopyStatement` is the AST node, while the package root's `CopyStatement`
 is the preprocessor's COPY record, a different class. Their `__all__` lists are pinned
 by `tests/cobol/contracts/test_public_api_snapshot.py`, so adding or removing a
-name is a deliberate, reviewed API change. lucille mock imports nothing else
+name is a deliberate, reviewed API change. lu mock imports nothing else
 from cobol.
 
 ## Generators Surface (lucille.mock)
 
-`lucille mock generate --with-data` and `lucille mock fixtures` call the
+`lu mock generate --with-data` and `lu mock fixtures` call the
 generators package, not the parser/analyzer entry points above. The full
 `FixtureBundle` key-by-key schema, versioning policy and worked example live
 in [`design/cobol/fixture-bundle-schema.md`](../../design/cobol/fixture-bundle-schema.md); see
@@ -275,7 +275,7 @@ bundle = generator.generate_with_scenarios_from_file(
     seed=7,                                  # optional; a drawn seed is reported on bundle.seed
 )
 bundle.to_dict()   # input to lucille mock's bundle -> mock-surface join (--with-data)
-bundle.to_json()   # `lucille mock fixtures`'s entire stdout
+bundle.to_json()   # `lu mock fixtures`'s entire stdout
 ```
 
 | Symbol / key | lucille.mock use |
@@ -315,7 +315,7 @@ bumps; the contract records two such cases and why:
 
 ## AST JSON schema (#63)
 
-`lucille.cobol.api` also exports the fixed-format column helpers (`code_area`, `indicator`, `is_fixed_comment_line`, ...; see [preprocessing.md](preprocessing.md#column-helpers)) that lucille mock reads a source line's margins with.
+`lucille.cobol.api` also exports the fixed-format column helpers (`code_area`, `indicator`, `is_fixed_comment_line`, ...; see [preprocessing.md](preprocessing.md#column-helpers)) that lu mock reads a source line's margins with.
 
 `lucille.cobol.api` also exports what `lucille.workspace`'s commands, built into cobol's command line, need (R11): `COMMAND_SLOTS` / `CommandBuilder` (`main(argv, prog, commands=...)`, `command_help(commands)`), the CLI helpers (`Subparsers`, `add_compact_arg`, `add_output_arg`, `json_out`, `text_out`, `cli_fail`, `read_cli_source`, `render_envelope_text`, `QUESTIONS_HELP`, `Layout`, `discover_layout`), `ProjectConfig` and `resolve_dd_bindings`; see [../workspace/index.md](../workspace/index.md).
 

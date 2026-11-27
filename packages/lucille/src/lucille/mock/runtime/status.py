@@ -1,6 +1,6 @@
 """Read-only health probe of the selected toolchain (native or Docker).
 
-This is the data source behind `lucille mock dashboard` (see
+This is the data source behind `lu mock dashboard` (see
 `src/lucille/mock/web/`). Every check maps 1:1 onto a step of `ensure_toolchain`'s
 lifecycle table in `.okf/runtime.md`, but **nothing here mutates anything**:
 `ensure_toolchain()` builds images, `docker rm -f`s stale containers, and
@@ -27,7 +27,7 @@ from lucille.mock.runtime.docker_toolchain import DockerNotAvailableError
 PROBE_TIMEOUT = 15
 
 # Check states, in worsening order. `warn` means "usable-ish but not what
-# `lucille mock run` needs"; `down` means the step would fail outright;
+# `lu mock run` needs"; `down` means the step would fail outright;
 # `unknown` means an earlier step failed so this one was never reached.
 OK = "ok"
 WARN = "warn"
@@ -103,7 +103,7 @@ def _probe_image() -> Check:
             "image",
             label,
             DOWN,
-            f"{docker_toolchain.IMAGE} is not built - run `lucille mock setup`",
+            f"{docker_toolchain.IMAGE} is not built - run `lu mock setup`",
         )
     return Check("image", label, OK, f"{docker_toolchain.IMAGE} present")
 
@@ -124,7 +124,7 @@ def _probe_container() -> tuple[Check, bool]:
                 "container",
                 label,
                 DOWN,
-                f"{name} does not exist - run `lucille mock setup`",
+                f"{name} does not exist - run `lu mock setup`",
             ),
             False,
         )
@@ -139,7 +139,7 @@ def _probe_container() -> tuple[Check, bool]:
                 label,
                 WARN,
                 f"{name} was created from {image} (expected "
-                f"{docker_toolchain.IMAGE}) - `lucille mock setup` will recreate it",
+                f"{docker_toolchain.IMAGE}) - `lu mock setup` will recreate it",
             ),
             False,
         )

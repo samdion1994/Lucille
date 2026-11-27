@@ -36,5 +36,5 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lucille mock run examples/custinq/CUSTINQ.cbl --cut examples/custinq/CUSTINQ.cut
+lu mock run examples/custinq/CUSTINQ.cbl --cut examples/custinq/CUSTINQ.cut
 ```

@@ -13,7 +13,7 @@ see `resolve_program`):
 
 `<base>` is the .cut file name up to its FIRST dot, so `PAYROLL.cut` and
 `PAYROLL.errors.cut` both belong to PAYROLL: that is how one program gets
-several suites. The VS Code extension asks `lucille mock suites --json` for
+several suites. The VS Code extension asks `lu mock suites --json` for
 these answers instead of re-implementing them.
 
 See design/mock/2026-10-14-multi-suite-layout-design.md (the layout) and
@@ -368,7 +368,7 @@ def effective_copybook_paths(
     return result
 
 
-#: Copybooks lucille mock ships for system members a program COPYs but an
+#: Copybooks lu mock ships for system members a program COPYs but an
 #: application export never holds (CICS's DFHAID, DFHBMSCA).
 SYSTEM_COPYBOOK_DIR = Path(__file__).resolve().parent.parent / "copybooks" / "system"
 
@@ -425,15 +425,15 @@ def copybook_not_found_hint(exc: BaseException | None = None) -> str:
     Given the error itself, a second line names any file that looks like
     the member but that the search cannot match (`near_miss_copybooks`):
     a mainframe export often lands as `gttlbi0a.copy` or `DMTREN0A.dcl`,
-    and on a case-sensitive filesystem with an extension lucille cobol
+    and on a case-sensitive filesystem with an extension lu cobol
     does not try, no search path would ever find it."""
     # Names lucille.toml first: it is the file the rest of the tool family
-    # (lucille cobol, the COBOL Analyzer extension) reads too, so one entry
+    # (lu cobol, the COBOL Analyzer extension) reads too, so one entry
     # there fixes every tool at once -- see `config.py`'s module docstring.
     hint = (
         "    Pass its location with --copybook-path <dir> (repeatable), or "
         "set copybook_path under project: in lucille.toml (shared with "
-        "lucille cobol) or in lucille.toml / [tool.lucille.mock]."
+        "lu cobol) or in lucille.toml / [tool.lucille.mock]."
     )
     if exc is not None and not hasattr(exc, "copybook_name"):
         exc = exc.__cause__
@@ -469,7 +469,7 @@ def near_miss_copybooks(member: str, search_paths: list[str]) -> list[Path]:
     """Files whose stem is `member` in any letter case, under each
     searched directory or a conventional copybook folder beside it
     (`_COPYBOOK_DIR_NAMES`), that the search did not match: a different
-    case, or an extension lucille cobol does not try (`.copy`, `.dcl`,
+    case, or an extension lu cobol does not try (`.copy`, `.dcl`,
     `.txt`). One directory level only, so a large tree is never walked;
     at most `_NEAR_MISS_LIMIT` results, sorted."""
     wanted = member.casefold()

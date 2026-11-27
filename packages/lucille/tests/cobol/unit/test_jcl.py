@@ -1405,7 +1405,7 @@ CARD
 """)
         assert result.errors == []
         job = result.jobs[0]
-        # lucille jcl keeps the condition's blanks as coded from MUT-J2 on
+        # lu jcl keeps the condition's blanks as coded from MUT-J2 on
         # (``RC = 0``); older releases wrote ``RC=0``.
         assert "".join(job.step("S2").condition.split()) == "RC=0"
         assert "".join(job.step("S3").condition.split()) == "NOT(RC=0)"

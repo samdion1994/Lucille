@@ -2,7 +2,7 @@
 okf_version: "0.1"
 ---
 
-# lucille cobol OKF Bundle
+# lu cobol OKF Bundle
 
 Knowledge bundle for the **lucille.cobol** Python library — COBOL → AST for IBM
 Enterprise COBOL, plus the static analysis, generators and z/OS JCL front end
@@ -42,10 +42,10 @@ generators) are folders with a short routing page in front.
 | `gen-fixtures`: layout index, fixture bundles, scenarios, expectations | [generators/fixtures.md](generators/fixtures.md) |
 | Mermaid / DOT flowcharts | [generators/flowchart.md](generators/flowchart.md) |
 | `parse_files`, `scan_files`, batch fault isolation, cross-file clones | [batch.md](batch.md) |
-| z/OS JCL: jobs, steps, DD → dataset bindings (via lucille jcl) | [jcl.md](jcl.md) |
+| z/OS JCL: jobs, steps, DD → dataset bindings (via lu jcl) | [jcl.md](jcl.md) |
 | CICS CSD and BMS maps, DB2 DDL, IMS DBD/PSB (now `lucille.defs`, its own package) | [../defs/index.md](../defs/index.md) |
 | CLI subcommands and flags, exit codes, the `lucille.toml` project config | [cli.md](cli.md) |
-| The MCP server for AI agents (`lucille mcp`): tools, prompts, envelope, caveats, workspace guard and cache | [mcp.md](mcp.md) |
+| The MCP server for AI agents (`lu mcp`): tools, prompts, envelope, caveats, workspace guard and cache | [mcp.md](mcp.md) |
 | Test layout, markers, fixtures, coverage floor, where behaviour is pinned | [tests.md](tests.md) |
 | What the backend adapter and mocky-mock consume (summary of `design/cobol/interface-contract.md`) | [integration.md](integration.md) |
 

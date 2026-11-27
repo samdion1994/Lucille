@@ -1,7 +1,7 @@
 """A closed stdout, end to end, through every entry point wrapped in
 ``lucille.core.closed_stdout.guard``: the ``lucille`` controller
 (``python -m lucille``), ``python -m lucille.jcl`` and ``python -m lucille.mock``.
-(``lucille cobol parse`` has its own case in
+(``lu cobol parse`` has its own case in
 ``tests/cobol/unit/cli/``.)
 
 The reader closing gives 141 and no traceback; a pipe error that is not

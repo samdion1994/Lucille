@@ -1,5 +1,5 @@
 """The edit-time MCP tools (``lucille.workspace.agent.tools.maintenance``):
-``check_changes``, ``unused_code`` and ``ask``, each a child ``lucille cobol``
+``check_changes``, ``unused_code`` and ``ask``, each a child ``lu cobol``
 run rooted at the workspace."""
 
 from __future__ import annotations
@@ -153,9 +153,7 @@ class TestAsk:
         tools = _tools(ENTERPRISE, ENTERPRISE / "copybooks")
         answer = tools.ask("What does widening CUST-ID touch?", max_lines=0)["answer"]
         assert len(answer["ran"]) == 1
-        assert answer["ran"][0]["command"].startswith(
-            "lucille cobol analyze change-scope"
-        )
+        assert answer["ran"][0]["command"].startswith("lu cobol analyze change-scope")
         assert "found: yes" in answer["ran"][0]["output"]
 
     def test_a_question_naming_nothing(self) -> None:

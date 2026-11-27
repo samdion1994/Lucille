@@ -234,7 +234,7 @@ class TestSourceDecodeWarnings:
         err = capsys.readouterr().err
         # #485: the message names the file, so no "<file>: " prefix repeats it.
         assert err.startswith(
-            f"lucille pl1 {verb}: warning: '{unframed_ebcdic}' has no record separators"
+            f"lu pl1 {verb}: warning: '{unframed_ebcdic}' has no record separators"
         )
         assert err.count(str(unframed_ebcdic)) == 1
         assert err.count("\n") == 1
@@ -251,7 +251,7 @@ class TestSourceDecodeWarnings:
         captured = capsys.readouterr()
         assert len(json.loads(captured.out)) == 2
         assert captured.err.startswith(
-            f"lucille pl1 batch: warning: '{unframed_ebcdic}' has no record"
+            f"lu pl1 batch: warning: '{unframed_ebcdic}' has no record"
         )
         assert "ebc.pli: '" not in captured.err
         assert captured.err.count("\n") == 1

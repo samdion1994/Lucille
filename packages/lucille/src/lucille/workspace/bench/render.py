@@ -1,4 +1,4 @@
-"""Text, Markdown, and JSON formatters for ``lucille bench`` reports."""
+"""Text, Markdown, and JSON formatters for ``lu bench`` reports."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def _text_header(report: BenchReport) -> list[str]:
     mode = "quick" if report.quick else "full"
     redacted = " (redacted)" if report.redacted else ""
     return [
-        f"lucille bench -- {report.repo}{redacted}",
+        f"lu bench -- {report.repo}{redacted}",
         f"Generated: {report.generated_at} | Mode: {mode} | "
         f"lucille {env.lucille_version} | Python {env.python_version} | "
         f"{env.platform} ({env.cpu_count} CPU, jobs={env.jobs_used})",
@@ -196,7 +196,7 @@ def _md_overview_and_probes(report: BenchReport) -> list[str]:
     ph = cs.phases
     rss = f"{cs.peak_rss_mb:.1f} MB ({cs.rss_scope})" if cs.peak_rss_mb else "n/a"
     lines = [
-        f"# lucille bench: {report.repo}" + (" (redacted)" if report.redacted else ""),
+        f"# lu bench: {report.repo}" + (" (redacted)" if report.redacted else ""),
         "",
         f"- **Generated:** {report.generated_at}",
         f"- **Environment:** lucille {env.lucille_version}, Python {env.python_version}, "

@@ -1,4 +1,4 @@
-"""lucille jcl: summary, steps, DDs, JSON and validate."""
+"""lu jcl: summary, steps, DDs, JSON and validate."""
 
 from __future__ import annotations
 
@@ -188,7 +188,7 @@ class TestCLIErrors:
         rc = main([str(bad)])
         assert rc == 2
         assert capsys.readouterr().err == (
-            "lucille jcl: error: parse error: Line 1: Invalid JCL statement"
+            "lu jcl: error: parse error: Line 1: Invalid JCL statement"
             " (must start with //): this is not JCL at all\n"
         )
 

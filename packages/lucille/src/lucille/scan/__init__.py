@@ -1,6 +1,6 @@
 """lucille.scan: one pass over a repository that records how its files connect.
 
-``lucille scan <repo>`` discovers the COBOL programs, copybooks, JCL jobs and
+``lu scan <repo>`` discovers the COBOL programs, copybooks, JCL jobs and
 PROCs under a directory, extracts the connections between them (CALL, CICS
 LINK/XCTL, COPY and EXEC SQL INCLUDE, EXEC PGM, EXEC PROC, DD datasets),
 resolves each target name against the scanned files and writes everything to

@@ -1,12 +1,12 @@
-# lucille mock CLI: subcommand and flag reference
+# lu mock CLI: subcommand and flag reference
 
-`lucille mock <subcommand> [options]`. Subcommands include `setup`,
+`lu mock <subcommand> [options]`. Subcommands include `setup`,
 `init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`,
 `collect`, `dependencies`, `suites`, `explain`, `dashboard`, `doctor`, `export`,
-`skills`. Running `lucille mock` with no subcommand prints help and exits 1.
+`skills`. Running `lu mock` with no subcommand prints help and exits 1.
 
 Only `setup`, `run`, `init`, `debug`, and `mutate` need a GnuCOBOL
-toolchain: GnuCOBOL on this machine by default (`lucille mock setup`
+toolchain: GnuCOBOL on this machine by default (`lu mock setup`
 downloads it on Linux x64 and Windows; macOS uses Homebrew's `cobc`), or
 the `lucille-cobc-<tag>` Docker container with `LUCILLE_MOCK_TOOLCHAIN=docker`.
 Everything else is pure parse-and-analyze -- which is what makes `lint`
@@ -37,20 +37,20 @@ Most subcommands can work out their own arguments:
   default `tests/mock/`), and `source_root` (what `tests/mock/` mirrors; default
   `src/` when it exists, else the project root). Precedence is always
   explicit flag > config file > built-in default, and an unrecognized
-  key is an error rather than silently ignored. `lucille mock doctor`
+  key is an error rather than silently ignored. `lu mock doctor`
   reports which config file (if any) is in effect.
 
 `--extra-copybook-path DIR` (repeatable) is accepted wherever
 `--copybook-path` is: it is searched after the config file's (or the
 `--copybook-path`) list instead of replacing it.
 
-Flags every command shares with `lucille cobol`, `lucille jcl` and the other
+Flags every command shares with `lu cobol`, `lu jcl` and the other
 languages:
 
 - `--config FILE` reads that `lucille.toml` (or `pyproject.toml`) instead of
   searching for one; `--no-config` reads none at all. The two cannot be
   combined, and a `FILE` that does not exist is a usage error (exit 2).
-  Commands that start another `lucille mock` command (`affected`, `report
+  Commands that start another `lu mock` command (`affected`, `report
   --execute`, `app run`) pass the choice on.
 - `--format text|json` (default `text`) on every command that can print
   JSON (`suites`, `affected`, `generate`, `run`, `lint`, `collect`,
@@ -61,10 +61,10 @@ languages:
 - `-j N` / `--jobs N` (at least 1) and `-v` / `--verbose` mean the same on
   every command that takes them.
 
-## `lucille mock setup`
+## `lu mock setup`
 
 ```bash
-lucille mock setup [--rebuild]
+lu mock setup [--rebuild]
 ```
 
 Makes sure GnuCOBOL is ready, then prints where it is and its version.
@@ -72,19 +72,19 @@ By default that is GnuCOBOL on this machine: `LUCILLE_MOCK_GNUCOBOL_HOME`
 if set, else a GnuCOBOL 3.2 or later `cobc` on PATH (macOS: `brew install
 gnucobol`; nothing is downloaded then; an older or pre-release (`-dev`,
 `-rc`) `cobc` is ignored),
-else a pinned GnuCOBOL 3.2 it downloads into the lucille toolchains folder (`lucille cache info`; Linux x64,
+else a pinned GnuCOBOL 3.2 it downloads into the lucille toolchains folder (`lu cache info`; Linux x64,
 Windows). With `LUCILLE_MOCK_TOOLCHAIN=docker` it builds the GnuCOBOL
 image (if needed) and starts the `lucille-cobc-<tag>` container instead.
 `--rebuild` downloads GnuCOBOL again (Docker: forces a fresh image
 build); with a qualifying `cobc` on PATH there is nothing to download, and
-it says so. Optional in normal use -- `lucille mock run` does this
+it says so. Optional in normal use -- `lu mock run` does this
 automatically -- but useful as an up-front check or CI warm-up so the
 first real `run` isn't the one paying for the download or build.
 
-## `lucille mock init`
+## `lu mock init`
 
 ```bash
-lucille mock init <program.cbl> [options]
+lu mock init <program.cbl> [options]
 ```
 
 One command from a COBOL program to a `.cut` file with real, recorded
@@ -109,10 +109,10 @@ without `--force`. Recorded expectations are characterization values
 (what the program does today), not verified intent -- read them back
 before treating them as assertions.
 
-## `lucille mock generate`
+## `lu mock generate`
 
 ```bash
-lucille mock generate <program.cbl> [options]
+lu mock generate <program.cbl> [options]
 ```
 
 Scaffolds a starter `.cut` file. By default it writes one `TESTCASE` per
@@ -140,35 +140,35 @@ that. Never touches Docker.
 | `--placeholder CATEGORY:KEY` (repeatable) | none | Downgrade one boundary's generated mock body back to a plain placeholder, e.g. `--placeholder READ:INV-FILE`. |
 | `--real SUBPROGRAM.cbl` (repeatable) | none | Load-module suite: the subprogram runs for real (`USE REAL CALL ... FROM`), its own boundaries get placeholder MOCKs in BEFORE-EACH. |
 | `--real-files` | off | Level-2 suite: every sequential file is real. Each case's READ data is written to `data/<PROG>/<n>-<FILE>.dat` (`USE REAL FILE ... FROM`), each output file gets `EXPECT FILE ... MATCHES "expected/..."`, recorded by the first `run --record-expectations`. Indexed and relative files stay mocked. Not with `--per-paragraph`. |
-| `--real-file FILE` (repeatable) | none | `--real-files` for the named files only; the rest stay mocked. Files named in one OPEN or CLOSE (`OPEN INPUT A OUTPUT B`) must be named together. Not with `--real-files` or `--per-paragraph`. `lucille mock dependencies` lists the candidates: what it shows as real-able is exactly what this accepts, and a refusal (exit 2) gives its reason. |
+| `--real-file FILE` (repeatable) | none | `--real-files` for the named files only; the rest stay mocked. Files named in one OPEN or CLOSE (`OPEN INPUT A OUTPUT B`) must be named together. Not with `--real-files` or `--per-paragraph`. `lu mock dependencies` lists the candidates: what it shows as real-able is exactly what this accepts, and a refusal (exit 2) gives its reason. |
 
 Examples:
 
 ```bash
-lucille mock generate ORDRPROC.cbl
-lucille mock generate ORDRPROC.cbl --fill ORDRPROC.cut
-lucille mock generate ORDRPROC.cbl --per-paragraph
-lucille mock generate ORDRPROC.cbl -o tests/ORDRPROC.cut --copybook-path copybooks/
-lucille mock generate ORDRPROC.cbl --with-data --seed 7 --scenarios branches
-lucille mock generate ORDRPROC.cbl --with-data --rows 5 --placeholder READ:ORDER-FILE
-lucille mock fixtures ORDRPROC.cbl --seed 7 --scenarios all > bundle.json
-lucille mock generate ORDRPROC.cbl --fixtures bundle.json
+lu mock generate ORDRPROC.cbl
+lu mock generate ORDRPROC.cbl --fill ORDRPROC.cut
+lu mock generate ORDRPROC.cbl --per-paragraph
+lu mock generate ORDRPROC.cbl -o tests/ORDRPROC.cut --copybook-path copybooks/
+lu mock generate ORDRPROC.cbl --with-data --seed 7 --scenarios branches
+lu mock generate ORDRPROC.cbl --with-data --rows 5 --placeholder READ:ORDER-FILE
+lu mock fixtures ORDRPROC.cbl --seed 7 --scenarios all > bundle.json
+lu mock generate ORDRPROC.cbl --fixtures bundle.json
 ```
 
 After scaffolding, `generate` also prints a list of any boundaries it
 could **not** mock -- this doesn't block the scaffold, but `run` will
 refuse a test case reaching one of those sites until you resolve it.
 
-## `lucille mock fixtures`
+## `lu mock fixtures`
 
 ```bash
-lucille mock fixtures <program.cbl> [options]
+lu mock fixtures <program.cbl> [options]
 ```
 
 Prints a fixture bundle (generated mock data, scenarios, expectations) as
 JSON on stdout -- the same generation `generate --with-data` uses
 internally. **stdout is always exactly the JSON document**; every
-diagnostic goes to stderr, so `lucille mock fixtures ... | jq .` is always
+diagnostic goes to stderr, so `lu mock fixtures ... | jq .` is always
 safe on success.
 
 | Option | Default | Description |
@@ -180,13 +180,13 @@ safe on success.
 | `--copybook-path DIR` (repeatable) | none | Same meaning as `generate --copybook-path`. |
 
 ```bash
-lucille mock fixtures ORDRPROC.cbl --seed 7 --scenarios all --rows 10 > bundle.json
+lu mock fixtures ORDRPROC.cbl --seed 7 --scenarios all --rows 10 > bundle.json
 ```
 
-## `lucille mock run`
+## `lu mock run`
 
 ```bash
-lucille mock run <program.cbl> --cut <program.cut> [options]
+lu mock run <program.cbl> --cut <program.cut> [options]
 ```
 
 The full pipeline and the command you'll use most: parse, statically check
@@ -223,14 +223,14 @@ Docker, execute, and report pass/fail.
 Examples:
 
 ```bash
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --junit-xml results.xml --tag happy-path
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --case "rejects negative quantity" --trace --trace-json trace.json
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --coverage-json coverage.json
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --verbose --keep-sandbox
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --record-expectations
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --record-baseline baseline/ORDRPROC.json
-lucille mock run ORDRPROC.cbl --cut ORDRPROC.cut --baseline baseline/ORDRPROC.json
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --junit-xml results.xml --tag happy-path
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --case "rejects negative quantity" --trace --trace-json trace.json
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --coverage-json coverage.json
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --verbose --keep-sandbox
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --record-expectations
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --record-baseline baseline/ORDRPROC.json
+lu mock run ORDRPROC.cbl --cut ORDRPROC.cut --baseline baseline/ORDRPROC.json
 ```
 
 `run` exits 0 only if every selected test case passed *and* the compiled
@@ -239,13 +239,13 @@ run.
 
 A run of the whole suite (no `--case`/`--tag`) also saves its result, and
 its coverage when measured, as `.lucille/<cut stem>.run.json` /
-`.coverage.json` next to the `.cut`, so `lucille mock report --execute` can
+`.coverage.json` next to the `.cut`, so `lu mock report --execute` can
 reuse them instead of running everything again.
 
-## `lucille mock debug`
+## `lu mock debug`
 
 ```bash
-lucille mock debug <program.cbl> --cut <program.cut> --case <name> --dap-stdio [options]
+lu mock debug <program.cbl> --cut <program.cut> --case <name> --dap-stdio [options]
 ```
 
 Starts an interactive Debug Adapter Protocol (DAP) session for one test
@@ -262,10 +262,10 @@ no useful plain-terminal mode; the command refuses without `--dap-stdio`.
 | `--copybook-path DIR` (repeatable) | none | Same meaning as `generate --copybook-path`. |
 | `--dap-stdio` | required | Run the DAP adapter over stdio. |
 
-## `lucille mock lint`
+## `lu mock lint`
 
 ```bash
-lucille mock lint <program.cbl> --cut <program.cut> [options]
+lu mock lint <program.cbl> --cut <program.cut> [options]
 ```
 
 Runs every static check `run` would run, before compiling anything, with
@@ -281,8 +281,8 @@ CI lanes without a daemon.
 | `--tag TAG` (repeatable) | none | Check only TESTCASEs carrying this tag (union with `--case`). |
 | `--json` | off | Print one JSON document on stdout instead of text (see "JSON output" below). |
 
-Prints `lucille mock lint: no problems found.` and exits 0 if clean, or one
-`lucille mock lint: <problem>` line per problem plus a count, exiting 1.
+Prints `lu mock lint: no problems found.` and exits 0 if clean, or one
+`lu mock lint: <problem>` line per problem plus a count, exiting 1.
 
 Warnings never change the exit code. The main ones:
 
@@ -326,7 +326,7 @@ when a program (or an assistant) drives mockymock.
       "cutFile": "ORDRPROC.cut"
     }
   ],
-  "messages": ["lucille mock lint: refused (UNMOCKED_CALL): ...", "..."],
+  "messages": ["lu mock lint: refused (UNMOCKED_CALL): ...", "..."],
   "suites": [{"programFile": "ORDRPROC.cbl", "cutFile": "ORDRPROC.cut", "problems": ["..."], "warnings": [], "notes": []}]
 }
 ```
@@ -345,10 +345,10 @@ when a program (or an assistant) drives mockymock.
   --json-report PATH` still writes PATH too.
 - `collect`, `suites`, `doctor` and `mutate --json-report` keep their own shapes.
 
-## `lucille mock mutate`
+## `lu mock mutate`
 
 ```bash
-lucille mock mutate <program.cbl> --cut <program.cut> [options]
+lu mock mutate <program.cbl> --cut <program.cut> [options]
 ```
 
 Mutation testing: measures how good a `.cut` suite actually is by
@@ -403,13 +403,13 @@ restarted and retried once, then reported as
 `error`: never scored, listed separately, and `mutate` exits 1 because the
 score covers fewer mutants than were generated. A complete run also saves
 its result as `.lucille/<cut stem>.mutation.json` for
-`lucille mock report --mutate` to reuse.
+`lu mock report --mutate` to reuse.
 
-## `lucille mock suites`
+## `lu mock suites`
 
 ```bash
-lucille mock suites [--json]
-lucille mock suites <program.cbl> [--name NAME] [--json]
+lu mock suites [--json]
+lu mock suites <program.cbl> [--name NAME] [--json]
 ```
 
 Which program each `.cut` suite under the project tests, and by which
@@ -424,11 +424,11 @@ With a program: that program's suites, and where a new one would go
 | `--name NAME` | none | With `program`: report the path for `<program>.<NAME>.cut`. |
 | `--json` | off | Machine-readable output (what the VS Code extension reads). |
 
-## `lucille mock affected`
+## `lu mock affected`
 
 ```bash
-lucille mock affected [FILE ...] [--since REF] [--list] [--json]
-lucille mock affected --hook          # Claude Code PostToolUse hook (stdin event)
+lu mock affected [FILE ...] [--since REF] [--list] [--json]
+lu mock affected --hook          # Claude Code PostToolUse hook (stdin event)
 ```
 
 Runs every suite a change can break: a suite depends on its `.cut`, its
@@ -438,7 +438,7 @@ reports since `--since` (default HEAD), untracked files included. Inside
 git a failing suite is run again on HEAD's copy of its files, so only
 failures the change introduced are reported (exit 1, or 2 with
 `--hook`). A changed program no suite covers is named, with the
-`lucille mock init` command that would cover it. The cobol-testing plugin
+`lu mock init` command that would cover it. The cobol-testing plugin
 runs `affected --hook` after every Edit/Write and every shell command
 that changed a watched file since the last check (`LUCILLE_MOCK_AFFECTED_HOOK=off`
 turns it off).
@@ -455,11 +455,11 @@ turns it off).
 | `--copybook-path DIR` | config | Copybook directory (repeatable). |
 | `--json` | off | One JSON document: suites, `newFailures`, `preExistingFailures`. |
 
-## `lucille mock collect`
+## `lu mock collect`
 
 ```bash
-lucille mock collect --cut <program.cut> [options]
-lucille mock collect <program.cbl> --cut <program.cut> --json --boundaries
+lu mock collect --cut <program.cut> [options]
+lu mock collect <program.cbl> --cut <program.cut> --json --boundaries
 ```
 
 Lists a suite's test cases with `.cut` line numbers and tags. Parses only
@@ -480,10 +480,10 @@ what is this suite already covering?" for a program that already has a
 The boundaries come back even when the `.cut` doesn't parse (beside the
 `error`, exit 1) or when `--cut` is omitted: they are the program's.
 
-## `lucille mock dependencies`
+## `lu mock dependencies`
 
 ```bash
-lucille mock dependencies <program.cbl> [--copybook-path DIR ...] [--extra-copybook-path DIR ...] [--json]
+lu mock dependencies <program.cbl> [--copybook-path DIR ...] [--extra-copybook-path DIR ...] [--json]
 ```
 
 Lists what the program depends on, one line per thing rather than per
@@ -507,11 +507,11 @@ entries you want mocked. No Docker.
 
 Exits 1 on an unresolved COPY (listed in `problems`), a missing program or
 a parse failure.
-## `lucille mock explain`
+## `lu mock explain`
 
 ```bash
-lucille mock explain <CODE>
-lucille mock explain --list
+lu mock explain <CODE>
+lu mock explain --list
 ```
 
 Prints the catalogued explanation for a refusal code -- one shared
@@ -527,30 +527,30 @@ from the message text.
 
 Exits 1 on an uncatalogued code (and says so, listing the known ones).
 
-## `lucille mock doctor`
+## `lu mock doctor`
 
 ```bash
-lucille mock doctor [--json]
+lu mock doctor [--json]
 ```
 
 Terminal-native readiness report: the GnuCOBOL in use and where it
 came from, its C compiler and version (with `LUCILLE_MOCK_TOOLCHAIN=docker`:
 Docker daemon, toolchain image, `lucille-cobc-<tag>` container, GnuCOBOL
-compiler), `lucille cobol` import,
+compiler), `lu cobol` import,
 and which config file is in effect -- each `[ OK]`/`[FAIL]`/`[ N/A]`,
 with the fix for anything failing. Read-only; never builds or starts
 anything. Exits nonzero when something is not ready. `--json` for
 scripting.
 
-## `lucille mock dashboard`
+## `lu mock dashboard`
 
 ```bash
-lucille mock dashboard [options]
+lu mock dashboard [options]
 ```
 
 Serves a local, read-only, loopback-only status page showing whether
 Docker and the GnuCOBOL toolchain are up. Never builds or starts
-anything; runs until Ctrl-C. Also lists the `lucille mock report` HTML pages
+anything; runs until Ctrl-C. Also lists the `lu mock report` HTML pages
 under `--reports-dir` and shows one inline, and verifies the cobol-testing
 skills for Claude Code (`~/.claude/skills/`) and GitHub Copilot
 (`~/.copilot/skills/`), with an Install button for each (the same copy as
@@ -562,10 +562,10 @@ skills for Claude Code (`~/.claude/skills/`) and GitHub Copilot
 | `--no-browser` | off | Don't automatically open a browser window. |
 | `--reports-dir DIR` | current directory | Where to look for `*.report.html` reports. |
 
-## `lucille mock export`
+## `lu mock export`
 
 ```bash
-lucille mock export <program.cbl> --cut <program.cut> [options]
+lu mock export <program.cbl> --cut <program.cut> [options]
 ```
 
 Writes the instrumented (mocked) source to a file, adjusted for a real
@@ -593,14 +593,14 @@ an invalid fixed-format file.
 
 ## COBOL analyzers
 
-`lucille mock` has no analyzer pass-through: run them as `lucille cobol analyze
-NAME` (`lucille cobol analyze dead-code ORDRPROC.cbl --compact`). Those flags
-belong to lucille cobol; see its own reference.
+`lu mock` has no analyzer pass-through: run them as `lu cobol analyze
+NAME` (`lu cobol analyze dead-code ORDRPROC.cbl --compact`). Those flags
+belong to lu cobol; see its own reference.
 
-## `lucille mock report`
+## `lu mock report`
 
 ```bash
-lucille mock report [PROGRAM.cbl] [--cut PROGRAM.cut] [-o PATH]
+lu mock report [PROGRAM.cbl] [--cut PROGRAM.cut] [-o PATH]
     [--json-report PATH] [--execute] [--mutate] [--rerun]
     [--run-json PATH] [--coverage-json PATH] [--mutation-json PATH]
     [--journal PATH] [--scenarios happy|branches|all|none] [--seed N]
@@ -611,7 +611,7 @@ One self-contained HTML page (plus the same data as JSON) for a program and
 its suite: twelve steps (environment, understand, rules, analysis,
 inventory, lint, scenarios, run, coverage, mutation, dialect, verdict), a
 program-analysis section (health score, call graph, complexity, lint, data
-flow, interface, dead code and duplicates, from lucille cobol), a verification
+flow, interface, dead code and duplicates, from lu cobol), a verification
 level per test case (L0 static, L1 executed, L2 strong, L3
 dialect-checked), assertion labels (INTENT / CHARACTERIZATION /
 unlabelled), and findings ranked by severity.
@@ -624,7 +624,7 @@ unlabelled), and findings ranked by severity.
 | `--mutate` | off | Run mutation testing now (Docker, slower) -- unless `mutate` already saved a complete result for this exact program, suite and copybooks, which is reused. |
 | `--rerun` | off | With `--execute`/`--mutate`, run again even when a saved result could be reused. |
 | `--run-json` / `--coverage-json` / `--mutation-json` | none | Reuse results an earlier `run --json-report` / `run --coverage-json` / `mutate --json-report` wrote, instead of re-running. |
-| `--journal` | `.lucille/<cut stem>.journal.jsonl` if present | The assistant's step journal (see `lucille mock journal`). |
+| `--journal` | `.lucille/<cut stem>.journal.jsonl` if present | The assistant's step journal (see `lu mock journal`). |
 | `--scenarios` | `branches` | How to measure reachable branch arms; `none` skips the fixture step. |
 | `--seed` | none | Seed for that fixture generation. |
 | `--timeout` | `run`'s own | Per-run timeout passed to `run`. |
@@ -634,40 +634,40 @@ unlabelled), and findings ranked by severity.
 Exits 1 when a test failed or the suite is refused by the static gate,
 else 0. Without `--execute`/`--run-json`, nothing is claimed beyond L0.
 
-## `lucille mock journal`
+## `lu mock journal`
 
 ```bash
-lucille mock journal (--cut PROGRAM.cut | --file PATH) --step NAME --summary TEXT
+lu mock journal (--cut PROGRAM.cut | --file PATH) --step NAME --summary TEXT
     [--status ok|warn|fail|skipped|info] [--command TEXT] [--decision TEXT]
-lucille mock journal (--cut PROGRAM.cut | --file PATH) --from FILE|-
+lu mock journal (--cut PROGRAM.cut | --file PATH) --from FILE|-
 ```
 
 Appends one JSON line to the suite's journal
 (`.lucille/<cut stem>.journal.jsonl` next to the `.cut`, or `--file`;
 a journal still at its old place, `<cut stem>.journal.jsonl` next to the
-`.cut`, keeps being used), which `lucille mock report` shows as a timeline:
+`.cut`, keeps being used), which `lu mock report` shows as a timeline:
 what the assistant did at each step and why. `--from` appends several
 entries in one invocation, from a file or stdin (`-`): a JSON array of
 objects, or one object per line, each with `step` and `summary` and
 optionally `status`, `command` and `decision`. Every entry is checked
 before any is written.
 
-## `lucille mock clean`
+## `lu mock clean`
 
 ```bash
-lucille mock clean [PROGRAM.cbl | PROGRAM.cut | DIR] [--all] [--dry-run]
+lu mock clean [PROGRAM.cbl | PROGRAM.cut | DIR] [--all] [--dry-run]
 ```
 
-Removes what lucille mock wrote for a suite (a `.cut`), for every suite of a
+Removes what lu mock wrote for a suite (a `.cut`), for every suite of a
 program, or for everything under a directory (default: the current one):
 the `.lucille/` folders' reports and saved results, plus report files
 the older layout left next to programs. Journals are the assistant's own
 record and are kept unless `--all`. `--dry-run` lists without removing.
 
-## `lucille mock runner`
+## `lu mock runner`
 
 ```bash
-LEGACYLENS_URL=http://backend:9999 RUNNER_TOKEN=... lucille mock runner [--once]
+LEGACYLENS_URL=http://backend:9999 RUNNER_TOKEN=... lu mock runner [--once]
 ```
 
 Not for interactive use: the LegacyLens change-impact oracle worker. It
@@ -692,10 +692,10 @@ Each job's timeline (environment, download, each generate and run with
 its exit code and duration) is also posted with the result, so LegacyLens
 shows it as the run's log.
 
-## `lucille mock skills install`
+## `lu mock skills install`
 
 ```bash
-lucille mock skills install [--project] [--force] [--skill NAME ...] [--target claude|copilot|all]
+lu mock skills install [--project] [--force] [--skill NAME ...] [--target claude|copilot|all]
 ```
 
 Installs the packaged skills -- this one, `cobol-analysis` and
@@ -710,30 +710,30 @@ shared use. `--skill NAME`
 (repeatable) installs only the named ones. Refuses to overwrite any
 existing install (writing nothing) unless `--force` is given.
 
-## `lucille mock skills plugin`
+## `lu mock skills plugin`
 
 ```bash
-lucille mock skills plugin [DIRECTORY] [--force]
+lu mock skills plugin [DIRECTORY] [--force]
 ```
 
 Writes the `cobol-testing` plugin (all three skills) as a local plugin
-marketplace, default `claude-plugin` in the lucille plugins folder (`lucille cache info`), and prints the two
+marketplace, default `claude-plugin` in the lucille plugins folder (`lu cache info`), and prints the two
 Claude Code commands that install it (`/plugin marketplace add <dir>`,
 `/plugin install cobol-testing@lucille-local`). For an installed lucille with
 no clone and no GitHub access. `--force` replaces an earlier export
-(re-run it after upgrading lucille mock); a non-empty directory that is not
+(re-run it after upgrading lu mock); a non-empty directory that is not
 an earlier export is always refused.
 
-## `lucille mock skills mode`
+## `lu mock skills mode`
 
 ```bash
-lucille mock skills mode [--set MODE] [--json]
+lu mock skills mode [--set MODE] [--json]
 ```
 
 Shows which AI assistant mode this project puts you in -- `hands-on`,
 `guided` (the default), or `hands-off` -- where that came from (a config
 file, or the built-in default), and the contract for it. Run it once at
-the start of a session; `lucille mock doctor` reports the same mode on its
+the start of a session; `lu mock doctor` reports the same mode on its
 `AI assistant mode` line.
 
 `--set MODE` persists the mode as `ai_mode` in the project's
@@ -745,10 +745,10 @@ mode plus every mode's contract.
 
 `reference/modes.md` is what the modes actually mean.
 
-## `lucille mock job`
+## `lu mock job`
 
 ```bash
-lucille mock job jcl/CUSTJOB.jcl --src src --data data --expected expected [--record]
+lu mock job jcl/CUSTJOB.jcl --src src --data data --expected expected [--record]
 ```
 
 Integration tests level 3: runs a whole JCL job end to end. COBOL steps run
@@ -774,17 +774,17 @@ failed, 3 incomplete.
 | `--json-report FILE` | none | The job report: steps (status, RC), datasets (same / differs / missing / recorded), gaps. |
 | `--work-dir DIR` / `--keep` | temp / off | Where the run's datasets and step suites go; keep them. |
 
-## `lucille mock app init` / `lucille mock app run`
+## `lu mock app init` / `lu mock app run`
 
 ```bash
-lucille mock app init [ROOT]          # writes ROOT/app.toml
-lucille mock app run --record         # records every job's datasets
-lucille mock app run                  # compares a later run
+lu mock app init [ROOT]          # writes ROOT/app.toml
+lu mock app run --record         # records every job's datasets
+lu mock app run                  # compares a later run
 ```
 
 A whole batch application module, not one job. `app init` finds every job,
 PROC/INCLUDE library, COBOL source and copybook folder under ROOT, reads
-each job with lucille jcl (PROCs, INCLUDEs, symbols, GDG generations), orders
+each job with lu jcl (PROCs, INCLUDEs, symbols, GDG generations), orders
 the jobs so a job runs after every job that writes a dataset it reads (and a
 job that deletes one after every job that uses it: lucille jcl's lineage
 rules), lists the datasets that come from outside the module (and writes each one
@@ -801,7 +801,7 @@ A SORT / IEBGENER step the run cannot emulate (no SYSIN, control cards in a
 dataset) gets a `steps_only` stub that copies its input.
 
 `app run` runs the jobs in that order through one catalog of datasets, each
-job as `lucille mock job` runs it, with the app's mocks and stubs.
+job as `lu mock job` runs it, with the app's mocks and stubs.
 `--record` writes each job's datasets to `expected/<JOB>/` and generates
 the missing outside inputs into the inputs folder (from the reading
 program's layout, or numbered lines for a utility or stub), so later runs
@@ -816,7 +816,7 @@ did not pass. Exit 0 passed / recorded, 1 failed, 3 incomplete (a gap).
 | `init --rows N` / `--seed N` | 10 / 0 | Generated input records; seed for generated values and mocks. |
 | `init --no-mocks` | off | Skip generating each program's mock bodies (the run then uses the generated placeholders) and the scenario inputs. |
 | `init --random-inputs` | off | Do not write the outside datasets from lucille cobol's scenarios; `run --record` then generates random records from the layout. Run `init` with a change in place so the scenarios cover the changed program's branches. |
-| `init --no-probes` | off | Do not write probe records for programs that read a dataset made inside the module (lucille cobol scenarios for the program, in `app/probes/`, appended to what it reads in every run so later-stage guards are exercised). |
+| `init --no-probes` | off | Do not write probe records for programs that read a dataset made inside the module (lu cobol scenarios for the program, in `app/probes/`, appended to what it reads in every run so later-stage guards are exercised). |
 | `init --order JOB,JOB,...` | job dependency order | Run these jobs in this order (repeatable; a job named twice runs twice, its second run's outputs under `expected/<JOB>.2/`). Written to `[app] order`. |
 | `init -o FILE` / `--force` | `ROOT/app.toml` / off | Where to write; replace an existing file. |
 | `run --record` | off | Record instead of compare. |
@@ -825,11 +825,11 @@ did not pass. Exit 0 passed / recorded, 1 failed, 3 incomplete (a gap).
 | `run --work-dir DIR` / `--keep` | temp / off | Where the catalog and step suites go; keep them. |
 | `run -q` / `--quiet` | off | Do not print each job as it starts. |
 
-## `lucille mock app diff`
+## `lu mock app diff`
 
 ```bash
-lucille mock app diff [ROOT] [--base REF]   # datasets an uncommitted change makes differ
-lucille mock app diff --hook                # Claude Code UserPromptSubmit hook (stdin event)
+lu mock app diff [ROOT] [--base REF]   # datasets an uncommitted change makes differ
+lu mock app diff --hook                # Claude Code UserPromptSubmit hook (stdin event)
 ```
 
 The `init`, `run --record` without the change, `run` with it recipe as
@@ -862,12 +862,12 @@ reuse it. `LUCILLE_MOCK_APP_DIFF_HOOK=off` turns it off.
 | `--work-dir DIR` / `--keep` | temp / off | Where the scratch copies go; keep them. |
 | `-q` / `--quiet` | off | No progress lines. |
 
-## `lucille mock datasets`
+## `lu mock datasets`
 
 ```bash
-lucille mock datasets jcl/                      # every dataset the jobs read, by DSN
-lucille mock datasets jcl/NIGHTLY.jcl -o data   # one job
-lucille mock datasets src/CUSTAMT.cbl           # every file the program reads, by DD
+lu mock datasets jcl/                      # every dataset the jobs read, by DSN
+lu mock datasets jcl/NIGHTLY.jcl -o data   # one job
+lu mock datasets src/CUSTAMT.cbl           # every file the program reads, by DD
 ```
 
 Writes the input datasets a JCL job (or a folder of jobs) or a COBOL
@@ -891,23 +891,23 @@ arguments.
 | `--random` | off | Only random records from the layout, no branch scenarios. |
 | `--force` | off | Replace files already there. |
 
-## `lucille mcp`
+## `lu mcp`
 
 ```bash
-lucille mcp --root .            # stdio MCP server: lucille cobol's tools + the runners
-lucille mcp --root . --no-mock  # lucille cobol's tools only
+lu mcp --root .            # stdio MCP server: lucille cobol's tools + the runners
+lu mcp --root . --no-mock  # lucille cobol's tools only
 ```
 
 One server for every language. With the mock runners on (the default) it
 also serves `run_tests`, `affected_tests`, `init_tests`, `run_job`,
-`app_init`, `app_run` and `generate_datasets`, each a child `lucille mock`
+`app_init`, `app_run` and `generate_datasets`, each a child `lu mock`
 run in `--root`. Needs lucille's `[mcp]` extra.
 
 | Flag | Default | What it does |
 |---|---|---|
 | `--root` | `.` | The folder the tools run in; paths outside it are refused. |
 | `--tools` | `auto` | Which COBOL tools to serve (`auto`, `all`, groups or names). |
-| `--no-mock` | off | Leave out the lucille mock runners. |
+| `--no-mock` | off | Leave out the lu mock runners. |
 | `--timeout` | `1800` | Seconds one runner call may run. |
 
 ## Options quick-reference table
@@ -934,7 +934,7 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `job` | yes | `--src`, `--data`, `--expected`, `--record`, `--generate-inputs`, `--rows`, `--copybook-path`, `--proclib`, `--seed`, `--timeout`, `--json-report`, `--work-dir`, `--keep` |
 | `app init` | no (generates mocks) | `--jcl`, `--src`, `--copybook-path`, `--proclib`, `--inputs`, `--expected`, `--rows`, `--seed`, `--no-mocks`, `--random-inputs`, `--no-probes`, `--order`, `-o`, `--force` |
 | `datasets` | no | `-o`, `--root`, `--src`, `--copybook-path`, `--proclib`, `--rows`, `--seed`, `--random`, `--force` |
-| `lucille mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
+| `lu mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
 | `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--quiet` |
 | `app diff` | yes | `--base`, `--inputs`, `--order`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |
 | `skills install` | no | `--project`, `--force`, `--skill` |

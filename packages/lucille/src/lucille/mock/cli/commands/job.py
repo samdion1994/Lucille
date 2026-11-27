@@ -1,4 +1,4 @@
-"""`lucille mock job`: run a JCL job stream end to end."""
+"""`lu mock job`: run a JCL job stream end to end."""
 
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from lucille.mock.cli._common import INCOMPLETE, _write_report_file
 
 
 def _cmd_job(args: argparse.Namespace) -> int:
-    """`lucille mock job`: 0 passed / recorded, 1 failed, 3 incomplete (a gap)."""
+    """`lu mock job`: 0 passed / recorded, 1 failed, 3 incomplete (a gap)."""
     from lucille.core.output import render
 
     # Each COBOL step runs the CLI itself in-process (a job step is a
-    # `lucille mock run`), so the job runner is handed this entry point.
+    # `lu mock run`), so the job runner is handed this entry point.
     from lucille.mock.cli.main import main as cli_main
     from lucille.mock.jobstream.runner import (
         JobOptions,
@@ -27,11 +27,11 @@ def _cmd_job(args: argparse.Namespace) -> int:
 
     jcl = Path(args.jcl)
     if not jcl.is_file():
-        print(f"lucille mock job: no such JCL file {jcl}", file=sys.stderr)
+        print(f"lu mock job: no such JCL file {jcl}", file=sys.stderr)
         return USAGE
     if args.record and not args.expected:
         print(
-            "lucille mock job: --record needs --expected (where to write)",
+            "lu mock job: --record needs --expected (where to write)",
             file=sys.stderr,
         )
         return USAGE
@@ -75,7 +75,7 @@ def _cmd_job(args: argparse.Namespace) -> int:
 def register_job(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock job` to the top-level parser."""
+    """Add `lu mock job` to the top-level parser."""
     job_parser = subparsers.add_parser(
         "job",
         help=(

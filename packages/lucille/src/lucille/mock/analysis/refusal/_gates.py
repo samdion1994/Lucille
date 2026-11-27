@@ -134,7 +134,7 @@ def _exec_match_form(text: str) -> str:
     `BANK. TRANSACTION_HIST`, later releases do not; both render
     `(A, B)` as `( A, B )` and `INTO :WS-A` as `INTO:WS-A`). Comparing
     raw, a key copied verbatim from the program's own source failed to
-    match (UNMATCHED_MOCK) and a `.cut` written against one lucille cobol
+    match (UNMATCHED_MOCK) and a `.cut` written against one lu cobol
     release broke under another."""
     return _EXEC_PUNCTUATION_SPACING_RE.sub(r"\1", normalize_exec_text(text))
 
@@ -311,7 +311,7 @@ def _ambiguity_hint(directives: list[MockDirective]) -> str:
 # Deliberately strict: a warning that carries no recognizable line number
 # cannot be located, so it stays a whole-program refusal (fail closed).
 # Lines named this way index the NORMALIZED free-form text, the same
-# space as every SourceLocation lucille mock consumes.
+# space as every SourceLocation lu mock consumes.
 _WARNING_LINE_RE = re.compile(r"\bline\s+(\d+)\b", re.IGNORECASE)
 
 
@@ -327,10 +327,10 @@ _WARNING_LINE_RE = re.compile(r"\bline\s+(\d+)\b", re.IGNORECASE)
 # recovery swallowed what should have been a separate paragraph header
 # while resynchronizing after dropped content, silently merging that
 # paragraph's body into this one and erasing it from the AST's own
-# paragraph list. lucille mock has no visibility into lucille.cobol's recovery
+# paragraph list. lu mock has no visibility into lucille.cobol's recovery
 # internals to rule that out directly, so instead of trusting the
 # warning's line number on faith, this cross-checks it against source
-# text lucille mock already controls. False positives (the common,
+# text lu mock already controls. False positives (the common,
 # harmless EXIT./END-EXEC. case) only cost a classification -- the
 # warning falls back to whole-program, today's behavior -- never an
 # unsound one.
@@ -462,14 +462,14 @@ def _paragraph_owning_line(
 def check_source_format(raw_source: str) -> list[RefusalReason]:
     """UNSUPPORTED_SOURCE_FORMAT when `raw_source` is free-format COBOL.
 
-    lucille cobol decides fixed vs. free itself
+    lu cobol decides fixed vs. free itself
     (`detect_fixed_format`), so a free-format program parses correctly --
     but every text the splicer edits and cobc compiles is cut down to
     columns 8-72 by `normalize_fixed_format`, which chops the first seven
     characters off each free-format line. The AST's line/column facts
     then describe text that no longer exists, and the run fails in cobc on
     garbage (or with a false layout refusal). Refuse up front, using the
-    same decision lucille cobol parsed with (issue #210)."""
+    same decision lu cobol parsed with (issue #210)."""
     from lucille.cobol.api import detect_fixed_format
 
     if detect_fixed_format(raw_source):
@@ -478,7 +478,7 @@ def check_source_format(raw_source: str) -> list[RefusalReason]:
         RefusalReason(
             code="UNSUPPORTED_SOURCE_FORMAT",
             message=(
-                "the program is free-format COBOL; lucille mock only splices "
+                "the program is free-format COBOL; lu mock only splices "
                 "and compiles fixed-format source (sequence area in "
                 "columns 1-6, indicator in column 7, code in columns 8-72)"
             ),
@@ -492,7 +492,7 @@ def check_whole_program(parse_result: Any) -> list[RefusalReason]:
     a warning is the only signal that content was dropped from a "clean"
     parse (`success=True, errors=0`): unsupported verbs (INVOKE, EXHIBIT,
     ...), unparsed clause leftovers, and multi-program compilation units
-    (only the first program's divisions are where lucille mock looks) all
+    (only the first program's divisions are where lu mock looks) all
     surface here. Any of them means the AST the splicer would work from is
     incomplete, so each warning refuses fail-closed. (Lossy copybook-decode
     diagnostics travel a different channel on lucille mock's CLI path —
@@ -576,19 +576,19 @@ def _whole_program_reasons(
         if text.startswith("REPLACE statement set was still active at end of source"):
             # Standard COBOL: a REPLACE stays in force to the end of the
             # compilation unit, so a closing REPLACE OFF is optional.
-            # lucille cobol applied it through EOF, as cobc does -- nothing
+            # lu cobol applied it through EOF, as cobc does -- nothing
             # was dropped (issue #272). The "could not be parsed and was
             # ignored" REPLACE warning still refuses below.
             continue
         if text.startswith("Compilation unit contains ") and not _has_class_unit(
             program
         ):
-            # Nested or stacked PROGRAM-IDs (2026-11-03): lucille mock tests the
+            # Nested or stacked PROGRAM-IDs (2026-11-03): lu mock tests the
             # outermost unit (`flow_targets.detach_contained_programs`); a
             # CALL to a contained program is a boundary, mocked like any.
             continue
         if text.startswith("Compilation unit contains "):
-            # lucille cobol parses every program unit of a multi-program
+            # lu cobol parses every program unit of a multi-program
             # compilation unit (nested and stacked PROGRAM-IDs, and an OO
             # class's factory/object/method units) into
             # ``ast.contained_programs`` -- the AST is complete. What is
@@ -603,7 +603,7 @@ def _whole_program_reasons(
                     message=(
                         "program is a multi-unit compilation unit (nested "
                         "or stacked PROGRAM-IDs, or an object-oriented "
-                        "class) -- lucille mock splices and gates only the "
+                        "class) -- lu mock splices and gates only the "
                         f"outermost unit, so a contained unit's boundaries "
                         f"would go unmocked: {warning}"
                     ),
@@ -701,7 +701,7 @@ def _check_unsupported_control_flow(program: Any) -> list[RefusalReason]:
     if procedure is None:
         return []
     reasons: list[RefusalReason] = []
-    # lucille cobol (2026-09-15 and later) models DECLARATIVES: every section
+    # lu cobol (2026-09-15 and later) models DECLARATIVES: every section
     # between ``DECLARATIVES.`` and ``END DECLARATIVES.`` carries
     # ``is_declarative`` (metadata ``declarative``), and the two marker
     # lines no longer leave a paragraph behind. That flag is the primary
@@ -897,7 +897,7 @@ def check_nested_exec(surface: MockSurface) -> list[RefusalReason]:
             message=(
                 f"EXEC SQL WHENEVER at line {site.line} (paragraph "
                 f"'{site.paragraph_name}'): {site.whenever.problem} -- "
-                f"lucille mock emulates the precompiler's checks only for "
+                f"lu mock emulates the precompiler's checks only for "
                 f"those forms"
             ),
         )
@@ -919,7 +919,7 @@ def check_nested_exec(surface: MockSurface) -> list[RefusalReason]:
                         f"{getattr(site.statement, 'cics_command', 'HANDLE')} "
                         f"CONDITION at "
                         f"line {site.line} (paragraph '{site.paragraph_name}'):"
-                        f" {problem} -- lucille mock emulates HANDLE/IGNORE "
+                        f" {problem} -- lu mock emulates HANDLE/IGNORE "
                         f"CONDITION only as condition(label) / condition lists"
                     ),
                 )
@@ -1279,7 +1279,7 @@ def check_linkage_layout(program: Any, lines: list[str]) -> list[RefusalReason]:
             for line in _header_lines(lines, proc_idx)
         )
         why = (
-            "uses CHAINING, which lucille mock does not turn into storage"
+            "uses CHAINING, which lu mock does not turn into storage"
             if chaining
             else "has a USING clause with no closing period anywhere after it"
         )
@@ -1379,7 +1379,7 @@ def check_cics_eib_layout_scoped(
     cannot affect the test's behavior. That is the whole difference from
     `UNSUPPORTED_CICS_DFHCOMMAREA` below, which stays whole-program
     unconditionally: an undeclared DFHCOMMAREA is a missing *declaration*,
-    and lucille mock would have to synthesize storage of an unknowable size
+    and lu mock would have to synthesize storage of an unknowable size
     for it however unreachable its references are.
 
     A waived call still has to compile, so each held-back refusal carries
@@ -1423,7 +1423,7 @@ def _cics_eib_reasons(
                         "are CICS-translator macro-functions (e.g. "
                         "DFHRESP(NORMAL) expands to a literal response code from "
                         "a large, translator-version-sensitive condition table) "
-                        "that lucille mock cannot safely expand without a real CICS "
+                        "that lu mock cannot safely expand without a real CICS "
                         "translator, so this program is not supported"
                     ),
                 )
@@ -1440,7 +1440,7 @@ def _cics_eib_reasons(
                     message=(
                         "program references DFHCOMMAREA but never declares "
                         "it anywhere in its own DATA DIVISION -- its size "
-                        "and layout are unknowable, so lucille mock cannot "
+                        "and layout are unknowable, so lu mock cannot "
                         "safely synthesize storage for it (a program that "
                         "declares its own `LINKAGE SECTION. 01 DFHCOMMAREA."
                         "..` is supported via the generalized LINKAGE "
@@ -1513,7 +1513,7 @@ def _classify_cics_macro_calls(
                             f"DFHVALUE are CICS-translator macro-functions "
                             f"(DFHRESP(NORMAL) expands to a literal response "
                             f"code from a large, translator-version-sensitive "
-                            f"condition table) that lucille mock cannot safely "
+                            f"condition table) that lu mock cannot safely "
                             f"expand without a real CICS translator, so a test "
                             f"case whose execution can reach this code is not "
                             f"supported"
@@ -1617,7 +1617,7 @@ def _unmockable_site_reason(
             f"contains a SORT/MERGE statement mixing a "
             f"USING/GIVING file with an INPUT/OUTPUT "
             f"PROCEDURE on the other side -- that shape "
-            f"touches a physical file lucille mock cannot "
+            f"touches a physical file lu mock cannot "
             f"seed/read and runs a procedure whose other "
             f"logic a whole-statement mock would silently "
             f"skip, so it stays unsupported (a plain `SORT "
@@ -1727,7 +1727,7 @@ def _unreached_site_problem(
 def _declaration_mock_message(
     directive: MockDirective, surface: MockSurface
 ) -> str | None:
-    """The UNMATCHED_MOCK message for a MOCK of something lucille mock now
+    """The UNMATCHED_MOCK message for a MOCK of something lu mock now
     emulates rather than mocks (an EXEC SQL WHENEVER or declaration, an
     EXEC CICS HANDLE/IGNORE CONDITION); None for any other directive."""
     if (
@@ -1740,7 +1740,7 @@ def _declaration_mock_message(
         return (
             f"MOCK {directive.describe()} targets an EXEC SQL "
             f"WHENEVER, which is a precompiler declaration, not "
-            f"a boundary: lucille mock now emulates it (the "
+            f"a boundary: lu mock now emulates it (the "
             f"IF SQLCODE ... GO TO check after every later SQL "
             f"statement) and nothing mocks it. Drop this MOCK "
             f"directive and its VERIFY"
@@ -1753,7 +1753,7 @@ def _declaration_mock_message(
         return (
             f"MOCK {directive.describe()} targets an EXEC CICS "
             f"HANDLE/IGNORE CONDITION, which registers a label, "
-            f"not a boundary: lucille mock now emulates it (write "
+            f"not a boundary: lu mock now emulates it (write "
             f"CONDITION IS <name> in the MOCK of the command that "
             f"raises it) and nothing mocks it. Drop this MOCK "
             f"directive and its VERIFY"
@@ -1768,7 +1768,7 @@ def _declaration_mock_message(
             f"MOCK {directive.describe()} targets an EXEC SQL "
             f"declaration (DECLARE ... CURSOR, INCLUDE, BEGIN/END "
             f"DECLARE SECTION), not a boundary: DB2 runs nothing "
-            f"for it and leaves SQLCODE alone, so lucille mock "
+            f"for it and leaves SQLCODE alone, so lu mock "
             f"splices it to CONTINUE and nothing mocks it. Drop "
             f"this MOCK directive and its VERIFY"
         )
@@ -1844,7 +1844,7 @@ class _TestCaseGate:
                         f"paragraph name(s) "
                         f"{', '.join(repr(n) for n in ambiguous)} "
                         f"reachable from '{case.perform_target}' are defined in "
-                        f"more than one SECTION -- lucille mock resolves paragraphs "
+                        f"more than one SECTION -- lu mock resolves paragraphs "
                         f"by name alone, so it cannot tell which definition runs "
                         f"and cannot check this case's boundaries; rename the "
                         f"paragraphs so each name is unique in the program"
@@ -2102,7 +2102,7 @@ class _TestCaseGate:
         unmockable = _unmockable_accept_for(directive, surface)
         if unmockable is not None:
             # Not a reachability problem at all -- this ACCEPT reads a
-            # system register, never the console, so lucille mock never makes
+            # system register, never the console, so lu mock never makes
             # a boundary site for it and there is nothing a mock could
             # intercept. Reporting it as UNMATCHED_MOCK ("does not match
             # any boundary site reachable from ...") sends the author off

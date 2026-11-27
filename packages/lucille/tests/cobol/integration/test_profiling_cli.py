@@ -24,7 +24,7 @@ def cobol_file(tmp_path):
 
 
 def _run_cli(argv: list[str]) -> str:
-    """Run lucille cobol CLI and capture stdout."""
+    """Run lu cobol CLI and capture stdout."""
     from lucille.cobol.cli.parse import _build_parser
 
     parser = _build_parser()

@@ -911,7 +911,7 @@ def _cli(monkeypatch, capsys, path: Path, name: str) -> tuple[int, str]:
         sys,
         "argv",
         [
-            "lucille cobol",
+            "lu cobol",
             "--no-config",
             "field-impact",
             name,

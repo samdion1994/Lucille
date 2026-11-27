@@ -1,4 +1,4 @@
-"""The shared flags on ``lucille jcl`` (lucille.core.cli_flags): output, fail-on,
+"""The shared flags on ``lu jcl`` (lucille.core.cli_flags): output, fail-on,
 rule selection, config, discovery, PROC path and the error format."""
 
 from __future__ import annotations
@@ -290,10 +290,10 @@ def test_include_members_are_found_under_any_proc_path(
 @pytest.mark.parametrize(
     ("argv", "prog"),
     [
-        (["analyze", "steps"], "lucille jcl analyze steps"),
-        (["lint"], "lucille jcl lint"),
-        (["deps"], "lucille jcl deps"),
-        (["check", "syntax"], "lucille jcl check syntax"),
+        (["analyze", "steps"], "lu jcl analyze steps"),
+        (["lint"], "lu jcl lint"),
+        (["deps"], "lu jcl deps"),
+        (["check", "syntax"], "lu jcl check syntax"),
     ],
 )
 def test_missing_file_error_format(

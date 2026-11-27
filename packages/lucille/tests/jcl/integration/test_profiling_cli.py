@@ -1,4 +1,4 @@
-"""Integration tests: lucille jcl CLI --profile flags."""
+"""Integration tests: lu jcl CLI --profile flags."""
 
 import contextlib
 import io
@@ -22,7 +22,7 @@ def jcl_file(tmp_path):
 
 
 def _run_cli(argv: list[str]) -> tuple[int, str]:
-    """Run lucille jcl CLI and capture stdout. Returns (exit_code, stdout)."""
+    """Run lu jcl CLI and capture stdout. Returns (exit_code, stdout)."""
     from lucille.jcl.cli import main
 
     buf = io.StringIO()

@@ -16,7 +16,7 @@ and mocks what leaves the load module: the CBLTDLI calls, the SQL SELECT
 inside PRTSTK and the rate file inside PRTRATE.
 
 ```bash
-lucille mock run examples/imsmod/PRTINQ.cbl --cut examples/imsmod/PRTINQ.cut \
+lu mock run examples/imsmod/PRTINQ.cbl --cut examples/imsmod/PRTINQ.cut \
     --copybook-path examples/imsmod
 ```
 
@@ -27,7 +27,7 @@ The suite catches changes that unit suites of either program cannot see:
 - PRTSTK reading its LINKAGE with `PIC 9(5)` for an on-hand the caller
   passes as `PIC 9(7)`: the on-hand reads 200 instead of 2.
 
-`lucille mock generate src/PRTINQ.cbl --real PRTSTK.cbl --real PRTRATE.cbl`
+`lu mock generate src/PRTINQ.cbl --real PRTSTK.cbl --real PRTRATE.cbl`
 scaffolds a suite that runs to the end: its one `MOCK CALL "CBLTDLI"`
 answers `QC` only to a `GU`, read from the function code it captures, so
 the `ISRT` replies still succeed.

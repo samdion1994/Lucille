@@ -1,4 +1,4 @@
-"""Shared static-check pipeline for `lucille mock run` and `lucille mock lint`.
+"""Shared static-check pipeline for `lu mock run` and `lu mock lint`.
 
 Extracted from `_cmd_run` per design/mock/2026-07-18-cut-lint-command-design.md so
 the two commands can never disagree about what counts as a refusal. Every
@@ -200,7 +200,7 @@ def extra_reset_lines_for(checked: StaticCheckResult) -> list[str]:
 
 
 def _synthesized_groups(cics_eib: Any, transformed: list[str]) -> list[str]:
-    """The groups lucille mock splices in after parsing that this program gets:
+    """The groups lu mock splices in after parsing that this program gets:
     the CICS EIB and DL/I DIB blocks (`splicer.cics_eib`) and the generated
     SQLCA (`splicer.sqlca`, present in the transformed text). The
     BEFORE-ALL snapshot must cover them (issue #225)."""
@@ -257,7 +257,7 @@ def no_assertion_warnings(
             warnings.append(
                 f'warning ({NO_ASSERTION}): {where}TESTCASE "{case.name}" asserts '
                 f"nothing yet -- its {stubs} `*> STUB EXPECT` comment(s) become "
-                f"EXPECTs when you run `lucille mock run --record-expectations`"
+                f"EXPECTs when you run `lu mock run --record-expectations`"
             )
             continue
         warnings.append(
@@ -627,7 +627,7 @@ class _StaticChecks:
             # failed"; say why up front, in lint too (issue #275).
             out.problems.append(
                 f"{cut_path} has no TESTCASE -- there is nothing to run. Add one, "
-                f"or scaffold the suite with 'lucille mock generate'"
+                f"or scaffold the suite with 'lu mock generate'"
             )
             return False
         # The unselected cases still count towards whether a BEFORE-EACH/
@@ -740,7 +740,7 @@ class _StaticChecks:
         # source for GnuCOBOL to compile. Left in place, they survive into
         # that file verbatim and cobc can reject options/syntax it doesn't
         # recognize. Strip them the same way before normalizing so they
-        # never reach the toolchain -- unless the caller (lucille mock export)
+        # never reach the toolchain -- unless the caller (lu mock export)
         # wants them preserved for a real IBM compile instead, which needs
         # them exactly where GnuCOBOL can't tolerate them.
         if self.preserve_compiler_directives:
@@ -753,7 +753,7 @@ class _StaticChecks:
                     split_source_lines(strip_compiler_directives(self.raw_source))
                 )
             )
-        # `PROGRAM-ID. NAME` with no period: lucille cobol tolerates it and IBM
+        # `PROGRAM-ID. NAME` with no period: lu cobol tolerates it and IBM
         # compiles it, GnuCOBOL does not. Appending the period at the end of
         # the name's line moves nothing the AST points at.
         lines = terminate_program_id(lines)

@@ -1,6 +1,6 @@
-"""The bundle and AST shapes lucille cobol 3.1 changed, checked directly so
-they hold whichever lucille cobol is installed: per-(category, key)
-`call_count`s (lucille cobol #363) and quoted literal CALL arguments."""
+"""The bundle and AST shapes lu cobol 3.1 changed, checked directly so
+they hold whichever lu cobol is installed: per-(category, key)
+`call_count`s (lu cobol #363) and quoted literal CALL arguments."""
 
 from __future__ import annotations
 

@@ -19,7 +19,7 @@ SAMPLES = Path(__file__).resolve().parents[2] / "samples" / "widening"
 
 def _argv(argv: tuple[str, ...]) -> list[str]:
     # One worker keeps the scan in-process, where coverage can see it.
-    return ["lucille cobol", "--no-config", "widen-check", *argv, "--workers", "1"]
+    return ["lu cobol", "--no-config", "widen-check", *argv, "--workers", "1"]
 
 
 def _run(monkeypatch, capsys, *argv: str) -> str:
@@ -159,7 +159,7 @@ class TestWidenCheck:
             sys,
             "argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "--no-config",
                 "widen-check",
                 "CUST-ID",

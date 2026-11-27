@@ -1,4 +1,4 @@
-"""Tests for the ``lucille cobol generate data`` CLI subcommand."""
+"""Tests for the ``lu cobol generate data`` CLI subcommand."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ CUSTOMER = str(SAMPLES / "copybooks" / "CUSTOMER.cpy")
 
 
 def _run(monkeypatch, *argv: str) -> None:
-    monkeypatch.setattr("sys.argv", ["lucille cobol", "gen-data", *argv])
+    monkeypatch.setattr("sys.argv", ["lu cobol", "gen-data", *argv])
     main()
 
 
@@ -27,7 +27,7 @@ def _run_argv(argv: list[str]) -> None:
     import sys
 
     saved = sys.argv
-    sys.argv = ["lucille cobol", *argv]
+    sys.argv = ["lu cobol", *argv]
     try:
         main()
     finally:

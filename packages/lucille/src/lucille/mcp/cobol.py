@@ -170,7 +170,7 @@ reach, change scope, offsets, dead code, dataset lineage) and returns its
 output: use it when unsure which tool fits.
 """,
     "map": """\
-The root has a map (lucille floorplan build): floorplan_map overview names its
+The root has a map (lu floorplan build): floorplan_map overview names its
 business parts and flows, a quick way in to an unfamiliar codebase; find and
 show give the people-written description of a member or part. The map is as
 old as its scan: confirm specifics with the tools above.
@@ -863,7 +863,7 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "floorplan_map",
-        """The map lucille floorplan build wrote: the codebase's parts, its
+        """The map lu floorplan build wrote: the codebase's parts, its
         members (programs, copybooks, jobs, maps) and CICS transactions, as
         named by whoever described the map. command overview lists the parts
         and flows; find searches names and descriptions (query); show gives

@@ -1,4 +1,4 @@
-"""`lucille mock run PROG.cut` takes the suite in the program's place and
+"""`lu mock run PROG.cut` takes the suite in the program's place and
 infers the program (b96e91a). The other program + suite commands said
 "no .cut file found for PROG.cut" instead; they share the same
 resolution now."""
@@ -45,7 +45,7 @@ def test_other_commands_infer_the_program_from_the_cut(pair, capsys, command):
     from lucille.mock.cli.main import _resolve_program_and_cut, build_parser
 
     args = build_parser().parse_args([command, "PROG.cut"])
-    resolved = _resolve_program_and_cut(f"lucille mock {command}", args)
+    resolved = _resolve_program_and_cut(f"lu mock {command}", args)
     assert resolved is not None, capsys.readouterr().out
     source, cut = resolved
     assert (source.name, cut.name) == ("PROG.cbl", "PROG.cut")

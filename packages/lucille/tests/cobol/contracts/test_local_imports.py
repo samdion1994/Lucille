@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[3] / "src" / "lucille" / "cobol"
 #: Top-level components (a subpackage, or a module's file name) whose
 #: functions may import lazily -> why. These sit at the top of the layer
 #: stack and load a command's or a tool's stack only when it runs, so that
-#: ``lucille cobol --help`` or one MCP tool does not import every analyzer.
+#: ``lu cobol --help`` or one MCP tool does not import every analyzer.
 #: Nothing below them imports them (``test_layer_dependencies``), so their
 #: lazy imports cannot hide a cycle.
 LAZY_COMPONENTS: dict[str, str] = {

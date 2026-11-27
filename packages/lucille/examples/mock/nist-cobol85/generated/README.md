@@ -2,8 +2,8 @@
 
 A sample of the public-domain NIST COBOL-85 validation suite, used to check
 the path LegacyLens "Create tests" takes for every program of a load module:
-the runner's `tests` job scaffolds the suite (`lucille mock generate
---scenarios all`), fills its expected values from a run (`lucille mock run
+the runner's `tests` job scaffolds the suite (`lu mock generate
+--scenarios all`), fills its expected values from a run (`lu mock run
 --record-expectations`) and plays it; "Run tests" then plays the recorded
 suite again. `tests/mock/integration/test_nist_generated_suites.py` runs that for
 each program here and holds it to `expected.json`: a green program must

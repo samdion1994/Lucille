@@ -1,8 +1,8 @@
 """The map's "Unit test with mocks" panel: list a COBOL program's
 dependencies and generate a `.cut` suite with the ones picked kept real.
 
-Both run `lucille mock` as a child process (`lucille mock dependencies --json`,
-`lucille mock generate --json`): `lucille.workspace` does not import
+Both run `lu mock` as a child process (`lu mock dependencies --json`,
+`lu mock generate --json`): `lucille.workspace` does not import
 `lucille.mock` (`.importlinter`), and a child keeps a slow or crashing
 generate away from the server. Only a COBOL program on the map can be
 asked for, every id picked is checked against a fresh dependency list, and
@@ -84,11 +84,11 @@ def _extra(dirs: list[str]) -> list[str]:
 
 def shown(argv: list[str]) -> str:
     """*argv* (after the lucille executable) as one command to copy."""
-    return "lucille " + shlex.join(argv)
+    return "lu " + shlex.join(argv)
 
 
 def _run(repo: Path, argv: list[str], timeout: int) -> tuple[int, dict[str, Any]]:
-    """Run ``lucille <argv>`` in *repo*: (exit code, its JSON document)."""
+    """Run ``lu <argv>`` in *repo*: (exit code, its JSON document)."""
     if not _RUNNING.acquire(blocking=False):
         raise MockError("Another mock command is running; try again when it ends.")
     try:
@@ -105,7 +105,7 @@ def _run(repo: Path, argv: list[str], timeout: int) -> tuple[int, dict[str, Any]
         )
     except subprocess.TimeoutExpired as exc:
         raise MockError(
-            f"lucille mock took longer than {timeout} s and was stopped"
+            f"lu mock took longer than {timeout} s and was stopped"
         ) from exc
     except OSError as exc:
         raise MockError(f"lucille could not be started: {exc}") from exc
@@ -116,17 +116,17 @@ def _run(repo: Path, argv: list[str], timeout: int) -> tuple[int, dict[str, Any]
     except ValueError:
         said = (child.stderr or child.stdout).strip()[-2000:]
         raise MockError(
-            said or f"lucille mock exited with code {child.returncode}"
+            said or f"lu mock exited with code {child.returncode}"
         ) from None
     if not isinstance(document, dict):
-        raise MockError("lucille mock answered something other than a JSON object")
+        raise MockError("lu mock answered something other than a JSON object")
     return child.returncode, document
 
 
 def dependencies(
     repo: Path, graph: dict[str, Any], body: dict[str, Any]
 ) -> dict[str, Any]:
-    """``lucille mock dependencies --json`` for a program on the map, with the
+    """``lu mock dependencies --json`` for a program on the map, with the
     ids of the dependencies that can be kept real (``realable``)."""
     program = _checked_program(graph, body)
     return _dependencies(repo, program, copybook_dirs(graph, program))
@@ -175,7 +175,7 @@ def _generate_argv(
 
 
 def generate(repo: Path, graph: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
-    """``lucille mock generate --json`` with the picked ids kept real (every
+    """``lu mock generate --json`` with the picked ids kept real (every
     other dependency mocked): where the ``.cut`` went, its case count and
     the messages, or ``exists`` when the suite is there already."""
     program = _checked_program(graph, body)

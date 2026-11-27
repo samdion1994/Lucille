@@ -200,7 +200,7 @@ _SCOPE_WORDS = frozenset(
         "END-DISPLAY",
         "END-RETURN",
         # XML/JSON GENERATE/PARSE and RECEIVE carry statement bodies (ON
-        # EXCEPTION / NO DATA / WITH DATA) since lucille cobol 2026-09-02,
+        # EXCEPTION / NO DATA / WITH DATA) since lu cobol 2026-09-02,
         # so a boundary nested inside one is bounded by its terminator.
         "END-XML",
         "END-JSON",

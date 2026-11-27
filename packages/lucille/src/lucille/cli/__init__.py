@@ -1,4 +1,4 @@
-"""The ``lucille`` command: ``lucille <language> <verb>`` plus a few shared verbs.
+"""The ``lucille`` command: ``lu <language> <verb>`` plus a few shared verbs.
 
 Each language owns its command line: ``lucille.<lang>.api.main(argv, prog)``
 reads its verbs and flags and returns the exit code, and
@@ -50,14 +50,14 @@ TOP: dict[str, str] = {
     "cache clear": "Remove the caches (--all: toolchains and plugins too)",
 }
 
-#: ``lucille jcl analyze programs`` maps steps to COBOL programs, so
+#: ``lu jcl analyze programs`` maps steps to COBOL programs, so
 #: lucille.workspace runs it, through cobol's command line (jcl cannot import
 #: cobol).
 JCL_PROGRAMS = ("analyze", "programs")
 _JCL_PROGRAMS_HELP = "Step to COBOL program and DD map"
 
 USAGE = """\
-usage: lucille <command> [options]
+usage: lu <command> [options]
 
 Languages:
 {groups}
@@ -65,7 +65,7 @@ Languages:
 Shared:
 {top}
 
-Run `lucille <command> --help` for a command's verbs and flags.
+Run `lu <command> --help` for a command's verbs and flags.
 """
 
 
@@ -93,7 +93,7 @@ def _cobol_main(argv: list[str], prog: str) -> int:
 
 
 def command_help(group: str) -> dict[str, str]:
-    """``{verb words: one-line help}`` that ``lucille <group> --help`` lists."""
+    """``{verb words: one-line help}`` that ``lu <group> --help`` lists."""
     if group == "cobol":
         from lucille.cobol import api as cobol_api
         from lucille.workspace import api as workspace_api
@@ -122,19 +122,19 @@ def command_help(group: str) -> dict[str, str]:
 
 
 def _print_group_help(group: str) -> None:
-    print(f"usage: lucille {group} <verb> [options]\n")
+    print(f"usage: lu {group} <verb> [options]\n")
     print(GROUPS[group] + "\n")
     print(_lines(list(command_help(group).items())))
-    print(f"\nRun `lucille {group} <verb> --help` for a verb's flags.")
+    print(f"\nRun `lu {group} <verb> --help` for a verb's flags.")
 
 
 def _run_group(group: str, rest: list[str]) -> int:
-    prog = f"lucille {group}"
+    prog = f"lu {group}"
     if group == "cobol":
         return _cobol_main(rest, prog)
     if group == "jcl":
         if tuple(rest[: len(JCL_PROGRAMS)]) == JCL_PROGRAMS:
-            return _cobol_main(["jcl", *rest], "lucille")
+            return _cobol_main(["jcl", *rest], "lu")
         from lucille.jcl import api as jcl_api
 
         return jcl_api.main(rest, prog=prog)
@@ -155,36 +155,36 @@ def _run_top(head: str, rest: list[str]) -> int:
     if head == "mcp":
         from lucille.mcp import api as mcp_api
 
-        return mcp_api.main(rest, "lucille mcp", prepare_process=True)
+        return mcp_api.main(rest, "lu mcp", prepare_process=True)
     if head == "scan":
         from lucille.scan import api as scan_api
 
-        return scan_api.main(rest, prog="lucille scan")
+        return scan_api.main(rest, prog="lu scan")
     if head == "floorplan":
         from lucille.workspace import api as workspace_api
 
-        return workspace_api.floorplan_main(rest, prog="lucille floorplan")
+        return workspace_api.floorplan_main(rest, prog="lu floorplan")
     if head == "bench":
         from lucille.workspace import api as workspace_api
 
-        return workspace_api.bench_main(rest, prog="lucille bench")
+        return workspace_api.bench_main(rest, prog="lu bench")
     if head == "entry-points":
         from lucille.scan import api as scan_api
 
-        return scan_api.entry_points_main(rest, prog="lucille entry-points")
+        return scan_api.entry_points_main(rest, prog="lu entry-points")
     if head == "call-tree":
         from lucille.scan import api as scan_api
 
-        return scan_api.call_tree_main(rest, prog="lucille call-tree")
+        return scan_api.call_tree_main(rest, prog="lu call-tree")
     if head == "config" and rest[:1] == ["migrate"]:
         from lucille.core import config as core_config
 
-        return core_config.migrate_command(rest[1:], "lucille config migrate")
+        return core_config.migrate_command(rest[1:], "lu config migrate")
     if head == "cache":
         from lucille.core import state
 
-        return state.command(rest, "lucille cache")
-    return _cobol_main([head, *rest], "lucille")
+        return state.command(rest, "lu cache")
+    return _cobol_main([head, *rest], "lu")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_group(head, rest)
     if head in TOP:
         return _run_top(head, rest)
-    print(f"lucille: unknown command {head!r} (run `lucille --help`)", file=sys.stderr)
+    print(f"lu: unknown command {head!r} (run `lu --help`)", file=sys.stderr)
     return 2
 
 

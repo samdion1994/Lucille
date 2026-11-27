@@ -1,4 +1,4 @@
-"""lucille scan --jobs: extraction in worker processes writes the same database
+"""lu scan --jobs: extraction in worker processes writes the same database
 as extraction in the scanning process, full and incremental; a worker that
 dies costs only its file; without usable worker processes the scan extracts
 in its own process."""

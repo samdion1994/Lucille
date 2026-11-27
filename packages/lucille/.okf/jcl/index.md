@@ -2,7 +2,7 @@
 okf_version: "0.1"
 ---
 
-# lucille jcl Knowledge Bundle
+# lu jcl Knowledge Bundle
 
 Pure-Python library for parsing IBM z/OS JCL into a structured Job/Step/DD model.
 

@@ -1,4 +1,4 @@
-"""`lucille mock fixtures`: a lucille cobol FixtureBundle as JSON for editors."""
+"""`lu mock fixtures`: a lu cobol FixtureBundle as JSON for editors."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from lucille.mock.debugging_lines import activate_debugging_lines
 
 
 def _cmd_fixtures(args: argparse.Namespace) -> int:
-    """Print a lucille cobol FixtureBundle as JSON for editor integrations
+    """Print a lu cobol FixtureBundle as JSON for editor integrations
     (the VS Code tree view consumes this). Unlike every other subcommand,
     stdout must be EXACTLY the JSON document -- every diagnostic, including
     the plain "no such file" gate, goes to stderr instead of the
@@ -43,7 +43,7 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
 
     source_path = Path(args.program)
     if not source_path.is_file():
-        print(f"lucille mock fixtures: no such file: {source_path}", file=sys.stderr)
+        print(f"lu mock fixtures: no such file: {source_path}", file=sys.stderr)
         return FINDINGS
 
     if not _check_rows_non_negative("fixtures", args.rows):
@@ -64,16 +64,16 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
         try:
             expansion = expand_copybooks(raw_source, copybook_paths=args.copybook_path)
         except CopybookNotFoundError as exc:
-            print(f"lucille mock fixtures: {exc}", file=sys.stderr)
+            print(f"lu mock fixtures: {exc}", file=sys.stderr)
             print(copybook_not_found_hint(exc), file=sys.stderr)
             return FINDINGS
         except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
-            print(f"lucille mock fixtures: {exc}", file=sys.stderr)
+            print(f"lu mock fixtures: {exc}", file=sys.stderr)
             return FINDINGS
         expansion_reasons = check_expansion_warnings(expansion)
         for reason in expansion_reasons:
             print(
-                f"lucille mock fixtures: refused ({reason.code}): {reason.message}",
+                f"lu mock fixtures: refused ({reason.code}): {reason.message}",
                 file=sys.stderr,
             )
         if expansion_reasons:
@@ -93,7 +93,7 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
     normalize_flow_targets(result.ast)
     if not result.success:
         print(
-            f"lucille mock fixtures: {len(result.errors)} parse error(s):",
+            f"lu mock fixtures: {len(result.errors)} parse error(s):",
             file=sys.stderr,
         )
         for error in result.errors:
@@ -108,7 +108,7 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
     warning_reasons = check_whole_program(result)
     for reason in warning_reasons:
         print(
-            f"lucille mock fixtures: refused ({reason.code}): {reason.message}",
+            f"lu mock fixtures: refused ({reason.code}): {reason.message}",
             file=sys.stderr,
         )
     if warning_reasons:
@@ -117,7 +117,7 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
     copybook_reasons = check_unresolved_copybooks(raw_source)
     for reason in copybook_reasons:
         print(
-            f"lucille mock fixtures: refused ({reason.code}): {reason.message}",
+            f"lu mock fixtures: refused ({reason.code}): {reason.message}",
             file=sys.stderr,
         )
     if copybook_reasons:
@@ -134,14 +134,14 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
             seed=args.seed,
         )
     except CopybookNotFoundError as exc:
-        print(f"lucille mock fixtures: {exc}", file=sys.stderr)
+        print(f"lu mock fixtures: {exc}", file=sys.stderr)
         print(copybook_not_found_hint(exc), file=sys.stderr)
         return FINDINGS
     except Exception as exc:  # noqa: BLE001 -- surfaced verbatim to the caller
-        print(f"lucille mock fixtures: {exc}", file=sys.stderr)
+        print(f"lu mock fixtures: {exc}", file=sys.stderr)
         return FINDINGS
     # Version 1's shape (each scenario's fixtures inline), which the VS Code
-    # tree view reads; lucille cobol 4.0 defaults to version 2's shared table.
+    # tree view reads; lu cobol 4.0 defaults to version 2's shared table.
     print(bundle.to_json(bundle_version=1))
     return OK
 
@@ -149,7 +149,7 @@ def _cmd_fixtures(args: argparse.Namespace) -> int:
 def register_fixtures(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lucille mock fixtures` to the top-level parser."""
+    """Add `lu mock fixtures` to the top-level parser."""
     fixtures_parser = subparsers.add_parser(
         "fixtures",
         help=(

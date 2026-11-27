@@ -11,7 +11,7 @@ against real checkouts. Where a claim is about CI, it was read off the
 actual workflow run. Commands and outputs are quoted inline so each
 finding can be re-checked in one step.
 
-Environment: Linux, Python 3.11.15, `lucille cobol` 1.8.4 from PyPI, **no
+Environment: Linux, Python 3.11.15, `lu cobol` 1.8.4 from PyPI, **no
 Docker daemon** — so `tests/mock/integration/` (36 files, all
 `@requires_docker`) could not be exercised. Everything below is from the
 Docker-free tier.
@@ -30,7 +30,7 @@ including one that shipped to PyPI.
 ## Finding 1 — The published 0.8.0 wheel reports `--version` as `0.7.0` (HIGH, confirmed, shipped)
 
 `src/lucille/mock/__init__.py` says `0.7.0`; `pyproject.toml` and
-`.release-please-manifest.json` say `0.8.0`. `lucille mock --version` reads
+`.release-please-manifest.json` say `0.8.0`. `lu mock --version` reads
 the former, so every user of the released package is told the wrong
 version:
 
@@ -43,7 +43,7 @@ $ python -m lucille.mock.cli.main --version
 
 release-please's `python` strategy locates the package's `__init__.py`
 from the distribution name. On 2026-08-15, `e26373b "fix: correct project
-name in pyproject.toml"` renamed `[project].name` from `lucille mock` to
+name in pyproject.toml"` renamed `[project].name` from `lu mock` to
 `mocky-mock`. From that point the updater looked for `mocky_mock/__init__.py`,
 which does not exist, and silently skipped the file. The evidence is in
 which release commits touched it:
@@ -127,11 +127,11 @@ examples (Finding 5).
 with a `.cut` whose only case is `PERFORM 1000-DRIVER`:
 
 ```console
-$ lucille mock lint THRUBUG.cbl --cut THRUBUG.cut
-lucille mock lint: refused (UNMOCKED_FILE_OP): CLOSE boundary at line 37
+$ lu mock lint THRUBUG.cbl --cut THRUBUG.cut
+lu mock lint: refused (UNMOCKED_FILE_OP): CLOSE boundary at line 37
   (paragraph '3000-FINALIZE', keys OUTFILE) is reachable from '1000-DRIVER'
   but no MOCK directive in this test case matches it
-lucille mock lint: 1 problem(s) found.
+lu mock lint: 1 problem(s) found.
 ```
 
 Control case — the identical program with the `GO TO` deleted — passes
@@ -261,7 +261,7 @@ does not:
 $ mypy src/lucille/mock/           # no lucille.cobol installed (what CI does)
 Success: no issues found in 59 source files
 
-$ mypy src/lucille/mock/           # lucille cobol 1.8.4 installed (what a dev does)
+$ mypy src/lucille/mock/           # lu cobol 1.8.4 installed (what a dev does)
 src/lucille/mock/cli/main.py:129: error: "object" not callable  [operator]
 src/lucille/mock/cli/main.py:131: error: "object" not callable  [operator]
 src/lucille/mock/cli/main.py:334: error: "object" not callable  [operator]
@@ -280,7 +280,7 @@ Two problems, and the second is the bigger one:
    `requirements-dev.txt` hits it on day one.
 2. **The seam mypy exists to protect is the one part it never checks.**
    `lucille.cobol` is a closed-source compiled extension consumed under a
-   floor-only pin. Type-checking lucille mock with that dependency stubbed to
+   floor-only pin. Type-checking lu mock with that dependency stubbed to
    `Any` verifies the half that was never at risk.
 
 The `[tool.mypy]` block's own comment — *"settings chosen so the current,
@@ -295,7 +295,7 @@ requirements-dev.txt`), then resolve the four errors at the seam — a
 narrow `cast` or a typed local alias at each construction site, not a
 module-level ignore. Consider `disallow_untyped_calls` scoped to
 `lucille.mock.cli` once green, and raise the finding upstream in
-lucille cobol: a `__getattr__` returning `object` rather than a typed
+lu cobol: a `__getattr__` returning `object` rather than a typed
 overload set defeats PEP 561 for every consumer.
 
 ---
@@ -305,7 +305,7 @@ overload set defeats PEP 561 for every consumer.
 `examples/mock/real-world/README.md` states:
 
 > Together all 17 give the corpus's entire COBOL program set a real,
-> passing `lucille mock run` suite (238 test cases total, 0 failing)
+> passing `lu mock run` suite (238 test cases total, 0 failing)
 
 A sweep of all 29 example `.cbl`/`.cut` pairs refuses four:
 
@@ -318,7 +318,7 @@ A sweep of all 29 example `.cbl`/`.cut` pairs refuses four:
 
 The other 25 pass. This affects `run`, not just `lint`: `_cmd_run` calls
 the identical `run_static_checks` and returns before any Docker work, so
-`lucille mock run` refuses these four today.
+`lu mock run` refuses these four today.
 
 All four are Finding 2. `ACCTMNT` is the textbook shape — `2000-PROCESS-PARM-CARDS`
 does `PERFORM 2200-PROCESS-FEE-POSTING THRU 2290-FEE-DONE`, and
@@ -330,7 +330,7 @@ author had already shaped the program around this idiom deliberately:
 > upstream by adding THRU 2290-FEE-DONE to the PERFORM in
 > 2000-PROCESS-PARM-CARDS
 
-Not dependency drift — reproduced identically on lucille cobol 1.8.0 and
+Not dependency drift — reproduced identically on lu cobol 1.8.0 and
 1.8.4. Not stale examples either: they **passed** at `251d9e8`, the commit
 that added them, and broke at `162f205` five weeks ago. None of the four
 has an integration test (only `ACCTPRG`, `DEPTIMSM`, `DEPTMQC`, `DEPTMQP`
@@ -354,7 +354,7 @@ daemon.
 
 ## Finding 6 — The declared dependency floor segfaults (MEDIUM, confirmed)
 
-`pyproject.toml` declares `lucille cobol>=1.7.7,<2`. Installing exactly
+`pyproject.toml` declares `lu cobol>=1.7.7,<2`. Installing exactly
 that floor and parsing any real program crashes the interpreter:
 
 ```console
@@ -371,21 +371,21 @@ install` picks the newest.
 CI's own comment already says the floor should be higher:
 
 > the exact way the pinned floor had to be bumped to **1.8.0** once
-> lucille cobol fixed the phantom-arithmetic-terminator-paragraph bug
+> lu cobol fixed the phantom-arithmetic-terminator-paragraph bug
 
 and `pyproject.toml`'s comment says the Report Writer / INVOKE / CHAIN
-work "need the lucille cobol release carrying its 2026-09-02
+work "need the lu cobol release carrying its 2026-09-02
 statement-coverage and REPORT SECTION work" — also above 1.7.7. The pin
 was never updated to match either statement.
 
 This is reachable in practice by anything that resolves to a floor: a
 lockfile, a `constraints.txt`, a mirror lagging behind, or a downstream
-package pinning `lucille cobol==1.7.7`. The failure mode is a segfault, not
+package pinning `lu cobol==1.7.7`. The failure mode is a segfault, not
 a diagnosable error.
 
 ### Fix
 
-Raise the floor to `lucille cobol>=1.8.0,<2` (verified working here) and
+Raise the floor to `lu cobol>=1.8.0,<2` (verified working here) and
 reconcile the three comments to the pin. Longer term the
 `cobol-parser-compat` job should test the floor as well as the ceiling —
 today it only ever installs the newest release, which is why a broken
@@ -421,7 +421,7 @@ gate itself — just apply it where a whole-suite number is meaningful.
 ## Finding 8 — `uv.lock` is stale (LOW, confirmed)
 
 `uv.lock` pins `mocky-mock` at `0.6.4` (repo is at `0.8.0`) and
-`lucille cobol` at `1.8.2` (1.8.4 is current, and the lock's own floor is
+`lu cobol` at `1.8.2` (1.8.4 is current, and the lock's own floor is
 below what Finding 6 shows is required). This has happened before —
 `e305e1f "fix: regenerate stale uv.lock pinning lucille.cobol to a July git
 SHA"` — so a one-off regeneration will not hold.

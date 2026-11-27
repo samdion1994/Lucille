@@ -1,7 +1,7 @@
 """The one resolver for the program a launcher step runs (R1).
 
 ``lucille.jcl.api.launched_programs`` replaced four copies (the COBOL JCL
-model, field lineage, the ``dataset_users`` MCP tool, ``lucille scan``); this
+model, field lineage, the ``dataset_users`` MCP tool, ``lu scan``); this
 pins the union of the spellings those copies accepted.
 """
 

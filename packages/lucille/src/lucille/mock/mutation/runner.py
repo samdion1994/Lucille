@@ -22,7 +22,7 @@ design/mock/2026-07-29-mutation-testing-design.md's deferred list:
 What has not changed is the per-mutant pipeline itself: it is deliberately
 the same sequence `_cmd_run` performs, rebuilt from the same building
 blocks against a patched copy of the source, so a mutant's verdict can
-never diverge from what `lucille mock run` would say about that same mutated
+never diverge from what `lu mock run` would say about that same mutated
 program.
 """
 
@@ -66,7 +66,7 @@ class SuiteRun:
     compile) -- empty whenever `checked.problems` was non-empty, since the
     pipeline never reaches that gate in that case. The caller must not
     discard this: staying silent about a waiver here would mean
-    `lucille mock mutate` compiles doctored source with no visible sign of
+    `lu mock mutate` compiles doctored source with no visible sign of
     it, breaking the same transparency guarantee `run`/`debug`/`export`/
     `lint` keep.
 
@@ -500,7 +500,7 @@ def run_mutation(
     )
     if coverage_gate and _coverage_build_could_be_to_blame(baseline):
         # A `--coverage` build is a different compile, and a slower
-        # binary, than the one `lucille mock run` performs, so it must never
+        # binary, than the one `lu mock run` performs, so it must never
         # be the reason a green suite is reported red. Re-run the baseline
         # exactly as `run` would before believing it.
         plain = _run_suite_once(

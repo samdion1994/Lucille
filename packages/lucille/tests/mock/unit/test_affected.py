@@ -1,4 +1,4 @@
-"""`lucille mock affected`'s Docker-free half: which suites depend on a
+"""`lu mock affected`'s Docker-free half: which suites depend on a
 changed file, hook events, git changes and the HEAD baseline tree."""
 
 from __future__ import annotations
@@ -193,7 +193,7 @@ def test_cli_hook_uncovered_program_gets_a_hint(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(event))
     assert main(["affected", "--hook"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert "lucille mock init" in out["hookSpecificOutput"]["additionalContext"]
+    assert "lu mock init" in out["hookSpecificOutput"]["additionalContext"]
 
 
 def test_cli_outside_git_without_files(tmp_path, monkeypatch, capsys):
@@ -222,7 +222,7 @@ def test_plugin_hooks_file_runs_affected():
     hooks = json.loads((PLUGIN_HOOKS_ROOT / "hooks.json").read_text())
     (entry,) = hooks["hooks"]["PostToolUse"]
     assert "Edit" in entry["matcher"] and "Bash" in entry["matcher"]
-    assert "lucille mock affected --hook" in entry["hooks"][0]["command"]
+    assert "lu mock affected --hook" in entry["hooks"][0]["command"]
 
 
 def test_hook_event_is_shell():

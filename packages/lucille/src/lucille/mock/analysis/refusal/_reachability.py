@@ -14,7 +14,7 @@ because that keeps this module's correctness checkable against the same
 small set of verified attributes (CobolParagraph.statements,
 CobolParagraph.location.line, PerformStatement.target_paragraph,
 PerformStatement.thru_paragraph, GoStatement.target_paragraphs) the rest
-of lucille mock already depends on. A CALL is a leaf: it is never traversed
+of lu mock already depends on. A CALL is a leaf: it is never traversed
 into, since the called program's source isn't part of this compilation
 unit.
 
@@ -606,7 +606,7 @@ class _ReachabilityBfs:
     def _index_sections(self, procedure: Any) -> None:
         # What a reached section pushes: its members, with the nameless
         # paragraph holding the code before its first paragraph header keyed
-        # per section. lucille cobol names every such paragraph "", so by name
+        # per section. lu cobol names every such paragraph "", so by name
         # they were one paragraph: the first section's was walked and every
         # later section's leading code -- and all it PERFORMs -- never was
         # (2026-11-13 benchmark: PDSTI16A's 31 SQL statements counted as
@@ -849,7 +849,7 @@ class _ReachabilityBfs:
 
     def _push_xml_parse(self, name: str, statements: Any) -> None:
         # XML PARSE ... PROCESSING PROCEDURE p [THRU q]: the same
-        # implicit-PERFORM shape (2026-09-02). A lucille cobol that
+        # implicit-PERFORM shape (2026-09-02). A lu cobol that
         # keeps the clause as text without exposing
         # `processing_procedure` cannot be followed -- refuse rather
         # than silently drop the edge.
@@ -865,7 +865,7 @@ class _ReachabilityBfs:
                                 f"{_where(name)} (line "
                                 f"{statement.location.line}) contains an "
                                 f"XML PARSE with a PROCESSING PROCEDURE "
-                                f"this lucille cobol release does not "
+                                f"this lu cobol release does not "
                                 f"expose structurally, so the paragraph it "
                                 f"performs cannot be followed by the "
                                 f"reachability gate"
@@ -1095,7 +1095,7 @@ def _ends_section_range(paragraph: Any) -> bool:
     A trailing EXIT PROGRAM does end the range: in the called subprogram it
     is written for it returns to the caller, and in a test it is
     neutralized like GOBACK (MOVE "Y" + EXIT SECTION). Only when the
-    program runs as the main program is it a no-op, and lucille mock never
+    program runs as the main program is it a no-op, and lu mock never
     runs it that way unneutralized."""
     statements = paragraph.statements
     if not statements:

@@ -598,7 +598,7 @@ def test_help_names_the_state_layout_default_issue_151() -> None:
     assert len(helps) > 1
     for text in helps:
         assert "lucille/mcp" not in text
-        assert "lucille cache info" in text
+        assert "lu cache info" in text
 
 
 # #42: the MCP server's per-file caps. A program over ``max_file_bytes`` is

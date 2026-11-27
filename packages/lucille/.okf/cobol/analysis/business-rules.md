@@ -13,7 +13,7 @@ modernization or documentation engagement asks first -- as a catalogue of
 `BusinessRule`s (decisions, validations, calculations), each with its
 conditions, actions, enclosing guards and the arms elsewhere that reach it.
 Entry point: `BusinessRuleExtractor(include_technical=False).analyze(ast)`;
-backs `lucille cobol analyze business-rules` ([../cli.md](../cli.md)). Feature idea #21
+backs `lu cobol analyze business-rules` ([../cli.md](../cli.md)). Feature idea #21
 in `design/cobol/feature-ideas.md`. Start with [API](#api) and [Rule
 kinds](#rule-kinds).
 

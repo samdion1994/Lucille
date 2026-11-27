@@ -44,7 +44,7 @@ def job(tmp_path: Path) -> str:
 
 
 def _usage(text: str) -> str:
-    """``usage: lucille jcl analyze steps`` from a usage line, without flags."""
+    """``usage: lu jcl analyze steps`` from a usage line, without flags."""
     for line in text.splitlines():
         if line.startswith("usage:"):
             words = []
@@ -83,7 +83,7 @@ def test_help_matches_the_golden_usage(
     words: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert api.main([*words.split(), "--help"]) == 0
-    assert _usage(capsys.readouterr().out) == f"usage: lucille jcl {words}".rstrip()
+    assert _usage(capsys.readouterr().out) == f"usage: lu jcl {words}".rstrip()
 
 
 def test_command_help_lists_every_verb() -> None:
@@ -104,7 +104,7 @@ def test_no_verb_unknown_verb_and_version(capsys: pytest.CaptureFixture[str]) ->
     assert api.main(["frobnicate"]) == 2
     assert "unknown verb 'frobnicate'" in capsys.readouterr().err
     assert api.main(["--version"]) == 0
-    assert capsys.readouterr().out.startswith("lucille jcl ")
+    assert capsys.readouterr().out.startswith("lu jcl ")
 
 
 def test_usage_errors_return_2_instead_of_exiting(

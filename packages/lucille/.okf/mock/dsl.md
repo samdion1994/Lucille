@@ -434,10 +434,10 @@ over the normalized lines, so a quoted literal is never captured (its
 value is fixed by the source) -- comparing bare names instead scaffolded a
 capture of `"ABC"` whenever an item ABC existed, and a refused one when one
 site passed the literal and another the item (fixed 2026-09-28, round 6).
-From lucille cobol 3.1 a quoted literal operand keeps its quotes in
+From lu cobol 3.1 a quoted literal operand keeps its quotes in
 `using_parameters` (`'D''E'` reports as `"D'E"`); `injector.reported_literal`
 recognizes that spelling, the text re-scan accepts either one, and the
-text's own token is still the one moved. Under lucille cobol 1.8.x a CALL with a numeric literal operand loses it
+text's own token is still the one moved. Under lu cobol 1.8.x a CALL with a numeric literal operand loses it
 from `using_parameters`, the text re-scan then trusts nothing, and a quoted
 literal on that CALL still reads as a data-name -- consistently in both
 the generator and the splicer, so no refusal.
@@ -565,7 +565,7 @@ for `CALL`) — see `_resolve_category` in `parser.py`:
 | `SORT`, `MERGE` | same | bare key = the SORT/MERGE statement's own SD file name -- only a plain-file-form site (`USING ... GIVING ...`, no INPUT/OUTPUT PROCEDURE) is ever classified into these categories; a mixed-form site (a USING/GIVING file paired with a procedure clause on the other side) stays `category=None`/`UNSUPPORTED_SORT_MERGE`, see [analysis](analysis.md) |
 | `RELEASE`, `RETURN` | same | RELEASE keys on the record name (WRITE-shaped); RETURN keys on the SD file name (READ-shaped, `ROWS ( ... ) TERMINAL ( ... )` sugar reused from READ -- see below -- but RETURN always needs its own `TERMINAL` group since it is never in `FILE_STATUS_CATEGORIES`). Both only ever appear inside a SORT's INPUT/OUTPUT PROCEDURE, but are mockable independent of whether the enclosing SORT/MERGE turned out pure-procedure (left real) or mixed-form (still refused) |
 | `ACCEPT` | `ACCEPT` | bare key = data-name being accepted into |
-| `INITIATE`, `GENERATE`, `TERMINATE` | same | Report Writer (2026-09-02). Bare key = the report name (INITIATE/TERMINATE; a statement naming several reports is one site with several keys, like a multi-file OPEN) or the report/detail-group name (GENERATE). Grouped as `REPORT_WRITER_CATEGORIES` in `model.py`: bare-word keys, free-form body, no ROWS/TERMINAL/FILE-STATUS sugar (an RD has no status field) -- the splice alone is the mock, the RD/FD stay declared and the report file is never touched. Needs a lucille cobol that parses the REPORT SECTION (the 2026-09-02 release); earlier releases warn on it and the whole program refuses PARSE_WARNING before any directive is considered |
+| `INITIATE`, `GENERATE`, `TERMINATE` | same | Report Writer (2026-09-02). Bare key = the report name (INITIATE/TERMINATE; a statement naming several reports is one site with several keys, like a multi-file OPEN) or the report/detail-group name (GENERATE). Grouped as `REPORT_WRITER_CATEGORIES` in `model.py`: bare-word keys, free-form body, no ROWS/TERMINAL/FILE-STATUS sugar (an RD has no status field) -- the splice alone is the mock, the RD/FD stay declared and the report file is never touched. Needs a lu cobol that parses the REPORT SECTION (the 2026-09-02 release); earlier releases warn on it and the whole program refuses PARSE_WARNING before any directive is considered |
 | `PARAGRAPH`, `SECTION` | same | bare key = a PROCEDURE DIVISION paragraph/section name — flow-target mocks, not boundaries; grouped as `FLOW_CATEGORIES` in `model.py` (see [analysis](analysis.md)'s `flow_mocks.py` and [splicer](splicer.md)'s header dispatch) |
 | `CALL` (again) | `MQ` | `MOCK MQ "X"` — pure sugar, becomes a `CALL` directive; MQ is invoked through static `CALL`s, so there is no `MockCategory.MQ` |
 
@@ -644,7 +644,7 @@ duplicate-MOCK rule apply unchanged. Static CALL by literal only; a
 malformed line fails with "malformed USE REAL directive". What it does
 downstream: [design/mock/2026-11-01-real-call-integration-design.md](../../design/mock/2026-11-01-real-call-integration-design.md).
 
-## `*> STUB EXPECT` comments (`lucille mock run --record-expectations`)
+## `*> STUB EXPECT` comments (`lu mock run --record-expectations`)
 
 ```
 *> STUB EXPECT <data-name> [-- <note>]
@@ -652,7 +652,7 @@ downstream: [design/mock/2026-11-01-real-call-integration-design.md](../../desig
 
 A convention, **not a grammar addition** — as far as `parse_cut()` is
 concerned this is an ordinary `*>` comment (parses today with zero parser
-changes) that does nothing at runtime until `lucille mock run
+changes) that does nothing at runtime until `lu mock run
 --record-expectations` fills it in, turning it into a real
 `EXPECT <data-name> TO BE <value>` line in place. `<data-name>` reuses the
 same `_SUBSCRIPTED_NAME` fragment `EXPECT`/`MOVE` targets already parse
@@ -875,7 +875,7 @@ Rules:
 - Bundle lines are moved onto lucille mock's own (`normalize._with_site_lines`,
   first pass) before any pass matches a fixture to its site by line: a
   bundle numbered by another copybook expansion (`--fixtures` from a
-  separate lucille cobol run) matched no READ site, so the AT END that adds
+  separate lu cobol run) matched no READ site, so the AT END that adds
   the end-of-file read was never seen (`11 TIMES` written as 10). The
   sites of one (category, key) keep their order in both numberings, so a
   fixture whose line is none of its key's sites takes the site of the same
@@ -1248,10 +1248,10 @@ paragraph-grouped path described above, unchanged. A real
   bundle counts it but has nothing to generate for it). This exact comparison is pinned by
   `tests/mock/unit/test_fixture_bundle_contract.py`, parametrized over the
   `examples/*/` corpus — a mismatch there must be root-caused (nested-site
-  span annotation missing, a real lucille cobol gap, etc.), not silently
+  span annotation missing, a real lu cobol gap, etc.), not silently
   accepted; see that file's module docstring for the one currently
   accepted exception (`custprog`'s DCLGEN `EXEC SQL INCLUDE`, a
-  lucille cobol preprocessing gap, not a Phase 1-8 regression).
+  lu cobol preprocessing gap, not a Phase 1-8 regression).
 - **`_bundle_mock_directives`** groups a scenario's fixtures by *physical
   site* (`id(site)`, not by key) before emitting anything — the same
   multi-file OPEN/CLOSE shape that widens `.keys` in the join above means
@@ -1273,13 +1273,13 @@ paragraph-grouped path described above, unchanged. A real
   effect on VERIFY counts, see below. `declared_keys` is only the
   literally-emitted primary keys and gates
   `_render_expectation`'s `VERIFY ... WAS CALLED n TIMES` line — a
-  narrower check than "is this key known to lucille mock at all" is required
+  narrower check than "is this key known to lu mock at all" is required
   here, or a `VERIFY` would be emitted for a key this TESTCASE mocked only
   as a non-primary alias of a shared site, which the run command's own
   `VERIFY_WITHOUT_MOCK` gate would then refuse. After real-data
   directives, every `mock_keys` entry not yet covered gets a
   placeholder directive too (reusing bundle-less `_directive_for`) — this
-  unconditional "cover everything lucille mock knows about" step is what
+  unconditional "cover everything lu mock knows about" step is what
   keeps a lucille-mock-only key (a real key-set gap, or a boundary the bundle
   couldn't resolve, e.g. custprog's SQL FETCH above) from producing an
   UNMOCKED_* refusal instead of a scaffold a human can improve on.
@@ -1320,7 +1320,7 @@ paragraph-grouped path described above, unchanged. A real
   flips the program's own application-level EOF flag, so its `PERFORM ...
   UNTIL WS-EOF = ...` loop never terminates (an infinite loop, found via a
   real Docker CI run against `examples/mock/fixtures/FIXTUREDEMO.cbl`, not by
-  `lucille mock lint`, which is static and cannot see a splice-time no-op).
+  `lu mock lint`, which is static and cannot see a splice-time no-op).
   **Both spellings of that idiom are covered**: the literal `MOVE`, and
   the condition-name `SET WS-FIN-FICHIER TO TRUE` against an `88`
   (`_CONSTANT_SET_TYPES` = `TRUE`/`FALSE`). SET was the later fix — it
@@ -1345,7 +1345,7 @@ paragraph-grouped path described above, unchanged. A real
   context isn't the real program's runtime state.
 - **A READ with no `AT END` clause whose loop ends on its FILE STATUS
   alone** (`PERFORM UNTIL WS-FS = "10"`, 2026-10-13) gets an end-of-file
-  branch too: lucille cobol sets `fixture.terminal` only when the READ has
+  branch too: lu cobol sets `fixture.terminal` only when the READ has
   an `AT END` handler, so this shape used to get rows and no `WHEN OTHER`
   -- the implicit `MOVE "00"` reported success forever and the generated
   suite hung. `ProgramContext.status_read_eof` (`_status_driven_reads`)
@@ -1396,7 +1396,7 @@ paragraph-grouped path described above, unchanged. A real
   the layout alone. `examples/mock/fixtures/FIXTUREDEMO.cut` was regenerated
   (it no longer moves into `WS-CUSTOMER-ID`).
 - **A CICS mock writes only what the command returns** (issue #222):
-  lucille cobol marks every EXEC CICS boundary BIDIRECTIONAL and lays out
+  lu cobol marks every EXEC CICS boundary BIDIRECTIONAL and lays out
   every resolved operand, so `_single_row_body` used to MOVE random text
   into `WRITE ... FROM(rec)`, a WRITE's `RIDFLD` and `SEND TEXT FROM(msg)`
   -- state the real transaction never touches, recorded as golden by
@@ -1469,7 +1469,7 @@ paragraph-grouped path described above, unchanged. A real
   human reads should not silently contain code that did not come from the
   fixture data. The `*> TODO` remains the fallback when no `ProgramContext`
   was supplied or the clause could not be located.
-- **Per-site counts from a 3.1 bundle.** lucille cobol before 3.1 gave
+- **Per-site counts from a 3.1 bundle.** lu cobol before 3.1 gave
   every fixture its own `call_count` (1 for a CALL or a status-only
   boundary; the row count, plus one for the end-of-file call when the
   statement has AT END, for a fed one). From 3.1 (#363) it writes one per
@@ -1484,7 +1484,7 @@ paragraph-grouped path described above, unchanged. A real
   failure path makes them untrue, #430). On an older
   bundle every key is counted already, so nothing is added.
 - **Error scenarios fail for real** (`normalize._with_error_outcomes`,
-  2026-11-14, run after `_with_site_call_counts`). lucille cobol names a
+  2026-11-14, run after `_with_site_call_counts`). lu cobol names a
   failure scenario `error status: <VERB> <KEY> <condition>[-n]` but writes
   the failing status only into a status field, so a CALL's ON EXCEPTION
   and INVALID KEY on a file without FILE STATUS came out as the happy
@@ -1498,7 +1498,7 @@ paragraph-grouped path described above, unchanged. A real
   (WRITE / REWRITE) gets a STATUS_ONLY fixture at its first site.
   `files._status_only_body` / `_merged_status_only_body` write
   `UT-MOCK-STATUS` as a MOVE, never `FILE-STATUS IS`. A scenario
-  lucille cobol already failed at one site of a key is left alone, so its
+  lu cobol already failed at one site of a key is left alone, so its
   numbered variants stay distinct. Other conditions (`OPEN ... not
   found`) are not supplied. Test: `test_error_scenario_outcomes.py`,
   `tests/mock/integration/test_error_scenarios_fail.py`.
@@ -1544,19 +1544,19 @@ paragraph-grouped path described above, unchanged. A real
   `analysis.md`'s stub-expectation scanner for how a human promotes a real
   data-name stub comment to an `EXPECT`.
 - **Bundle `unresolved` notes** (issue #331): `FixtureBundle.unresolved` and
-  each `BoundaryFixture.unresolved` (what lucille cobol could not generate,
+  each `BoundaryFixture.unresolved` (what lu cobol could not generate,
   e.g. a header/detail FD generated through its first 01 record only) were
   parsed and dropped. `_scaffold_with_bundle` now writes each fixture's
   entries as `*> NOTE:` lines directly above its MOCK
   (`_bundle_mock_directives`), the bundle-level entries not already shown
   at a fixture under TESTSUITE, and prints every entry once on stderr
-  (`lucille mock generate: note: ...`) -- `init` composes `generate`, so it
+  (`lu mock generate: note: ...`) -- `init` composes `generate`, so it
   prints them too.
 - **Unverified-scenario notes** (`_verification_comment_lines`, 2026-09-04):
   lucille cobol's bundle now carries a `Scenario.verification` verdict --
   whether that scenario's own generated data actually satisfies the branch
   it is named for. A scenario name is a claim; before that verdict existed
-  the only way to check it was `lucille mock run --trace` on every case. An
+  the only way to check it was `lu mock run --trace` on every case. An
   `unverified` verdict renders as a `*> UNVERIFIED:` comment block directly
   above the affected TESTCASE, listing each non-satisfied field verdict and
   each path gap. A `verified` scenario gets nothing -- a note on every case
@@ -1565,7 +1565,7 @@ paragraph-grouped path described above, unchanged. A real
   "no verdict recorded", never as unverified.
 - **Lint gate**: `tests/mock/integration/test_generate_with_data_lint_gate.py`
   generates a `.cut` for every corpus program across all three
-  `--scenarios` modes (happy/branches/all) and asserts `lucille mock lint`
+  `--scenarios` modes (happy/branches/all) and asserts `lu mock lint`
   (via `engine.checks.run_static_checks`, Docker-free) finds zero problems —
   "a generator that emits a refusable `.cut` is worse than none."
 
@@ -1610,7 +1610,7 @@ All in the `dsl/generator/` package; `ProgramContext` now also carries `looped`,
   READ in `PERFORM X 3 TIMES`, NIST IX301M) is demoted
   (`_NO_END_READ_REASON`); a FILE STATUS loop keeps the count
   `_status_read_eof` gives it.
-- **Sites that run more than once a pass (#290).** The bundle (lucille cobol
+- **Sites that run more than once a pass (#290).** The bundle (lu cobol
   2.x) gives every site `call_count` 1 however often it runs, so for every
   category but READ/RETURN `exact_count_scope` no longer treats a looping
   PERFORM as a straight edge: its target, any PERFORM inside an inline
@@ -1856,7 +1856,7 @@ file.
 
 Deliberately NOT covered by any of this: `--rows N` combined with
 `--scenarios all`'s fixed "empty input" family, which pins its own
-sequence length to 0 on the lucille cobol side regardless of `--rows` (see
+sequence length to 0 on the lu cobol side regardless of `--rows` (see
 `lucille.cobol.generators.scenarios._empty_input_scenario`) — `--rows`
 changes the generator's *default* row count, not a scenario family that
 deliberately overrides it.
@@ -1903,7 +1903,7 @@ deliberately overrides it.
 # See Also
 
 - [splicer](splicer.md) — consumes `MockTestSuite` to instrument COBOL source
-- [cli](cli.md) — `lucille mock generate` calls `scaffold_cut`; `lucille mock run` calls `parse_cut`
+- [cli](cli.md) — `lu mock generate` calls `scaffold_cut`; `lu mock run` calls `parse_cut`
 - [analysis](analysis.md) — `stub_expectations.py`'s raw-text scan for `*> STUB EXPECT` comments
 - [report](report.md) — `record_rewrite.py`, which rewrites a stub comment into a real `EXPECT` line
 
@@ -1990,7 +1990,7 @@ organizations a file may have, `REAL_ORGANIZATIONS`, now live in
 `lucille.mock.model`). `plan_real_files` maps a record name to its file with
 `analysis.dependencies.file_of_key`, the rule the list uses.
 `dsl.generator.dli_interfaces(ims_call_names)` is the one DL/I interface set
-(`ProgramContext.build` and `lucille mock dependencies`). `generate --scenarios all` (without
+(`ProgramContext.build` and `lu mock dependencies`). `generate --scenarios all` (without
 `--real-files`) also appends a **round-trip case** (`round_trip_case`,
 2026-11-07): a copy of the first case where every file the program OPENs
 OUTPUT / EXTEND before it first OPENs it INPUT / I-O

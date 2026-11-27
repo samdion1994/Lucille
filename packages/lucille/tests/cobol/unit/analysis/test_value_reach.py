@@ -616,7 +616,7 @@ def test_cli_reach(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from lucille.cobol.cli import main as cli_main
 
     def main(argv: list[str]) -> None:
-        with patch("sys.argv", ["lucille cobol", *argv]):
+        with patch("sys.argv", ["lu cobol", *argv]):
             cli_main()
 
     (tmp_path / "VRT1.cbl").write_text((SAMPLES / "VRT1.cbl").read_text())

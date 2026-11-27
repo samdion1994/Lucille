@@ -46,8 +46,8 @@ declares them and work in `lucille.toml`'s `mockymock:` section,
 - `run PROG.cbl` / `lint PROG.cbl` with no `--cut` run every suite of the
   program when it has several. `debug`, `mutate`, `export` and `report`
   need one suite and say which `--cut` values exist.
-- `lucille mock suites [--json]` pairs every suite under the root with its
-  program and the rule that matched (or the error). `lucille mock suites
+- `lu mock suites [--json]` pairs every suite under the root with its
+  program and the rule that matched (or the error). `lu mock suites
   PROG.cbl [--name N] --json` lists that program's suites and
   `newSuitePath`. Docker-free and parse-free; the VS Code extension pairs
   files with it instead of keeping its own copy of these rules.

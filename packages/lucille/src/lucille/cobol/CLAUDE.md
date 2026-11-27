@@ -20,10 +20,10 @@ This repo uses a structured knowledge base at `.okf/cobol/`. **Load `.okf/cobol/
 | Dialects, EXEC SQL/CICS/IMS nodes, LE/intrinsic signature lookups | `.okf/cobol/dialects.md` |
 | Flowcharts, copybook → CSV/record-image data (`CopybookDataGenerator`), decode/compare, `gen-fixtures` bundles and scenarios | `.okf/cobol/generators.md` (routing page for `.okf/cobol/generators/`) |
 | `parse_files`, `parse_files_with_copybooks`, `scan_files`, batch fault isolation | `.okf/cobol/batch.md` |
-| z/OS JCL: jobs/steps, DD → dataset bindings (read by lucille jcl) | `.okf/cobol/jcl.md` |
+| z/OS JCL: jobs/steps, DD → dataset bindings (read by lu jcl) | `.okf/cobol/jcl.md` |
 | CICS CSD and BMS maps, DB2 DDL, IMS DBD/PSB (`lucille.defs`, its own package) | `.okf/defs/index.md` |
 | CLI subcommands and flags, the `lucille.toml` project config | `.okf/cobol/cli.md` |
-| The MCP server for AI agents (`lucille mcp`), its tools, envelope and caveats | `.okf/cobol/mcp.md` |
+| The MCP server for AI agents (`lu mcp`), its tools, envelope and caveats | `.okf/cobol/mcp.md` |
 | Test layout, markers, coverage floor | `.okf/cobol/tests.md` |
 | Backend adapter dict shape (summary of `design/cobol/interface-contract.md`) | `.okf/cobol/integration.md` |
 
@@ -55,12 +55,12 @@ COBOLPARSER_PERF=1 pytest tests/cobol/performance/test_large_program.py --no-cov
 python tools/okf_check.py [--write]           # cobol OKF claims vs. code
 
 # CLI: one verb per analyzer or generator. Examples:
-lucille cobol parse prog.cbl --copybook-path ./copybooks -o out.json
-lucille cobol lint prog.cbl --format sarif
-lucille cobol analyze --tree src/*.cbl --analyzer health --cache-dir .cache
-lucille cobol check widen CUST-ID src/ --to '9(9)'
-lucille cobol generate fixtures prog.cbl --scenarios all -o bundle.json
-lucille mcp --root .                         # MCP server for AI agents ([mcp] extra)
+lu cobol parse prog.cbl --copybook-path ./copybooks -o out.json
+lu cobol lint prog.cbl --format sarif
+lu cobol analyze --tree src/*.cbl --analyzer health --cache-dir .cache
+lu cobol check widen CUST-ID src/ --to '9(9)'
+lu cobol generate fixtures prog.cbl --scenarios all -o bundle.json
+lu mcp --root .                         # MCP server for AI agents ([mcp] extra)
 ```
 
 Every subcommand, its positionals and its flags: `.okf/cobol/cli.md` (generated from the argparse tree by `tools/okf_check.py --write`). Every subcommand takes `--config FILE` / `--no-config` for the `lucille.toml` project config ([`design/cobol/project-config.md`](../../../design/cobol/project-config.md)); precedence is CLI flag > config file > built-in default. Parsing subcommands take `--error-recovery fail-fast|collect-all` (the CLI defaults to collect-all, the library to fail-fast).

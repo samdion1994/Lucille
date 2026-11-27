@@ -1,7 +1,7 @@
 """Issue #400: Db2's assignment forms with a scalar fullselect,
 ``SET :hv = (SELECT ... FROM T)`` and ``VALUES (SELECT ... FROM T) INTO :hv``,
 read ``T``. The parser left their tables empty, so the CRUD matrix and
-``lucille scan`` missed the read (the scan side:
+``lu scan`` missed the read (the scan side:
 ``tests/scan/test_scan_sql_set_values_issue_400.py``)."""
 
 from __future__ import annotations

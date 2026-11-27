@@ -1,4 +1,4 @@
-"""lucille jcl: display, exit codes, globs, stdin, OS errors and control statements."""
+"""lu jcl: display, exit codes, globs, stdin, OS errors and control statements."""
 
 from __future__ import annotations
 
@@ -276,7 +276,7 @@ class TestCliOsErrors:
 
         assert main([str(tmp_path), *extra]) == 2
         err = capsys.readouterr().err
-        assert err.startswith("lucille jcl: error: ")
+        assert err.startswith("lu jcl: error: ")
         assert "Traceback" not in err
 
     def test_unreadable_file_is_a_clean_error(self, tmp_path, capsys, monkeypatch):

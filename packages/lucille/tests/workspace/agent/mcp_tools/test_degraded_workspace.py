@@ -213,7 +213,7 @@ class TestA15Polish:
 
         # lucille.cobol.api.main returns the exit code instead of raising.
         assert main(["lint", "--help"]) == 0
-        assert "usage: lucille cobol lint" in capsys.readouterr().out
+        assert "usage: lu cobol lint" in capsys.readouterr().out
 
     def test_find_statements_drops_the_sequence_area(self, tmp_path: Path) -> None:
         _write(

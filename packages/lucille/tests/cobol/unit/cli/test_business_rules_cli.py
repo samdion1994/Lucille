@@ -121,7 +121,7 @@ class TestSubcommand:
         monkeypatch.setattr(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "business-rules",
                 _source(tmp_path),
                 "--format",

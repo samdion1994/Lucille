@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     # data package free of runtime analysis imports keeps the verifier light.
     from ...analysis.boundary_inventory import BoundaryRef
 
-#: Bumped only on a breaking change to the JSON shape. Phase 8 (lucille mock
+#: Bumped only on a breaking change to the JSON shape. Phase 8 (lu mock
 #: integration) checks this before consuming a bundle; fail closed on an
 #: unknown version rather than guess at a schema that changed underneath it.
 #:

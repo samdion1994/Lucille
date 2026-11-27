@@ -1,4 +1,4 @@
-"""``python -m lucille.mcp``: the same as ``lucille mcp``."""
+"""``python -m lucille.mcp``: the same as ``lu mcp``."""
 
 import sys
 

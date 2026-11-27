@@ -58,7 +58,7 @@ def test_a_which_result_inside_the_repo_is_not_picked_issue_439(
     assert agents.pick_engine("copilot", repo=clean) == ("copilot", None)
     assert agents.lucille_command(clean)[1:] == ["-P", "-m", "lucille"]
     query = agents.query_command(clean, clean / "floorplan")
-    assert not query.startswith("lucille ") and "-P -m lucille floorplan query" in query
+    assert not query.startswith("lu ") and "-P -m lucille floorplan query" in query
     # Outside the repository, the same file is the one on the PATH.
     assert agents.find_program("claude") == os.path.abspath(planted)
 
@@ -96,16 +96,16 @@ def test_the_path_is_searched_without_the_repo_or_relative_entries_issue_439(
     monkeypatch.setenv("PATH", os.pathsep.join(entries[:-1]))
     assert agents.find_program("claude", clean) is None
     # The agent's shell would run the repository's lucille first: no bare name.
-    real_lucille = _program(tmp_path / "bin", "lucille", marker)
-    _program(clean / "tools", "lucille", marker)
+    real_lucille = _program(tmp_path / "bin", "lu", marker)
+    _program(clean / "tools", "lu", marker)
     monkeypatch.setenv("PATH", os.pathsep.join([str(clean / "tools"), entries[-1]]))
     query = agents.query_command(clean, clean / "floorplan")
-    assert not query.startswith("lucille ")
+    assert not query.startswith("lu ")
     assert os.path.normcase(agents.lucille_command(clean)[0]) == os.path.normcase(
         str(real_lucille)
     )
     monkeypatch.setenv("PATH", entries[-1])
-    assert agents.query_command(clean, clean / "floorplan").startswith("lucille ")
+    assert agents.query_command(clean, clean / "floorplan").startswith("lu ")
     # An explicit path is still taken as given.
     planted = str(clean / real.name)
     assert agents.find_cli("claude", planted, clean) == [planted]
@@ -115,10 +115,10 @@ def test_the_path_is_searched_without_the_repo_or_relative_entries_issue_439(
 def test_a_planted_claude_cmd_never_runs_issue_439(
     clean: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The issue's repro with real files: ``lucille floorplan serve .`` from a
+    """The issue's repro with real files: ``lu floorplan serve .`` from a
     repository holding claude.cmd, copilot.cmd and lucille.cmd."""
     marker = tmp_path / "ran.txt"
-    for name in ("claude", "copilot", "lucille"):
+    for name in ("claude", "copilot", "lu"):
         _program(clean, name, marker)
         _program(tmp_path / "bin", name, marker)
     monkeypatch.chdir(clean)
@@ -167,10 +167,8 @@ def _lucille_pair(folder: Path, marker: Path) -> None:
     ``lucille.cmd`` (cmd.exe, PowerShell) and as a ``lucille`` shell script (sh,
     bash, Git Bash)."""
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "lucille.cmd").write_bytes(
-        f'@echo {folder.name}> "{marker}"\r\n'.encode()
-    )
-    script = folder / "lucille"
+    (folder / "lu.cmd").write_bytes(f'@echo {folder.name}> "{marker}"\r\n'.encode())
+    script = folder / "lu"
     script.write_bytes(
         f'#!/bin/sh\necho {folder.name} > "{marker.as_posix()}"\n'.encode()
     )
@@ -228,7 +226,7 @@ def test_a_path_entry_that_reaches_the_repo_gets_the_absolute_lucille_issue_477(
     assert agents.path_reaches_repo(clean)
     query = agents.query_command(clean, clean / "floorplan")
     exe = shlex.split(query)[0]
-    assert exe != "lucille" and os.path.isabs(exe)
+    assert exe != "lu" and os.path.isabs(exe)
     assert os.path.normcase(os.path.dirname(os.path.abspath(exe))) == os.path.normcase(
         str(tmp_path / "bin")
     )
@@ -243,7 +241,7 @@ def test_a_trailing_separator_is_an_empty_entry_issue_477(
     _set_path(monkeypatch, None, tmp_path)
     monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep)
     assert agents.path_reaches_repo(clean)
-    assert not agents.query_command(clean, clean / "floorplan").startswith("lucille ")
+    assert not agents.query_command(clean, clean / "floorplan").startswith("lu ")
 
 
 def test_a_symlinked_entry_into_the_repo_reaches_it_issue_477(
@@ -264,7 +262,7 @@ def test_only_absolute_entries_outside_the_repo_keep_the_bare_name_issue_477(
     _set_path(monkeypatch, None, tmp_path)
     assert not agents.path_reaches_repo(clean)
     assert agents.query_command(clean, clean / "floorplan") == (
-        "lucille floorplan query floorplan"
+        "lu floorplan query floorplan"
     )
 
 
@@ -276,7 +274,7 @@ def test_the_allow_rule_and_the_instructions_name_the_same_command_issue_477(
     _set_path(monkeypatch, ".", tmp_path)
     agent = agents.make_agent("claude", ["claude"], clean, clean / "floorplan")
     query = agent.query()
-    assert not query.startswith("lucille ")
+    assert not query.startswith("lu ")
     args = agent.args(agents.Ask("q", "i", {}))
     allowed = args[args.index("--allowedTools") + 1]
     assert allowed == f"Bash({query}:*)"

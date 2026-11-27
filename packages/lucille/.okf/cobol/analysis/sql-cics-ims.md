@@ -76,7 +76,7 @@ DclgenChecker(ddl=parse_ddl(text)).check(ast)       # or a list of DdlDefinition
 ```
 
 Cross-checks every `:host-var` against the DCLGEN `DECLARE TABLE` column of
-its name. Backs `lucille cobol check dclgen` and the `dclgen-check` lint rule.
+its name. Backs `lu cobol check dclgen` and the `dclgen-check` lint rule.
 
 **Real DDL (`ddl=`, `dclgen-check --ddl`).** The DCLGEN copy in the program
 may be stale; DDL read by `lucille.defs.parse_ddl` is the table as
@@ -445,7 +445,7 @@ Categories are cross-checked against
 `IBMEnterpriseCobol.IBM_LE_SERVICE_CATEGORIES` per service by the same test
 module.
 
-Exposed to non-Python consumers as `lucille cobol analyze le-info` (see `.okf/cobol/cli.md`),
+Exposed to non-Python consumers as `lu cobol analyze le-info` (see `.okf/cobol/cli.md`),
 which is what the VS Code extension's LE hover reads.
 
 ## Caveats

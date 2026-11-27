@@ -51,8 +51,8 @@ def _read_mock(cut: str) -> str:
 
 
 def test_priming_read_loop_gets_a_body_that_ends_the_loop(tmp_path) -> None:
-    """A priming READ plus a READ inside the loop are two lucille cobol
-    fixtures for one lucille mock site. They used to be merged as if they were
+    """A priming READ plus a READ inside the loop are two lu cobol
+    fixtures for one lu mock site. They used to be merged as if they were
     a multi-file OPEN's status-only group, which left the READ mock empty
     and the PERFORM UNTIL EOF-YES loop spinning forever."""
     cut = _generate(tmp_path, "PRIME", PRIME_CBL, "--seed", "3", "--rows", "3")
@@ -147,7 +147,7 @@ KEYED_CBL = """\
 
 
 def test_status_driven_read_loop_gets_an_end_of_file_branch(tmp_path) -> None:
-    """lucille cobol gives a READ fixture a terminal only when the READ has
+    """lu cobol gives a READ fixture a terminal only when the READ has
     an AT END clause. Without one, the body was rows and nothing else: the
     implicit MOVE "00" reported success forever and the loop never ended."""
     cut = _generate(tmp_path, "STATLOOP", STATUS_LOOP_CBL, "--seed", "3", "--rows", "3")

@@ -1,4 +1,4 @@
-"""The lucille cobol analysis section of `lucille mock report`.
+"""The lu cobol analysis section of `lu mock report`.
 
 `build_report` already parses the program once (step 2) and uses a few
 analyzers for its own verdict. This module runs the rest of what the

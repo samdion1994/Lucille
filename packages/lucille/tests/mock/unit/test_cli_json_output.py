@@ -85,10 +85,10 @@ def test_problem_entries_with_a_prefix_keeps_only_refusals():
     entries = problem_entries(
         [
             "TESTSUITE: ORDRPROC",
-            "lucille mock run: refused (UNMOCKED_CALL): no mock",
-            "lucille mock run: 1 problem(s) found.",
+            "lu mock run: refused (UNMOCKED_CALL): no mock",
+            "lu mock run: 1 problem(s) found.",
         ],
-        prefix="lucille mock run: ",
+        prefix="lu mock run: ",
     )
     assert [(e["code"], e["message"]) for e in entries] == [
         ("UNMOCKED_CALL", "no mock")
@@ -98,7 +98,7 @@ def test_problem_entries_with_a_prefix_keeps_only_refusals():
 def test_plain_problems_skip_the_suite_banner():
     entries = _plain_problems(
         ["== tests/ORDRPROC.cut ==", "Docker is required: start it"],
-        "lucille mock run: ",
+        "lu mock run: ",
     )
     assert [e["message"] for e in entries] == ["Docker is required: start it"]
 
@@ -115,7 +115,7 @@ def test_lint_json_clean_suite(tmp_path, capsys):
     assert document["ok"] is True
     assert document["exitCode"] == 0
     assert document["problems"] == []
-    assert document["messages"] == ["lucille mock lint: no problems found."]
+    assert document["messages"] == ["lu mock lint: no problems found."]
     assert document["suites"] == [
         {
             "programFile": str(program),
@@ -161,7 +161,7 @@ def test_lint_json_directory_mode_lists_every_suite(tmp_path, capsys, monkeypatc
 def test_lint_without_json_prints_text_as_before(tmp_path, capsys):
     program, cut = _write_pair(tmp_path)
     assert main(["lint", str(program), "--cut", str(cut)]) == 0
-    assert capsys.readouterr().out == "lucille mock lint: no problems found.\n"
+    assert capsys.readouterr().out == "lu mock lint: no problems found.\n"
 
 
 # --- generate --------------------------------------------------------------
@@ -244,7 +244,7 @@ def test_run_json_invalid_cut_is_a_problem(tmp_path, capsys):
     assert any("invalid .cut file" in p["message"] for p in document["problems"]), (
         document["problems"]
     )
-    assert document["reports"][0]["cases"][0]["name"] == "lucille mock run"
+    assert document["reports"][0]["cases"][0]["name"] == "lu mock run"
 
 
 def test_run_json_compile_failure_is_a_problem(tmp_path, capsys):
@@ -275,7 +275,7 @@ def test_run_json_compile_failure_is_a_problem(tmp_path, capsys):
     document = _document(capsys)
     text = json.dumps(document["problems"])
     assert "syntax error" in text, document["problems"]
-    assert document["reports"][0]["cases"][0]["name"] == "lucille mock run"
+    assert document["reports"][0]["cases"][0]["name"] == "lu mock run"
 
 
 # --- config errors ---------------------------------------------------------

@@ -1,6 +1,6 @@
 name: binary
 
-# Builds the one-file Nuitka `lucille` binary (scripts/build_executable.sh, the
+# Builds the one-file Nuitka `lu` binary (scripts/build_executable.sh, the
 # script the VS Code extensions' release workflows call) and smoke-tests it:
 # that every package data file made it in is what unit tests cannot see.
 # A build takes several minutes, so it runs only when started by hand:
@@ -34,13 +34,13 @@ jobs:
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
       - name: build
-        run: scripts/build_executable.sh lucille
+        run: scripts/build_executable.sh lu
 
       - name: smoke test
         run: |
           set -x
-          ./build/lucille --version
-          ./build/lucille mock --help > /dev/null
+          ./build/lu --version
+          ./build/lu mock --help > /dev/null
           # A CICS program that COPYs DFHAID: the stand-in must be in the
           # binary, or the COPY is reported unresolved.
           mkdir -p /tmp/cics/cpy
@@ -56,7 +56,7 @@ jobs:
                      END-IF
                      GOBACK.
           COBOL
-          ./build/lucille cobol lint /tmp/cics/AIDPGM.cbl \
+          ./build/lu cobol lint /tmp/cics/AIDPGM.cbl \
             --copybook-path /tmp/cics/cpy --format json > /tmp/cics/lint.json
           # DFHAID's fields are in the program only if the stand-in expanded.
           grep -q '"symbol": "DFHNULL"' /tmp/cics/lint.json || {

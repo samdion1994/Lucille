@@ -1,7 +1,7 @@
 """Walking a parsed COBOL program: every paragraph, every nested
 statement list, every SELECT and FD record.
 
-These are leaf helpers with no lucille mock imports. `mock_surface` and the
+These are leaf helpers with no lu mock imports. `mock_surface` and the
 scanners it runs (`cics_handle`, `sql_whenever`, `declaratives`) all need
 them, so they live here rather than in `mock_surface`, which the scanners
 would otherwise import back (tests/unit/test_layering.py)."""

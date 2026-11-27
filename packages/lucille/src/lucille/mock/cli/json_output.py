@@ -75,7 +75,7 @@ def problem_entries(
 
     `lines` is either `StaticCheckResult.problems` (a top-level line, then
     indented lines belonging to it) or a command's captured output with
-    `prefix` ("lucille mock run: ") on each top-level line. With a prefix only
+    `prefix` ("lu mock run: ") on each top-level line. With a prefix only
     `refused (CODE): ...` lines start an entry: any other prefixed line is a
     status message, not a problem, and stays in `messages` only. Without a
     prefix every unindented line is a problem."""
@@ -147,7 +147,7 @@ def _plain_problems(messages: list[str], prefix: str) -> list[dict[str, Any]]:
 #: The case name `run` gives the synthetic report it writes for a suite that
 #: failed before any case ran (`_write_failure_reports`: an invalid .cut, a
 #: compile failure, a refusal).
-_SETUP_CASE = "lucille mock run"
+_SETUP_CASE = "lu mock run"
 _REFUSED_PREFIX_RE = re.compile(r"^refused \([A-Z_]+\): ")
 
 
@@ -233,9 +233,7 @@ def run_with_json_output(
             try:
                 exit_code = dispatch(args)
             except Exception as exc:  # noqa: BLE001 -- the document must still print
-                print(
-                    f"lucille mock {command}: internal error: {type(exc).__name__}: {exc}"
-                )
+                print(f"lu mock {command}: internal error: {type(exc).__name__}: {exc}")
                 exit_code = FINDINGS
         if run_reports is not None:
             payload["reports"] = run_reports.collect()
@@ -245,14 +243,14 @@ def run_with_json_output(
     messages = captured.getvalue().splitlines()
     problems = payload.pop("problems", None)
     if problems is None:
-        problems = problem_entries(messages, prefix=f"lucille mock {command}: ")
+        problems = problem_entries(messages, prefix=f"lu mock {command}: ")
     if not problems and exit_code != OK and not payload.get("reports"):
         # A failure with no refusal behind it (a missing file, no
         # toolchain, an output that already exists): its own lines are
         # the problem, so `problems` is never empty on a failed exit.
         # A run that produced reports failed on its test cases, which the
         # reports already itemize: those are results, not problems.
-        problems = _plain_problems(messages, f"lucille mock {command}: ")
+        problems = _plain_problems(messages, f"lu mock {command}: ")
     problems = problems + _setup_failure_problems(payload.get("reports"), problems)
     document: dict[str, Any] = {
         "version": JSON_OUTPUT_VERSION,
@@ -314,7 +312,7 @@ class _RunReports:
             shutil.copyfile(path, destination)
         except OSError as exc:
             print(
-                f"lucille mock run: could not write --json-report to {destination}: {exc}",
+                f"lu mock run: could not write --json-report to {destination}: {exc}",
                 file=sys.stderr,
             )
 

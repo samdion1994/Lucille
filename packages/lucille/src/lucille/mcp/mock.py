@@ -1,6 +1,6 @@
 """The lucille MCP server: the lucille.mock runners plus the COBOL questions.
 
-``lucille mcp --root DIR`` serves, on stdin/stdout, the lucille.mock runners
+``lu mcp --root DIR`` serves, on stdin/stdout, the lucille.mock runners
 (unit suites, the suites a change breaks, a first suite for a program, a JCL
 job, a whole batch application, input datasets) to any MCP client: Cursor,
 GitHub Copilot, Codex, Claude Code. The COBOL tools of
@@ -43,7 +43,7 @@ from lucille.workspace.agent import (
 )
 
 INSTRUCTIONS = """\
-lucille mock runs COBOL for real (GnuCOBOL, in Docker or a native install) with
+lu mock runs COBOL for real (GnuCOBOL, in Docker or a native install) with
 every boundary mocked: CALLs, files, EXEC SQL / CICS / DLI. Use it to prove
 a change, not just to read code:
 - After editing a program or copybook, call affected_tests: it runs every
@@ -59,7 +59,7 @@ a change, not just to read code:
   job reads, from its copybooks.
 Each result gives the command run, its exit code and outcome, the command's
 JSON report when it has one, and the tail of its output. "could not run"
-outcomes name the missing toolchain: run `lucille mock doctor` to see why.
+outcomes name the missing toolchain: run `lu mock doctor` to see why.
 """
 
 _RUNS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True)

@@ -171,4 +171,4 @@ def test_viewer_wording_is_swapped() -> None:
             assert old in source, f"floorplan changed its wording in ui/{name}"
     graph_page = page._ui_scripts()
     assert "Supabase" not in graph_page
-    assert "lucille cobol lint" in graph_page
+    assert "lu cobol lint" in graph_page

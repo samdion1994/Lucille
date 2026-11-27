@@ -38,7 +38,7 @@ def test_check_changes_does_not_search_a_refused_directory_issue_102(
 
 
 def test_check_changes_follows_the_servers_no_config_issue_102(tree: Path) -> None:
-    # `lucille mcp --no-config`: an empty fixed config, never the root's file.
+    # `lu mcp --no-config`: an empty fixed config, never the root's file.
     # Outside the root, so the child's fallback (folders under --root that
     # hold copybooks) cannot find it either.
     allowed = tree.parent / "shared"
@@ -117,7 +117,7 @@ def test_an_unwritable_config_value_is_a_tool_error_issue_102(tree: Path) -> Non
 
 
 # #160: a cancelled ``check_changes`` / ``unused_code`` / ``ask`` stops its
-# child ``lucille cobol`` run and gives the workspace lock back at once.
+# child ``lu cobol`` run and gives the workspace lock back at once.
 
 #: A child that would hold the lock for half a minute if nobody stopped it.
 SLEEPER = [sys.executable, "-c", "import time; time.sleep(30)"]
@@ -125,7 +125,7 @@ SLEEPER = [sys.executable, "-c", "import time; time.sleep(30)"]
 
 @pytest.fixture
 def sleeper(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[str]]:
-    """Every child ``lucille cobol`` is the sleeper; their ``Popen`` objects
+    """Every child ``lu cobol`` is the sleeper; their ``Popen`` objects
     are collected. Other processes (``taskkill``) start as they are."""
     procs: list[subprocess.Popen[str]] = []
     real_popen = maintenance.subprocess.Popen

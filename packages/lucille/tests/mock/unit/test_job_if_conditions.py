@@ -1,6 +1,6 @@
-"""`lucille mock job` IF conditions: the 2026-11-11 bug hunt (ABENDCC after an
+"""`lu mock job` IF conditions: the 2026-11-11 bug hunt (ABENDCC after an
 abend, `= TRUE` / `= FALSE` on ABEND and RUN) and a step that codes `COND=`
-inside an IF/THEN/ELSE, which runs only when both allow it (lucille cobol
+inside an IF/THEN/ELSE, which runs only when both allow it (lu cobol
 4.0 keeps the two apart in `JobStep.if_condition` / `JobStep.cond`)."""
 
 from __future__ import annotations
@@ -107,8 +107,8 @@ _LIBP = """\
 //      ENDIF
 """
 
-# What lucille cobol 4.0.0's parse_jcl gives for _DECK (checked against the
-# real parser with lucille jcl analyze 2.3.1): name, program, procedure, line,
+# What lu cobol 4.0.0's parse_jcl gives for _DECK (checked against the
+# real parser with lu jcl analyze 2.3.1): name, program, procedure, line,
 # condition, if_condition, cond.
 _STEPS = [
     ("S1", "IEFBR14", None, 8, None, None, None),

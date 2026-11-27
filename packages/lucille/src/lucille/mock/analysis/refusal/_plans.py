@@ -156,7 +156,7 @@ def _cics_resp_field(statement: Any) -> tuple[str | None, str | None]:
         return match.group(1).upper(), None
     if _RESP_OPTION_RE.search(text):
         return None, (
-            "has a RESP option lucille mock can't read back as a single data "
+            "has a RESP option lu mock can't read back as a single data "
             "name, so it can't tell a failed command (which returns "
             "control) from a successful one (which ends the program)"
         )
@@ -190,7 +190,7 @@ def _terminator_return_code(statement: Any) -> tuple[str | None, str | None]:
     text = str(operand).strip()
     if not _RETURN_CODE_OPERAND_RE.match(text):
         return None, (
-            f"has a RETURNING operand ({text!r}) lucille mock can't copy to "
+            f"has a RETURNING operand ({text!r}) lu mock can't copy to "
             f"RETURN-CODE when it neutralizes the statement -- use an "
             f"integer literal or a single data name"
         )
@@ -1034,7 +1034,7 @@ def _check_go_to_target(
         f"somewhere in this program, and a paragraph that can "
         f"be entered via GO TO can't reliably use EXIT "
         f"PARAGRAPH to signal an early exit back to its "
-        f"caller -- lucille mock refuses rather than risk "
+        f"caller -- lu mock refuses rather than risk "
         f"generating a test that silently runs further than "
         f"it should. To make this testable, replace the "
         f"`GO TO {name}` with structured PERFORM/"
@@ -1055,7 +1055,7 @@ def _check_go_to_fallthrough(
         f"by falling through past the end of paragraph "
         f"'{chain.go_to_fallthrough[name]}', which is a GO "
         f"TO target elsewhere in this program -- code entered "
-        f"via GO TO never goes through PERFORM, so lucille mock "
+        f"via GO TO never goes through PERFORM, so lu mock "
         f"can't insert an early-exit check here that would "
         f"correctly return to the right caller. Fixing the "
         f"`GO TO {chain.go_to_fallthrough[name]}` (e.g. "
@@ -1133,7 +1133,7 @@ def _check_chain_go_to(
         f"is unsafe to test automatically: propagating this "
         f"early exit back to the test would require passing "
         f"through paragraph '{bad_name}', which is itself a "
-        f"GO TO target somewhere in this program -- lucille mock "
+        f"GO TO target somewhere in this program -- lu mock "
         f"can't safely instrument a paragraph that can be "
         f"entered other than via PERFORM. To make this "
         f"testable, replace the `GO TO {bad_name}` with "
@@ -1157,7 +1157,7 @@ def _check_chain_fallthrough(
         f"falling through past the end of paragraph "
         f"'{chain.go_to_fallthrough[bad_name]}' -- a GO TO target "
         f"elsewhere in this program -- rather than via "
-        f"PERFORM. lucille mock can't safely instrument a "
+        f"PERFORM. lu mock can't safely instrument a "
         f"paragraph reached this way. Fixing the "
         f"`GO TO {chain.go_to_fallthrough[bad_name]}` (e.g. "
         f"replacing it with `EXIT PARAGRAPH` if it exists "

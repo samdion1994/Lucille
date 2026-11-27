@@ -1,11 +1,11 @@
-"""Every IBM Enterprise COBOL *program type*, through ``lucille mock generate``.
+"""Every IBM Enterprise COBOL *program type*, through ``lu mock generate``.
 
 ``tests/cobol/samples/enterprise/`` is lucille cobol's corpus (this test
 reads it in place): one representative program per kind of
 program an Enterprise COBOL shop compiles (batch, VSAM, CICS, IMS, DB2, MQ,
 subprograms, nested programs, Report Writer, OO, XML/JSON, DECLARATIVES, LE
 services, compiler directives, 6.x data, copybooks). This test pins what
-lucille mock does with each: which types scaffold a starter ``.cut`` and which
+lu mock does with each: which types scaffold a starter ``.cut`` and which
 are refused, under which code -- so a program type silently changing sides
 (a refusal disappearing, or a scaffold turning into a refusal) is caught,
 and the matrix in ``design/cobol/enterprise-program-types.md`` stays honest.
@@ -47,7 +47,7 @@ EXPECTED: dict[str, tuple[str, str | None]] = {
     # -- nothing to scaffold per paragraph (refused, no file written) --------
     # no CALL / file I/O / EXEC / console ACCEPT boundary at all: pure
     # computation (COMPDIR, MODERN63), XML/JSON handling (XMLJSON) and
-    # INVOKE (OOCLIENT -- not a boundary category lucille mock knows)
+    # INVOKE (OOCLIENT -- not a boundary category lu mock knows)
     "COMPDIR": ("empty", None),
     "MODERN63": ("empty", None),
     "XMLJSON": ("empty", None),

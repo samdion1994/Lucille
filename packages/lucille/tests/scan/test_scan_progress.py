@@ -1,4 +1,4 @@
-"""The percent-complete line ``lucille scan`` shows while it runs."""
+"""The percent-complete line ``lu scan`` shows while it runs."""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ def test_a_log_gets_one_line_per_ten_percent() -> None:
         line(EXTRACT, done, 100)
     line(WRITE, 1, 1)
     lines = stream.getvalue().splitlines()
-    assert lines[0] == "lucille scan:   8% extracting (0/100 files)"
-    assert lines[-1] == "lucille scan: 100% writing the database"
+    assert lines[0] == "lu scan:   8% extracting (0/100 files)"
+    assert lines[-1] == "lu scan: 100% writing the database"
     assert len(lines) == 11
     line.close()  # nothing to clear off a log
     assert stream.getvalue().count("\n") == 11
@@ -71,9 +71,9 @@ def test_a_terminal_line_is_rewritten_in_place_and_cleared() -> None:
     assert "\n" not in out
     assert out.count("\r") == 3
     assert "(2/4 files)" not in out
-    assert out.endswith("lucille scan:  92% extracting (4/4 files)")
-    longer = "lucille scan:  92% extracting (4/4 files)"
-    shorter = "lucille scan: 100% writing the database"
+    assert out.endswith("lu scan:  92% extracting (4/4 files)")
+    longer = "lu scan:  92% extracting (4/4 files)"
+    shorter = "lu scan: 100% writing the database"
     line(WRITE, 1, 1)  # shorter than the last: padded over it
     pad = " " * (len(longer) - len(shorter))
     assert stream.getvalue().endswith("\r" + shorter + pad)
@@ -121,7 +121,7 @@ def test_the_command_line_shows_progress_on_stderr(
 ) -> None:
     assert main([str(repo), "--db", str(tmp_path / "a.db")]) == 0
     out, err = capsys.readouterr()
-    assert "lucille scan: 100% writing the database" in err
+    assert "lu scan: 100% writing the database" in err
     assert "%" not in out.splitlines()[0]
     assert main([str(repo), "--db", str(tmp_path / "b.db"), "--no-progress"]) == 0
     assert capsys.readouterr().err == ""

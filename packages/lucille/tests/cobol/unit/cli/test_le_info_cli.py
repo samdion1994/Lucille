@@ -18,7 +18,7 @@ from lucille.cobol.cli.parse import _SUBCOMMANDS, _build_parser, main
 
 
 def _run(*argv: str) -> None:
-    with patch("sys.argv", ["lucille cobol", "le-info", *argv]):
+    with patch("sys.argv", ["lu cobol", "le-info", *argv]):
         main()
 
 

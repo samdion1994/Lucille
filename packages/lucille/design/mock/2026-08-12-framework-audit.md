@@ -1,4 +1,4 @@
-# lucille mock — Framework Audit — 2026-08-12
+# lu mock — Framework Audit — 2026-08-12
 
 Date: 2026-08-12
 Remediation status: **19 of 20 findings fixed same day** (TDD, full suite
@@ -240,7 +240,7 @@ every other malformed-input case in this file.
 
 ---
 
-## Finding 5 — `lucille mock skills install` crashes with a raw `FileExistsError` on a dangling symlink target (MEDIUM, confirmed)
+## Finding 5 — `lu mock skills install` crashes with a raw `FileExistsError` on a dangling symlink target (MEDIUM, confirmed)
 
 **FIXED 2026-08-12** — a symlink (dangling or not) now counts as an occupied target: refused without `--force`, replaced with it.
 
@@ -253,7 +253,7 @@ removal branch (line 51) are skipped regardless of `--force`. Execution
 falls through to `shutil.copytree(SOURCE_DIR, target)`, which calls
 `os.makedirs`/`os.mkdir` on a path that already has a directory-entry
 occupying it — raising `FileExistsError`, uncaught, as a raw Python
-traceback instead of a clean `lucille mock skills: <error>` message and exit 1.
+traceback instead of a clean `lu mock skills: <error>` message and exit 1.
 
 Reproduced directly:
 
@@ -347,10 +347,10 @@ execution or code trace:**
 13. `_cmd_mutate`'s `--json-report` write (`main.py:1075-1078`) and
     `_cmd_generate`'s `-o` write (`main.py:394`) both bypass the shared
     `_write_report_file` helper that gives `run`/`export` a clean
-    `lucille mock <cmd>: could not write ...` message on `OSError` — a bad
+    `lu mock <cmd>: could not write ...` message on `OSError` — a bad
     output path raises a raw traceback instead, for `mutate` only after a
     potentially multi-minute run.
-14. `lucille mock skills` with no subcommand prints the full top-level help
+14. `lu mock skills` with no subcommand prints the full top-level help
     (all 12 subcommands) instead of `skills`'s own usage, because `func` is
     only set on `skills_install_parser`, not `skills_parser` itself
     (`main.py:1748-1751`).
@@ -372,7 +372,7 @@ confirmed by code trace, not run against a live daemon (unavailable here):**
     recovery path adopts whatever container won the race without comparing
     its image tag to this invocation's `IMAGE` constant — bypassing the
     stale-image `rm -f`-and-recreate safeguard that `ensure_toolchain()`'s
-    main path enforces. Two `lucille mock` invocations from different
+    main path enforces. Two `lu mock` invocations from different
     installed versions racing to create the container for the first time
     could leave the loser silently running against a container built with
     different (possibly weaker) `_HARDENING_FLAGS`.

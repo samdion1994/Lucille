@@ -7,21 +7,21 @@ A job's pack is the load module's integration-test pack (``src/``,
      "copybook_path": "copybooks",
      "suites": [{"entry": "PAYMAIN", "program": "src/PAYMAIN.cbl",
                  "cut": "tests/PAYMAIN.cut",
-                 "generate": "lucille mock generate src/PAYMAIN.cbl --real src/X.cbl",
+                 "generate": "lu mock generate src/PAYMAIN.cbl --real src/X.cbl",
                  "baseline": "baselines/PAYMAIN.json" | null}]}
 
 For each suite the runner scaffolds the ``.cut`` with the ``generate``
 command when the pack has none (a first baseline), then runs it:
 
-* a baseline job: ``lucille mock run PROGRAM --cut CUT --record-baseline FILE``,
+* a baseline job: ``lu mock run PROGRAM --cut CUT --record-baseline FILE``,
   and reports the baseline document with the ``.cut`` text it ran, which the
   backend freezes so every later compare uses the same mocks;
-* a compare job: ``lucille mock run ... --baseline FILE --baseline-json FILE``,
+* a compare job: ``lu mock run ... --baseline FILE --baseline-json FILE``,
   and reports the comparison;
 * a tests job (LegacyLens "integration tests"): when the suite is marked
   ``"record": true`` (freshly scaffolded, its expected values still ``STUB
-  EXPECT`` placeholders), ``lucille mock run --record-expectations`` first fills
-  them from what the code does now; then ``lucille mock run --json-report FILE``
+  EXPECT`` placeholders), ``lu mock run --record-expectations`` first fills
+  them from what the code does now; then ``lu mock run --json-report FILE``
   plays the suite and the runner reports the per-case report with the
   ``.cut`` text it ran, which the backend keeps as the module's tests.
   The same run measures paragraph and branch coverage
@@ -36,10 +36,10 @@ A tests job may also list ``jobs`` (integration tests level 3)::
               "data": "jobs/CUSTJOB/data", "expected": "jobs/CUSTJOB/expected",
               "record": true}]
 
-Each runs as ``lucille mock job`` over the pack's ``src/``; the job report and
+Each runs as ``lu mock job`` over the pack's ``src/``; the job report and
 the input and expected datasets come back in ``jobs``.
 
-Each lucille mock command runs as a child process (``python -m lucille.mock``)
+Each lu mock command runs as a child process (``python -m lucille.mock``)
 with a timeout, so one suite that hangs or crashes does not take the
 runner down. Every path the manifest names must stay inside the pack, and a
 suite's ``entry`` or a job's ``name``, which name the result files under
@@ -80,9 +80,9 @@ MANIFEST_VERSION = 1
 KINDS = ("baseline", "compare", "tests")
 #: Characters of a command's output kept in a suite's log.
 MAX_LOG_CHARS = 20_000
-#: Seconds one `lucille mock generate` or `lucille mock run` may take.
+#: Seconds one `lu mock generate` or `lu mock run` may take.
 DEFAULT_SUITE_TIMEOUT = 900
-#: What `lucille mock run --record-expectations` prints once it has recorded
+#: What `lu mock run --record-expectations` prints once it has recorded
 #: (it never does when the suite did not compile or was refused).
 RECORDED_MARK = "--record-expectations: recorded "
 #: Largest pack the runner unpacks (compressed and uncompressed).
@@ -97,7 +97,7 @@ _GENERATE_NAME_FLAGS = {"--real-file"}
 MAX_REPORTED_FILE_BYTES = 5 * 1024 * 1024
 _GENERATE_SCENARIOS = {"happy", "branches", "all"}
 
-#: How lucille mock itself is started for a suite: this interpreter's module,
+#: How lu mock itself is started for a suite: this interpreter's module,
 #: with `-P` so the suite's directory is not put on sys.path (#150).
 DEFAULT_COMMAND: tuple[str, ...] = (sys.executable, "-P", "-m", "lucille.mock")
 
@@ -280,13 +280,13 @@ def load_manifest(pack: Path) -> dict[str, Any]:
 
 
 def _generate_args(pack: Path, command: object) -> list[str]:
-    """The manifest's ``lucille mock generate ...`` as arguments after the
+    """The manifest's ``lu mock generate ...`` as arguments after the
     executable, with every path checked to stay inside the pack."""
     if not isinstance(command, str):
         raise JobPackError("the suite has no .cut and no generate command")
     tokens = shlex.split(command)
-    if tokens[:3] != ["lucille", "mock", "generate"] or len(tokens) < 4:
-        raise JobPackError(f"not a lucille mock generate command: {command}")
+    if tokens[:3] != ["lu", "mock", "generate"] or len(tokens) < 4:
+        raise JobPackError(f"not a lu mock generate command: {command}")
     args = ["generate"]
     rest = tokens[3:]
     _inside(pack, rest[0], "generate program")
@@ -347,7 +347,7 @@ def _run_step_timed(
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             stdout, stderr = _stop(proc)
-            # stderr too: what lucille mock said before it was stopped (a
+            # stderr too: what lu mock said before it was stopped (a
             # traceback, the toolchain's complaint) is most of what tells
             # a timeout apart from a hang.
             return _Step(
@@ -360,19 +360,19 @@ def _run_step_timed(
     return _Step(proc.returncode, (stdout or "") + (stderr or ""))
 
 
-#: How long a timed-out lucille mock gets, after SIGTERM, to kill its own
+#: How long a timed-out lu mock gets, after SIGTERM, to kill its own
 #: cobc and test binary before the runner kills its process group.
 TERMINATE_GRACE_SECONDS = 10.0
 
 
 def _stop(proc: subprocess.Popen[Any]) -> tuple[str, str]:
-    """Stop a timed-out lucille mock: SIGTERM first, which makes it kill the
+    """Stop a timed-out lu mock: SIGTERM first, which makes it kill the
     cobc / test binary it runs in their own sessions (a plain kill left
     HUGE01's compiler running for 20 minutes, stress test 2026-11-02),
     then SIGKILL to its whole process group."""
     if sys.platform == "win32":
         # No SIGTERM to forward on Windows, and proc.kill() alone left the
-        # compiler lucille mock started running: kill the whole tree.
+        # compiler lu mock started running: kill the whole tree.
         from lucille.mock.runtime._proc import kill_tree
 
         kill_tree(proc)
@@ -507,7 +507,7 @@ def _run_suite(
             pack,
             timeout,
         )
-        log.append(f"$ lucille mock {' '.join(generate)}\n{step.log}")
+        log.append(f"$ lu mock {' '.join(generate)}\n{step.log}")
         job_log.event(
             "generate finished",
             level=logging.WARNING if step.exit_code != 0 else logging.INFO,
@@ -515,12 +515,12 @@ def _run_suite(
             exit_code=step.exit_code,
             timed_out=step.timed_out or None,
             duration_ms=step.duration_ms,
-            command=f"lucille mock {' '.join(generate)}",
+            command=f"lu mock {' '.join(generate)}",
         )
         if not cut.is_file():
             outcome.exit_code = step.exit_code
             outcome.log = "".join(log)
-            outcome.error = "lucille mock generate did not write the .cut"
+            outcome.error = "lu mock generate did not write the .cut"
             return outcome
     if kind == "tests":
         return _run_tests_suite(
@@ -544,7 +544,7 @@ def _run_suite(
     else:
         args += ["--baseline", str(baseline_file), "--baseline-json", str(output)]
     step = _run_step(command, args, pack, timeout)
-    log.append(f"$ lucille mock run {program.relative_to(pack.resolve())}\n{step.log}")
+    log.append(f"$ lu mock run {program.relative_to(pack.resolve())}\n{step.log}")
     job_log.event(
         "run finished",
         level=(
@@ -556,16 +556,16 @@ def _run_suite(
         exit_code=step.exit_code,
         timed_out=step.timed_out or None,
         duration_ms=step.duration_ms,
-        command=f"lucille mock {' '.join(args[:2])}",
+        command=f"lu mock {' '.join(args[:2])}",
     )
     outcome.exit_code = step.exit_code
     outcome.log = "".join(log)
     document = _read_json(output)
     if document is None:
         outcome.error = (
-            "lucille mock run timed out"
+            "lu mock run timed out"
             if step.timed_out
-            else "lucille mock run produced no "
+            else "lu mock run produced no "
             + ("baseline" if kind == "baseline" else "comparison")
         )
     elif kind == "baseline":
@@ -594,7 +594,7 @@ def _run_tests_suite(
     shown = program.relative_to(pack.resolve())
     if suite.get("record"):
         step = _run_step(command, [*base, "--record-expectations"], pack, timeout)
-        log.append(f"$ lucille mock run {shown} --record-expectations\n{step.log}")
+        log.append(f"$ lu mock run {shown} --record-expectations\n{step.log}")
         job_log.event(
             "record expectations finished",
             level=(
@@ -606,7 +606,7 @@ def _run_tests_suite(
             exit_code=step.exit_code,
             timed_out=step.timed_out or None,
             duration_ms=step.duration_ms,
-            command="lucille mock run --record-expectations",
+            command="lu mock run --record-expectations",
         )
         if step.timed_out or RECORDED_MARK not in step.log:
             # No recording: the suite did not compile, was refused, or hung.
@@ -618,9 +618,9 @@ def _run_tests_suite(
             outcome.cut_text = cut.read_text(encoding="utf-8", errors="replace")
             outcome.log = "".join(log)
             outcome.error = (
-                "lucille mock run --record-expectations timed out"
+                "lu mock run --record-expectations timed out"
                 if step.timed_out
-                else "lucille mock run --record-expectations recorded nothing "
+                else "lu mock run --record-expectations recorded nothing "
                 "(the suite did not compile or run; see its log)"
             )
             return outcome
@@ -635,7 +635,7 @@ def _run_tests_suite(
         pack,
         timeout,
     )
-    log.append(f"$ lucille mock run {shown}\n{step.log}")
+    log.append(f"$ lu mock run {shown}\n{step.log}")
     job_log.event(
         "run finished",
         level=(
@@ -647,7 +647,7 @@ def _run_tests_suite(
         exit_code=step.exit_code,
         timed_out=step.timed_out or None,
         duration_ms=step.duration_ms,
-        command="lucille mock run --json-report",
+        command="lu mock run --json-report",
     )
     outcome.exit_code = step.exit_code
     outcome.log = "".join(log)
@@ -658,9 +658,9 @@ def _run_tests_suite(
         outcome.files = named
     if outcome.report is None:
         outcome.error = (
-            "lucille mock run timed out"
+            "lu mock run timed out"
             if step.timed_out
-            else "lucille mock run produced no report (the suite did not compile or run)"
+            else "lu mock run produced no report (the suite did not compile or run)"
         )
     return outcome
 
@@ -712,7 +712,7 @@ def run_job_unit(
     timeout: float = DEFAULT_SUITE_TIMEOUT,
     job_log: JobLog | None = None,
 ) -> dict[str, Any]:
-    """Run one JCL job of a tests job (level 3) with ``lucille mock job``;
+    """Run one JCL job of a tests job (level 3) with ``lu mock job``;
     its outcome: the job report, the input and expected datasets (base64)
     and the log. Problems go in ``error``, never raised."""
     job_log = job_log or JobLog()
@@ -768,7 +768,7 @@ def run_job_unit(
         exit_code=step.exit_code,
         timed_out=step.timed_out or None,
         duration_ms=step.duration_ms,
-        command="lucille mock job",
+        command="lu mock job",
     )
     outcome["exit_code"] = step.exit_code
     outcome["duration_ms"] = step.duration_ms
@@ -778,9 +778,9 @@ def run_job_unit(
     outcome["files"] = {**_folder_files(pack, data), **_folder_files(pack, expected)}
     if outcome["report"] is None:
         outcome["error"] = (
-            "lucille mock job timed out"
+            "lu mock job timed out"
             if step.timed_out
-            else "lucille mock job produced no report (see its log)"
+            else "lu mock job produced no report (see its log)"
         )
     return outcome
 
@@ -935,7 +935,7 @@ def serve(
     name = runner_name or default_runner_name()
     say: Callable[[str], None] = log or (lambda message: LOGGER.info(message))
     LOGGER.info(
-        "lucille mock runner started",
+        "lu mock runner started",
         extra={
             "runner": name,
             "backend": getattr(client, "base_url", None),
@@ -959,7 +959,7 @@ def serve(
                 extra={"error": str(exc), "retry_in_s": poll_interval},
             )
             if log is not None:
-                say(f"lucille mock runner: {exc}; retrying in {poll_interval:.0f}s")
+                say(f"lu mock runner: {exc}; retrying in {poll_interval:.0f}s")
             sleep(poll_interval)
             continue
         if job is None:
@@ -970,7 +970,7 @@ def serve(
         job_id = str(job["id"])
         job_log = JobLog(job_id)
         if log is not None:
-            say(f"lucille mock runner: job {job_id} ({job.get('kind')}) claimed")
+            say(f"lu mock runner: job {job_id} ({job.get('kind')}) claimed")
         job_log.event(
             "job claimed",
             kind=job.get("kind"),
@@ -1010,9 +1010,7 @@ def serve(
                 extra={"job_id": job_id, "error": str(exc)},
             )
             if log is not None:
-                say(
-                    f"lucille mock runner: job {job_id}: cannot report the result: {exc}"
-                )
+                say(f"lu mock runner: job {job_id}: cannot report the result: {exc}")
         else:
             LOGGER.info(
                 "job reported",
@@ -1024,7 +1022,7 @@ def serve(
             )
             if log is not None:
                 say(
-                    f"lucille mock runner: job {job_id} {summary.get('status')}"
+                    f"lu mock runner: job {job_id} {summary.get('status')}"
                     + (f", {summary['verdict']}" if summary.get("verdict") else "")
                 )
         ran += 1

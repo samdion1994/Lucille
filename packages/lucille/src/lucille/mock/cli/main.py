@@ -1,4 +1,4 @@
-"""lucille mock CLI entry point: `main()`.
+"""lu mock CLI entry point: `main()`.
 
 The parser is built in `src/lucille/mock/cli/parser.py`, from each subcommand's
 own `register_<name>` in `src/lucille/mock/cli/commands/`, next to its `_cmd_*`
@@ -44,7 +44,7 @@ def _subcommand_names(parser: argparse.ArgumentParser) -> list[str]:
 
 
 def _reject_unknown_command(
-    parser: argparse.ArgumentParser, argv: list[str], prog: str = "lucille mock"
+    parser: argparse.ArgumentParser, argv: list[str], prog: str = "lu mock"
 ) -> int | None:
     """Exit status 2 with a "did you mean" line when the first word is not a
     command; None when it is (or there is none). argparse's own message
@@ -75,7 +75,7 @@ def _parse_command_line(
     parser: argparse.ArgumentParser, argv: list[str] | None
 ) -> argparse.Namespace:
     """`parser.parse_args`, with a pointer to --cut when the stray argument
-    is a .cut file (`lucille mock run PROG.cbl PROG.cut`)."""
+    is a .cut file (`lu mock run PROG.cbl PROG.cut`)."""
     args, extras = parser.parse_known_args(argv)
     if extras:
         cut = next((e for e in extras if e.lower().endswith(".cut")), None)
@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
 def run_command_line(
     argv: list[str], prog: str = PROG, *, prepare_process: bool = False
 ) -> int:
-    """Parse and run one `lucille mock` command line.
+    """Parse and run one `lu mock` command line.
 
     *prepare_process* is for a process's real command line: once the
     command parsed, it gets `lucille.mock.api.prepare_process` (never on
@@ -140,8 +140,8 @@ def run_command_line(
         from lucille.mock.runtime._proc import prepare_process as prepare
 
         prepare()
-    # The command line itself, for a command that runs other lucille mock
-    # commands in-process (`app run`: a job step is a `lucille mock run`)
+    # The command line itself, for a command that runs other lu mock
+    # commands in-process (`app run`: a job step is a `lu mock run`)
     # without importing this module back (tests/unit/test_layering.py).
     args._cli_main = main
 

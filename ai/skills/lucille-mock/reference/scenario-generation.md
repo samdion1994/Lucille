@@ -1,10 +1,10 @@
 # Reading a scenario-generation bundle
 
-`lucille mock fixtures PROGRAM.cbl --scenarios <mode>` prints a
+`lu mock fixtures PROGRAM.cbl --scenarios <mode>` prints a
 `FixtureBundle` (`bundle_version: 1`, same shape `generate --with-data`
 uses internally) as JSON on stdout. This is how to read it to have an
 informed conversation with a developer *before* writing a `.cut` file --
-see `lucille cobol`'s `design/cobol/fixture-bundle-schema.md` for the authoritative
+see `lu cobol`'s `design/cobol/fixture-bundle-schema.md` for the authoritative
 field-by-field schema; this file is a task-oriented walkthrough of the
 same shape.
 
@@ -19,7 +19,7 @@ paste the bundle itself at the developer.
 ## 1. Inventory boundaries (before picking a mode)
 
 ```bash
-lucille mock fixtures PROGRAM.cbl --scenarios all > /tmp/bundle.json
+lu mock fixtures PROGRAM.cbl --scenarios all > /tmp/bundle.json
 ```
 
 `--scenarios all` up front is deliberate: it's the broadest single call --
@@ -36,14 +36,14 @@ For each entry in `fixtures`, read:
 
 - `category` + `key` -- e.g. `"READ"` + `"ORDER-FILE"`.
 - `paragraph` + `line` -- where in PROCEDURE DIVISION it's invoked.
-- `direction` -- `"IN"` (lucille mock supplies data), `"OUT"` (the program
+- `direction` -- `"IN"` (lu mock supplies data), `"OUT"` (the program
   produces it -- see below, these never appear in `fixtures`),
   `"BIDIRECTIONAL"`, or `"STATUS_ONLY"` (nothing to generate, just a
   status code, e.g. OPEN/CLOSE/DELETE/START/UNLOCK).
 - `layout` -- the record's fields (name/picture/usage), when non-empty.
 
 Translate each into one plain-language sentence, e.g. "reads
-`ORDER-FILE` records in `MAIN-PARA` -- lucille mock will need to supply
+`ORDER-FILE` records in `MAIN-PARA` -- lu mock will need to supply
 `ORDER-QTY` rows" or "opens/closes `ORDER-FILE` -- status-only, nothing
 to seed."
 
@@ -97,7 +97,7 @@ on the inventory call rather than needing a second one):
   own scenario in either mode.
 
 Confirm the mode with the developer before generating -- don't pick
-silently. The exception is `hands-off` (`lucille mock skills mode`): there,
+silently. The exception is `hands-off` (`lu mock skills mode`): there,
 pick it yourself from `scenario_coverage.total_arms` by the same
 reasoning, and put the choice *and* the arm count in the final report
 ("`branches`: 11 arms, 4 unresolved -- `all` would have produced 60+
@@ -106,7 +106,7 @@ cases"). "Don't pick silently" survives every mode; "ask first" doesn't.
 ## 3. Generate
 
 ```bash
-lucille mock generate PROGRAM.cbl --with-data --seed 7 --scenarios <confirmed-mode>
+lu mock generate PROGRAM.cbl --with-data --seed 7 --scenarios <confirmed-mode>
 ```
 
 `--scenarios all` was only used for the read-only `fixtures` inventory
@@ -128,7 +128,7 @@ After `generate` writes the `.cut` file:
   paragraph -- these will make `run` refuse any test case that reaches
   them until resolved.
 - If you want to double check coverage without re-parsing `generate`'s
-  own stdout, re-run `lucille mock fixtures` with the same mode/seed and
+  own stdout, re-run `lu mock fixtures` with the same mode/seed and
   read `coverage`/`unresolved` the same way as step 1.
 - Offer to refine based on what the developer says is missing:
   - Downgrade a boundary to a placeholder body:

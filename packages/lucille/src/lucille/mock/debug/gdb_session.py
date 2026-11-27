@@ -62,7 +62,7 @@ _READ_TIMEOUT_SECONDS = 30.0
 
 def _readline_with_deadline(stream: Any, timeout: float) -> str:
     """`stream.readline()`, but gives up after `timeout` seconds instead of
-    blocking forever. Popen pipes are OS pipes on both platforms lucille mock
+    blocking forever. Popen pipes are OS pipes on both platforms lu mock
     targets, and Windows pipe handles support no portable non-blocking or
     select()-based read -- so the wait is bounded with a one-shot daemon
     thread instead: cheap next to the round trip a real gdb command already

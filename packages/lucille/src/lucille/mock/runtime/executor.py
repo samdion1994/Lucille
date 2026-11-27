@@ -19,7 +19,7 @@ from dataclasses import dataclass
 TIMEOUT_EXIT_CODE = 124
 NOT_FOUND_EXIT_CODE = 127
 
-#: The most of a run's execution trace (`COB_TRACE_FILE`) lucille mock reads.
+#: The most of a run's execution trace (`COB_TRACE_FILE`) lu mock reads.
 #: A traced loop writes tens of MB a second until the timeout stops it (1.4
 #: GB in 30 s); a whole NIST program's suite stays far below (IX106A: 36
 #: MB). The Docker backend moves at most this much (plus one byte, so a cut

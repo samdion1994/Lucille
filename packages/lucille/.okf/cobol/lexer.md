@@ -12,7 +12,7 @@ timestamp: 2026-11-24T00:00:00Z
 The parser always lexes **normalized free-form** text (`free_form=True`):
 `normalize_fixed_format` (see [preprocessing.md](preprocessing.md)) strips
 fixed-format comment lines (column 7 `*`/`/`) and the sequence/identification
-areas **before** the lexer sees them. `tokenize_cobol()` (and `lucille cobol tokenize`)
+areas **before** the lexer sees them. `tokenize_cobol()` (and `lu cobol tokenize`)
 runs the same normalize-then-lex pipeline.
 
 Entry points: `CobolLexer(source, filename, dialect, free_form).tokenize()`,

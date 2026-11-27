@@ -40,7 +40,7 @@ def sources(tmp_path, monkeypatch):
 
 def _main(argv: list[str]) -> int:
     """Run the CLI; return its exit code (0 when it returns normally)."""
-    with patch("sys.argv", ["lucille cobol", *argv]):
+    with patch("sys.argv", ["lu cobol", *argv]):
         try:
             main()
         except SystemExit as exc:

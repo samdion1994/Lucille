@@ -2,8 +2,8 @@
 
 Everything importable from this module is supported for library use and
 changes only with a deprecation period. Every other module under
-`lucille mock` is internal: importable, but free to move or change in any
-release (the `lucille mock` command line is the other supported surface).
+`lu mock` is internal: importable, but free to move or change in any
+release (the `lu mock` command line is the other supported surface).
 
     from lucille.mock.api import BuildOptions, build_instrumented, run_static_checks
 
@@ -14,13 +14,13 @@ release (the `lucille mock` command line is the other supported surface).
 Typical uses:
 
 * parse a `.cut` suite: `parse_cut(text) -> MockTestSuite`;
-* run the same static checks `lucille mock lint` / `run` start with:
+* run the same static checks `lu mock lint` / `run` start with:
   `run_static_checks(program, cut, copybook_paths) -> StaticCheckResult`;
 * build the instrumented COBOL a run compiles:
   `build_instrumented(checked, BuildOptions(...)) -> InstrumentedProgram`;
 * read a test binary's output back: `parse_stdout(stdout) -> TestSuiteResult`;
 * read the project config: `load_config(start_dir) -> MockConfig`;
-* run a `lucille mock` command line: `main(argv, prog) -> int`, and list its
+* run a `lu mock` command line: `main(argv, prog) -> int`, and list its
   commands: `command_help() -> dict[str, str]`;
 * set up a process that runs tests from a command line: `prepare_process()`.
 
@@ -73,7 +73,7 @@ __getattr__, __dir__ = _lazy_exports(globals(), _LAZY, dir_globals=False)
 
 
 def prepare_process() -> None:
-    """What a real ``lucille mock`` / ``lucille mcp`` process needs before it runs
+    """What a real ``lu mock`` / ``lu mcp`` process needs before it runs
     tests: a runner that times this process out must not leave its cobc /
     test binary running, and the old ``~/.lucille/mock`` (or ``~/.mockymock``) moves
     into the per-user state layout when a command first needs it (not here: a ``--help`` never
@@ -83,8 +83,8 @@ def prepare_process() -> None:
     prepare()
 
 
-def main(argv: Sequence[str], prog: str = "lucille mock") -> int:
-    """Run one ``lucille mock`` command line (*argv* without the program name)
+def main(argv: Sequence[str], prog: str = "lu mock") -> int:
+    """Run one ``lu mock`` command line (*argv* without the program name)
     as this process's own and return its exit code: 0 passed, 1 a failure,
     2 a usage error. *prog* names the command in usage lines. It calls
     :func:`prepare_process` once the command line parsed."""
@@ -100,7 +100,7 @@ def main(argv: Sequence[str], prog: str = "lucille mock") -> int:
 
 
 def command_help() -> dict[str, str]:
-    """``{verb: one-line help}`` of every ``lucille mock`` command."""
+    """``{verb: one-line help}`` of every ``lu mock`` command."""
     from lucille.mock.cli.parser import command_help as helps
 
     return helps()

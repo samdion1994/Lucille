@@ -1,4 +1,4 @@
-"""lucille floorplan: the graph built from a scan, the page and the command."""
+"""lu floorplan: the graph built from a scan, the page and the command."""
 
 from __future__ import annotations
 

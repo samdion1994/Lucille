@@ -1,5 +1,5 @@
 """The packaged end-user skill (ai/skills/lucille-mock/) is copied into
-the package at build time and copied out by `lucille mock skills install`. Pin its
+the package at build time and copied out by `lu mock skills install`. Pin its
 shape here so a future edit can't silently drop a file that
 `lucille.mock.project.skills.SOURCE_DIR` (Task 3) and hatch_build.py
 both assume exists."""
@@ -61,7 +61,7 @@ def test_skill_md_teaches_the_three_modes_and_the_floor():
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     for mode in ("hands-on", "guided", "hands-off"):
         assert mode in text
-    assert "lucille mock skills mode" in text
+    assert "lu mock skills mode" in text
     assert "floor holds in every mode" in text
 
 

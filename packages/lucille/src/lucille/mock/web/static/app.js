@@ -1,7 +1,7 @@
 /* Polls /api/status and paints it. The page holds no state of its own:
    every render is a pure function of the last payload, so adding a panel
    later means adding a render function and calling it from render().
-   Two more panels sit beside it: the `lucille mock report` pages found under
+   Two more panels sit beside it: the `lu mock report` pages found under
    the reports root (/api/reports, refreshed on a slower timer since it
    walks a directory tree), and the cobol-testing skills' install check for
    Claude Code and GitHub Copilot (/api/plugin) with an Install button each (POST /api/plugin/install). */
@@ -62,7 +62,7 @@
     if (status.ready) {
       tone = "ok";
       title = "Docker is running";
-      subtitle = "Toolchain ready — lucille mock run will work.";
+      subtitle = "Toolchain ready — lu mock run will work.";
     } else if (!daemonUp) {
       tone = "down";
       title = "Docker is not running";
@@ -72,7 +72,7 @@
       var worst = worstState(status.checks);
       tone = worst === "ok" ? "warn" : worst;
       title = "Docker is running";
-      subtitle = "The toolchain isn't ready yet — run `lucille mock setup`.";
+      subtitle = "The toolchain isn't ready yet — run `lu mock setup`.";
     }
 
     el.banner.className = "banner banner--" + tone;
@@ -124,7 +124,7 @@
     el.banner.className = "banner banner--down";
     el.bannerTitle.textContent = "Dashboard disconnected";
     el.bannerSubtitle.textContent =
-      "Can't reach the lucille mock dashboard server — it may have stopped. (" + error + ")";
+      "Can't reach the lu mock dashboard server — it may have stopped. (" + error + ")";
   }
 
   function setPoll(state, text) {
@@ -179,7 +179,7 @@
       var empty = document.createElement("li");
       empty.className = "empty";
       empty.textContent =
-        "No test reports here yet. Run `lucille mock report <program>` to write one " +
+        "No test reports here yet. Run `lu mock report <program>` to write one " +
         "(<program>.report.html), or start the dashboard with --reports-dir.";
       el.reports.append(empty);
       el.viewer.hidden = true;
@@ -221,7 +221,7 @@
         " reports found; start the dashboard with --reports-dir to narrow the search.";
       el.reports.append(more);
     }
-    // Newest first, so a fresh `lucille mock report` run shows up selected
+    // Newest first, so a fresh `lu mock report` run shows up selected
     // unless the user picked another one.
     showReport(keep || payload.reports[0]);
   }
@@ -297,7 +297,7 @@
     } else if (states.every(function (s) { return s === "missing"; })) {
       tone = "down";
       verdict = "Not installed. Install copies the skills to " + target.location +
-        " (the same as `lucille mock skills install --target " + target.id + "`).";
+        " (the same as `lu mock skills install --target " + target.id + "`).";
     } else {
       tone = force ? "warn" : "down";
       verdict = "Not fully installed: see the skills below.";

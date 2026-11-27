@@ -1,16 +1,16 @@
 # Verification levels
 
-`lucille mock report` gives every test case the highest level it reaches, in
+`lu mock report` gives every test case the highest level it reaches, in
 order. A level is only reached if every level below it is.
 
 | Level | Name | The case... | How to reach it |
 |---|---|---|---|
-| — | Refused | belongs to a suite the static gate refuses | Fix what `lucille mock lint` prints (`lucille mock explain <CODE>`). |
-| L0 | Static | passes the refusal gate: every reachable CALL, file op, SQL, CICS, DL/I and ACCEPT is mocked, so nothing escapes | `lucille mock lint` clean. |
-| L1 | Executed | passed in a real GnuCOBOL compile and run | `lucille mock run` (needs GnuCOBOL: `lucille mock setup`). |
-| L2 | Strong | asserts at least one thing, and the whole suite's mutation score is at or above the threshold (default 80%, `--mutation-threshold`) | `lucille mock mutate`; kill survivors by adding the assertion each one names. |
+| — | Refused | belongs to a suite the static gate refuses | Fix what `lu mock lint` prints (`lu mock explain <CODE>`). |
+| L0 | Static | passes the refusal gate: every reachable CALL, file op, SQL, CICS, DL/I and ACCEPT is mocked, so nothing escapes | `lu mock lint` clean. |
+| L1 | Executed | passed in a real GnuCOBOL compile and run | `lu mock run` (needs GnuCOBOL: `lu mock setup`). |
+| L2 | Strong | asserts at least one thing, and the whole suite's mutation score is at or above the threshold (default 80%, `--mutation-threshold`) | `lu mock mutate`; kill survivors by adding the assertion each one names. |
 | L3 | Dialect-checked | reaches no high/medium GnuCOBOL vs IBM COBOL risk from its PERFORM target | Nothing to fix in the test: the risk is in the program. Either accept L2 and say the case is GnuCOBOL-proven only, or confirm it on z/OS (L4). |
-| L4 | Mainframe-confirmed | ran on z/OS with the same mocks | Not computed by the report. `lucille mock export PROGRAM.cbl --cut PROGRAM.cut` writes source a z/OS compiler accepts; running it there is the developer's call. |
+| L4 | Mainframe-confirmed | ran on z/OS with the same mocks | Not computed by the report. `lu mock export PROGRAM.cbl --cut PROGRAM.cut` writes source a z/OS compiler accepts; running it there is the developer's call. |
 
 ## Dialect risks that block L3
 

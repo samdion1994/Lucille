@@ -17,7 +17,7 @@ case.
 ## Regenerating
 
 ```bash
-lucille mock generate examples/fixtures/FIXTUREDEMO.cbl \
+lu mock generate examples/fixtures/FIXTUREDEMO.cbl \
     --fixtures examples/fixtures/FIXTUREDEMO.bundle.json \
     -o examples/fixtures/FIXTUREDEMO.cut
 ```
@@ -42,6 +42,6 @@ cobol-parser 4.0's random values differ from 3.x's at the same seed.
 Run it:
 
 ```bash
-lucille mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut
-lucille mock lint examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut
+lu mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut
+lu mock lint examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut
 ```

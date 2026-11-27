@@ -1,4 +1,4 @@
-"""Command-line entry point for ``lucille bench``."""
+"""Command-line entry point for ``lu bench``."""
 
 from __future__ import annotations
 
@@ -96,8 +96,8 @@ def _write_output(text: str, out_file: str | None) -> None:
     target.write_text(text, encoding="utf-8")
 
 
-def main(argv: list[str] | None = None, prog: str = "lucille bench") -> int:
-    """Run ``lucille bench``; 0 when complete, 2 on usage or I/O errors."""
+def main(argv: list[str] | None = None, prog: str = "lu bench") -> int:
+    """Run ``lu bench``; 0 when complete, 2 on usage or I/O errors."""
     try:
         args = _parser(prog).parse_args(argv)
     except SystemExit as exc:

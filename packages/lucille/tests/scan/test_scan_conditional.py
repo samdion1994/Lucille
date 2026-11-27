@@ -1,4 +1,4 @@
-"""lucille scan on JCL IF/THEN/ELSE: steps in THEN and ELSE branches, nested
+"""lu scan on JCL IF/THEN/ELSE: steps in THEN and ELSE branches, nested
 blocks, and PROC members holding conditional blocks all give their rows."""
 
 from __future__ import annotations

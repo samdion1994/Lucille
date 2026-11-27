@@ -6,7 +6,7 @@ makes a condition do nothing. Mocking the two as ordinary CICS boundaries
 lost that control flow, so a program written in the HANDLE style (no RESP)
 could never reach its NOTFND/ERROR handler in a test.
 
-lucille mock emulates them the way it emulates `EXEC SQL WHENEVER` (#195):
+lu mock emulates them the way it emulates `EXEC SQL WHENEVER` (#195):
 
 * `mock_surface` keeps HANDLE/IGNORE CONDITION out of the mockable
   boundary sites (into `whenever_sites`); the splicer replaces each one
@@ -183,7 +183,7 @@ def resolve_condition(
     if uses_push_pop(program):
         return None, (
             "the program uses PUSH/POP HANDLE, whose runtime handler stack "
-            "lucille mock does not model"
+            "lu mock does not model"
         )
     label, handled = label_in_state(
         handle_states(program).get(id(statement), {}), condition

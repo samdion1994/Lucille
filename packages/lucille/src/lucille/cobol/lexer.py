@@ -2905,7 +2905,7 @@ def _tokenize_source(
     ``parse_cobol``, which honors an explicit ``preprocess_fixed=True``
     regardless of ``free_form`` -- and False never does. Mirrors
     ``parse_cobol``'s parameter of the same name, so ``lucille
-    cobol tokenize --source-format=fixed`` agrees with ``lucille cobol parse
+    cobol tokenize --source-format=fixed`` agrees with ``lu cobol parse
     --source-format=fixed`` on source whose layout the detector cannot
     infer on its own.
 

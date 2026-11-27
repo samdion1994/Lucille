@@ -508,7 +508,7 @@ class TestAccept:
         # lucille.cobol keeps the qualifier in from_source ("DATE YYYYMMDD",
         # "DAY YYYYDDD"); compared whole, the commonest date idiom read as
         # console input, so gen-fixtures generated stdin data for it and
-        # lucille mock reported a boundary key mismatch.
+        # lu mock reported a boundary key mismatch.
         source = """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. ACCEPTFMT.

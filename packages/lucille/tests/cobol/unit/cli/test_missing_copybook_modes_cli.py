@@ -47,7 +47,7 @@ COMPLETE = PROGRAM.replace("       COPY MISSING.\n", "")
 def _run(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, *argv: str
 ) -> tuple[int, str, str]:
-    monkeypatch.setattr(sys, "argv", ["lucille cobol", "--no-config", *argv])
+    monkeypatch.setattr(sys, "argv", ["lu cobol", "--no-config", *argv])
     try:
         main()
         code = 0
@@ -126,7 +126,7 @@ class TestBatch:
         )
         monkeypatch.chdir(estate)
         monkeypatch.setattr(
-            sys, "argv", ["lucille cobol", "batch", "Q.cbl", "--workers", "1"]
+            sys, "argv", ["lu cobol", "batch", "Q.cbl", "--workers", "1"]
         )
         try:
             main()

@@ -1,5 +1,5 @@
 """Shared helper for unit tests that scaffold a `.cut` with
-`lucille mock generate --with-data` (moved out of the former
+`lu mock generate --with-data` (moved out of the former
 test_bug_hunt_m1_fixes.py, 2026-11-07)."""
 
 from __future__ import annotations

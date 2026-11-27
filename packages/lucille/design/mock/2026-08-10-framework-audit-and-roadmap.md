@@ -1,4 +1,4 @@
-# lucille mock — Framework Audit & Roadmap — 2026-08-10
+# lu mock — Framework Audit & Roadmap — 2026-08-10
 
 Date: 2026-08-10
 Scope: whole-framework audit + prioritized recommendations + proposed add-ons
@@ -24,7 +24,7 @@ dependency, installed into an isolated venv pinned to the exact commit
 `pyproject.toml` and CI resolve (`83478ba7`) — not the locally-drifted
 sibling checkout, which sits at `8197d5e`. Every finding below was
 reproduced by running code at that pin, and the two headline findings were
-reproduced end-to-end through `lucille mock run` against real GnuCOBOL in
+reproduced end-to-end through `lu mock run` against real GnuCOBOL in
 Docker.
 
 That matters because the 2026-08-01 pass explicitly deferred one suspected
@@ -99,7 +99,7 @@ entire analysis layer.
 ### The controlled experiment
 
 Two programs, identical but for the clause wrapping the unmocked `CALL`,
-each run through `lucille mock run` against real GnuCOBOL:
+each run through `lu mock run` against real GnuCOBOL:
 
 ```cobol
 *> CONTROL — CALL inside IF
@@ -108,7 +108,7 @@ each run through `lucille mock run` against real GnuCOBOL:
            END-IF.
 ```
 ```
-lucille mock run: refused (UNMOCKED_CALL): CALL boundary at line 11
+lu mock run: refused (UNMOCKED_CALL): CALL boundary at line 11
 (paragraph 'MAIN-PARA', keys AUDITPGM) is reachable from 'MAIN-PARA'
 but no MOCK directive in this test case matches it
 ```
@@ -126,7 +126,7 @@ TESTSUITE: SILENT
 ```
 
 The second program contains a live, unmocked, external subprogram call and
-lucille mock reports a clean pass — no refusal, no warning, no diagnostic. A
+lu mock reports a clean pass — no refusal, no warning, no diagnostic. A
 user reading that output concludes the program's boundaries are fully
 mocked. They are not.
 
@@ -196,7 +196,7 @@ hole in the tool's core safety property.
 ## Finding 2 — Arithmetic scope terminators create phantom paragraphs (HIGH, silent, upstream) — **defense-in-depth guard shipped same day**
 
 **Status: confirmed at the pinned commit. Root cause is in `lucille.cobol`,
-not lucille mock, and remains open there — but the fail-closed guard proposed
+not lu mock, and remains open there — but the fail-closed guard proposed
 below (track 2) has been implemented in mockymock.**
 
 `refusal.py`'s `_check_unsupported_control_flow` (the same whole-program
@@ -211,7 +211,7 @@ unit tests) has zero collisions with the exact-name form. The `SIZEPROB`
 fixture that previously produced an unexplained `[CRASH]` now produces:
 
 ```
-lucille mock run: refused (UNSUPPORTED_PHANTOM_PARAGRAPH): paragraph
+lu mock run: refused (UNSUPPORTED_PHANTOM_PARAGRAPH): paragraph
 'END-ADD' (line 13) is named after a reserved arithmetic scope terminator
 -- lucille.cobol failed to consume it as the preceding ADD/SUBTRACT/
 MULTIPLY/DIVIDE/COMPUTE's own terminator and parsed it as a paragraph
@@ -220,7 +220,7 @@ explicit terminator and end the statement with a period instead (moving
 it to the same line does not avoid this)
 ```
 
-The upstream `lucille cobol` fix (track 1 below) is still open — this
+The upstream `lu cobol` fix (track 1 below) is still open — this
 guard converts the silent-wrong outcome into a loud one, it doesn't
 restore the ability to use an explicit `END-ADD` terminator.
 
@@ -250,7 +250,7 @@ This is the same bug class as the `ROUNDED`-after-`GIVING` phantom
 paragraph fixed 2026-07-21 (`.okf/mock/log.md`) — and it was found the same way:
 by running a fixture rather than reading the grammar.
 
-### Why it matters to lucille mock
+### Why it matters to lu mock
 
 Every paragraph-scoped guarantee is computed against a program shape that
 does not match what GnuCOBOL compiles. Observed directly:
@@ -279,10 +279,10 @@ with no explanation; the actual cause is invisible.
 
 Two tracks, both worth doing:
 
-1. **Upstream (`lucille cobol`)** — the real fix: the arithmetic statement
+1. **Upstream (`lu cobol`)** — the real fix: the arithmetic statement
    parsers must consume their own `END-xxx` terminator the way the control-flow
    parsers do. This is the same neighbourhood as the `ROUNDED` fix.
-2. **Defense-in-depth here (lucille mock)** — regardless of upstream, lucille mock
+2. **Defense-in-depth here (lu mock)** — regardless of upstream, lu mock
    should not silently accept a paragraph whose name is a COBOL scope
    terminator. A fail-closed guard in the refusal gate — refuse with a new
    code (e.g. `PARSE_PHANTOM_PARAGRAPH`) when a paragraph name matches one
@@ -321,7 +321,7 @@ Every `CI` run on `main` since **2026-08-09T16:14Z** has failed. Only the
 `test-cross-platform` × macOS/Windows) die at the same step:
 
 ```
-Check out lucille cobol (sibling editable dependency)
+Check out lu cobol (sibling editable dependency)
 ##[error]fatal: could not read Username for 'https://github.com':
 terminal prompts disabled
 ```
@@ -347,7 +347,7 @@ existing test asserts anything about `on_size_error`, so there was nothing
 to fail. The gap that would have caught them is add-on #6 (parser-agreement
 contract suite), not CI uptime. What the outage does mean is narrower and
 still serious: the single most load-bearing dependency here is a pinned
-private parser, and for two days the mechanism that proves lucille mock still
+private parser, and for two days the mechanism that proves lu mock still
 agrees with it has been off — including across two merges to `main`.
 
 ---
@@ -427,7 +427,7 @@ seams in a broad, well-built structure.
    (Finding 1) — **DONE 2026-08-10**, TDD, verified end-to-end.
 3. ~~Add the phantom-paragraph fail-closed guard~~ (Finding 2, track 2) —
    **DONE 2026-08-10**, TDD, verified end-to-end. The upstream
-   `lucille cobol` fix (track 1) is still open — worth filing there.
+   `lu cobol` fix (track 1) is still open — worth filing there.
 4. **Write the README "what a passing run proves" section.** Under an hour,
    open since 2026-07-06. Still open.
 
@@ -488,7 +488,7 @@ in files.
 INV-FILE`. Sequencing bugs are a real COBOL failure mode and are currently
 unassertable.
 
-**5. `lucille mock doctor`.** One command that checks Docker reachability and
+**5. `lu mock doctor`.** One command that checks Docker reachability and
 container health, the resolved `lucille.cobol` version *against the pin*, the
 GnuCOBOL image, and PATH sanity — printing a diagnosis rather than a
 downstream error. Two of this project's recurring time sinks are
@@ -498,16 +498,16 @@ would have flagged this very session's `8197d5e` vs `83478ba7` drift
 immediately.
 
 **6. A parser-agreement contract suite.** Findings 1 and 2 are both
-lucille mock silently disagreeing with `lucille.cobol` about program shape.
+lu mock silently disagreeing with `lucille.cobol` about program shape.
 `tests/mock/unit/test_bundle_surface.py` already pins part of the bundle
 surface; extend that idea to a table of small fixtures asserting *every*
-nested-clause attribute name lucille mock relies on still exists and still
+nested-clause attribute name lu mock relies on still exists and still
 holds statements at the pinned commit. A pin bump that changes AST shape
 then fails loudly in CI instead of silently narrowing the refusal gate.
 **This is the systemic fix behind Finding 1** — worth more than the
 two-line fix itself.
 
-**7. A refusal-rate report.** `lucille cobol analyze --refusal-report` over a
+**7. A refusal-rate report.** `lu cobol analyze --refusal-report` over a
 directory: how many programs refuse, by code, ranked. Turns "will this work
 on our codebase?" — the first question any real adopter asks — into a
 number produced in one command, and directly serves Readiness F8. Most of

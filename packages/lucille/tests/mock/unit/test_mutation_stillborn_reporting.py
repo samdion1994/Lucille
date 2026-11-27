@@ -4,7 +4,7 @@ Stillborn mutants are excluded from the mutation score entirely (see
 `MutationOutcome.score`), so without a reason they are a black box: a line
 whose every mutant failed to compile reads exactly like a line with no
 mutants at all, and a genuine coverage gap the engine could never probe
-disappears behind a clean-looking score. `checks` (a lucille mock static gate
+disappears behind a clean-looking score. `checks` (a lu mock static gate
 rejected the mutated program before any compiler ran -- often an equivalent
 mutant) and `compile` (GnuCOBOL rejected it -- a line never probed at all)
 are different findings and are reported separately. The two names are
@@ -85,7 +85,7 @@ def test_console_report_names_each_stillborn_reason_and_its_mutants():
     assert "compile (2):" in text
     assert "GnuCOBOL rejected the mutated program" in text
     assert "checks (1):" in text
-    assert "lucille mock refused the mutated program" in text
+    assert "lu mock refused the mutated program" in text
     # The individual mutants, so a cluster on one paragraph is visible.
     assert "line 20 [relational] > becomes >= -- syntax error" in text
     assert "line 30 [relational] > becomes >= -- UNMOCKED_CALL" in text

@@ -1,4 +1,4 @@
-"""Tests for the ``lucille cobol generate fixtures`` CLI subcommand."""
+"""Tests for the ``lu cobol generate fixtures`` CLI subcommand."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ REPORT_TEST = "examples/cobol/cobol/shamrice/report_test.cbl"
 
 
 def _run(monkeypatch, *argv: str) -> None:
-    monkeypatch.setattr("sys.argv", ["lucille cobol", "gen-fixtures", *argv])
+    monkeypatch.setattr("sys.argv", ["lu cobol", "gen-fixtures", *argv])
     main()
 
 

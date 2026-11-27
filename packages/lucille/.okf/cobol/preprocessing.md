@@ -407,10 +407,10 @@ Why each gate exists (each was a real false positive or negative):
   numeric tail; lazy scan, once per call, stops at the third). Blanks inside
   a stamp are allowed (`01636  0`); any letter or punctuation fails it.
 
-Every gate is narrow on purpose: lucille mock refuses a program on *any*
+Every gate is narrow on purpose: lu mock refuses a program on *any*
 `ParseResult.warnings` entry. The warning reaches `ParseResult.warnings`
 (`CobolParser.parse()` / `parse_cobol()`), `_tokenize_source`'s returned
-warnings and `lucille cobol preprocess` (stderr); it is never an error.
+warnings and `lu cobol preprocess` (stderr); it is never an error.
 Callers wanting a refusal (lucille mock's `check_normalize_warnings`) treat
 every entry as actionable. Pinned by
 `tests/cobol/regression/test_normalize_column_overflow_warning.py` (incl.
@@ -1366,7 +1366,7 @@ shorter line), `code_area` (8-72), `indicator_and_code_area` (7-72),
 `has_plain_sequence_area` (columns 1-6 blank or a number),
 `is_fixed_comment_line` (`*` `/`), `is_fixed_debug_line` (`D` `d`) and
 `is_fixed_continuation_line` (`-`). None raises on a short line.
-`lucille.cobol.api` re-exports all but `blank_sequence_area` for lucille mock;
+`lucille.cobol.api` re-exports all but `blank_sequence_area` for lu mock;
 `columns.py` imports nothing, so lucille mock's `--hook` start-up modules can
 read them without loading the preprocessor (`tests/mock/unit/test_suffixes.py`
 allows exactly `_source_text` and `_source_text.columns`). The margin

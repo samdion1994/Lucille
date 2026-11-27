@@ -19,8 +19,8 @@ reaches lint output with no change here.
 
 Rule ids are deliberately the *CLI subcommand names* of the analyzers behind
 them (``dead-code``, ``move-type-check``, ...) rather than a second private
-vocabulary, so ``lucille cobol lint --rule dead-code`` and
-``lucille cobol analyze dead-code`` are visibly the same analyzer.
+vocabulary, so ``lu cobol lint --rule dead-code`` and
+``lu cobol analyze dead-code`` are visibly the same analyzer.
 
 Two properties matter more than breadth here:
 
@@ -658,7 +658,7 @@ def baseline_document(
             counts[key] = max(counts.get(key, 0), count)
     return {
         "version": BASELINE_VERSION,
-        "tool": "lucille cobol lint",
+        "tool": "lu cobol lint",
         "findings": [
             {"rule": r, "kind": k or None, "file": f, "anchor": a, "count": n}
             for (r, k, f, a), n in sorted(counts.items())
@@ -670,7 +670,7 @@ def load_baseline(document: dict[str, Any]) -> dict[tuple[str, str, str, str], i
     """Counts by fingerprint from a :func:`baseline_document`."""
     if not isinstance(document, dict) or document.get("version") != BASELINE_VERSION:
         raise ValueError(
-            f"not a lucille cobol lint baseline (expected version {BASELINE_VERSION})"
+            f"not a lu cobol lint baseline (expected version {BASELINE_VERSION})"
         )
     counts: dict[tuple[str, str, str, str], int] = {}
     for entry in document.get("findings") or []:
@@ -1248,7 +1248,7 @@ def add_call_check_findings(
     program it reaches (a contained program, or a source file named after
     the target in the resolver's callee directories) -- argument count,
     passing mode, byte length, usage and RETURNING, the checks of
-    ``lucille cobol check calls``. Each finding sits at its CALL's line.
+    ``lu cobol check calls``. Each finding sits at its CALL's line.
 
     Run it BEFORE :func:`apply_source_map`: the line counts *ast*'s
     (possibly copybook-expanded) text, like every analyzer finding. What
@@ -1825,7 +1825,7 @@ class LintAnalyzer:
             report.caveats.append(
                 f"dclgen-check: {len(result.unchecked)} host variable(s) could "
                 "not be (fully) checked against a DECLARE TABLE column -- run "
-                "`lucille cobol check dclgen` for the reason per variable"
+                "`lu cobol check dclgen` for the reason per variable"
             )
         for column, tables in sorted(result.ambiguous_columns.items()):
             report.caveats.append(
@@ -1861,7 +1861,7 @@ class LintAnalyzer:
             report.caveats.append(
                 f"sql-cics-check: {len(result.unchecked)} EXEC block(s) or host "
                 "variable(s) could not be checked -- run "
-                "`lucille cobol check sql-cics` for the reason per item"
+                "`lu cobol check sql-cics` for the reason per item"
             )
         return [
             LintFinding(

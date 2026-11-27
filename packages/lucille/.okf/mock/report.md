@@ -187,7 +187,7 @@ BOM-less LF file keeps its raw-bytes hash; 2026-11-20). `write_baseline`
 writes the JSON with LF line endings on every OS. Lines of the program's
 own stdout seen while a case is open (not a marker, not a pending raw value) go to
 `TestResult.output`, at most `results.MAX_CASE_OUTPUT_LINES` (2000) of
-them: the rest are counted and hashed into one closing `(lucille mock: N more
+them: the rest are counted and hashed into one closing `(lu mock: N more
 output line(s) not kept, sha256 ...)` line, so a looping DISPLAY no longer
 costs a string per line while a baseline still tells two outputs apart
 (2026-11-05). `parse_stdout` walks the lines one at a time (`_lines`). `run --baseline FILE` reads it with `load_baseline`
@@ -293,7 +293,7 @@ second, so it appeared in neither `cases` nor the not-run count.
 
 ## Execution trace (`report/trace.py`)
 
-Backs `lucille mock run --trace` / `--trace-json` (see [cli](cli.md)). Two
+Backs `lu mock run --trace` / `--trace-json` (see [cli](cli.md)). Two
 independent channels compose into one report, and the split is load-bearing:
 
 1. **Executed path** — GnuCOBOL writes a runtime trace to `COB_TRACE_FILE`
@@ -320,7 +320,7 @@ as that line. `format_trace_json` collapses a run of entries that map to one
 source line from more than one instrumented line into **one** entry with
 `"spliced": true` and, given `original_lines`, the statement's own verb
 (`_statement_verb`); the console prints it as `READ (mocked or linked by
-lucille mock)`. A block run again (a loop) starts a new entry when its first
+lu mock)`. A block run again (a loop) starts a new entry when its first
 instrumented line comes back. Two statements on one instrumented line stay
 two entries (2026-11-06, cobol-test run on PAYMAIN).
 
@@ -372,7 +372,7 @@ DISPLAYed `00125,00` as a number and write the golden back with a comma
 (`00589,00`); a period there is a sentence end and the next run did not
 compile. `_cmd_run` passes `decimal_point_is_comma(result.ast)`.
 
-Backs `lucille mock run --record-expectations` (see [cli](cli.md) and
+Backs `lu mock run --record-expectations` (see [cli](cli.md) and
 design/mock/2026-08-04-record-expectations-design.md). The stage after
 `dsl.stub_expectations.scan_stub_expectations` (see
 [analysis](analysis.md)) and this module's own `parse_stdout`-produced
@@ -454,7 +454,7 @@ nothing left to touch there. No provenance tracking needed.
 
 ## Corpus-sweep snapshots and diffs (`report/sweep.py`) (2026-10-29)
 
-`scripts/mock/corpus_sweep.py` runs `lucille mock generate` over a corpus (the
+`scripts/mock/corpus_sweep.py` runs `lu mock generate` over a corpus (the
 default corpus, or any `--corpus DIR`, repeatable, with `--copybook-path`
 for every program) and hands each run's stdout to
 `sweep.classify_output`, which turns it into a `ProgramResult`: a
@@ -481,7 +481,7 @@ count programs, boundary tallies count sites. Tests:
 
 ## Test report (`report/test_report.py`, `report/html_report.py`, `report/journal.py`) (2026-10-04)
 
-Backs `lucille mock report` and `lucille mock journal` (see [cli](cli.md)) and
+Backs `lu mock report` and `lu mock journal` (see [cli](cli.md)) and
 the `cobol-test` skill's hand-over.
 
 - `build_report(ReportOptions) -> dict` runs twelve steps, each a dict
@@ -489,7 +489,7 @@ the `cobol-test` skill's hand-over.
   environment (`runtime.status.probe`, skippable with
   `probe_toolchain=False`), understand (`ProgramFlowAnalyzer`, plus
   `ComplexityAnalyzer` when importable), rules (`BusinessRuleExtractor`,
-  soft import -- absent from lucille cobol <= 1.8.4, so `rulesAvailable`
+  soft import -- absent from lu cobol <= 1.8.4, so `rulesAvailable`
   false and the step `skipped`), analysis (`program_analysis.py`, below),
   inventory (the `.cut` via `dsl.parser`
   + `assertion_labels.scan_assertion_labels`), lint
@@ -536,7 +536,7 @@ the `cobol-test` skill's hand-over.
   80%), L3 also no high/medium dialect risk inside its reach. L4
   (mainframe) is never computed -- shown as a reminder only.
 - Run step (issue #260): a `run.json` case whose name matches no TESTCASE
-  (`run`'s synthetic `"lucille mock run"` entry for a failure before any case
+  (`run`'s synthetic `"lu mock run"` entry for a failure before any case
   started, e.g. a compile error) and every `orphanFailures` entry is
   collected into `run_errors`, as is a `summary.casesFailed + casesCrashed`
   larger than the matched failures. Any of them fails the step (its
@@ -609,7 +609,7 @@ the `cobol-test` skill's hand-over.
   (`_ARM_REASONS`) into a sentence; an unknown reason passes through.
   Without coverage, the title does not claim no test reaches the branch.
 - `LEADING_SENTENCES_NODE` is imported with a fallback to its value
-  (`"PROCEDURE DIVISION"`): lucille cobol 1.8.4 does not export it, and the
+  (`"PROCEDURE DIVISION"`): lu cobol 1.8.4 does not export it, and the
   bare import broke every report on the published package.
 - `render_html(report, standalone=True)` is a single file with no network
   access (inline CSS/JS, light/dark tokens incl. `[data-theme]`).

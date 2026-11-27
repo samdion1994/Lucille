@@ -2,7 +2,7 @@
 coverage work turned from warned-and-discarded into real AST nodes -- and
 of the Report Writer verbs that became mockable at the same time.
 
-Before that lucille cobol release, INVOKE aside, every verb below produced a
+Before that lu cobol release, INVOKE aside, every verb below produced a
 `ParseResult.warnings` entry that `check_whole_program` refused as
 PARSE_WARNING. Once they parse cleanly, only `mock_surface.py` stands
 between an external dependency and a silent `[PASS]` -- so this file pins,
@@ -10,7 +10,7 @@ for each one: classification (a site, never silently passed through), the
 refusal code the gate emits when the site is reachable, and that an
 unreachable or flow-mocked site is NOT refused (no over-refusal).
 
-Tests needing an AST node the installed lucille cobol does not have (the
+Tests needing an AST node the installed lu cobol does not have (the
 CI compat lane installs the published release) skip rather than fail; the
 older parser still warns on those verbs, so the PARSE_WARNING refusal
 covers them there -- the fail-closed property holds on both.
@@ -224,7 +224,7 @@ def test_every_passthrough_name_is_a_real_cobolparser_statement_class():
     """The allowlist is closed by name; a typo in it would silently turn a
     harmless verb into an UNSUPPORTED_STATEMENT refusal, so every entry
     must resolve to a CobolStatement subclass in the installed
-    lucille cobol (entries for nodes newer than the installed release are
+    lu cobol (entries for nodes newer than the installed release are
     tolerated -- they cannot occur on that release either way)."""
     import lucille.cobol.ast as cobol_ast
     from lucille.cobol.ast import CobolStatement
@@ -447,7 +447,7 @@ def test_xml_parse_processing_procedure_is_a_reachability_edge():
 
 
 def test_xml_parse_without_structured_fields_fails_closed():
-    """Simulate the older lucille cobol shape: clause kept as text only."""
+    """Simulate the older lu cobol shape: clause kept as text only."""
     program = _xml_parse_program()
     stmt = _xml_parse_statement(program)
     del stmt.processing_procedure

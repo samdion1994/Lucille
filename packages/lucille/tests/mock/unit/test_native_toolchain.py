@@ -140,16 +140,14 @@ def test_missing_home_says_to_run_setup_where_a_tree_is_pinned(monkeypatch):
     monkeypatch.setattr(
         gnucobol_download, "asset", lambda: gnucobol_download.ASSETS["linux-x64"]
     )
-    assert "run `lucille mock setup`" in native_toolchain._missing_message()
+    assert "run `lu mock setup`" in native_toolchain._missing_message()
 
 
 def test_home_order_is_env_then_qualifying_path_then_downloaded(monkeypatch, tmp_path):
     env_home, downloaded, on_path = (tmp_path / n for n in ("env", "dl", "path"))
     monkeypatch.setattr(gnucobol_download, "installed_home", lambda: downloaded)
     assert native_toolchain.gnucobol_home() == downloaded
-    assert (
-        native_toolchain.home_source(downloaded) == "downloaded by lucille mock setup"
-    )
+    assert native_toolchain.home_source(downloaded) == "downloaded by lu mock setup"
     # The user's own GnuCOBOL 3.2+ wins over the downloaded tree...
     _on_path(monkeypatch, on_path, "cobc (GnuCOBOL) 3.2.0")
     assert native_toolchain.gnucobol_home() == on_path
@@ -247,7 +245,7 @@ def test_auto_downloads_rather_than_use_an_old_cobc(monkeypatch, tmp_path):
 
 def test_auto_reasons_name_their_source(monkeypatch, tmp_path):
     monkeypatch.setattr(gnucobol_download, "installed_home", lambda: tmp_path)
-    assert "downloaded by lucille mock setup" in toolchain.decision().reason
+    assert "downloaded by lu mock setup" in toolchain.decision().reason
     monkeypatch.setenv(native_toolchain.HOME_ENV, str(tmp_path))
     assert native_toolchain.HOME_ENV in toolchain.decision().reason
     monkeypatch.setenv(toolchain.TOOLCHAIN_ENV, "docker")
@@ -416,7 +414,7 @@ def test_probe_never_downloads(monkeypatch):
     )
     report = status.probe()
     assert not report.ready
-    assert "lucille mock setup" in report.checks[0].detail
+    assert "lu mock setup" in report.checks[0].detail
 
 
 def test_home_without_cobc_is_a_toolchain_error(monkeypatch, tmp_path):
@@ -499,9 +497,9 @@ def test_signal_exit_reads_like_a_shell_exit_code(monkeypatch, tmp_path):
 
 
 def test_failure_line_reads_native_markers():
-    stderr = "noise\nlucille mock: could not run cobc: [Errno 2]\n"
+    stderr = "noise\nlu mock: could not run cobc: [Errno 2]\n"
     assert native_toolchain.docker_failure_line(stderr) == (
-        "lucille mock: could not run cobc: [Errno 2]"
+        "lu mock: could not run cobc: [Errno 2]"
     )
     assert native_toolchain.docker_failure_line("RNF.cbl:3: error: x") is None
 
@@ -718,7 +716,7 @@ def test_every_doc_states_the_new_precedence():
 
     repo = Path(__file__).resolve().parents[5]
     docs = {
-        "lucille mock --help": parser._COMMAND_GROUPS_EPILOG,
+        "lu mock --help": parser._COMMAND_GROUPS_EPILOG,
         "setup skill": (repo / "ai/skills/lucille-mock-setup/SKILL.md").read_text(
             encoding="utf-8"
         ),

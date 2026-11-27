@@ -1,6 +1,6 @@
 """Corpus-sweep snapshots, per-category tallies and run-to-run diffs.
 
-`scripts/corpus_sweep.py` runs `lucille mock generate` over a corpus of COBOL
+`scripts/corpus_sweep.py` runs `lu mock generate` over a corpus of COBOL
 programs; this module turns what each run printed into a snapshot that can
 be saved as JSON, tallies the blockers per category, and diffs one snapshot
 against an earlier one so progress and regressions show per category
@@ -12,7 +12,7 @@ the sweep's timeout. Its blocker categories are what it printed:
 - a `refused (<CODE>)` code, counted under that code;
 - `PARSE_ERROR` for the "N parse error(s)" header;
 - `UNRESOLVED_COPYBOOK` for a copybook the search could not find, also when
-  it comes from the path that prints the lucille cobol error plus the
+  it comes from the path that prints the lu cobol error plus the
   `--copybook-path` hint instead of the refusal code (with
   `--copybook-path` given), so one category holds both;
 - `NO_TEST_CASE` / `NO_SCENARIO` for the two "nothing to scaffold" exits;
@@ -59,11 +59,11 @@ _BOUNDARY_HEADER_RE = re.compile(r"(\d+) boundary point\(s\) detected")
 #   "  - nested SORT/MERGE in paragraph 'FOO' (line 12) -- reason text"
 _BOUNDARY_LINE_RE = re.compile(r"^  - (nested )?(.+?) in paragraph '")
 # The line `copybook_not_found_hint` always prints after the
-# lucille cobol CopybookNotFoundError message.
+# lu cobol CopybookNotFoundError message.
 _COPYBOOK_HINT = "Pass its location with --copybook-path"
 _NO_TEST_CASE = "no test case to write"
 _NO_SCENARIO = "zero scenarios -- nothing to scaffold"
-_GENERATE_PREFIX = "lucille mock generate: "
+_GENERATE_PREFIX = "lu mock generate: "
 
 
 @dataclass
@@ -105,7 +105,7 @@ def _bump(counts: dict[str, int], key: str, by: int = 1) -> None:
 
 
 def classify_output(label: str, exit_code: int, stdout: str) -> ProgramResult:
-    """Tally what one `lucille mock generate` run printed. Blockers are
+    """Tally what one `lu mock generate` run printed. Blockers are
     recorded only for a non-zero exit: a clean run can still print a
     refusal-shaped line for a case it wrote on purpose (`--per-paragraph`
     scaffolds are meant to be pruned)."""
@@ -223,7 +223,7 @@ class SweepSnapshot:
         if version != SNAPSHOT_VERSION:
             raise ValueError(
                 f"unsupported sweep snapshot version {version!r} "
-                f"(this lucille mock reads version {SNAPSHOT_VERSION})"
+                f"(this lu mock reads version {SNAPSHOT_VERSION})"
             )
         return cls(
             programs={
@@ -379,7 +379,7 @@ def render_report(snapshot: SweepSnapshot) -> str:
     lines = [
         "# Corpus Sweep Report",
         "",
-        f"Swept {len(programs)} COBOL program(s) with `lucille mock generate` "
+        f"Swept {len(programs)} COBOL program(s) with `lu mock generate` "
         "(parse-and-analyze only, no Docker/compile).",
         "",
         "| Program | Status | Generate Exit | Blockers | "

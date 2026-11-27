@@ -1,4 +1,4 @@
-"""`lucille mock clean` and the `.lucille/` artifact folder (issue #353)."""
+"""`lu mock clean` and the `.lucille/` artifact folder (issue #353)."""
 
 from lucille.mock.cli.main import main
 from lucille.mock.web.reports import find_reports

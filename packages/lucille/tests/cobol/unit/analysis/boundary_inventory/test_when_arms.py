@@ -224,7 +224,7 @@ class TestWhenOtherAfterUnfedSiblingsIssue509:
         monkeypatch.setattr(
             "sys.argv",
             [
-                "lucille cobol",
+                "lu cobol",
                 "--no-config",
                 "gen-fixtures",
                 str(path),

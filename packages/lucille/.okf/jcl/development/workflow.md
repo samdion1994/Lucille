@@ -114,10 +114,10 @@ Line counts as of 2026-10-29 (`wc -l`).
 | `utils.py` | 415 | `read_source()`, `split_source_lines()`, `normalize_jcl_line()` / `normalize_jcl_lines()`, `is_card_image()` / `control_card_text()`, `instream_delimiter()`, `library_dirs()` / `library_member_paths()` (where the PROC and INCLUDE loaders look for a library and its members; folder listings kept per process in `_LISTINGS`, keyed on inode, mtime and ctime; tests: `test_nested_library_folders.py::TestLibraryFolderListings`), `MAX_LIBRARY_MEMBER_BYTES`, `MAX_SYMBOL_VALUE_LENGTH` |
 | `errors.py` | 197 | Exception hierarchy |
 | `profiling.py` | 30 | `FunctionProfile`, `ProfilingResult` from `lucille.core.profiling`; `ProfilerContext` with `reset_peak=True` by default |
-| `entry.py` | 141 | `api.main` / `command_help`: the `lucille jcl` verb words (`VERBS`) and dispatch |
+| `entry.py` | 141 | `api.main` / `command_help`: the `lu jcl` verb words (`VERBS`) and dispatch |
 | `cli.py` | 1454 | `FILE [QUERY]` command (`run_query`; `python -m lucille.jcl`) |
-| `deps.py` | 135 | `lucille jcl deps` (`deps`, `deps_main`) |
-| `checks.py` | 444 | Multi-file lint / validate (`lint_paths`, `validate_paths`, renderers) and the `lucille jcl lint` console script |
+| `deps.py` | 135 | `lu jcl deps` (`deps`, `deps_main`) |
+| `checks.py` | 444 | Multi-file lint / validate (`lint_paths`, `validate_paths`, renderers) and the `lu jcl lint` console script |
 | `lint/` (6 files) | 896 | `LintRule`, built-in rules, runner, SARIF, TOML config, `//* jcl-lint:` suppressions |
 | `plugins/` (1 file) | 90 | `ParserConfig`, `ValidationLevel`, `SUPPORTED_DIALECTS` |
 | `program_profiles/` (27 files) | 2654 | Known-program profiles (SORT, ICETOOL, IDCAMS, IEBGENER, DFSRRC00, …) and registry |
@@ -135,7 +135,7 @@ Line counts as of 2026-10-29 (`wc -l`).
 | New validation rule | `validators.py` or `parameter_validators.py` |
 | New lint rule | `lint/rules.py`, `lint/runner.py` |
 | Lint config key / suppression syntax | `lint/config.py`, `lint/suppress.py` |
-| `lucille jcl lint`, directory lint/validate, pre-commit hook, GitHub Action | `checks.py`, the root `.pre-commit-hooks.yaml`, the root `actions/jcl-lint/action.yml` |
+| `lu jcl lint`, directory lint/validate, pre-commit hook, GitHub Action | `checks.py`, the root `.pre-commit-hooks.yaml`, the root `actions/jcl-lint/action.yml` |
 | New builtin PROC template | `builtin_procs.py:BUILTIN_UTILITY_PROCS` |
 | New program profile | new file in `program_profiles/`, register in `program_profiles/registry.py:_register_builtins()` |
 | New CLI subcommand | `cli.py` |

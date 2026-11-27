@@ -17,7 +17,7 @@ reaching one of them passed with the dependency left real.
    is an explicit by-name allowlist of classes that touch nothing outside
    the program. Anything not on it and not claimed by a boundary branch is
    a `category=None` site labelled `"unsupported statement"`, refused as
-   `UNSUPPORTED_STATEMENT` when reachable. A future lucille cobol node class
+   `UNSUPPORTED_STATEMENT` when reachable. A future lu cobol node class
    therefore shows up as a refusal, never as a silent pass. The allowlist
    was validated by sweeping 582 COBOL files across both repos.
 2. **Dedicated refusals where the verb is a known external dependency:**
@@ -32,19 +32,19 @@ reaching one of them passed with the dependency left real.
    `MockCategory` members keyed by report name (bare word), spliced out
    like any other boundary statement; the RD/FD stay declared and the
    report file is never touched. This needed upstream REPORT SECTION
-   parsing (added in lucille cobol in the same change), because the
+   parsing (added in lu cobol in the same change), because the
    previous "REPORT SECTION not supported" warning refused every Report
    Writer program before a directive was ever considered.
 4. **`XML PARSE ... PROCESSING PROCEDURE` is a flow edge.** Modeled in
    `_reachable_paragraphs` exactly like a SORT's INPUT/OUTPUT PROCEDURE,
    with THRU expansion; fails closed (`UNRESOLVED_FLOW_TARGET`) on a
-   lucille cobol that only keeps the clause as text. XML/JSON `ON
+   lu cobol that only keeps the clause as text. XML/JSON `ON
    EXCEPTION` bodies are now real statement lists upstream and are walked
    through the existing `on_exception` attribute names.
 5. **Version tolerance.** The new node classes are imported through
    `_optional_statement_types` (importlib, empty tuple when absent), so
    mocky-mock still imports and its suite still passes on the released
-   lucille cobol the CI compat lane installs -- there the verbs still warn,
+   lu cobol the CI compat lane installs -- there the verbs still warn,
    so `PARSE_WARNING` keeps the same fail-closed outcome.
 
 ## Verification
@@ -53,7 +53,7 @@ reaching one of them passed with the dependency left real.
   code, no over-refusal (unreachable / flow-mocked), catch-all, allowlist
   integrity, Report Writer end-to-end through `lint` + `export`, XML PARSE
   edge (structured and text-only), `examples/**` corpus sweep.
-* Docker-free `lucille mock lint` over all 43 example `.cut`/`.cbl` pairs:
+* Docker-free `lu mock lint` over all 43 example `.cut`/`.cbl` pairs:
   output byte-identical before and after.
 * Not verified: running a spliced Report Writer program under GnuCOBOL
   (no Docker daemon in the authoring environment). The splice is the same

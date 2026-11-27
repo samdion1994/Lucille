@@ -1,5 +1,5 @@
 """Project-level subcommand: config (the resolved lucille.toml). The MCP server
-is `lucille mcp` (:mod:`lucille.mcp.api`)."""
+is `lu mcp` (:mod:`lucille.mcp.api`)."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ def _build_config_parser(subparsers: Subparsers) -> None:
         ),
         epilog=(
             "Examples:\n"
-            "  lucille config\n"
-            "  lucille config --json\n"
-            "  lucille cobol --config ./other/lucille.toml config"
+            "  lu config\n"
+            "  lu config --json\n"
+            "  lu cobol --config ./other/lucille.toml config"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

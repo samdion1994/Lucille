@@ -48,15 +48,15 @@ _UNSUPPORTED_SITE_CODES: dict[str, tuple[str, str]] = {
     "INVOKE": (
         "UNSUPPORTED_INVOKE",
         "an INVOKE method call on an object reference is an external "
-        "dependency lucille mock has no mock category for (object-oriented "
+        "dependency lu mock has no mock category for (object-oriented "
         "COBOL -- CLASS-ID / OBJECT REFERENCE / INVOKE -- is outside the "
-        "GnuCOBOL toolchain lucille mock compiles with); isolate the paragraph "
+        "GnuCOBOL toolchain lu mock compiles with); isolate the paragraph "
         "with MOCK PARAGRAPH, or PERFORM a caller whose flow never reaches it",
     ),
     "CHAIN": (
         "UNSUPPORTED_CHAIN",
         "CHAIN transfers control to another program without returning (a "
-        "Micro Focus extension) -- an external program dependency lucille mock "
+        "Micro Focus extension) -- an external program dependency lu mock "
         "cannot mock the way it mocks CALL, since nothing after it in the "
         "test case would run; isolate the paragraph with MOCK PARAGRAPH, or "
         "PERFORM a caller whose flow never reaches it",
@@ -65,13 +65,13 @@ _UNSUPPORTED_SITE_CODES: dict[str, tuple[str, str]] = {
         "UNSUPPORTED_COMMUNICATION",
         "SEND/RECEIVE/ENABLE/DISABLE/PURGE go through the COBOL-85 "
         "Communication Module's message control system (a CD in the "
-        "COMMUNICATION SECTION) -- an external message queue lucille mock has "
+        "COMMUNICATION SECTION) -- an external message queue lu mock has "
         "no mock category for; isolate the paragraph with MOCK PARAGRAPH, or "
         "PERFORM a caller whose flow never reaches it",
     ),
     "STOP literal": (
         "UNSUPPORTED_STOP_LITERAL",
-        "STOP <literal> waits for the operator on the console; lucille mock "
+        "STOP <literal> waits for the operator on the console; lu mock "
         "answers it at once (the statement becomes CONTINUE), but not inside "
         "another boundary statement's clause body (a CALL's ON EXCEPTION, a "
         "READ's AT END), which the splicer cannot rewrite there; move it out "
@@ -81,13 +81,13 @@ _UNSUPPORTED_SITE_CODES: dict[str, tuple[str, str]] = {
         "UNSUPPORTED_SCREEN_DISPLAY",
         "a screen DISPLAY (AT / LINE / COLUMN / attributes / UPON CRT) "
         "would switch GnuCOBOL to screen mode and hide the test results; "
-        "lucille mock answers it with CONTINUE, but not inside another "
+        "lu mock answers it with CONTINUE, but not inside another "
         "boundary statement's clause body; move it out of the clause, or "
         "isolate the paragraph with MOCK PARAGRAPH",
     ),
     _UNSUPPORTED_STATEMENT_LABEL: (
         "UNSUPPORTED_STATEMENT",
-        "lucille mock does not model this statement: it is neither one of the "
+        "lu mock does not model this statement: it is neither one of the "
         "pass-through statements known to touch nothing outside the program "
         "nor a mockable boundary, so its effects cannot be verified or "
         "mocked (fail closed rather than assume it is side-effect free); "

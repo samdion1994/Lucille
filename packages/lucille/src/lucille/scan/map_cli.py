@@ -1,7 +1,7 @@
-"""``lucille entry-points`` and ``lucille call-tree``: the batch jobs and online
+"""``lu entry-points`` and ``lu call-tree``: the batch jobs and online
 transactions a scan database records, and everything each one reaches.
 
-Both read the database ``lucille scan`` writes (``--db``, default
+Both read the database ``lu scan`` writes (``--db``, default
 ``./lucille-connections.db``); neither scans. Exit codes: 0 done, 2 a usage
 error, a missing or unreadable database, or a name that matches nothing.
 """
@@ -38,7 +38,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
         "--db",
         default=DEFAULT_DB,
         metavar="FILE",
-        help=f"the database `lucille scan` wrote (default: ./{DEFAULT_DB})",
+        help=f"the database `lu scan` wrote (default: ./{DEFAULT_DB})",
     )
     parser.add_argument(
         "--kind",
@@ -65,7 +65,7 @@ def _open(db: str) -> ScanGraph | str:
     """The graph of the database at *db*, or why it cannot be read."""
     path = Path(db)
     if not path.is_file():
-        return f"no database at {db} (run `lucille scan <repo> --db {db}` first)"
+        return f"no database at {db} (run `lu scan <repo> --db {db}` first)"
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
@@ -94,14 +94,14 @@ def _entry_line(entry: EntryPoint) -> str:
     return f"{entry.kind:<17} {entry.name:<10} {programs}  ({entry.path})"
 
 
-def entry_points_main(argv: Sequence[str], prog: str = "lucille entry-points") -> int:
-    """Run ``lucille entry-points``."""
+def entry_points_main(argv: Sequence[str], prog: str = "lu entry-points") -> int:
+    """Run ``lu entry-points``."""
     parser = argparse.ArgumentParser(
         prog=prog,
         description=(
             "List the batch jobs (JCL jobs that run application programs) and "
             "online transactions (CSD transactions, CICS programs, IMS "
-            "message programs, MQ listeners) a `lucille scan` database records."
+            "message programs, MQ listeners) a `lu scan` database records."
         ),
     )
     _common(parser)
@@ -193,8 +193,8 @@ def format_tree(tree: CallTree, summary_only: bool = False) -> str:
     return "\n".join(lines)
 
 
-def call_tree_main(argv: Sequence[str], prog: str = "lucille call-tree") -> int:
-    """Run ``lucille call-tree``."""
+def call_tree_main(argv: Sequence[str], prog: str = "lu call-tree") -> int:
+    """Run ``lu call-tree``."""
     parser = argparse.ArgumentParser(
         prog=prog,
         description=(

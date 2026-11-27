@@ -54,7 +54,7 @@ def tree(tmp_path: Path) -> Path:
 
 def _run(monkeypatch, capsys, *argv: str) -> tuple[int, str, str]:
     monkeypatch.setattr(
-        sys, "argv", ["lucille cobol", "--no-config", *argv, "--workers", "1"]
+        sys, "argv", ["lu cobol", "--no-config", *argv, "--workers", "1"]
     )
     code = 0
     try:

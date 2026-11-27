@@ -31,7 +31,7 @@ LIMITS = (
     "only: no DECLARE FILE or record I/O, and no EXEC SQL / EXEC CICS"
 )
 
-#: The verbs ``lucille pl1`` lists, with their one-line help. ``tokenize`` and
+#: The verbs ``lu pl1`` lists, with their one-line help. ``tokenize`` and
 #: ``batch`` work too but are not listed (``parse DIR`` is ``batch``).
 _COMMAND_HELP = {
     "parse": "Parse PL/I to a JSON AST (a DIR: every file)",
@@ -39,8 +39,8 @@ _COMMAND_HELP = {
 }
 
 
-def main(argv: Sequence[str], prog: str = "lucille pl1") -> int:
-    """Run the ``lucille pl1`` command line *argv* and return its exit code:
+def main(argv: Sequence[str], prog: str = "lu pl1") -> int:
+    """Run the ``lu pl1`` command line *argv* and return its exit code:
     0 clean, 1 a partial AST (collect-all), 2 a usage or parse error.
     ``--help`` returns 0; nothing raises ``SystemExit``."""
     from .cli.parse import main as cli_main
@@ -54,7 +54,7 @@ def main(argv: Sequence[str], prog: str = "lucille pl1") -> int:
 
 
 def command_help() -> dict[str, str]:
-    """``{verb: one-line help}`` of the verbs ``lucille pl1`` lists."""
+    """``{verb: one-line help}`` of the verbs ``lu pl1`` lists."""
     return dict(_COMMAND_HELP)
 
 

@@ -48,7 +48,7 @@ def _worker_died(result: MutantResult) -> bool:
 #: Why a mutant never reached a scorable run -- `SuiteRun.phase`'s two
 #: pre-run values, carried through to the report. Reported per mutant and
 #: summarized in the console output, because "stillborn" alone cannot be
-#: acted on: a `checks` mutant broke a lucille mock precondition (the mutated
+#: acted on: a `checks` mutant broke a lu mock precondition (the mutated
 #: source no longer satisfies a static gate -- often an equivalent-mutant
 #: signal you can ignore), while a `compile` mutant was rejected by GnuCOBOL
 #: itself, which is a gap in the mutation engine rather than in your suite.
@@ -59,7 +59,7 @@ StillbornReason = Literal["checks", "compile"]
 
 STILLBORN_REASON_LABELS: dict[str, str] = {
     "checks": (
-        "lucille mock refused the mutated program before any compiler ran (a "
+        "lu mock refused the mutated program before any compiler ran (a "
         "static gate no longer holds on it) -- often an equivalent mutant, "
         "never a suite verdict"
     ),

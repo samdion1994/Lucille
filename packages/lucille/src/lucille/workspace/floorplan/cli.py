@@ -1,4 +1,4 @@
-"""``lucille floorplan build|describe|query|serve``: map a checkout."""
+"""``lu floorplan build|describe|query|serve``: map a checkout."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _common(verb: argparse.ArgumentParser) -> None:
     verb.add_argument(
         "--db",
         metavar="FILE",
-        help="read this `lucille scan` database instead of scanning",
+        help="read this `lu scan` database instead of scanning",
     )
     verb.add_argument(
         "--no-progress",
@@ -87,7 +87,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     build.add_argument(
         "--lint",
         action="store_true",
-        help="also run lucille cobol lint on every COBOL program and show its "
+        help="also run lu cobol lint on every COBOL program and show its "
         "errors and warnings in the map's Health panel",
     )
     build.add_argument(
@@ -161,7 +161,7 @@ def _serve_verb(verbs: Any) -> None:
             "repository), saved flows, "
             "dismissing Health issues, Export, mock data, unit-test suites "
             "generated with the dependencies you pick kept real, and reload "
-            "when the map is built again. Build it first with lucille "
+            "when the map is built again. Build it first with lu "
             "floorplan build."
         ),
     )
@@ -217,7 +217,7 @@ def _write(out: Path, graph: dict[str, Any]) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("# lucille floorplan output\n*\n", "utf-8")
+        ignore.write_text("# lu floorplan output\n*\n", "utf-8")
     (out / "graph.json").write_text(
         json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
     )
@@ -291,7 +291,7 @@ def _build(args: argparse.Namespace, prog: str) -> str:
         more = ", ..." if len(stale) > 5 else ""
         warnings.append(
             f"{len(stale)} described member(s) changed since they were described "
-            f"({', '.join(stale[:5])}{more}); lucille floorplan describe lists them "
+            f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
             "for review"
         )
     page = _write(out, graph)
@@ -364,7 +364,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
         return serve.stop(out)
     if not (out / "graph.json").is_file():
         raise ScanDataError(
-            f"no map in {out}: build it first with lucille floorplan build {repo}"
+            f"no map in {out}: build it first with lu floorplan build {repo}"
         )
     engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
     db = Path(args.db) if args.db else None
@@ -391,8 +391,8 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
 _VERBS = {"build": _build, "describe": _describe, "query": _query, "serve": _serve}
 
 
-def main(argv: list[str] | None = None, prog: str = "lucille floorplan") -> int:
-    """Run ``lucille floorplan``; 0 done, 1 for a query that fails (an unknown
+def main(argv: list[str] | None = None, prog: str = "lu floorplan") -> int:
+    """Run ``lu floorplan``; 0 done, 1 for a query that fails (an unknown
     id, no graph.json; its JSON says why), 2 for a usage error, an unreadable
     scan, an invalid architecture.json or descriptions file, or an output
     folder it cannot write."""

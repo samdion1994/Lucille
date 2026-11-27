@@ -39,7 +39,7 @@ def _sites():
         # Spelled exactly as in the program source.
         "INSERT INTO BANK.TRANSACTION_HIST (A, B)",
         "INSERT INTO BANK.TRANSACTION_HIST",
-        # Spelled the way lucille cobol 1.8.x renders it (the committed
+        # Spelled the way lu cobol 1.8.x renders it (the committed
         # examples/real-world/DEPTMQC.cut has this form).
         "INSERT INTO BANK. TRANSACTION_HIST",
         "insert into bank.transaction_hist ( a, b ) values (:ws-a",

@@ -1,5 +1,5 @@
 # tests/unit/test_cli_skills.py
-"""Tests for the `lucille mock skills` subcommands' CLI wiring:
+"""Tests for the `lu mock skills` subcommands' CLI wiring:
 `install` (copies the packaged skill out) and `mode` (reads back and
 sets how much that skill checks in with the developer)."""
 
@@ -119,12 +119,12 @@ def test_skills_install_force_overwrites(monkeypatch, tmp_path):
 
 def test_bare_skills_command_prints_help_and_exits_1(capsys):
     # No leaf subcommand given -- same "print help, exit 1" contract as a
-    # bare `lucille mock` with no subcommand at all (main.py's own fallback).
+    # bare `lu mock` with no subcommand at all (main.py's own fallback).
     exit_code = main(["skills"])
     assert exit_code == 1
 
 
-# --- `lucille mock skills mode` (design/mock/2026-09-16-ai-assistant-modes-design.md) ---
+# --- `lu mock skills mode` (design/mock/2026-09-16-ai-assistant-modes-design.md) ---
 
 
 def test_skills_mode_reports_the_default_when_no_config_sets_one(
@@ -134,7 +134,7 @@ def test_skills_mode_reports_the_default_when_no_config_sets_one(
     exit_code = main(["skills", "mode"])
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "lucille mock skills mode: guided" in out
+    assert "lu mock skills mode: guided" in out
     assert "built-in default" in out
     # The whole dial, with the floor -- not just the active notch.
     for name in ai_mode.MODES:
@@ -149,7 +149,7 @@ def test_skills_mode_reads_the_mode_out_of_the_config_file(
     (tmp_path / "lucille.toml").write_text('[mock]\nai_mode = "hands-off"\n')
     assert main(["skills", "mode"]) == 0
     out = capsys.readouterr().out
-    assert "lucille mock skills mode: hands-off" in out
+    assert "lu mock skills mode: hands-off" in out
     assert str(tmp_path / "lucille.toml") in out
 
 
@@ -174,7 +174,7 @@ def test_skills_mode_set_persists_and_reports_the_new_mode(
     assert 'ai_mode = "hands-off"' in config_path.read_text(encoding="utf-8")
     # The report that follows the write reflects the new mode, not the
     # one that was in effect when the command started.
-    assert "lucille mock skills mode: hands-off" in out
+    assert "lu mock skills mode: hands-off" in out
 
 
 def test_skills_mode_set_rejects_an_unknown_mode_without_writing(
@@ -216,7 +216,7 @@ def test_skills_mode_help_lists_the_known_modes(capsys):
 
 def test_building_the_parser_does_not_import_the_ai_mode_module():
     """The other half of that trade: the modes are spelled out in help
-    text precisely so `lucille mock --help` still imports nothing a command
+    text precisely so `lu mock --help` still imports nothing a command
     body owns. Same structural guarantee `test_cli_dashboard.py` pins for
     the Docker toolchain."""
     probe = (

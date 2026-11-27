@@ -8,7 +8,7 @@ program's own flow instead, with the code running as written:
   -- through one counting sentence the splice puts right after its header;
 * `VERIFY BRANCH "<PARA>@<line>[:<col>]/<arm>" WAS TAKEN ...` counts entries
   into one IF / EVALUATE arm (THEN, ELSE, WHEN_<n>, WHEN_OTHER: the arm keys
-  lucille cobol names branch scenarios by) through one counting statement put
+  lu cobol names branch scenarios by) through one counting statement put
   just before the arm's first statement.
 
 That is what a generated branch scenario asserts to prove it reached the

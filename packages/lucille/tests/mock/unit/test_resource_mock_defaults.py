@@ -122,7 +122,7 @@ def test_real_dynamic_route_tests_the_subscripted_entry():
         0
     ]
     if not call.get_metadata("called_program_reference"):
-        return  # an older lucille cobol keeps no reference: bare-name route
+        return  # an older lu cobol keeps no reference: bare-name route
     suite = _suite(
         '    USE REAL CALL "SUB" FROM "SUB.cbl"\n    MOCK CALL WS-ENT\n    END-MOCK'
     )

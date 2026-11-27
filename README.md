@@ -10,7 +10,7 @@
 lucille reads IBM mainframe code (COBOL, JCL, PL/I and assembler) and tells you
 what it does: what calls what, where a value comes from, what would break if
 you change it. It can also run COBOL unit tests with the files, SQL and calls
-replaced by test data. It is one Python package with a `lucille` command.
+replaced by test data. It is one Python package with a `lu` command.
 
 ## Install
 
@@ -18,16 +18,16 @@ The repository is private, so this needs GitHub access. Python 3.11 or later.
 
 ```bash
 uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
-lucille --help
+lu --help
 ```
 
 ## Quick start
 
 ```bash
-lucille cobol lint packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
-lucille cobol analyze brief packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
-lucille jcl show packages/lucille/examples/jcl/lineage/FEEJOB.jcl
-lucille ask where does WS-FEE come from --root packages/lucille/tests/cobol/samples/lineage
+lu cobol lint packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze brief packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
+lu jcl show packages/lucille/examples/jcl/lineage/FEEJOB.jcl
+lu ask where does WS-FEE come from --root packages/lucille/tests/cobol/samples/lineage
 ```
 
 ## Languages

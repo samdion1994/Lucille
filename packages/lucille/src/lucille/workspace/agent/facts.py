@@ -84,7 +84,7 @@ DB_TIMEOUT = 2.0
 #: Default worker processes: the CPUs, at most this many.
 MAX_DEFAULT_WORKERS = 8
 
-#: ``lucille mcp``'s default per-file caps (#42): a program larger than this
+#: ``lu mcp``'s default per-file caps (#42): a program larger than this
 #: on disk is not parsed (the 16 MiB ``decode_record`` reads at most)...
 DEFAULT_MAX_FILE_BYTES = 16 * 1024 * 1024
 #: ...and a pooled parse running longer than this has its worker stopped.
@@ -402,7 +402,7 @@ _LEGACY_CHECKED = ".facts-legacy-checked"
 
 def default_cache_dir() -> Path:
     """Where the CLI keeps facts: the per-user state layout's
-    ``cache/facts`` (:mod:`lucille.core.state`, #66; ``lucille cache info``
+    ``cache/facts`` (:mod:`lucille.core.state`, #66; ``lu cache info``
     shows it). Never under a workspace root. The first call moves the facts
     of the old location (``$XDG_CACHE_HOME`` or ``~/.cache``, then
     ``/lucille/mcp``, on every platform) there, so an upgrade does not start

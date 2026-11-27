@@ -1,4 +1,4 @@
-"""lucille cobol: batch, tokenize, preprocess, expand and analyze."""
+"""lu cobol: batch, tokenize, preprocess, expand and analyze."""
 
 import json
 import os
@@ -63,7 +63,7 @@ class TestCLIBatch:
     def test_batch_nonexistent_file(self):
         # A failed file is reported in the JSON AND in the exit code
         # (2026-07-07 audit C7: batch no longer exits 0 when files fail).
-        with patch("sys.argv", ["lucille cobol", "batch", "/nonexistent/file.cbl"]):
+        with patch("sys.argv", ["lu cobol", "batch", "/nonexistent/file.cbl"]):
             buf = StringIO()
             with patch("sys.stdout", buf):
                 with pytest.raises(SystemExit) as exc_info:

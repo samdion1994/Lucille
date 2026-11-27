@@ -24,12 +24,12 @@ def _build_jcl_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lucille jcl analyze programs JOB.jcl\n"
-            "  lucille jcl analyze programs JOB.jcl --dd-map\n"
-            "  lucille jcl analyze programs JOB.jcl --bindings\n"
-            "  lucille jcl analyze programs JOB.jcl --program INVUPDT\n"
-            "  lucille jcl analyze programs JOB.jcl --proc-path proclib/ --bindings\n"
-            "  lucille jcl analyze programs JOB.jcl --strict"
+            "  lu jcl analyze programs JOB.jcl\n"
+            "  lu jcl analyze programs JOB.jcl --dd-map\n"
+            "  lu jcl analyze programs JOB.jcl --bindings\n"
+            "  lu jcl analyze programs JOB.jcl --program INVUPDT\n"
+            "  lu jcl analyze programs JOB.jcl --proc-path proclib/ --bindings\n"
+            "  lu jcl analyze programs JOB.jcl --strict"
         ),
     )
     p.add_argument("file", help="Path to the JCL file")
