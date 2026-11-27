@@ -33,6 +33,7 @@ from lucille.cobol.api import COPYBOOK_SUFFIXES as COBOL_COPYBOOK_SUFFIXES
 from lucille.cobol.api import SOURCE_SUFFIXES as COBOL_SOURCE_SUFFIXES
 from lucille.core.cli_flags import is_option_like
 from lucille.core.config import CONFIG_FILE
+from lucille.core.paths import find_executable
 from lucille.core.source_io import read_source
 from lucille.mock.project.discovery import (
     DiscoveryError,
@@ -318,9 +319,14 @@ def changes_already_checked(root: Path, fingerprint: str) -> bool:
 
 
 def _git(args: Sequence[str], cwd: Path) -> bytes | None:
+    # An absolute path: a bare "git" is also looked up in the current folder
+    # (CreateProcess on Windows) and in empty or relative PATH entries.
+    git = find_executable("git", exclude=[cwd])
+    if git is None:
+        return None
     try:
         proc = subprocess.run(
-            ["git", *args],
+            [git, *args],
             cwd=str(cwd),
             capture_output=True,
             check=False,

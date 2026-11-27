@@ -13,6 +13,7 @@ from unittest import mock
 
 import pytest
 
+from lucille.mock.runtime import docker_toolchain
 from lucille.mock.runtime.docker_toolchain import (
     CONTAINER,
     IMAGE,
@@ -21,6 +22,14 @@ from lucille.mock.runtime.docker_toolchain import (
     ensure_toolchain,
     to_container_path,
 )
+
+
+@pytest.fixture(autouse=True)
+def _docker_cli(monkeypatch):
+    """docker as a plain name, so the argv checks below hold with and
+    without Docker installed; test_toolchain_cwd_lookup.py checks the real
+    lookup (#482)."""
+    monkeypatch.setattr(docker_toolchain, "_docker_program", lambda: "docker")
 
 
 def test_constants_have_the_agreed_names():
@@ -1424,7 +1433,6 @@ def test_docker_exec_output_is_read_in_bounded_memory(monkeypatch) -> None:
 
 
 # Regression: bug hunt round 11.
-from lucille.mock.runtime import docker_toolchain
 
 # --- run_binary: non-UTF-8 and CR bytes in the program's stdout ---------------
 

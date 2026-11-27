@@ -155,6 +155,10 @@ def test_run_binary_drops_the_libxml_version_warning(tmp_path):
         mock.patch(
             "lucille.mock.runtime.docker_toolchain._exec_binary", side_effect=fake_run
         ),
+        mock.patch(
+            "lucille.mock.runtime.docker_toolchain._docker_program",
+            return_value="docker",
+        ),
         mock.patch("lucille.mock.runtime.docker_toolchain.WORK_ROOT", work),
     ):
         executed = run_binary(binary)
