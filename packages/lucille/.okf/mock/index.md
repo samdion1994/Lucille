@@ -77,7 +77,7 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 
 ## Publishing
 
-* [Publishing](publishing.md) — lu mock ships inside the one `lucille` distribution (not on PyPI, one release-please version); the one Nuitka `lu` binary for the VS Code extensions is built by `scripts/build_executable.sh`
+* [Publishing](publishing.md) — lu mock ships inside the one `lucille` distribution (not on PyPI, one release-please version); there is no standalone binary
 
 ## Change History
 

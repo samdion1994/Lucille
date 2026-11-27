@@ -1,23 +1,18 @@
-"""The Nuitka ``--include-module`` flags for every lazy export's module.
+"""Read every lazy export's target from the source.
 
-Nuitka follows static imports only. A name a module re-exports through
-:func:`lucille.core.lazy.lazy_exports` is imported by a string on first use,
-so the module that defines it would be left out of the binary unless some
-other code imports it statically. ``scripts/build_executable.sh`` takes one
-flag per target module from here; the targets are read from the source (the
-maps given to ``lazy_exports`` are dict literals), so nothing is imported.
-
-Run from ``packages/lucille``; prints one flag per line.
-``tests/tools/test_build_lazy_modules.py`` checks the reader, and
-``tests/test_public_imports.py`` uses it to keep every target inside its own
-subpackage.
+A name a module re-exports through :func:`lucille.core.lazy.lazy_exports` is
+imported by a string on first use. The maps given to ``lazy_exports`` are
+dict literals, so their targets can be read from the source without
+importing anything. ``tests/test_public_imports.py`` uses this to keep every
+target inside its own subpackage, ``tests/cobol/contracts/
+test_layer_dependencies.py`` to count them as lazy edges, and
+``tests/tools/test_lazy_exports_reader.py`` checks the reader.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib.util
-import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -162,21 +157,3 @@ def read(src: Path) -> tuple[list[Target], list[str]]:
                         )
                     )
     return targets, problems
-
-
-def flags(src: Path) -> list[str]:
-    """One ``--include-module=MODULE`` per distinct lazy target module."""
-    targets, problems = read(src)
-    if problems:
-        raise ValueError(f"lazy_exports maps the build cannot read: {problems}")
-    return [f"--include-module={m}" for m in sorted({t.module for t in targets})]
-
-
-def main() -> int:
-    for flag in flags(Path("src")):
-        print(flag)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

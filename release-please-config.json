@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "include-component-in-tag": false,
   "include-v-in-tag": true,
-  "bootstrap-sha": "7a7af8d19acc97afdbb932a1ccb78d229d4f34d4",
+  "bootstrap-sha": "87b0297e89f89eee3260b7438ea32d1a52187212",
   "packages": {
     "packages/lucille": {
       "release-type": "python",

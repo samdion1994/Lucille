@@ -53,7 +53,7 @@ if git diff --cached --name-only | grep -qE '^packages/lucille/(src/lucille/|com
     }
 fi
 
-if git diff --cached --name-only | grep -qE '^packages/lucille/(src/lucille/|packaging/|hatch_build\.py$|silent-except-baseline\.txt$|tools/(silent_except|complexity)_ratchet\.py$)'; then
+if git diff --cached --name-only | grep -qE '^packages/lucille/(src/lucille/|hatch_build\.py$|silent-except-baseline\.txt$|tools/(silent_except|complexity)_ratchet\.py$)'; then
     (cd "$pkg" && "$py" tools/silent_except_ratchet.py) || {
         echo "silent-except ratchet failed; log or surface the error (see packages/lucille/tools/silent_except_ratchet.py)"
         exit 1

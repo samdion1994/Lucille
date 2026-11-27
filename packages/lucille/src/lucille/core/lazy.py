@@ -18,10 +18,9 @@ object it replaced. A
 deprecated name warns with its message on every read and is never cached.
 
 The export and deprecated maps must be dict literals in the call (or names
-bound to one at module level): ``packaging/lazy_modules.py`` reads them from
-the source to give the Nuitka build an ``--include-module`` for each target
-(it follows only static imports), and ``tests/test_public_imports.py`` checks
-that no target crosses into another subpackage.
+bound to one at module level): ``tools/lazy_exports_reader.py`` reads them
+from the source, and ``tests/test_public_imports.py`` checks with it that no
+target crosses into another subpackage.
 """
 
 from __future__ import annotations

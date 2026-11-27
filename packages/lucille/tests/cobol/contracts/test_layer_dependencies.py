@@ -178,10 +178,10 @@ def _imports_of(module: str, path: Path, modules: set[str]) -> list[Edge]:
 
 def _lazy_export_edges() -> list[Edge]:
     """The modules ``lazy_exports`` maps import by name, as lazy edges
-    (read by ``packaging/lazy_modules.py``, as the Nuitka build does)."""
+    (read by ``tools/lazy_exports_reader.py``)."""
     package = ROOT.parents[2]
     spec = importlib.util.spec_from_file_location(
-        "lazy_modules", package / "packaging" / "lazy_modules.py"
+        "lazy_exports_reader", package / "tools" / "lazy_exports_reader.py"
     )
     assert spec is not None and spec.loader is not None
     reader = importlib.util.module_from_spec(spec)

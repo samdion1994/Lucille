@@ -6,8 +6,7 @@ reads its verbs and flags and returns the exit code, and
 only picks the language. Exit codes follow one contract everywhere: 0 clean,
 1 findings (a gate, a difference, a failed test), 2 a usage or parse error.
 
-The language imports are static (inside each branch, to keep start-up
-fast) so the Nuitka build follows them.
+The language imports sit inside each branch, to keep start-up fast.
 """
 
 from __future__ import annotations

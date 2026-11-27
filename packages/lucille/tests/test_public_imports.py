@@ -173,9 +173,9 @@ def test_no_string_imports_across_subpackages() -> None:
 
 
 def _lazy_modules() -> ModuleType:
-    """``packaging/lazy_modules.py``, which reads every ``lazy_exports`` map."""
+    """``tools/lazy_exports_reader.py``, which reads every ``lazy_exports`` map."""
     spec = importlib.util.spec_from_file_location(
-        "lazy_modules", PKG / "packaging" / "lazy_modules.py"
+        "lazy_exports_reader", PKG / "tools" / "lazy_exports_reader.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

@@ -159,25 +159,16 @@ Dockerfile is under (see [runtime](runtime.md)): setuptools packages
 nothing outside `src/lucille/mock/`, so a repo-root `web/` directory would ship
 in an editable install and 404 under a real `uv tool install`.
 `test_static_assets_are_bundled_under_the_package` guards it — but only in
-a source checkout, which is where that test always passes. **Three
-distribution modes, three separate mechanisms:**
+a source checkout, which is where that test always passes. **Two
+distribution modes, two mechanisms:**
 
 | Mode | Mechanism | Verified by |
 |------|-----------|-------------|
 | editable / source | files sit next to `server.py` | `test_static_assets_are_bundled_under_the_package` |
 | wheel (`pip`/`uv tool install`) | `[tool.setuptools.package-data]` `"lucille.mock.web" = ["static/**/*"]` | confirmed present in a built wheel (2026-08-03) |
-| Nuitka onefile binary | `--include-data-dir=src/lucille/mock/web/static=...` in `scripts/build_executable.sh` | the `Dashboard serves its bundled static assets` step in the sibling `mocky-mock-vscode` repo's `build-and-release.yml` |
 
-The third is the one that bites: **Nuitka does not read
-`package-data`**, so an asset can ship correctly in the wheel and still be
-absent from the released executables — the primary artifact — while every
-unit test passes. Any future non-`.py` file resolved via `Path(__file__)`
-needs its own `--include-data-*` flag in `build_executable.sh`, and the CI
-step above (now in the sibling `mocky-mock-vscode` repo's
-`build-and-release.yml`, since this repo's own reusable build workflow
-that used to run it is deleted) is what proves it (it curls `/`,
-`/style.css`, `/app.js`, and `/api/status` out of the freshly built binary
-on all three platforms).
+(A third mode, the one-file Nuitka binary, needed its own
+`--include-data-dir` flag per asset folder; that binary was removed.)
 
 # Gotchas
 

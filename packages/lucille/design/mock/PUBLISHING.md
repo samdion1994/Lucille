@@ -2,8 +2,8 @@
 
 > **Superseded.** lu mock and `lucille.cobol` are free software under
 > AGPL-3.0-or-later and now ship together in the one `lucille` distribution
-> (not on PyPI). The one `lu` binary is built by
-> `packages/lucille/scripts/build_executable.sh`. The rest of this file is
+> (not on PyPI), with no standalone binary: the one-file Nuitka `lu` build
+> (`scripts/build_executable.sh`) was removed too. The rest of this file is
 > kept as history of the retired mocky-mock Nuitka pipeline; paths in it
 > name the old repositories.
 
