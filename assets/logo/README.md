@@ -11,7 +11,7 @@ project's logo; the SVGs are the sources and the PNGs are renders of them.
 | `lucille-logo-dark.svg`, `lucille-logo-dark-512.png` | Stacked logo with a light name, for dark backgrounds |
 | `lucille-mark.svg`, `lucille-mark-512.png`, `-256`, `-128`, `-64` | The dog alone in its circle, for avatars and small spaces |
 | `lucille-app-icon.svg`, `lucille-app-icon-512.png`, `lucille-app-icon-180.png` | The dog on a rounded sage square, for app and home-screen icons |
-| `favicon.ico` (16 to 64 px), `favicon-16.png`, `favicon-32.png`, `apple-touch-icon.png` (180 px) | Browser and home-screen icons |
+| `favicon.ico` (16 to 64 px), `favicon-16.png`, `favicon-32.png`, `apple-touch-icon.png` (180 px, square: iOS rounds the corners itself) | Browser and home-screen icons |
 
 Colours: sage `#949179`, ink `#0C0A06`, coat `#211F1B` and `#3D3A34`, cream `#F4EFE2`.
 
