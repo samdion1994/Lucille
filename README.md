@@ -59,3 +59,13 @@ The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README
 - [Repository layout and checks](CLAUDE.md): how the code is organised and which checks to run.
 
 Licensed under the GNU AGPL v3.0 or later ([LICENSE](LICENSE)).
+
+## See Lucille!
+
+The project is named after Lucille, the maintainer's dog, and she is the logo too.
+
+<p align="center">
+  <img src="assets/lucille/lucille-1-sitting.jpg" alt="Lucille sitting, a black-and-white curly-coated dog with a white chest and white socks" width="32%">
+  <img src="assets/lucille/lucille-2-close-up.jpg" alt="Close-up of Lucille's face, with her white beard and black nose" width="32%">
+  <img src="assets/lucille/lucille-3-lying-down.jpg" alt="Lucille lying down and looking at the camera" width="32%">
+</p>
