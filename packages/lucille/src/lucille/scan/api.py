@@ -1,0 +1,46 @@
+"""The public API of ``lucille.scan``.
+
+Outside ``lucille.scan`` code reaches the scanner through this module or the
+package itself; every other module is internal.
+"""
+
+from __future__ import annotations
+
+from lucille.scan.call_tree import CallTree, Node, build_tree
+from lucille.scan.cli import main
+from lucille.scan.entry_points import (
+    EntryPoint,
+    ScanGraph,
+    find_entry_points,
+    load_graph,
+)
+from lucille.scan.map_cli import call_tree_main, entry_points_main
+from lucille.scan.model import (
+    CONNECTION_TYPES,
+    RESOLUTIONS,
+    Connection,
+    ScannedFile,
+    ScanSummary,
+)
+from lucille.scan.progress import ProgressLine
+from lucille.scan.runner import scan_repository
+
+__all__ = [
+    "CONNECTION_TYPES",
+    "RESOLUTIONS",
+    "CallTree",
+    "Connection",
+    "EntryPoint",
+    "Node",
+    "ProgressLine",
+    "ScanGraph",
+    "ScanSummary",
+    "ScannedFile",
+    "build_tree",
+    "call_tree_main",
+    "entry_points_main",
+    "find_entry_points",
+    "load_graph",
+    "main",
+    "scan_repository",
+]

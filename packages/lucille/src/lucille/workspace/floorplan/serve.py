@@ -1,0 +1,1010 @@
+"""``lucille floorplan serve``: the map on 127.0.0.1, with its Ask bar.
+
+A Python port of the parts of floorplan's ``serve.mjs`` a mainframe map
+uses. The served page is the built map without ``meta.exported``, so the
+viewer shows what a file copy hides:
+
+- the Ask bar: each question (or requested flow) runs the Claude Code CLI
+  (``claude -p``) or the GitHub Copilot CLI (``copilot --prompt``) in the
+  repository on the person's own account, with read-only tools (read and
+  search files, and run ``lucille floorplan query`` on this map; see
+  :mod:`lucille.workspace.floorplan.agents`), and streams its progress and
+  answer back;
+- flows asked for from the map, saved to ``custom-flows.json``, and Health
+  issues marked "not a problem", saved to ``health-dismissed.json`` (the
+  next build folds both in);
+- Export: a read-only copy to share, with only the parts asked for;
+- a COBOL program's dependencies, and a `.cut` suite generated with the
+  ones picked kept real (`lucille mock`, see
+  :mod:`lucille.workspace.floorplan.mocks`);
+- reload: open tabs reload when ``graph.json`` changes (a new build).
+
+The server listens on 127.0.0.1 only, answers only requests addressed to
+that host and port (no DNS rebinding), and every ``/api/`` call carries the
+token the page was given. Blueprints (planned systems) and Codex are not
+supported; floorplan's product waitlist is not served.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import select
+import signal
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.request
+import webbrowser
+from collections.abc import Callable
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, TypeGuard
+from urllib.parse import parse_qs, urlsplit
+
+from lucille.workspace.floorplan import datasets, mocks, saved
+from lucille.workspace.floorplan.agents import (
+    TITLES,
+    Agent,
+    Ask,
+    Reader,
+    cli_env,
+    fail_code,
+    make_agent,
+)
+from lucille.workspace.floorplan.answers import AnswerCache, normalize, review
+from lucille.workspace.floorplan.page import render_page
+from lucille.workspace.floorplan.query import (
+    ANSWER_SCHEMA,
+    FLOW_SCHEMA,
+    GraphQuery,
+    QueryError,
+    ask_instructions,
+    flow_instructions,
+    load_graph,
+)
+from lucille.workspace.floorplan.scan_facts import (
+    Names,
+    ScanFacts,
+    map_ids,
+    prompt_block,
+)
+
+DEFAULT_PORT = 4378
+#: The scan the map was built from, unless serve is given another (--db).
+SCAN_DB = Path(".cache") / "scan.db"
+#: Ports tried after a busy one.
+PORT_TRIES = 20
+STATE = Path(".cache") / "server.json"
+EXPORT_PARTS = ("flows", "notes", "recent", "health", "datasets")
+EXPORT_DEFAULT = ("flows", "notes")
+#: Request bodies read, at most, per endpoint.
+_LIMITS = {
+    "/api/ask": 20_000,
+    "/api/flows": 50_000,
+    "/api/export": 500_000,
+    "/api/mockdata": 5_000,
+    "/api/mock/dependencies": 5_000,
+    "/api/mock/generate": 20_000,
+}
+#: How long, and how much, the server reads of what a client still sends
+#: before it closes the connection.
+_LINGER = 2.0
+_LINGER_BYTES = 1 << 20
+
+
+def _whole(value: object) -> TypeGuard[int]:
+    """A JSON whole number (``true`` is not one)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class MapServer:
+    """The state one served map shares across requests."""
+
+    def __init__(
+        self,
+        repo: Path,
+        out: Path,
+        cli: list[str] | None,
+        model: str | None = None,
+        engine: str = "claude",
+        db: Path | None = None,
+        cache: bool = True,
+    ) -> None:
+        self.repo, self.out = repo, out
+        self.engine, self.model = engine, model
+        #: The scan database answers are checked against.
+        self.db = db or out / SCAN_DB
+        #: Saved answers (None: every question is asked).
+        self.cache = AnswerCache(out) if cache else None
+        #: The scan's names, read once per database (its mtime).
+        self._names: tuple[int, Names | None] = (0, None)
+        self.agent: Agent | None = (
+            make_agent(engine, cli, repo, out, model, db) if cli else None
+        )
+        if self.agent:
+            self.agent.prepare()
+        self.token = secrets.token_hex(16)
+        self.version = self.agent.version() if self.agent else None
+        self.port = 0
+        self.tabs: list[Callable[[str], bool]] = []
+        #: Each running question's CLI, and whether its tab went away.
+        self.running: dict[int, tuple[subprocess.Popen[str], Callable[[], bool]]] = {}
+        self.lock = threading.Lock()
+        self.page = ""
+        self.graph: dict[str, Any] = {}
+        #: graph.json's sha256: a saved answer is for one build of the map.
+        self.graph_sha = ""
+        #: Member paths and ``TRAN <id>`` -> map ids, for the scan facts.
+        self.ids: dict[str, str] = {}
+        self.mtime = 0.0
+        self.load()
+
+    def settings(self) -> dict[str, Any]:
+        """``window.FLOORPLAN_SERVER`` for the page."""
+        return {
+            "token": self.token,
+            "cli": bool(self.agent),
+            "engine": self.engine if self.agent else None,
+            "want": self.engine,
+            "version": self.version,
+            "model": self.model,
+            "change": False,
+            "editor": None,
+        }
+
+    def load(self) -> None:
+        """Read graph.json and render the served page."""
+        file = self.out / "graph.json"
+        graph = load_graph(file)
+        meta = dict(graph.get("meta") or {})
+        meta.pop("exported", None)
+        meta["agent"] = self.engine
+        self.graph = graph
+        self.graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
+        self.ids = map_ids(graph)
+        self.page = render_page({**graph, "meta": meta}, self.settings())
+        self.mtime = file.stat().st_mtime
+
+    def reload_if_changed(self) -> bool:
+        try:
+            mtime = (self.out / "graph.json").stat().st_mtime
+        except OSError:
+            return False
+        if mtime == self.mtime:
+            return False
+        try:
+            self.load()
+        except QueryError:
+            return False
+        self.broadcast("reload", {})
+        return True
+
+    def broadcast(self, event: str, data: dict[str, Any]) -> None:
+        message = f"event: {event}\ndata: {json.dumps(data)}\n\n"
+        with self.lock:
+            self.tabs = [send for send in self.tabs if send(message)]
+
+    # ---- saved files ----
+
+    def _saved(self, name: str, key: str) -> list[Any]:
+        raw = saved.read_json(self.out / name)
+        value = raw.get(key) if isinstance(raw, dict) else None
+        return value if isinstance(value, list) else []
+
+    def flows(self, method: str, body: dict[str, Any]) -> dict[str, Any]:
+        flow = saved.as_dict(body.get("flow"))
+        flows = [
+            f
+            for f in self._saved(saved.CUSTOM_FLOWS, "flows")
+            if isinstance(f, dict)
+            and f.get("id") not in (body.get("id"), flow.get("id"))
+        ]
+        if (
+            method == "POST"
+            and isinstance(flow.get("id"), str)
+            and isinstance(flow.get("steps"), list)
+        ):
+            flows.append({**flow, "createdAt": _now()})
+        if method != "GET":
+            saved.write_json(self.out / saved.CUSTOM_FLOWS, {"flows": flows})
+        return {"flows": flows}
+
+    def dismissed(self, method: str, body: dict[str, Any]) -> dict[str, Any] | None:
+        listed = self._saved(saved.DISMISSED, "dismissed")
+        if method == "GET":
+            return {"dismissed": listed}
+        if not isinstance(body.get("id"), str):
+            return None
+        listed = [
+            d for d in listed if isinstance(d, dict) and d.get("id") != body["id"]
+        ]
+        if method == "POST":
+            listed.append(_clean_dismissal(body))
+        saved.write_json(self.out / saved.DISMISSED, {"dismissed": listed})
+        return {"dismissed": listed}
+
+    def mockdata(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Records generated for one record of a dataset's layout: only the
+        layouts on the map (program, FD and record) can be asked for."""
+        program, fd = str(body.get("program") or ""), str(body.get("fd") or "")
+        layout = next(
+            (
+                lay
+                for d in saved.as_list(self.graph.get("datasets"))
+                if isinstance(d, dict)
+                for lay in saved.as_list(d.get("layouts"))
+                if isinstance(lay, dict)
+                and lay.get("program") == program
+                and lay.get("fd") == fd
+            ),
+            None,
+        )
+        if layout is None:
+            return {"error": f"{program} FD {fd} is not a layout on this map"}
+        seed = body.get("seed")
+        rows = body.get("rows")
+        try:
+            request = datasets.MockRequest(
+                program,
+                fd,
+                str(body.get("record") or ""),
+                rows=rows if _whole(rows) else 10,
+                seed=seed if _whole(seed) else None,
+                view=str(body["view"]) if body.get("view") else None,
+                format=str(body.get("format") or "csv"),
+                charset=str(body.get("charset") or "ebcdic"),
+            )
+            dirs = [
+                str(self.repo / d)
+                for d in saved.as_list(layout.get("dirs"))
+                if isinstance(d, str)
+                and not Path(d).is_absolute()
+                and ".." not in Path(d).parts
+            ]
+            return datasets.generate(self.repo, request, dirs)
+        except datasets.MockDataError as exc:
+            return {"error": str(exc)}
+
+    def mock(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        """``dependencies`` or ``generate`` for a COBOL program on the map
+        (``{"error": ...}`` when it cannot be done)."""
+        run = mocks.dependencies if action == "dependencies" else mocks.generate
+        try:
+            return run(self.repo, self.graph, body)
+        except mocks.MockError as exc:
+            return {"error": str(exc)}
+
+    def export(self, body: dict[str, Any]) -> tuple[str, str]:
+        """A read-only copy of the map: (file name, page)."""
+        asked = body.get("include")
+        include = (
+            [str(x) for x in asked] if isinstance(asked, list) else list(EXPORT_DEFAULT)
+        )
+        on = [p for p in EXPORT_PARTS if p in include]
+        g = json.loads(json.dumps(self.graph))
+        meta = {
+            **g.get("meta", {}),
+            "root": None,
+            "exported": {"at": _now(), "include": on},
+        }
+        meta["repos"] = [
+            {k: v for k, v in r.items() if k != "remote"}
+            for r in meta.get("repos") or []
+        ]
+        g["meta"] = meta
+        if "flows" in on:
+            extra = saved.as_list(body.get("flows"))
+            taken = {f["id"] for f in g["flows"]}
+            g["flows"] += [f for f in _clean_flows(extra) if f["id"] not in taken]
+        else:
+            g["flows"], g["tour"] = [], []
+        if "notes" not in on:
+            for f in g["files"]:
+                f.pop("note", None)
+        if "recent" not in on:
+            g.pop("recent", None)
+        if "health" not in on:
+            g.pop("health", None)
+        if "datasets" not in on:  # holds copybook and program source
+            g.pop("datasets", None)
+        name = re.sub(r"[^a-z0-9]+", "-", str(g["project"]["name"]).lower()).strip("-")
+        return f"{name or 'floorplan'}-map.html", render_page(g)
+
+    # ---- asking ----
+
+    def _ask(self, body: dict[str, Any], scan: ScanFacts | None = None) -> Ask:
+        assert self.agent is not None
+        flow = body.get("mode") == "flow"
+        question = str(body.get("question") or "")[:4000]
+        facts = ""
+        if scan:
+            try:
+                facts = prompt_block(scan, question, self.ids)[1]
+            except sqlite3.Error:
+                facts = ""
+        if flow:
+            instructions = flow_instructions(self.graph, self.agent.query(), facts)
+        else:
+            instructions = ask_instructions(
+                self.graph, self.agent.query(), facts, str(body.get("audience") or "")
+            )
+        session = body.get("session") if not flow else None
+        return Ask(
+            question=question,
+            instructions=instructions,
+            schema=FLOW_SCHEMA if flow else ANSWER_SCHEMA,
+            session=str(session) if session else None,
+        )
+
+    def ask_args(self, body: dict[str, Any]) -> list[str]:
+        """The command line one question runs."""
+        assert self.agent is not None
+        scan = self.open_scan()
+        try:
+            return self.agent.args(self._ask(body, scan))
+        finally:
+            if scan:
+                scan.close()
+
+    def cache_key(self, ask: Ask, mode: str) -> str | None:
+        """The saved-answer key of *ask*, or None when it is not saved (a
+        follow-up, or saving is off)."""
+        if self.cache is None or ask.session or self.agent is None:
+            return None
+        return self.cache.key(
+            {
+                "question": normalize(ask.question),
+                "mode": mode,
+                "instructions": ask.instructions,
+                "schema": ask.schema,
+                "engine": self.engine,
+                "model": self.model,
+                "turns": self.agent.max_turns,
+                "map": self.graph_sha,
+            }
+        )
+
+    def ask(
+        self,
+        body: dict[str, Any],
+        send: Callable[[str, dict[str, Any]], bool],
+        gone: Callable[[], bool] = lambda: False,
+    ) -> None:
+        """Run one question and stream ``start``, ``progress`` and then
+        ``answer`` or ``failure`` through *send* (False: the tab went).
+        *gone* says whether the asking tab closed the request (Stop, or the
+        tab closed): its CLI is stopped then, and only its. The answer's ids
+        are fixed and its facts checked against the scan first; a question
+        asked before on the same map gets its saved answer."""
+        if not self.agent:
+            message = f"{TITLES.get(self.engine) or 'The CLI'} was not found."
+            send(
+                "failure",
+                {"code": "cli_missing", "message": message},
+            )
+            return
+        if body.get("mode") == "change":
+            send(
+                "failure",
+                {
+                    "code": "cli_error",
+                    "message": "Only a blueprint can be changed from the map.",
+                },
+            )
+            return
+        scan = self.open_scan()
+        try:
+            self._answer(body, scan, send, gone)
+        finally:
+            if scan:
+                scan.close()
+
+    def _answer(
+        self,
+        body: dict[str, Any],
+        scan: ScanFacts | None,
+        send: Callable[[str, dict[str, Any]], bool],
+        gone: Callable[[], bool],
+    ) -> None:
+        ask = self._ask(body, scan)
+        key = self.cache_key(ask, str(body.get("mode") or "ask"))
+        fresh = bool(body.get("fresh"))
+        hit = self.cache.get(key) if self.cache and key and not fresh else None
+        if hit is not None:
+            send("start", {"id": "saved"})
+            send("progress", {"text": "Using the saved answer to this question"})
+            send("answer", {**hit, "saved": True})
+            return
+        graph = self.graph
+
+        def checked(event: str, data: dict[str, Any]) -> bool:
+            if event != "answer":
+                return send(event, data)
+            try:
+                data = review(data, GraphQuery(graph), scan)
+            except sqlite3.Error:
+                data = review(data, GraphQuery(graph), None)
+            sent = send(event, data)
+            if key:
+                self._save(key, ask.question, data)
+            return sent
+
+        self._run(ask, checked, gone)
+
+    def _save(self, key: str, question: str, answer: dict[str, Any]) -> None:
+        """Keep *answer* for the next time *question* is asked: only a
+        structured one (cards or steps; not a CLI's plain text), without
+        its session (a saved answer starts no conversation)."""
+        if self.cache is None or not (answer.get("items") or answer.get("steps")):
+            return
+        kept = {k: v for k, v in answer.items() if k != "session"}
+        try:
+            self.cache.put(key, question, kept, _now())
+        except OSError:
+            pass  # a read-only or full map folder: the answer was still shown
+
+    def open_scan(self) -> ScanFacts | None:
+        """The scan answers lean on, or None; its names are read once per
+        scan (again only when the database changes)."""
+        try:
+            stamp = self.db.stat().st_mtime_ns
+        except OSError:
+            return None
+        names = self._names[1] if self._names[0] == stamp else None
+        scan = ScanFacts.open(self.db, names)
+        if scan is not None and names is None:
+            try:
+                self._names = (stamp, scan.names())
+            except sqlite3.Error:
+                scan.close()
+                return None
+        return scan
+
+    def _run(
+        self,
+        ask: Ask,
+        send: Callable[[str, dict[str, Any]], bool],
+        gone: Callable[[], bool],
+    ) -> None:
+        assert self.agent is not None
+        try:
+            child = subprocess.Popen(
+                self.agent.args(ask),
+                cwd=self.repo,
+                env=cli_env(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except OSError as exc:
+            send("failure", {"code": "cli_error", "message": str(exc)})
+            return
+        with self.lock:
+            self.running[child.pid] = (child, gone)
+        watcher = threading.Thread(
+            target=_stop_when_gone, args=(child, gone), daemon=True
+        )
+        watcher.start()
+        try:
+            self._follow(child, self.agent.stdin(ask), send)
+        finally:
+            with self.lock:
+                self.running.pop(child.pid, None)
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+
+    def _follow(
+        self,
+        child: subprocess.Popen[str],
+        stdin: str,
+        send: Callable[[str, dict[str, Any]], bool],
+    ) -> None:
+        assert child.stdin is not None and child.stdout is not None
+        assert self.agent is not None
+        # read stderr as it comes: a full pipe would stall the CLI
+        errors: list[str] = []
+        drain = threading.Thread(
+            target=_drain, args=(child.stderr, errors), daemon=True
+        )
+        drain.start()
+        send("start", {"id": str(child.pid)})
+        try:
+            child.stdin.write(stdin)
+            child.stdin.close()
+        except OSError:
+            pass
+        ended = _read(child.stdout, self.agent.reader(), send)
+        if ended is None:
+            return
+        if ended.get("message"):
+            send("failure", ended)
+            return
+        child.wait()
+        drain.join(5)
+        error = "".join(errors).strip()[-2000:]
+        message = error or f"{self.agent.id} exited with code {child.returncode}"
+        code = ended["code"] if ended["code"] != "cli_error" else fail_code(message)
+        send("failure", {"code": code, "message": message})
+
+    def cancel(self, everything: bool = False) -> None:
+        """Stop the questions whose tab went away (the page's Stop aborts its
+        request, then calls this), or *everything* (the server stops)."""
+        with self.lock:
+            running = list(self.running.values())
+        for child, gone in running:
+            if everything or gone():
+                child.kill()
+
+
+def _read(
+    stdout: Any, reader: Reader, send: Callable[[str, dict[str, Any]], bool]
+) -> dict[str, Any] | None:
+    """Follow one run's output: None once its answer or failure is sent (or
+    the tab went), else the failure still waiting for the CLI's stderr."""
+    said = ""
+    for line in stdout:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        for kind, data in reader.feed(event):
+            if kind == "progress":
+                if data != said and not send("progress", {"text": data}):
+                    return None
+                said = data
+            elif kind == "answer" or data.get("message"):
+                send(kind, data)
+                return None
+            else:
+                return dict(data)
+    return reader.finish()
+
+
+def _stop_when_gone(child: subprocess.Popen[str], gone: Callable[[], bool]) -> None:
+    while child.poll() is None:
+        if gone():
+            child.kill()
+            return
+        try:
+            child.wait(0.25)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _drain(stream: Any, into: list[str]) -> None:
+    if stream is None:
+        return
+    for chunk in iter(lambda: stream.read(4096), ""):
+        into.append(chunk)
+        if sum(map(len, into)) > 8000:
+            del into[: len(into) // 2]
+
+
+def _clean_dismissal(d: dict[str, Any]) -> dict[str, Any]:
+    locations = saved.as_list(d.get("locations"))
+    out: dict[str, Any] = {
+        "id": str(d["id"])[:2000],
+        "locations": [str(x)[:1000] for x in locations[:500]],
+    }
+    if d.get("severity"):
+        out["severity"] = str(d["severity"])[:20]
+    if d.get("reason"):
+        out["reason"] = str(d["reason"])[:1000]
+    out["at"] = _now()
+    return out
+
+
+def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:
+    out = []
+    for f in flows[:50]:
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str):
+            continue
+        steps = [
+            {"ref": s["ref"][:300], "note": str(s.get("note") or "")[:2000]}
+            for s in saved.as_list(f.get("steps"))[:60]
+            if isinstance(s, dict) and isinstance(s.get("ref"), str)
+        ]
+        if len(steps) >= 2:
+            out.append(
+                {
+                    "id": f["id"][:100],
+                    "title": str(f.get("title") or "Flow")[:200],
+                    "description": str(f.get("description") or "")[:1000],
+                    "custom": True,
+                    "steps": steps,
+                }
+            )
+    return out
+
+
+class Handler(BaseHTTPRequestHandler):
+    """One request to the map server (``server.map`` is the shared state)."""
+
+    server: _Server
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+    # ---- plumbing ----
+
+    def _send(
+        self,
+        status: int,
+        body: bytes = b"",
+        kind: str = "application/json",
+        **headers: str,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for key, value in headers.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, value: Any, status: int = 200) -> None:
+        self._send(status, json.dumps(value).encode())
+
+    def _body(self, limit: int) -> dict[str, Any] | None:
+        """The request's JSON object ({} for anything else); None, with the
+        answer sent, when its length is bad (400) or over *limit* (413)."""
+        raw = self.headers.get("Content-Length") or "0"
+        if not raw.isdigit():
+            self._refuse(400)
+            return None
+        length = int(raw)
+        if length > limit:
+            self._refuse(413)
+            return None
+        try:
+            value = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _refuse(self, status: int, body: bytes = b"", kind: str = "") -> None:
+        """Answer *status* without reading the request's body, and close the
+        connection: that body would otherwise be read as the next request."""
+        self.close_connection = True
+        self._send(status, body, kind or "application/json", Connection="close")
+
+    def _gone(self) -> bool:
+        """Whether the client closed this connection."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
+    def _allowed(self) -> bool:
+        m = self.server.map
+        host = str(self.headers.get("Host") or "").lower()
+        return host in (f"127.0.0.1:{m.port}", f"localhost:{m.port}")
+
+    def _authorized(self, url: Any) -> bool:
+        m = self.server.map
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{self.headers.get('Host')}":
+            return False
+        given = self.headers.get("X-Floorplan-Token")
+        if given is None and url.path == "/api/events":
+            given = (parse_qs(url.query).get("token") or [None])[0]
+        return given is not None and secrets.compare_digest(given, m.token)
+
+    def _stream(self) -> Callable[[str, dict[str, Any]], bool]:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def send(event: str, data: dict[str, Any]) -> bool:
+            return self._write(f"event: {event}\ndata: {json.dumps(data)}\n\n")
+
+        return send
+
+    def _write(self, text: str) -> bool:
+        try:
+            self.wfile.write(text.encode())
+            self.wfile.flush()
+        except OSError:
+            return False
+        return True
+
+    # ---- routes ----
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._route("GET")
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._route("POST")
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._route("DELETE")
+
+    def _route(self, method: str) -> None:
+        if not self._allowed():
+            self._refuse(403, b"unknown host", "text/plain")
+            return
+        url = urlsplit(self.path)
+        if not url.path.startswith("/api/"):
+            if method == "GET" and url.path in ("/", "/index.html"):
+                self._send(
+                    200, self.server.map.page.encode(), "text/html; charset=utf-8"
+                )
+            else:
+                self._refuse(404, b"not found", "text/plain")
+            return
+        if not self._authorized(url):
+            self._refuse(403)
+            return
+        route = _ROUTES.get((method, url.path))
+        if route is None:
+            self._refuse(404)
+            return
+        route(self)
+
+    def events(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        if not self._write("retry: 1000\n\n"):
+            return
+        alive = threading.Event()
+        alive.set()
+
+        def send(message: str) -> bool:
+            ok = self._write(message)
+            if not ok:
+                alive.clear()
+            return ok
+
+        m = self.server.map
+        with m.lock:
+            m.tabs.append(send)
+        ticks = 0
+        while alive.is_set() and not self.server.stopping.wait(1):
+            ticks += 1
+            if ticks % 15 == 0 and not send(": keep-alive\n\n"):
+                break
+        with m.lock:
+            if send in m.tabs:
+                m.tabs.remove(send)
+
+    def status(self) -> None:
+        m = self.server.map
+        self._json(
+            {"tabs": len(m.tabs), "pid": os.getpid(), "root": str(m.repo.resolve())}
+        )
+
+    def health(self) -> None:
+        m = self.server.map
+        self._json(
+            {
+                "cli": bool(m.agent),
+                "engine": m.engine if m.agent else None,
+                "want": m.engine,
+                "version": m.version,
+                "path": m.agent.command[-1] if m.agent else None,
+            }
+        )
+
+    def flows(self) -> None:
+        body = self._body(_LIMITS["/api/flows"]) if self.command != "GET" else {}
+        if body is not None:
+            self._json(self.server.map.flows(self.command, body))
+
+    def dismissed(self) -> None:
+        body = self._body(100_000) if self.command != "GET" else {}
+        if body is None:
+            return
+        result = self.server.map.dismissed(self.command, body)
+        if result is None:
+            self._send(400)
+        else:
+            self._json(result)
+
+    def cancel(self) -> None:
+        self.server.map.cancel()
+        self._send(204)
+
+    def export(self) -> None:
+        body = self._body(_LIMITS["/api/export"])
+        if body is None:
+            return
+        name, page = self.server.map.export(body)
+        self._send(
+            200,
+            page.encode(),
+            "text/html; charset=utf-8",
+            Content_Disposition=f'attachment; filename="{name}"',
+        )
+
+    def mockdata(self) -> None:
+        body = self._body(_LIMITS["/api/mockdata"])
+        if body is not None:
+            self._json(self.server.map.mockdata(body))
+
+    def mock_dependencies(self) -> None:
+        body = self._body(_LIMITS["/api/mock/dependencies"])
+        if body is not None:
+            self._json(self.server.map.mock("dependencies", body))
+
+    def mock_generate(self) -> None:
+        body = self._body(_LIMITS["/api/mock/generate"])
+        if body is not None:
+            self._json(self.server.map.mock("generate", body))
+
+    def ask(self) -> None:
+        body = self._body(_LIMITS["/api/ask"])
+        if body is not None:
+            self.server.map.ask(body, self._stream(), self._gone)
+
+
+_ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
+    ("GET", "/api/events"): Handler.events,
+    ("GET", "/api/status"): Handler.status,
+    ("GET", "/api/health"): Handler.health,
+    ("GET", "/api/flows"): Handler.flows,
+    ("POST", "/api/flows"): Handler.flows,
+    ("DELETE", "/api/flows"): Handler.flows,
+    ("GET", "/api/health/dismissed"): Handler.dismissed,
+    ("POST", "/api/health/dismissed"): Handler.dismissed,
+    ("DELETE", "/api/health/dismissed"): Handler.dismissed,
+    ("POST", "/api/cancel"): Handler.cancel,
+    ("POST", "/api/export"): Handler.export,
+    ("POST", "/api/ask"): Handler.ask,
+    ("POST", "/api/mockdata"): Handler.mockdata,
+    ("POST", "/api/mock/dependencies"): Handler.mock_dependencies,
+    ("POST", "/api/mock/generate"): Handler.mock_generate,
+}
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port: int, state: MapServer) -> None:
+        super().__init__(("127.0.0.1", port), Handler)
+        self.map = state
+        self.stopping = threading.Event()
+        state.port = self.server_address[1]
+
+    def shutdown_request(self, request: socket.socket | tuple[bytes, Any]) -> None:
+        # Closing a socket with input still unread resets the connection, and
+        # on Windows the reset discards the answer the client has not read yet
+        # (a refused request's body is never read). Read what is left first.
+        if isinstance(request, socket.socket):
+            _linger(request)
+        super().shutdown_request(request)
+
+
+def _linger(conn: socket.socket) -> None:
+    """Stop writing to *conn* and read what the client still sends, for at
+    most :data:`_LINGER` seconds and :data:`_LINGER_BYTES` bytes."""
+    deadline = time.monotonic() + _LINGER
+    left = _LINGER_BYTES
+    try:
+        conn.shutdown(socket.SHUT_WR)
+        while left > 0 and (wait := deadline - time.monotonic()) > 0:
+            conn.settimeout(wait)
+            chunk = conn.recv(min(left, 65536))
+            if not chunk:
+                return
+            left -= len(chunk)
+    except OSError:
+        return
+
+
+def start(state: MapServer, port: int) -> _Server:
+    """Bind *port* or one of the next :data:`PORT_TRIES` (0: any free one)."""
+    last: OSError | None = None
+    for p in [port] if port == 0 else range(port, port + PORT_TRIES):
+        try:
+            return _Server(p, state)
+        except OSError as exc:
+            last = exc
+    raise OSError(f"no free port from {port}: {last}")
+
+
+def _watch(server: _Server) -> None:
+    while not server.stopping.wait(1):
+        server.map.reload_if_changed()
+
+
+def _serving(state: dict[str, Any]) -> bool:
+    """Whether the server *state* records still answers, as itself."""
+    if not isinstance(state.get("port"), int):
+        return False
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{state.get('port')}/api/status",
+        headers={"X-Floorplan-Token": str(state.get("token"))},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as res:
+            return bool(json.loads(res.read()).get("pid") == state.get("pid"))
+    except (OSError, ValueError):
+        return False
+
+
+def stop(out: Path) -> str:
+    """Stop the server recorded in ``<out>/.cache/server.json``, once it
+    answers as that server (a stale record's pid may be another process)."""
+    state = saved.read_json(out / STATE)
+    stopped = False
+    if (
+        isinstance(state, dict)
+        and isinstance(state.get("pid"), int)
+        and _serving(state)
+    ):
+        try:
+            os.kill(state["pid"], signal.SIGTERM)
+            stopped = True
+        except OSError:
+            pass
+    (out / STATE).unlink(missing_ok=True)
+    if stopped and isinstance(state, dict):
+        return f"stopped the map server ({state.get('url')})"
+    return "the map server was not running"
+
+
+def _interrupt(signum: int, frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
+def serve(
+    state: MapServer, port: int, open_browser: bool, ready: Callable[[str], None]
+) -> None:
+    """Serve until interrupted, rebuilding the page when graph.json changes."""
+    server = start(state, port)
+    url = f"http://127.0.0.1:{state.port}"
+    saved.write_json(
+        state.out / STATE,
+        {
+            "pid": os.getpid(),
+            "port": state.port,
+            "url": url,
+            "token": state.token,
+            "startedAt": _now(),
+        },
+    )
+    if threading.current_thread() is threading.main_thread():
+        # --stop sends SIGTERM: stop the way Ctrl-C does, CLIs included
+        signal.signal(signal.SIGTERM, _interrupt)
+    threading.Thread(target=_watch, args=(server,), daemon=True).start()
+    ready(url)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stopping.set()
+        state.cancel(everything=True)
+        server.server_close()
+        current = saved.read_json(state.out / STATE)
+        if isinstance(current, dict) and current.get("pid") == os.getpid():
+            (state.out / STATE).unlink(missing_ok=True)

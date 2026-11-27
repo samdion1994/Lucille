@@ -1,0 +1,171 @@
+"""``lucille scan <repo> [--db FILE] [--incremental] [--jobs N] [--suffix-only]
+[--no-progress]``: the scanner's command line."""
+
+from __future__ import annotations
+
+import argparse
+import sqlite3
+import sys
+from collections import Counter
+from pathlib import Path
+
+from lucille.scan.entry_points import KINDS as ENTRY_KINDS
+from lucille.scan.model import RESOLUTIONS, ScanSummary
+from lucille.scan.nearest import TIE
+from lucille.scan.progress import ProgressLine
+from lucille.scan.runner import scan_repository
+
+DEFAULT_DB = "lucille-connections.db"
+
+
+def _parser(prog: str) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description=(
+            "Scan a repository's COBOL, copybooks, JCL, PL/I, assembler, REXX "
+            "and definition members (CSD, BMS, DDL, DBD, PSB) and write the "
+            "connections between them (calls, includes, executes, datasets, "
+            "tables, files, IMS segments) to a SQLite database, rebuilt from "
+            "scratch unless --incremental."
+        ),
+    )
+    parser.add_argument("repo", help="the repository (a directory) to scan")
+    parser.add_argument(
+        "--db",
+        default=DEFAULT_DB,
+        metavar="FILE",
+        help=f"the database to write (default: ./{DEFAULT_DB}); replaced if it exists",
+    )
+    parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help=(
+            "reuse the existing database's extraction of unchanged files and "
+            "re-extract only changed and new ones (a full rebuild when there "
+            "is no database or it has another schema version)"
+        ),
+    )
+    parser.add_argument(
+        "--suffix-only",
+        action="store_true",
+        help=(
+            "scan only files with a known suffix (.cbl, .cpy, .jcl, ...); by "
+            "default a file without an extension is scanned when its content "
+            "is COBOL, a copybook, JCL, PL/I, assembler or REXX"
+        ),
+    )
+    parser.add_argument(
+        "--no-progress",
+        action="store_true",
+        help=(
+            "do not show the percent-complete line on stderr (shown by "
+            "default: in place on a terminal, every 10%% elsewhere)"
+        ),
+    )
+    parser.add_argument(
+        "--jobs",
+        type=_positive,
+        default=None,
+        metavar="N",
+        help=(
+            "worker processes extracting files (default: one per CPU, at most "
+            "16; 1 extracts in the scanning process)"
+        ),
+    )
+    return parser
+
+
+def _positive(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
+    return number
+
+
+def _counts(counter: Counter[str], order: tuple[str, ...] = ()) -> str:
+    keys = [k for k in order if counter[k]] + sorted(
+        k for k in counter if k not in order
+    )
+    return ", ".join(f"{k} {counter[k]}" for k in keys)
+
+
+def _mode(summary: ScanSummary) -> str:
+    detail = summary.detail
+    if summary.mode != "incremental":
+        fallback = detail.get("fallback")
+        return f"rebuild ({fallback})" if fallback else "rebuild"
+    return (
+        f"incremental ({detail.get('reused', 0)} reused, "
+        f"{detail.get('extracted', 0)} extracted, {detail.get('deleted', 0)} deleted)"
+    )
+
+
+def format_summary(summary: ScanSummary) -> str:
+    """The short report printed when a scan ends."""
+    connections = summary.connections
+    by_resolution = _counts(summary.by_resolution, RESOLUTIONS)
+    lines = [
+        f"scanned {len(summary.files)} files in {summary.repo_root} "
+        f"({summary.seconds:.1f}s): {_counts(summary.files_by_kind)}",
+        f"mode: {_mode(summary)}",
+        f"connections: {len(connections)} ({by_resolution})",
+        f"  by type: {_counts(summary.by_type)}",
+    ]
+    stored = summary.entry_points
+    if summary.flows_error:
+        lines.append(f"entry points: not stored ({summary.flows_error})")
+    else:
+        lines.append(
+            f"entry points: {sum(stored.values())}"
+            + (f" ({_counts(Counter(stored), ENTRY_KINDS)})" if stored else "")
+        )
+    ambiguous = summary.ambiguous
+    if ambiguous:
+        ties = sum(1 for c in ambiguous if c.detail.get("candidate_choice") == TIE)
+        lines.append(
+            f"ambiguous names: {len(ambiguous)} connections chose among several "
+            f"files, nearest first ({ties} equally near: first by path); "
+            "see detail.candidates"
+        )
+    failed = summary.failed
+    if failed:
+        lines.append(f"failed files: {len(failed)}")
+        lines.extend(f"  {f.path}: {f.error}" for f in failed[:10])
+        if len(failed) > 10:
+            lines.append(f"  ... and {len(failed) - 10} more (files.parse_status)")
+    lines.append(f"database: {summary.db_path}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None, prog: str = "lucille scan") -> int:
+    """Run ``lucille scan``; 0 when the database was written, 2 for a usage
+    error or a database that cannot be written."""
+    try:
+        args = _parser(prog).parse_args(argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    repo = Path(args.repo)
+    if not repo.is_dir():
+        print(f"{prog}: error: {repo} is not a directory", file=sys.stderr)
+        return 2
+    line = None if args.no_progress else ProgressLine(prog=prog)
+    try:
+        summary = scan_repository(
+            repo,
+            args.db,
+            incremental=args.incremental,
+            jobs=args.jobs,
+            sniff_extensionless=not args.suffix_only,
+            progress=line,
+        )
+    except (OSError, sqlite3.Error) as exc:
+        print(f"{prog}: error: cannot write {args.db}: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if line is not None:
+            line.close()
+    print(format_summary(summary))
+    return 0

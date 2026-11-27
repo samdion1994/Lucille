@@ -1,5 +1,5 @@
 {
-  "description": "Before Claude starts on a prompt that names COBOL fields, datasets or programs, run the zlens command that answers it and hand over its output; after Claude edits a COBOL program, copybook or JCL member, run `zlens cobol check edits` and hand back every reference the edit broke.",
+  "description": "Before Claude starts on a prompt that names COBOL fields, datasets or programs, run the lucille command that answers it and hand over its output; after Claude edits a COBOL program, copybook or JCL member, run `lucille cobol check edits` and hand back every reference the edit broke.",
   "hooks": {
     "PostToolUse": [
       {

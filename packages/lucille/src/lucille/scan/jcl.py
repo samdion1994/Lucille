@@ -1,0 +1,686 @@
+"""Connections out of JCL jobs and PROCs.
+
+A job yields ``executes`` for each EXEC PGM (0.95), ``includes`` for each
+EXEC of a PROC (0.9) and each ``INCLUDE MEMBER=`` (0.9), ``executes`` for the
+programs inside the PROCs it runs once they are expanded (0.9, tagged
+``via``), and ``depends_on_dataset`` / ``creates_dataset`` for the datasets
+its DD statements name (0.8); a SYSIN or SYSTSIN DD naming a dataset is also
+a ``reads_file`` (0.8), as the backend's control-card rule. The program a TSO batch step runs (``RUN
+PROGRAM(x)`` or ``CALL x`` in SYSTSIN or PARM), an IMS region runs (the
+second PARM field of DFSRRC00) or BPXBATCH runs (``PGM x``) is a further
+``executes`` of a program (0.7); a REXX exec a TSO batch step runs (``%x``,
+``EX lib(x)``) or IRXJCL runs (the first PARM word) is one of an ``exec``.
+A PROC member yields the same for its own steps, with its symbolic
+parameters at their defaults. A job step that runs DFHCSDUP with in-stream
+SYSIN yields the rows a CSD member gives (``lucille.scan.defs``): its
+transactions and CICS files, defined in the job's file.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from lucille.jcl import api as jcl_api
+from lucille.scan import defs
+from lucille.scan.jcl_datasets import (
+    dataset_connections,
+    heuristic_file_rows,
+    symbol_text,
+)
+from lucille.scan.model import (
+    ACCESSES_DATABASE,
+    DEPENDS_ON_DATASET,
+    EXECUTES,
+    EXTERNAL,
+    INCLUDES,
+    RESOLVED,
+    SYSTEM,
+    UNRESOLVED,
+    Connection,
+)
+
+logger = logging.getLogger(__name__)
+
+REXX_BATCH = frozenset({"IRXJCL"})
+_MEMBER_NAME = re.compile(r"^[A-Z@#$][A-Z0-9@#$]{0,7}$")
+_PROC_OR_EXEC = re.compile(r"^//\S*\s+(?:PROC|EXEC)\b", re.MULTILINE)
+_DSN_SYSTEM = re.compile(r"\bDSN\s+SYSTEM\s*\(\s*([A-Z0-9@#$]+)\s*\)", re.IGNORECASE)
+#: The job wrapped around a PROC member to expand it with its defaults.
+_WRAPPER = "ZLSCAN"
+#: The PROC statement a cataloged PROC member may leave out.
+_PROC_STATEMENT = re.compile(r"^//(?!\*)\S*\s+PROC\b", re.MULTILINE)
+_JCL_NAME = re.compile(r"^[A-Z@#$][A-Z0-9@#$]{0,7}$")
+_STAND_IN_PROC = "ZLPROC"
+#: A member in a dataset name: ``LOAD(PGMA)``.
+_DSN_MEMBER = re.compile(r"\(([A-Z@#$][A-Z0-9@#$]{0,7})\)$")
+#: PROC defaults that are null: ``//P PROC HLQ=`` or ``HLQ=''``.
+_NULL_DEFAULTS = (None, "", "''")
+#: What a null PROC default stands as during expansion (see
+#: :func:`_marked_null_defaults`): no ``&``, so nothing substitutes it again.
+_NULL_MARK = re.compile("\x1a([A-Z0-9@#$]+)\x1a")
+#: A dataset name and its member (or generation), if any.
+_DSN_SHAPE = re.compile(r"([^()]+)(\([^()]*\))?")
+
+
+class _KeepSymbols(jcl_api.SystemSymbolProvider):
+    """Answers every symbol nothing else defines with the symbol itself, so
+    a scan keeps ``&SYSUID`` or an undefined ``&HLQ`` as written rather than
+    blanking it or inventing a value (``TESTUSER``)."""
+
+    def get_symbol(self, symbol_name: str) -> str | None:
+        return f"&{symbol_name.upper()}"
+
+
+_KEEP_SYMBOLS = _KeepSymbols()
+
+
+@dataclass
+class JclExtract:
+    """What a JCL member is, what it is called and what it connects to."""
+
+    kind: str
+    name: str
+    names: list[str]
+    connections: list[Connection] = field(default_factory=list)
+    warning: str | None = None
+    #: The PROC names its expansion looked up outside the member (in-stream
+    #: ones excluded): what its incremental-scan context covers.
+    reads: list[str] = field(default_factory=list)
+    #: What its in-stream DFHCSDUP decks define (transactions, CICS files).
+    defines: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _parse(text: str) -> tuple[jcl_api.Job, list[jcl_api.SkippedStatement]]:
+    """The job in *text*, past the statements the parser rejects (the JCL
+    parser would otherwise stop at the first and cost every other step)."""
+    return jcl_api.parse_jcl_recovering(text, enable_external_procs=False)
+
+
+def _skipped_warning(skipped: Sequence[jcl_api.SkippedStatement]) -> str | None:
+    if not skipped:
+        return None
+    more = f" (and {len(skipped) - 1} more)" if len(skipped) > 1 else ""
+    return f"skipped a statement the parser rejected: {skipped[0].error}{more}"
+
+
+def classify(text: str) -> str:
+    """``job``, ``proc`` or ``member`` (an INCLUDE member or a fragment
+    without EXEC or PROC statements)."""
+    found = jcl_api.detect_file_type_from_content(text)
+    if found is jcl_api.FileType.JCL:
+        return "job"
+    if found is jcl_api.FileType.PROC and _PROC_OR_EXEC.search(text):
+        return "proc"
+    return "member"
+
+
+def proc_name(text: str, stem: str) -> str:
+    """The name on the PROC statement of a PROC member (else *stem*)."""
+    try:
+        job, _skipped = _parse(text)
+    except Exception:  # the member name is the fallback
+        logger.debug("cannot parse PROC member %s", stem, exc_info=True)
+        return stem
+    if job.procedures and job.procedures[0].name:
+        return job.procedures[0].name.upper()
+    return stem
+
+
+def jcl_name(name: str) -> str:
+    """*name* when it is a valid JCL name, else a stand-in (a file stem such
+    as ``my-proc`` or ``LONGPROCNAME`` cannot be EXEC'd)."""
+    return name if _JCL_NAME.match(name) else _STAND_IN_PROC
+
+
+def proc_member_text(text: str, stem: str) -> tuple[str, int]:
+    """The PROC member *text* with a PROC statement, and the number of lines
+    added for it: in a cataloged procedure library the statement is
+    optional, but the parser needs it."""
+    if _PROC_STATEMENT.search(text):
+        return text, 0
+    return f"//{jcl_name(stem)} PROC\n{text}", 1
+
+
+def _shift_lines(steps: Sequence[Any], offset: int) -> None:
+    for step in jcl_api.iter_execution_steps(list(steps)):
+        if step.line_number:
+            step.line_number += offset
+        for dd in step.dd_statements:
+            if dd.line_number:
+                dd.line_number += offset
+
+
+def _unique_step_names(steps: Sequence[Any]) -> None:
+    """Name every step uniquely, so rows, PROC expansions and the dataset
+    join of one step never merge with another's: an unnamed step becomes
+    ``@<line>``, a repeated name ``<name>@<line>``."""
+    seen: set[str] = set()
+    for index, step in enumerate(jcl_api.iter_execution_steps(list(steps))):
+        name = (step.name or "").upper()
+        if not name or name in seen:
+            name = f"{name}@{step.line_number or index + 1}"
+            step.name = name
+        seen.add(name)
+
+
+class _ScanLoader(jcl_api.ChainedProcLoader):
+    """Finds PROCs in-stream, then among the scanned members, then among the
+    bundled IBM ones; records where each came from (``origins``). A PROC
+    found nowhere expands to nothing, so the rest of the job still expands."""
+
+    def __init__(
+        self, inline: Sequence[jcl_api.Procedure], scanned: Mapping[str, str]
+    ) -> None:
+        super().__init__(
+            [
+                ("instream", jcl_api.InlineProcedureLoader(list(inline))),
+                ("resolved", jcl_api.DictProcedureLoader(dict(scanned))),
+                ("builtin", jcl_api.create_builtin_proc_loader()),
+            ],
+            missing=True,
+        )
+
+    def reads(self) -> list[str]:
+        """The PROC names looked up beyond the in-stream ones."""
+        return sorted(k for k, origin in self.origins.items() if origin != "instream")
+
+    def load_procedure(
+        self, name: str, libraries: Sequence[str] | None = None
+    ) -> jcl_api.Procedure | None:
+        proc = super().load_procedure(name, libraries)
+        return None if proc is None else _marked_null_defaults(proc)
+
+
+def _marked_null_defaults(proc: jcl_api.Procedure) -> jcl_api.Procedure:
+    """*proc* with each null symbolic default (``HLQ=``) replaced by a marker
+    (:data:`_NULL_MARK`), so the default still outranks a SET or a calling
+    PROC's value and :func:`_scrub_null_marks` decides afterwards where the
+    null goes."""
+    params = proc.parameters or {}
+    if not any(v in _NULL_DEFAULTS for v in params.values()):
+        return proc
+    marked = {
+        k: (f"\x1a{k.upper()}\x1a" if v in _NULL_DEFAULTS else v)
+        for k, v in params.items()
+    }
+    return dataclasses.replace(proc, parameters=marked)
+
+
+def _valid_dsn(dsn: str) -> bool:
+    """Whether *dsn* has no empty qualifier and no empty member."""
+    found = _DSN_SHAPE.fullmatch(dsn)
+    if found is None:
+        return False
+    base, member = found.group(1), found.group(2)
+    return all(base.split(".")) and member != "()"
+
+
+def _fill_null(dsn: str) -> str:
+    """*dsn* with its null markers substituted by the null string, unless
+    that leaves an invalid name, where the symbols are kept as written:
+    ``IMS.&SYS2.PROCLIB`` reads ``IMS.PROCLIB``, ``&HLQ..CBL`` stays."""
+    filled = _NULL_MARK.sub("", dsn)
+    if _valid_dsn(filled):
+        return filled
+    # Expansion took the symbol's delimiting period with it: give it back.
+    return _NULL_MARK.sub(lambda m: f"&{m.group(1)}.", dsn)
+
+
+def _scrub(value: Any, dsn: bool = False) -> Any:
+    """*value* (a string, or a list or dict of them) with its null markers
+    substituted: in a dataset name by :func:`_fill_null`, elsewhere by the
+    null string, as JCL does."""
+    if isinstance(value, str):
+        if "\x1a" not in value:
+            return value
+        return _fill_null(value) if dsn else _NULL_MARK.sub("", value)
+    if isinstance(value, list):
+        return [_scrub(v, dsn) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub(v, dsn or k in ("DSN", "DSNAME")) for k, v in value.items()}
+    return value
+
+
+def _scrub_null_marks(steps: Iterable[Any]) -> None:
+    """Substitute the null PROC defaults left as markers in the expanded
+    steps: their program, parameters and DDs."""
+    for step in steps:
+        step.program = _scrub(step.program)
+        step.parameters = _scrub(step.parameters)
+        for dd in step.dd_statements:
+            dd.dataset_name = _scrub(dd.dataset_name, dsn=True)
+            dd.parameters = _scrub(dd.parameters)
+
+
+def _explode(job: jcl_api.Job, loader: _ScanLoader) -> tuple[list[Any], str | None]:
+    try:
+        exploded = jcl_api.explode_job(job, loader, system_provider=_KEEP_SYMBOLS)
+    except Exception as exc:  # reported as a warning on the file
+        return [], f"PROC expansion failed: {type(exc).__name__}: {exc}"
+    steps = list(jcl_api.iter_execution_steps(exploded.steps))
+    _scrub_null_marks(s for s in steps if s.is_exploded)
+    return steps, None
+
+
+def _launched(step: Any) -> Iterable[tuple[str, str, dict[str, Any]]]:
+    """What a launcher step runs (``lucille.jcl.api.step_launched_programs``):
+    a TSO batch step's ``RUN PROGRAM(x)`` / ``CALL x`` a program and ``%x``
+    / ``EX lib(x)`` a REXX exec or CLIST, an IMS batch region's PARM
+    program, BPXBATCH's ``PGM x``."""
+    program = (step.program or "").upper()
+    for launched in jcl_api.step_launched_programs(step):
+        if launched.via == "PGM" and not _MEMBER_NAME.match(launched.name):
+            continue  # not a member name (the last part of an HFS path may be)
+        if launched.via == "PARM" and launched.name.startswith("&"):
+            continue  # an unresolved symbol
+        detail: dict[str, Any]
+        if launched.via == "PARM":
+            detail = {"via": f"{program} PARM", "region": launched.region or ""}
+        elif launched.via == "PGM":
+            detail = {"via": "BPXBATCH PGM"}
+        else:
+            detail = {"via": f"IKJEFT01 {launched.via}"}
+        if launched.psb:
+            detail["psb"] = launched.psb
+        yield launched.name, launched.kind, detail
+
+
+def _first_parm_word(step: Any) -> str:
+    parm = step.parameters.get("PARM") or ""
+    if isinstance(parm, list | tuple):
+        parm = " ".join(str(part) for part in parm)
+    words = str(parm).strip("'\" ").split()
+    return words[0].upper() if words else ""
+
+
+def _inner_programs(step: Any) -> Iterable[tuple[str, str, dict[str, Any]]]:
+    """``(name, target kind, detail)`` of what a utility step runs on the
+    step's behalf."""
+    program = (step.program or "").upper()
+    if program in jcl_api.LAUNCHERS:
+        yield from _launched(step)
+    elif program in REXX_BATCH:
+        name = _first_parm_word(step)
+        if _MEMBER_NAME.match(name):
+            yield name, "exec", {"via": "IRXJCL PARM"}
+
+
+def _db2_subsystems(
+    step: Any, source: str, source_kind: str, line: int | None, step_name: str
+) -> list[Connection]:
+    """``accesses_database`` for each ``DSN SYSTEM(x)`` in a TSO batch step's
+    in-stream SYSTSIN: the DB2 subsystem the step connects to."""
+    if (step.program or "").upper() not in jcl_api.TSO_LAUNCHERS:
+        return []
+    found: dict[str, Connection] = {}
+    for dd in step.dd_statements:
+        if (dd.name or "").upper() != "SYSTSIN" or not dd.inline_data:
+            continue
+        for match in _DSN_SYSTEM.finditer(dd.inline_data):
+            name = match.group(1).upper()
+            found.setdefault(
+                name,
+                Connection(
+                    source,
+                    source_kind,
+                    ACCESSES_DATABASE,
+                    name,
+                    "database",
+                    0.8,
+                    line,
+                    {"subsystem": name, "step": step_name, "via": "DSN SYSTEM"},
+                    resolution=SYSTEM,
+                ),
+            )
+    return list(found.values())
+
+
+def _backward_ref_row(
+    program: str, step: Any, earlier: Sequence[Any], row: Connection
+) -> list[Connection]:
+    """``EXEC PGM=*.LKED.SYSLMOD`` runs the module an earlier step's DD
+    names (``jcl_api.resolve_backward_reference``, which follows a DD whose
+    DSN is itself a backward reference): an ``executes`` of its member when
+    the dataset names one, else a ``depends_on_dataset`` on the library.
+    When no earlier step has that DD the row keeps the reference as its
+    target (left unresolved)."""
+    found = jcl_api.resolve_backward_reference(program, step, earlier)
+    if found is None:
+        row.detail["program_ref"] = program
+        return [row]
+    ddname, dsn = found.ddname, symbol_text(found.dataset)
+    row.detail.update(program_ref=program, ddname=ddname, dataset=dsn)
+    member = _DSN_MEMBER.search(dsn)
+    if member:
+        row.target_name = member.group(1)
+        return [row]
+    row.type, row.target_name, row.target_kind = DEPENDS_ON_DATASET, dsn, "dataset"
+    row.resolution = EXTERNAL
+    if dsn.startswith("&&"):
+        row.detail["temporary"] = True
+    return [row]
+
+
+def step_connections(
+    step: Any,
+    source: str,
+    source_kind: str,
+    confidence: float,
+    line: int | None,
+    base: dict[str, Any],
+    *,
+    expanded: bool = False,
+    earlier: Sequence[Any] = (),
+) -> list[Connection]:
+    """``executes`` for the program *step* runs (and those it runs for it)
+    plus its dataset rows. An *expanded* step came out of a PROC in another
+    member: its rows are all at *line* (the EXEC), never at the PROC's
+    lines. *earlier* are the steps before it, for a backward reference."""
+    rows: list[Connection] = []
+    program = symbol_text((step.program or "").strip().upper())
+    if program.startswith("*."):
+        detail = {**base, "step": base.get("step", step.name)}
+        row = Connection(
+            source, source_kind, EXECUTES, program, "program", confidence, line, detail
+        )
+        rows.extend(_backward_ref_row(program, step, earlier, row))
+    elif program:
+        detail = {**base, "step": base.get("step", step.name)}
+        resolution = None
+        if "&" in program:
+            detail["symbolic"] = True
+            resolution = UNRESOLVED
+        rows.append(
+            Connection(
+                source,
+                source_kind,
+                EXECUTES,
+                program,
+                "program",
+                confidence,
+                line,
+                detail,
+                resolution=resolution,
+            )
+        )
+        for inner, inner_kind, extra in _inner_programs(step):
+            rows.append(
+                Connection(
+                    source,
+                    source_kind,
+                    EXECUTES,
+                    inner,
+                    inner_kind,
+                    0.7,
+                    line,
+                    {**detail, **extra},
+                )
+            )
+    dd_line = line if expanded else None
+    dd_base = {**base, "step": base.get("step", step.name)}
+    rows.extend(_db2_subsystems(step, source, source_kind, line, dd_base["step"]))
+    rows.extend(dataset_connections(step, source, source_kind, dd_line, dd_base))
+    return rows
+
+
+def _proc_call(
+    step: Any, source: str, source_kind: str, rel: str, inline: set[str]
+) -> Connection:
+    target = step.procedure.strip().upper()
+    detail: dict[str, Any] = {"is_proc_target": True, "step": step.name}
+    conn = Connection(
+        source,
+        source_kind,
+        INCLUDES,
+        target,
+        "proc",
+        0.9,
+        step.line_number or None,
+        detail,
+    )
+    if target in inline:
+        detail["instream"] = True
+        conn.resolution, conn.target_path = RESOLVED, rel
+    return conn
+
+
+def _expanded_rows(
+    steps: Iterable[Any],
+    source: str,
+    source_kind: str,
+    calls: Mapping[str, tuple[str, int | None]],
+    origins: Mapping[str, str],
+) -> list[Connection]:
+    """Rows for the steps expanded out of PROCs, credited to the EXEC PROC
+    step (its line, ``via`` where the PROC came from)."""
+    rows: list[Connection] = []
+    earlier: list[Any] = []
+    for step in steps:
+        top = (step.original_proc_call or "").split(".")[0]
+        if step.is_exploded and top in calls:
+            proc, line = calls[top]
+            base = {
+                "step": step.name,
+                "proc": proc,
+                "via": f"via_{origins.get(proc, 'missing')}_proc",
+            }
+            rows.extend(
+                step_connections(
+                    step,
+                    source,
+                    source_kind,
+                    0.9,
+                    line,
+                    base,
+                    expanded=True,
+                    earlier=earlier,
+                )
+            )
+        earlier.append(step)
+    return rows
+
+
+def _unexpanded_overrides(
+    job: jcl_api.Job, name: str, origins: Mapping[str, str], failed: bool
+) -> list[Connection]:
+    """The DDs coded on the EXEC of a PROC that did not expand: all that is
+    known of the datasets that step uses."""
+    rows: list[Connection] = []
+    for step in jcl_api.iter_execution_steps(job.steps):
+        proc = (step.procedure or "").upper()
+        if proc and (failed or origins.get(proc) == "missing"):
+            base = {"step": step.name, "proc": proc}
+            rows.extend(dataset_connections(step, name, "job", None, base))
+    return rows
+
+
+def _steps_before(
+    step: Any, expanded: Sequence[Any], coded: Sequence[Any]
+) -> Sequence[Any]:
+    """The steps that run before the job's own *step*, PROC steps expanded
+    (``S1.LKED``, which a ``PGM=*.S1.LKED.SYSLMOD`` names); the *coded*
+    steps when the expansion failed."""
+    for index, other in enumerate(expanded):
+        if not other.is_exploded and other.name == step.name:
+            return expanded[:index]
+    return coded
+
+
+def _joblib_rows(job: jcl_api.Job, name: str) -> list[Connection]:
+    """The JOBLIB concatenation's datasets: the job's load libraries, coded
+    before its first step and so in none."""
+    if not job.joblib_dds:
+        return []
+    holder = jcl_api.Step(name="JOBLIB", dd_statements=list(job.joblib_dds))
+    return dataset_connections(holder, name, "job", None, {"job_level": True})
+
+
+def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> JclExtract:
+    """Parse the job in *text* and list its connections. *procs* maps the
+    scanned PROC members' names to their text."""
+    job, skipped = _parse(text)
+    _unique_step_names(job.steps)
+    name = (job.name or stem).upper()
+    out = JclExtract("job", name, [name] if name == stem else [name, stem])
+    inline = {p.name.upper() for p in job.procedures if p.name}
+    loader = _ScanLoader(job.procedures, procs)
+    expanded, failure = _explode(job, loader)
+    out.warning = failure or _skipped_warning(skipped)
+    calls: dict[str, tuple[str, int | None]] = {}
+    out.connections.extend(_joblib_rows(job, name))
+    earlier: list[Any] = []
+    for step in jcl_api.iter_execution_steps(job.steps):
+        line = step.line_number or None
+        if step.procedure:
+            out.connections.append(_proc_call(step, name, "job", rel, inline))
+            calls[step.name or ""] = (step.procedure.upper(), line)
+        else:
+            before = _steps_before(step, expanded, earlier)
+            out.connections.extend(
+                step_connections(step, name, "job", 0.95, line, {}, earlier=before)
+            )
+        earlier.append(step)
+    out.connections.extend(_expanded_rows(expanded, name, "job", calls, loader.origins))
+    out.connections.extend(
+        _unexpanded_overrides(job, name, loader.origins, failure is not None)
+    )
+    out.connections.extend(heuristic_file_rows(job.steps, name, "job"))
+    steps = jcl_api.iter_execution_steps(job.steps)
+    _instream_csd(steps, name, text.splitlines(), out)
+    out.reads = loader.reads()
+    for member in job.includes:
+        out.connections.append(
+            Connection(
+                name,
+                "job",
+                INCLUDES,
+                member.upper(),
+                "include",
+                0.9,
+                None,
+                {"include_member": True},
+            )
+        )
+    return out
+
+
+def _data_start(lines: Sequence[str], dd_line: int) -> int:
+    """The line of the first in-stream record of the DD at *dd_line*: past its
+    ``//`` cards (a continued DD), or the line itself for an implicit SYSIN,
+    whose ``line_number`` is its first record."""
+    line = max(dd_line, 1)
+    while line <= len(lines) and lines[line - 1].startswith("//"):
+        line += 1
+    return line
+
+
+def _instream_csd(
+    steps: Iterable[Any], name: str, lines: Sequence[str], out: JclExtract
+) -> None:
+    """The rows and definitions of each DFHCSDUP step's in-stream SYSIN deck,
+    at their lines in the job. (A DFHCSDUP step a PROC brings is not read.)"""
+    for step in steps:
+        if (step.program or "").strip().upper() != "DFHCSDUP":
+            continue
+        for dd in step.dd_statements:
+            if (dd.name or "").upper() != "SYSIN" or not dd.inline_data:
+                continue
+            found = defs.extract_definitions(dd.inline_data, "csd", name)
+            offset = _data_start(lines, dd.line_number or 0) - 1
+            for conn in found.connections:
+                if conn.line is not None:
+                    conn.line += offset
+                conn.detail["step"] = step.name
+                out.connections.append(conn)
+            for kind, names in found.defines.items():
+                known = out.defines.setdefault(kind, [])
+                known.extend(n for n in names if n not in known)
+
+
+def _proc_step_rows(
+    step: Any,
+    name: str,
+    raw: Mapping[str | None, Any],
+    origins: Mapping[str, str],
+    earlier: Sequence[Any] = (),
+) -> list[Connection]:
+    """Rows for one step of an expanded PROC member (``ZLSCAN.STEP`` for its
+    own steps, ``ZLSCAN.STEP.INNER`` for a nested PROC's)."""
+    parts = (step.name or "").split(".")
+    wrapped = parts[0] == _WRAPPER and len(parts) > 1
+    own = parts[1] if wrapped else step.name
+    coded = raw.get(own)
+    nested = wrapped and len(parts) > 2
+    base: dict[str, Any] = {"step": ".".join(parts[1:]) if wrapped else step.name}
+    if nested:
+        proc = (coded.procedure or "").upper() if coded is not None else ""
+        base.update(proc=proc, via=f"via_{origins.get(proc, 'missing')}_proc")
+    line = (coded.line_number or None) if coded is not None else None
+    rows = step_connections(
+        step,
+        name,
+        "proc",
+        0.9 if nested else 0.95,
+        line,
+        base,
+        expanded=nested,
+        earlier=earlier,
+    )
+    program = symbol_text((step.program or "").upper())
+    coded_program = (
+        symbol_text((coded.program or "").upper()) if coded is not None else ""
+    )
+    if coded_program and coded_program != program:
+        for row in rows:
+            if row.type == EXECUTES and row.target_name == program:
+                row.detail["coded_program"] = coded_program
+    return rows
+
+
+def extract_proc(
+    text: str, rel: str, stem: str, procs: Mapping[str, str]
+) -> JclExtract:
+    """List the connections of the PROC member in *text*, its symbolic
+    parameters at their defaults. A PROC is called by its member name, so
+    that is its name; a different PROC statement label is another."""
+    label = proc_name(text, stem)
+    name = stem
+    out = JclExtract("proc", name, [name] if label == stem else [name, label])
+    source, added = proc_member_text(text, stem)
+    parsed, skipped = _parse(source)
+    procedure = (
+        parsed.procedures[0]
+        if parsed.procedures
+        else jcl_api.Procedure(name=jcl_name(name), steps=list(parsed.steps))
+    )
+    body = procedure.steps
+    _shift_lines(body, -added)
+    _unique_step_names(body)
+    raw = {s.name: s for s in jcl_api.iter_execution_steps(body)}
+    for step in raw.values():
+        if step.procedure:
+            out.connections.append(_proc_call(step, name, "proc", rel, set()))
+    # Expanded under a name of its own: a step calling the PROC named on its
+    # PROC statement (copied from another member) reaches that member.
+    procedure.name = _STAND_IN_PROC
+    wrapper = jcl_api.parse_jcl(
+        f"//{_WRAPPER} JOB\n//{_WRAPPER} EXEC {_STAND_IN_PROC}\n",
+        enable_external_procs=False,
+    )
+    loader = _ScanLoader([procedure], procs)
+    expanded, out.warning = _explode(wrapper, loader)
+    if out.warning:
+        expanded = [s for s in raw.values() if not s.procedure]
+    out.warning = out.warning or _skipped_warning(skipped)
+    for index, step in enumerate(expanded):
+        out.connections.extend(
+            _proc_step_rows(step, name, raw, loader.origins, expanded[:index])
+        )
+    out.connections.extend(heuristic_file_rows(body, name, "proc"))
+    out.reads = loader.reads()
+    return out

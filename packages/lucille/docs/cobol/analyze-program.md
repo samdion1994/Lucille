@@ -1,0 +1,706 @@
+# `lucille cobol analyze`: one program
+
+Analyzers that look at a single program.
+
+[Back to the COBOL index](README.md) · [All commands](../README.md)
+
+## `lucille cobol analyze`
+
+Runs every single-program analyzer and prints a short report with a grade.
+
+```bash
+lucille cobol analyze tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-31:
+
+```cobol
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+           READ IN-FILE INTO WS-REC
+           IF WS-AMT > 100
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "program_name": "WRITER",
+  "score": 2.86,
+  "grade": "A",
+  "parse_error_count": 0,
+  "caveats": [],
+  "weights": {
+    "complexity": 30.0,
+    "redundancy": 30.0,
+    "control_flow": 30.0,
+    "size": 10.0
+  },
+  "components": [
+    {
+      "name": "complexity",
+      "score": 0.0,
+      "weight": 30.0,
+      "findings": [
+        "no procedures exceed the complexity thresholds"
+      ]
+    },
+    {
+      "name": "redundancy",
+      "score": 9.52,
+...
+```
+
+## `lucille cobol analyze dead-code`
+
+Finds paragraphs and sections that nothing can reach.
+
+```bash
+lucille cobol analyze dead-code tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-29:
+
+```cobol
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "dead_code": [],
+  "summary": {
+    "total_procedures": 1,
+    "referenced_procedures": 1,
+    "dead_procedures": 0
+  },
+  "caveats": []
+}
+```
+
+## `lucille cobol analyze unused-variables`
+
+Finds data items that are declared but never used.
+
+```bash
+lucille cobol analyze unused-variables tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
+
+```cobol
+       01  IN-REC.
+           05  IN-ACCT    PIC X(10).
+           05  IN-AMT     PIC 9(7)V99.
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "unused_variables": [
+    {
+      "name": "IN-REC",
+      "level": 1,
+      "section": "FILE",
+      "location": {
+        "line": 11,
+        "column": 1,
+        "length": 1
+      },
+      "from_copybook": false
+    },
+    {
+      "name": "IN-ACCT",
+      "level": 5,
+      "section": "FILE",
+      "location": {
+        "line": 12,
+        "column": 5,
+...
+```
+
+## `lucille cobol analyze program-flow`
+
+Shows the paragraphs of a program and which ones call (`PERFORM`) which.
+
+```bash
+lucille cobol analyze program-flow tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-29:
+
+```cobol
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "program_name": "WRITER",
+  "nodes": [
+    {
+      "name": "MAIN-PARA",
+      "type": "PARAGRAPH",
+      "location": {
+        "line": 28,
+        "column": 1,
+        "length": 1
+      },
+      "is_entry_point": true,
+      "is_exit_point": true,
+      "statement_count": 15,
+      "has_stop_run": true,
+      "exit_statement_kind": "STOP RUN",
+      "exit_statement_location": {
+        "line": 47,
+        "column": 5,
+        "length": 1
+      },
+      "branching": {
+...
+```
+
+## `lucille cobol analyze complexity`
+
+Measures how complex each paragraph is (cyclomatic complexity and similar counts).
+
+```bash
+lucille cobol analyze complexity tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 29-32:
+
+```cobol
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+           READ IN-FILE INTO WS-REC
+           IF WS-AMT > 100
+               COMPUTE WS-FEE = WS-AMT * WS-RATE
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "program_name": "WRITER",
+  "procedures": [
+    {
+      "name": "MAIN-PARA",
+      "type": "PARAGRAPH",
+      "location": {
+        "line": 28,
+        "column": 1,
+        "length": 1
+      },
+      "cyclomatic_complexity": 2,
+      "extended_complexity": 2,
+      "max_nesting_depth": 1,
+      "statement_count": 15,
+      "goto_count": 0,
+      "fan_in": 0,
+      "fan_out": 0,
+      "rating": "LOW"
+    }
+  ],
+  "thresholds": {
+...
+```
+
+## `lucille cobol analyze redundancy`
+
+Combines the dead-code and unused-variable results into one cleanup list.
+
+```bash
+lucille cobol analyze redundancy tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
+
+```cobol
+       01  IN-REC.
+           05  IN-ACCT    PIC X(10).
+           05  IN-AMT     PIC 9(7)V99.
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "program_name": "WRITER",
+  "dead_code": [],
+  "unused_variables": [
+    {
+      "name": "IN-REC",
+      "level": 1,
+      "section": "FILE",
+      "location": {
+        "line": 11,
+        "column": 1,
+        "length": 1
+      },
+      "from_copybook": false
+    },
+    {
+      "name": "IN-ACCT",
+      "level": 5,
+      "section": "FILE",
+      "location": {
+...
+```
+
+## `lucille cobol analyze io-sequence`
+
+Checks that files are opened before they are read or written, and closed afterwards.
+
+```bash
+lucille cobol analyze io-sequence tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 29:
+
+```cobol
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 46:
+
+```cobol
+           CLOSE IN-FILE OUT-FILE
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "has_violations": false,
+  "violation_count": 0,
+  "violations": [],
+  "caveats": []
+}
+```
+
+## `lucille cobol analyze dynamic-calls`
+
+Lists every `CALL` and says whether the target is a literal or a variable.
+
+```bash
+lucille cobol analyze dynamic-calls tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 40:
+
+```cobol
+           CALL 'SUBPGM' USING WS-REC WS-FEE
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "calls": [
+    {
+      "called_program": "SUBPGM",
+      "is_dynamic": false
+    }
+  ],
+  "caveats": []
+}
+```
+
+## `lucille cobol analyze language-env`
+
+Reports use of IBM Language Environment services (`CEE...` calls).
+
+```bash
+lucille cobol analyze language-env tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "uses_intrinsic_functions": false,
+  "uses_language_environment": false,
+  "unique_functions": [],
+  "unique_services": [],
+  "service_categories": [],
+  "intrinsic_usages": [],
+  "le_service_calls": [],
+  "caveats": []
+}
+```
+
+## `lucille cobol analyze ims-dli`
+
+Reports IMS DL/I database calls (`CBLTDLI`, `EXEC DLI`) in a program.
+
+```bash
+lucille cobol analyze ims-dli tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "is_ims_program": false,
+  "entry_points": [],
+  "dli_call_count": 0,
+  "all_segments": [],
+  "dli_calls": [],
+  "caveats": []
+}
+```
+
+## `lucille cobol analyze data-items`
+
+Lists the data items of a program with their level, picture and size.
+
+```bash
+lucille cobol analyze data-items tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 11-13:
+
+```cobol
+       01  IN-REC.
+           05  IN-ACCT    PIC X(10).
+           05  IN-AMT     PIC 9(7)V99.
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "items": [
+    {
+      "name": "IN-REC",
+      "qualified_name": "IN-REC",
+      "level": 1,
+      "is_group": true,
+      "picture": null,
+      "usage": "DISPLAY",
+      "byte_offset": 0,
+      "byte_length": 19,
+      "offset_ambiguous": false,
+      "redefines_chain": [],
+      "occurs": null,
+      "condition_values": [],
+      "parent_qualified_name": null,
+      "condition_ranges": []
+    },
+    {
+      "name": "IN-ACCT",
+      "qualified_name": "IN-REC.IN-ACCT",
+      "level": 5,
+      "is_group": false,
+      "picture": "X(10)",
+...
+```
+
+## `lucille cobol analyze signature`
+
+Shows how a program is called: its `USING` parameters and which ones it never touches.
+
+```bash
+lucille cobol analyze signature tests/cobol/samples/lineage/SUBPGM.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/SUBPGM.cbl`](../../tests/cobol/samples/lineage/SUBPGM.cbl), lines 6-11:
+
+```cobol
+       LINKAGE SECTION.
+       01  LK-REC.
+           05  LK-ACCT    PIC X(10).
+           05  LK-AMT     PIC 9(7)V99.
+       01  LK-FEE         PIC 9(5)V99.
+       PROCEDURE DIVISION USING LK-REC LK-FEE.
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/SUBPGM.cbl",
+  "program_id": "SUBPGM",
+  "signatures": [
+    {
+      "program_id": "SUBPGM",
+      "entry_points": [
+        {
+          "name": "SUBPGM",
+          "kind": "procedure-division",
+          "parameter_count": 2,
+          "parameters": [
+            {
+              "name": "LK-REC",
+              "position": 1,
+              "declared": true,
+              "level": 1,
+              "picture": null,
+              "usage": "DISPLAY",
+              "byte_length": 19,
+              "is_group": true,
+              "occurs": null,
+...
+```
+
+## `lucille cobol analyze xref`
+
+Builds a cross-reference of every name and where it is defined and used.
+
+```bash
+lucille cobol analyze xref tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 24-26:
+
+```cobol
+       01  WS-FEE         PIC 9(5)V99.
+       01  WS-TOTAL       PIC 9(9)V99.
+       01  WS-RATE        PIC 9V99 VALUE 0.10.
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "entries": [
+    {
+      "name": "IN-ACCT",
+      "kind": "data-item",
+      "definition": {
+        "line": 12,
+        "column": 5,
+        "length": 1
+      },
+      "level": 5,
+      "section": "FILE",
+      "reference_count": 0,
+      "references": []
+    },
+    {
+      "name": "IN-AMT",
+      "kind": "data-item",
+      "definition": {
+        "line": 13,
+        "column": 5,
+        "length": 1
+...
+```
+
+## `lucille cobol analyze business-rules`
+
+Extracts the business rules (conditions and calculations) as plain entries.
+
+```bash
+lucille cobol analyze business-rules tests/cobol/samples/lineage/WRITER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-33:
+
+```cobol
+           IF WS-AMT > 100
+               COMPUTE WS-FEE = WS-AMT * WS-RATE
+           END-IF
+```
+
+**Output:**
+
+```json
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "program_id": "WRITER",
+  "program_name": "WRITER",
+  "rules": [
+    {
+      "rule_id": "BR-001",
+      "kind": "decision",
+      "statement": "IF",
+      "procedure": "MAIN-PARA",
+      "section": null,
+      "location": {
+        "line": 31,
+        "column": 5,
+        "length": 1
+      },
+      "condition": "WS-AMT > 100",
+      "formula": null,
+      "branches": [
+        {
+          "label": "THEN",
+          "condition": "WS-AMT > 100",
+          "actions": [
+            {
+              "statement": "COMPUTE",
+              "text": "COMPUTE WS-FEE = WS-AMT * WS-RATE",
+...
+```
+
+## `lucille cobol analyze lineage`
+
+Traces where one field gets its value and where its value goes.
+
+```bash
+lucille cobol analyze lineage tests/cobol/samples/lineage/WRITER.cbl --field WS-FEE
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 31-38:
+
+```cobol
+           IF WS-AMT > 100
+               COMPUTE WS-FEE = WS-AMT * WS-RATE
+           END-IF
+           ADD WS-AMT TO WS-TOTAL
+           MOVE CORRESPONDING WS-REC TO OUT-REC
+           MOVE WS-ACCT TO OUT-ACCT
+           MOVE WS-AMT TO OUT-AMT
+           MOVE WS-FEE TO OUT-FEE
+```
+
+**Output:**
+
+```json
+{
+  "start": [
+    "WRITER:WS-FEE"
+  ],
+  "direction": "forward",
+  "depth": null,
+  "programs": [
+    "WRITER"
+  ],
+  "tables": [
+    "ACCOUNT.BALANCE"
+  ],
+  "datasets": [],
+  "hits": [
+    {
+      "program": null,
+      "field": "ACCOUNT.BALANCE",
+      "node_kind": "table",
+      "derived": true,
+      "confidence": "opaque",
+      "path": [
+        {
+          "program": "WRITER",
+          "node": "call:SUBPGM#2@0+7",
+          "kind": "call",
+          "line": 40,
+...
+```
+
+## `lucille cobol analyze diff`
+
+Compares two versions of a program by behaviour: what changed, not which lines moved.
+
+```bash
+lucille cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/samples/lineage/READER.cbl
+```
+
+**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 2:
+
+```cobol
+       PROGRAM-ID. WRITER.
+```
+
+**Input:** [`tests/cobol/samples/lineage/READER.cbl`](../../tests/cobol/samples/lineage/READER.cbl), line 2:
+
+```cobol
+       PROGRAM-ID. READER.
+```
+
+**Output:**
+
+```json
+{
+  "old_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "new_file": "tests/cobol/samples/lineage/READER.cbl",
+  "old_program": "WRITER",
+  "new_program": "READER",
+  "changes": [
+    {
+      "kind": "data-item-added",
+      "category": "data",
+      "symbol": "FEE-REC",
+      "detail": "data item FEE-REC added to FILE SECTION",
+      "old": null,
+      "new": "FEE-REC",
+      "old_location": null,
+      "new_location": {
+        "line": 14,
+        "column": 1,
+        "length": 1
+      }
+    },
+    {
+      "kind": "data-item-added",
+...
+```
+
+## `lucille cobol analyze le-info`
+
+Shows the call signature of an IBM Language Environment service or COBOL intrinsic function (a built-in reference, no file needed).
+
+```bash
+lucille cobol analyze le-info CEEDAYS
+```
+
+**Output:**
+
+```json
+{
+  "catalog_version": 1,
+  "reference": "z/OS Language Environment Programming Reference (SA38-0683)",
+  "entries": [
+    {
+      "name": "CEEDAYS",
+      "kind": "service",
+      "category": "datetime",
+      "summary": "Convert a character date to a Lilian date",
+      "parameters": [
+        {
+          "name": "input_char_date",
+          "direction": "input",
+          "optional": false,
+          "repeats": false,
+          "description": "The date to convert, matching picture_string.",
+          "type": {
+            "id": "vstring",
+            "declaration": "halfword length + PIC X(n) text",
+            "byte_length": null,
+            "description": "A length-prefixed string: a PIC S9(4) COMP character count followed by the text itself. P...
+            "snippet": "01  LE-STRING.\n    05  LE-STRING-LENGTH  PIC S9(4) COMP.\n    05  LE-STRING-TEXT    PIC X(80)."
+...
+```
+

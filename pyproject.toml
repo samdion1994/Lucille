@@ -1,5 +1,5 @@
 [project]
-name = "zlens-workspace"
+name = "lucille-workspace"
 version = "0"
 requires-python = ">=3.11"
 
@@ -11,7 +11,7 @@ members = ["packages/*"]
 
 # Installable as an empty distribution: pre-commit runs `pip install .` in
 # the hook repository's root before the hooks' additional_dependencies
-# (./packages/zlens), and without a build system pip's setuptools discovery
+# (./packages/lucille), and without a build system pip's setuptools discovery
 # refuses the flat layout (#111). uv never builds it (package = false).
 [build-system]
 requires = ["setuptools>=61"]

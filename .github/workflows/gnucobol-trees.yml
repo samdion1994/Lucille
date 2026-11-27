@@ -1,19 +1,19 @@
 name: gnucobol-trees
 
-# Builds the relocatable GnuCOBOL trees `zlens mock setup` downloads (the
-# native toolchain, zlens.mock.runtime.native_toolchain) and attaches them to
+# Builds the relocatable GnuCOBOL trees `lucille mock setup` downloads (the
+# native toolchain, lucille.mock.runtime.native_toolchain) and attaches them to
 # a GitHub release named after the tag: gnucobol-<version>-<build>, e.g.
 # gnucobol-3.2-1. The release also carries SHA256SUMS and the GnuCOBOL source
 # tarball (the GPL's corresponding source).
 #
 # The SHA-256 of each tree is pinned in
-# packages/zlens/src/zlens/mock/runtime/gnucobol_download.py: after a new
+# packages/lucille/src/lucille/mock/runtime/gnucobol_download.py: after a new
 # build, copy SHA256SUMS from the release into that module's ASSETS and bump
 # RELEASE_TAG. A re-run replaces the assets (--clobber), which changes the
 # Linux tree's hash (a compiled build is not bit-for-bit reproducible), so
-# never re-run a tag a zlens release already pins: cut a new build number.
+# never re-run a tag a lucille release already pins: cut a new build number.
 #
-# Scripts: packages/zlens/scripts/mock/gnucobol/ (ported from the mocky-mock
+# Scripts: packages/lucille/scripts/mock/gnucobol/ (ported from the mocky-mock
 # VS Code extension, which bundles the same trees in its vsix files).
 
 on:
@@ -46,7 +46,7 @@ jobs:
             libdb5.3-dev curl ca-certificates xz-utils
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build the relocatable GnuCOBOL tree
-        run: packages/zlens/scripts/mock/gnucobol/build-linux.sh build
+        run: packages/lucille/scripts/mock/gnucobol/build-linux.sh build
       # A tarball, not the bare tree: upload-artifact drops the execute bit.
       - name: Pack it
         run: |
@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Fetch the GnuCOBOL tree
-        run: packages/zlens/scripts/mock/gnucobol/fetch-windows.sh build
+        run: packages/lucille/scripts/mock/gnucobol/fetch-windows.sh build
       - name: Pack it
         run: |
           tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
@@ -104,7 +104,7 @@ jobs:
           case "$TAG" in gnucobol-*) ;; *) echo "::error::tag $TAG is not gnucobol-*"; exit 1 ;; esac
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --target "$GITHUB_SHA" --latest=false --title "GnuCOBOL trees ($TAG)" \
-            --notes "Relocatable GnuCOBOL trees downloaded by \`zlens mock setup\`. Not a zlens release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
+            --notes "Relocatable GnuCOBOL trees downloaded by \`lucille mock setup\`. Not a lucille release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
       - name: Upload
         run: |
           gh release upload "$TAG" --clobber assets/gnucobol-3.2-linux-x64.tar.gz \

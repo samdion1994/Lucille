@@ -29,11 +29,11 @@ htmlcov/
 *.cover
 *.log
 
-# Local caches written by zlens and its tests
+# Local caches written by lucille and its tests
 .corpus/
 .eval-runs/
 .mockymock/
-.zlens/
+.lucille/
 .cache/
 .benchmarks/
 .superpowers/
@@ -61,8 +61,8 @@ Thumbs.db
 
 .env
 
-# Written at build time (zlens.core.build_fingerprint)
-packages/zlens/src/zlens/_build_info.py
+# Written at build time (lucille.core.build_fingerprint)
+packages/lucille/src/lucille/_build_info.py
 
-# doc examples run from packages/zlens (docs/general/commands.md)
-packages/zlens/*.db
+# doc examples run from packages/lucille (docs/general/commands.md)
+packages/lucille/*.db

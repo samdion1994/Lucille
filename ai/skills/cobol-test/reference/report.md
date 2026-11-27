@@ -1,9 +1,9 @@
-# `zlens mock report` and `zlens mock journal`
+# `lucille mock report` and `lucille mock journal`
 
 ## Writing the report
 
 ```bash
-zlens mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
+lucille mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
     [--execute] [--mutate] [--rerun]            # run now (GnuCOBOL)
     [--run-json R] [--coverage-json C] [--mutation-json M]   # or reuse results
     [--journal FILE] [--scenarios happy|branches|all|none] [--seed N]
@@ -14,13 +14,13 @@ zlens mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
   the same data as JSON (`--json-report PATH` chooses where).
 - Exit code 1 when a test failed or the suite is refused, else 0, so it
   can gate CI.
-- Everything lands in `.zlens/` next to the `.cut`, named
+- Everything lands in `.lucille/` next to the `.cut`, named
   `<cut stem>.<kind>`: `report.html` (default `-o`), `run.json` /
   `coverage.json` / `mutation.json` (saved by `run` and `mutate`, reused by
   `--execute` / `--mutate` while the program, suite and copybooks are
-  unchanged), `journal.jsonl`. `zlens mock clean` removes them; journals are
+  unchanged), `journal.jsonl`. `lucille mock clean` removes them; journals are
   kept unless `--all`.
-- The journal defaults to `.zlens/<cut stem>.journal.jsonl` (an older
+- The journal defaults to `.lucille/<cut stem>.journal.jsonl` (an older
   `<cut stem>.journal.jsonl` next to the `.cut` keeps being used).
 - Without `--execute`/`--run-json`, the run, coverage and verdict steps say
   "not run" instead of guessing; every case stays at L0.
@@ -46,13 +46,13 @@ zlens mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
    console ACCEPT statement: what it touches, its paragraph and line, and
    the tests that MOCK it ("reached but not mocked" and "no test reaches
    it" are the rows to act on).
-6. **Program analysis** -- zlens cobol's view of the program itself: health
+6. **Program analysis** -- lucille cobol's view of the program itself: health
    score (A-F), a call graph coloured by which paragraphs a test reaches,
    per-paragraph complexity, every lint rule's findings, data flow (where
    each field is written and read), the interface (calling signature,
    touchpoints to mock, CRUD, SQL/CICS checks), dead code and duplicates.
    Each panel opens with a sentence saying what it shows. Sections an older
-   zlens cobol cannot produce are named in a note at the top, not silently
+   lucille cobol cannot produce are named in a note at the top, not silently
    left out. Cite it when picking what to test next: an untested
    high-complexity paragraph is the obvious first target.
 7. **Business rules** -- condition/formula, arms, which tests cite it.
@@ -62,7 +62,7 @@ zlens mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
    (environment, understand, rules, analysis, inventory, lint, scenarios, run,
    coverage, mutation, dialect, verdict), each with the equivalent command,
    its summary, details and timing.
-11. **Assistant journal** -- your `zlens mock journal` entries.
+11. **Assistant journal** -- your `lucille mock journal` entries.
 12. **Verification levels** and a **glossary** of the words the page uses.
 
 ## Finding categories and what to do
@@ -88,7 +88,7 @@ zlens mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
 ## Journal entries
 
 ```bash
-zlens mock journal --cut PROGRAM.cut --step <name> --summary "<what and result>" \
+lucille mock journal --cut PROGRAM.cut --step <name> --summary "<what and result>" \
     [--status ok|warn|fail|skipped|info] [--command "<cmd>"] [--decision "<why>"]
 ```
 

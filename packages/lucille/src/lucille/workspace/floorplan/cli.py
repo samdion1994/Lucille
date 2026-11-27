@@ -1,0 +1,420 @@
+"""``lucille floorplan build|describe|query|serve``: map a checkout."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Any
+
+from lucille.scan import api as scan_api
+from lucille.workspace.floorplan import saved
+from lucille.workspace.floorplan.architecture import (
+    ArchitectureError,
+    load_architecture,
+    load_descriptions,
+)
+from lucille.workspace.floorplan.describe import write_worksheets
+from lucille.workspace.floorplan.graph import build_graph
+from lucille.workspace.floorplan.health import cobol_lint
+from lucille.workspace.floorplan.modes import MODES
+from lucille.workspace.floorplan.page import render_page
+from lucille.workspace.floorplan.query import (
+    KINDS,
+    GraphQuery,
+    QueryError,
+    load_graph,
+)
+from lucille.workspace.floorplan.scan_data import ScanData, ScanDataError, load_scan
+from lucille.workspace.floorplan.scan_facts import (
+    ScanError,
+    ScanFacts,
+    add_ids,
+    map_ids,
+)
+
+#: The map folder, at the repository root unless --out names another.
+MAP_DIR = "floorplan"
+#: The scan database kept in the map folder between builds.
+CACHE_DB = Path(".cache") / "scan.db"
+
+
+def _common(verb: argparse.ArgumentParser) -> None:
+    verb.add_argument("repo", help="the repository (a directory) to map")
+    verb.add_argument(
+        "--out",
+        metavar="DIR",
+        help=f"the map folder (default: <repo>/{MAP_DIR}); it ignores itself in git",
+    )
+    verb.add_argument(
+        "--db",
+        metavar="FILE",
+        help="read this `lucille scan` database instead of scanning",
+    )
+    verb.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="do not show the scan's percent-complete line on stderr",
+    )
+
+
+def _parser(prog: str) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description=(
+            "Draw an interactive map of a mainframe checkout: programs, "
+            "copybooks, jobs and definitions grouped into parts, the calls, "
+            "includes and job steps between them, and the tables, datasets "
+            "and IMS databases they use. The viewer is floorplan's "
+            "(github.com/haydenschmitty/floorplan, MIT)."
+        ),
+    )
+    verbs = parser.add_subparsers(dest="verb", metavar="<verb>")
+    build = verbs.add_parser(
+        "build",
+        help="Scan the checkout and write floorplan/index.html and graph.json",
+        description=(
+            "Scan the checkout (incrementally, keeping the database in "
+            "<out>/.cache/scan.db) unless --db names an existing scan, then "
+            "write <out>/graph.json and the self-contained <out>/index.html. "
+            "<out>/architecture.json, when present, names the parts, flows "
+            "and tour; <out>/descriptions/*.json name the members."
+        ),
+    )
+    _common(build)
+    build.add_argument(
+        "--lint",
+        action="store_true",
+        help="also run lucille cobol lint on every COBOL program and show its "
+        "errors and warnings in the map's Health panel",
+    )
+    build.add_argument(
+        "--mode",
+        choices=MODES,
+        help="the mode the map opens in: analyst (business areas, journeys, "
+        "data), developer (members, calls, copybooks, lines) or architect "
+        "(online and batch, shared data, hot spots); default: from "
+        "architecture.json's audience, else analyst. Viewers can switch, and "
+        "the map remembers each viewer's choice",
+    )
+    _common(
+        verbs.add_parser(
+            "describe",
+            help="Write worksheets for naming the members not described yet",
+            description=(
+                "Scan as build does, then write <out>/.cache/worksheets/<part>.md "
+                "(a digest of every member and transaction no "
+                "descriptions/*.json describes yet) and an empty entry for each "
+                "in <out>/descriptions/<part>.json, to fill in and build again."
+            ),
+        )
+    )
+    _query_verb(verbs)
+    _serve_verb(verbs)
+    return parser
+
+
+def _query_verb(verbs: Any) -> None:
+    query = verbs.add_parser(
+        "query",
+        help="Look things up in a built map (what the Ask bar's agent runs)",
+        description=(
+            "Read <map>/graph.json and print JSON: overview; find WORDS "
+            "(parts, members, transactions by name and description); show ID "
+            "(one item, what it uses and what uses it); path FROM TO (the "
+            "shortest chain of calls, copies and data between two items); "
+            "facts NAME... (what the scan database says about a program, job, "
+            "transaction, file, dataset or table: who writes, reads, uses, "
+            "calls, copies or runs it and what it does, with member and line). "
+            "IDs: n:<part>, f:<member path>, r:<n>, or a bare path, part id "
+            "or 'TRAN <id>'."
+        ),
+    )
+    query.add_argument("map", help="the map folder (holding graph.json) or graph.json")
+    query.add_argument("command", choices=("overview", "find", "show", "path", "facts"))
+    query.add_argument("args", nargs="*", help="words, an id, or two ids")
+    query.add_argument(
+        "--kind",
+        type=str.lower,
+        choices=tuple(KINDS),
+        help="find only these (function = symbol; external = parts outside "
+        "the codebase)",
+    )
+    query.add_argument("--limit", type=int, default=15, help="find at most this many")
+    query.add_argument(
+        "--db",
+        metavar="FILE",
+        help="the scan database facts reads (default: <map>/.cache/scan.db)",
+    )
+
+
+def _serve_verb(verbs: Any) -> None:
+    serve = verbs.add_parser(
+        "serve",
+        help="Serve the built map on 127.0.0.1 with its Ask bar",
+        description=(
+            "Serve <out>/index.html's map on 127.0.0.1 with what a file copy "
+            "hides: the Ask bar (questions answered by the Claude Code CLI or "
+            "the GitHub Copilot CLI on your account, read-only, in the "
+            "repository), saved flows, "
+            "dismissing Health issues, Export, mock data, unit-test suites "
+            "generated with the dependencies you pick kept real, and reload "
+            "when the map is built again. Build it first with lucille "
+            "floorplan build."
+        ),
+    )
+    serve.add_argument("repo", help="the repository the map is of")
+    serve.add_argument(
+        "--out", metavar="DIR", help=f"the map folder (default: <repo>/{MAP_DIR})"
+    )
+    serve.add_argument("--port", type=int, default=4378, help="the port (default 4378)")
+    serve.add_argument(
+        "--engine",
+        choices=("auto", "claude", "copilot"),
+        default="auto",
+        help="who answers the Ask bar: claude (Claude Code), copilot (GitHub "
+        "Copilot) or auto (Claude Code if installed, else GitHub Copilot; the "
+        "default)",
+    )
+    serve.add_argument("--model", help="the model the CLI answers with")
+    serve.add_argument(
+        "--db",
+        metavar="FILE",
+        help="the scan database answers are checked against (default: "
+        "<out>/.cache/scan.db, the scan the map was built from)",
+    )
+    serve.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="ask every question again instead of reusing a saved answer to "
+        "the same question on the same map",
+    )
+    serve.add_argument("--claude", metavar="PATH", help="the Claude Code CLI to run")
+    serve.add_argument(
+        "--copilot", metavar="PATH", help="the GitHub Copilot CLI to run"
+    )
+    serve.add_argument(
+        "--no-open", action="store_true", help="do not open the map in a browser"
+    )
+    serve.add_argument(
+        "--stop", action="store_true", help="stop the server serving this map"
+    )
+
+
+def _scan(repo: Path, db: Path, prog: str, progress: bool) -> None:
+    db.parent.mkdir(parents=True, exist_ok=True)
+    line = scan_api.ProgressLine(prog=prog) if progress else None
+    try:
+        scan_api.scan_repository(repo, db, incremental=True, progress=line)
+    finally:
+        if line is not None:
+            line.close()
+
+
+def _write(out: Path, graph: dict[str, Any]) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
+    ignore = out / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("# lucille floorplan output\n*\n", "utf-8")
+    (out / "graph.json").write_text(
+        json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
+    )
+    page = out / "index.html"
+    page.write_text(render_page(graph), "utf-8")
+    return page
+
+
+def _described(items: list[dict[str, Any]]) -> str:
+    return f"{sum(1 for i in items if not i.get('auto'))}/{len(items)}"
+
+
+def _health(graph: dict[str, Any]) -> str:
+    issues = graph["health"]["issues"]
+    counts = {
+        s: sum(1 for i in issues if i["severity"] == s)
+        for s in ("high", "medium", "low")
+    }
+    # the map's Health badge counts what needs attention (high and medium);
+    # low ones are listed apart there, as minor
+    urgent = counts["high"] + counts["medium"]
+    text = f"{urgent} to look at (high {counts['high']}, medium {counts['medium']})"
+    return f"{text}, {counts['low']} minor" if counts["low"] else text
+
+
+def _report(graph: dict[str, Any], page: Path, warnings: list[str]) -> str:
+    nodes, files, routes = graph["nodes"], graph["files"], graph["routes"]
+    top = [n["label"] for n in nodes if n["parent"] is None]
+    lines = [
+        f"parts: {len(top)} ({', '.join(top)}), {len(nodes) - len(top)} smaller",
+        f"files: {len(files)}, links: {len(graph['links'])}, transactions: "
+        f"{len(routes)}, flows: {len(graph['flows'])}",
+        f"descriptions: files {_described(files)}, transactions {_described(routes)}",
+        f"health: {_health(graph)}, screens: {len(graph['screens'])}",
+        f"recent work: {len(graph.get('recent', {}).get('items', []))} card(s)",
+    ]
+    lines += [f"warning: {w}" for w in warnings]
+    return "\n".join([*lines, f"map: {page}"])
+
+
+def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]:
+    repo = Path(args.repo)
+    if not repo.is_dir():
+        raise ScanDataError(f"{repo} is not a directory")
+    out = Path(args.out) if args.out else repo / MAP_DIR
+    db = Path(args.db) if args.db else out / CACHE_DB
+    if not args.db:
+        _scan(repo, db, prog, not args.no_progress)
+    return repo, out, load_scan(db)
+
+
+def _build(args: argparse.Namespace, prog: str) -> str:
+    repo, out, scan = _prepare(args, prog)
+    warnings: list[str] = []
+    found = load_descriptions(out)
+    graph = build_graph(
+        scan,
+        repo,
+        load_architecture(out),
+        found,
+        warnings,
+        lint=cobol_lint if args.lint else None,
+        mode=args.mode,
+    )
+    now = saved.snapshot(scan)
+    saved.add_custom_flows(out, graph, warnings)
+    saved.add_dismissed(out, graph["health"], warnings)
+    saved.add_recent(out, graph, now, warnings)
+    stale = saved.stale_descriptions(out, found.files, now)
+    if stale:
+        more = ", ..." if len(stale) > 5 else ""
+        warnings.append(
+            f"{len(stale)} described member(s) changed since they were described "
+            f"({', '.join(stale[:5])}{more}); lucille floorplan describe lists them "
+            "for review"
+        )
+    page = _write(out, graph)
+    saved.save_snapshot(out, now)
+    return _report(graph, page, warnings)
+
+
+def _describe(args: argparse.Namespace, prog: str) -> str:
+    repo, out, scan = _prepare(args, prog)
+    found = load_descriptions(out)
+    graph = build_graph(scan, repo, load_architecture(out))
+    now = saved.snapshot(scan)
+    stale = saved.stale_descriptions(out, found.files, now)
+    sheets = write_worksheets(graph, scan, found, repo, out, stale)
+    saved.mark_reviewed(out, stale, now)
+    files = sum(len(s.files) for s in sheets)
+    routes = sum(len(s.routes) for s in sheets)
+    review = sum(len(s.review) for s in sheets)
+    if not sheets:
+        return "every file and transaction is described"
+    lines = [
+        f"to describe: {files} files and {routes} transactions in "
+        f"{len(sheets)} worksheets"
+        + (f"; {review} described files changed since, to review" if review else "")
+    ]
+    lines += [
+        f"  {out / '.cache' / 'worksheets' / (s.key + '.md')} -> "
+        f"descriptions/{s.key}.json ({len(s.files) + len(s.routes) + len(s.review)})"
+        for s in sheets
+    ]
+    return "\n".join(lines)
+
+
+def _query(args: argparse.Namespace, prog: str) -> str:
+    graph = load_graph(Path(args.map))
+    if args.command == "facts":
+        result: Any = _facts(graph, Path(args.map), args.db, args.args)
+    else:
+        result = GraphQuery(graph).run(args.command, args.args, args.kind, args.limit)
+    return json.dumps(result, indent=1, ensure_ascii=False)
+
+
+def _facts(
+    graph: dict[str, Any], where: Path, db: str | None, names: list[str]
+) -> list[dict[str, Any]]:
+    """``query facts``: each name's scan facts, with the map's ids."""
+    if not names:
+        raise QueryError("facts needs one or more names")
+    folder = where if where.is_dir() else where.parent
+    try:
+        scan = ScanFacts(Path(db) if db else folder / ".cache" / "scan.db")
+    except ScanError as exc:
+        raise QueryError(str(exc)) from exc
+    try:
+        found = [scan.about(name) for name in names]
+    finally:
+        scan.close()
+    ids = map_ids(graph)
+    for facts in found:
+        add_ids(facts, ids)
+    return found
+
+
+def _serve(args: argparse.Namespace, prog: str) -> str:
+    from lucille.workspace.floorplan import agents, serve
+
+    repo = Path(args.repo)
+    out = Path(args.out) if args.out else repo / MAP_DIR
+    if args.stop:
+        return serve.stop(out)
+    if not (out / "graph.json").is_file():
+        raise ScanDataError(
+            f"no map in {out}: build it first with lucille floorplan build {repo}"
+        )
+    engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
+    db = Path(args.db) if args.db else None
+    state = serve.MapServer(
+        repo, out, cli, args.model, engine, db=db, cache=not args.no_cache
+    )
+    label = agents.LABELS[engine]
+
+    def ready(url: str) -> None:
+        print(f"floorplan: {url}", flush=True)
+        print(
+            f"asking via {label} ({cli[-1]})"
+            if cli
+            else f"{label} not found: the map works, but asking needs it (pass "
+            f"--{engine} PATH if it is installed somewhere unusual, or --engine "
+            "for the other one)",
+            flush=True,
+        )
+
+    serve.serve(state, args.port, not args.no_open, ready)
+    return "stopped"
+
+
+_VERBS = {"build": _build, "describe": _describe, "query": _query, "serve": _serve}
+
+
+def main(argv: list[str] | None = None, prog: str = "lucille floorplan") -> int:
+    """Run ``lucille floorplan``; 0 done, 1 for a query that fails (an unknown
+    id, no graph.json; its JSON says why), 2 for a usage error, an unreadable
+    scan, an invalid architecture.json or descriptions file, or an output
+    folder it cannot write."""
+    parser = _parser(prog)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    if args.verb is None:
+        parser.print_help()
+        return 2
+    verb_prog = f"{prog} {args.verb}"
+    run = _VERBS[args.verb]
+    try:
+        print(run(args, verb_prog))
+    except QueryError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    except ArchitectureError as exc:
+        print(f"{verb_prog}: error: invalid map files:\n{exc}", file=sys.stderr)
+        return 2
+    except (ScanDataError, OSError, sqlite3.Error) as exc:
+        print(f"{verb_prog}: error: {exc}", file=sys.stderr)
+        return 2
+    return 0

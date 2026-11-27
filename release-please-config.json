@@ -4,17 +4,17 @@
   "include-v-in-tag": true,
   "bootstrap-sha": "7a7af8d19acc97afdbb932a1ccb78d229d4f34d4",
   "packages": {
-    "packages/zlens": {
+    "packages/lucille": {
       "release-type": "python",
-      "package-name": "zlens",
-      "component": "zlens",
+      "package-name": "lucille",
+      "component": "lucille",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
-        "src/zlens/__init__.py",
+        "src/lucille/__init__.py",
         {
           "type": "toml",
           "path": "/uv.lock",
-          "jsonpath": "$.package[?(@.name.value=='zlens')].version"
+          "jsonpath": "$.package[?(@.name.value=='lucille')].version"
         },
         {
           "type": "json",

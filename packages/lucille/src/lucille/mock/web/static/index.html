@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lucille mock — dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">{ }</span>
+      <span class="brand-name">lucille mock</span>
+    </div>
+    <div class="poll" id="poll">
+      <span class="poll-dot" id="poll-dot" aria-hidden="true"></span>
+      <span id="poll-text">connecting…</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Overall verdict: the one thing the page exists to answer. -->
+    <section class="banner" id="banner" aria-live="polite">
+      <div class="banner-light" id="banner-light" aria-hidden="true"></div>
+      <div class="banner-copy">
+        <h1 id="banner-title">Checking…</h1>
+        <p id="banner-subtitle">Asking Docker where things stand.</p>
+      </div>
+      <button type="button" class="refresh" id="refresh">Refresh</button>
+    </section>
+
+    <!-- One row per step of ensure_toolchain()'s lifecycle. -->
+    <section class="panel">
+      <h2>Toolchain checks</h2>
+      <ul class="checks" id="checks">
+        <li class="check check--unknown"><span class="check-dot"></span>
+          <div class="check-copy">
+            <span class="check-label">Loading…</span>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="panel meta">
+      <h2>Details</h2>
+      <dl>
+        <div><dt>Image</dt><dd id="meta-image">—</dd></div>
+        <div><dt>Container</dt><dd id="meta-container">—</dd></div>
+        <div><dt>Compiler</dt><dd id="meta-cobc">—</dd></div>
+        <div><dt>Last checked</dt><dd id="meta-checked">—</dd></div>
+      </dl>
+    </section>
+
+    <!-- `lucille mock report` pages found under the reports root. -->
+    <section class="panel" id="reports-panel">
+      <div class="panel-head">
+        <h2>Test results</h2>
+        <span class="panel-note" id="reports-root"></span>
+      </div>
+      <ul class="report-list" id="reports">
+        <li class="empty">Looking for reports…</li>
+      </ul>
+      <div class="viewer" id="viewer" hidden>
+        <div class="viewer-bar">
+          <span class="viewer-title" id="viewer-title"></span>
+          <a id="viewer-open" target="_blank" rel="noopener">Open in a new tab</a>
+        </div>
+        <!-- No allow-same-origin: the report runs its own small script
+             but cannot reach this dashboard's API. -->
+        <iframe id="viewer-frame" title="Test report" sandbox="allow-scripts"></iframe>
+      </div>
+    </section>
+
+    <!-- The cobol-testing skills, per assistant: verify, and install. -->
+    <section class="panel" id="plugin-panel">
+      <div class="panel-head">
+        <h2>Plugin · cobol-testing</h2>
+        <span class="panel-note">Agent skills for Claude Code and GitHub Copilot</span>
+      </div>
+      <div id="plugin-targets"><p class="plugin-verdict">Checking…</p></div>
+      <p class="plugin-message" id="plugin-message" role="status" hidden></p>
+    </section>
+  </main>
+
+  <footer>
+    <span>The toolchain view is read-only: this page never builds, starts, or removes anything. The only thing it writes is the plugin, when you press Install.</span>
+    <code>lucille mock setup</code>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

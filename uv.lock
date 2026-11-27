@@ -10,8 +10,8 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "zlens",
-    "zlens-workspace",
+    "lucille",
+    "lucille-workspace",
 ]
 
 [[package]]
@@ -1448,9 +1448,9 @@ wheels = [
 ]
 
 [[package]]
-name = "zlens"
+name = "lucille"
 version = "1.0.0"
-source = { editable = "packages/zlens" }
+source = { editable = "packages/lucille" }
 
 [package.optional-dependencies]
 mcp = [
@@ -1510,7 +1510,7 @@ dev = [
 ]
 
 [[package]]
-name = "zlens-workspace"
+name = "lucille-workspace"
 version = "0"
 source = { virtual = "." }
 
