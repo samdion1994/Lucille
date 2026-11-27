@@ -10,7 +10,7 @@
     {
       "name": "cobol",
       "source": "./",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye: the cobol-analysis skill (which lucille command answers which question, and how to read its caveats and evidence), the lucille-floorplan skill (an interactive, named map of the checkout), the lucille MCP server (program briefs, callers, record layouts, value reach across job steps, lint), and hooks that run `lu cobol check edits` after every edit to a program, copybook or JCL member and `lu ask` before a prompt that names COBOL fields, datasets or programs (run through uvx, nothing to install but uv).",
       "author": {
         "name": "Samuel Dion"
@@ -71,7 +71,7 @@
     {
       "name": "cobol-testing",
       "source": "./",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "description": "Test COBOL programs with AI: understand a program with lu cobol, build and run a lu mock suite under GnuCOBOL with assertions grounded in its business rules, and get an HTML report of every step and what each test proves.",
       "author": {
         "name": "Samuel Dion"

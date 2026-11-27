@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lucille"
-version = "1.0.0"
+version = "2.0.0"
 description = "Parsers, analyzers and a COBOL unit-test runner for IBM mainframe code: COBOL, JCL, PL/I and HLASM"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -55,6 +55,15 @@ dev = [
     "import-linter==2.17",
     "grimp==3.20",  # tests/test_import_contracts.py imports it directly
 ]
+# The compiler of the one-file binary (scripts/build_executable.sh), pinned so
+# a Nuitka release cannot change the binary with no lucille change (#433):
+# `uv sync --all-packages --locked --group build` at the repository root.
+# zstandard is what `--onefile` compresses the payload with before Python 3.14
+# (3.14 has compression.zstd); without it the payload is stored uncompressed
+# (#484). Named here rather than through `nuitka[onefile]`: Nuitka's sdist
+# computes that extra from the Python that builds its metadata, so a lock
+# made with 3.14 would install no zstandard on the 3.11 the binary build uses.
+build = ["nuitka==4.3.5", "zstandard==0.25.0; python_version < '3.14'"]
 
 [tool.hatch.build.hooks.custom]
 # hatch_build.py: copies ai/skills and the cobol-testing hooks into the build.
