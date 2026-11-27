@@ -124,7 +124,9 @@ worker's session when eight xdist workers first started after a tag
 change). Adoption itself is `_adopt_race_winner()`. If no container
 appears at all, the winner's own create failed after reserving the name,
 which frees it again: the loser runs `docker run` once more, and raises
-only if that second attempt fails too. Any other `docker run` failure still raises
+only if that second attempt fails too. The recreate that replaces a
+stale-image winner gets no such rerun, so a lost race costs at most three
+`docker run`s. Any other `docker run` failure still raises
 `DockerNotAvailableError`.
 
 The stale-image path (step 3's `docker rm -f` + recreate) has the mirror
