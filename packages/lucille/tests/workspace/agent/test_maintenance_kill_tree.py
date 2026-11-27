@@ -4,9 +4,10 @@ current folder and in empty or relative PATH entries."""
 
 from __future__ import annotations
 
-import os
+import ntpath
 import subprocess
 
+from lucille.core.paths import windows_system_program
 from lucille.workspace.agent.tools import maintenance
 
 
@@ -31,10 +32,10 @@ def test_taskkill_is_started_from_system32(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(maintenance.sys, "platform", "win32")
-    monkeypatch.setenv("SystemRoot", os.path.join(os.sep, "Windows"))
     monkeypatch.setattr(maintenance.subprocess, "run", fake_run)
     proc = _FakeProc()
     maintenance._kill_tree(proc)  # type: ignore[arg-type]
-    expected = os.path.join(os.sep, "Windows", "System32", "taskkill.exe")
+    expected = windows_system_program("taskkill")
+    assert ntpath.isabs(expected)
     assert calls == [[expected, "/F", "/T", "/PID", "4242"]]
     assert proc.killed
