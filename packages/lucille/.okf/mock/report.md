@@ -47,7 +47,7 @@ between that case's `START` and `END`. It exists because mock firing
 order cannot be recovered from the execution-trace file — the dispatch
 blocks are splicer-inserted, and the trace's line remap drops inserted
 lines by design. See [cli](cli.md)'s `--trace` and
-design/mock/2026-07-21-debug-trace-design.md.
+the 2026-07-21 debug-trace design note (removed).
 
 **`_RECORD_RE`'s `name` group reuses `dsl.parser._SUBSCRIPTED_NAME`, not a
 bare `\S+`** (fixed 2026-08-04, found by GitHub Copilot's automated review
@@ -68,7 +68,7 @@ attribution. `value` is captured with `.*` (greedy, may be empty), not
 first colon. See [splicer](splicer.md) for the codegen and
 [analysis](analysis.md)'s `stub_expectations.py` /
 `record_rewrite.py` (below) for what consumes `recorded`/`orphan_records`
-afterward, and design/mock/2026-08-04-record-expectations-design.md for the full
+afterward, and the 2026-08-04 record-expectations design note (removed) for the full
 design.
 
 The injector's `__LUCILLE__ ERROR:` line (unmocked boundary reached) is
@@ -207,7 +207,7 @@ drops the events the older version did not record from the new run
 (`_as_version`) and adds a `BaselineComparison.notes` entry per missing
 kind (`notes` in `to_dict()`, `note:` lines in
 the console text).
-Design: design/mock/2026-11-01-baseline-design.md.
+Design: the 2026-11-01 baseline design note (removed).
 
 ## Bug-hunt corrections (2026-10-05)
 
@@ -373,7 +373,7 @@ DISPLAYed `00125,00` as a number and write the golden back with a comma
 compile. `_cmd_run` passes `decimal_point_is_comma(result.ast)`.
 
 Backs `lu mock run --record-expectations` (see [cli](cli.md) and
-design/mock/2026-08-04-record-expectations-design.md). The stage after
+the 2026-08-04 record-expectations design note (removed)). The stage after
 `dsl.stub_expectations.scan_stub_expectations` (see
 [analysis](analysis.md)) and this module's own `parse_stdout`-produced
 `TestSuiteResult`:

@@ -140,7 +140,7 @@ re-downloads or rebuilds.
 ## The universal `lucille.toml` project config (2026-09-16)
 
 `load_config()` now reads **two** files, layered. Design:
-`design/mock/2026-09-16-universal-yaml-config-design.md`.
+the 2026-09-16 universal-yaml-config design note (removed).
 
 1. **`lucille.toml`** / **`lucille.toml`** -- the universal project config the
    whole tool family reads (this CLI, `lu cobol`, the COBOL Analyzer
@@ -294,7 +294,7 @@ loaded config when the CLI flag was left at its argparse default; an
 explicit flag always wins. `--timeout` (run/mutate) is deliberately not
 config-overridable — see the docstring on `_apply_config_to_args` for why.
 
-See `design/mock/2026-09-15-cli-ergonomics-design.md`.
+See the 2026-09-15 cli-ergonomics design note (removed).
 
 **Several suites per program, and `tests/mock/` (2026-10-14):** the sibling
 rule above is now step 2 of `discovery.resolve_program()`'s lookup:
@@ -333,7 +333,7 @@ outside the source root -- and `--name` picks the topic. `--name`
 pairing with the rule that matched, or for one program its suites and
 `newSuitePath`; Docker-free and parse-free, it is what the VS Code
 extension pairs files with. `_programs_by_stem` is `lru_cache`d per
-process. Design: design/mock/2026-10-14-multi-suite-layout-design.md.
+process. Design: the 2026-10-14 multi-suite-layout design note (removed).
 
 **Copybook member-name aliasing (2026-10-29):** a mainframe export
 rarely lands as `GTTLBI0A.cpy`; it is `gttlbi0a.copy`, `DMTREN0A.dcl`,
@@ -393,7 +393,7 @@ cause). A `CopybookNotFoundError` raised by `expand_copybooks` (in
 `_cmd_fixtures`'s own separate `expand_copybooks` calls) gets one
 appended continuation line from `discovery.copybook_not_found_hint()`
 naming both remedies (`--copybook-path`, the config file). See
-`design/mock/2026-09-15-copybook-discovery-defaults-design.md`; the upstream
+the 2026-09-15 copybook-discovery-defaults design note (removed); the upstream
 half (lucille cobol's `suggest_similar_copybooks` no longer suggesting a
 non-copybook file) is `Landparty/cobol-parser`'s own change.
 
@@ -446,7 +446,7 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
    same external behavior). Stops here, propagating the exit code, if
    `generate` itself failed (e.g. a zero-scenario bundle).
 3. `--scenarios branches|all` prints the scenario branch-verification
-   caveat (`design/mock/2026-09-04-scenario-branch-verification.md`) -- a
+   caveat (the 2026-09-04 scenario-branch-verification note (removed)) -- a
    scenario named for an arm is not yet verified to reach it.
 4. `doctor.gather_full_status()` (read-only, mutates nothing) decides
    whether to attempt a run at all, from its Docker *daemon* check alone
@@ -460,7 +460,7 @@ values instead of empty mock bodies. `_cmd_init` (`cli/commands/init.py`):
    [--copybook-path <...>]*` argv the same way and calls `_cmd_run` on
    it, returning its own exit code.
 
-See `design/mock/2026-09-15-init-command-design.md`.
+See the 2026-09-15 init-command design note (removed).
 
 ## `lu mock affected [FILE ...] [--since REF] [--hook] [--list] [--no-baseline] [--max-suites N] [--timeout S] [--copybook-path DIR ...] [--json]` (2026-11-17)
 
@@ -578,7 +578,7 @@ call, `assign`, `dd`, `organization`, `operations`, `records`,
 missing program or a parse failure is a JSON error with `--json`. The
 served floorplan map runs it as a child (`lucille.workspace.floorplan.mocks`).
 Design:
-[design/mock/2026-11-26-floorplan-mock-picker-design.md](../../design/mock/2026-11-26-floorplan-mock-picker-design.md).
+the 2026-11-26 floorplan-mock-picker design note (removed).
 ## `lu mock generate <program> [-o/--output PATH] [--copybook-path DIR ...] [--with-data | --per-paragraph] [--fixtures PATH] [--seed N] [--scenarios happy|branches|all] [--rows N] [--placeholder CATEGORY:KEY ...] [--real SUBPROGRAM.cbl ...] [--real-files | --real-file FILE ...] [--fill CUT_FILE] [--force]`
 
 `--real SUBPROGRAM.cbl` (repeatable, 2026-11-01): a load-module suite.
@@ -591,7 +591,7 @@ refuse such a suite (`checks.REAL_CALL_UNSUPPORTED`). `mutate` prints that
 sentence as is: `run_mutation` returns it before the "baseline run is not
 green ... fix the suite first" branch, which used to wrap it and sent people
 to fix a green suite (2026-11-06). See
-[design/mock/2026-11-01-real-call-integration-design.md](../../design/mock/2026-11-01-real-call-integration-design.md).
+the 2026-11-01 real-call-integration design note (removed).
 
 `--real-file FILE` (repeatable, 2026-11-26): `--real-files` for the named
 files only. `_checked_real_files` checks the names right after the parse,
@@ -718,7 +718,7 @@ re-renders `dsl.generator.directive_snippet`'s hardcoded-4-space output to
 match the target file's own sniffed indentation. Mutually exclusive with
 `-o`/`--output`, `--with-data`, `--fixtures` (checked at the top of
 `_cmd_generate`, printed as a plain error). See
-design/mock/2026-09-15-actionable-refusals-and-fill-design.md.
+the 2026-09-15 actionable-refusals-and-fill design note (removed).
 
 Flow (`_cmd_generate`):
 
@@ -896,7 +896,7 @@ instrumentation (`behaviour` in `_cmd_run`; see [splicer](splicer.md) and
 (`--baseline-json` writes it), and a differing case makes the run exit 1.
 A baseline file that cannot be read exits 2 before anything compiles.
 
-Since the lint extraction (design/mock/2026-07-18-cut-lint-command-design.md), every
+Since the lint extraction (the 2026-07-18 cut-lint-command design note (removed)), every
 pre-toolchain check (steps 2-10 below) lives in
 `src/lucille/mock/engine/checks.py::run_static_checks` and runs **before**
 `ensure_toolchain()` — a bad `.cut`/`.cbl` fails fast with the real problem
@@ -993,7 +993,7 @@ Flags beyond the pipeline inputs:
   That refusal fires before `run_static_checks` and before
   `ensure_toolchain()`. Composes two channels: the executed path from
   GnuCOBOL's trace file, and the mock timeline from stdout — see
-  [report](report.md) and design/mock/2026-07-21-debug-trace-design.md.
+  [report](report.md) and the 2026-07-21 debug-trace design note (removed).
 - `--record-expectations` — golden/characterization mode: run the suite,
   capture the real runtime value behind every `*> STUB EXPECT <name>`
   comment in the `.cut` file (see [dsl](dsl.md)), and rewrite the file in
@@ -1006,7 +1006,7 @@ Flags beyond the pipeline inputs:
   `--case`/`--tag` (only stubs inside a selected case can record anything)
   and with every other flag above. See [analysis](analysis.md),
   [splicer](splicer.md), [report](report.md), and
-  design/mock/2026-08-04-record-expectations-design.md for the full design.
+  the 2026-08-04 record-expectations design note (removed) for the full design.
   Value rendering is PICTURE-aware for plain numeric items (2026-09-27,
   `dsl.pictures.field_pictures` / `numeric_scale`): under
   `-std=mvs` GnuCOBOL DISPLAYs a signed item with a separate sign
@@ -1130,7 +1130,7 @@ Flow (`_cmd_run`), in strict order (each step's ordering is load-bearing):
     `record_targets: dict[case_index, list[data_name]]` and passed through
     here -- omitted (`{}`) entirely when the flag isn't set, so ordinary
     `run` is unaffected. See [analysis](analysis.md), [splicer](splicer.md),
-    and design/mock/2026-08-04-record-expectations-design.md.
+    and the 2026-08-04 record-expectations design note (removed).
 13. `insert_driver(lines, artifact)` splices the driver in: WORKING-STORAGE
     additions go immediately after the `WORKING-STORAGE SECTION` header line;
     procedure lines go after the `PROCEDURE DIVISION` header's period
@@ -1190,7 +1190,7 @@ Flow (`_cmd_run`), in strict order (each step's ordering is load-bearing):
 Starts an interactive Debug Adapter Protocol (DAP) session for a single
 test case — breakpoints, stepping, a synthesized COBOL call stack, and
 read-only variable inspection. See
-design/mock/2026-07-22-dap-debugger-design.md and
+the 2026-07-22 dap-debugger design note (removed) and
 design/mock/archive/plans/2026-07-22-dap-debugger-cli.md for the full design
 and empirical basis (both were verified against a real container, not
 just planned).
@@ -1343,7 +1343,7 @@ items, `OCCURS` tables, `REDEFINES` in `variable_map.py`; deeper
 
 ## `lu mock mutate <program> --cut PATH [--copybook-path DIR ...] [--list] [--timeout S] [--jobs N] [--no-coverage-gate] [--json-report PATH] [--fail-under PCT]`
 
-Mutation testing (see design/mock/2026-07-29-mutation-testing-design.md).
+Mutation testing (see the 2026-07-29 mutation-testing design note (removed)).
 `--list` prints the generated mutants and exits — pure
 `mutation.operators`, no Docker. `mutation.operators`' verb/scope/
 condition/deletable-verb regexes match on COBOL-word boundaries via a
@@ -1369,8 +1369,8 @@ the search). On the mutated line it is rewritten with the verb
 single-line mutant cannot touch it and `SUBTRACT ... END-ADD` never compiles.
 
 Three further stillborn classes closed on 2026-09-04, all in
-`mutation.operators` (see
-design/mock/2026-07-29-mutation-testing-design.md's "Column discipline"):
+`mutation.operators` ("Column discipline" in the removed 2026-07-29
+mutation-testing design note):
 **every rewrite goes through `_rewrite_code`**, which edits strictly
 inside columns 1-72 and re-pins the identification area at column 73
 rather than letting the edit carry it along — `normalize_fixed_format`
@@ -1716,7 +1716,7 @@ vanished from the list with exit 0) -- it does not go
 through `run_static_checks`, since it needs no `.cut`-specific analysis at
 all. Requires both `--json` and `program` (checked before any parsing);
 requesting it without either is a plain usage error, not a refusal. See
-design/mock/2026-09-15-cut-editor-intelligence-design.md.
+the 2026-09-15 cut-editor-intelligence design note (removed).
 
 ## `lu mock explain [CODE] [--list] [--json]` (2026-09-15)
 
@@ -1738,7 +1738,7 @@ first, so `UNRESOLVED_FLOW_MOCK_TARGET`, `UNRESOLVED_CAPTURE_TARGET` and
 empty result, same "partial and reported" posture lucille cobol's
 `le_signatures.py` uses). Backs `mocky-mock-vscode`'s planned
 refusal-code hover via `explain --json`. See
-design/mock/2026-09-15-cut-editor-intelligence-design.md.
+the 2026-09-15 cut-editor-intelligence design note (removed).
 
 ## `lu mock dashboard [--port N] [--no-browser] [--reports-dir DIR]`
 
@@ -1832,7 +1832,7 @@ still exits 0, because `setup` or the next `run` resolves it. That is
 deliberately looser than `probe()`'s own `ready`, which requires every
 check to be `ok`. Full write-up, including the check-state table it shares
 with the dashboard, lives in [dashboard](dashboard.md); the design doc is
-design/mock/2026-09-15-doctor-command-design.md.
+the 2026-09-15 doctor-command design note (removed).
 
 ## `lu cobol analyze [lucille.cobol-args...]`
 
@@ -1943,7 +1943,7 @@ text is on line 12 of PROG.cut"), never an inference — and text in neither fil
 lucille-mock-generated instrumentation rather than blamed on either.
 
 Full design, including empirical validation of the wrapping algorithm and the three adjustments, lives in
-[design/mock/2026-08-03-mainframe-export-command-design.md](../../design/mock/2026-08-03-mainframe-export-command-design.md).
+the 2026-08-03 mainframe-export-command design note (removed).
 
 ## `lu mock skills install [--project] [--force] [--skill NAME ...] [--target claude|copilot|all]`
 
@@ -2136,7 +2136,7 @@ the checkpoints), `hands-off` (run the loop end to end, report once).
 a `ModeContract` per mode, `ALWAYS_ASK`), the `ResolvedMode`
 value+provenance pair, both formatters, and the config-file write. Full
 rationale in
-[design/mock/2026-09-16-ai-assistant-modes-design.md](../../design/mock/2026-09-16-ai-assistant-modes-design.md).
+the 2026-09-16 ai-assistant-modes design note (removed).
 
 The mode lives in the project config file as `ai_mode` (validated in
 `project/config.py`, which imports `MODES`/`CONFIG_KEY` from `ai_mode` — the
@@ -2265,7 +2265,7 @@ restores `choices=` also restores the import.
   a line callback (tests); without one the loop's messages go to the logger.
 * Container: `docker/mock/runner/Dockerfile` (debian trixie GnuCOBOL 3.2, native
   toolchain through a linked tree at `/opt/gnucobol`, non-root user,
-  entrypoint `lu mock runner`). Design: design/mock/2026-11-01-runner-design.md.
+  entrypoint `lu mock runner`). Design: the 2026-11-01 runner design note (removed).
 
 ## `lu mock job JCL --data DIR [--src DIR ...] [--expected DIR] [--record] [--generate-inputs] [--rows N] [--copybook-path DIR ...] [--proclib DIR ...] [--seed N] [--timeout S] [--json-report FILE] [--work-dir DIR] [--keep]` (2026-11-06)
 

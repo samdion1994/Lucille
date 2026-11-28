@@ -1862,7 +1862,7 @@ Phase 1 of the integration-testing direction: `USE REAL CALL "X" FROM
 boundaries answered by the suite's mocks; `generate --real` scaffolds such
 a suite. New: `analysis/real_programs.py`, `splicer/real_programs.py`,
 `dsl/module_suite.py`, `examples/mock/paymod/`, design
-[design/mock/2026-11-01-real-call-integration-design.md](../../design/mock/2026-11-01-real-call-integration-design.md). Updated [dsl](dsl.md), [analysis](analysis.md),
+the 2026-11-01 real-call-integration design note (removed). Updated [dsl](dsl.md), [analysis](analysis.md),
 [splicer](splicer.md), [runtime](runtime.md), [cli](cli.md). Tests:
 `tests/mock/unit/test_real_call.py`, `tests/mock/integration/test_real_call.py`.
 
@@ -2623,7 +2623,7 @@ Read-only review of the first ten minutes a COBOL developer spends with
 the tool, run at `0706c39` against published `cobol-parser 1.8.4` with no
 Docker daemon -- so it covers the on-ramp (`generate`/`init`/`lint`) and
 not a real `run`'s console report. Report:
-[design/mock/2026-09-21-cobol-testing-usability-design.md](../../design/mock/2026-09-21-cobol-testing-usability-design.md).
+the 2026-09-21 cobol-testing-usability design note (removed).
 Nothing was fixed -- the report is the deliverable.
 
 Eleven findings, each reproduced. The four that matter most:
@@ -2710,7 +2710,7 @@ A shop using all three tools configured the same project three times:
 `cobolAnalyzer.copybookPaths` in VS Code. The three drift, and a copybook
 that resolves on the command line stops resolving in the editor. One file
 at the project root now feeds all of them. Full rationale in
-[design/mock/2026-09-16-universal-yaml-config-design.md](../../design/mock/2026-09-16-universal-yaml-config-design.md).
+the 2026-09-16 universal-yaml-config design note (removed).
 
 * **[cli] `load_config()` reads two files, layered.** `cobol.yml`'s
   `project:` section supplies what every tool shares (`copybook_path`,
@@ -2768,7 +2768,7 @@ that doesn't stall on a question nobody is there to answer. Modes are
 that dial, and they are **orthogonal to the workflow** -- paragraph
 pass then whole-program pass is unchanged in all three; only how much of
 it comes back to the developer changes. Full rationale in
-[design/mock/2026-09-16-ai-assistant-modes-design.md](../../design/mock/2026-09-16-ai-assistant-modes-design.md).
+the 2026-09-16 ai-assistant-modes design note (removed).
 
 * **[cli] New `src/lucille/mock/cli/ai_mode.py`** -- the vocabulary (`MODES`,
   `DEFAULT_MODE = "guided"`, a four-field `ModeContract` per mode),
@@ -3409,7 +3409,7 @@ Reported from a real `generate --with-data` run against a large program:
   (replication, ordering after the status move, `SET ... UP BY` still
   TODO-ing, multi-group SET never partially replicated).
 * **Related gap documented, not fixed**
-  ([design/mock/2026-09-04-scenario-branch-verification.md](../../design/mock/2026-09-04-scenario-branch-verification.md)):
+  (the 2026-09-04 scenario-branch-verification note (removed)):
   every `VERIFY` the bundle scaffold emits is boundary-keyed, so a scenario
   seeded with data that cannot reach the arm it is *named* for still passes.
   The DSL already supports `VERIFY PARAGRAPH <name> WAS PERFORMED n TIMES`
@@ -5086,7 +5086,7 @@ one post-run step. Backs cobol-parser's `gen-fixtures` initiative's tier-3 stubs
 (`Expectation(kind="stub")`) — fields the constant-folder couldn't resolve a value
 for, meant to be filled in by actually running the program once, not guessed at
 statically. Design doc written first, per the parent plan's own gate:
-[design/mock/2026-08-04-record-expectations-design.md](../../design/mock/2026-08-04-record-expectations-design.md).
+the 2026-08-04 record-expectations design note (removed).
 
 Mechanism, three new pieces:
 - A `*> STUB EXPECT <data-name> [-- <note>]` comment convention — an ordinary `*>`
@@ -5134,7 +5134,7 @@ provenance/disclaimer header documenting that the build is mock-only and listing
 vs-IBM-COBOL gaps a clean compile here does not rule out. Output defaults to `<program>.mainframe.cbl`.
 
 Full design, including empirical validation of the wrapping algorithm and the three adjustments:
-[design/mock/2026-08-03-mainframe-export-command-design.md](../../design/mock/2026-08-03-mainframe-export-command-design.md).
+the 2026-08-03 mainframe-export-command design note (removed).
 Unit tests cover the refusals (column overflow, etc.) and the directive-preservation behavior.
 
 ## 2026-08-03 — `mockymock dashboard`: a local status page for the toolchain
@@ -6163,7 +6163,7 @@ docs-only -- no production code changed.
   the fall-through path. No Docker spike needed — this only ever *adds* a
   refusal, so it can't produce a wrong transform; spike #4 already proved
   the runtime hazard, this just widens which paragraphs are recognized as
-  sharing it. See [design/mock/2026-07-10-goto-fallthrough-terminator-hazard-design.md](../../design/mock/2026-07-10-goto-fallthrough-terminator-hazard-design.md).
+  sharing it. See the 2026-07-10 goto-fallthrough-terminator-hazard design note (removed).
 * **Known residual gap, not fixed here**: returns no hazard when
   `_source_ordered_paragraphs` can't establish strict source order — the
   same pre-existing blind spot that already limits `_expand_thru_range` to
@@ -6241,7 +6241,7 @@ docs-only -- no production code changed.
   member containing another live INCLUDE) refuses rather than resolving;
   `ROWS`' exhaustion `SQLCODE` is fixed at 100, not overridable; `ROWS` is
   SQL-only, not generalized to other categories.
-* See [design/mock/2026-07-09-sql-v1-include-cursor-rows-design.md](../../design/mock/2026-07-09-sql-v1-include-cursor-rows-design.md).
+* See the 2026-07-09 sql-v1-include-cursor-rows design note (removed).
 
 ## 2026-07-09 (Fix: `mockymock setup` FileNotFoundError under `uv tool install`)
 * **Root cause**: `de6ad0d` (uv-installable CLI) made `uv tool install`
@@ -6418,7 +6418,7 @@ docs-only -- no production code changed.
   suite. An earlier design (redirect via `GO TO` into a `PERFORM ...
   THRU ...` range) was disproven by its own verification spike and
   never shipped -- see
-  [design/mock/2026-07-08-goback-stop-run-support-design.md](../../design/mock/2026-07-08-goback-stop-run-support-design.md)
+  the 2026-07-08 goback-stop-run-support design note (removed)
   for the concrete crash evidence and the chosen replacement.
   `mock_surface.py` detects `StopStatement`(RUN-form)/`GobackStatement`
   (category `None`, like `CANCEL`/SORT-MERGE); `refusal.py`'s
@@ -6460,7 +6460,7 @@ docs-only -- no production code changed.
   convention) with 5 test cases targeting sub-paragraphs (avoiding
   `0000-MAIN-PROCESS`'s `GOBACK`, the existing Finding-3 terminator
   limitation) — proves the fix end-to-end, not just non-crashing.
-* Design: [design/mock/2026-07-08-ims-linkage-support-design.md](../../design/mock/2026-07-08-ims-linkage-support-design.md).
+* Design: the 2026-07-08 ims-linkage-support design note (removed).
   This narrows Milestone B's scope in the real-world-readiness plan: the
   IMS named-ENTRY subset is solved here; general CALL-based subprogram
   driving (`PROCEDURE DIVISION USING` on a program's own default entry, no
