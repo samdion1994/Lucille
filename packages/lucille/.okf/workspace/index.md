@@ -126,6 +126,13 @@ raw arm's cost.
 
 ### Question subcommands
 
+`where-from FIELD FILE --statements [--aliases]` gives the backward `slice`
+answer (the same `CobolTools.slice` call), and `change-scope FIELD --to PIC`
+runs `lu cobol check widen FIELD ROOT --to PIC` through
+`lucille.cobol.api.main` (`_widen_argv`; `--usage`, `--jcl`, `--proc-path`
+pass through). `lu cobol analyze slice` and `lu cobol check widen` still run
+but no help lists them.
+
 `slice`, `brief`, `callers-of`, `where-from`, `find-statements`,
 `change-scope`, `dataset-users`, `jobs-running` (`cli/questions.py`,
 `QUESTION_COMMANDS` maps each to its MCP tool): each builds a

@@ -173,11 +173,11 @@ def _build_field_impact_parser(subparsers: Subparsers) -> None:
         epilog=(
             "Exactly one of FIELD, --table or --dataset names the start.\n\n"
             "Examples:\n"
-            "  lu cobol analyze field-impact HV-TRAN-AMOUNT ./cobol --program CHKCLR "
+            "  lu cobol analyze reach --all-paths HV-TRAN-AMOUNT ./cobol --program CHKCLR "
             "--copybook-path ./copybook\n"
-            "  lu cobol analyze field-impact --table TRANSACTION_HIST.AMOUNT ./cobol "
+            "  lu cobol analyze reach --all-paths --table TRANSACTION_HIST.AMOUNT ./cobol "
             "--direction backward\n"
-            "  lu cobol analyze field-impact --dataset BANK.PROD.TRAN.DAILY ./cobol "
+            "  lu cobol analyze reach --all-paths --dataset BANK.PROD.TRAN.DAILY ./cobol "
             "--jcl ./jcl --proc-path ./proc --format text\n\n"
             "Exit status: 0 when the start was found (hits or not); 1 when no "
             "source produced a report, the start matches nothing (the report "
@@ -664,17 +664,20 @@ def _build_reach_parser(subparsers: Subparsers) -> None:
         "joining job steps through JCL datasets byte by byte",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Unlike field-impact, which lists every place a value could ever "
-            "flow, reach follows the program in the order it runs: a value "
+            "reach follows the program in the order it runs: a value "
             "overwritten before the WRITE, or moved only by a paragraph never "
             "performed, does not count. Decisions that read the value are "
-            "listed, and what they control counts as reached.\n\n"
+            "listed, and what they control counts as reached. --all-paths "
+            "lists every place the value could ever flow instead, whatever "
+            "the order, and takes that report's flags (--table, --direction, "
+            "--depth; `lu cobol analyze reach --all-paths --help`).\n\n"
             "Examples:\n"
             "  lu cobol analyze reach IN-BAL src/ --program PAYEDIT\n"
             "  lu cobol analyze reach IN-BAL src/ --program PAYEDIT --jcl jcl/ "
             "--format text\n"
             "  lu cobol analyze reach IN-BAL src/ --dataset PROD.CUST.MASTER "
-            "--jcl jcl/\n\n"
+            "--jcl jcl/\n"
+            "  lu cobol analyze reach CUST-ID src/ --all-paths\n\n"
             "Exit status: 0 when the start was found; 1 when it was not, or "
             "the arguments are wrong."
         ),
@@ -698,6 +701,12 @@ def _build_reach_parser(subparsers: Subparsers) -> None:
         metavar="DSN",
         help="Start in every program a job step binds to this input dataset "
         "(FIELD is a field of its record): every job reading it is followed",
+    )
+    p.add_argument(
+        "--all-paths",
+        action="store_true",
+        help="Every program, table and dataset field the value could reach "
+        "(or come from), whatever the statement order",
     )
     _add_binding_args(p)
     p.add_argument(

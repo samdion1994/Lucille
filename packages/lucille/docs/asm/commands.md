@@ -122,6 +122,8 @@ Each entry ends with `"warnings"`: what the parse could not take into account, s
 
 ## `lu asm lint`
 
+> Not listed in `lu asm --help` any more: it only reports that it is not supported yet.
+
 Reserved: HLASM has no linter yet, so this prints a usage error and exits with 2.
 
 ```bash
@@ -137,6 +139,8 @@ lu asm lint: error: not yet supported for HLASM
 Exit code: 2.
 
 ## `lu asm analyze`
+
+> Not listed in `lu asm --help` any more: it only reports that it is not supported yet.
 
 Reserved: HLASM has no analyzers yet, so this prints a usage error and exits with 2.
 

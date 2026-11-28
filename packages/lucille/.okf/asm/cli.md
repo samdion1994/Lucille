@@ -17,7 +17,7 @@ The `lucille` controller runs `lu asm ...` through `api.main(argv, prog="lu asm"
 ```
 lu asm parse FILE [FILE ...] [--format json | --json] [-o FILE] [--indent N] [--macro-path DIR ...] [--error-recovery MODE]
 lu asm deps  FILE [FILE ...] (the same flags)
-lu asm lint ...      # not yet supported: exit 2
+lu asm lint ...      # not yet supported: exit 2 (not listed in the help)
 lu asm analyze ...   # not yet supported: exit 2
 ```
 

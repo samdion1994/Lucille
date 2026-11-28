@@ -19,7 +19,7 @@ of `lucille.toml`, or `[tool.lucille.mock]` in `pyproject.toml`), so it is
 per-repo and survives across sessions -- a team that wants the assistant
 to check in on every change commits that, and every session honors it
 without being told again. `lu mock skills mode` reads it back (and
-`--set` writes it); `lu mock doctor` reports it alongside the config
+`--set` writes it); `lu mock setup --check` reports it alongside the config
 file it came from.
 
 This module is stdlib-only and imports nothing from the rest of

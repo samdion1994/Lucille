@@ -77,7 +77,7 @@ commands, grouped by how often you'll reach for them:
     datasets   write every dataset a program or JCL job reads, from its copybooks
 
 Quick start:
-  lu mock doctor                     is GnuCOBOL ready?
+  lu mock setup --check                     is GnuCOBOL ready?
   lu mock init PROG.cbl              a first .cut suite with real assertions
   lu mock run PROG.cbl               run PROG.cut beside it
   lu mock run                        every .cut suite under this folder

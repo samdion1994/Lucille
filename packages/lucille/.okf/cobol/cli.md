@@ -41,12 +41,19 @@ command names, and returns the exit code (a `SystemExit` inside becomes the
 return value; `sys.argv` and `PROG_NAMES` are left alone). `cli/verbs.py`
 holds the table: `VERBS` (`parse`, `preprocess`, `tokenize` (hidden),
 `lint`, `deps`, `analyze` (= `health`), `analyze NAME` (`ANALYZE`),
-`check NAME` (`CHECK`), `generate data|decode|fixtures`, plus the `lucille`
+`check NAME` (`CHECK`), `generate data|decode|fixtures`; the verbs in
+`RETIRED` (`analyze dead-code|unused-variables|redundancy|slice|field-impact|le-info`,
+`check recursion|move-types|linkage|sql-cics|widen`) still run but are hidden
+from every help, and `lucille.cli.RETIRED` names the spelling that replaced
+each on stderr, plus the `lucille`
 verbs cobol owns: `config`, `ask`, `init`, `defs`, and the hidden `jcl` for
 `lu jcl analyze programs`, also spelled `jcl analyze programs` so the
 usage line the controller prints, `prog="lu"`, names the lucille verb),
 matched longest first, and
-`command_argv()` with the special forms: `parse` of several files, a
+`command_argv()` with the special forms: a `MODES` flag turns one command
+into another (`unused --inside` is `redundancy`, `reach --all-paths` is
+`field-impact`, `language-env --lookup` is `le-info`; `mode_argv()`, which
+`cli/parse.py::run` applies too, so `python -m lucille.cobol` takes them); `parse` of several files, a
 directory or `--jobs` is `batch` (`--jobs` becomes `--workers`),
 `preprocess --expand` is `expand`, `analyze [NAME] --tree` is `scan
 [--analyzer NAME]`. A verb's usage line is `{prog} {verb words}` (passed to
@@ -221,7 +228,7 @@ Verified against `python -m lucille.cobol <cmd> --help` on 2026-10-15. Every row
 | `io-sequence` | `file` | — | A (no profiling) | `IOSequenceAnalyzer` |
 | `move-type-check` | `file` | — | A (no profiling) | `MoveTypeChecker` |
 | `linkage-check` | `file` | — | A (no profiling) | `LinkageChecker` |
-| `language-env` | `file` | — | A (no profiling) | `LanguageEnvironmentAnalyzer` |
+| `language-env` | `file` | `--lookup` (describe LE services and functions by NAME instead: runs `le-info`) | A (no profiling) | `LanguageEnvironmentAnalyzer` |
 | `ims-dli` | `file` | `--psb FILE` (the program's PSBGEN member: each call's PCB, findings, caveats) | A (no profiling) | `IMSSegmentAnalyzer`; with `--psb` also `psb` (`check_against_psb`) and `psb_pcb` per call |
 | `dclgen-check` | `file` | `--ddl FILE`... (DB2 DDL instead of the DCLGEN copy; reports drift) | A; +prof | `DclgenChecker` (its `ddl` key is null unless DDL is given) |
 | `redundancy` | `file` | `--min-clone-statements N` (3) | A; +prof | `RedundancyAnalyzer` |
@@ -235,19 +242,19 @@ Verified against `python -m lucille.cobol <cmd> --help` on 2026-10-15. Every row
 | `copybook-impact` | `member PATH ...` | `--extension`..., `--workers` | `--compact`, `--copybook-path`, `-o`, dl | `ImpactReport` |
 | `call-check` | `PATH ...` | `--extension`..., `--workers`, `--min-severity {error,warning,info}` (info), `--fail-on {error,warning,info,never}` (never), `--format {json,text,sarif}` (json) | `--compact`, `--copybook-path`, `-o`, dl | `CallInterfaceReport` (or SARIF); exit 1 on `--fail-on` (judged on the findings `--min-severity` keeps, as `lint`), 2 when a file is missing or failed to parse |
 | `check` | `[files ...]` (default: what git reports changed since the baseline) | `--since REF` (changed since the merge base of REF and HEAD; also the baseline), `--baseline REF` (`HEAD` inside git, the `--since` merge base with it; `none`), `--all` (old findings too), `--hook` (a Claude Code PostToolUse event on stdin), `--root DIR` (git work tree, else cwd), `--callee-path DIR`..., `--proc-path DIR`..., `--extension EXT`... (all three discovered under `--root` when neither flag nor `lucille.toml` sets them), `--fail-on {error,warning,info,never}` (warning), `--format {json,text,github}` (json) | `--copybook-path`, `--compact`, `-o`, dl | `ReferenceCheckReport` (`reference_check`): `findings` (rule, severity, `file:line` on disk, `symbol`, the `program` whose check found it), `summary` (counts, `preexisting`), `checked` programs and JCL with the reason each was picked, `baseline`, `caveats`; exit 1 on `--fail-on`; `--hook`: exit 2 with the findings on stderr, 0 silent, 1 when the check could not run |
-| `unused` | `PATH ...` | `--jcl PATH`... (needs `lucille.jcl`), `--proc-path DIR`..., `--extension EXT`..., `--workers N`, `--format {json,text}` (json) | `--compact`, `--copybook-path`, `-o`, dl | `UnusedCodeReport` (`unused_code`): `unused_copybooks`, `uncalled_programs`, `jcl_entry_points`, `summary`, `caveats`; exit 2 like `codebase-graph` |
+| `unused` | `PATH ...` | `--inside` (one FILE: runs `redundancy`), `--jcl PATH`... (needs `lucille.jcl`), `--proc-path DIR`..., `--extension EXT`..., `--workers N`, `--format {json,text}` (json) | `--compact`, `--copybook-path`, `-o`, dl | `UnusedCodeReport` (`unused_code`): `unused_copybooks`, `uncalled_programs`, `jcl_entry_points`, `summary`, `caveats`; exit 2 like `codebase-graph` |
 | `sql-cics-check` | `file` | — | A; +prof | `SqlCicsReport` |
 | `business-rules` | `file` | `--format {json,text}` (json), `--include-technical` | A; +prof | `BusinessRuleReport` |
 | `lineage` | `file` | `--field NAME`, `--direction {forward,backward}` (forward), `--format {json,text}` (json), `--summary-limit N` (10000; `all`, or 0 for none) | A (no profiling) | `FieldFlowReport` |
 | `field-impact` | `[FIELD] PATH ...` | `--program NAME` (every program with that field), `--table T.C`, `--dataset DSN`, `--direction` (forward), `--depth N` (unlimited), `--jcl PATH`..., `--proc-path DIR`... (from `project.proc_path`), `--bindings FILE.json`, `--key-relationships`, `--workers N`, `--format {json,text}` (json) | `--compact`, `--copybook-path`, `--source-format`, `--define`, `-o`, dl | `ImpactResult`; exit 1 when the start matches nothing |
 | `widen-check` | `FIELD PATH ...` | `--to PIC` (required), `--usage USAGE` (kept), `--program NAME`, `--depth N`, `--jcl PATH`..., `--proc-path DIR`..., `--bindings FILE.json`, `--min-severity {error,warning,info}` (info), `--fail-on {error,warning,info,never}` (never), `--workers N`, `--format {json,text}` (json) | `--compact`, `--copybook-path`, `--source-format`, `--define`, `-o`, dl | `WideningReport`; exit 2 when nothing produced a report, the field matches nothing or nothing could be checked; exit 1 on `--fail-on` (judged on the findings `--min-severity` keeps) |
-| `reach` | `FIELD PATH ...` | `--program NAME` (every program declaring FIELD), `--dataset DSN` (every program a JCL step reads DSN with), `--jcl PATH`..., `--proc-path DIR`..., `--bindings FILE.json`, `--format {json,text}` (json) | `--compact`, `--copybook-path`, `--dialect`, `--encoding`, `--error-recovery`, `--source-format`, `--define`, `-o`, dl | `JobReachReport` (`value_reach_jobs`): per program run, the WRITEs and the fields their reached bytes fill (each with `evidence`, the statement chain cited through the expansion source map, and `origin`), the decisions that read the value, `explanation` for a run that reaches no WRITE, every dataset reached and `final_datasets`; exit 1 when the start matches nothing |
+| `reach` | `FIELD PATH ...` | `--all-paths` (runs `field-impact`), `--program NAME` (every program declaring FIELD), `--dataset DSN` (every program a JCL step reads DSN with), `--jcl PATH`..., `--proc-path DIR`..., `--bindings FILE.json`, `--format {json,text}` (json) | `--compact`, `--copybook-path`, `--dialect`, `--encoding`, `--error-recovery`, `--source-format`, `--define`, `-o`, dl | `JobReachReport` (`value_reach_jobs`): per program run, the WRITEs and the fields their reached bytes fill (each with `evidence`, the statement chain cited through the expansion source map, and `origin`), the decisions that read the value, `explanation` for a run that reaches no WRITE, every dataset reached and `final_datasets`; exit 1 when the start matches nothing |
 | `slice` | `file field` | `--forward` (backward), `--aliases`, `--program NAME`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `slice` envelope (text: statements by paragraph as `file:line  [role]  text`); exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
 | `brief` | `file` | `--follow-calls`, `--program NAME`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `program_brief` envelope; exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
 | `callers-of` | `name [file]` | `--program NAME`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `callers_of` envelope (no FILE: a PROGRAM-ID across `--root`); exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
-| `where-from` | `field [file]` | `--program NAME`, `--depth N` (unlimited), `--full-paths`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `where_from` envelope; exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
+| `where-from` | `field [file]` | `--statements` (needs `file`: the `slice` answer, backward), `--aliases` (with `--statements`), `--program NAME`, `--depth N` (unlimited), `--full-paths`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `where_from` envelope; exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
 | `find-statements` | `[file]` | `--verb`, `--operand`, `--role`, `--literal`, `--paragraph`, `--program NAME`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `find_statements` envelope (no FILE: every program under `--root`); exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
-| `change-scope` | `FIELD` | `--program NAME`, `--copybook MEMBER` | `--root DIR` (`.`), `--copybook-path`, `--workers N`, `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `change_scope` envelope: every line under `--root` referring to FIELD (`references`, file -> lines), the 01 / 77 `records` holding it, the programs to `recompile`; exit 1 when no program declares FIELD |
+| `change-scope` | `FIELD` | `--program NAME`, `--copybook MEMBER`, `--to PIC` (runs `lu cobol check widen FIELD ROOT --to PIC`; with it `--usage USAGE`, `--jcl PATH`..., `--proc-path DIR`...) | `--root DIR` (`.`), `--copybook-path`, `--workers N`, `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `change_scope` envelope: every line under `--root` referring to FIELD (`references`, file -> lines), the 01 / 77 `records` holding it, the programs to `recompile`; exit 1 when no program declares FIELD |
 | `dataset-users` | `dataset` | `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `dataset_users` envelope; needs `lucille.jcl`; exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
 | `jobs-running` | `program` | `--follow-calls`, `--limit N` (50) | `--root DIR` (`.`), `--copybook-path`, `--workers N` (CPUs, at most 8), `--cache-dir DIR`, `--no-disk-cache`, `--json` (text otherwise), `--compact`, `-o` | the MCP `jobs_running` envelope; needs `lucille.jcl`; exit 1 when the tool cannot answer, 2 on a `partial-parse` caveat |
 | `jcl` | `file` | `--dd-map`, `--bindings`, `--program NAME`, `--proc-path DIR`..., `--strict` | `--compact`, `-o` | job JSON; needs `lucille.jcl`; exit 1 on `--strict` |
@@ -1181,7 +1188,7 @@ the same distribution. See [jcl.md](jcl.md).
 
 ### `le-info`
 
-`lu cobol analyze le-info [CEEDAYS NUMVAL-C ...] [--kind service|function|all]`.
+`lu cobol analyze language-env --lookup [CEEDAYS NUMVAL-C ...] [--kind service|function|all]`.
 The only subcommand reading **no source**: it dumps
 `dialects/le_signatures.py`'s catalogue for the COBOL Analyzer's LE hover, so
 its shape is pinned by `catalog_version`. No name: `{catalog_version,

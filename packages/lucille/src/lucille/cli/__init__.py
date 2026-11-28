@@ -20,7 +20,7 @@ from lucille.core import closed_stdout
 #: Each language command and its one-line description, in help order.
 GROUPS: dict[str, str] = {
     "cobol": "COBOL: parse, lint, analyze, check, generate",
-    "jcl": "JCL: parse, analyze, show, lint, check",
+    "jcl": "JCL: parse, analyze, lint, deps",
     "pl1": "PL/I: parse, deps",
     "asm": "HLASM: parse, deps",
     "mock": "COBOL unit tests with mocked boundaries",
@@ -41,7 +41,7 @@ TOP: dict[str, str] = {
     "defs": "CICS CSD/BMS, DB2 DDL, IMS DBD/PSB/ACBGEN definitions",
     "scan": "Record a repository's connections in a SQLite database",
     "floorplan": "Draw an interactive map of a checkout",
-    "entry-points": "List the batch jobs and transactions a scan recorded",
+    "entry-points": "List the batch jobs and transactions of a checkout",
     "call-tree": "Map every program, copybook and file a job or transaction reaches",
     "bench": "Benchmark lucille on a checkout (speed, coverage, resolution)",
     "cache": "Per-user caches, toolchains and plugins",
@@ -54,6 +54,65 @@ TOP: dict[str, str] = {
 #: cobol).
 JCL_PROGRAMS = ("analyze", "programs")
 _JCL_PROGRAMS_HELP = "Step to COBOL program and DD map"
+
+#: Command paths another command now covers, and the spelling to use. They
+#: still run as before (``tests/cli/golden_commands.tsv`` pins them), but no
+#: help lists them and each use says on stderr what replaced it. cobol's are
+#: hidden by ``lucille.cobol.cli.verbs.RETIRED`` too, for its own help.
+RETIRED: dict[str, str] = {
+    "jcl show": "lu jcl analyze",
+    "jcl check syntax": "lu jcl analyze FILE --validate",
+    "jcl check": "lu jcl analyze FILE --validate",
+    "asm lint": "",
+    "asm analyze": "",
+    "cobol analyze dead-code": "lu cobol analyze unused FILE --inside",
+    "cobol analyze unused-variables": "lu cobol analyze unused FILE --inside",
+    "cobol analyze redundancy": "lu cobol analyze unused FILE --inside",
+    "cobol analyze slice": (
+        "lu cobol analyze where-from FIELD FILE --statements"
+        " (what the field feeds: lu cobol analyze reach)"
+    ),
+    "cobol analyze field-impact": (
+        "lu cobol analyze reach --all-paths"
+        " (where a value comes from: lu cobol analyze where-from)"
+    ),
+    "cobol analyze le-info": "lu cobol analyze language-env --lookup",
+    "cobol check recursion": "lu cobol lint FILE --rule recursion-check",
+    "cobol check move-types": "lu cobol lint FILE --rule move-type-check",
+    "cobol check linkage": "lu cobol lint FILE --rule linkage-check",
+    "cobol check sql-cics": "lu cobol lint FILE --rule sql-cics-check",
+    "cobol check widen": "lu cobol analyze change-scope FIELD --to PIC",
+    "mock doctor": "lu mock setup --check",
+    "mock collect": "lu mock suites --cases",
+}
+
+
+def _retired(argv: Sequence[str]) -> str | None:
+    """The longest :data:`RETIRED` path that starts *argv*."""
+    for n in (3, 2):
+        path = " ".join(argv[:n])
+        if len(argv) >= n and path in RETIRED:
+            return path
+    return None
+
+
+def _say_retired(argv: Sequence[str]) -> None:
+    """One stderr line naming the spelling that replaced a retired command.
+
+    Nothing for ``--help``, nor for a hook or JSON caller (``--hook``,
+    ``--json``, ``--format json``), whose output a program reads."""
+    path = _retired(argv)
+    if path is None or not RETIRED[path]:
+        return
+    rest = list(argv[len(path.split()) :])
+    quiet = {"-h", "--help", "--hook", "--json", "--boundaries"}
+    if quiet & set(rest) or "json" in rest or "--format=json" in rest:
+        return
+    print(
+        f"lu: `lu {path}` is now `{RETIRED[path]}`; the old name still works.",
+        file=sys.stderr,
+    )
+
 
 USAGE = """\
 usage: lu <command> [options]
@@ -106,7 +165,7 @@ def command_help(group: str) -> dict[str, str]:
             if words == "show":
                 helps[" ".join(JCL_PROGRAMS)] = _JCL_PROGRAMS_HELP
             helps[words] = text
-        return helps
+        return _listed(group, helps)
     if group == "pl1":
         from lucille.pl1 import api as pl1_api
 
@@ -114,10 +173,19 @@ def command_help(group: str) -> dict[str, str]:
     if group == "asm":
         from lucille.asm import api as asm_api
 
-        return asm_api.command_help()
+        return _listed(group, asm_api.command_help())
     from lucille.mock import api as mock_api
 
-    return mock_api.command_help()
+    return _listed(group, mock_api.command_help())
+
+
+def _listed(group: str, helps: dict[str, str]) -> dict[str, str]:
+    """*helps* without the :data:`RETIRED` commands of *group*."""
+    return {
+        words: text
+        for words, text in helps.items()
+        if f"{group} {words}" not in RETIRED
+    }
 
 
 def _print_group_help(group: str) -> None:
@@ -201,6 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         if not rest or rest[0] in ("-h", "--help"):
             _print_group_help(head)
             return 0 if rest else 2
+        _say_retired(argv)
         return _run_group(head, rest)
     if head in TOP:
         return _run_top(head, rest)

@@ -190,7 +190,7 @@ def test_setup_help_documents_rebuild_flag(capsys):
 
     parser = build_parser()
     setup_parser = parser._subparsers._group_actions[0].choices["setup"]
-    help_text = setup_parser.format_help()
+    help_text = " ".join(setup_parser.format_help().split())
     assert "--rebuild" in help_text
     assert "Download GnuCOBOL again" in help_text
     assert "force a fresh image build" in help_text

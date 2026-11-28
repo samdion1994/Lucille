@@ -394,9 +394,13 @@ def test_call_tree_errors(
     assert "name a job, transaction or program, or pass --all" in err
     missing = tmp_path / "none.db"
     for argv in (["entry-points"], ["call-tree", "X"]):
-        code, _, err = _run([*argv, "--db", str(missing)], capsys)
+        code, _, err = _run(
+            [*argv, "--db", str(missing), "--repo", str(tmp_path / "nowhere")], capsys
+        )
         assert code == 2
         assert "no database at" in err
+        assert "is not a directory" in err
+        assert not missing.exists()
     bad = tmp_path / "bad.db"
     bad.write_text("not a database")
     code, _, err = _run(["entry-points", "--db", str(bad)], capsys)
@@ -1144,3 +1148,19 @@ def test_a_userdefine_deck_defines_its_resources_issue_436(tmp_path: Path) -> No
         ).fetchall()
     assert ("cics_file", "depends_on_dataset", "PROD.CUST") in rows
     assert ("transaction", "executes", "CUSTPGM") in rows
+
+
+def test_entry_points_scans_first_when_there_is_no_database(
+    db: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fresh = tmp_path / "fresh.db"
+    argv = ["entry-points", "--db", str(fresh), "--repo", str(db.parent)]
+    code, out, err = _run(argv, capsys)
+    assert code == 0
+    assert "scanning" in err
+    assert fresh.is_file()
+    _, recorded, _ = _run(["entry-points", "--db", str(db)], capsys)
+    assert out == recorded
+    # The database is there now: it is read, not scanned again.
+    code, again, err = _run(argv, capsys)
+    assert (code, again, err) == (0, out, "")

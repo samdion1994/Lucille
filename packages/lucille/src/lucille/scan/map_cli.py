@@ -2,8 +2,10 @@
 transactions a scan database records, and everything each one reaches.
 
 Both read the database ``lu scan`` writes (``--db``, default
-``./lucille-connections.db``); neither scans. Exit codes: 0 done, 2 a usage
-error, a missing or unreadable database, or a name that matches nothing.
+``./lucille-connections.db``). When there is none, they scan ``--repo``
+(default: the current directory) into it first, as ``lu scan`` would. Exit
+codes: 0 done, 2 a usage error, an unreadable database, a ``--repo`` that is
+no directory, or a name that matches nothing.
 """
 
 from __future__ import annotations
@@ -38,7 +40,15 @@ def _common(parser: argparse.ArgumentParser) -> None:
         "--db",
         default=DEFAULT_DB,
         metavar="FILE",
-        help=f"the database `lu scan` wrote (default: ./{DEFAULT_DB})",
+        help=f"the database `lu scan` wrote (default: ./{DEFAULT_DB}); "
+        "written by scanning --repo when it does not exist",
+    )
+    parser.add_argument(
+        "--repo",
+        default=".",
+        metavar="DIR",
+        help="the repository to scan when --db does not exist yet (default: "
+        "the current directory); an existing database is read as it is",
     )
     parser.add_argument(
         "--kind",
@@ -61,11 +71,28 @@ def _parse(
         return exc.code if isinstance(exc.code, int) else 2
 
 
-def _open(db: str) -> ScanGraph | str:
-    """The graph of the database at *db*, or why it cannot be read."""
+def _scan_first(db: str, repo: str) -> str | None:
+    """Scan *repo* into *db*, which does not exist yet; why not, on failure."""
+    from lucille.scan.runner import scan_repository
+
+    if not Path(repo).is_dir():
+        return f"no database at {db}, and --repo {repo} is not a directory"
+    print(f"no database at {db}: scanning {repo} into it first", file=sys.stderr)
+    try:
+        scan_repository(Path(repo), db)
+    except (OSError, sqlite3.Error) as exc:
+        return f"cannot write {db}: {exc}"
+    return None
+
+
+def _open(db: str, repo: str) -> ScanGraph | str:
+    """The graph of the database at *db* (scanned from *repo* first when
+    there is none), or why it cannot be read."""
     path = Path(db)
     if not path.is_file():
-        return f"no database at {db} (run `lu scan <repo> --db {db}` first)"
+        problem = _scan_first(db, repo)
+        if problem is not None:
+            return problem
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
@@ -101,14 +128,15 @@ def entry_points_main(argv: Sequence[str], prog: str = "lu entry-points") -> int
         description=(
             "List the batch jobs (JCL jobs that run application programs) and "
             "online transactions (CSD transactions, CICS programs, IMS "
-            "message programs, MQ listeners) a `lu scan` database records."
+            "message programs, MQ listeners) a `lu scan` database records. "
+            "With no database yet, --repo is scanned into --db first."
         ),
     )
     _common(parser)
     args = _parse(parser, argv)
     if isinstance(args, int):
         return args
-    graph = _open(args.db)
+    graph = _open(args.db, args.repo)
     if isinstance(graph, str):
         print(f"{prog}: {graph}", file=sys.stderr)
         return 2
@@ -203,7 +231,8 @@ def call_tree_main(argv: Sequence[str], prog: str = "lu call-tree") -> int:
             "and the PROCs, datasets, files, tables, IMS segments, CICS files, "
             "MQ / DL/I calls and utilities they name. NAME is a job name, a "
             "TRANSID or a program; a program that is no entry point is walked "
-            "from itself."
+            "from itself. With no database yet, --repo is scanned into --db "
+            "first."
         ),
     )
     parser.add_argument("names", nargs="*", metavar="NAME", help="what to map")
@@ -237,7 +266,7 @@ def call_tree_main(argv: Sequence[str], prog: str = "lu call-tree") -> int:
             file=sys.stderr,
         )
         return 2
-    graph = _open(args.db)
+    graph = _open(args.db, args.repo)
     if isinstance(graph, str):
         print(f"{prog}: {graph}", file=sys.stderr)
         return 2

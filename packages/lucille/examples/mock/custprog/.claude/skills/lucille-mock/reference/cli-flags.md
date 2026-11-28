@@ -37,7 +37,7 @@ Most subcommands can work out their own arguments:
   default `tests/mock/`), and `source_root` (what `tests/mock/` mirrors; default
   `src/` when it exists, else the project root). Precedence is always
   explicit flag > config file > built-in default, and an unrecognized
-  key is an error rather than silently ignored. `lu mock doctor`
+  key is an error rather than silently ignored. `lu mock setup --check`
   reports which config file (if any) is in effect.
 
 `--extra-copybook-path DIR` (repeatable) is accepted wherever
@@ -408,9 +408,12 @@ its result as `.lucille/<cut stem>.mutation.json` for
 ## `lu mock suites`
 
 ```bash
-lu mock suites [--json]
-lu mock suites <program.cbl> [--name NAME] [--json]
+lu mock suites [--cases] [--json]
+lu mock suites <program.cbl> [--name NAME] [--cases] [--json]
 ```
+
+`lu mock suites --cases` also lists each suite's test cases (name, line,
+tags) without running anything.
 
 Which program each `.cut` suite under the project tests, and by which
 rule (`program`, `sibling`, `mirror`, `unique` -- see "Argument
@@ -456,6 +459,9 @@ turns it off).
 | `--json` | off | One JSON document: suites, `newFailures`, `preExistingFailures`. |
 
 ## `lu mock collect`
+
+Editor integrations call this (`--boundaries`). To list a suite's test
+cases yourself, use `lu mock suites --cases`.
 
 ```bash
 lu mock collect --cut <program.cut> [options]
@@ -527,11 +533,13 @@ from the message text.
 
 Exits 1 on an uncatalogued code (and says so, listing the known ones).
 
-## `lu mock doctor`
+## `lu mock setup --check`
 
 ```bash
-lu mock doctor [--json]
+lu mock setup --check [--json]
 ```
+
+`lu mock doctor` is the older name of this report and still runs.
 
 Terminal-native readiness report: the GnuCOBOL in use and where it
 came from, its C compiler and version (with `LUCILLE_MOCK_TOOLCHAIN=docker`:
@@ -594,7 +602,7 @@ an invalid fixed-format file.
 ## COBOL analyzers
 
 `lu mock` has no analyzer pass-through: run them as `lu cobol analyze
-NAME` (`lu cobol analyze dead-code ORDRPROC.cbl --compact`). Those flags
+NAME` (`lu cobol analyze unused --inside ORDRPROC.cbl --compact`). Those flags
 belong to lu cobol; see its own reference.
 
 ## `lu mock report`
@@ -733,7 +741,7 @@ lu mock skills mode [--set MODE] [--json]
 Shows which AI assistant mode this project puts you in -- `hands-on`,
 `guided` (the default), or `hands-off` -- where that came from (a config
 file, or the built-in default), and the contract for it. Run it once at
-the start of a session; `lu mock doctor` reports the same mode on its
+the start of a session; `lu mock setup --check` reports the same mode on its
 `AI assistant mode` line.
 
 `--set MODE` persists the mode as `ai_mode` in the project's

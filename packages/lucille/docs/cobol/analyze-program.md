@@ -56,6 +56,8 @@ lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 
 ## `lu cobol analyze dead-code`
 
+> Retired name: use `lu cobol analyze unused FILE --inside`. `lu cobol analyze dead-code` still runs, but no help lists it.
+
 Finds paragraphs and sections that nothing can reach.
 
 ```bash
@@ -118,6 +120,8 @@ lu cobol analyze dead-code tests/cobol/eval/shop/orders/ORDPOST.cbl --copybook-p
 ```
 
 ## `lu cobol analyze unused-variables`
+
+> Retired name: use `lu cobol analyze unused FILE --inside`. `lu cobol analyze unused-variables` still runs, but no help lists it.
 
 Finds data items that are declared but never used.
 
@@ -255,6 +259,8 @@ lu cobol analyze complexity tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 ## `lu cobol analyze redundancy`
+
+> Retired name: use `lu cobol analyze unused FILE --inside`. `lu cobol analyze redundancy` still runs, but no help lists it.
 
 Combines the dead-code and unused-variable results into one cleanup list.
 
@@ -774,6 +780,8 @@ lu cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/samples
 ```
 
 ## `lu cobol analyze le-info`
+
+> Retired name: use `lu cobol analyze language-env --lookup`. `lu cobol analyze le-info` still runs, but no help lists it.
 
 Shows the call signature of an IBM Language Environment service or COBOL intrinsic function (a built-in reference, no file needed).
 

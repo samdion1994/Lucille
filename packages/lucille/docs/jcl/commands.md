@@ -88,6 +88,8 @@ lu jcl parse examples/jcl/lineage/FEEJOB.jcl
 
 ## `lu jcl show`
 
+> Retired name: use `lu jcl analyze`. `lu jcl show` still runs, but no help lists it.
+
 Prints one step, one DD (`STEP.DD`) or the whole job.
 
 ```bash
@@ -146,6 +148,8 @@ examples/jcl/lineage/FEEJOB.jcl:14: INFO [JCL-LINT-001] DD 'MASTER' in step 'STE
 ```
 
 ## `lu jcl check syntax`
+
+> Retired name: use `lu jcl analyze FILE --validate`. `lu jcl check syntax` still runs, but no help lists it.
 
 Checks only that the JCL is well formed, and exits non-zero when it is not.
 

@@ -159,8 +159,10 @@ def test_group_help_and_bare_call() -> None:
 
 def test_command_help_takes_an_analyzer_help_from_its_command() -> None:
     helps = api.command_help()
-    assert helps["analyze dead-code"]
-    assert helps["analyze dead-code"] != "cobol analyzer dead-code"
+    assert helps["analyze complexity"]
+    assert helps["analyze complexity"] != "cobol analyzer complexity"
+    # A retired verb still runs but is not listed.
+    assert "analyze dead-code" not in helps
 
 
 def test_unknown_verb(capsys: pytest.CaptureFixture[str]) -> None:

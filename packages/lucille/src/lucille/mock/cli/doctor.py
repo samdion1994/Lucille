@@ -1,4 +1,4 @@
-"""`lu mock doctor`: a terminal-native, one-shot readiness report.
+"""`lu mock setup --check`: a terminal-native, one-shot readiness report.
 
 Reuses `lucille.mock.runtime.status.probe()` verbatim -- the same read-only
 Docker/GnuCOBOL probe `lu mock dashboard` already serves over HTTP --
@@ -175,15 +175,15 @@ def format_doctor_text(report: DoctorReport) -> str:
     if report.ready:
         if any(c.state != OK for c in report.all_checks()):
             lines.append(
-                "lu mock doctor: ready (with warnings -- see the [WARN] "
+                "lu mock setup --check: ready (with warnings -- see the [WARN] "
                 "check(s) above)."
             )
         else:
-            lines.append("lu mock doctor: ready.")
+            lines.append("lu mock setup --check: ready.")
     else:
         lines.append(
-            "lu mock doctor: not ready -- fix the [FAIL] check(s) above, "
-            "then re-run 'lu mock doctor' or 'lu mock setup'."
+            "lu mock setup --check: not ready -- fix the [FAIL] check(s) above, "
+            "then re-run 'lu mock setup --check' or 'lu mock setup'."
         )
     return "\n".join(lines)
 

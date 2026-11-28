@@ -56,7 +56,7 @@ not a guess. Read it once at the start of a session, before the first
 command:
 
 ```bash
-lu mock skills mode      # also on `lu mock doctor`'s "AI assistant mode" line
+lu mock skills mode      # also on `lu mock setup --check`'s "AI assistant mode" line
 ```
 
 | Mode | What it changes |
@@ -134,7 +134,7 @@ Paragraph 2 of 5 -- 2000-POST-PAYMENT (inserts the DL/I payment segment)
 
 ```bash
 lu mock skills mode                             # hands-on / guided / hands-off -- how much to check in
-lu mock doctor                                  # GnuCOBOL toolchain, config, mode, in one screen
+lu mock setup --check                                  # GnuCOBOL toolchain, config, mode, in one screen
 lu cobol analyze program-flow PROGRAM.cbl        # every paragraph, the entry point, who PERFORMs what
 lu mock fixtures PROGRAM.cbl --scenarios all    # what's mockable (no .cut yet)
 lu mock collect PROGRAM.cbl --cut PROGRAM.cut --json --boundaries   # ... or, with a .cut already

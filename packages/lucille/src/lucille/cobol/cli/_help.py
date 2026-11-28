@@ -117,7 +117,7 @@ Most common questions:
   Forward multi-step / JCL field impact?   lu cobol analyze reach FIELD src/ --jcl jcl/ --dataset DSN
   Everything a field change touches?       lu cobol analyze change-scope FIELD --root .
   Record byte offsets & lengths?           lu cobol analyze data-items PROG.cbl
-  Unreachable paragraphs / dead code?      lu cobol analyze dead-code PROG.cbl
+  Unreachable paragraphs / dead code?      lu cobol analyze unused --inside PROG.cbl
   CALL / LINK / copybook dependency graph? lu cobol analyze codebase-graph src/ --copybook-path copy/
   Not sure which command?                  lu ask "your question in plain English"
 """
@@ -137,11 +137,11 @@ Which command answers your question:
   it, the records that change length, the programs to recompile?
       lu cobol analyze change-scope X --root .
   What breaks at the new size (truncation, layouts, CALLs, datasets)?
-      lu cobol check widen X src/ --to '9(11)'
+      lu cobol analyze change-scope X --to '9(11)' --root src/
   Byte offsets and lengths of every field in a record?
       lu cobol analyze data-items PROG.cbl
   Which paragraphs can never run?
-      lu cobol analyze dead-code PROG.cbl
+      lu cobol analyze unused --inside PROG.cbl
   CALL / LINK / copybook dependency graph?
       lu cobol analyze codebase-graph src/ --copybook-path copy/
   Who CALLs / PERFORMs it?
@@ -161,7 +161,7 @@ QUICK_START = """\
 Quick start:
   lu cobol parse PROG.cbl --copybook-path ./copybooks -o prog.json
   lu cobol lint src/*.cbl --format text --fail-on error
-  lu cobol analyze dead-code PROG.cbl
+  lu cobol analyze unused --inside PROG.cbl
   lu cobol analyze copybook-impact CUSTREC src/ --copybook-path ./copybooks
   lu cobol <command> --help        every flag of one command, with examples"""
 

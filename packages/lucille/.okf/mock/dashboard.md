@@ -13,7 +13,7 @@ answers one question live: **is Docker running, and is the GnuCOBOL
 toolchain ready?** It is the eyes-version of what `lu mock setup`
 already prints as text, minus the side effects.
 
-**`lu mock doctor` (2026-09-15, `cli/doctor.py`)** is the terminal-native
+**`lu mock setup --check` (2026-09-15, `cli/doctor.py`)** is the terminal-native
 equivalent: same `runtime.status.probe()`, no browser or HTTP server, plus
 two checks of its own (lu cobol importability, which project config
 file this invocation would load). `--json` for scripting; exits 0 when

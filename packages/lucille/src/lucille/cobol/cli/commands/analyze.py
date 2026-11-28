@@ -337,8 +337,8 @@ def _build_redundancy_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lu cobol analyze redundancy program.cbl\n"
-            "  lu cobol analyze redundancy program.cbl --min-clone-statements 5"
+            "  lu cobol analyze unused --inside program.cbl\n"
+            "  lu cobol analyze unused --inside program.cbl --min-clone-statements 5"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -371,6 +371,16 @@ def _cmd_redundancy(args: argparse.Namespace) -> None:
 
 
 # -- Subcommand: language-env -------------------------------------------------
+
+
+def _add_lookup_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--lookup",
+        action="store_true",
+        help="Describe LE services and intrinsic functions by NAME instead of "
+        "reading a file: the call signature of each (no NAME: the catalogue; "
+        "--kind service|function narrows it)",
+    )
 
 
 def _cmd_language_env(args: argparse.Namespace) -> None:
@@ -629,10 +639,10 @@ def _build_le_info_parser(subparsers: Subparsers) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lu cobol analyze le-info                # the whole catalogue\n"
-            "  lu cobol analyze le-info CEEDAYS        # one service\n"
-            "  lu cobol analyze le-info NUMVAL-C       # one intrinsic function\n"
-            "  lu cobol analyze le-info --kind service # every catalogued service\n"
+            "  lu cobol analyze language-env --lookup                # the whole catalogue\n"
+            "  lu cobol analyze language-env --lookup CEEDAYS        # one service\n"
+            "  lu cobol analyze language-env --lookup NUMVAL-C       # one intrinsic function\n"
+            "  lu cobol analyze language-env --lookup --kind service # every catalogued service\n"
         ),
     )
     p.add_argument(
@@ -754,7 +764,7 @@ def _unknown_le_names(names: list[str]) -> str:
             "function)"
         )
     return (
-        f"{label}: {shown}{hint}. Run `lu cobol analyze le-info` with no arguments "
+        f"{label}: {shown}{hint}. Run `lu cobol analyze language-env --lookup` with no arguments "
         "to list everything the catalogue knows."
     )
 
@@ -851,14 +861,14 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         help="Detect unreachable paragraphs/sections (dead code)",
         analyzer=("dead_code", "DeadCodeAnalyzer", "analyze"),
         profiling=True,
-        examples="  lu cobol analyze dead-code program.cbl",
+        examples="  lu cobol analyze unused --inside program.cbl",
     ),
     "recursion-check": AnalyzerCommand(
         help="Detect PERFORM/GO TO cycles and self-recursive CALLs that risk an "
         "infinite loop",
         handler=_cmd_recursion_check,
         profiling=True,
-        examples="  lu cobol check recursion program.cbl",
+        examples="  lu cobol lint --rule recursion-check program.cbl",
     ),
     "complexity": AnalyzerCommand(
         help="Compute per-paragraph cyclomatic complexity and maintainability metrics",
@@ -881,17 +891,20 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
     "move-type-check": AnalyzerCommand(
         help="Check MOVE statement data category compatibility",
         analyzer=("move_type_checker", "MoveTypeChecker", "check"),
-        examples="  lu cobol check move-types program.cbl",
+        examples="  lu cobol lint --rule move-type-check program.cbl",
     ),
     "linkage-check": AnalyzerCommand(
         help="Validate LINKAGE SECTION items against CALL/ENTRY USING clauses",
         analyzer=("linkage_checker", "LinkageChecker", "check"),
-        examples="  lu cobol check linkage program.cbl",
+        examples="  lu cobol lint --rule linkage-check program.cbl",
     ),
     "language-env": AnalyzerCommand(
         help="Detect COBOL intrinsic functions and IBM Language Environment service calls",
         handler=_cmd_language_env,
-        examples="  lu cobol analyze language-env program.cbl",
+        examples="  lu cobol analyze language-env program.cbl\n"
+        "  lu cobol analyze language-env --lookup CEEDAYS\n"
+        "  lu cobol analyze language-env --lookup          # the whole catalogue",
+        extra_args=_add_lookup_arg,
     ),
     "ims-dli": AnalyzerCommand(
         help="Extract IMS DLI segment references from CBLTDLI/AIBTDLI/CEETDLI calls",
@@ -939,7 +952,7 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         "HANDLE CONDITION",
         analyzer=("sql_cics_lint", "SqlCicsAnalyzer", "analyze"),
         profiling=True,
-        examples="  lu cobol check sql-cics program.cbl",
+        examples="  lu cobol lint --rule sql-cics-check program.cbl",
     ),
 }
 

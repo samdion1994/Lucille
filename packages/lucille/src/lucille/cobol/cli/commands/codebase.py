@@ -709,16 +709,28 @@ def _cmd_call_check(args: argparse.Namespace) -> None:
 def _build_unused_parser(subparsers: Subparsers) -> None:
     p = subparsers.add_parser(
         "unused",
-        help="Copybooks no program COPYs, and programs no program calls and "
-        "no JCL step runs, across a whole codebase",
+        help="What nothing uses: copybooks no program COPYs and programs "
+        "nothing calls or runs, across a codebase; --inside: dead paragraphs "
+        "and unused data items of one program",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
             "  lu cobol analyze unused ./src --copybook-path ./copybooks --jcl ./jcl\n"
             "  lu cobol analyze unused ./src --copybook-path ./copybooks --format text\n"
             "\n"
-            "For unreachable paragraphs inside one program, use dead-code."
+            "  lu cobol analyze unused PROG.cbl --inside\n"
+            "\n"
+            "--inside looks inside one program instead: unreachable paragraphs "
+            "and sections, data items never referenced and duplicate "
+            "paragraphs. It takes one FILE and that report's flags "
+            "(`lu cobol analyze unused --inside --help`)."
         ),
+    )
+    p.add_argument(
+        "--inside",
+        action="store_true",
+        help="Inside one program: unreachable paragraphs, data items never "
+        "referenced and duplicate paragraphs (one FILE)",
     )
     p.add_argument(
         "paths",

@@ -31,7 +31,7 @@ lu mock collect   -> dsl.parser only  (no Docker, no .cbl needed; --boundaries a
 lu mock dependencies -> parse -> analysis.mock_surface -> analysis.dependencies  (no Docker; the served floorplan map runs it)
 lu mock explain   -> analysis.refusal.REFUSAL_EXPLANATIONS only  (no Docker, no parsing at all)
 lu mock dashboard -> web.server (loopback HTTP) -> runtime.status.probe()  (read-only Docker)
-lu mock doctor    -> cli.doctor -> runtime.status.probe() + cobol-parser/config/ai_mode checks  (no Docker mutation, no HTTP)
+lu mock setup --check    -> cli.doctor -> runtime.status.probe() + cobol-parser/config/ai_mode checks  (no Docker mutation, no HTTP)
 lu cobol analyze   -> sys.argv monkeypatch -> lucille.cobol.cli.parse.main() (no Docker, pure pass-through)
 lu mock export    -> engine.checks (static) -> splicer -> engine.mainframe_export (no Docker)
 lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
@@ -399,7 +399,9 @@ non-copybook file) is `Landparty/cobol-parser`'s own change.
 
 # Subcommands
 
-## `lu mock setup [--rebuild]`
+## `lu mock setup [--rebuild] [--check [--json]]`
+
+`--check` returns `_cmd_doctor(args)` before anything else: the read-only readiness report below, with `--json` / `--format json`. `lu mock doctor` is the older spelling of it, still routed, no longer listed in `lu mock --help` (`lucille.cli.RETIRED`).
 
 Orchestrates only `lucille.mock.runtime.docker_toolchain`:
 
@@ -1681,6 +1683,8 @@ also defines.
 
 ## `lu mock collect [program] --cut PATH [--json] [--boundaries] [--copybook-path DIR ...]`
 
+Not listed in `lu mock --help` any more (`lucille.cli.RETIRED`): `lu mock suites [PROGRAM] --cases` lists each suite's cases (name, line, tags; `commands/suites.py::_cases`, JSON `cases` per suite, `null` for a suite that does not parse). `collect` still runs, and editors keep calling it for `--boundaries`.
+
 Parses the `.cut` file only (no `.cbl`, no Docker) and lists the suite and
 test cases with 1-based line numbers and tags. `--json` emits the
 machine-readable form (`{"version": 1, "cutFile", "suite": {name, line},
@@ -1799,7 +1803,7 @@ Not covered: `analyze` (already prints lucille cobol's JSON), and the
 older `collect`/`suites`/`doctor`/`skills --json` shapes, left as they are
 because the VS Code extension parses them.
 
-## `lu mock doctor [--json]` (2026-09-15)
+## `lu mock setup --check [--json]` (2026-09-15)
 
 The terminal-native counterpart to `dashboard`: one readiness report, no
 browser, no HTTP server, no toolchain mutation. `_cmd_doctor` is a thin

@@ -8,7 +8,7 @@ three ordinary test cases -- one per `ROW` -- each substituting
 Run it:
 
 ```bash
-lu mock collect --cut STATELKUP.cut
+lu mock suites STATELKUP.cbl --cases
 lu mock run STATELKUP.cbl --cut STATELKUP.cut
 ```
 

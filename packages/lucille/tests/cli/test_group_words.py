@@ -10,7 +10,7 @@ from lucille.cli import main
 @pytest.mark.parametrize(
     ("group", "verb"),
     [
-        ("cobol check", "cobol check recursion"),
+        ("cobol check", "cobol check dclgen"),
         ("cobol generate", "cobol generate data"),
         ("jcl check", "jcl check syntax"),
     ],

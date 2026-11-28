@@ -59,7 +59,7 @@ a change, not just to read code:
   job reads, from its copybooks.
 Each result gives the command run, its exit code and outcome, the command's
 JSON report when it has one, and the tail of its output. "could not run"
-outcomes name the missing toolchain: run `lu mock doctor` to see why.
+outcomes name the missing toolchain: run `lu mock setup --check` to see why.
 """
 
 _RUNS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True)

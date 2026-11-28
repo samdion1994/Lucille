@@ -19,7 +19,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | [`lu mock init`](author-tests.md#lucille-mock-init) | Writes a starter test file (`.cut`) for a program, with one test case per branch it can reach. |
 | [`lu mock generate`](author-tests.md#lucille-mock-generate) | Generates a full test file for a program, with mocks for its calls, files and SQL. |
 | [`lu mock lint`](author-tests.md#lucille-mock-lint) | Checks a test file against the program: unknown names, unmocked calls, bad mock syntax. |
-| [`lu mock collect`](author-tests.md#lucille-mock-collect) | Lists the test cases of a suite without running them. |
+| [`lu mock collect`](author-tests.md#lucille-mock-collect) | Lists the test cases of a suite without running them. Retired: use `lu mock suites --cases`. |
 | [`lu mock dependencies`](author-tests.md#lucille-mock-dependencies) | Lists what a program depends on and which of those a generated test can keep real. |
 | [`lu mock suites`](author-tests.md#lucille-mock-suites) | Lists the test suites (`.cut` files) found in the project and the program each one tests. |
 | [`lu mock affected`](author-tests.md#lucille-mock-affected) | Lists which suites to re-run after a source change: the suites whose program or copybooks changed. |
@@ -31,7 +31,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | [`lu mock mutate`](run-and-debug.md#lucille-mock-mutate) | Mutation testing: changes the program in small ways and checks that the tests notice. `--list` shows the planned mutants. |
 | [`lu mock explain`](run-and-debug.md#lucille-mock-explain) | Explains a refusal code in plain words, with the fix. `--list` shows every code. |
 | [`lu mock dashboard`](run-and-debug.md#lucille-mock-dashboard) | Starts a local web page that shows the suites of the project and their latest results. |
-| [`lu mock doctor`](project.md#lucille-mock-doctor) | Checks that everything `lu mock` needs is in place (toolchain, config, optional Docker) and says what is missing. |
+| [`lu mock doctor`](project.md#lucille-mock-doctor) | Checks that everything `lu mock` needs is in place (toolchain, config, optional Docker) and says what is missing. Retired: use `lu mock setup --check`. |
 | [`lu mock setup`](project.md#lucille-mock-setup) | Installs or checks the GnuCOBOL that the other commands compile with. Safe to run again. |
 | [`lu mock journal`](project.md#lucille-mock-journal) | Appends a note about a step to the project's journal (a log that an AI assistant or a person keeps). |
 | [`lu mock clean`](project.md#lucille-mock-clean) | Removes the files `lu mock` wrote (journals, reports, build output). `--dry-run` only lists them. |

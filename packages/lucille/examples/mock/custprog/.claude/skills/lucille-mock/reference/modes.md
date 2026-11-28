@@ -12,7 +12,7 @@ lu mock skills mode
 
 It prints the active mode, where it came from (a project config file, or
 the built-in default), and the same contract this file describes.
-`lu mock doctor` reports it too, on the `AI assistant mode` line -- so
+`lu mock setup --check` reports it too, on the `AI assistant mode` line -- so
 if you're already running `doctor` in step 0, you have it.
 
 `lu mock skills mode --json` is the machine-readable form, if you'd

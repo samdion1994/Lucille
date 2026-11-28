@@ -11,6 +11,8 @@ from lucille.mock.cli._args import add_format
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
+    if args.check:
+        return _cmd_doctor(args)
     from lucille.mock.runtime.toolchain import active as active_toolchain
 
     toolchain = active_toolchain()
@@ -89,7 +91,7 @@ def register_setup(
     """Add `lu mock setup` to the top-level parser."""
     setup_parser = subparsers.add_parser(
         "setup",
-        help="Check for GnuCOBOL and download it where this lucille can (or, with Docker selected, build its container)",
+        help="Check for GnuCOBOL and download it where this lucille can (or, with Docker selected, build its container); --check only reports",
         description=(
             "Make sure the GnuCOBOL every other command compiles and runs "
             "with is ready. By default that is GnuCOBOL on this machine: the "
@@ -102,8 +104,10 @@ def register_setup(
             "and starts the long-lived lucille-cobc-<tag> container (one per "
             "lucille version), naming any other versions' containers it finds. "
             "Safe to re-run: a current GnuCOBOL, image or container is left "
-            "alone. See "
-            "'lu mock doctor' to check readiness without changing anything."
+            "alone. --check "
+            "only reports readiness (the toolchain, lu cobol, the config "
+            "file this run would load) and changes nothing: exit 0 when "
+            "everything is ready, 1 otherwise."
         ),
     )
     setup_parser.add_argument(
@@ -115,6 +119,15 @@ def register_setup(
             "used as it is"
         ),
     )
+    setup_parser.add_argument(
+        "--check",
+        action="store_true",
+        help=(
+            "Report readiness only (toolchain, lu cobol, config file): "
+            "read-only, never downloads, builds or starts anything"
+        ),
+    )
+    add_format(setup_parser, "With --check: machine-readable output")
     setup_parser.set_defaults(func=_cmd_setup)
 
 
@@ -162,7 +175,7 @@ def register_dashboard(
 def register_doctor(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
-    """Add `lu mock doctor` to the top-level parser."""
+    """Add `lu mock setup --check` to the top-level parser."""
     doctor_parser = subparsers.add_parser(
         "doctor",
         help=(
@@ -176,7 +189,8 @@ def register_doctor(
             "is importable, and which project config file (if any) this "
             "invocation would load. Exits 0 when everything checked is "
             "ready, 1 otherwise. Never mutates anything -- suggests "
-            "'lu mock setup', never runs it."
+            "'lu mock setup', never runs it. The same report as "
+            "'lu mock setup --check'."
         ),
     )
     add_format(doctor_parser, "Machine-readable output for scripting")

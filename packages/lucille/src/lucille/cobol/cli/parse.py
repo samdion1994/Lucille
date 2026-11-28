@@ -14,7 +14,7 @@ from typing import NoReturn
 
 from ...core import closed_stdout
 from ..config import ConfigError, ProjectConfig, load_project_config
-from . import _format, _help, _project_config
+from . import _format, _help, _project_config, verbs
 from ._common import _fail
 from .commands.analyze import (
     _add_analyzer,
@@ -114,7 +114,7 @@ _SUBCOMMANDS = frozenset(
 #: The program name in usage and help lines.
 PROG = "lu cobol"
 #: Usage names of subcommands for :func:`main`
-#: (``{"dead-code": "lu cobol analyze dead-code"}``), so a help screen shows
+#: (``{"dead-code": "lu cobol analyze unused --inside"}``), so a help screen shows
 #: the command the user typed. The ``lucille`` controller sets it around a call;
 #: :func:`lucille.cobol.api.main` passes the names to :func:`run` instead.
 PROG_NAMES: dict[str, str] = {}
@@ -397,6 +397,7 @@ def run(
     except ConfigError as exc:
         _config_fail(str(exc), argv)
 
+    argv = verbs.mode_argv(argv)
     if not argv:
         # A bare `lu cobol` used to fall through to `parse` and print
         # only "the following arguments are required: file". Show the grouped

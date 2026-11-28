@@ -17,7 +17,7 @@ The `lu jcl` CLI is the command-line interface for the `lucille.jcl` package, in
 | Verb | Runs |
 |------|------|
 | `parse` | `FILE --json` (`parse --json-schema` prints the schema) |
-| `analyze` / `show` | `FILE [QUERY]` (job summary, or `STEP` / `STEP.DD` / `DD`) |
+| `analyze` (`show`: the older spelling of the same command, still routed, not listed) | `FILE [QUERY]` (job summary, or `STEP` / `STEP.DD` / `DD`) |
 | `analyze steps|procs|detect|metrics|datasets|sql|paths|lineage` | `FILE <same word> [QUERY]` |
 | `analyze utilities` | `FILE analyze [STEP]` |
 | `lint` | `checks.lint_main` (`--list-rules` lists the rules) |
@@ -34,11 +34,11 @@ lu jcl analyze steps FILE                    # List all steps
 lu jcl analyze procs FILE [PROCNAME]         # List/detail procedures
 lu jcl analyze procs FILE --explode          # Show procedure expansion audit
 lu jcl analyze procs FILE --list-available   # List PROCs in --proc-path libraries
-lu jcl show FILE STEP                     # Show step details
-lu jcl show FILE STEP.DDNAME              # Show a specific DD statement
-lu jcl show FILE DDNAME                   # Show all DDs with that name across steps
+lu jcl analyze FILE STEP                     # Show step details
+lu jcl analyze FILE STEP.DDNAME              # Show a specific DD statement
+lu jcl analyze FILE DDNAME                   # Show all DDs with that name across steps
 lu jcl parse FILE                   # Full parse result as JSON
-lu jcl check syntax FILE               # Validate the JCL (structural)
+lu jcl analyze --validate FILE               # Validate the JCL (structural)
 lu jcl analyze detect FILE                   # Detect file type (JCL/PROC/UNKNOWN)
 lu jcl analyze metrics FILE                  # Structural metrics for the job
 lu jcl lint FILE [--format sarif]    # Run lint rules against the job
@@ -50,7 +50,7 @@ lu jcl analyze utilities FILE [STEPNAME]       # Program profile analysis
 lu jcl analyze paths FILE                    # RC feasibility path analysis
 lu jcl analyze DIR [lineage] [dot|mermaid]   # Cross-job dataset lineage of a directory of jobs
 lu jcl lint DIR [--format sarif]     # Lint every job of a directory
-lu jcl check syntax DIR [--format sarif] # Validate every file of a directory
+lu jcl analyze --validate DIR [--format sarif] # Validate every file of a directory
 lu jcl lint PATH... [--format text|json|sarif] [-o FILE]   # Lint files/dirs (CI, pre-commit)
 lu jcl deps FILE... [-o FILE] [--indent N] [--proc-path DIR] # Programs (inside PROCs too) and PROCs each job runs (JSON)
 ```
@@ -61,9 +61,9 @@ lu jcl deps FILE... [-o FILE] [--indent N] [--proc-path DIR] # Programs (inside 
 
 These are not argparse subcommands — `_run_query()` matches them case-insensitively against the first positional `query` token (the simple views through the `_JOB_QUERIES` table). `detect` is checked before parsing the file (no parse needed); the rest run after `parse_jcl()` (and after `--explode`, if given).
 
-A token that is, **exactly as typed**, the name of a step or DD in the job wins over the query word (#133): JCL names are uppercase, so `lu jcl show FILE SQL` shows a step or DD named `SQL` when there is one, while `sql` is always the SQL query. An uppercase word that names nothing in the job still runs the query (`STEPS` lists the steps). For `DETECT` the file is parsed quietly to find out; a file that does not parse runs `detect`.
+A token that is, **exactly as typed**, the name of a step or DD in the job wins over the query word (#133): JCL names are uppercase, so `lu jcl analyze FILE SQL` shows a step or DD named `SQL` when there is one, while `sql` is always the SQL query. An uppercase word that names nothing in the job still runs the query (`STEPS` lists the steps). For `DETECT` the file is parsed quietly to find out; a file that does not parse runs `detect`.
 
-A bare step name (`lu jcl show FILE PAYSTEP`) or `STEP.DDNAME` falls through to step/DD lookup: the whole token is tried as a step name first (so exploded names like `CALL.PS` work with `--explode`), then — if it contains a dot — split on the **last** dot into step and DD (`CALL.PS.SYSIN`), else searched as a DD name across all steps.
+A bare step name (`lu jcl analyze FILE PAYSTEP`) or `STEP.DDNAME` falls through to step/DD lookup: the whole token is tried as a step name first (so exploded names like `CALL.PS` work with `--explode`), then — if it contains a dot — split on the **last** dot into step and DD (`CALL.PS.SYSIN`), else searched as a DD name across all steps.
 
 `paths` prints `compute_feasible_paths` findings (unreachable / always skipped / contradictory / duplicate IF branches), then a `Not analysed:` section listing any IF whose search exceeded `rc_analysis.MAX_COMBINATIONS` (or, from the API with `include_abends=False`, that tests `RUN` / `ABEND`) (also printed after `(no feasibility issues found)`, since an unanalysed condition is not a finding). `--json` adds an `unanalysed_conditions` list of `[condition, reason]` pairs (#65).
 

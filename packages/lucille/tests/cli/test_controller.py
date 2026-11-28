@@ -168,13 +168,17 @@ def test_group_help_lists_the_language_verbs(
 
 def test_jcl_help_lists_the_cobol_run_programs_verb() -> None:
     helps = list(controller.command_help("jcl"))
-    assert helps.index("analyze programs") == helps.index("show") - 1
+    assert helps.index("analyze programs") == helps.index("lint") - 1
+    assert "show" not in helps
 
 
 def test_mock_help_is_mock_s_own_list() -> None:
     from lucille.mock import api as mock_api
 
-    assert controller.command_help("mock") == mock_api.command_help()
+    listed = controller.command_help("mock")
+    own = mock_api.command_help()
+    assert set(own) - set(listed) == {"doctor", "collect"}
+    assert listed == {name: text for name, text in own.items() if name in listed}
 
 
 def test_unknown_command_and_verb(capsys: pytest.CaptureFixture[str]) -> None:

@@ -20,7 +20,7 @@ reaches lint output with no change here.
 Rule ids are deliberately the *CLI subcommand names* of the analyzers behind
 them (``dead-code``, ``move-type-check``, ...) rather than a second private
 vocabulary, so ``lu cobol lint --rule dead-code`` and
-``lu cobol analyze dead-code`` are visibly the same analyzer.
+``lu cobol analyze unused --inside`` are visibly the same analyzer.
 
 Two properties matter more than breadth here:
 
@@ -1861,7 +1861,7 @@ class LintAnalyzer:
             report.caveats.append(
                 f"sql-cics-check: {len(result.unchecked)} EXEC block(s) or host "
                 "variable(s) could not be checked -- run "
-                "`lu cobol check sql-cics` for the reason per item"
+                "`lu cobol lint --rule sql-cics-check` for the reason per item"
             )
         return [
             LintFinding(

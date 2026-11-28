@@ -401,7 +401,7 @@ def _summarize_toolchain(env: Step, toolchain: dict[str, Any] | None) -> None:
         env.status = "warn"
         env.summary = (
             "GnuCOBOL toolchain not ready: only static steps can run "
-            "here. `lu mock doctor` says what is missing."
+            "here. `lu mock setup --check` says what is missing."
         )
 
 
@@ -631,7 +631,7 @@ class _ReportBuild:
             details["aiMode"] = _ai_mode()
             env.details = details
             _summarize_toolchain(env, toolchain)
-            env.command = "lu mock doctor"
+            env.command = "lu mock setup --check"
         self.steps.append(env)
 
     # 2. Understand -------------------------------------------------------

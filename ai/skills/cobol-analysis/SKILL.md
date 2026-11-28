@@ -56,7 +56,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | Make every agent in this checkout run lu cobol first | `lu init` (AGENTS.md / CLAUDE.md block, `lucille.toml`, and the Claude Code hooks in `.claude/settings.json`) |
 | What is in this program, structurally? | `lu cobol parse FILE -o ast.json` (the whole AST as JSON, hundreds of KB for a real program: write it to a file and query that; `--stats` adds counts) |
 | What does this program do and touch, on one screen? | `lu cobol analyze brief FILE [--follow-calls]` |
-| Which statements can change this field? | `lu cobol analyze slice FILE FIELD [--forward]` |
+| Which statements can change this field? | `lu cobol analyze where-from FIELD FILE --statements` |
 | Who PERFORMs this paragraph / CALLs this program? | `lu cobol analyze callers-of NAME [FILE]` |
 | Every statement with this verb / operand / text | `lu cobol analyze find-statements [FILE] --verb V --operand X` |
 | Where does this field's value come from, across programs? | `lu cobol analyze where-from FIELD [FILE]` |
@@ -66,14 +66,14 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | What calls what, across the checkout? | `lu cobol analyze codebase-graph PATH... [--format mermaid]` |
 | Who copies this copybook? | `lu cobol analyze copybook-impact MEMBER PATH...` |
 | Control flow, PERFORM/GO TO/CALL | `lu cobol analyze program-flow FILE` |
-| Is this paragraph reachable? | `lu cobol analyze dead-code FILE` |
+| Is this paragraph reachable? | `lu cobol analyze unused --inside FILE` |
 | Which copybooks does nothing COPY; which programs does nothing call or run? | `lu cobol analyze unused PATH... --copybook-path DIR [--jcl DIR]` |
 | Did my edit break a reference here or in a program / job it reaches? | `lu cobol check edits [FILE...] --format text` (vs `HEAD`), `lu cobol check edits --since origin/main` |
-| Is this field ever used? | `lu cobol analyze unused-variables FILE` |
+| Is this field ever used? | `lu cobol analyze unused --inside FILE` |
 | What business rules does it implement? | `lu cobol analyze business-rules FILE [--format text]` |
 | Where does this field's value come from / go? | `lu cobol analyze lineage FILE --field NAME` |
 | This field is being widened: which lines refer to it, which records change length, which programs to recompile? | `lu cobol analyze change-scope FIELD [--root DIR]` (one call answers all three) |
-| What breaks if I change this field, across programs and JCL? | `lu cobol analyze field-impact FIELD PATH... [--jcl JOB.jcl]` |
+| What breaks if I change this field, across programs and JCL? | `lu cobol analyze reach --all-paths FIELD PATH... [--jcl JOB.jcl]` |
 | If this input field changes, which output fields and datasets change, step after step of the job? | `lu cobol analyze reach FIELD PATH... --program PGM [--jcl DIR]` |
 | ...across every job that reads this dataset? | `lu cobol analyze reach FIELD PATH... --dataset DSN --jcl DIR` |
 | How bad is this program / this estate? | `lu cobol analyze FILE`, `lu cobol analyze --tree --glob 'src/**/*.cbl'` |
@@ -85,14 +85,14 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | Test fixtures for a whole program | `lu cobol generate fixtures FILE --scenarios all` |
 | What interface does this callee expose? | `lu cobol analyze signature FILE` |
 | Do the CALLs match their callees' USING lists? | `lu cobol check calls PATH... [--format text]` |
-| What breaks if this field gets a bigger PICTURE? | `lu cobol check widen FIELD PATH... --to '9(9)'` |
+| What breaks if this field gets a bigger PICTURE? | `lu cobol analyze change-scope FIELD --to '9(9)' --root DIR` |
 | Do host variables match the DCLGEN, or the real tables? | `lu cobol check dclgen FILE [--ddl TABLES.ddl]` |
 | Which IMS database does each DL/I call use, and will the PSB allow it? | `lu cobol analyze ims-dli FILE --psb PROG.psb` |
-| SQLCODE/RESP unchecked, dynamic SQL | `lu cobol check sql-cics FILE` |
+| SQLCODE/RESP unchecked, dynamic SQL | `lu cobol lint --rule sql-cics-check FILE` |
 | What changed between two versions? | `lu cobol analyze diff OLD.cbl NEW.cbl` |
 | What does this JCL run, on what data? | `lu jcl analyze programs JOB.jcl --bindings` |
 | What is in this CSD / BMS map / DDL / DBD / PSB? | `lu defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
-| What does `CALL "CEEDAYS"` need? | `lu cobol analyze le-info CEEDAYS` |
+| What does `CALL "CEEDAYS"` need? | `lu cobol analyze language-env --lookup CEEDAYS` |
 
 `lint` runs 34 rules over **one** parse — prefer it to running the rules
 `dead-code`, `unused-variables`, `move-type-check`, `io-sequence`,
