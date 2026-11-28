@@ -74,7 +74,7 @@ layers must not form a cycle:
 5. `parsers`, then `parser`, then `batch` and `deps` (CALL / COPY dependencies)
 6. `layout` (record layout: field specs, offsets, `ProgramLayoutIndex`)
 7. `analysis`, then `generators`
-8. `_facts_cache`, `portfolio`, `config`, `mcp`, `cli`, then the `lucille.cobol`
+8. `portfolio`, `config`, `mcp`, `cli`, then the `lucille.cobol`
    facade, the public `api` and `ast` modules beside it, and `__main__`
 
 `tests/cobol/contracts/test_layer_dependencies.py` enforces it from the source

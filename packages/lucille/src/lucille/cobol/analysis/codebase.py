@@ -85,6 +85,7 @@ from typing import Any
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 
+from .._facts_cache import FactsCache, directory_stamps, stamp
 from .._source_text.columns import is_fixed_comment_line
 from ..batch import BatchResult, parse_files, parse_files_with_copybooks
 from ..layout.copybook import parse_copybook_records
@@ -929,7 +930,6 @@ def _call_edge_label(edge: CallEdge) -> str:
 
 
 def _file_stamp(path: str) -> Any:
-    from .._facts_cache import stamp
 
     return stamp(path)
 
@@ -1045,7 +1045,6 @@ class CodebaseGraphBuilder:
         another file already gave is not left out of it), so a stored part is
         the same whichever files were parsed beside it; :meth:`assemble`
         drops the repeats."""
-        from .._facts_cache import FactsCache
 
         cache = FactsCache(
             self.cache_dir or "",
@@ -1076,7 +1075,6 @@ class CodebaseGraphBuilder:
         """Keep *part* while its file (stamped *own* before the parse), the
         copybooks it reached and the copybook directories stay as they are.
         A part with errors is computed again next time."""
-        from .._facts_cache import directory_stamps, stamp
 
         if part.errors or own is None:
             return

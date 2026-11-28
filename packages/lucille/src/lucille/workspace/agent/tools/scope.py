@@ -566,10 +566,7 @@ class ScopeTools(BaseTools):
         cache when they are not in memory), or None when it has none."""
         from ..facts import store_for
 
-        facts = store_for(self.workspace).facts([path], heavy=True)[0]
-        if facts.scope is None or facts.failed is not None or not facts.heavy:
-            return None
-        return facts.scope_rows
+        return store_for(self.workspace).scope_rows(path)
 
     def _scope_facts(self) -> dict[str, Any]:
         """Each program file's :class:`~..facts.ScopeFacts`, by path, from

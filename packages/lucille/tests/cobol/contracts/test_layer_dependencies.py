@@ -43,6 +43,8 @@ LAYERS: dict[str, int] = {
     "_literals": 0,
     "_storage": 0,
     "_file_limits": 0,
+    # Stamped per-file entries on disk: reads lucille.core only.
+    "_facts_cache": 0,
     "_source_directive": 0,
     "_version": 0,
     "_vocabulary": 0,
@@ -70,7 +72,6 @@ LAYERS: dict[str, int] = {
     "analysis": 9,
     "generators": 10,
     # Multi-file analysis and front ends.
-    "_facts_cache": 11,
     "portfolio": 12,
     "config": 13,
     "cli": 15,
