@@ -710,3 +710,135 @@ def test_a_scan_keeps_the_scope_rows_of_the_files_still_there(
         (0,)
     ]
     assert _count(db, "SELECT count(*) FROM field_references") < before
+
+
+# -- find_statements answered from the scan database's statements -------------
+
+SEARCHES: list[dict[str, str]] = [
+    {"verb": "MOVE"},
+    {"verb": "move"},
+    {"verb": "MOV"},
+    {"verb": "DISPLAY", "program": "PAYB"},
+    {"operand": "CURR-AMT"},
+    {"operand": "CURR-AMT", "role": "write"},
+    {"operand": "CURR-AMT", "verb": "IF"},
+    {"operand": "STAMP-YYYY OF ACCT-REC"},
+    {"operand": "STAMP-YYYY IN ACCT-REC"},
+    {"operand": "CURR-AMTT"},
+    {"operand": "NOTHING-LIKE-IT"},
+    {"operand": "WS-TOTAL", "verb": "ZZZ"},
+    {"literal": "2026"},
+    {"literal": "zero"},
+    {"paragraph": "MAIN-PARA"},
+    {"verb": "CALL"},
+    {"verb": "EXEC DLI"},
+]
+
+
+def _with_dli(shop: Path) -> None:
+    """Two programs requesting DL/I, one each way (``other_forms``)."""
+    (shop / "src" / "DLIA.cbl").write_text(
+        _program(
+            "DLIA",
+            ["01  D-FN  PIC X(4).", "01  D-PCB  PIC X(8)."],
+            ["    CALL 'CBLTDLI' USING D-FN D-PCB"],
+        )
+    )
+    (shop / "src" / "DLIB.cbl").write_text(
+        _program(
+            "DLIB",
+            ["01  D-SEG  PIC X(8)."],
+            ["    EXEC DLI GU SEGMENT(ACCT) INTO(D-SEG) END-EXEC"],
+        )
+    )
+
+
+@pytest.mark.parametrize("search", SEARCHES, ids=lambda s: " ".join(s.values()))
+def test_the_scan_database_gives_the_statements_parsed(
+    shop: Path, tmp_path: Path, search: dict[str, str]
+) -> None:
+    _with_dli(shop)
+    expected = _tools(shop).find_statements(**search)
+    _scan_database(shop)
+    cache = tmp_path / "facts"
+    assert _stored(shop, cache).find_statements(**search) == expected  # fills
+    assert _stored(shop, cache).find_statements(**search) == expected  # reads
+
+
+def test_stored_statements_are_searched_without_a_parse_or_the_index(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.agent import navigation
+
+    db = _scan_database(shop)
+    expected = _stored(shop, tmp_path / "facts").find_statements(operand="CURR-AMT")
+    held = _count(
+        db,
+        "SELECT s.program, s.verb, o.roles FROM statement_operands AS o"
+        " JOIN statements AS s ON s.id = o.statement WHERE o.name = 'CURR-AMT'"
+        " ORDER BY s.line",
+    )
+    assert held == [
+        ("PAYA", "MOVE", "read"),
+        ("PAYA", "IF", "condition"),
+        ("PAYA", "ADD", "read write"),
+    ]
+    files = _count(db, "SELECT count(*), sum(has_statements) FROM scope_files")
+    assert files[0][0] == files[0][1] > 0
+
+    def unread(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the statements index was built")
+
+    tools = _stored(shop, tmp_path / "empty")
+    seen = _parses(tools, monkeypatch)
+    monkeypatch.setattr(navigation, "statements_index", unread)
+    assert tools.find_statements(operand="CURR-AMT") == expected
+    assert seen == []
+
+
+def test_an_edited_program_has_its_statements_stored_again(
+    shop: Path, tmp_path: Path
+) -> None:
+    import os
+
+    db = _scan_database(shop)
+    cache = tmp_path / "facts"
+    _stored(shop, cache).find_statements(verb="DISPLAY")
+    path = shop / "src" / "OTHER.cbl"
+    path.write_text(_program("OTHER", ["01  O-X  PIC X."], ["    MOVE 'A' TO O-X"]))
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
+    answer = _stored(shop, cache).find_statements(operand="O-X")["answer"]
+    assert [row["verb"] for row in answer["statements"]] == ["MOVE"]
+    assert _count(
+        db, "SELECT verb FROM statements WHERE program = 'OTHER' ORDER BY seq"
+    ) == [("MOVE",), ("GOBACK",)]
+    assert _count(
+        db,
+        "SELECT count(*) FROM statement_operands WHERE statement NOT IN"
+        " (SELECT id FROM statements)",
+    ) == [(0,)]
+
+
+def test_a_scan_keeps_the_statements_of_the_files_still_there(
+    shop: Path, tmp_path: Path
+) -> None:
+    from lucille.scan.api import DEFAULT_DB, scan_repository
+
+    db = _scan_database(shop)
+    _stored(shop, tmp_path / "facts").find_statements(verb="MOVE")
+    before = _count(db, "SELECT count(*) FROM statements")
+    operands = _count(db, "SELECT count(*) FROM statement_operands")
+    assert before[0][0] and operands[0][0]
+    (shop / "src" / "OTHER.cbl").unlink()
+    scan_repository(shop, shop / DEFAULT_DB, jobs=1)
+    assert _count(db, "SELECT count(*) FROM statements WHERE program = 'OTHER'") == [
+        (0,)
+    ]
+    # OTHER's DISPLAY and GOBACK went with it.
+    assert _count(db, "SELECT count(*) FROM statements")[0][0] == before[0][0] - 2
+    assert _count(
+        db,
+        "SELECT count(*) FROM statement_operands WHERE statement NOT IN"
+        " (SELECT id FROM statements)",
+    ) == [(0,)]

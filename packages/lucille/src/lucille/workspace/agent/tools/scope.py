@@ -593,26 +593,21 @@ class ScopeTools(BaseTools):
         from ..facts import store_for
 
         store = store_for(self.workspace)
-        database = scope_store.open_for(self.workspace, store.config_key())
-        if database is None:
+        ready = scope_store.synced(self.workspace, store)
+        if ready is None:
             return {
                 facts.path: facts.scope
                 for facts in store.facts()
                 if facts.scope is not None and facts.failed is None
             }, {}
-        paths = [str(p) for p in self.workspace.program_files()]
+        database, _held, paths = ready
         known, _parse, missing = database.known(paths, leaf)
         held = dict.fromkeys(known, database)
         if missing:
-            entries = []
+            # A file the database could not take (it changed mid-read).
             for facts in store.facts([Path(p) for p in paths if p in missing]):
-                usable = facts.scope is not None and facts.failed is None
-                rows = store.scope_rows(Path(facts.path)) if usable else None
-                if usable and rows is not None:
+                if facts.scope is not None and facts.failed is None:
                     known[facts.path] = facts.scope
-                if not facts.transient:
-                    entries.append((facts, rows))
-            database.write(entries)
         return known, held
 
     def _recompile(

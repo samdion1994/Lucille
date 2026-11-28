@@ -21,6 +21,13 @@ each program file is kept there as rows, not in the per-user facts store:
     The references as plain rows: field, the file and the line of each
     statement that refers to it.
 
+``statements`` and ``statement_operands``
+    Every PROCEDURE DIVISION statement (program, file, line, verb,
+    paragraph, text) and each operand it names with its roles: what
+    ``find_statements`` searches. ``scope_files`` also keeps each file's
+    display path, why it failed and its caveats, which every root-wide
+    answer reports.
+
 A row is used only while its key is the store's and every stamp still
 holds, the rule the facts store applies to its own rows.
 """
@@ -33,6 +40,7 @@ import logging
 import sqlite3
 import zlib
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +96,36 @@ def _packed(rows: list[tuple[str, list[Any]]]) -> bytes:
     return zlib.compress(json.dumps(value).encode("utf-8"), 6)
 
 
+@dataclass
+class HeldFile:
+    """One program file's current row of ``scope_files``."""
+
+    id: int
+    path: str
+    display: str
+    failed: str | None
+    caveats: list[Caveat]
+    usable: bool
+    is_copybook: bool
+    units: list[str]
+    unresolved: list[tuple[str, str | None]]
+    has_statements: bool
+
+
+@dataclass
+class Survey:
+    """What a root-wide answer says about the files it covers (the shape
+    ``tools.common._carry_index_caveats`` reads)."""
+
+    files: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)
+    file_caveats: dict[str, list[Caveat]] = field(default_factory=dict)
+
+
+def _verb_words(verb: str) -> str:
+    return " ".join(verb.split())
+
+
 class ScopeDatabase:
     """The scope tables of the scan database at *path*, for the facts
     computed under the settings *key*."""
@@ -103,6 +141,45 @@ class ScopeDatabase:
             self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=_TIMEOUT
         )
 
+    def files(self, paths: list[str]) -> tuple[dict[str, HeldFile], set[str]]:
+        """Of *paths*: each file's row when it is current (its key is this
+        store's and every stamp holds), and the files without one."""
+        stamp_of = functools.cache(_stamp)
+        con = self._connect()
+        try:
+            rows = con.execute(
+                "SELECT id, path, stamps, usable, is_copybook, units, unresolved,"
+                " display, failed, caveats, has_statements"
+                " FROM scope_files WHERE key = ?",
+                (self.key,),
+            ).fetchall()
+        finally:
+            con.close()
+        wanted = set(paths)
+        held: dict[str, HeldFile] = {}
+        for row in rows:
+            path = row[1]
+            if path not in wanted:
+                continue
+            if any(
+                stamp_of(name) != (None if value is None else tuple(value))
+                for name, value in json.loads(row[2]).items()
+            ):
+                continue
+            held[path] = HeldFile(
+                id=row[0],
+                path=path,
+                display=row[7],
+                failed=row[8],
+                caveats=list(_caveats(json.loads(row[9]))),
+                usable=bool(row[3]),
+                is_copybook=bool(row[4]),
+                units=json.loads(row[5]),
+                unresolved=[(d, e) for d, e in json.loads(row[6])],
+                has_statements=bool(row[10]),
+            )
+        return held, wanted - set(held)
+
     def known(
         self, paths: list[str], leaf: str
     ) -> tuple[dict[str, Any], set[str], set[str]]:
@@ -112,9 +189,7 @@ class ScopeDatabase:
         the files with no current row."""
         from .facts import ScopeFacts
 
-        stamp_of = functools.cache(_stamp)
-        usable: dict[str, Any] = {}
-        parse: set[str] = set()
+        held, missing = self.files(paths)
         con = self._connect()
         try:
             declaring = {
@@ -125,35 +200,113 @@ class ScopeDatabase:
                     (leaf,),
                 )
             }
-            rows = con.execute(
-                "SELECT path, stamps, usable, is_copybook, units, unresolved"
-                " FROM scope_files WHERE key = ?",
-                (self.key,),
+        finally:
+            con.close()
+        usable = {
+            path: ScopeFacts(
+                is_copybook=file.is_copybook,
+                units=file.units,
+                declared=frozenset({leaf}) if path in declaring else frozenset(),
+                unresolved=file.unresolved,
+            )
+            for path, file in held.items()
+            if file.usable
+        }
+        return usable, set(held) - set(usable), missing
+
+    def survey(self, held: dict[str, HeldFile], paths: list[str]) -> Survey:
+        """The files of *paths* (in that order), the ones that failed and
+        each one's caveats, as the facts store's own survey records them."""
+        survey = Survey()
+        for path in paths:
+            file = held.get(path)
+            if file is None:
+                continue
+            survey.files.append(file.display)
+            if file.failed is not None:
+                survey.failed[file.display] = file.failed
+            for caveat in file.caveats:
+                seen = survey.file_caveats.setdefault(file.display, [])
+                if caveat not in seen:
+                    seen.append(caveat)
+        return survey
+
+    def verbs(self, held: dict[str, HeldFile]) -> set[str]:
+        """Every verb the statements of the *held* files use."""
+        ids = {file.id for file in held.values()}
+        con = self._connect()
+        try:
+            found = con.execute("SELECT DISTINCT file, verb FROM statements").fetchall()
+        finally:
+            con.close()
+        return {verb for file, verb in found if file in ids}
+
+    def statements(
+        self,
+        held: dict[str, HeldFile],
+        paths: list[str],
+        *,
+        verb: str | None = None,
+        operand: str | None = None,
+        verbs: tuple[str, ...] = (),
+    ) -> list[Any]:
+        """The statements of the *held* files, in the order of *paths* then
+        of each file, as ``navigation.StatementRow``. *verb* keeps those
+        whose verb is it or starts with its words; *operand* those naming
+        it (bare, or by the last name of a qualified one); *verbs* those
+        whose first verb word is one of them. Each is a first cut only: the
+        caller applies its own exact test to what comes back."""
+        from .navigation import StatementRow
+
+        where, args = ["1 = 1"], []
+        if verb:
+            asked = _verb_words(verb)
+            where.append("(verb_words = ? OR substr(verb_words, 1, ?) = ?)")
+            args += [asked, len(asked) + 1, asked + " "]
+        if verbs:
+            marks = " OR ".join(
+                "verb_words = ? OR substr(verb_words, 1, ?) = ?" for _ in verbs
+            )
+            where.append(f"({marks})")
+            for one in verbs:
+                args += [one, len(one) + 1, one + " "]
+        if operand:
+            leaf = operand.split(" OF ")[0].strip()
+            where.append(
+                "id IN (SELECT statement FROM statement_operands"
+                " WHERE name = ? OR leaf = ?)"
+            )
+            args += [operand, leaf]
+        order = {
+            held[path].id: index for index, path in enumerate(paths) if path in held
+        }
+        con = self._connect()
+        try:
+            found = con.execute(
+                "SELECT file, seq, program, source_file, line, verb, paragraph,"
+                " section, text, operands FROM statements"
+                f" WHERE {' AND '.join(where)}",  # noqa: S608
+                args,
             ).fetchall()
         finally:
             con.close()
-        wanted = set(paths)
-        for path, stamps, ok, is_copybook, units, unresolved in rows:
-            if path not in wanted:
-                continue
-            held = json.loads(stamps)
-            if any(
-                stamp_of(name) != (None if value is None else tuple(value))
-                for name, value in held.items()
-            ):
-                continue
-            if not ok:
-                parse.add(path)
-                continue
-            usable[path] = ScopeFacts(
-                is_copybook=bool(is_copybook),
-                units=json.loads(units),
-                declared=frozenset({leaf}) if path in declaring else frozenset(),
-                unresolved=[
-                    (detail, effect) for detail, effect in json.loads(unresolved)
-                ],
+        kept = sorted(
+            (row for row in found if row[0] in order),
+            key=lambda row: (order[row[0]], row[1]),
+        )
+        return [
+            StatementRow(
+                program=row[2],
+                file=row[3],
+                line=row[4],
+                verb=row[5],
+                paragraph=row[6],
+                section=row[7],
+                text=row[8],
+                operands=json.loads(row[9]),
             )
-        return usable, parse, wanted - set(usable) - parse
+            for row in kept
+        ]
 
     def rows(self, path: str) -> list[tuple[str, list[Any]]]:
         """(unit name, its rows) for each program unit of *path*, as
@@ -171,11 +324,13 @@ class ScopeDatabase:
         return [(name, [_decode(row) for row in rows]) for name, rows in units]
 
     def write(
-        self, entries: list[tuple[Any, list[tuple[str, list[Any]]] | None]]
+        self,
+        entries: list[tuple[Any, list[tuple[str, list[Any]]] | None, list[Any] | None]],
     ) -> None:
-        """Store each (file facts, its rows) of *entries*; rows None marks a
-        file to parse on demand. Best-effort: a failed write costs the next
-        question a parse."""
+        """Store each (file facts, its scope rows, its statements) of
+        *entries*; scope rows None marks a file ``change_scope`` parses on
+        demand, statements None a file with none stored. Best-effort: a
+        failed write costs the next question a parse."""
         try:
             con = self._connect(write=True)
         except sqlite3.Error:
@@ -183,8 +338,10 @@ class ScopeDatabase:
             return
         try:
             with con:
-                for facts, rows in entries:
-                    self._write_file(con, facts, rows)
+                for facts, rows, statements in entries:
+                    file = self._write_file(con, facts, rows, statements is not None)
+                    if statements is not None:
+                        self._write_statements(con, file, statements)
         except (sqlite3.Error, TypeError, ValueError):
             log.debug("scope facts not stored in %s", self.path, exc_info=True)
         finally:
@@ -195,9 +352,21 @@ class ScopeDatabase:
         con: sqlite3.Connection,
         facts: Any,
         rows: list[tuple[str, list[Any]]] | None,
-    ) -> None:
+        has_statements: bool,
+    ) -> int:
         path = facts.path
-        for table in ("scope_names", "field_declarations", "field_references"):
+        con.execute(
+            "DELETE FROM statement_operands WHERE statement IN (SELECT s.id FROM"
+            " statements AS s JOIN scope_files AS f ON f.id = s.file"
+            " WHERE f.path = ?)",
+            (path,),
+        )
+        for table in (
+            "scope_names",
+            "field_declarations",
+            "field_references",
+            "statements",
+        ):
             con.execute(
                 f"DELETE FROM {table} WHERE file IN"  # noqa: S608
                 " (SELECT id FROM scope_files WHERE path = ?)",
@@ -208,7 +377,8 @@ class ScopeDatabase:
         usable = rows is not None and scope is not None and facts.failed is None
         file = con.execute(
             "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
-            " units, unresolved, rows) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " units, unresolved, rows, display, failed, caveats, has_statements)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 self.key,
@@ -223,10 +393,15 @@ class ScopeDatabase:
                 json.dumps(list(scope.units) if usable else []),
                 json.dumps([list(pair) for pair in scope.unresolved] if usable else []),
                 _packed(rows) if usable and rows is not None else None,
+                facts.display,
+                facts.failed,
+                json.dumps([[c.kind, c.detail, c.effect] for c in facts.caveats]),
+                1 if has_statements else 0,
             ),
         ).lastrowid
+        assert file is not None
         if not usable or rows is None:
-            return
+            return file
         con.executemany(
             "INSERT INTO scope_names (file, name) VALUES (?, ?)",
             [(file, name) for name in sorted(scope.declared)],
@@ -258,6 +433,65 @@ class ScopeDatabase:
                     for line in lines
                 ],
             )
+        return file
+
+    def _write_statements(
+        self, con: sqlite3.Connection, file: int, statements: list[Any]
+    ) -> None:
+        for seq, row in enumerate(statements):
+            statement = con.execute(
+                "INSERT INTO statements (file, seq, program, source_file, line,"
+                " verb, verb_words, paragraph, section, text, operands)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    file,
+                    seq,
+                    row.program,
+                    row.file,
+                    row.line,
+                    row.verb,
+                    _verb_words(row.verb),
+                    row.paragraph,
+                    row.section,
+                    row.text,
+                    json.dumps(row.operands),
+                ),
+            ).lastrowid
+            con.executemany(
+                "INSERT INTO statement_operands (statement, name, leaf, roles)"
+                " VALUES (?, ?, ?, ?)",
+                [
+                    (statement, name, name.rsplit(".", 1)[-1], " ".join(roles))
+                    for name, roles in row.operands.items()
+                ],
+            )
+
+
+def synced(
+    workspace: Any, store: Any
+) -> tuple[ScopeDatabase, dict[str, HeldFile], list[str]] | None:
+    """*workspace*'s scan database with a current row for every program
+    file, those rows by path, and the program files in order; None when the
+    checkout has no scan database with the tables. The files without a
+    current row are taken from the facts *store* (parsed when it has none
+    either) and written first."""
+    database = open_for(workspace, store.config_key())
+    if database is None:
+        return None
+    paths = [str(p) for p in workspace.program_files()]
+    held, missing = database.files(paths)
+    if missing:
+        entries = []
+        for facts in store.facts([Path(p) for p in paths if p in missing], heavy=True):
+            if facts.transient:
+                continue
+            usable = facts.scope is not None and facts.failed is None
+            rows = store.scope_rows(Path(facts.path)) if usable else None
+            statements = list(facts.statements) if facts.failed is None else None
+            entries.append((facts, rows, statements))
+        database.write(entries)
+        held, _ = database.files(paths)
+    return database, held, paths
 
 
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:

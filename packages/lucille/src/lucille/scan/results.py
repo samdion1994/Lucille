@@ -90,8 +90,37 @@ CREATE TABLE scope_files (
     is_copybook INTEGER NOT NULL,
     units TEXT NOT NULL,
     unresolved TEXT NOT NULL,
-    rows BLOB
+    rows BLOB,
+    display TEXT NOT NULL DEFAULT '',
+    failed TEXT,
+    caveats TEXT NOT NULL DEFAULT '[]',
+    has_statements INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE statements (
+    id INTEGER PRIMARY KEY,
+    file INTEGER NOT NULL REFERENCES scope_files(id),
+    seq INTEGER NOT NULL,
+    program TEXT NOT NULL,
+    source_file TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    verb TEXT NOT NULL,
+    verb_words TEXT NOT NULL,
+    paragraph TEXT,
+    section TEXT,
+    text TEXT NOT NULL,
+    operands TEXT NOT NULL
+);
+CREATE TABLE statement_operands (
+    statement INTEGER NOT NULL REFERENCES statements(id),
+    name TEXT NOT NULL,
+    leaf TEXT NOT NULL,
+    roles TEXT NOT NULL
+);
+CREATE INDEX ix_statements_file ON statements(file);
+CREATE INDEX ix_statements_verb ON statements(verb_words);
+CREATE INDEX ix_statement_operands_name ON statement_operands(name);
+CREATE INDEX ix_statement_operands_leaf ON statement_operands(leaf);
+CREATE INDEX ix_statement_operands_statement ON statement_operands(statement);
 CREATE TABLE scope_names (
     file INTEGER NOT NULL REFERENCES scope_files(id),
     name TEXT NOT NULL
@@ -206,10 +235,13 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
 #: tables name it by ``scope_files.id``).
 _SCOPE_TABLES = {
     "scope_files": "id, path, key, stamps, usable, is_copybook, units, unresolved,"
-    " rows",
+    " rows, display, failed, caveats, has_statements",
     "scope_names": "file, name",
     "field_declarations": "file, unit, program, seq, name, declared_in, parent",
     "field_references": "file, program, field, referenced_in, line",
+    "statements": "id, file, seq, program, source_file, line, verb, verb_words,"
+    " paragraph, section, text, operands",
+    "statement_operands": "statement, name, leaf, roles",
 }
 
 
@@ -232,11 +264,10 @@ def _carry_scope(con: sqlite3.Connection) -> None:
     for table, columns in _SCOPE_TABLES.items():
         if not _has_table(con, "previous", table):
             continue
-        kept = (
-            "path IN (SELECT path FROM kept_paths)"
-            if table == "scope_files"
-            else "file IN (SELECT id FROM scope_files)"
-        )
+        kept = {
+            "scope_files": "path IN (SELECT path FROM kept_paths)",
+            "statement_operands": "statement IN (SELECT id FROM statements)",
+        }.get(table, "file IN (SELECT id FROM scope_files)")
         con.execute(
             f"INSERT INTO {table} ({columns}) SELECT {columns}"  # noqa: S608
             f" FROM previous.{table} WHERE {kept}"

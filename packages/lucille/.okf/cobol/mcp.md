@@ -447,6 +447,7 @@ kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
   did not parse or the names could not be read: `change_scope` then parses
   the file as before.
 * When the checkout has a scan database with the scope tables (`lu scan`, schema 6), `change_scope` reads them through `scope_store.py` (`ScopeDatabase.known(paths, leaf)`: each file's unit names and unexpanded COPYs, and through the `scope_names` index which files declare the field; `rows(path)` for those only) and does not load the facts store; a file with no current row comes from the facts store and is then written there (`write`). Rows are valid for `FactsStore.config_key()` while their stamps hold.
+* `find_statements` over the root reads the same database (`navigation._root_statements`): `scope_store.synced()` first gives every program file a current row (the files without one come from the facts store with their statements and are written), then `ScopeDatabase.statements(verb=, operand=)` hands back only the rows of that verb or naming that operand (the `statements` and `statement_operands` tables) and `find_statements` applies its own tests to them, so the answer is the one the `statements` index gives; `survey()` gives the failed files and caveats, `verbs()` the verbs to suggest from. A search that matches nothing by operand reads the rows again without the operand cut for its suggestions. With no scan database, or a file the database could not take, the `statements` index answers as before. `dataset_users` still reads the index.
 * `FileFacts.scope_rows` (kept in the `scope` column of the file's row and read back one file at a time by `FactsStore.scope_rows()`, so the tools that load the `HEAVY_FIELDS` do not pay for it): for each
   program unit, one `tools.scope.ScopeRow` per declared name with the
   declaring file, its ancestors, the layout notes and the lines of the
@@ -466,7 +467,8 @@ kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
 
 Tests: `tests/workspace/agent/test_mcp_change_scope.py` (kept rows equal the
 parsed answer, a second command parses nothing, an edited program alone is
-parsed) and `tests/workspace/agent/mcp_jcl_tools/test_jcl_index_reuse.py`.
+parsed; the scan database gives the same `change_scope` and
+`find_statements` answers without a parse) and `tests/workspace/agent/mcp_jcl_tools/test_jcl_index_reuse.py`.
 
 
 `codebase_index.py`, over `facts.py`. Every index is assembled from the

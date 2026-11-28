@@ -331,7 +331,7 @@ src/lucille/workspace/agent/codebase_index.py::_absorb_other_languages 17
 src/lucille/workspace/agent/codebase_index.py::_build_lineage 15
 src/lucille/workspace/agent/codebase_index.py::call_chain 19
 src/lucille/workspace/agent/languages.py::_read_pli 16
-src/lucille/workspace/agent/navigation.py::find_statements 19
+src/lucille/workspace/agent/navigation.py::find_statements 13
 src/lucille/workspace/agent/navigation.py::statement_rows 16
 src/lucille/workspace/agent/sort_layout.py::map_sort 24
 src/lucille/workspace/agent/tools/brief.py::BriefTools.program_brief 30

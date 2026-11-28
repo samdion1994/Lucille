@@ -77,7 +77,7 @@ through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `Progre
 | `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
 | `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. |
 | `metrics_cli.py` | `lu metrics` (below). |
-| `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
+| `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
 
 ## Schema
@@ -424,13 +424,22 @@ database is 78 MB, and `reach --all-paths` drops from 21 s to 2.5 s.
   line)`: the declarations and the line of every statement referring to a
   field, as plain rows.
 
-`carry` keeps the scope rows of the files the new database still has. With
-all three stored, the same 310 programs scan in 108 s and the database is
-108 MB.
+* `statements(id, file, seq, program, source_file, line, verb, verb_words,
+  paragraph, section, text, operands)` and `statement_operands(statement,
+  name, leaf, roles)`: every PROCEDURE DIVISION statement and each operand
+  it names with its roles (`read`, `write`, `condition`, ...), what
+  `find-statements` searches. `scope_files` also holds `display`, `failed`,
+  `caveats` and `has_statements`: what a root-wide answer says about each
+  file.
 
-Not stored yet: statements (`find-statements`), the JCL index
-(`dataset-users`, `jobs-running`), and `reach` without `--all-paths`: the
-`lucille.workspace` tools keep those in their own per-user store.
+`carry` keeps the scope rows and the statements of the files the new
+database still has. With all of it stored, the same 310 programs scan in
+117 s and the database is 133 MB; `find-statements` over the root then
+takes 0.6 to 1.1 s (2.6 s from the per-user store, 53 s parsing).
+
+Not stored yet: the JCL index (`dataset-users`, `jobs-running`),
+`where-from`, and `reach` without `--all-paths`: the `lucille.workspace`
+tools keep those in their own per-user store.
 
 ## Metrics
 

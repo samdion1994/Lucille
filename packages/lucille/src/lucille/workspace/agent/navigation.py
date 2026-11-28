@@ -323,6 +323,102 @@ def statements_index(workspace: Workspace) -> StatementsIndex:
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _Wanted:
+    """find_statements' filters, normalized."""
+
+    verb: str | None
+    operand: str | None
+    role: str | None
+    program: str | None
+    paragraph: str | None
+    literal: str | None
+
+
+class _Statements:
+    """The statements one search reads: the *rows* given (one file's, or
+    the root's index), or the scan database's ``statements`` table when
+    *stored* names it, which hands back only the rows a filter can keep."""
+
+    def __init__(
+        self, rows: list[StatementRow], stored: tuple[Any, Any, list[str]] | None = None
+    ) -> None:
+        self._rows = rows
+        self.stored = stored
+
+    def rows(
+        self,
+        *,
+        verb: str | None = None,
+        operand: str | None = None,
+        verbs: tuple[str, ...] = (),
+    ) -> list[StatementRow]:
+        """The statements a search for *verb* and *operand* (or for one of
+        *verbs*) could keep: all of them, unless the database can cut."""
+        if self.stored is None:
+            return self._rows
+        database, held, paths = self.stored
+        found: list[StatementRow] = database.statements(
+            held, paths, verb=verb, operand=operand, verbs=verbs
+        )
+        return found
+
+    def verbs(self) -> set[str]:
+        """Every verb in use, to suggest from."""
+        if self.stored is None:
+            return {row.verb for row in self._rows}
+        database, held, _paths = self.stored
+        found: set[str] = database.verbs(held)
+        return found
+
+
+def _root_statements(workspace: Workspace, response: Response) -> _Statements:
+    """The root's statements, with the gaps of its files carried into
+    *response*: from the scan database when the checkout has one that
+    holds every program file, else from the statements index."""
+    from . import scope_store
+    from .facts import store_for
+    from .tools.common import _carry_index_caveats
+
+    ready = scope_store.synced(workspace, store_for(workspace))
+    if ready is not None:
+        database, held, paths = ready
+        if all(path in held for path in paths):
+            _carry_index_caveats(database.survey(held, paths), response, "statements")
+            return _Statements([], ready)
+    index = statements_index(workspace)
+    _carry_index_caveats(index, response, "statements")
+    return _Statements(index.rows)
+
+
+def _matching(
+    rows: list[StatementRow], wanted: _Wanted
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """The rows every filter of *wanted* keeps, and the operand names of
+    the rows the other filters keep (what a missed operand is suggested
+    from)."""
+    matches: list[dict[str, Any]] = []
+    known_operands: set[str] = set()
+    for row in rows:
+        if wanted.program and row.program.upper() != wanted.program:
+            continue
+        if wanted.verb and not _verb_matches(row.verb, wanted.verb):
+            continue
+        if wanted.paragraph and (row.paragraph or "").upper() != wanted.paragraph:
+            continue
+        if wanted.literal and wanted.literal.upper() not in row.text.upper():
+            continue
+        matched: list[str] | None = None
+        if wanted.operand:
+            known_operands.update(row.operands)
+            roles = _operand_roles(row.operands, wanted.operand)
+            if roles is None or (wanted.role and wanted.role not in roles):
+                continue
+            matched = roles
+        matches.append(row.to_dict(matched))
+    return matches, known_operands
+
+
 def find_statements(
     workspace: Workspace,
     verb: str | None = None,
@@ -346,16 +442,10 @@ def find_statements(
 
         _carry_parse_caveats(parsed, response)
         program_info = parsed.program_info()
-        rows: list[StatementRow] = list(
-            statement_rows(parsed, _Lines(workspace), response)
-        )
+        source = _Statements(list(statement_rows(parsed, _Lines(workspace), response)))
         scope = "file"
     else:
-        index = statements_index(workspace)
-        from .tools.common import _carry_index_caveats
-
-        _carry_index_caveats(index, response, "statements")
-        rows = index.rows
+        source = _root_statements(workspace, response)
         scope = "workspace"
 
     wanted_verb = " ".join(verb.upper().split()) if verb else None
@@ -365,27 +455,22 @@ def find_statements(
     wanted_role = role.lower() if role else None
     wanted_program = program.upper() if program else None
     wanted_paragraph = paragraph.upper() if paragraph else None
-    matches: list[dict[str, Any]] = []
-    known_verbs: set[str] = set()
-    known_operands: set[str] = set()
-    for row in rows:
-        known_verbs.add(row.verb)
-        if wanted_program and row.program.upper() != wanted_program:
-            continue
-        if wanted_verb and not _verb_matches(row.verb, wanted_verb):
-            continue
-        if wanted_paragraph and (row.paragraph or "").upper() != wanted_paragraph:
-            continue
-        if literal and literal.upper() not in row.text.upper():
-            continue
-        matched: list[str] | None = None
-        if wanted_operand:
-            known_operands.update(row.operands)
-            roles = _operand_roles(row.operands, wanted_operand)
-            if roles is None or (wanted_role and wanted_role not in roles):
-                continue
-            matched = roles
-        matches.append(row.to_dict(matched))
+    wanted = _Wanted(
+        wanted_verb,
+        wanted_operand,
+        wanted_role,
+        wanted_program,
+        wanted_paragraph,
+        literal,
+    )
+    matches, known_operands = _matching(
+        source.rows(verb=wanted_verb, operand=wanted_operand), wanted
+    )
+    if not matches and wanted_operand and source.stored:
+        # The operand cut left nothing: the names to suggest are those of
+        # every statement the other filters keep.
+        _none, known_operands = _matching(source.rows(verb=wanted_verb), wanted)
+    known_verbs = set() if matches else source.verbs()
     by_verb: dict[str, int] = {}
     by_file: dict[str, int] = {}
     for match in matches:
@@ -420,7 +505,7 @@ def find_statements(
     }
     if wanted_operand and matches:
         answer["programs_by_role"] = _programs_by_role(matches)
-    other = _other_forms(rows, wanted_verb, wanted_program, matches)
+    other = _other_forms(source, wanted_verb, wanted_program, matches)
     if other:
         answer["other_forms"] = other
     if wanted_operand and any(m["verb"].startswith("EXEC SQL") for m in matches):
@@ -456,7 +541,7 @@ _DLI_MODULES = ("CBLTDLI", "AIBTDLI", "CEETDLI", "PLITDLI", "ASMTDLI", "AERTDLI"
 
 
 def _other_forms(
-    rows: list[StatementRow],
+    source: _Statements,
     wanted_verb: str | None,
     wanted_program: str | None,
     matches: list[dict[str, Any]],
@@ -486,7 +571,7 @@ def _other_forms(
     else:
         return None
     programs: dict[str, int] = {}
-    for row in rows:
+    for row in source.rows(verbs=("CALL", "EXEC DLI")):
         if wanted_program and row.program.upper() != wanted_program:
             continue
         if wanted(row):
