@@ -200,3 +200,50 @@ def test_cobol_plugin_hooks_stand_down_for_inits(
         },
     )
     assert marker.exists() is ran
+
+
+# -- init reads the programs ahead of time ------------------------------------
+
+
+def test_init_reads_the_programs_ahead_of_time(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _init(shop) == 0
+    out = capsys.readouterr().out
+    assert "read 1 program(s) in" in out
+    assert "--no-warm skips this" in out
+
+
+def test_no_warm_and_dry_run_read_nothing(
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.workspace.cli import ask
+
+    def never(*_args: object, **_kwargs: object) -> tuple[int, str]:
+        raise AssertionError("init ran a command")
+
+    monkeypatch.setattr(ask, "run_command", never)
+    assert _init(shop, "--no-warm") == 0
+    assert _init(shop, "--dry-run") == 0
+    assert "program(s)" not in capsys.readouterr().out
+
+
+def test_a_warm_up_that_fails_does_not_fail_init(
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.workspace.cli import ask
+
+    monkeypatch.setattr(ask, "run_command", lambda *_a, **_k: (1, "boom"))
+    assert _init(shop) == 0
+    assert "could not read the 1 program(s) ahead of time" in capsys.readouterr().out
+
+
+def test_the_block_names_the_short_answers(shop: Path) -> None:
+    _init(shop, "--no-warm")
+    block = (shop / "AGENTS.md").read_text()
+    assert "data-items PROG.cbl --record RECORD-NAME" in block
+    assert "lu call-tree NAME" in block

@@ -596,6 +596,26 @@ Backs the `xref` CLI subcommand, which additionally appends the parser's
 unexpanded-COPY warnings to `caveats` — a member the parser could not expand
 leaves every field it declares looking undeclared. Tests: `tests/cobol/unit/analysis/xref/`.
 
+### Declared names only
+
+`XrefAnalyzer().declared_names(unit)` returns the upper-cased name of every
+data item and condition name the unit declares (the `data-item` and
+`condition-name` entries `analyze` gives a definition), from the definition
+collectors alone (`_collect_definitions`), without the PROCEDURE DIVISION
+walk that finds references. `lucille.workspace`'s facts store keeps it per
+file, so `change_scope` knows which programs cannot declare a field
+(`.okf/cobol/mcp.md`, "Cross-program indexes").
+
+### One record of data-items
+
+`lu cobol analyze data-items FILE --record NAME` (repeatable) keeps the item
+named NAME and every item under it (`_items_under`, by qualified name, since
+a group is not always listed before its items); a name nothing declares is
+exit 2. Offsets are those of the whole program's layout. On CardDemo's
+COACTUPC the full answer is 755 KB and `--record ACCOUNT-RECORD` 7 KB, which
+is why `lu init`'s question table names the flag
+(`tests/cobol/unit/cli/test_data_items_record.py`).
+
 ## MoveTypeChecker
 
 ```python

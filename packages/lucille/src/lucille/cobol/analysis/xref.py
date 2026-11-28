@@ -711,24 +711,7 @@ class XrefAnalyzer:
         """
         if isinstance(ast, ProgramContext):
             return ast.xref
-        self._entries = []
-        self._data = {}
-        self._data_items = {}
-        self._procedures = {}
-        self._files = {}
-        self._undefined = {}
-        self._caveats = input_caveats(ast)
-        self._generic_statements = set()
-        self._location_fallbacks = 0
-        self._dropped_tokens = 0
-        self._special_registers = set()
-        self._duplicates = set()
-
-        self._collect_data_definitions(ast)
-        self._collect_special_names(ast)
-        self._collect_screen_definitions(ast)
-        self._collect_file_definitions(ast)
-        self._collect_procedure_definitions(ast)
+        self._collect_definitions(ast)
         self._collect_references(ast)
         self._collect_contained_references(ast)
 
@@ -788,9 +771,44 @@ class XrefAnalyzer:
             duplicate_declarations=sorted(self._duplicates),
         )
 
+    def declared_names(self, ast: CobolProgram) -> frozenset[str]:
+        """The upper-cased name of every data item and condition name *ast*
+        (one program unit) declares: the ``data-item`` and ``condition-name``
+        entries :meth:`analyze` would give a definition, without the walk
+        over the PROCEDURE DIVISION that finds their references. A caller
+        that keeps this per file knows which programs cannot declare a
+        field without parsing them again."""
+        self._collect_definitions(ast)
+        return frozenset(
+            entry.name.upper()
+            for entry in self._entries
+            if entry.kind in (KIND_DATA_ITEM, KIND_CONDITION_NAME)
+        )
+
     # ------------------------------------------------------------------
     # Definition collection
     # ------------------------------------------------------------------
+
+    def _collect_definitions(self, ast: CobolProgram) -> None:
+        """Start afresh and register every symbol *ast* declares."""
+        self._entries = []
+        self._data = {}
+        self._data_items = {}
+        self._procedures = {}
+        self._files = {}
+        self._undefined = {}
+        self._caveats = input_caveats(ast)
+        self._generic_statements = set()
+        self._location_fallbacks = 0
+        self._dropped_tokens = 0
+        self._special_registers = set()
+        self._duplicates = set()
+
+        self._collect_data_definitions(ast)
+        self._collect_special_names(ast)
+        self._collect_screen_definitions(ast)
+        self._collect_file_definitions(ast)
+        self._collect_procedure_definitions(ast)
 
     def _caveat(self, text: str) -> None:
         """Append a caveat once (order preserved, duplicates dropped)."""

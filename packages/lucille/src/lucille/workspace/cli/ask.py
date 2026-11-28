@@ -617,6 +617,39 @@ def _cmd_init(args: argparse.Namespace) -> None:
         print(f"wrote {os.path.relpath(path, root)}")
     if not writes:
         print("lu init: everything is up to date")
+    if not (args.dry_run or args.no_warm):
+        print(_warm(root, checkout))
+
+
+#: A field name no program declares: asking about it reads every program
+#: once and finds nothing.
+_WARM_FIELD = "LUCILLE-INIT-WARM-UP"
+
+
+def _warm(root: str, checkout: Checkout) -> str:
+    """Read every program once, so the first question an agent or the ask
+    hook brings is answered from the facts kept (``lu cache info``), not
+    from a parse of the whole checkout. It runs the very command the hook
+    runs for a field (so the facts are kept under the settings that command
+    reads them back with), about a field nothing declares. One line on how
+    it went; a failure costs only the head start."""
+    import time
+
+    started = time.monotonic()
+    argv = ["change-scope", _WARM_FIELD, "--root", ".", *checkout.copybook_argv()]
+    status, out = run_command([*argv, "--format", "text"], root)
+    count = len(checkout.layout.programs)
+    # Exit 1 is the expected "no program declares it"; 2 a partly parsed one.
+    if status not in (0, 1, 2) or "found: no" not in out:
+        return (
+            f"lu init: could not read the {count} program(s) ahead of time; the "
+            "first question will read them"
+        )
+    seconds = time.monotonic() - started
+    return (
+        f"read {count} program(s) in {seconds:.0f} s, so questions are answered "
+        "from what is kept, not from a new parse (--no-warm skips this)"
+    )
 
 
 # -- parsers --------------------------------------------------------------------
@@ -689,7 +722,11 @@ def _build_init_parser(subparsers: Subparsers) -> None:
             "Claude Code, `lu ask` and `lu mock app diff` then run before a\n"
             "prompt, `lu cobol check edits` and `lu mock affected` after an edit,\n"
             "and the agent starts from their output. A hook the file already runs\n"
-            "is not added again, and each does nothing where lu is not on PATH."
+            "is not added again, and each does nothing where lu is not on PATH.\n"
+            "\n"
+            "Last, init reads every program once and keeps what it found in the\n"
+            "per-user cache (`lu cache info`), so the first question does not pay\n"
+            "for a parse of the whole checkout. Later, only changed files are read."
         ),
     )
     p.add_argument(
@@ -716,6 +753,12 @@ def _build_init_parser(subparsers: Subparsers) -> None:
         "--no-hooks",
         action="store_true",
         help="Do not add the Claude Code hooks to .claude/settings.json",
+    )
+    p.add_argument(
+        "--no-warm",
+        action="store_true",
+        help="Do not read the programs ahead of time (the first question then "
+        "parses the whole checkout)",
     )
     p.add_argument("--dry-run", action="store_true", help="Print what would be written")
     p.set_defaults(func=_cmd_init)

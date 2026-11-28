@@ -13,12 +13,13 @@ root, with copybook lines cited in the copybook and fields a
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
 from lucille.cobol.api import code_area, has_plain_sequence_area, is_fixed_comment_line
 
-from ..envelope import Response, ToolError
+from ..envelope import Caveat, Response, ToolError
 from ..workspace import ParsedProgram
 from .common import BaseTools, _carry_index_caveats, _listed
 
@@ -77,6 +78,228 @@ def _emit_unresolved_caveats(
         response.caveat("unresolved-copybook", text, effect)
 
 
+@dataclass(frozen=True)
+class ScopeRow:
+    """One declared data item or condition name of a program unit, with
+    everything ``change_scope`` reports about it."""
+
+    #: The name, upper-cased, and it with the names a ``COPY ... REPLACING``
+    #: member spells it with.
+    name: str
+    names: frozenset[str]
+    #: The enclosing items, innermost first, and each one's spellings.
+    ancestors: tuple[str, ...]
+    ancestor_names: tuple[frozenset[str], ...]
+    #: The file declaring it, or None when the line could not be placed.
+    where: str | None
+    notes: tuple[str, ...]
+    #: Disk file -> the lines of the statements that refer to it.
+    references: tuple[tuple[str, tuple[int, ...]], ...]
+    #: What placing the declaration, then the references, could not vouch for.
+    caveats: tuple[Caveat, ...] = ()
+    reference_caveats: tuple[Caveat, ...] = ()
+
+
+def file_rows(
+    workspace: Any,
+    parsed: ParsedProgram,
+    shown: str,
+    disk_lines: Any = None,
+) -> list[tuple[str, list[ScopeRow]]]:
+    """(unit name, its :class:`ScopeRow` per declared name) for each program
+    unit of *parsed*, whose file is displayed as *shown*. *disk_lines* reads
+    a displayed file's lines (default: from *workspace*, each file once)."""
+    if disk_lines is None:
+        disk_lines = _LineReader(workspace)
+    written_as = _written_as(parsed)
+    out: list[tuple[str, list[ScopeRow]]] = []
+    for unit in parsed.ast.program_units():
+        name = (unit.program_name or Path(shown).stem).upper()
+        out.append((name, _unit_rows(parsed, unit, written_as, disk_lines)))
+    return out
+
+
+class _LineReader:
+    """A displayed file's lines on disk (empty when it cannot be read),
+    each file read once."""
+
+    def __init__(self, workspace: Any) -> None:
+        self.workspace = workspace
+        self.held: dict[str, list[str]] = {}
+
+    def __call__(self, file: str) -> list[str]:
+        if file not in self.held:
+            from lucille.core.lines import split_source_lines
+
+            from ..workspace import Workspace
+
+            try:
+                self.held[file] = split_source_lines(
+                    Workspace.read_text(self.workspace.resolve(file))
+                )
+            except (ToolError, OSError):
+                self.held[file] = []
+        return self.held[file]
+
+
+def _items_by_place(unit: Any) -> dict[tuple[str, int | None], Any]:
+    """(name, expanded-text line) -> the first data item declared there."""
+    from lucille.cobol.ast import CobolDataItem
+
+    found: dict[tuple[str, int | None], Any] = {}
+    for node in unit.traverse_depth_first():
+        if isinstance(node, CobolDataItem):
+            key = (node.name.upper(), getattr(node.location, "line", None))
+            found.setdefault(key, node)
+    return found
+
+
+def _unit_rows(
+    parsed: ParsedProgram,
+    unit: Any,
+    written_as: dict[str, set[str]],
+    disk_lines: Any,
+) -> list[ScopeRow]:
+    def spellings(word: str) -> frozenset[str]:
+        upper = word.upper()
+        return frozenset({upper, *written_as.get(upper, ())})
+
+    items: dict[tuple[str, int | None], Any] | None = None
+    starts: dict[str, set[int]] | None = None
+    rows: list[ScopeRow] = []
+    for entry in parsed.xref(unit).entries:
+        # The cross-reference lists a name nothing declares (an unexpanded
+        # COPY, a typo) so its references are kept; it is no declaration.
+        if entry.kind not in _DECLARED_KINDS or entry.definition is None:
+            continue
+        definition = entry.definition
+        placing = Response()
+        where = parsed.locate(definition.line, None, placing, column_known=False)
+        if items is None:
+            items = _items_by_place(unit)
+        item = items.get((entry.name.upper(), definition.line))
+        # The cross-reference places every operand on its statement's
+        # first line; ``ADD 1 TO`` / ``    CURR-AMT`` refers on the second.
+        referring = Response()
+        at: set[tuple[str, int]] = set()
+        for ref in entry.references:
+            located = parsed.locate(
+                ref.location.line, None, referring, column_known=False
+            )
+            if located is not None:
+                at.add((located["file"], located["line"]))
+        lines: dict[str, set[int]] = {}
+        if at:
+            if starts is None:
+                starts = _starts_by_file(parsed, unit)
+            words = set(spellings(entry.name))
+            for file, line in at:
+                lines.setdefault(file, set()).update(
+                    _token_lines(disk_lines(file), line, words, starts.get(file, set()))
+                )
+        ancestors = tuple(a.upper() for a in entry.ancestors)
+        rows.append(
+            ScopeRow(
+                name=entry.name.upper(),
+                names=spellings(entry.name),
+                ancestors=ancestors,
+                ancestor_names=tuple(spellings(a) for a in ancestors),
+                where=None if where is None else where["file"],
+                notes=tuple(_layout_notes(item) if item is not None else ()),
+                references=tuple(
+                    (file, tuple(sorted(found)))
+                    for file, found in sorted(lines.items())
+                ),
+                caveats=tuple(placing.caveats),
+                reference_caveats=tuple(referring.caveats),
+            )
+        )
+    return rows
+
+
+@dataclass
+class _Totals:
+    """What ``change_scope`` adds up over the rows of every program."""
+
+    leaf: str
+    quals: list[str]
+    program: str | None
+    copybook: str | None
+    response: Response
+    references: dict[str, set[int]]
+    records: dict[str, dict[str, Any]]
+    declared_in: dict[str, set[str]]
+    programs_declaring: set[str]
+
+    def add_file(
+        self,
+        shown: str,
+        units: list[tuple[str, list[ScopeRow]]],
+        program_files: dict[str, str],
+    ) -> None:
+        for name, rows in units:
+            program_files.setdefault(name, shown)
+            if self.program and name != self.program:
+                continue
+            for row in rows:
+                self._add(name, row)
+
+    def _add(self, name: str, row: ScopeRow) -> None:
+        if self.leaf not in row.names:
+            return
+        if self.quals and not all(
+            any(q in names for names in row.ancestor_names) for q in self.quals
+        ):
+            return
+        for caveat in row.caveats:
+            self.response.caveat(caveat.kind, caveat.detail, caveat.effect)
+        if self.copybook is not None and (
+            row.where is None or _member_name(row.where) != self.copybook
+        ):
+            return
+        self.programs_declaring.add(name)
+        record = row.ancestors[-1] if row.ancestors else row.name
+        if row.where is not None:
+            self.declared_in.setdefault(row.where, set()).add(name)
+        held = self.records.setdefault(
+            record, {"record": record, "programs": [], "notes": []}
+        )
+        if name not in held["programs"]:
+            held["programs"].append(name)
+            held["programs"].sort()
+        for note in row.notes:
+            if note not in held["notes"]:
+                held["notes"].append(note)
+        for caveat in row.reference_caveats:
+            self.response.caveat(caveat.kind, caveat.detail, caveat.effect)
+        for file, lines in row.references:
+            self.references.setdefault(file, set()).update(lines)
+
+
+def _replay_unparsed(
+    known: Any,
+    shown: str,
+    program_files: dict[str, str],
+    by_member: dict[str, set[str]],
+    effects: dict[str, str | None],
+    other: list[tuple[str, str, str | None]],
+) -> None:
+    """What ``change_scope`` takes from a program that cannot declare the
+    field, from its facts instead of a parse: its unit names and the COPY
+    members that were not expanded."""
+    if known.is_copybook:
+        return
+    for detail, effect in known.unresolved:
+        member = _unresolved_member(detail)
+        if member is not None:
+            by_member.setdefault(member, set()).add(shown)
+            effects.setdefault(member, effect)
+        else:
+            other.append((shown, detail, effect))
+    for unit in known.units:
+        program_files.setdefault((unit or Path(shown).stem).upper(), shown)
+
+
 def _wanted_parts(field: str) -> tuple[str, list[str]]:
     """``"AMT OF REC"`` / ``"AMT IN REC"`` -> ``("AMT", ["REC"])``."""
     text = " ".join(field.upper().replace(" IN ", " OF ").split())
@@ -101,20 +324,6 @@ def _member_name(path: str) -> str:
     """A copybook's member name: ``copy/CVCUS01Y.cpy`` and ``cvcus01y``
     are both ``CVCUS01Y``."""
     return PurePath(path.replace("\\", "/")).stem.upper()
-
-
-def _data_item_at(unit: Any, name: str, line: int | None) -> Any:
-    """The data item *name* declared on expanded-text *line* of *unit*."""
-    from lucille.cobol.ast import CobolDataItem
-
-    for node in unit.traverse_depth_first():
-        if (
-            isinstance(node, CobolDataItem)
-            and node.name.upper() == name
-            and getattr(node.location, "line", None) == line
-        ):
-            return node
-    return None
 
 
 def _layout_notes(item: Any) -> list[str]:
@@ -233,7 +442,7 @@ class ScopeTools(BaseTools):
         """
         leaf, quals = _wanted_parts(field)
         wanted_copybook = _member_name(copybook) if copybook else None
-        self.__dict__["_scope_lines"] = {}  # disk lines, fresh every call
+        disk_lines = _LineReader(self.workspace)  # fresh every call
         wanted_program = program.upper() if program else None
         response = Response()
         references: dict[str, set[int]] = {}
@@ -245,8 +454,38 @@ class ScopeTools(BaseTools):
         unresolved_by_member: dict[str, set[str]] = {}
         unresolved_effects: dict[str, str | None] = {}
         other_unresolved: list[tuple[str, str, str | None]] = []
+        totals = _Totals(
+            leaf,
+            quals,
+            wanted_program,
+            wanted_copybook,
+            response,
+            references,
+            records,
+            declared_in,
+            programs_declaring,
+        )
+        scope_facts = self._scope_facts()
         for path in self.workspace.program_files():
             shown = self.workspace.display(path)
+            known = scope_facts.get(str(path))
+            if known is not None:
+                # A file nothing in declares FIELD under any spelling adds
+                # no reference, record or declaration; one that does adds
+                # the rows kept from its last parse. Either way its program
+                # names and the COPYs it could not expand come from there.
+                held = self._held_rows(path) if leaf in known.declared else []
+                if held is not None:
+                    _replay_unparsed(
+                        known,
+                        shown,
+                        program_files,
+                        unresolved_by_member,
+                        unresolved_effects,
+                        other_unresolved,
+                    )
+                    totals.add_file(shown, held, program_files)
+                    continue
             try:
                 parsed = self.workspace.cached_or_parse(path)
             except ToolError as exc:
@@ -265,26 +504,8 @@ class ScopeTools(BaseTools):
                     unresolved_effects.setdefault(member, caveat.effect)
                 else:
                     other_unresolved.append((shown, caveat.detail, caveat.effect))
-            written_as = _written_as(parsed)
-            for unit in parsed.ast.program_units():
-                name = (unit.program_name or Path(shown).stem).upper()
-                program_files.setdefault(name, shown)
-                if wanted_program and name != wanted_program:
-                    continue
-                self._scope_unit(
-                    parsed,
-                    unit,
-                    name,
-                    leaf,
-                    quals,
-                    written_as,
-                    response,
-                    references,
-                    records,
-                    declared_in,
-                    programs_declaring,
-                    wanted_copybook,
-                )
+            rows = file_rows(self.workspace, parsed, shown, disk_lines)
+            totals.add_file(shown, rows, program_files)
         _emit_unresolved_caveats(
             response, unresolved_by_member, unresolved_effects, other_unresolved
         )
@@ -340,102 +561,24 @@ class ScopeTools(BaseTools):
             )
         return response.build(answer)
 
-    def _scope_unit(
-        self,
-        parsed: ParsedProgram,
-        unit: Any,
-        name: str,
-        leaf: str,
-        quals: list[str],
-        written_as: dict[str, set[str]],
-        response: Response,
-        references: dict[str, set[int]],
-        records: dict[str, dict[str, Any]],
-        declared_in: dict[str, set[str]],
-        programs_declaring: set[str],
-        copybook: str | None = None,
-    ) -> None:
-        def spellings(word: str) -> set[str]:
-            upper = word.upper()
-            return {upper, *written_as.get(upper, ())}
+    def _held_rows(self, path: Path) -> list[tuple[str, list[ScopeRow]]] | None:
+        """The rows the facts store keeps for *path* (read from its disk
+        cache when they are not in memory), or None when it has none."""
+        from ..facts import store_for
 
-        starts: dict[str, set[int]] | None = None
-        for entry in parsed.xref(unit).entries:
-            if entry.kind not in _DECLARED_KINDS or leaf not in spellings(entry.name):
-                continue
-            if entry.definition is None:
-                # The cross-reference lists a name nothing declares (an
-                # unexpanded COPY, a typo) so its references are kept; it
-                # is not a declaration of FIELD.
-                continue
-            ancestors = [a.upper() for a in entry.ancestors]
-            if quals and not all(
-                any(q in spellings(a) for a in ancestors) for q in quals
-            ):
-                continue
-            definition = entry.definition
-            where = (
-                parsed.locate(definition.line, None, response, column_known=False)
-                if definition is not None
-                else None
-            )
-            if copybook is not None and (
-                where is None or _member_name(where["file"]) != copybook
-            ):
-                continue
-            programs_declaring.add(name)
-            record = ancestors[-1] if ancestors else entry.name.upper()
-            if where is not None:
-                declared_in.setdefault(where["file"], set()).add(name)
-            row = records.setdefault(
-                record, {"record": record, "programs": [], "notes": []}
-            )
-            if name not in row["programs"]:
-                row["programs"].append(name)
-                row["programs"].sort()
-            item = _data_item_at(
-                unit, entry.name.upper(), definition.line if definition else None
-            )
-            for note in _layout_notes(item) if item is not None else []:
-                if note not in row["notes"]:
-                    row["notes"].append(note)
-            # The cross-reference places every operand on its statement's
-            # first line; ``ADD 1 TO`` / ``    CURR-AMT`` refers on the second.
-            at: set[tuple[str, int]] = set()
-            for ref in entry.references:
-                located = parsed.locate(
-                    ref.location.line, None, response, column_known=False
-                )
-                if located is not None:
-                    at.add((located["file"], located["line"]))
-            if not at:
-                continue
-            if starts is None:
-                starts = _starts_by_file(parsed, unit)
-            words = spellings(entry.name)
-            for file, line in at:
-                references.setdefault(file, set()).update(
-                    _token_lines(
-                        self._disk_lines(file), line, words, starts.get(file, set())
-                    )
-                )
+        return store_for(self.workspace).scope_rows(path)
 
-    def _disk_lines(self, file: str) -> list[str]:
-        """*file*'s lines on disk (empty when it cannot be read), read once
-        per call."""
-        held: dict[str, list[str]] = self.__dict__.setdefault("_scope_lines", {})
-        if file not in held:
-            from lucille.core.lines import split_source_lines
+    def _scope_facts(self) -> dict[str, Any]:
+        """Each program file's :class:`~..facts.ScopeFacts`, by path, from
+        the facts store (current files come from its disk cache, the others
+        are parsed once and kept). A file without them is parsed."""
+        from ..facts import store_for
 
-            from ..workspace import Workspace
-
-            try:
-                held[file] = split_source_lines(
-                    Workspace.read_text(self.workspace.resolve(file))
-                )
-            except (ToolError, OSError):
-                held[file] = []
-        return held[file]
+        return {
+            facts.path: facts.scope
+            for facts in store_for(self.workspace).facts()
+            if facts.scope is not None and facts.failed is None
+        }
 
     def _recompile(
         self,

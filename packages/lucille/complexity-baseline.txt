@@ -349,6 +349,5 @@ src/lucille/workspace/agent/tools/jcl_job.py::_Layouts._record 14
 src/lucille/workspace/agent/tools/jcl_job.py::jcl_job 19
 src/lucille/workspace/agent/tools/jcl_programs.py::_job_flow 28
 src/lucille/workspace/agent/tools/overview.py::OverviewTools.codebase_overview 23
-src/lucille/workspace/agent/tools/scope.py::ScopeTools._scope_unit 16
 src/lucille/workspace/agent/tools/structure.py::StructureTools.explain_symbol 14
 src/lucille/workspace/agent/workspace.py::Workspace._parse 18

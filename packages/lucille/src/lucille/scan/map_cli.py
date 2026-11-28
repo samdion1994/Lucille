@@ -3,7 +3,10 @@ transactions a scan database records, and everything each one reaches.
 
 Both read the database ``lu scan`` writes (``--db``, default
 ``./lucille-connections.db``). When there is none, they scan ``--repo``
-(default: the current directory) into it first, as ``lu scan`` would. Exit
+(default: the current directory) into it first, as ``lu scan`` would. The
+default database, when it exists, is first brought up to date by an
+incremental scan of the repository it was scanned from, so an answer never
+predates an edit; a database named with ``--db`` is read as it is. Exit
 codes: 0 done, 2 a usage error, an unreadable database, a ``--repo`` that is
 no directory, or a name that matches nothing.
 """
@@ -38,10 +41,11 @@ PROGRAM = "program"
 def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--db",
-        default=DEFAULT_DB,
+        default=None,
         metavar="FILE",
-        help=f"the database `lu scan` wrote (default: ./{DEFAULT_DB}); "
-        "written by scanning --repo when it does not exist",
+        help=f"the database `lu scan` wrote, read as it is (default: "
+        f"./{DEFAULT_DB}, written by scanning --repo when it does not exist "
+        "and brought up to date with the files that changed when it does)",
     )
     parser.add_argument(
         "--repo",
@@ -85,14 +89,62 @@ def _scan_first(db: str, repo: str) -> str | None:
     return None
 
 
-def _open(db: str, repo: str) -> ScanGraph | str:
-    """The graph of the database at *db* (scanned from *repo* first when
-    there is none), or why it cannot be read."""
+def _scanned_root(path: Path) -> Path | None:
+    """The repository the database at *path* was last scanned from, when it
+    is still a directory."""
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if row is None or not row[0] or not Path(row[0]).is_dir():
+        return None
+    return Path(row[0])
+
+
+def _refresh(path: Path) -> None:
+    """Bring the default database up to date with its repository: an
+    incremental scan, which reads only the files that changed. A database
+    that cannot be refreshed is read as it is, with a warning: an answer
+    from before an edit must not pass for a current one unnoticed."""
+    from lucille.scan.runner import scan_repository
+
+    root = _scanned_root(path)
+    if root is None:
+        print(
+            f"warning: {path} could not be brought up to date (the repository "
+            "it was scanned from is not there); it is read as it is",
+            file=sys.stderr,
+        )
+        return
+    try:
+        scan_repository(root, path, incremental=True)
+    except (OSError, sqlite3.Error) as exc:
+        print(
+            f"warning: {path} could not be brought up to date ({exc}); it is "
+            "read as it is",
+            file=sys.stderr,
+        )
+
+
+def _open(db: str | None, repo: str) -> ScanGraph | str:
+    """The graph of the database at *db*, or why it cannot be read. With no
+    *db* named, the default one: scanned from *repo* first when there is
+    none, else brought up to date with the files that changed since."""
+    named = db is not None
+    db = db or DEFAULT_DB
     path = Path(db)
     if not path.is_file():
         problem = _scan_first(db, repo)
         if problem is not None:
             return problem
+    elif not named:
+        _refresh(path)
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:

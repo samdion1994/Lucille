@@ -78,7 +78,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | ...across every job that reads this dataset? | `lu cobol analyze reach FIELD PATH... --dataset DSN --jcl DIR` |
 | How bad is this program / this estate? | `lu cobol analyze FILE`, `lu cobol analyze --tree --glob 'src/**/*.cbl'` |
 | Duplicate code across programs | `lu cobol analyze --tree --glob '**/*.cbl' --clones` |
-| Byte offsets, lengths, REDEFINES, level-88s | `lu cobol analyze data-items FILE` |
+| Byte offsets, lengths, REDEFINES, level-88s | `lu cobol analyze data-items FILE --record RECORD-NAME` (without `--record`: every item of the program, which is large) |
 | What does this record image say? | `lu cobol generate decode DATA --copybook X.cpy` |
 | Do two output files match, field by field? | `lu cobol check records EXPECTED ACTUAL --copybook X.cpy [--key FIELD]` |
 | Synthetic test rows from a layout | `lu cobol generate data X.cpy --rows N --seed N` |

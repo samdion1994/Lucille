@@ -128,6 +128,15 @@ class JclFile:
     missing_libraries: list[str] = field(default_factory=list)
     #: The procedure libraries searched for this file, in order.
     libraries: list[Path] = field(default_factory=list)
+    #: The stamp of everything this parse depends on (the file, the
+    #: libraries searched and their members), for reuse by the next build.
+    stamps: dict[str, Stamp] = field(default_factory=dict)
+
+    def current(self) -> bool:
+        """Whether nothing this parse read, or could have read, changed."""
+        return bool(self.stamps) and all(
+            _stamp(name) == stamp for name, stamp in self.stamps.items()
+        )
 
 
 @dataclass
@@ -215,13 +224,33 @@ class JclIndex:
         return [f for f in self.files if f.result is not None]
 
 
+def _held_files(workspace: Workspace, libraries: Libraries) -> dict[str, JclFile]:
+    """The files of the last build that can be served again, by path: from
+    this process, else from the facts store's cache directory (a new command,
+    a restarted server). None when the procedure libraries are not the ones
+    that build searched; each file is still checked against its stamps."""
+    from ..facts import store_for
+
+    previous = workspace.built_index("jcl")
+    if not isinstance(previous, JclIndex):
+        previous = store_for(workspace).load_extra("jcl")
+    if not isinstance(previous, JclIndex) or previous.libraries != libraries:
+        return {}
+    return {str(f.path): f for f in previous.files}
+
+
 def jcl_index(workspace: Workspace) -> JclIndex:
-    """Every JCL file under the root, parsed; rebuilt when one changes."""
+    """Every JCL file under the root, parsed; rebuilt when one changes, and
+    then only the files that changed (or whose procedure libraries did) are
+    parsed again. The parsed files are kept in the facts store's cache
+    directory, so the next command starts from them."""
 
     def build() -> tuple[JclIndex, dict[str, Stamp]]:
         started = time.monotonic()
         stamps = workspace.tree_stamps()
         libraries = procedure_libraries(workspace)
+        held = _held_files(workspace, libraries)
+        parsed_any = False
         for directory in libraries.configured:
             # A proc_path folder may sit where the tree walk does not look.
             stamps[str(directory)] = _stamp(str(directory))
@@ -234,12 +263,23 @@ def jcl_index(workspace: Workspace) -> JclIndex:
         index = JclIndex(libraries=libraries)
         for done, path in enumerate(files):
             workspace.report_progress(done, len(files), "reading JCL")
-            stamps[str(path)] = _stamp(str(path))
-            jfile = _parse(libraries, workspace, path)
-            for member in jfile.members.values():
-                stamps[str(member)] = _stamp(str(member))
+            old = held.get(str(path))
+            if old is not None and old.current():
+                jfile = old
+            else:
+                own = _stamp(str(path))
+                jfile = _parse(libraries, workspace, path)
+                jfile.stamps = {str(path): own}
+                for name in (*jfile.libraries, *jfile.members.values()):
+                    jfile.stamps[str(name)] = _stamp(str(name))
+                parsed_any = True
+            stamps.update(jfile.stamps)
             index.files.append(jfile)
         index.seconds = time.monotonic() - started
+        if parsed_any or len(held) != len(index.files):
+            from ..facts import store_for
+
+            store_for(workspace).save_extra("jcl", index)
         return index, stamps
 
     result: JclIndex = workspace.index("jcl", build)

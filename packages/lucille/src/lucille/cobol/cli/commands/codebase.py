@@ -427,7 +427,37 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
     _add_copybook_args(p)
     _add_output_arg(p)
     _add_debug_lines_arg(p)
+    _add_graph_cache_args(p)
     p.set_defaults(func=_cmd_codebase_graph)
+
+
+def _add_graph_cache_args(p: argparse.ArgumentParser) -> None:
+    """The flags of the commands that build the codebase graph: each file's
+    part of it is kept between runs, so only changed files are parsed."""
+    p.add_argument(
+        "--cache-dir",
+        default=None,
+        metavar="DIR",
+        help="Where each file's part of the graph is kept between runs, so "
+        "the next run parses only the files that changed (default: the "
+        "per-user cache, see `lu cache info`)",
+    )
+    p.add_argument(
+        "--no-disk-cache",
+        action="store_true",
+        help="Parse every file again and keep nothing",
+    )
+
+
+def _graph_cache_dir(args: argparse.Namespace) -> str | None:
+    if getattr(args, "no_disk_cache", False):
+        return None
+    chosen = getattr(args, "cache_dir", None)
+    if chosen:
+        return str(chosen)
+    from lucille.core import state
+
+    return str(state.area_dir("facts"))
 
 
 def _build_graph(args: argparse.Namespace) -> Any:
@@ -449,6 +479,7 @@ def _build_graph(args: argparse.Namespace) -> Any:
         copybook_paths=list(args.copybook_path or []),
         workers=args.workers,
         debug_lines=bool(getattr(args, "debug_lines", False)),
+        cache_dir=_graph_cache_dir(args),
     )
 
     directories = [p for p in args.paths if os.path.isdir(p)]
@@ -544,6 +575,7 @@ def _build_copybook_impact_parser(subparsers: Subparsers) -> None:
     _add_copybook_args(p)
     _add_output_arg(p)
     _add_debug_lines_arg(p)
+    _add_graph_cache_args(p)
     p.set_defaults(func=_cmd_copybook_impact)
 
 
@@ -778,6 +810,7 @@ def _build_unused_parser(subparsers: Subparsers) -> None:
     _add_copybook_args(p)
     _add_output_arg(p)
     _add_debug_lines_arg(p)
+    _add_graph_cache_args(p)
     p.set_defaults(func=_cmd_unused)
 
 

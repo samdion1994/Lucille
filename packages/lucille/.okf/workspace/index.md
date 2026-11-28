@@ -111,6 +111,16 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   their command, and the cobol-testing plugin's two commands grep the same
   file first, so nothing runs twice. Tests: `tests/workspace/cli/test_init_hooks.py`.
 
+  Last, unless `--no-warm` or `--dry-run`, init reads every program once
+  (`ask._warm`): it runs the command the ask hook runs for a field,
+  `change-scope` about a name nothing declares, so the facts are kept under
+  the settings that command reads them back with, and prints how many
+  programs it read and how long it took. The first question then parses
+  nothing (CardDemo: the hook's first answer in 1.1 s instead of 4 s; a
+  310-program copy: 2.9 s instead of 34 to 78 s). A warm-up that fails
+  costs only the head start. The routing block names the short answers:
+  `data-items PROG.cbl --record RECORD-NAME` and `lu call-tree NAME`.
+
 Why the hooks are init's default: on Lucille (parser-eval, 2026-11-27,
 Sonnet 5.5) `lu` on PATH alone was called in 1 lineage run of 8 and cost
 what no lucille did ($0.198 against $0.227), the prompt hook cost $0.025 and

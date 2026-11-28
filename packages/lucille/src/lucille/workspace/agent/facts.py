@@ -63,9 +63,9 @@ log = logging.getLogger(__name__)
 
 #: Bumped whenever :class:`FileFacts` or anything it holds changes shape:
 #: facts on disk from another version are never read.
-FACTS_VERSION = "12"
+FACTS_VERSION = "13"
 
-#: The fields only the lineage and statement indexes read. They are most of
+#: The fields only the lineage and statement indexes and ``change_scope`` read. They are most of
 #: the bytes of a file's facts (a field-flow report per unit), so on disk they
 #: are kept apart, in their own column of the file's row, and read back only
 #: when one of those indexes is built: a restarted server answers a
@@ -105,6 +105,23 @@ class LineageFacts:
 
 
 @dataclass
+class ScopeFacts:
+    """What ``change_scope`` must know of a file to leave it unparsed when
+    it cannot declare the field asked about."""
+
+    #: The file is a copybook kept among the programs: never searched.
+    is_copybook: bool = False
+    #: Each program unit's PROGRAM-ID ("" when it has none), in order.
+    units: list[str] = field(default_factory=list)
+    #: Every data item and condition name the file's units declare,
+    #: upper-cased, each also under the names a ``COPY ... REPLACING``
+    #: member spells it with.
+    declared: frozenset[str] = frozenset()
+    #: (detail, effect) of each COPY the parse could not expand, in order.
+    unresolved: list[tuple[str, str | None]] = field(default_factory=list)
+
+
+@dataclass
 class FileFacts:
     """Everything the root-wide indexes take from one program file."""
 
@@ -125,6 +142,15 @@ class FileFacts:
     #: (unit name, depth, redundancy fingerprints) per unit.
     fingerprints: list[tuple[str, int, dict[str, Any]]] = field(default_factory=list)
     statements: list[Any] = field(default_factory=list)  # navigation.StatementRow
+    #: None when the file did not parse (or the names could not be read):
+    #: ``change_scope`` then parses it, as it would without facts.
+    scope: ScopeFacts | None = None
+    #: (program unit name, its ``tools.scope.ScopeRow`` per declared name):
+    #: every declaration with the lines that refer to it, so ``change_scope``
+    #: answers from here without a parse. Read only while ``scope`` is set.
+    #: None while they are on disk only (their own column: only
+    #: change_scope reads them, one file at a time).
+    scope_rows: list[tuple[str, list[Any]]] | None = None
     #: False while the :data:`HEAVY_FIELDS` are on disk, not in memory.
     heavy: bool = True
     #: The failure is the pool's (a dead worker, a result that could not be
@@ -207,11 +233,46 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
     facts.graph_part = builder.absorb(
         BatchResult(path=Path(str(path)), result=parsed.result, read_error=None)
     )
+    _scope_facts(workspace, parsed, facts)
     _unit_facts(workspace, parsed, facts)
     _lineage_facts(workspace, parsed, facts)
     _health_facts(parsed, facts)
     _statement_facts(workspace, parsed, facts)
     return facts
+
+
+def _scope_facts(workspace: Workspace, parsed: ParsedProgram, facts: FileFacts) -> None:
+    """The file's :class:`ScopeFacts`; left None when a unit's declarations
+    cannot be read, so the file is parsed whenever a field is asked about."""
+    from lucille.cobol.api import XrefAnalyzer
+
+    scope = ScopeFacts(is_copybook=parsed.is_copybook)
+    scope.unresolved = [
+        (c.detail, c.effect) for c in parsed.caveats if c.kind == "unresolved-copybook"
+    ]
+    declared: set[str] = set()
+    try:
+        for unit in parsed.ast.program_units():
+            scope.units.append(unit.program_name or "")
+            declared |= XrefAnalyzer().declared_names(unit)
+    except Exception:  # noqa: BLE001 -- change_scope then parses the file
+        log.debug("declared names of %s not kept", facts.display, exc_info=True)
+        return
+    replaced = getattr(parsed.result, "expansion_replaced_names", None) or {}
+    for word, words in replaced.items():
+        if any(str(new).upper() in declared for new in words):
+            declared.add(str(word).upper())
+    scope.declared = frozenset(declared)
+    facts.scope_rows = []
+    if not parsed.is_copybook:
+        from .tools.scope import file_rows
+
+        try:
+            facts.scope_rows = file_rows(workspace, parsed, facts.display)
+        except Exception:  # noqa: BLE001 -- change_scope then parses the file
+            log.debug("field references of %s not kept", facts.display, exc_info=True)
+            return
+    facts.scope = scope
 
 
 def _unit_facts(workspace: Workspace, parsed: ParsedProgram, facts: FileFacts) -> None:
@@ -535,8 +596,14 @@ class FactsStore:
                 )
                 connection.execute(
                     "CREATE TABLE IF NOT EXISTS facts"
-                    " (path TEXT PRIMARY KEY, core BLOB NOT NULL, heavy BLOB)"
+                    " (path TEXT PRIMARY KEY, core BLOB NOT NULL, heavy BLOB,"
+                    " scope BLOB)"
                 )
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(facts)")
+                }
+                if "scope" not in columns:  # a database from before the column
+                    connection.execute("ALTER TABLE facts ADD COLUMN scope BLOB")
                 yield connection
             except BaseException:
                 connection.execute("ROLLBACK")
@@ -643,9 +710,10 @@ class FactsStore:
                     "DELETE FROM facts WHERE path = ?", [(p,) for p in sorted(dropped)]
                 )
                 db.executemany(
-                    "INSERT INTO facts (path, core, heavy) VALUES (?, ?, ?)"
+                    "INSERT INTO facts (path, core, heavy, scope) VALUES (?, ?, ?, ?)"
                     " ON CONFLICT (path) DO UPDATE SET core = excluded.core,"
-                    " heavy = COALESCE(excluded.heavy, facts.heavy)",
+                    " heavy = COALESCE(excluded.heavy, facts.heavy),"
+                    " scope = COALESCE(excluded.scope, facts.scope)",
                     rows,
                 )
             self._dirty.clear()
@@ -676,19 +744,64 @@ class FactsStore:
         for entry in state.evict(protect=mine):
             log.info("evicted cache %s (%d bytes)", entry.name, entry.bytes)
 
-    def _row(self, facts: FileFacts) -> tuple[bytes, bytes | None]:
-        """The core and heavy columns of *facts*' row; no heavy column while
-        its heavy fields are not in memory (a stale one there is refused on
-        read, by its stamps)."""
+    def _row(self, facts: FileFacts) -> tuple[bytes, bytes | None, bytes | None]:
+        """The core, heavy and scope columns of *facts*' row; no heavy or
+        scope column while those fields are not in memory (a stale one there
+        is refused on read, by its stamps)."""
         core = dataclasses.replace(
-            facts, lineage=[], lineage_problems=[], statements=[], heavy=False
+            facts,
+            lineage=[],
+            lineage_problems=[],
+            statements=[],
+            scope_rows=None,
+            heavy=False,
         )
+        dumps = functools.partial(pickle.dumps, protocol=pickle.HIGHEST_PROTOCOL)
+        stamped: dict[str, Any] = {"key": self._key, "stamps": facts.stamps}
         heavy = None
         if facts.heavy:
-            held: dict[str, Any] = {"key": self._key, "stamps": facts.stamps}
-            held.update({name: getattr(facts, name) for name in HEAVY_FIELDS})
-            heavy = pickle.dumps(held, protocol=pickle.HIGHEST_PROTOCOL)
-        return pickle.dumps(core, protocol=pickle.HIGHEST_PROTOCOL), heavy
+            held = {name: getattr(facts, name) for name in HEAVY_FIELDS}
+            heavy = dumps({**stamped, **held})
+        scope = None
+        if facts.scope_rows is not None:
+            scope = dumps({**stamped, "rows": facts.scope_rows})
+        return dumps(core), heavy, scope
+
+    def scope_rows(self, path: Path) -> list[tuple[str, list[Any]]] | None:
+        """The field reference rows kept for the program file *path*, read
+        from its row when they are not in memory; None when there are none
+        for the file as it is now (the caller parses it)."""
+        facts = self.facts([path])[0]
+        if facts.scope is None or facts.failed is not None:
+            return None
+        with self.lock:
+            if facts.scope_rows is None:
+                facts.scope_rows = self._load_scope_rows(facts)
+            return facts.scope_rows
+
+    def _load_scope_rows(self, facts: FileFacts) -> list[tuple[str, list[Any]]] | None:
+        cache = self._cache_file()
+        if cache is None or not cache.is_file():
+            return None
+        try:
+            with self._db(cache) as db:
+                row = db.execute(
+                    "SELECT scope FROM facts WHERE path = ?", (facts.path,)
+                ).fetchone()
+            if row is None or row[0] is None:
+                return None
+            held = pickle.loads(row[0])  # noqa: S301 -- our own cache dir
+        except Exception as exc:  # noqa: BLE001 -- a bad row is no row
+            log.warning("field references in %s unreadable: %s", cache, exc)
+            return None
+        if (
+            not isinstance(held, dict)
+            or held.get("key") != self._key
+            or held.get("stamps") != facts.stamps
+        ):
+            return None
+        rows = held.get("rows")
+        return rows if isinstance(rows, list) else None
 
     def load_extra(self, name: str) -> Any:
         """What :meth:`save_extra` last kept as *name* under the current

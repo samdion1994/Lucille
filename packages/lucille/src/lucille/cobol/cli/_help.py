@@ -139,11 +139,14 @@ Which command answers your question:
   What breaks at the new size (truncation, layouts, CALLs, datasets)?
       lu cobol analyze change-scope X --to '9(11)' --root src/
   Byte offsets and lengths of every field in a record?
-      lu cobol analyze data-items PROG.cbl
+      lu cobol analyze data-items PROG.cbl --record RECORD-NAME
   Which paragraphs can never run?
       lu cobol analyze unused --inside PROG.cbl
   CALL / LINK / copybook dependency graph?
       lu cobol analyze codebase-graph src/ --copybook-path copy/
+  Everything one job, transaction or program reaches (programs, copybooks,
+  datasets, tables)?
+      lu call-tree NAME        (lu entry-points lists the jobs and transactions)
   Who CALLs / PERFORMs it?
       lu cobol analyze callers-of NAME
   Which programs COPY a copybook?
