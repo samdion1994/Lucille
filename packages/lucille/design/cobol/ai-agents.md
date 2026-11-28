@@ -59,7 +59,33 @@ pinned GnuCOBOL 3.2 `lu mock setup` downloads (Linux x64, Windows), or a
 runs it in a hardened container instead. lu cobol and lu jcl need
 neither.
 
-### 2. Install both plugins
+### 2. Run `lu init` in the checkout
+
+```bash
+lu init --dry-run   # see what it would write
+lu init             # AGENTS.md, CLAUDE.md, .claude/settings.json, and lucille.toml when there is none
+```
+
+This is the step that makes lucille run for the agent. `init` adds the four
+hooks in the table below to the checkout's `.claude/settings.json`, beside
+whatever the file holds, and writes a short block into `AGENTS.md` and
+`CLAUDE.md`: "run lu cobol first", and the question-to-command table with
+your checkout's program, JCL, PROC and copybook folders filled in. When the
+checkout has JCL, the block also names the lu jcl commands for lineage (who
+writes and reads a dataset, which jobs must run first) and for one job with
+PROCs expanded (`--explode`). The `lucille.toml` it writes names the copybook
+folders, which saves passing `--copybook-path` to every command.
+
+Rerunning `init` is safe: the block sits between markers and is refreshed in
+place, and a hook the settings file already runs is not added again. Commit
+the files so the whole team gets them; each hook does nothing on a machine
+where `lu` is not on `PATH`. `lu init --no-hooks` writes everything but the
+hooks.
+
+### 3. Optional: install the plugins
+
+The plugins add the skills and the MCP server. Their hooks are the same four
+`init` wrote, and stand down in a checkout that has init's.
 
 ```text
 /plugin marketplace add Landparty/lucille
@@ -80,28 +106,12 @@ two more hooks. The four hooks:
 | `lu mock affected --hook` | After every edit, including a shell command that changed a file (PostToolUse) | The test cases the edit broke, in every `.cut` suite whose program, copybooks or called programs changed. Only failures that are new since HEAD. Does nothing until a suite exists. | `LUCILLE_MOCK_AFFECTED_HOOK=off` |
 | `lu mock app diff --hook` | Before the agent starts on a prompt that asks about datasets, while a program, copybook or JCL member has uncommitted changes (UserPromptSubmit) | The batch module run at HEAD and with the change, and the datasets that differ. A comma-separated job list in the prompt (`A, B, C`) sets the run order. | `LUCILLE_MOCK_APP_DIFF_HOOK=off` |
 
-The lu cobol hooks and MCP server fall back to `uvx` when `lucille`
+The plugin's lu cobol hooks and MCP server fall back to `uvx` when `lu`
 is not on `PATH`, so they work with only [uv](https://docs.astral.sh/uv/)
-installed. The lu mock hooks do nothing when `lucille` is not on `PATH`.
+installed. The hooks `init` wrote, and the plugin's lu mock hooks, do nothing
+when `lu` is not on `PATH`.
 The `app diff` hook runs the whole module twice before the first turn (about
 27 s on CardDemo's nightly batch), so expect a pause on those prompts.
-
-### 3. Run `lu init` in the checkout
-
-```bash
-lu init --dry-run   # see what it would write
-lu init             # AGENTS.md, CLAUDE.md, and lucille.toml when there is none
-```
-
-`init` writes a short block into `AGENTS.md` and `CLAUDE.md`: "run
-lu cobol first", and the question-to-command table with your checkout's
-program, JCL, PROC and copybook folders filled in. When the checkout has JCL,
-the block also names the lu jcl commands for lineage (who writes and
-reads a dataset, which jobs must run first) and for one job with PROCs
-expanded (`--explode`). The block sits between markers, so rerunning `init`
-refreshes it and leaves the rest of each file alone. The `lucille.toml` it writes
-names the copybook folders, which saves passing `--copybook-path` to every
-command.
 
 ### 4. Give the agent a test suite to protect
 
@@ -173,7 +183,7 @@ lu mock skills install --target copilot --project  # ./.github/skills/
 ### 3. Write the instructions
 
 ```bash
-lu init --file AGENTS.md
+lu init --file AGENTS.md --no-hooks
 ```
 
 Copilot reads `AGENTS.md` (and `.github/copilot-instructions.md`; pass
@@ -221,7 +231,7 @@ holds JCL ([mcp-server.md](mcp-server.md) covers it in full).
 ### 2. Write `AGENTS.md`
 
 ```bash
-lu init --file AGENTS.md
+lu init --file AGENTS.md --no-hooks
 ```
 
 Codex and Cursor read `AGENTS.md`. Add the same line as for Copilot below the
@@ -277,7 +287,7 @@ why.
 | Did the edit break a reference, here or in what it reaches? | `lu cobol check edits --format text` (working tree vs HEAD; `--since origin/main` for a whole branch) |
 | Did the edit break a test case? | `lu mock affected` (every suite the change can reach; only failures new since HEAD) |
 
-In Claude Code with both plugins, these two run on their own after every edit.
+In Claude Code, after `lu init` (or with both plugins), these two run on their own after every edit.
 
 ### Proving behaviour by running it
 

@@ -53,7 +53,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | Question | Command |
 |---|---|
 | Not sure which command? Run the one a plain question needs | `lu ask "QUESTION"` (names the fields and datasets it spells; prints the command it ran) |
-| Make every agent in this checkout run lu cobol first | `lu init` (AGENTS.md / CLAUDE.md block and `lucille.toml`) |
+| Make every agent in this checkout run lu cobol first | `lu init` (AGENTS.md / CLAUDE.md block, `lucille.toml`, and the Claude Code hooks in `.claude/settings.json`) |
 | What is in this program, structurally? | `lu cobol parse FILE` (AST JSON), `--stats` for counts |
 | What does this program do and touch, on one screen? | `lu cobol analyze brief FILE [--follow-calls]` |
 | Which statements can change this field? | `lu cobol analyze slice FILE FIELD [--forward]` |

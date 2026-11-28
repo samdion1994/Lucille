@@ -14,6 +14,13 @@ set -u
 
 [ "${COBOL_ASK_HOOK:-on}" = "off" ] && exit 0
 
+# `lu init` wrote the same hook into this checkout's .claude/settings.json and
+# lu is on PATH: that one runs, so this one stands down (never both).
+if command -v lu >/dev/null 2>&1 && grep -qs 'lu ask --hook' \
+  "${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json"; then
+  exit 0
+fi
+
 # The plugin root is the repository (marketplace source "./"); from this
 # script that is four folders up when CLAUDE_PLUGIN_ROOT is not set.
 root="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../../../.." && pwd)}"

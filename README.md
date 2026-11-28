@@ -57,7 +57,13 @@ Lucille's most involved feature: write and run COBOL unit tests with calls, file
 - [Project setup and housekeeping](packages/lucille/docs/mock/project.md)
 - [Jobs and applications](packages/lucille/docs/mock/jobs-and-apps.md)
 
+## AI agents
+
+Run `lu init` in a COBOL checkout. It writes the question-to-command block into `AGENTS.md` and `CLAUDE.md` and adds the Claude Code hooks to `.claude/settings.json`, so Lucille runs for the agent before a prompt and after an edit instead of waiting to be called. In the benchmarks that is what cut cost about ninefold; `lu` on `PATH` alone gained nothing. See [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
+
 ## Plugins
+
+The plugins add the skills and the MCP server.
 
 - Claude Code: `/plugin marketplace add Landparty/lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
 - GitHub Copilot: `copilot plugin marketplace add Landparty/lucille`, then `copilot plugin install lucille@lucille`. VS Code setup, MCP config examples and what differs from Claude Code: [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).

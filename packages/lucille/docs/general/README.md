@@ -8,7 +8,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 
 | Command | What it does |
 | --- | --- |
-| [`lu init`](commands.md#lucille-init) | Writes `AGENTS.md` and `CLAUDE.md` that point an AI assistant at the right lucille commands for a checkout. `--dry-run` shows what it would write. |
+| [`lu init`](commands.md#lucille-init) | Writes `AGENTS.md` and `CLAUDE.md` that point an AI assistant at the right lucille commands for a checkout, and adds the Claude Code hooks that run lucille for it to `.claude/settings.json` (`--no-hooks` to skip). `--dry-run` shows what it would write. |
 | [`lu config`](commands.md#lucille-config) | Shows which `lucille.toml` the current folder uses and the settings read from it. |
 | [`lu config migrate`](commands.md#lucille-config-migrate) | Converts old per-language config files (`cobol.yml`, ...) to one `lucille.toml`. `--dry-run` prints the result. |
 | [`lu defs`](commands.md#lucille-defs) | Reads CICS CSD and BMS, DB2 DDL and IMS DBD/PSB/ACBGEN definition files and prints them as JSON; `--link` cross-checks IMS PSBs, DBDs and ACBGEN statements. |

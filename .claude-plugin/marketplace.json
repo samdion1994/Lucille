@@ -99,7 +99,7 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || lu mock affected --hook",
+                "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || grep -qs 'lu mock affected --hook' \"${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json\" || lu mock affected --hook",
                 "timeout": 300
               }
             ]
@@ -110,7 +110,7 @@
             "hooks": [
               {
                 "type": "command",
-                "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || lu mock app diff --hook",
+                "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || grep -qs 'lu mock app diff --hook' \"${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json\" || lu mock app diff --hook",
                 "timeout": 600
               }
             ]

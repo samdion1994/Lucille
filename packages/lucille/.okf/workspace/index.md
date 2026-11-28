@@ -18,7 +18,8 @@ languages, so `lucille.cobol` keeps to COBOL (refactor R11; plan:
 | Module | Commands |
 |---|---|
 | `cli/questions.py` | `slice`, `brief`, `callers-of`, `where-from`, `find-statements`, `change-scope`, `dataset-users`, `jobs-running` (`QUESTION_COMMANDS`, also on `lucille.workspace.api`) |
-| `cli/ask.py` | `ask` (route a plain question to the command that answers it; `--hook` for UserPromptSubmit), `init` (AGENTS.md / CLAUDE.md routing block, `lucille.toml`) |
+| `cli/ask.py` | `ask` (route a plain question to the command that answers it; `--hook` for UserPromptSubmit), `init` (AGENTS.md / CLAUDE.md routing block, `lucille.toml`, the hooks of `cli/init_hooks.py`) |
+| `cli/init_hooks.py` | The four Claude Code hooks `init` adds to `.claude/settings.json` (`HOOKS`, `merge_settings`) |
 | `cli/defs.py` | `defs` (CICS CSD, BMS, DB2 DDL, IMS DBD/PSB/ACBGEN through `lucille.defs`; `--link` cross-checks IMS members with `link_ims`) |
 | `floorplan/` | `lu floorplan build` and `describe` (its own parser, run by the `lucille` controller through `lucille.workspace.api.floorplan_main`; see "floorplan" below) |
 | `bench/` | `lu bench` (read-only, offline enterprise self-benchmark over scan, incremental, query, and floorplan latency, parse health, resolution gaps, and `--redact` scorecards; run through `lucille.workspace.api.bench_main`) |
@@ -89,6 +90,31 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   keeps one block) and appends otherwise. With jobs, the block also names `lu jcl analyze <dir>
   lineage` and `lu jcl analyze <dir>/JOB.jcl --explode` with the checkout's
   `--proc-path` (`_jcl_lines()`).
+* `init` also adds four Claude Code project hooks to `.claude/settings.json`
+  (`cli/init_hooks.py`; `--no-hooks` skips it): on UserPromptSubmit
+  `lu ask --hook` and `lu mock app diff --hook`, on PostToolUse
+  `lu cobol check edits --hook` (Edit, Write, MultiEdit) and
+  `lu mock affected --hook` (those and Bash). The commands are strings, so
+  workspace imports nothing from mock. Each is
+  `[ "${SWITCH:-on}" = off ] || ! command -v lu >/dev/null 2>&1 || lu ...`:
+  off by the plugin's switch (`COBOL_ASK_HOOK`, `COBOL_CHECK_HOOK`,
+  `LUCILLE_MOCK_AFFECTED_HOOK`, `LUCILLE_MOCK_APP_DIFF_HOOK`), and nothing where
+  `lu` is not on PATH (the file is committed; a teammate may not have
+  lucille). `merge_settings()` keeps everything the file holds and adds a
+  hook only when no handler of that event already has its `lu ... --hook`
+  in its command, so a rerun returns the text unchanged and a user's own
+  variant is left alone. The file is read as UTF-8, not through
+  `read_source`. A file that is not a JSON object (or whose `hooks` has the
+  wrong shape) stops init with exit 1 before any write. The plugins' hooks
+  stand down where init's are: `ask-prompt.sh` and `check-edit.sh` exit when
+  `lu` is on PATH and `$CLAUDE_PROJECT_DIR/.claude/settings.json` names
+  their command, and the cobol-testing plugin's two commands grep the same
+  file first, so nothing runs twice. Tests: `tests/workspace/cli/test_init_hooks.py`.
+
+Why the hooks are init's default: on Lucille (parser-eval, 2026-11-27,
+Sonnet 5.5) `lu` on PATH alone was called in 1 lineage run of 8 and cost
+what no lucille did ($0.198 against $0.227), the prompt hook cost $0.025 and
+the AGENTS.md block $0.059, and they needed a plugin install init did not do.
 
 Why: parser-eval's prototype screen (2026-11-17, Sonnet, 18 lineage tasks)
 had the prompt hook exact on 18/18 at about a fifth of the tools arm's

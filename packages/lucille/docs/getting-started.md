@@ -117,4 +117,4 @@ Then try:
 
 > *"Set up lu mock here. My copybooks are somewhere under `src/`."*
 
-The `lucille-mock-setup` skill inspects the repo, asks only what it cannot work out (copybook folders, source and test folders, toolchain), writes `lucille.toml` and `.vscode/settings.json`, and proves the setup by resolving every program's copybooks. To give an assistant the right commands for a checkout, run `lu init` (add `--dry-run` to preview). It writes `AGENTS.md` and `CLAUDE.md`.
+The `lucille-mock-setup` skill inspects the repo, asks only what it cannot work out (copybook folders, source and test folders, toolchain), writes `lucille.toml` and `.vscode/settings.json`, and proves the setup by resolving every program's copybooks. To give an assistant the right commands for a checkout, run `lu init` (add `--dry-run` to preview). It writes `AGENTS.md` and `CLAUDE.md`, and adds the Claude Code hooks that run lucille for the assistant to `.claude/settings.json`.

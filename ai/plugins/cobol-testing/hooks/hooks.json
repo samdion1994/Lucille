@@ -1,5 +1,5 @@
 {
-  "description": "After Claude edits a COBOL program, copybook or .cut suite (Edit/Write, or a shell command that changes one), run every lu mock suite that depends on it (`lu mock affected --hook`) and hand back the test cases the edit broke. A shell command that changed nothing since the last check costs one git call. LUCILLE_MOCK_AFFECTED_HOOK=off turns it off; without lu mock on PATH it does nothing. Before Claude answers a prompt that asks about datasets while a COBOL, copybook or JCL member has uncommitted changes, run the whole batch module at HEAD and with the change (`lu mock app diff --hook`) and hand Claude the datasets that differ. LUCILLE_MOCK_APP_DIFF_HOOK=off turns that one off.",
+  "description": "After Claude edits a COBOL program, copybook or .cut suite (Edit/Write, or a shell command that changes one), run every lu mock suite that depends on it (`lu mock affected --hook`) and hand back the test cases the edit broke. A shell command that changed nothing since the last check costs one git call. LUCILLE_MOCK_AFFECTED_HOOK=off turns it off; without lu mock on PATH it does nothing. Before Claude answers a prompt that asks about datasets while a COBOL, copybook or JCL member has uncommitted changes, run the whole batch module at HEAD and with the change (`lu mock app diff --hook`) and hand Claude the datasets that differ. LUCILLE_MOCK_APP_DIFF_HOOK=off turns that one off. In a checkout where `lu init` wrote these hooks into .claude/settings.json, those run and the plugin's stand down.",
   "hooks": {
     "PostToolUse": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || lu mock affected --hook",
+            "command": "[ \"${LUCILLE_MOCK_AFFECTED_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || grep -qs 'lu mock affected --hook' \"${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json\" || lu mock affected --hook",
             "timeout": 300
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || lu mock app diff --hook",
+            "command": "[ \"${LUCILLE_MOCK_APP_DIFF_HOOK:-on}\" = off ] || ! command -v lu >/dev/null 2>&1 || grep -qs 'lu mock app diff --hook' \"${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json\" || lu mock app diff --hook",
             "timeout": 600
           }
         ]

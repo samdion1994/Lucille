@@ -12,6 +12,13 @@ set -u
 
 [ "${COBOL_CHECK_HOOK:-on}" = "off" ] && exit 0
 
+# `lu init` wrote the same hook into this checkout's .claude/settings.json and
+# lu is on PATH: that one runs, so this one stands down (never both).
+if command -v lu >/dev/null 2>&1 && grep -qs 'lu cobol check edits --hook' \
+  "${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json"; then
+  exit 0
+fi
+
 event=$(cat)
 
 # Only source files the check knows: programs, copybooks, JCL, procedures.
