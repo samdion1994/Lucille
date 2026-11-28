@@ -22,12 +22,16 @@ timestamp: 2026-11-26T00:00:00Z
    (SYS1.PROCLIB) -- also with no JCLLIB at all (issue #116)
    Layout: <base_path>/<DATASET.NAME>/<PROCNAME>.jcl, or one folder per
            qualifier: <base_path>/<DATASET>/<NAME>/<PROCNAME>.jcl (#474)
-           (also .prc, .proc, any case, or no extension)
+           (also .prc, .proc, any case, or no extension).
+           Direct-base fallback: if <base_path> already ends in the library
+           name (e.g. --proc-path proclib/SYS1.PROCLIB) or none of the
+           library_dirs() subdirectories exist under <base_path>, falls back
+           to <base_path> directly (escaping libraries never fall back).
    Members over utils.MAX_LIBRARY_MEMBER_BYTES (4 MiB) are refused (warning)
 3. builtin_procs.py   BUILTIN_UTILITY_PROCS  ← last resort (create_builtin_proc_loader)
    Covers: IMS (IMSBATCH, DLIBATCH…), DB2 (DSNUPROC, DSNHICOB), COBOL (IGYWCL…)
        ↓ not found
-   ProcedureNotFoundError
+   ProcedureNotFoundError (lists searched JCLLIB ORDER libraries and concrete directories)
 ```
 
 **`ChainedProcLoader(loaders, *, missing=False)`** (a `CompositeProcedureLoader` subclass, same success cache): `loaders` is a list of `(label, loader)`; `origins` maps each upper-cased name to the label of the loader that served it, in the order first asked, and `names_from(label)` lists them. With `missing=True` a name no loader has gets an empty external stand-in `Procedure(name, steps=[], is_external=True)` (origin `MISSING_ORIGIN` = `"missing"`, cached), so one missing PROC does not stop the expansion of the other steps. `has_procedure` asks only the real loaders and records nothing; a loader appended to `loaders` later is labelled with its class name. Build one chain per expansion (the stand-in is cached, and `origins` keeps a name's first origin). The cobol adapter (`instream`, `library`, `template` with its line-shifting template loader, `missing`), `lu scan` (`instream`, `resolved`, `builtin`, `missing`) and `lineage._explode` (`instream`, `members`, `default`) build their chains with it.
@@ -143,7 +147,7 @@ EXEC keyword parameters coded on an `EXEC procname` statement (`ACCT`, `ADDRSPC`
 
 | Error | When |
 |-------|------|
-| `ProcedureNotFoundError` | PROC not in any loader |
+| `ProcedureNotFoundError` | PROC not in any loader; includes searched `JCLLIB ORDER` libraries (`libraries`) and concrete directories (`searched_dirs`) via `ProcedureLoader.searched_locations()` |
 | `CircularProcedureError` | PROC A calls PROC B which calls PROC A |
 | `ExplosionDepthError` | Nesting deeper than `max_depth` |
 | `UndefinedSymbolError` | `&SYMBOL` undefined (only with `strict_symbols=True`; applies to plain steps' EXEC parameters as well as PROC steps) |

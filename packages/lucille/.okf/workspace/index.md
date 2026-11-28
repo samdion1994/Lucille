@@ -112,9 +112,21 @@ resolves it under the root and refuses the rest.
 
 * **Config:** the CLI's `lucille.toml` (cwd walk-up, `--config`, `--no-config`)
   when one applies, else `--root`'s own (`_root_config_file`); a typed
-  `--copybook-path` replaces its `copybook_path`. Listed in
-  cobol's `_project_config.WORKSPACE_COMMANDS`, so `unapplied_parse_settings` never
-  warns for them: the workspace parses with the whole config.
+  `--copybook-path` replaces its `copybook_path`. When neither a config file nor
+  `--copybook-path` sets `copybook_path` (and neither `--config` nor
+  `--no-config` was passed), `_discover_copybook_dirs` auto-discovers
+  conventional copybook directories under `--root` (`copy/`, `cpy/`,
+  `copybook/`, `copybooks/`, `copylib/`, `cpylib/`, case-insensitive) plus
+  copybook-only directories found by `discover_layout` (skipping non-conventional
+  directories that also contain program files so `Workspace._walk` never hides
+  programs). Listed in cobol's `_project_config.WORKSPACE_COMMANDS`, so
+  `unapplied_parse_settings` never warns for them: the workspace parses with
+  the whole config.
+* **Change-scope caveats:** `agent/tools/scope.py` aggregates repeated
+  `unresolved-copybook` caveats across programs by copybook member name (one
+  caveat per missing member with program count and sample, tagging IBM-supplied
+  members from `SYSTEM_COPYBOOK_DIR` plus `SQLCA`/`SQLDA`) rather than emitting
+  one caveat per program file.
 * **Output:** `--json` / `--format json` is the tool's envelope unchanged
   (`answer`, `caveats`, `truncated`, `program`) with no `fit_budget` and no
   `next` hints; text (cobol's `render_envelope_text`, `cli/_render.py` `render_text`, shared with every

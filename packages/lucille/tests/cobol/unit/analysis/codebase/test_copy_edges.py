@@ -35,6 +35,34 @@ class TestCopyEdges:
         main = next(p for p in graph.programs if p.program_id == "MAINPGM")
         assert main.copies == ["CUSTOMER", "LEVEL1"]
 
+    def test_to_dict_includes_transitive_copies_and_source_kind(self, graph):
+        payload = graph.to_dict()
+        by_id = {p["program_id"]: p for p in payload["programs"]}
+        assert by_id["MAINPGM"]["copies"] == ["CUSTOMER", "LEVEL1"]
+        assert by_id["MAINPGM"]["transitive_copies"] == [
+            "CUSTOMER",
+            "LEVEL1",
+            "LEVEL2",
+            "LEVEL3",
+        ]
+        assert by_id["SUBPGM"]["transitive_copies"] == ["LEVEL2", "LEVEL3"]
+        # Circular chain terminates and lists every member in the cycle.
+        assert by_id["DYNPGM"]["transitive_copies"] == ["CIRCULARA", "CIRCULARB"]
+        direct_edge = next(
+            e
+            for e in payload["copy_edges"]
+            if not e["nested"] and e["source"] == "MAINPGM" and e["member"] == "LEVEL1"
+        )
+        assert direct_edge["source_kind"] == "program"
+        assert direct_edge["program"] == "MAINPGM"
+        nested_edge = next(
+            e
+            for e in payload["copy_edges"]
+            if e["nested"] and e["source"] == "LEVEL1" and e["member"] == "LEVEL2"
+        )
+        assert nested_edge["source_kind"] == "copybook"
+        assert nested_edge["program"] == "LEVEL1"
+
     def test_circular_copy_chain_is_reported_not_looped_on(self, graph):
         assert any(
             note.startswith("circular COPY chain:") and "CIRCULARA" in note

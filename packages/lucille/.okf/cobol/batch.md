@@ -155,12 +155,14 @@ never resolved — otherwise a member that only exists for the other branch
 (`COPY DFHAID` under `>>IF CICS DEFINED`) would push the whole file onto
 this fallback.
 
-`skip_missing_copybooks=True` (default False; `_CopybookJob` carries it)
-narrows the fallback to what it must cover: a member that cannot be found is
-left as written, every other member expands, the IBM stand-ins
-(`DFHAID`, `DFHBMSCA`) are searched last, and the warnings name the member;
-`copybook_error` is then only for a circular COPY or a limit.
-`CodebaseGraphBuilder` and `CallInterfaceChecker` pass it.
+The IBM stand-ins (`DFHAID`, `DFHBMSCA`) are always appended last via
+`with_system_copybooks()` when `copybook_paths` is non-empty, even in strict
+mode (`skip_missing_copybooks=False`). `skip_missing_copybooks=True` (default
+False; `_CopybookJob` carries it) narrows the fallback to what it must cover: a
+user member that cannot be found is left as written, every other member
+expands, and the warnings name the member; `copybook_error` is then only for a
+circular COPY or a limit. `CodebaseGraphBuilder` and `CallInterfaceChecker`
+pass it.
 
 Pinned by
 `tests/integration/test_batch_coverage_gaps.py::TestParseFilesWithCopybooksParseException`,

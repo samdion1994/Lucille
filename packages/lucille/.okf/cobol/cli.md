@@ -101,7 +101,14 @@ codes and where defaults come from. `python -m lucille.cobol --help` prints
 spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol check widen`,
 `lu jcl analyze`, `lu ask`), never cobol's own command names, since agents
 copy the line (`lu init` puts the same table in AGENTS.md);
-`test_question_command_tables.py` runs every one under `lu`. Every registered subcommand must sit in
+`test_question_command_tables.py` runs every one under `lu`. `cli/entry.py`
+also prints `_help.ANALYZE_COMMON_QUESTIONS` (a compact 6-line "Most common
+questions" routing header highlighting `reach --dataset`, `change-scope`,
+`data-items`, `dead-code`, `codebase-graph`, and `lu ask`) at the top of
+`lu cobol --help` and `lu cobol analyze --help` (which lists all
+`analyze <NAME>` verbs), and the `lineage` and `field-impact` epilogs
+cross-reference `lu cobol analyze reach` for forward multi-step / JCL lineage.
+Every registered subcommand must sit in
 exactly one group (`tests/cobol/unit/cli/test_cli_help_overview.py`), so a new one
 needs a line there too. `<name> --help` shows flags,
 defaults and runnable examples: subparsers are built with
@@ -482,14 +489,16 @@ Default `collect-all` (`ErrorRecoveryMode` via `_add_error_recovery_arg()` /
 
 `parse` and every analyzer go through `_do_parse()`. With copybook paths:
 `parse_cobol_with_expansion(..., process_conditionals=True,
-defined_symbols=...)`, so `--define` reaches `>>IF`s inside members. Unless
-`--strict-copybooks` (added by `_add_copybook_args(p, strict_flag=True)`), the
-parse is lenient: the IBM stand-ins (`DFHAID`, `DFHBMSCA`) are searched last
-and `skip_missing_copybooks=True`, so a missing member stays as written and
-`_hint_unexpanded_copybooks` names it on stderr ("N copybook(s) not expanded
-(...); not found on the copybook path ..."), exit 0. A circular COPY, or any
-missing member under `--strict-copybooks`, is `error: Copybook expansion
-failed ...` (exit 1). Without: `--define` runs `preprocess_conditional_compilation()` on
+defined_symbols=...)`, so `--define` reaches `>>IF`s inside members. The IBM
+stand-ins (`DFHAID`, `DFHBMSCA`) are always appended last via
+`with_system_copybooks()` — even under `--strict-copybooks` — so CICS programs
+resolve `DFHAID`/`DFHBMSCA` while genuinely missing user copybooks still fail.
+Unless `--strict-copybooks` (added by `_add_copybook_args(p, strict_flag=True)`),
+the parse is lenient (`skip_missing_copybooks=True`), so a missing member stays
+as written and `_hint_unexpanded_copybooks` names it on stderr ("N copybook(s)
+not expanded (...); not found on the copybook path ..."), exit 0. A circular
+COPY, or any missing user member under `--strict-copybooks`, is `error:
+Copybook expansion failed ...` (exit 2). Without: `--define` runs `preprocess_conditional_compilation()` on
 the raw source (keeping `>>SOURCE FORMAT` directives for the normalizer),
 then `parse_cobol`. Conditional-compilation diagnostics (unknown `>>IF`
 conditions, stray `>>ELSE`/`>>END-IF`, malformed `>>DEFINE`, unclosed `>>IF`)

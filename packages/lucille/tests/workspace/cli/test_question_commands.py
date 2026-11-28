@@ -456,6 +456,102 @@ copybook_path = ["copybooks"]
         assert any(c["kind"] == "partial-parse" for c in result["caveats"])
         assert code == 2
 
+    def test_auto_discovers_copybooks_when_no_lucille_toml(
+        self, capsys, tmp_path, monkeypatch
+    ) -> None:
+        # P1 #6: conventional copybook directories (copy/, cpy/, copybooks/,
+        # case-insensitive, including nested app/cpy/ and extensionless members)
+        # are auto-discovered when neither lucille.toml nor --copybook-path is set.
+        root = tmp_path / "ws"
+        (root / "app" / "cbl").mkdir(parents=True)
+        (root / "app" / "CPY").mkdir(parents=True)
+        (root / "app" / "CPY" / "ACCTREC").write_text(
+            "       01  ACCT-REC.\n           05  ACCT-BAL PIC S9(7)V99.\n"
+        )
+        (root / "app" / "cbl" / "UPD.cbl").write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. UPD.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       COPY ACCTREC.\n"
+            "       PROCEDURE DIVISION.\n"
+            "           ADD 1 TO ACCT-BAL.\n"
+            "           GOBACK.\n"
+        )
+        monkeypatch.chdir(tmp_path)
+        code, out, err = _run_with_config(
+            ["change-scope", "ACCT-BAL", "--root", str(root)],
+            capsys,
+        )
+        assert code == 0, err
+        result = json.loads(out)
+        assert result["answer"]["found"] is True
+        assert result["answer"]["recompile"] == ["UPD"]
+        assert result["answer"]["declared_in"] == ["app/CPY/ACCTREC"]
+
+    def test_auto_discovery_does_not_hide_mixed_program_dir(
+        self, capsys, tmp_path, monkeypatch
+    ) -> None:
+        # A non-conventional directory holding both .cbl and .cpy must not be
+        # added to copybook_path (Workspace._walk skips copybook roots).
+        root = tmp_path / "mixed"
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "EXTRA.cpy").write_text("       01  EX-X PIC X.\n")
+        (root / "src" / "PROG.cbl").write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. PROG.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-LOCAL PIC 9(3).\n"
+            "       PROCEDURE DIVISION.\n"
+            "           MOVE 1 TO WS-LOCAL.\n"
+            "           GOBACK.\n"
+        )
+        monkeypatch.chdir(tmp_path)
+        code, out, err = _run_with_config(
+            ["change-scope", "WS-LOCAL", "--root", str(root)],
+            capsys,
+        )
+        assert code == 0, err
+        result = json.loads(out)
+        assert result["answer"]["found"] is True
+        assert result["answer"]["recompile"] == ["PROG"]
+
+    def test_explicit_copybook_path_overrides_auto_discovery(
+        self, capsys, tmp_path, monkeypatch
+    ) -> None:
+        root = tmp_path / "override"
+        (root / "copy").mkdir(parents=True)
+        (root / "alt").mkdir(parents=True)
+        (root / "copy" / "REC.cpy").write_text("       01  FROM-COPY PIC X.\n")
+        (root / "alt" / "REC.cpy").write_text("       01  FROM-ALT PIC X.\n")
+        (root / "P.cbl").write_text(
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. P.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       COPY REC.\n"
+            "       PROCEDURE DIVISION.\n"
+            "           DISPLAY FROM-ALT.\n"
+            "           GOBACK.\n"
+        )
+        monkeypatch.chdir(tmp_path)
+        code, out, err = _run_with_config(
+            [
+                "change-scope",
+                "FROM-ALT",
+                "--root",
+                str(root),
+                "--copybook-path",
+                str(root / "alt"),
+            ],
+            capsys,
+        )
+        assert code == 0, err
+        result = json.loads(out)
+        assert result["answer"]["found"] is True
+        assert result["answer"]["declared_in"] == ["alt/REC.cpy"]
+
 
 def _run_with_config(argv: list[str], capsys) -> tuple[int, str, str]:
     """Like :func:`_run`, but lucille.toml discovery left on."""

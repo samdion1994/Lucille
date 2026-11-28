@@ -159,11 +159,16 @@ report.program_count
 would not parse, recorded as such in `unresolved`; a path that does not exist
 is an input error -- `errors` entry `no such file or directory`, an
 `unresolved` note, no node and no COPY scan, #325), `path`, `calls`, `copies`
-and `parse_failed` — with `parse_failed` true, `calls` is "empty and unknown",
-not "empty and known". `CallEdge` carries `is_dynamic` / `resolved` / `kind`; `CopyEdge`
-carries `member`, `path` and `nested`, where for a nested edge `program` is the
-*outer member name*, which is what makes a `PROG1 -> OUTER -> INNER` chain
-walkable in either direction. A copybook member re-scanned for its nested COPY
+(direct copybooks only) and `parse_failed` — with `parse_failed` true, `calls`
+is "empty and unknown", not "empty and known". `CodebaseGraph.to_dict()` adds
+`transitive_copies` (sorted list of all direct and transitively nested
+copybooks, library-aware and cycle-safe) to each program entry. `CallEdge`
+carries `is_dynamic` / `resolved` / `kind`; `CopyEdge` carries `member`, `path`
+and `nested`, where for a nested edge `program` is the *outer member name*,
+which is what makes a `PROG1 -> OUTER -> INNER` chain walkable in either
+direction. `CopyEdge.to_dict()` also emits explicit `source` (same value as
+`program`) and `source_kind` (`"program"` or `"copybook"`) fields alongside
+`program` for backwards compatibility. A copybook member re-scanned for its nested COPY
 statements is read with `lucille.core.source_io.read_source` (the shared
 decoding policy), as `reference_check.py` reads the programs it scans.
 

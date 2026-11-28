@@ -58,7 +58,9 @@ def _build_lineage_parser(subparsers: Subparsers) -> None:
             "  lu cobol analyze lineage program.cbl --copybook-path ./copybooks\n"
             "  lu cobol analyze lineage program.cbl --format text\n"
             "  lu cobol analyze lineage program.cbl --field WS-AMOUNT "
-            "--direction backward"
+            "--direction backward\n\n"
+            "For forward multi-step / JCL dataset impact across programs, use "
+            "'lu cobol analyze reach'."
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -179,7 +181,9 @@ def _build_field_impact_parser(subparsers: Subparsers) -> None:
             "--jcl ./jcl --proc-path ./proc --format text\n\n"
             "Exit status: 0 when the start was found (hits or not); 1 when no "
             "source produced a report, the start matches nothing (the report "
-            "is still printed), or the arguments are wrong."
+            "is still printed), or the arguments are wrong.\n\n"
+            "For statement-order forward multi-step / JCL lineage (respecting "
+            "overwrites and byte intervals), use 'lu cobol analyze reach'."
         ),
     )
     p.add_argument(
