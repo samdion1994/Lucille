@@ -338,11 +338,11 @@ def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
     """The programs whose EXEC SQL names DB2 table *table* (qualified or
     not), split into those that change its rows (each statement with its
     paragraph and line) and those that only read it; None when none does."""
-    from ..navigation import _operand_roles, statements_index
+    from ..navigation import _operand_roles, statements_of
 
     changed: dict[str, list[str]] = {}
     read: dict[str, list[str]] = {}
-    for row in statements_index(workspace).rows:
+    for row in statements_of(workspace, "EXEC SQL", table):
         if not row.verb.startswith("EXEC SQL"):
             continue
         roles = _operand_roles(row.operands, table)

@@ -391,6 +391,16 @@ def _root_statements(workspace: Workspace, response: Response) -> _Statements:
     return _Statements(index.rows)
 
 
+def statements_of(
+    workspace: Workspace, verb: str, operand: str | None = None
+) -> list[StatementRow]:
+    """The root's statements that a search for *verb* (and *operand*) could
+    keep, in file order: only those when the scan database holds the
+    statements, every statement otherwise, so the caller applies its own
+    test either way. The files' gaps are not reported."""
+    return _root_statements(workspace, Response()).rows(verb=verb, operand=operand)
+
+
 def _matching(
     rows: list[StatementRow], wanted: _Wanted
 ) -> tuple[list[dict[str, Any]], set[str]]:

@@ -21,6 +21,11 @@ each program file is kept there as rows, not in the per-user facts store:
     The references as plain rows: field, the file and the line of each
     statement that refers to it.
 
+``program_dd_uses``
+    Each OPEN of a file by a program unit, under the DD name its SELECT
+    assigns: mode, file name, source file and line. ``scope_files.uses``
+    holds the same per unit (JSON), which the JCL tools join a step's DDs
+    to.
 ``statements`` and ``statement_operands``
     Every PROCEDURE DIVISION statement (program, file, line, verb,
     paragraph, text) and each operand it names with its roles: what
@@ -110,6 +115,8 @@ class HeldFile:
     units: list[str]
     unresolved: list[tuple[str, str | None]]
     has_statements: bool
+    #: ``tools.jcl_common.file_uses`` of the file; None when not kept.
+    uses: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -149,7 +156,7 @@ class ScopeDatabase:
         try:
             rows = con.execute(
                 "SELECT id, path, stamps, usable, is_copybook, units, unresolved,"
-                " display, failed, caveats, has_statements"
+                " display, failed, caveats, has_statements, uses"
                 " FROM scope_files WHERE key = ?",
                 (self.key,),
             ).fetchall()
@@ -177,6 +184,7 @@ class ScopeDatabase:
                 units=json.loads(row[5]),
                 unresolved=[(d, e) for d, e in json.loads(row[6])],
                 has_statements=bool(row[10]),
+                uses=None if row[11] is None else json.loads(row[11]),
             )
         return held, wanted - set(held)
 
@@ -366,6 +374,7 @@ class ScopeDatabase:
             "field_declarations",
             "field_references",
             "statements",
+            "program_dd_uses",
         ):
             con.execute(
                 f"DELETE FROM {table} WHERE file IN"  # noqa: S608
@@ -374,11 +383,12 @@ class ScopeDatabase:
             )
         con.execute("DELETE FROM scope_files WHERE path = ?", (path,))
         scope = facts.scope
+        uses = facts.uses if facts.failed is None else None
         usable = rows is not None and scope is not None and facts.failed is None
         file = con.execute(
             "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
-            " units, unresolved, rows, display, failed, caveats, has_statements)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " units, unresolved, rows, display, failed, caveats, has_statements,"
+            " uses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 self.key,
@@ -397,9 +407,20 @@ class ScopeDatabase:
                 facts.failed,
                 json.dumps([[c.kind, c.detail, c.effect] for c in facts.caveats]),
                 1 if has_statements else 0,
+                None if uses is None else json.dumps(uses),
             ),
         ).lastrowid
         assert file is not None
+        con.executemany(
+            "INSERT INTO program_dd_uses (file, unit, program, ddname, mode,"
+            " file_name, opened_in, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (file, index, unit["program"], ddname, *one)
+                for index, unit in enumerate(uses or [])
+                for ddname, opens in unit["opens"].items()
+                for one in opens
+            ],
+        )
         if not usable or rows is None:
             return file
         con.executemany(

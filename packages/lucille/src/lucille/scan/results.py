@@ -94,8 +94,22 @@ CREATE TABLE scope_files (
     display TEXT NOT NULL DEFAULT '',
     failed TEXT,
     caveats TEXT NOT NULL DEFAULT '[]',
-    has_statements INTEGER NOT NULL DEFAULT 0
+    has_statements INTEGER NOT NULL DEFAULT 0,
+    uses TEXT
 );
+CREATE TABLE program_dd_uses (
+    file INTEGER NOT NULL REFERENCES scope_files(id),
+    unit INTEGER NOT NULL,
+    program TEXT NOT NULL,
+    ddname TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    opened_in TEXT NOT NULL,
+    line INTEGER
+);
+CREATE INDEX ix_program_dd_uses_file ON program_dd_uses(file);
+CREATE INDEX ix_program_dd_uses_ddname ON program_dd_uses(ddname);
+CREATE INDEX ix_program_dd_uses_program ON program_dd_uses(program);
 CREATE TABLE statements (
     id INTEGER PRIMARY KEY,
     file INTEGER NOT NULL REFERENCES scope_files(id),
@@ -235,7 +249,8 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
 #: tables name it by ``scope_files.id``).
 _SCOPE_TABLES = {
     "scope_files": "id, path, key, stamps, usable, is_copybook, units, unresolved,"
-    " rows, display, failed, caveats, has_statements",
+    " rows, display, failed, caveats, has_statements, uses",
+    "program_dd_uses": "file, unit, program, ddname, mode, file_name, opened_in, line",
     "scope_names": "file, name",
     "field_declarations": "file, unit, program, seq, name, declared_in, parent",
     "field_references": "file, program, field, referenced_in, line",

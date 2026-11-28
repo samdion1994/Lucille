@@ -5,6 +5,7 @@ how a program's OPENs decide a DD's access (:class:`_ProgramUses`)."""
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -13,8 +14,8 @@ from lucille.cobol.api import DDStatement, JclJob, JclParseResult, JobStep
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 
-from ..envelope import Response
-from ..workspace import ParsedProgram, Workspace
+from ..envelope import Response, ToolError
+from ..workspace import ParsedProgram, Workspace, stdout_to_stderr
 from .jcl_index import (
     JclFile,
     JclIndex,
@@ -24,6 +25,8 @@ from .jcl_index import (
     _program_selects,
     _source_files,
 )
+
+logger = logging.getLogger(__name__)
 
 #: In-stream data lines ``jcl_job`` shows per DD (a SORT's control cards,
 #: a TSO step's ``RUN PROGRAM``); the count is always given.
@@ -697,55 +700,155 @@ def _combine(use: str, disposition_access: str) -> str:
     return use
 
 
+#: One OPEN of a file: (mode, file name, source file, line or None).
+_Open = tuple[str, str, str, int | None]
+
+
+def _dd_uses(
+    parsed: ParsedProgram,
+    unit: Any,
+    selects: list[dict[str, Any]],
+    crud: Any,
+    file: str,
+) -> tuple[dict[str, set[str]], dict[str, list[_Open]]]:
+    """DD name -> the modes *unit* opens it in, and DD name -> each OPEN,
+    from its SELECT rows and its CRUD report; *file* stands for an OPEN
+    whose line is not known."""
+    modes = {
+        e.file_name.upper(): {str(m).upper() for m in e.open_modes}
+        for e in crud.file_entries
+    }
+    lines = _open_lines(parsed, unit)
+    by_dd: dict[str, set[str]] = {}
+    opens: dict[str, list[_Open]] = {}
+    for row in selects:
+        if row.get("ddname"):
+            ddname = row["ddname"].upper()
+            file_name = row["file_name"].upper()
+            by_dd.setdefault(ddname, set()).update(modes.get(file_name, set()))
+            for mode in sorted(modes.get(file_name, set())):
+                opens.setdefault(ddname, []).append(
+                    (mode, file_name, *lines.get((file_name, mode), (file, None)))
+                )
+    return by_dd, opens
+
+
+def file_uses(parsed: ParsedProgram, file: str) -> list[dict[str, Any]]:
+    """What :class:`_ProgramUses` reads of each program unit of *parsed*
+    (outermost first), as JSON values: ``program`` (upper-cased), ``by_dd``
+    (DD -> sorted open modes; None when the SELECTs could not be read) and
+    ``opens`` (DD -> [mode, file name, source file, line]). Raises when the
+    file use of a unit cannot be analyzed: such a file is not kept, so the
+    question parses it and reports why."""
+    from .common import _crud
+    from .jcl_index import _selects
+
+    units: list[dict[str, Any]] = []
+    for unit in parsed.ast.program_units():
+        row: dict[str, Any] = {
+            "program": (unit.program_name or "").upper(),
+            "by_dd": None,
+            "opens": {},
+        }
+        units.append(row)
+        try:
+            with stdout_to_stderr():
+                selects = _selects(parsed, unit, Response())
+        except ToolError:
+            raise
+        except Exception:  # noqa: BLE001 -- as _program_selects: no SELECT join
+            logger.debug("SELECT files of %s not read", file, exc_info=True)
+            continue
+        with stdout_to_stderr():
+            crud = _crud(parsed, unit)
+        by_dd, opens = _dd_uses(parsed, unit, selects, crud, file)
+        row["by_dd"] = {dd: sorted(modes) for dd, modes in by_dd.items()}
+        row["opens"] = {dd: [list(one) for one in rows] for dd, rows in opens.items()}
+    return units
+
+
 class _ProgramUses:
     """Per COBOL program under the root: DD name -> open modes, read once."""
 
     def __init__(self, workspace: Workspace, response: Response) -> None:
         self.workspace = workspace
         self.response = response
-        self._held: dict[str, dict[str, set[str]] | None] = {}
+        self._known: dict[str, dict[str, set[str]] | None] = {}
         # program -> DD -> (file name, source file, OPEN line) per open mode
-        self._opens: dict[str, dict[str, list[tuple[str, str, str, int | None]]]] = {}
+        self._opens: dict[str, dict[str, list[_Open]]] = {}
+        self._sources: dict[str, str] | None = None
+        # display path -> the scan database's row of that program file
+        self._held: dict[str, Any] | None = None
 
     def of(self, program: str) -> dict[str, set[str]] | None:
         name = program.upper()
-        if name not in self._held:
-            self._held[name] = self._read(name)
-        return self._held[name]
+        if name not in self._known:
+            self._known[name] = self._read(name)
+        return self._known[name]
 
     def _read(self, name: str) -> dict[str, set[str]] | None:
         from .common import _attempt, _crud
 
+        file = self._source_of(name)
+        if file is None:
+            return None
+        stored = self._stored(file, name)
+        if stored is not None:
+            if stored[0] is None:
+                return None
+            self._opens[name] = stored[1]
+            return stored[0]
         selects = _program_selects(self.workspace, name, Response())
         if selects is None:
-            return None
-        file = _source_files(self.workspace).get(name) or _declaring_file(
-            self.workspace, name
-        )
-        if file is None:
             return None
         parsed = self.workspace.program(file)
         unit = parsed.ast.find_program_unit(name) or parsed.ast
         crud = _attempt(self.response, "file use", lambda: _crud(parsed, unit))
         if crud is None:
             return None
-        modes = {
-            e.file_name.upper(): {str(m).upper() for m in e.open_modes}
-            for e in crud.file_entries
-        }
-        lines = _open_lines(parsed, unit)
-        by_dd: dict[str, set[str]] = {}
-        opens = self._opens.setdefault(name, {})
-        for row in selects["files"]:
-            if row.get("ddname"):
-                ddname = row["ddname"].upper()
-                file_name = row["file_name"].upper()
-                by_dd.setdefault(ddname, set()).update(modes.get(file_name, set()))
-                for mode in sorted(modes.get(file_name, set())):
-                    opens.setdefault(ddname, []).append(
-                        (mode, file_name, *lines.get((file_name, mode), (file, None)))
-                    )
+        by_dd, opens = _dd_uses(parsed, unit, selects["files"], crud, file)
+        self._opens[name] = opens
         return by_dd
+
+    def _source_of(self, name: str) -> str | None:
+        """The source file of program *name* (the member of that name, else
+        the file declaring that PROGRAM-ID), found once per answer."""
+        if self._sources is None:
+            self._sources = _source_files(self.workspace)
+        return self._sources.get(name) or _declaring_file(self.workspace, name)
+
+    def _stored(
+        self, file: str, name: str
+    ) -> tuple[dict[str, set[str]] | None, dict[str, list[_Open]]] | None:
+        """What the scan database holds of *name*'s DD uses in *file*: (DD
+        -> open modes, or None when its SELECTs could not be read; DD ->
+        its OPENs); None when the database has no current row for the file
+        or the file's uses were not kept (it is then parsed)."""
+        if self._held is None:
+            from .. import scope_store
+            from ..facts import store_for
+
+            ready = scope_store.synced(self.workspace, store_for(self.workspace))
+            self._held = (
+                {} if ready is None else {f.display: f for f in ready[1].values()}
+            )
+        held = self._held.get(file)
+        if held is None or held.uses is None:
+            return None
+        units = held.uses
+        unit = next((u for u in units if u["program"] == name), units[0])
+        if unit["by_dd"] is None:
+            return None, {}
+        return (
+            {dd: set(modes) for dd, modes in unit["by_dd"].items()},
+            {
+                dd: [
+                    (mode, file_name, where, line)
+                    for mode, file_name, where, line in rows
+                ]
+                for dd, rows in unit["opens"].items()
+            },
+        )
 
     def because(self, step: JobStep, ddname: str, disposition: str | None) -> str:
         """The OPEN that says what *step*'s programs do with *ddname*, in

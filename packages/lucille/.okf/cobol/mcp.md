@@ -438,7 +438,7 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
 ### What is kept so a question parses nothing
 
 Three things a whole-root answer used to parse again on every command are
-kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
+kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13; 14 since `FileFacts.uses`):
 
 * `FileFacts.scope` (`ScopeFacts`): whether the file is a copybook, its
   unit names, the COPY members it could not expand, and `declared`, every
@@ -447,7 +447,8 @@ kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
   did not parse or the names could not be read: `change_scope` then parses
   the file as before.
 * When the checkout has a scan database with the scope tables (`lu scan`, schema 6), `change_scope` reads them through `scope_store.py` (`ScopeDatabase.known(paths, leaf)`: each file's unit names and unexpanded COPYs, and through the `scope_names` index which files declare the field; `rows(path)` for those only) and does not load the facts store; a file with no current row comes from the facts store and is then written there (`write`). Rows are valid for `FactsStore.config_key()` while their stamps hold.
-* `find_statements` over the root reads the same database (`navigation._root_statements`): `scope_store.synced()` first gives every program file a current row (the files without one come from the facts store with their statements and are written), then `ScopeDatabase.statements(verb=, operand=)` hands back only the rows of that verb or naming that operand (the `statements` and `statement_operands` tables) and `find_statements` applies its own tests to them, so the answer is the one the `statements` index gives; `survey()` gives the failed files and caveats, `verbs()` the verbs to suggest from. A search that matches nothing by operand reads the rows again without the operand cut for its suggestions. With no scan database, or a file the database could not take, the `statements` index answers as before. `dataset_users` still reads the index.
+* `find_statements` over the root reads the same database (`navigation._root_statements`): `scope_store.synced()` first gives every program file a current row (the files without one come from the facts store with their statements and are written), then `ScopeDatabase.statements(verb=, operand=)` hands back only the rows of that verb or naming that operand (the `statements` and `statement_operands` tables) and `find_statements` applies its own tests to them, so the answer is the one the `statements` index gives; `survey()` gives the failed files and caveats, `verbs()` the verbs to suggest from. A search that matches nothing by operand reads the rows again without the operand cut for its suggestions. With no scan database, or a file the database could not take, the `statements` index answers as before. `dataset_users` takes the EXEC SQL statements naming a table the same way (`navigation.statements_of`).
+* The DDs a program opens (`jcl_common._ProgramUses`, behind `dataset_users`, `jobs_running` and the step tools) come from the scan database too: `FileFacts.uses` (`jcl_common.file_uses`: per program unit, DD -> open modes and each OPEN's file and line, computed with the file's other facts) is written to `scope_files.uses` and as rows to `program_dd_uses`, and `_ProgramUses._stored` reads it for the source file of the program a step runs. A file whose uses were not kept (its file use could not be analyzed) is parsed as before, so the caveat is still reported.
 * `FileFacts.scope_rows` (kept in the `scope` column of the file's row and read back one file at a time by `FactsStore.scope_rows()`, so the tools that load the `HEAVY_FIELDS` do not pay for it): for each
   program unit, one `tools.scope.ScopeRow` per declared name with the
   declaring file, its ancestors, the layout notes and the lines of the
@@ -468,7 +469,7 @@ kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
 Tests: `tests/workspace/agent/test_mcp_change_scope.py` (kept rows equal the
 parsed answer, a second command parses nothing, an edited program alone is
 parsed; the scan database gives the same `change_scope` and
-`find_statements` answers without a parse) and `tests/workspace/agent/mcp_jcl_tools/test_jcl_index_reuse.py`.
+`find_statements` answers without a parse), `tests/workspace/agent/mcp_jcl_tools/test_program_uses_database.py` (`dataset_users` and `jobs_running` from the scan database) and `tests/workspace/agent/mcp_jcl_tools/test_jcl_index_reuse.py`.
 
 
 `codebase_index.py`, over `facts.py`. Every index is assembled from the
