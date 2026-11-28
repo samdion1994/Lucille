@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     # The names lucille.workspace's agent tools read (R11).
     from .analysis.context import ProgramContext
     from .analysis.crud_matrix import CRUDMatrixGenerator
+    from .analysis.dead_code import DeadCodeAnalyzer
     from .analysis.field_lineage import ITEM as FIELD_FLOW_ITEM
     from .analysis.field_lineage import (
         FieldFlowAnalyzer,
@@ -104,7 +105,10 @@ if TYPE_CHECKING:
     from .analysis.redundancy import RedundancyAnalyzer
     from .analysis.sql_cics_lint import SqlCicsAnalyzer
     from .analysis.technical_debt import TechnicalDebtAnalyzer
-    from .analysis.unused_variables import collect_declared_items
+    from .analysis.unused_variables import (
+        UnusedVariableAnalyzer,
+        collect_declared_items,
+    )
     from .analysis.value_reach_jobs import reach_across_jobs
     from .analysis.value_tracker import DynamicCallAnalyzer
     from .analysis.xref import (
@@ -201,6 +205,8 @@ _LAZY: dict[str, str] = {
     "BoundaryInventoryAnalyzer": ".analysis.boundary_inventory",
     "BusinessRuleExtractor": ".analysis.business_rules",
     "ComplexityAnalyzer": ".analysis.complexity",
+    "DeadCodeAnalyzer": ".analysis.dead_code",
+    "UnusedVariableAnalyzer": ".analysis.unused_variables",
     "CRUDMatrixGenerator": ".analysis.crud_matrix",
     "IMSSegmentAnalyzer": ".analysis.ims_segment_analyzer",
     "InputDependenceAnalyzer": ".analysis.input_dependence",
@@ -444,6 +450,8 @@ __all__ = [
     "LEADING_SENTENCES_NODE",
     "BusinessRuleExtractor",
     "ComplexityAnalyzer",
+    "DeadCodeAnalyzer",
+    "UnusedVariableAnalyzer",
     "TechnicalDebtAnalyzer",
     "LintAnalyzer",
     "RedundancyAnalyzer",

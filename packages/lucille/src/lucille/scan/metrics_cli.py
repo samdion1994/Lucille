@@ -1,0 +1,511 @@
+"""``lu metrics``: the numbers a scan stored, in a few lines.
+
+With no name, the checkout at a glance: what was scanned, the files not
+read whole, the files changed since the scan, and the programs ranked
+(``--by risk``, the default, ``blast``, ``complexity``, ``tokens``,
+``fan-in`` or ``dead``; ``--top N``). With a NAME, everything stored about
+that program, job, copybook, dataset or copybook field
+(``COPYBOOK.FIELD`` or a bare field name): its stored summary first, then
+size, complexity, dead code, reach, what a test has to mock, test status
+and risk.
+
+It reads the database ``lu scan`` writes, as ``lu entry-points`` does: the
+default ``./lucille-connections.db`` is scanned from ``--repo`` when it
+does not exist and brought up to date otherwise; a named ``--db`` is read
+as it is, and the files that changed since its scan are listed. Exit
+codes: 0 done, 2 a usage error, an unreadable database, one from before
+the metrics, or a name that matches nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sqlite3
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from lucille.scan import map_cli
+from lucille.scan.metrics import TABLES
+
+#: ``--by``: the ``program_overview`` column each ranks by, highest first.
+RANKS = {
+    "risk": "risk",
+    "blast": "blast_files",
+    "complexity": "max_complexity",
+    "tokens": "tokens",
+    "fan-in": "fan_in",
+    "dead": "dead_paragraphs",
+}
+#: How many names a line lists before "+N more".
+LISTED = 8
+
+
+def _rows(con: sqlite3.Connection, sql: str, *args: object) -> list[dict[str, Any]]:
+    cursor = con.execute(sql, args)
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, row, strict=True)) for row in cursor]
+
+
+def _listed(names: Sequence[str], limit: int = LISTED) -> str:
+    more = len(names) - limit
+    shown = ", ".join(names[:limit])
+    return f"{shown} (+{more} more)" if more > 0 else shown
+
+
+def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
+    """A read-only connection to the database (the default one scanned or
+    brought up to date first), or why it cannot be read."""
+    named = db is not None
+    path = Path(db or map_cli.DEFAULT_DB)
+    if not path.is_file():
+        problem = map_cli._scan_first(str(path), repo)
+        if problem is not None:
+            return problem
+    elif not named:
+        map_cli._refresh(path)
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        found = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
+    except sqlite3.Error as exc:
+        return f"cannot read {path}: {exc}"
+    if not set(TABLES) <= found:
+        con.close()
+        return (
+            f"{path} holds no metrics (it was written before them, or they "
+            f"could not be stored): run `lu scan` again"
+        )
+    return con
+
+
+def stale_files(con: sqlite3.Connection) -> tuple[str, list[dict[str, str]]]:
+    """When the database was last scanned, and the files that are not as it
+    read them: ``changed`` (another content) or ``deleted``. A file is
+    hashed only when its modification time moved."""
+    row = con.execute(
+        "SELECT repo_root, finished_at FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None or not Path(row[0]).is_dir():
+        return (row[1] if row else ""), []
+    root, stale = Path(row[0]), []
+    for path, sha, mtime in con.execute("SELECT path, sha256, mtime FROM files"):
+        file = root / path
+        try:
+            if file.stat().st_mtime == mtime:
+                continue
+            same = hashlib.sha256(file.read_bytes()).hexdigest() == sha
+        except OSError:
+            stale.append({"path": path, "state": "deleted"})
+            continue
+        if not same:
+            stale.append({"path": path, "state": "changed"})
+    return row[1], stale
+
+
+def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
+    """The checkout at a glance (module doc)."""
+    scanned_at, stale = stale_files(con)
+    kinds = dict(con.execute("SELECT kind, COUNT(*) FROM files GROUP BY kind"))
+    unread = _rows(
+        con,
+        "SELECT path, parse_status AS status, COALESCE(error, '') AS error"
+        " FROM files WHERE parse_status != 'ok' ORDER BY path",
+    )
+    levels = dict(con.execute("SELECT level, COUNT(*) FROM risk GROUP BY level"))
+    tested = con.execute("SELECT COUNT(*) FROM test_status").fetchone()[0]
+    ranked = _rows(
+        con,
+        "SELECT o.name, o.path, o.risk, o.risk_level, o.lines, o.tokens,"
+        " o.max_complexity, o.fan_in, o.blast_files, o.blast_programs,"
+        " o.blast_jobs, o.blast_entry_points, o.dead_paragraphs, o.test_result,"
+        " COALESCE(r.reasons_json, '[]') AS reasons"
+        " FROM program_overview o LEFT JOIN risk r ON r.file_id = o.file_id"
+        f" ORDER BY COALESCE(o.{RANKS[by]}, -1) DESC, o.name LIMIT ?",
+        top,
+    )
+    for row in ranked:
+        row["reasons"] = json.loads(row["reasons"])
+    return {
+        "scanned_at": scanned_at,
+        "files": sum(kinds.values()),
+        "by_kind": kinds,
+        "not_read_whole": unread,
+        "stale": stale,
+        "risk_levels": levels,
+        "programs_with_tests": tested,
+        "ranked_by": by,
+        "programs": ranked,
+    }
+
+
+def _overview_text(data: dict[str, Any]) -> str:
+    kinds = ", ".join(f"{kind} {n}" for kind, n in sorted(data["by_kind"].items()))
+    lines = [f"{data['files']} files scanned {data['scanned_at']}: {kinds}"]
+    unread = data["not_read_whole"]
+    if unread:
+        lines.append(
+            f"not read whole ({len(unread)}): answers about these may miss facts"
+        )
+        lines += [
+            f"  {u['path']}: {u['status']} {' '.join(u['error'].split())[:100]}".rstrip()
+            for u in unread[:LISTED]
+        ]
+        if len(unread) > LISTED:
+            lines.append(f"  (+{len(unread) - LISTED} more; --format json lists all)")
+    else:
+        lines.append("not read whole: none")
+    stale = data["stale"]
+    names = [f"{s['path']} ({s['state']})" for s in stale]
+    lines.append(
+        f"changed since the scan ({len(stale)}): {_listed(names)}; run `lu scan`"
+        if stale
+        else "changed since the scan: none"
+    )
+    levels = data["risk_levels"]
+    lines.append(
+        f"risk: {levels.get('high', 0)} high, {levels.get('medium', 0)} medium, "
+        f"{levels.get('low', 0)} low; {data['programs_with_tests']} programs have tests"
+    )
+    lines.append(f"top {len(data['programs'])} programs by {data['ranked_by']}:")
+    for p in data["programs"]:
+        risk = "-" if p["risk"] is None else f"{p['risk']} {p['risk_level']}"
+        lines.append(
+            f"  {p['name']:<10} risk {risk:<9} {p['lines'] or 0:>6} lines"
+            f" ~{p['tokens'] or 0:>6} tokens  reach {p['blast_files'] or 0:>3}"
+            f"  {'; '.join(p['reasons'])}"
+        )
+    lines.append(
+        "one item: lu metrics NAME (a program, job, copybook, dataset or "
+        "COPYBOOK.FIELD)"
+    )
+    return "\n".join(lines)
+
+
+def _needs(con: sqlite3.Connection, file_id: int) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for kind, name in con.execute(
+        "SELECT kind, name FROM mock_needs WHERE file_id = ? ORDER BY kind, name",
+        (file_id,),
+    ):
+        found.setdefault(kind, []).append(name)
+    return found
+
+
+def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+    """Everything stored about one file."""
+    file_id = row["id"]
+    item: dict[str, Any] = {"type": row["kind"], **row}
+    for table in ("file_metrics", "program_metrics", "program_code", "test_status"):
+        found = _rows(con, f"SELECT * FROM {table} WHERE file_id = ?", file_id)
+        if found:
+            item[table] = {k: v for k, v in found[0].items() if k != "file_id"}
+    for key in ("dead_json", "unused_json"):
+        if key in item.get("program_code", {}):
+            names = json.loads(item["program_code"].pop(key))
+            item["program_code"][key[:-5]] = names
+    risk = _rows(
+        con, "SELECT score, level, reasons_json FROM risk WHERE file_id = ?", file_id
+    )
+    if risk:
+        item["risk"] = {**risk[0], "reasons": json.loads(risk[0].pop("reasons_json"))}
+    summary = _rows(
+        con,
+        "SELECT text, tokens, rules_tokens FROM summaries WHERE file_id = ?",
+        file_id,
+    )
+    if summary:
+        item["summary"] = summary[0]
+    item["mock_needs"] = _needs(con, file_id)
+    if row["kind"] == "copybook":
+        item["fields"] = _rows(
+            con,
+            "SELECT field, level, line, programs, via_group, blast_programs,"
+            " blast_jobs FROM field_metrics WHERE file_id = ? ORDER BY line",
+            file_id,
+        )
+    return item
+
+
+def _dataset_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+    touches = _rows(
+        con,
+        "SELECT t.job, t.seq, t.step, t.program, t.ddname, t.mode, f.path, t.line"
+        " FROM dataset_touches t JOIN files f ON f.id = t.file_id"
+        " WHERE t.dataset = ? ORDER BY t.job, t.seq, t.id",
+        row["name"],
+    )
+    return {"type": "dataset", **row, "touches": touches}
+
+
+def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
+    """What *raw* names: files (by name or path), a dataset, copybook
+    fields (``COPYBOOK.FIELD`` or the bare field name)."""
+    name = raw.strip()
+    upper = name.upper()
+    files = _rows(
+        con,
+        "SELECT id, path, language, kind, name, parse_status,"
+        " COALESCE(error, '') AS error FROM files"
+        " WHERE name = ? OR path = ? ORDER BY path",
+        upper,
+        name,
+    )
+    items = [_file_item(con, row) for row in files]
+    datasets = _rows(con, "SELECT * FROM dataset_metrics WHERE name = ?", upper)
+    items += [_dataset_item(con, row) for row in datasets]
+    member, _, field = upper.rpartition(".")
+    fields = _rows(
+        con,
+        "SELECT m.copybook, m.field, m.level, m.line, m.programs, m.via_group,"
+        " m.blast_programs, m.blast_jobs, f.path FROM field_metrics m"
+        " JOIN files f ON f.id = m.file_id"
+        " WHERE m.field = ? AND (? = '' OR m.copybook = ?) ORDER BY f.path",
+        field,
+        member,
+        member,
+    )
+    if not items or member:
+        items += [{"type": "field", **row} for row in fields]
+    return items
+
+
+def _size_line(item: dict[str, Any]) -> str:
+    m = item["file_metrics"]
+    line = f"size       {m['lines']:,} lines ({m['code_lines']:,} code), ~{m['tokens']:,} tokens to read whole"
+    summary = item.get("summary")
+    if summary:
+        line += f"; summary ~{summary['tokens']}"
+        if summary["rules_tokens"]:
+            line += f", business rules ~{summary['rules_tokens']}"
+    return line
+
+
+def _code_lines(item: dict[str, Any]) -> list[str]:
+    lines = []
+    pm, pc = item.get("program_metrics"), item.get("program_code")
+    if pm:
+        where = f" ({pm['worst_paragraph']})" if pm["worst_paragraph"] else ""
+        line = (
+            f"complexity max {pm['max_complexity']}{where}, total "
+            f"{pm['total_complexity']}, {pm['paragraphs']} paragraphs"
+        )
+        if pc:
+            line += (
+                f", {pc['statements']:,} statements, nesting {pc['max_nesting']}, "
+                f"{pc['gotos']} GO TO, {pc['alters']} ALTER"
+            )
+        lines.append(line)
+    if pc and (pc["dead_paragraphs"] or pc["unused_fields"]):
+        dead = _listed([f"{n} ({ln})" for n, ln in pc["dead"]])
+        unused = _listed([f"{n} ({ln})" for n, ln in pc["unused"]])
+        lines.append(
+            f"dead code  {pc['dead_paragraphs']} paragraphs nothing reaches"
+            + (f": {dead}" if dead else "")
+        )
+        lines.append(
+            f"unused     {pc['unused_fields']} fields of its own nothing names"
+            + (f": {unused}" if unused else "")
+            + f"; {pc['unused_in_copybooks']} more in its copybooks"
+        )
+    return lines
+
+
+def _reach_line(m: dict[str, Any]) -> str:
+    return (
+        f"reach      fan-in {m['fan_in']}, fan-out {m['fan_out']}; a change reaches "
+        f"{m['blast_programs']} programs and {m['blast_jobs']} jobs "
+        f"({m['blast_files']} files), {m['blast_entry_points']} entry points, "
+        f"{m['blast_datasets']} datasets written"
+    )
+
+
+def _test_lines(item: dict[str, Any]) -> list[str]:
+    lines = []
+    needs = item["mock_needs"]
+    if needs:
+        parts = [f"{kind} {_listed(names, 5)}" for kind, names in needs.items()]
+        lines.append("to mock    " + "; ".join(parts))
+    tests = item.get("test_status")
+    if tests:
+        score = tests["mutation_score"]
+        lines.append(
+            f"tests      {tests['suites']} suites, {tests['cases']} cases, last run "
+            f"{tests['result']} ({tests['passed']} passed, {tests['failed']} failed"
+            + (f", {tests['ran_at']}" if tests["ran_at"] else "")
+            + ")"
+            + (f", mutation score {score:.0%}" if score is not None else "")
+        )
+    elif "risk" in item:
+        lines.append("tests      none")
+    risk = item.get("risk")
+    if risk:
+        lines.append(
+            f"risk       {risk['score']} {risk['level']}: {'; '.join(risk['reasons'])}"
+        )
+    return lines
+
+
+def _field_lines(fields: list[dict[str, Any]], every: bool) -> list[str]:
+    unused = [f["field"] for f in fields if not f["programs"] and not f["via_group"]]
+    lines = [f"fields     {len(fields)} declared, {len(unused)} no program uses"]
+    if unused:
+        lines.append(f"  unused: {_listed(unused, len(unused) if every else LISTED)}")
+    ranked = sorted(fields, key=lambda f: (-f["programs"], f["line"]))
+    for f in fields if every else ranked[:LISTED]:
+        lines.append(
+            f"  {f['field']:<30} named by {f['programs']} programs, "
+            f"{f['via_group']} more through a group; a change reaches "
+            f"{f['blast_programs']} programs, {f['blast_jobs']} jobs"
+        )
+    if not every and len(fields) > LISTED:
+        lines.append(f"  (+{len(fields) - LISTED} more: --fields lists every field)")
+    return lines
+
+
+def _file_text(item: dict[str, Any], every: bool) -> str:
+    head = f"{item['name']}  {item['path']}  ({item['language']} {item['kind']})"
+    lines = [head]
+    if item["parse_status"] != "ok":
+        why = " ".join(item["error"].split())[:200]
+        lines.append(f"NOT READ WHOLE ({item['parse_status']}): {why}")
+    if item.get("stale"):
+        lines.append(f"CHANGED SINCE THE SCAN ({item['stale']}): run `lu scan`")
+    if "summary" in item:
+        lines.append(item["summary"]["text"])
+    if "file_metrics" in item:
+        lines.append(_size_line(item))
+        lines += _code_lines(item)
+        lines.append(_reach_line(item["file_metrics"]))
+    lines += _test_lines(item)
+    if item.get("fields"):
+        lines += _field_lines(item["fields"], every)
+    return "\n".join(lines)
+
+
+def _dataset_text(item: dict[str, Any]) -> str:
+    lines = [
+        f"{item['name']}  (dataset)",
+        f"programs   {item['reading_programs']} read it, {item['writing_programs']} write it",
+        f"jobs       {item['jobs']} touch it: {item['read_steps']} steps read, "
+        f"{item['write_steps']} write",
+    ]
+    for t in item["touches"]:
+        lines.append(
+            f"  {t['job']:<8} step {t['seq']:>2} {t['step']:<16} {t['mode']:<5} "
+            f"{t['program'] or '-':<8} DD {t['ddname']}  ({t['path']}:{t['line']})"
+        )
+    return "\n".join(lines)
+
+
+def _field_text(item: dict[str, Any]) -> str:
+    return (
+        f"{item['copybook']}.{item['field']}  (field, level {item['level']}, "
+        f"{item['path']}:{item['line']})\n"
+        f"use        named by {item['programs']} programs, {item['via_group']} more "
+        f"through a group; a change reaches {item['blast_programs']} programs "
+        f"and {item['blast_jobs']} jobs"
+    )
+
+
+def item_text(item: dict[str, Any], every: bool = False) -> str:
+    """One item of :func:`find_items` as text."""
+    if item["type"] == "dataset":
+        return _dataset_text(item)
+    if item["type"] == "field":
+        return _field_text(item)
+    return _file_text(item, every)
+
+
+def _parser(prog: str) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description=(
+            "Show the metrics a `lu scan` database stores. With no NAME: what "
+            "was scanned, the files not read whole or changed since, and the "
+            "programs ranked by risk. With a NAME (a program, job, copybook, "
+            "dataset, or COPYBOOK.FIELD): its stored summary, size and token "
+            "cost, complexity, dead code, blast radius, what a test has to "
+            "mock, test status and risk."
+        ),
+    )
+    parser.add_argument("names", nargs="*", metavar="NAME", help="what to show")
+    parser.add_argument(
+        "--by", choices=tuple(RANKS), default="risk", help="rank the programs by this"
+    )
+    parser.add_argument(
+        "--top",
+        type=int,
+        default=10,
+        metavar="N",
+        help="how many programs (default 10)",
+    )
+    parser.add_argument(
+        "--fields", action="store_true", help="list every field of a copybook"
+    )
+    parser.add_argument(
+        "--db",
+        default=None,
+        metavar="FILE",
+        help=f"the database `lu scan` wrote, read as it is (default: "
+        f"./{map_cli.DEFAULT_DB}, scanned from --repo when missing and "
+        "brought up to date otherwise)",
+    )
+    parser.add_argument(
+        "--repo",
+        default=".",
+        metavar="DIR",
+        help="the repository to scan when the default database does not exist",
+    )
+    parser.add_argument(
+        "--format", choices=("text", "json"), default="text", help="output format"
+    )
+    return parser
+
+
+def _named(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
+    stale = {s["path"]: s["state"] for s in stale_files(con)[1]}
+    items: list[dict[str, Any]] = []
+    missing = False
+    for raw in args.names:
+        found = find_items(con, raw)
+        if not found:
+            print(f"{prog}: nothing scanned is named {raw!r}", file=sys.stderr)
+            missing = True
+        for item in found:
+            if item.get("path") in stale:
+                item["stale"] = stale[item["path"]]
+        items += found
+    if args.format == "json":
+        print(json.dumps(items, indent=2))
+    elif items:
+        print("\n\n".join(item_text(item, args.fields) for item in items))
+    return 2 if missing else 0
+
+
+def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
+    """Run ``lu metrics``."""
+    args = map_cli._parse(_parser(prog), argv)
+    if isinstance(args, int):
+        return args
+    con = open_database(args.db, args.repo)
+    if isinstance(con, str):
+        print(f"{prog}: {con}", file=sys.stderr)
+        return 2
+    try:
+        if args.names:
+            return _named(con, args, prog)
+        data = overview(con, args.by, max(args.top, 0))
+        print(
+            json.dumps(data, indent=2)
+            if args.format == "json"
+            else _overview_text(data)
+        )
+        return 0
+    except sqlite3.Error as exc:
+        print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        con.close()

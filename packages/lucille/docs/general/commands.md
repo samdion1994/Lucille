@@ -352,6 +352,55 @@ batch_job ACCTJOB  (ACCTJOB.jcl)
 
 `--summary` prints only the lists at the end, `--depth N` stops the walk after N levels, `--format json` prints the tree and the lists. Delete `oraclemix.db` afterwards.
 
+## `lu metrics`
+
+Shows the numbers `lu scan` stores, so nobody has to walk the graph or read a program to get them. With no name it ranks the programs (`--by risk`, the default, `blast`, `complexity`, `tokens`, `fan-in` or `dead`; `--top N`) and lists the files that were not read whole or changed since the scan. With a name (a program, job, copybook, dataset, `COPYBOOK.FIELD` or a field) it prints the stored summary first, then size and token cost, complexity, dead code, what a change reaches, what a test has to mock, test status and risk. `--format json` gives the same as data.
+
+```bash
+lu metrics --db carddemo.db --top 3
+lu metrics COACTUPC CVACT01Y.ACCT-ID --db carddemo.db
+```
+
+**Output:**
+
+```text
+118 files scanned 2026-11-28T19:52:57+00:00: copybook 47, job 38, proc 2, program 31
+not read whole (17): answers about these may miss facts
+  src/COACTUPC.cbl: partial COPY DFHBMSCA was not expanded; its content is omitted from the parsed program (and 3 more)
+  ...
+changed since the scan: none
+risk: 17 high, 12 medium, 2 low; 0 programs have tests
+top 3 programs by risk:
+  COACTUPC   risk 95 high     4236 lines ~ 45415 tokens  reach  16  complexity 167 in 3300-SETUP-SCREEN-ATTRS; 66 GO TO; 16 programs depend on it; reached by 17 entry points; no tests
+  COCRDUPC   risk 84 high     1560 lines ~ 15330 tokens  reach  16  complexity 35 in 3300-SETUP-SCREEN-ATTRS; 21 GO TO; 16 programs depend on it; reached by 17 entry points; no tests
+  COCRDLIC   risk 79 high     1459 lines ~ 14627 tokens  reach  16  complexity 29 in YYYY-STORE-PFKEY; 16 GO TO; 16 programs depend on it; reached by 17 entry points; no tests
+one item: lu metrics NAME (a program, job, copybook, dataset or COPYBOOK.FIELD)
+```
+
+```text
+COACTUPC  src/COACTUPC.cbl  (cobol program)
+NOT READ WHOLE (partial): COPY DFHBMSCA was not expanded; its content is omitted from the parsed program (and 3 more)
+COACTUPC: COBOL CICS online program, 4,236 lines, 101 paragraphs, complexity up to 167. Calls COMEN01C, CSUTLDTC. Reads ACCTDAT, CUSTDAT, CXACAIX; writes ACCTDAT, CUSTDAT. 42 validations, 2 calculations. Uses 16 copybooks. ...
+size       4,236 lines (3,368 code), ~45,415 tokens to read whole; summary ~106, business rules ~501
+complexity max 167 (3300-SETUP-SCREEN-ATTRS), total 521, 101 paragraphs, 1,415 statements, nesting 3, 66 GO TO, 0 ALTER
+dead code  5 paragraphs nothing reaches: 0000-MAIN-EXIT (1021), 1230-EDIT-ALPHANUM-REQD (1955), ...
+unused     17 fields of its own nothing names: LIT-CARDUPDATE-PGM (541), ... (+9 more); 20 more in its copybooks
+reach      fan-in 1, fan-out 18; a change reaches 16 programs and 0 jobs (16 files), 17 entry points, 5 datasets written
+to mock    call CSUTLDTC; cics COACTUPC, COMEN01C; cics_command ABEND, HANDLE, READ, RECEIVE, RETURN (+4 more); cics_file ACCTDAT, CUSTDAT, CXACAIX
+tests      none
+risk       95 high: complexity 167 in 3300-SETUP-SCREEN-ATTRS; 66 GO TO; 16 programs depend on it; reached by 17 entry points; no tests
+
+CVACT01Y.ACCT-ID  (field, level 5, copy/CVACT01Y.cpy:5)
+use        named by 8 programs, 2 more through a group; a change reaches 24 programs and 6 jobs
+```
+
+The token counts are estimates (no tokenizer is bundled), meant for deciding whether to read a file whole. The risk score ranks what to test first: complexity, how far a change travels, and how little would catch a mistake. The same numbers are in the database for SQL:
+
+```sql
+SELECT name, risk, risk_level, blast_programs, test_result, summary
+FROM program_overview ORDER BY risk DESC LIMIT 10;
+```
+
 ## `lu bench`
 
 Runs a read-only, offline self-benchmark on a mainframe checkout: measures cold and incremental scan speed, memory footprint, query and map latency, parse coverage by language and encoding, reference resolution, and top missing dependencies (`--redact` strips paths, member names, and diagnostic samples for safe sharing).

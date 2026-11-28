@@ -11,8 +11,9 @@ from typing import Any
 #: The scan schemas this reader understands (``PRAGMA user_version``): 3
 #: added the ``entry_points`` and ``flow_nodes`` tables, read when present
 #: (a scan whose flows could not be stored has neither); 4 added
-#: ``business_rules`` and ``program_metrics``.
-SCHEMA_VERSIONS = (2, 3, 4)
+#: ``business_rules`` and ``program_metrics``; 5 added the metrics of
+#: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present.
+SCHEMA_VERSIONS = (2, 3, 4, 5)
 
 
 class ScanDataError(Exception):
@@ -115,6 +116,12 @@ class ScanData:
     rules: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The scan's schema version (``PRAGMA user_version``; 0 when unknown).
     version: int = 0
+    #: Per program path, from the scan's metrics (schema 5; empty before):
+    #: ``risk``, ``level``, ``reasons``, what a change reaches (``programs``,
+    #: ``jobs``, ``entries``, ``datasets``), ``dead`` paragraphs, ``unused``
+    #: fields, ``tokens`` to read it whole and ``tests`` (the last result,
+    #: ``none`` without a suite).
+    metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _detail(text: str) -> dict[str, Any]:
@@ -192,7 +199,41 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     repo_root, scanned_at = run if run else ("", "")
     entries = _entry_points(con) if version >= 3 else []
     rules = _rules(con) if version >= 4 else {}
-    return ScanData(repo_root, scanned_at, files, links, entries, rules, version)
+    metrics = _metrics(con) if version >= 5 else {}
+    return ScanData(
+        repo_root, scanned_at, files, links, entries, rules, version, metrics
+    )
+
+
+def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """The scan's stored metrics, per program path ({} when the scan could
+    not store them)."""
+    try:
+        rows = con.execute(
+            "SELECT o.path, o.risk, o.risk_level, COALESCE(r.reasons_json, '[]'),"
+            " o.blast_programs, o.blast_jobs, o.blast_entry_points,"
+            " o.blast_datasets, o.dead_paragraphs, o.unused_fields, o.tokens,"
+            " o.test_result FROM program_overview o"
+            " LEFT JOIN risk r ON r.file_id = o.file_id"
+        ).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {
+        row[0]: {
+            "risk": row[1],
+            "level": row[2],
+            "reasons": _list(row[3]),
+            "programs": row[4] or 0,
+            "jobs": row[5] or 0,
+            "entries": row[6] or 0,
+            "datasets": row[7] or 0,
+            "dead": row[8] or 0,
+            "unused": row[9] or 0,
+            "tokens": row[10] or 0,
+            "tests": row[11],
+        }
+        for row in rows
+    }
 
 
 def _rules(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:

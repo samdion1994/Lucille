@@ -235,7 +235,7 @@ Outside `lucille.cobol`, code imports cobol only through the package root,
 `lucille.cobol.api` (the command line: `main(argv, prog) -> int` and
 `command_help()`, see [cli.md](cli.md#entry-points-and-main); `deps(paths)`;
 parsing, preprocessing, record layout and generated data,
-the analyzers mock and `lucille.scan` run (`IMSSegmentAnalyzer` included), the per-statement I/O facts `lucille.scan` formats (`file_io_facts`, `sql_fact`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`; see [analysis/data-use.md](analysis/data-use.md)), `parse_jcl` / `JclParseResult` for decks with their
+the analyzers mock and `lucille.scan` run (`IMSSegmentAnalyzer` included; `DeadCodeAnalyzer` and `UnusedVariableAnalyzer` for the scan's stored metrics), the per-statement I/O facts `lucille.scan` formats (`file_io_facts`, `sql_fact`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`; see [analysis/data-use.md](analysis/data-use.md)), `parse_jcl` / `JclParseResult` for decks with their
 COBOL DD bindings, project config (`load_project_config` / `ConfigError`; since 2.0.0 not the old cobol.yml reader), `SOURCE_SUFFIXES` / `COPYBOOK_SUFFIXES`,
 `SYSTEM_COPYBOOK_DIR`: the CICS stand-ins, which mock's GnuCOBOL copies are
 generated from, #67), `with_system_copybooks(paths)` (the paths with the

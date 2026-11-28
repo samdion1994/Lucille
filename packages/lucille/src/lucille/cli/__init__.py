@@ -27,8 +27,8 @@ GROUPS: dict[str, str] = {
 }
 
 #: The shared verbs, in help order. ``config migrate`` and ``cache`` are
-#: core's; ``mcp`` is lucille.mcp's; ``scan``, ``entry-points`` and
-#: ``call-tree`` are lucille.scan's; ``floorplan`` and ``bench`` are
+#: core's; ``mcp`` is lucille.mcp's; ``scan``, ``entry-points``,
+#: ``call-tree`` and ``metrics`` are lucille.scan's; ``floorplan`` and ``bench`` are
 #: lucille.workspace's, run directly; ``ask``,
 #: ``init`` and ``defs`` are lucille.workspace's and ``config`` is cobol's, all
 #: run by cobol's command line (:func:`_cobol_main`).
@@ -43,6 +43,7 @@ TOP: dict[str, str] = {
     "floorplan": "Draw an interactive map of a checkout",
     "entry-points": "List the batch jobs and transactions of a checkout",
     "call-tree": "Map every program, copybook and file a job or transaction reaches",
+    "metrics": "Risk, blast radius, size and test status of a checkout or one item",
     "bench": "Benchmark lucille on a checkout (speed, coverage, resolution)",
     "cache": "Per-user caches, toolchains and plugins",
     "cache info": "Where lucille keeps per-user state, and its size",
@@ -243,6 +244,10 @@ def _run_top(head: str, rest: list[str]) -> int:
         from lucille.scan import api as scan_api
 
         return scan_api.call_tree_main(rest, prog="lu call-tree")
+    if head == "metrics":
+        from lucille.scan import api as scan_api
+
+        return scan_api.metrics_main(rest, prog="lu metrics")
     if head == "config" and rest[:1] == ["migrate"]:
         from lucille.core import config as core_config
 

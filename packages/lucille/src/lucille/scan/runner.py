@@ -24,7 +24,7 @@ from pathlib import Path
 
 from lucille import __version__
 from lucille.core.isolated import iter_isolated
-from lucille.scan import asm, cobol, datasets, defs, jcl, pl1, rexx, store
+from lucille.scan import asm, cobol, datasets, defs, jcl, measures, pl1, rexx, store
 from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
@@ -176,7 +176,8 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 5: COBOL business rules and complexity (``rules.py``); raise it again
 #: when their wording changes.
 #: 6: CSD USERDEFINE commands (#436).
-EXTRACT_VERSION = 6
+#: 7: file sizes and COBOL code facts (``measures.py``).
+EXTRACT_VERSION = 7
 
 
 def _members_tag() -> str:
@@ -227,6 +228,7 @@ def _extract_cobol(
     stem = _stem(source)
     if source.kind == "copybook":
         record.connections = cobol.extract_copybook(text, source.rel, stem)
+        record.measures = {"fields": measures.copybook_fields(text)}
         return
     dirs = _copybook_dirs(source, inputs)
     found = cobol.extract_program(text, source.rel, stem, dirs)
@@ -236,6 +238,7 @@ def _extract_cobol(
     record.reads = tuple(found.copy_members)
     record.traits = found.traits
     record.rules = found.rules
+    record.measures = found.measures
 
 
 def _extract_jcl(
@@ -308,6 +311,8 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
             record.connections = rexx.extract_exec(text, source.rel, stem).connections
         else:
             _extract_other(record, source, text)
+        sizes = measures.text_measures(text, len(data), source.language)
+        record.measures = {**sizes, **record.measures}
     except Exception as exc:  # one bad file must not stop a scan
         record.parse_status = FAILED
         record.error = f"{type(exc).__name__}: {exc}"[:1000]
@@ -528,4 +533,6 @@ def scan_repository(
     summary = ScanSummary(root, db, time.monotonic() - started, files, mode, detail)
     summary.entry_points = flows["entry_points"]
     summary.flows_error = flows["error"]
+    summary.metrics = flows["metrics"]
+    summary.metrics_error = flows["metrics_error"]
     return summary

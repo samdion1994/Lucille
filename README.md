@@ -43,7 +43,7 @@ Each page has every command with a short example, a sample input and its real ou
 | PL/I | parse, list dependencies | [docs/pl1](packages/lucille/docs/pl1/README.md) |
 | Assembler (HLASM) | parse, list dependencies | [docs/asm](packages/lucille/docs/asm/README.md) |
 | COBOL unit tests | write and run tests with mocked calls, files and SQL | [docs/mock](packages/lucille/docs/mock/README.md) |
-| A whole checkout | `scan` (connections into SQLite), `floorplan` (an interactive map), `entry-points`, `call-tree` | [docs/general](packages/lucille/docs/general/README.md) |
+| A whole checkout | `scan` (connections into SQLite), `floorplan` (an interactive map), `entry-points`, `call-tree`, `metrics` (risk, blast radius, size, tests) | [docs/general](packages/lucille/docs/general/README.md) |
 | Utilities | `init`, `config`, `defs`, `ask`, `mcp` | [docs/general](packages/lucille/docs/general/README.md) |
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).

@@ -147,6 +147,12 @@ html:not(.zl-analyst) #tour { display: none !important; }
     if (cx && cx.max) {
       html += `<div class="sec"><h3>Complexity</h3><p class="pd" style="margin:0">Highest cyclomatic complexity <b>${h(cx.max)}</b>${cx.worst ? `, in <span class="zl-m">${h(cx.worst)}</span>` : ''}; ${h(cx.total)} over ${SC.plural(cx.procedures || 0, 'paragraph')}.${cx.max > 50 ? ' Over 50 is hard to test and to change safely.' : cx.max > 20 ? ' Over 20 is worth splitting.' : ''}</p></div>`;
     }
+    const mt = c.metrics;
+    if (mt) {
+      const risk = mt.risk == null ? '' : `Risk <b>${h(mt.risk)}</b> of 100 (${h(mt.level)})${(mt.reasons || []).length ? `: ${h(mt.reasons.join('; '))}` : ''}. `;
+      const dead = mt.dead || mt.unused ? ` ${SC.plural(mt.dead, 'paragraph')} nothing reaches, ${SC.plural(mt.unused, 'field')} nothing names.` : '';
+      html += `<div class="sec"><h3>Risk and reach</h3><p class="pd" style="margin:0">${risk}A change here reaches ${SC.plural(mt.programs, 'program')}, ${SC.plural(mt.jobs, 'job')} and ${SC.plural(mt.entries, 'entry point')}.${dead} Tests: ${h(String(mt.tests || 'none').replace('_', ' '))}. About ${h(Number(mt.tokens).toLocaleString())} tokens to read whole.</p></div>`;
+    }
     if ((c.data || []).length) {
       html += `<div class="sec"><h3>Files and tables <span class="c">${c.data.length}</span></h3><table class="zl-code"><tr><th>Name</th><th>Access</th><th>Lines</th></tr>${
         c.data.map((d) => `<tr><td><span class="m">${h(d[0])}</span><div class="rd">${h(KIND_WORD[d[1]] || d[1].replace(/_/g, ' '))}</div></td><td>${h(d[2])}</td><td class="m">${h(lines(d[3]))}</td></tr>`).join('')

@@ -1,0 +1,208 @@
+"""What a scan measures of one file as it reads it: its size, and for a
+COBOL program the code facts only its parse can tell.
+
+Both are kept on ``ScannedFile.measures`` (and so in ``extract_json``: an
+incremental scan reuses them for an unchanged file) and stored by
+``lucille.scan.metrics`` in ``file_metrics`` and ``program_code``.
+
+- :func:`text_measures`, every file: ``bytes``, ``lines``, ``code_lines``,
+  ``comment_lines`` and ``tokens``. ``tokens`` is an estimate of what the
+  file costs a language model to read (no tokenizer is bundled: lucille has
+  no runtime dependency): each word counts one token per four characters,
+  each run of punctuation one per two, each line one for its line break.
+  It is meant for budgeting ("read whole, or ask for a summary"), not for
+  billing.
+- :func:`program_measures`, a COBOL program with an AST: ``statements``,
+  ``max_nesting``, ``gotos``, ``alters``, ``extended_complexity``, the
+  paragraphs nothing reaches (``dead``: ``[name, line]``) and the data
+  items nothing names (``unused``: ``[name, line]``, the program's own
+  only; ``unused_in_copybooks`` counts those a copybook brought, which
+  another program may use; an item used through its group is not listed)
+  and, per copybook member, the fields the program names
+  (``copy_fields``: ``{MEMBER: [field, ...]}``) and those it only reaches
+  through a group it names (``copy_groups``, the same shape).
+- :func:`copybook_fields`, a COBOL copybook: ``fields``, the data items it
+  declares (``[name, level, line]``; levels 01-49 and 77, FILLER left
+  out), read from its text, since a copybook alone has no program to
+  parse it in. A name a ``COPY ... REPLACING`` rewrites (``:TAG:-ID``) is
+  kept as written and so matches no program's use of it.
+
+``lucille.scan.metrics`` joins the last two into ``field_metrics``: how many
+programs use each copybook field.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from lucille.cobol import api as cobol_api
+
+logger = logging.getLogger(__name__)
+
+#: How many dead paragraphs and unused fields are kept by name per program;
+#: the counts are always whole.
+NAMES_KEPT = 50
+
+_WORD = re.compile(r"[A-Za-z0-9_]+")
+_PUNCT = re.compile(r"[^\sA-Za-z0-9_]+")
+
+
+def estimate_tokens(text: str) -> int:
+    """About how many tokens *text* costs a language model (module doc)."""
+    words = sum((len(w) + 3) // 4 for w in _WORD.findall(text))
+    marks = sum((len(p) + 1) // 2 for p in _PUNCT.findall(text))
+    return words + marks + text.count("\n")
+
+
+def _is_comment(line: str, language: str) -> bool:
+    if language == "cobol":
+        if line.lstrip().startswith("*>"):
+            return True
+        return len(line) > 6 and line[6] in "*/" and not line[:6].strip(" 0123456789")
+    if language == "jcl":
+        return line.startswith("//*")
+    if language == "asm":
+        return line.startswith(("*", ".*"))
+    return False
+
+
+def text_measures(text: str, size: int, language: str) -> dict[str, int]:
+    """The size of a file of *size* bytes whose decoded text is *text*.
+    Comment lines are told apart for COBOL, JCL and assembler; elsewhere
+    every line with text counts as code."""
+    lines = text.splitlines()
+    comments = sum(1 for line in lines if _is_comment(line, language))
+    blank = sum(1 for line in lines if not line.strip())
+    return {
+        "bytes": size,
+        "lines": len(lines),
+        "code_lines": len(lines) - comments - blank,
+        "comment_lines": comments,
+        "tokens": estimate_tokens(text),
+    }
+
+
+_ENTRY = re.compile(r"\s*(\d{1,2})\s+([A-Za-z0-9:][A-Za-z0-9:-]*)")
+_NOT_NAMES = frozenset({"FILLER", "PIC", "PICTURE", "REDEFINES", "OCCURS", "USAGE"})
+
+
+def copybook_fields(text: str) -> list[list[Any]]:
+    """The data items a copybook's text declares: ``[name, level, line]``."""
+    fields: list[list[Any]] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if _is_comment(line, "cobol"):
+            continue
+        fixed = len(line) > 7 and not line[:6].strip(" 0123456789")
+        found = _ENTRY.match(line[6:72] if fixed else line)
+        if not found:
+            continue
+        level, name = int(found.group(1)), found.group(2).upper().rstrip(".")
+        if (1 <= level <= 49 or level == 77) and name not in _NOT_NAMES:
+            fields.append([name, level, number])
+    return fields
+
+
+def _copy_fields(
+    result: Any, rel: str, unused: dict[int, bool]
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """The copybook fields the program names, and those it only reaches
+    through a group, by member. *unused* maps the expanded line of each
+    item nothing names to whether a group it sits in is named."""
+    source_map = getattr(result, "expansion_source_map", None) or {}
+    named: dict[str, set[str]] = defaultdict(set)
+    grouped: dict[str, set[str]] = defaultdict(set)
+    for item in cobol_api.collect_declared_items(result.ast):
+        line = int(getattr(getattr(item, "location", None), "line", 0) or 0)
+        origin = source_map.get(line)
+        if origin is None or unused.get(line) is False:
+            continue
+        file = str(origin[0]).replace("\\", "/")
+        if file and file != rel and not file.endswith("/" + rel):
+            found = grouped if line in unused else named
+            found[Path(file).stem.upper()].add(str(item.name).upper())
+    return (
+        {member: sorted(names) for member, names in sorted(named.items())},
+        {member: sorted(names) for member, names in sorted(grouped.items())},
+    )
+
+
+def _own(item: dict[str, Any], rel: str) -> bool:
+    """Is a stamped report item in the program file itself (not a copybook)?"""
+    file = str((item.get("origin") or {}).get("file") or "").replace("\\", "/")
+    return not file or file == rel or file.endswith("/" + rel)
+
+
+def _named(items: list[dict[str, Any]]) -> list[list[Any]]:
+    rows = [
+        [
+            str(i.get("qualified_name") or i.get("name") or ""),
+            (i.get("origin") or {}).get("line")
+            or (i.get("location") or {}).get("line"),
+        ]
+        for i in items
+    ]
+    return sorted(rows, key=lambda r: (r[1] or 0, r[0]))[:NAMES_KEPT]
+
+
+def _code_shape(ast: Any) -> dict[str, int]:
+    report = cobol_api.ComplexityAnalyzer().analyze(ast).to_dict()
+    procedures = report.get("procedures", [])
+    statements = ast.get_all_statements()
+    return {
+        "statements": len(statements),
+        "max_nesting": max(
+            (p.get("max_nesting_depth", 0) for p in procedures), default=0
+        ),
+        "gotos": sum(p.get("goto_count", 0) for p in procedures),
+        "alters": sum(1 for s in statements if type(s).__name__ == "AlterStatement"),
+        "extended_complexity": sum(p.get("extended_complexity", 0) for p in procedures),
+    }
+
+
+def _dead_and_unused(result: Any, rel: str) -> dict[str, Any]:
+    source_map = getattr(result, "expansion_source_map", None)
+    dead = cobol_api.stamp_report_origins(
+        cobol_api.DeadCodeAnalyzer().analyze(result.ast).to_dict(), source_map
+    )
+    unused = cobol_api.stamp_report_origins(
+        cobol_api.UnusedVariableAnalyzer().analyze(result.ast).to_dict(), source_map
+    )
+    items = [i for i in unused.get("unused_variables", []) if not i.get("used_group")]
+    own = [i for i in items if _own(i, rel)]
+    dead_items = dead.get("dead_code", [])
+    by_line = {
+        int((i.get("location") or {}).get("line") or 0): bool(i.get("used_group"))
+        for i in unused.get("unused_variables", [])
+    }
+    named, grouped = _copy_fields(result, rel, by_line)
+    return {
+        "copy_fields": named,
+        "copy_groups": grouped,
+        "dead_paragraphs": len(dead_items),
+        "dead": _named(dead_items),
+        "unused_fields": len(own),
+        "unused": _named(own),
+        "unused_in_copybooks": len(items) - len(own),
+    }
+
+
+def program_measures(result: Any, rel: str) -> dict[str, Any]:
+    """The code facts of the COBOL program a parse *result* holds (file
+    *rel*), or ``{}`` when it has no AST. Each half that fails is left out
+    (logged at debug): one program never stops the scan."""
+    if getattr(result, "ast", None) is None:
+        return {}
+    out: dict[str, Any] = {}
+    for part in (
+        lambda: _code_shape(result.ast),
+        lambda: _dead_and_unused(result, rel),
+    ):
+        try:
+            out.update(part())
+        except Exception:
+            logger.debug("code measures failed for %s", rel, exc_info=True)
+    return out

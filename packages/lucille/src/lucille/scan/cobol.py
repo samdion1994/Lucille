@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.cobol import api as cobol_api
-from lucille.scan import cobol_data, cobol_sql, rules, traits
+from lucille.scan import cobol_data, cobol_sql, measures, rules, traits
 from lucille.scan.model import (
     CALLS,
     FAILED,
@@ -56,6 +56,9 @@ class CobolExtract:
     #: Its business rules, counts and complexity (``lucille.scan.rules``);
     #: ``{}`` when it has no AST.
     rules: dict[str, Any] = field(default_factory=dict)
+    #: Its code facts (``lucille.scan.measures.program_measures``); ``{}``
+    #: when it has no AST.
+    measures: dict[str, Any] = field(default_factory=dict)
 
 
 def normalize(name: object) -> str:
@@ -449,6 +452,7 @@ def extract_program(
         rows, out.traits = _ast_connections(ast, units, names)
         out.connections.extend(rows)
         out.rules = rules.program_rules(result, rel)
+        out.measures = measures.program_measures(result, rel)
     try:  # ENTRY statements need no AST; a failure costs only the traits
         traits.opening_traits(text, out.traits)
     except Exception:
