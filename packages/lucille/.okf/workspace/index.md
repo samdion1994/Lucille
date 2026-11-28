@@ -207,7 +207,7 @@ phases 1 to 4). `lu floorplan build <repo> [--out DIR] [--db FILE]
 existing scan instead), then writes `<out>/graph.json` and
 `<out>/index.html` (default `<repo>/floorplan/`, which gets a `.gitignore`
 of `*`). Exit 0 written, 2 for a missing repository, an unreadable database
-or another scan schema version (`ScanDataError`; `SCHEMA_VERSIONS` reads 2 to 6), or a folder it cannot
+or another scan schema version (`ScanDataError`; `SCHEMA_VERSIONS` reads 2 to 6). `agent/scope_store.py` keeps `change_scope`'s facts in the scan database's scope tables (see [the scan bundle](../scan/index.md), "Stored results"), or a folder it cannot
 write.
 
 | Module | Role |

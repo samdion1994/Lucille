@@ -547,6 +547,11 @@ class FactsStore:
 
     # -- identity -------------------------------------------------------------
 
+    def config_key(self) -> str:
+        """The key the facts are valid under: this lucille build and every
+        setting that changes what a parse finds."""
+        return self._config_key()
+
     def _config_key(self) -> str:
         from lucille.core.build_fingerprint import build_fingerprint
 

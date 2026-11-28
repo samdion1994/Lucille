@@ -81,6 +81,45 @@ CREATE TABLE field_flows (
     guarded INTEGER NOT NULL DEFAULT 0,
     exact INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE scope_files (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    key TEXT NOT NULL,
+    stamps TEXT NOT NULL,
+    usable INTEGER NOT NULL,
+    is_copybook INTEGER NOT NULL,
+    units TEXT NOT NULL,
+    unresolved TEXT NOT NULL,
+    rows BLOB
+);
+CREATE TABLE scope_names (
+    file INTEGER NOT NULL REFERENCES scope_files(id),
+    name TEXT NOT NULL
+);
+CREATE TABLE field_declarations (
+    id INTEGER PRIMARY KEY,
+    file INTEGER NOT NULL REFERENCES scope_files(id),
+    unit INTEGER NOT NULL,
+    program TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    declared_in TEXT NOT NULL DEFAULT '',
+    parent TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE field_references (
+    id INTEGER PRIMARY KEY,
+    file INTEGER NOT NULL REFERENCES scope_files(id),
+    program TEXT NOT NULL,
+    field TEXT NOT NULL,
+    referenced_in TEXT NOT NULL,
+    line INTEGER NOT NULL
+);
+CREATE INDEX ix_scope_names_name ON scope_names(name);
+CREATE INDEX ix_scope_names_file ON scope_names(file);
+CREATE INDEX ix_field_declarations_file ON field_declarations(file);
+CREATE INDEX ix_field_declarations_name ON field_declarations(name);
+CREATE INDEX ix_field_references_field ON field_references(field);
+CREATE INDEX ix_field_references_file ON field_references(file);
 CREATE INDEX ix_data_items_name ON data_items(name);
 CREATE INDEX ix_data_items_file ON data_items(file_id);
 CREATE INDEX ix_field_flows_source ON field_flows(source_field);
@@ -150,9 +189,59 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
             )
         con.commit()
     except sqlite3.Error:
+        con.rollback()
         log.debug("results of %s not carried over", previous, exc_info=True)
-    finally:
-        con.execute("DETACH DATABASE previous")
+    try:
+        _carry_scope(con)
+        con.commit()
+    except sqlite3.Error:
+        con.rollback()
+        log.debug("scope rows of %s not carried over", previous, exc_info=True)
+    con.execute("DETACH DATABASE previous")
+
+
+#: The tables ``lucille.workspace`` keeps ``change-scope``'s facts in
+#: (``lucille.workspace.agent.scope_store`` reads and writes them;
+#: ``scope_files.path`` is the absolute path of the program file, the other
+#: tables name it by ``scope_files.id``).
+_SCOPE_TABLES = {
+    "scope_files": "id, path, key, stamps, usable, is_copybook, units, unresolved,"
+    " rows",
+    "scope_names": "file, name",
+    "field_declarations": "file, unit, program, seq, name, declared_in, parent",
+    "field_references": "file, program, field, referenced_in, line",
+}
+
+
+def _carry_scope(con: sqlite3.Connection) -> None:
+    """Copy the scope tables' rows of the files the new database still has
+    (a row proves itself current by its stamps when read)."""
+    root = con.execute(
+        "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if root is None or not root[0]:
+        return
+    con.execute("CREATE TEMP TABLE kept_paths (path TEXT PRIMARY KEY)")
+    con.executemany(
+        "INSERT OR IGNORE INTO kept_paths VALUES (?)",
+        [
+            (str(Path(root[0]) / rel),)
+            for (rel,) in con.execute("SELECT path FROM files")
+        ],
+    )
+    for table, columns in _SCOPE_TABLES.items():
+        if not _has_table(con, "previous", table):
+            continue
+        kept = (
+            "path IN (SELECT path FROM kept_paths)"
+            if table == "scope_files"
+            else "file IN (SELECT id FROM scope_files)"
+        )
+        con.execute(
+            f"INSERT INTO {table} ({columns}) SELECT {columns}"  # noqa: S608
+            f" FROM previous.{table} WHERE {kept}"
+        )
+    con.execute("DROP TABLE kept_paths")
 
 
 def _field(name: Any) -> str:
@@ -283,6 +372,7 @@ def _commands(db: Path) -> list[list[str]]:
     return [
         [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
         [*cobol, "copybook-impact", FILL_FIELD, ".", *cache],
+        [*cobol, "change-scope", FILL_FIELD, "--root", "."],
     ]
 
 

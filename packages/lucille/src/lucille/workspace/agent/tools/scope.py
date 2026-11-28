@@ -465,7 +465,7 @@ class ScopeTools(BaseTools):
             declared_in,
             programs_declaring,
         )
-        scope_facts = self._scope_facts()
+        scope_facts, database = self._scope_facts(leaf)
         for path in self.workspace.program_files():
             shown = self.workspace.display(path)
             known = scope_facts.get(str(path))
@@ -474,7 +474,11 @@ class ScopeTools(BaseTools):
                 # no reference, record or declaration; one that does adds
                 # the rows kept from its last parse. Either way its program
                 # names and the COPYs it could not expand come from there.
-                held = self._held_rows(path) if leaf in known.declared else []
+                held = (
+                    self._held_rows(path, database.get(str(path)))
+                    if leaf in known.declared
+                    else []
+                )
                 if held is not None:
                     _replay_unparsed(
                         known,
@@ -561,24 +565,55 @@ class ScopeTools(BaseTools):
             )
         return response.build(answer)
 
-    def _held_rows(self, path: Path) -> list[tuple[str, list[ScopeRow]]] | None:
-        """The rows the facts store keeps for *path* (read from its disk
-        cache when they are not in memory), or None when it has none."""
+    def _held_rows(
+        self, path: Path, database: Any = None
+    ) -> list[tuple[str, list[ScopeRow]]] | None:
+        """The rows kept for *path*: from *database* (the scan database's
+        scope tables) when it holds the file's current rows, else from the
+        facts store (read from its disk cache when they are not in memory);
+        None when there are none."""
         from ..facts import store_for
 
+        if database is not None:
+            rows: list[tuple[str, list[ScopeRow]]] = database.rows(str(path))
+            return rows
         return store_for(self.workspace).scope_rows(path)
 
-    def _scope_facts(self) -> dict[str, Any]:
-        """Each program file's :class:`~..facts.ScopeFacts`, by path, from
-        the facts store (current files come from its disk cache, the others
-        are parsed once and kept). A file without them is parsed."""
+    def _scope_facts(self, leaf: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Each program file's :class:`~..facts.ScopeFacts`, by path (a file
+        without them is parsed), and by path the database holding its rows.
+
+        From the scan database when the checkout has one that keeps them
+        (``scope_store``): only its rows are read, and ``declared`` then
+        holds *leaf* alone. The files it has no current row for, and every
+        file without such a database, come from the facts store (current
+        files from its disk cache, the others parsed once and kept), and
+        are then written to the database."""
+        from .. import scope_store
         from ..facts import store_for
 
-        return {
-            facts.path: facts.scope
-            for facts in store_for(self.workspace).facts()
-            if facts.scope is not None and facts.failed is None
-        }
+        store = store_for(self.workspace)
+        database = scope_store.open_for(self.workspace, store.config_key())
+        if database is None:
+            return {
+                facts.path: facts.scope
+                for facts in store.facts()
+                if facts.scope is not None and facts.failed is None
+            }, {}
+        paths = [str(p) for p in self.workspace.program_files()]
+        known, _parse, missing = database.known(paths, leaf)
+        held = dict.fromkeys(known, database)
+        if missing:
+            entries = []
+            for facts in store.facts([Path(p) for p in paths if p in missing]):
+                usable = facts.scope is not None and facts.failed is None
+                rows = store.scope_rows(Path(facts.path)) if usable else None
+                if usable and rows is not None:
+                    known[facts.path] = facts.scope
+                if not facts.transient:
+                    entries.append((facts, rows))
+            database.write(entries)
+        return known, held
 
     def _recompile(
         self,

@@ -582,3 +582,131 @@ def test_declared_names_cover_the_cross_reference(shop: Path) -> None:
             }
             assert declared <= XrefAnalyzer().declared_names(unit)
             assert declared
+
+
+# -- answered from the scan database's scope tables ---------------------------
+
+
+def _scan_database(root: Path) -> Path:
+    """An empty scan database at *root*, as ``lu scan --no-results`` leaves
+    it."""
+    from lucille.scan.api import DEFAULT_DB, scan_repository
+
+    scan_repository(root, root / DEFAULT_DB, jobs=1)
+    return root / DEFAULT_DB
+
+
+def _count(db: Path, sql: str, *args: object) -> list[tuple[object, ...]]:
+    import sqlite3
+
+    con = sqlite3.connect(db)
+    try:
+        return con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_the_scan_database_gives_the_parsed_answer(
+    shop: Path, tmp_path: Path, field: str
+) -> None:
+    expected = _tools(shop).change_scope(field)
+    _scan_database(shop)
+    cache = tmp_path / "facts"
+    assert _stored(shop, cache).change_scope(field) == expected  # fills the tables
+    assert _stored(shop, cache).change_scope(field) == expected  # reads them
+
+
+def test_with_the_tables_filled_the_facts_store_is_not_read(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.agent import FactsStore
+
+    db = _scan_database(shop)
+    expected = _stored(shop, tmp_path / "facts").change_scope("O-X")
+    files = _count(db, "SELECT count(*), sum(usable) FROM scope_files")
+    assert files[0][0] == files[0][1] > 0
+    names = _count(
+        db,
+        "SELECT f.path FROM scope_names AS n JOIN scope_files AS f ON f.id = n.file"
+        " WHERE n.name = 'O-X'",
+    )
+    assert [Path(str(p)).name for (p,) in names] == ["OTHER.cbl"]
+    lines = _count(
+        db, "SELECT referenced_in, line FROM field_references WHERE field = 'O-X'"
+    )
+    assert sorted(line for _, line in lines) == _lines(shop, "src/OTHER.cbl", "O-X")
+
+    def unread(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the facts store was read")
+
+    # A workspace with an empty facts folder: nothing to fall back on.
+    tools = _stored(shop, tmp_path / "empty")
+    seen = _parses(tools, monkeypatch)
+    monkeypatch.setattr(FactsStore, "scope_rows", unread)
+    answer = tools.change_scope("O-X")
+    assert seen == []
+    assert answer["answer"]["references"] == expected["answer"]["references"]
+
+
+def test_an_edited_program_is_read_again_and_stored(shop: Path, tmp_path: Path) -> None:
+    import os
+
+    db = _scan_database(shop)
+    cache = tmp_path / "facts"
+    _stored(shop, cache).change_scope("O-X")
+    path = shop / "src" / "OTHER.cbl"
+    path.write_text(
+        _program(
+            "OTHER", ["01  O-X  PIC X.", "01  O-Y  PIC X."], ["    MOVE O-X TO O-Y"]
+        )
+    )
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
+    answer = _stored(shop, cache).change_scope("O-Y")["answer"]
+    assert answer["references"] == {
+        "src/OTHER.cbl": _lines(shop, "src/OTHER.cbl", "O-Y")
+    }
+    assert _count(db, "SELECT count(*) FROM scope_names WHERE name = 'O-Y'") == [(1,)]
+    # Rows stored under other settings (another key) are never read.
+    from lucille.workspace.agent import scope_store
+
+    paths = [str(p) for p in _stored(shop, cache).workspace.program_files()]
+    usable, parse, missing = scope_store.ScopeDatabase(db, "another key").known(
+        paths, "O-Y"
+    )
+    assert not usable and not parse and missing == set(paths)
+
+
+def test_a_database_without_the_tables_is_left_alone(
+    shop: Path, tmp_path: Path
+) -> None:
+    import sqlite3
+
+    from lucille.scan.api import DEFAULT_DB
+    from lucille.workspace.agent import scope_store
+
+    sqlite3.connect(shop / DEFAULT_DB).close()
+    tools = _stored(shop, tmp_path / "facts")
+    assert scope_store.open_for(tools.workspace, "key") is None
+    assert tools.change_scope("O-X") == _tools(shop).change_scope("O-X")
+    (shop / DEFAULT_DB).write_bytes(b"not a database")
+    assert scope_store.open_for(tools.workspace, "key") is None
+
+
+def test_a_scan_keeps_the_scope_rows_of_the_files_still_there(
+    shop: Path, tmp_path: Path
+) -> None:
+    from lucille.scan.api import DEFAULT_DB, scan_repository
+
+    db = _scan_database(shop)
+    _stored(shop, tmp_path / "facts").change_scope("O-X")
+    before = _count(db, "SELECT count(*) FROM field_references")
+    (shop / "src" / "OTHER.cbl").unlink()
+    scan_repository(shop, shop / DEFAULT_DB, jobs=1, incremental=True)
+    kept = _count(db, "SELECT path FROM scope_files")
+    assert kept and all(Path(str(p)).name != "OTHER.cbl" for (p,) in kept)
+    assert _count(db, "SELECT count(*) FROM field_references WHERE field = 'O-X'") == [
+        (0,)
+    ]
+    assert _count(db, "SELECT count(*) FROM field_references") < before

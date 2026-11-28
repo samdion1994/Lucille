@@ -77,7 +77,7 @@ through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `Progre
 | `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
 | `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. |
 | `metrics_cli.py` | `lu metrics` (below). |
-| `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
+| `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
 
 ## Schema
@@ -407,8 +407,29 @@ prints `results: N data items, M field flows`. On CardDemo copied ten times
 (310 programs) the scan takes 77 s with results and 17 s without, the
 database is 78 MB, and `reach --all-paths` drops from 21 s to 2.5 s.
 
-Not stored yet: field references and statements (`change-scope`,
-`find-statements`), the JCL index (`dataset-users`, `jobs-running`): the
+`change-scope`'s facts are stored too, by `lucille.workspace`
+(`workspace/agent/scope_store.py`, which reads and writes these tables;
+`lucille.scan` creates them, carries them over and has the fill run
+`change-scope LUCILLE-SCAN-FILL --root .`):
+
+* `scope_files(id, path, key, stamps, usable, is_copybook, units,
+  unresolved, rows)`: one row per program file (`path` absolute), valid for
+  the settings `key` while every stamp holds; `rows` is everything
+  `change-scope` reports about each name the file declares (JSON,
+  compressed); `usable = 0` marks a file to parse on demand.
+* `scope_names(file, name)`: every name each file declares, under every
+  spelling: the index a question goes through.
+* `field_declarations(file, unit, program, seq, name, declared_in,
+  parent)` and `field_references(file, program, field, referenced_in,
+  line)`: the declarations and the line of every statement referring to a
+  field, as plain rows.
+
+`carry` keeps the scope rows of the files the new database still has. With
+all three stored, the same 310 programs scan in 108 s and the database is
+108 MB.
+
+Not stored yet: statements (`find-statements`), the JCL index
+(`dataset-users`, `jobs-running`), and `reach` without `--all-paths`: the
 `lucille.workspace` tools keep those in their own per-user store.
 
 ## Metrics

@@ -446,6 +446,7 @@ kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
   under each spelling a `COPY ... REPLACING` gives it. `None` when the file
   did not parse or the names could not be read: `change_scope` then parses
   the file as before.
+* When the checkout has a scan database with the scope tables (`lu scan`, schema 6), `change_scope` reads them through `scope_store.py` (`ScopeDatabase.known(paths, leaf)`: each file's unit names and unexpanded COPYs, and through the `scope_names` index which files declare the field; `rows(path)` for those only) and does not load the facts store; a file with no current row comes from the facts store and is then written there (`write`). Rows are valid for `FactsStore.config_key()` while their stamps hold.
 * `FileFacts.scope_rows` (kept in the `scope` column of the file's row and read back one file at a time by `FactsStore.scope_rows()`, so the tools that load the `HEAVY_FIELDS` do not pay for it): for each
   program unit, one `tools.scope.ScopeRow` per declared name with the
   declaring file, its ancestors, the layout notes and the lines of the
