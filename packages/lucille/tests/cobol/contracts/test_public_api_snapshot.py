@@ -174,6 +174,7 @@ API = [
     "strip_compiler_directives",
     "text_out",
     "using_site_abend_programs",
+    "with_system_copybooks",
     "without_identification_area",
     "wrap_copybook_fragment",
 ]

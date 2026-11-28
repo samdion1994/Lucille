@@ -72,7 +72,11 @@ def check_claims(tools: CobolTools, claims: list[dict[str, Any]]) -> dict[str, A
             "legend": (
                 "confirmed: the analysis shows it; contradicted: the analysis "
                 "shows otherwise (evidence says where); not_checkable: the "
-                "analysis cannot settle it (why says what is missing). Kinds: "
+                "analysis cannot settle it (why says what is missing). Keys "
+                "accept their aliases (program, caller, callee, dataset, "
+                "member, field, paragraph, procedure, target) as well as "
+                "subject/object, and reachable / unreachable accept "
+                "{subject: file, object: procedure}. Kinds: "
                 + "; ".join(f"{k}: {v}" for k, v in CLAIM_KINDS.items())
             ),
         }
@@ -81,16 +85,17 @@ def check_claims(tools: CobolTools, claims: list[dict[str, Any]]) -> dict[str, A
 
 def _check_one(tools: CobolTools, claim: dict[str, Any]) -> dict[str, Any]:
     kind = str(claim.get("kind") or "").lower()
-    echo = {k: v for k, v in claim.items() if v not in (None, "")}
     checker = _CHECKERS.get(kind)
     if checker is None:
         return {
-            "claim": echo,
+            "claim": {k: v for k, v in claim.items() if v not in (None, "")},
             "verdict": NOT_CHECKABLE,
             "why": f"unknown kind {kind!r}; known: {', '.join(CLAIM_KINDS)}",
         }
+    checked = _canonicalize(claim, kind)
+    echo = {k: v for k, v in checked.items() if v not in (None, "")}
     try:
-        verdict, why, evidence = checker(tools, claim)
+        verdict, why, evidence = checker(tools, checked)
     except ToolError as exc:
         verdict, why, evidence = NOT_CHECKABLE, str(exc), []
     result: dict[str, Any] = {"claim": echo, "verdict": verdict, "why": why}
@@ -103,6 +108,45 @@ def _need(claim: dict[str, Any], *keys: str) -> None:
     missing = [k for k in keys if not claim.get(k)]
     if missing:
         raise ToolError(f"this kind needs {', '.join(missing)}")
+
+
+#: kind -> canonical key -> the keys to fall back to, in order, when the
+#: canonical key is absent. The verdicts speak one vocabulary (subject and
+#: object); the aliases are what a model naturally writes instead.
+_CLAIM_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
+    "calls": {"subject": ("program", "caller"), "object": ("callee", "name")},
+    "copies": {"subject": ("program",), "object": ("member", "name")},
+    "performs": {
+        "subject": ("paragraph", "source"),
+        "object": ("procedure", "target", "name"),
+    },
+    "writes_field": {"subject": ("paragraph",), "object": ("field", "name")},
+    "sets_only_in": {"subject": ("paragraphs",), "object": ("field", "name")},
+    "reads_dataset": {"subject": ("program",), "object": ("dataset", "name")},
+    "writes_dataset": {"subject": ("program",), "object": ("dataset", "name")},
+    "flows_to": {"subject": ("field", "source"), "object": ("target", "name")},
+}
+
+
+def _canonicalize(claim: dict[str, Any], kind: str) -> dict[str, Any]:
+    """*claim* with the kind's canonical keys filled from its aliases; a
+    fallback never overwrites a key the claim already carries."""
+    out = dict(claim)
+    if kind in ("reachable", "unreachable"):
+        if out.get("object") and not out.get("file"):
+            # {subject: FILE, object: PARA}: the natural reading of "in file,
+            # procedure S"; the canonical claim puts the procedure in subject.
+            out = {**out, "file": out["subject"], "subject": out["object"]}
+        elif out.get("object") and not out.get("subject"):
+            out = {**out, "subject": out["object"]}
+    for key, fallbacks in _CLAIM_ALIASES.get(kind, {}).items():
+        if out.get(key):
+            continue
+        for fallback in fallbacks:
+            if out.get(fallback):
+                out[key] = out[fallback]
+                break
+    return out
 
 
 # ---------------------------------------------------------------------------

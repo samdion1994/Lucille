@@ -389,7 +389,13 @@ stated" stays distinct from "equals the default"):
 | `mockymock:` / `analyzer:` | validated only as mappings, carried verbatim on `ProjectConfig.tools`; `tool_section(name)` returns the mapping or `{}` |
 
 * **Discovery** — `lucille.toml` then `lucille.toml` in the cwd and each parent,
-  first match wins, at most 32 levels. Finding nothing is normal. Paths inside
+  first match wins, at most 32 levels. Finding nothing is normal — except that
+  `cli/parse.py` then retries from the nearest `lucille.toml` to the first
+  file argument (`_config_anchor`: the dests `file`, `files`, `old`, `new`), so
+  `lu cobol dead-code elsewhere/prog.cbl` run from a configless directory
+  still parses with the project the file belongs to; `--config` /
+  `--no-config` and a config at or above the cwd win over it, as before.
+  Paths inside
   resolve against **the file's own directory**, so a run from a subdirectory
   searches the same copybook libraries as one from the root.
 * **Precedence** — explicit CLI flag > config file > built-in default, merged
