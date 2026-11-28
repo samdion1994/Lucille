@@ -2537,10 +2537,18 @@ as the change has them (files added inside included), so both runs read
 the same records; the checkout writes a private copy of the index
 (`GIT_INDEX_FILE`), so in a `git worktree` checkout, whose copied `.git`
 file points at the user's gitdir, the user's staged files stay staged; `run_application(record=True)` in `base`,
-copies `base`'s expected folder into `new` and compares. `differs` = the
-compare report's `differs`/`missing`/`new` datasets, GDG generations
-stripped; `gaps` = steps with status gap/abended/failed, tagged "in both
-runs" / "at BASE only" / "with the change only".
+copies `base`'s expected folder into `new` and compares. `differs`
+(`differing_datasets`) = the datasets whose last comparison in the compare
+report is `differs`/`missing`/`new`: the run compares a dataset after every
+job that writes it, and the last of those jobs decides, so a dataset one
+job leaves different and a later job writes back the same is not in it
+(CardDemo: POSTTRAN changes the account file's cycle debit, INTCALC zeroes
+it). Those go in `restored` (`restored_datasets`, "differs after job A, the
+same after job B"), which the text prints under "Not in that list". A GDG
+generation (`A.B(+1)`) is a new dataset each time, so one that differs
+keeps its base name in `differs` whatever a later generation does; `gaps`
+= steps with status gap/abended/failed, tagged "in both runs" / "at BASE
+only" / "with the change only".
 
 `--hook` (the cobol-testing plugin's `UserPromptSubmit` entry in
 `plugin_hooks/hooks.json`, timeout 600): silent unless the prompt matches

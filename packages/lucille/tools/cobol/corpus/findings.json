@@ -318,6 +318,7 @@
   "gnucobol-testsuite/run_misc/022/prog.cob": "DIALECT-GNU-EXT: other GnuCOBOL extensions in its test suite (CALL STATIC, DELETE FILE, START FIRST, STOP RUN WITH, extended SELECT clauses...)",
   "gnucobol-testsuite/run_misc/033/caller.cob": "DIALECT-GNU-EXT: other GnuCOBOL extensions in its test suite (CALL STATIC, DELETE FILE, START FIRST, STOP RUN WITH, extended SELECT clauses...)",
   "gnucobol-testsuite/run_misc/055/prog.cob": "DIALECT-CONSTANT: level-78 and CONSTANT entries (Micro Focus, GnuCOBOL) and their uses are dropped",
+  "gnucobol-testsuite/run_misc/069/prog.cob": "INPUT-INVALID: not valid COBOL without relaxed syntax checks: GnuCOBOL takes it only with -frelax-syntax-checks (an inline PERFORM with no statements, closed by a period); cobc's default and -std=ibm-strict reject it as the parser does (#99)",
   "gnucobol-testsuite/run_misc/102/prog.cob": "DIALECT-GNU-EXT: other GnuCOBOL extensions in its test suite (CALL STATIC, DELETE FILE, START FIRST, STOP RUN WITH, extended SELECT clauses...)",
   "gnucobol-testsuite/run_misc/103/prog.cob": "DIALECT-GNU-EXT: other GnuCOBOL extensions in its test suite (CALL STATIC, DELETE FILE, START FIRST, STOP RUN WITH, extended SELECT clauses...)",
   "gnucobol-testsuite/run_misc/104/prog.cob": "DIALECT-GNU-EXT: other GnuCOBOL extensions in its test suite (CALL STATIC, DELETE FILE, START FIRST, STOP RUN WITH, extended SELECT clauses...)",

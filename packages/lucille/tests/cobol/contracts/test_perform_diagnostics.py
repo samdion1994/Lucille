@@ -114,6 +114,25 @@ INVALID = {
 """,
         [(4, 9, "inline PERFORM requires END-PERFORM; a period does not close it")],
     ),
+    # GnuCOBOL's "PERFORM inline (2)" test: cobc takes it only with
+    # -frelax-syntax-checks, and rejects it by default and as IBM.
+    "inline_perform_with_no_statements_closed_by_a_period_reports_error": (
+        """
+    IDENTIFICATION DIVISION.
+    PROGRAM-ID. TEST.
+    DATA DIVISION.
+    WORKING-STORAGE SECTION.
+    01  INDVAL PIC 9(4).
+    PROCEDURE DIVISION.
+        PERFORM VARYING INDVAL FROM 1
+         BY 1 UNTIL INDVAL > 2.
+        IF INDVAL NOT = 3
+           DISPLAY INDVAL
+        END-IF
+        .
+""",
+        [(7, 9, "inline PERFORM requires END-PERFORM; a period does not close it")],
+    ),
     "times_and_until_reports_error": (
         """
     IDENTIFICATION DIVISION.
