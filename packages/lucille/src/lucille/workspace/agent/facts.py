@@ -63,15 +63,15 @@ log = logging.getLogger(__name__)
 
 #: Bumped whenever :class:`FileFacts` or anything it holds changes shape:
 #: facts on disk from another version are never read.
-FACTS_VERSION = "12"
+FACTS_VERSION = "13"
 
-#: The fields only the lineage and statement indexes read. They are most of
+#: The fields only the lineage and statement indexes and ``change_scope`` read. They are most of
 #: the bytes of a file's facts (a field-flow report per unit), so on disk they
 #: are kept apart, in their own column of the file's row, and read back only
 #: when one of those indexes is built: a restarted server answers a
 #: call-graph or JCL question without unpickling every program's lineage
 #: first.
-HEAVY_FIELDS = ("lineage", "lineage_problems", "statements")
+HEAVY_FIELDS = ("lineage", "lineage_problems", "statements", "scope_rows")
 
 #: Below this many files to compute, a pool costs more than it saves.
 PARALLEL_THRESHOLD = 12
@@ -105,6 +105,23 @@ class LineageFacts:
 
 
 @dataclass
+class ScopeFacts:
+    """What ``change_scope`` must know of a file to leave it unparsed when
+    it cannot declare the field asked about."""
+
+    #: The file is a copybook kept among the programs: never searched.
+    is_copybook: bool = False
+    #: Each program unit's PROGRAM-ID ("" when it has none), in order.
+    units: list[str] = field(default_factory=list)
+    #: Every data item and condition name the file's units declare,
+    #: upper-cased, each also under the names a ``COPY ... REPLACING``
+    #: member spells it with.
+    declared: frozenset[str] = frozenset()
+    #: (detail, effect) of each COPY the parse could not expand, in order.
+    unresolved: list[tuple[str, str | None]] = field(default_factory=list)
+
+
+@dataclass
 class FileFacts:
     """Everything the root-wide indexes take from one program file."""
 
@@ -125,6 +142,13 @@ class FileFacts:
     #: (unit name, depth, redundancy fingerprints) per unit.
     fingerprints: list[tuple[str, int, dict[str, Any]]] = field(default_factory=list)
     statements: list[Any] = field(default_factory=list)  # navigation.StatementRow
+    #: None when the file did not parse (or the names could not be read):
+    #: ``change_scope`` then parses it, as it would without facts.
+    scope: ScopeFacts | None = None
+    #: (program unit name, its ``tools.scope.ScopeRow`` per declared name):
+    #: every declaration with the lines that refer to it, so ``change_scope``
+    #: answers from here without a parse. Read only while ``scope`` is set.
+    scope_rows: list[tuple[str, list[Any]]] = field(default_factory=list)
     #: False while the :data:`HEAVY_FIELDS` are on disk, not in memory.
     heavy: bool = True
     #: The failure is the pool's (a dead worker, a result that could not be
@@ -207,11 +231,45 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
     facts.graph_part = builder.absorb(
         BatchResult(path=Path(str(path)), result=parsed.result, read_error=None)
     )
+    _scope_facts(workspace, parsed, facts)
     _unit_facts(workspace, parsed, facts)
     _lineage_facts(workspace, parsed, facts)
     _health_facts(parsed, facts)
     _statement_facts(workspace, parsed, facts)
     return facts
+
+
+def _scope_facts(workspace: Workspace, parsed: ParsedProgram, facts: FileFacts) -> None:
+    """The file's :class:`ScopeFacts`; left None when a unit's declarations
+    cannot be read, so the file is parsed whenever a field is asked about."""
+    from lucille.cobol.api import XrefAnalyzer
+
+    scope = ScopeFacts(is_copybook=parsed.is_copybook)
+    scope.unresolved = [
+        (c.detail, c.effect) for c in parsed.caveats if c.kind == "unresolved-copybook"
+    ]
+    declared: set[str] = set()
+    try:
+        for unit in parsed.ast.program_units():
+            scope.units.append(unit.program_name or "")
+            declared |= XrefAnalyzer().declared_names(unit)
+    except Exception:  # noqa: BLE001 -- change_scope then parses the file
+        log.debug("declared names of %s not kept", facts.display, exc_info=True)
+        return
+    replaced = getattr(parsed.result, "expansion_replaced_names", None) or {}
+    for word, words in replaced.items():
+        if any(str(new).upper() in declared for new in words):
+            declared.add(str(word).upper())
+    scope.declared = frozenset(declared)
+    if not parsed.is_copybook:
+        from .tools.scope import file_rows
+
+        try:
+            facts.scope_rows = file_rows(workspace, parsed, facts.display)
+        except Exception:  # noqa: BLE001 -- change_scope then parses the file
+            log.debug("field references of %s not kept", facts.display, exc_info=True)
+            return
+    facts.scope = scope
 
 
 def _unit_facts(workspace: Workspace, parsed: ParsedProgram, facts: FileFacts) -> None:
@@ -681,7 +739,12 @@ class FactsStore:
         its heavy fields are not in memory (a stale one there is refused on
         read, by its stamps)."""
         core = dataclasses.replace(
-            facts, lineage=[], lineage_problems=[], statements=[], heavy=False
+            facts,
+            lineage=[],
+            lineage_problems=[],
+            statements=[],
+            scope_rows=[],
+            heavy=False,
         )
         heavy = None
         if facts.heavy:

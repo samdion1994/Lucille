@@ -243,6 +243,29 @@ DD → dataset and step → program. The JCL joins live elsewhere: field lineage
 (`mcp/tools/jcl_*.py`), which answer "which job writes the dataset this program
 reads". `codebase-graph` output has no JCL in it. See [jcl.md](../jcl.md).
 
+### Parts kept between builds
+
+`CodebaseGraphBuilder(cache_dir=DIR).build(...)` (and `build_from_directory`)
+keeps each file's `GraphPart` in `DIR/graph/` through
+`lucille.cobol._facts_cache.FactsCache`, and the next build parses only the
+files whose part is not current: the file itself, a copybook one of its COPY
+edges resolved to (nested ones too), or a copybook directory changed
+(`(mtime_ns, size)` stamps; the key holds the copybook paths, the encoding
+and `debug_lines`, and the running code's fingerprint). A part with errors is
+never kept, and one stored under another spelling of the path is not served
+(its notes quote the spelling). With a cache each file is absorbed with its
+own failure notes (`_reported_failures` cleared per file), so a stored part
+does not depend on which files were parsed beside it; `assemble` drops the
+repeats. The graph is the uncached one, byte for byte
+(`tests/cobol/unit/analysis/test_codebase_graph_cache.py`; compared on 47
+source trees when it was added).
+
+The `codebase-graph`, `copybook-impact` and `unused` commands turn it on:
+`--cache-dir DIR` (default: `lucille.core.state.area_dir("facts")`, the
+per-user cache `lu cache info` shows) and `--no-disk-cache`. On AWS CardDemo
+(31 programs) a second `copybook-impact` took 0.5 s against 5.0 s, and
+14 s became 1 s on a 310-program copy of it (2026-11-28).
+
 ## ProgramSignatureExtractor
 
 Every other program-scoped analyzer here answers a question about the program

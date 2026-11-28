@@ -74,6 +74,7 @@ Example::
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 from collections.abc import Callable, Iterable
@@ -927,6 +928,34 @@ def _call_edge_label(edge: CallEdge) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _file_stamp(path: str) -> Any:
+    from .._facts_cache import stamp
+
+    return stamp(path)
+
+
+def _part_from_cache(held: Any, path: str) -> GraphPart | None:
+    """The :class:`GraphPart` a cache entry holds for *path*, or None: no
+    entry, an entry of another shape, or one stored under another spelling
+    of the path (the part's notes and nodes quote the spelling)."""
+    if not isinstance(held, dict) or held.get("path") != path:
+        return None
+    try:
+        return GraphPart(
+            path=path,
+            nodes=[ProgramNode(**node) for node in held["nodes"]],
+            call_edges=[CallEdge(**edge) for edge in held["call_edges"]],
+            copy_edges=[CopyEdge(**edge) for edge in held["copy_edges"]],
+            unresolved=[str(note) for note in held["unresolved"]],
+            errors=[dict(error) for error in held["errors"]],
+            unit_ids=held["unit_ids"],
+            declared=list(held["declared"]),
+            copy_sites=[(str(m), int(line)) for m, line in held["copy_sites"]],
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class CodebaseGraphBuilder:
     """Builds a :class:`CodebaseGraph` from a set of COBOL source files.
 
@@ -946,6 +975,11 @@ class CodebaseGraphBuilder:
             copybook's is detected (#522).
         debug_lines: Compile fixed-format debugging lines (``D`` in column
             7) as code, so a CALL written on one is an edge.
+        cache_dir: A directory for :class:`~lucille.cobol._facts_cache.FactsCache`.
+            :meth:`build` then keeps each file's :class:`GraphPart` there and
+            parses, on the next build, only the files that changed (or whose
+            copybooks or copybook directories did). None (the default) parses
+            every file on every build.
     """
 
     def __init__(
@@ -956,11 +990,13 @@ class CodebaseGraphBuilder:
         chunk_size: int = _DEFAULT_CHUNK_SIZE,
         encoding: str | None = None,
         debug_lines: bool = False,
+        cache_dir: str | None = None,
     ) -> None:
         self.copybook_paths: list[str] = with_system_copybooks(
             list(copybook_paths or [])
         )
         self.debug_lines = debug_lines
+        self.cache_dir = cache_dir
         self.workers = workers
         self.chunk_size = max(1, chunk_size)
         self.encoding = encoding
@@ -991,6 +1027,8 @@ class CodebaseGraphBuilder:
     def build(self, paths: list[str]) -> CodebaseGraph:
         """Build the graph for *paths* (files; directories are ignored)."""
         files = self._normalize_paths(paths)
+        if self.cache_dir:
+            return self._build_cached(files)
         return self.build_from_results(
             files,
             (
@@ -999,6 +1037,56 @@ class CodebaseGraphBuilder:
                 for result in self._parse_chunk(chunk)
             ),
         )
+
+    def _build_cached(self, files: list[str]) -> CodebaseGraph:
+        """:meth:`build` with :attr:`cache_dir`: the part of a file nothing
+        it was read from has changed in comes from the cache, the others are
+        parsed and stored. Each part is absorbed on its own (a failure note
+        another file already gave is not left out of it), so a stored part is
+        the same whichever files were parsed beside it; :meth:`assemble`
+        drops the repeats."""
+        from .._facts_cache import FactsCache
+
+        cache = FactsCache(
+            self.cache_dir or "",
+            "graph",
+            (tuple(self.copybook_paths), self.encoding, self.debug_lines),
+        )
+        self.begin_build()
+        parts: dict[str, GraphPart] = {}
+        for path in files:
+            held = _part_from_cache(cache.get(path), path)
+            if held is not None:
+                parts[path] = held
+        stale = [path for path in files if path not in parts]
+        for chunk in self._chunks(stale):
+            own = {path: _file_stamp(path) for path in chunk}
+            for result in self._parse_chunk(chunk):
+                self._reported_failures = set()
+                part = self.absorb(result)
+                parts[part.path] = part
+                self._store_part(cache, part, own.get(part.path))
+        for path in stale:
+            if path not in parts:
+                self._reported_failures = set()
+                parts[path] = self.absorb_missing(path)
+        return self.assemble(parts[path] for path in files)
+
+    def _store_part(self, cache: Any, part: GraphPart, own: Any) -> None:
+        """Keep *part* while its file (stamped *own* before the parse), the
+        copybooks it reached and the copybook directories stay as they are.
+        A part with errors is computed again next time."""
+        from .._facts_cache import directory_stamps, stamp
+
+        if part.errors or own is None:
+            return
+        stamps = {part.path: own}
+        for edge in part.copy_edges:
+            for name in (edge.path, edge.parent_path):
+                if name is not None and name not in stamps:
+                    stamps[name] = stamp(name)
+        stamps.update(directory_stamps(self.copybook_paths))
+        cache.put(part.path, dataclasses.asdict(part), stamps)
 
     def build_from_results(
         self, paths: list[str], results: Iterable[BatchResult]

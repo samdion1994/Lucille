@@ -273,9 +273,10 @@ why.
 | What does widening or changing field X touch: every line that refers to it, the records that change length, the programs to recompile? | `lu cobol analyze change-scope X --root .` |
 | The same, when two copybooks declare a field of that name | `lu cobol analyze change-scope X --copybook MEMBER` |
 | What breaks at the new size (truncation, layouts, CALL arguments, datasets)? | `lu cobol check widen X src/ --to '9(11)'` |
-| Byte offsets and lengths of every field in a record | `lu cobol analyze data-items PROG.cbl` |
+| Byte offsets and lengths of every field in a record | `lu cobol analyze data-items PROG.cbl --record RECORD-NAME` |
 | Which copybooks does nothing COPY, which programs does nothing run? | `lu cobol analyze unused src/ --jcl jcl/` |
 | Which paragraphs in a program can never run? | `lu cobol analyze dead-code PROG.cbl` |
+| Everything one job, transaction or program reaches | `lu call-tree NAME` (`lu entry-points` lists them) |
 | Who CALLs or PERFORMs it? | `lu cobol analyze callers-of NAME` |
 | Who writes and reads a dataset; which jobs must run before a job? | `lu jcl analyze lineage jcl/ --proc-path proc` |
 | Which steps, programs and datasets does one job run? | `lu jcl analyze jcl/JOB.jcl --explode --proc-path proc --json` |

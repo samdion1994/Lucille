@@ -435,6 +435,39 @@ bad severity) raises `ToolError`, which the SDK returns as an error result.
 
 ## Cross-program indexes
 
+### What is kept so a question parses nothing
+
+Three things a whole-root answer used to parse again on every command are
+kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
+
+* `FileFacts.scope` (`ScopeFacts`): whether the file is a copybook, its
+  unit names, the COPY members it could not expand, and `declared`, every
+  data item and condition name it declares (`XrefAnalyzer.declared_names`)
+  under each spelling a `COPY ... REPLACING` gives it. `None` when the file
+  did not parse or the names could not be read: `change_scope` then parses
+  the file as before.
+* `FileFacts.scope_rows` (a heavy field, read back per file): for each
+  program unit, one `tools.scope.ScopeRow` per declared name with the
+  declaring file, its ancestors, the layout notes and the lines of the
+  statements that refer to it (`tools.scope.file_rows`, the same code the
+  parsed path runs). `change_scope` adds the rows up (`_Totals`): a file
+  whose `declared` lacks the field contributes only its unit names and
+  unresolved COPYs; one that has it contributes its kept rows; only a file
+  without scope facts is parsed. Same answers as before on 144 fields of 7
+  parser-eval shops; on a 310-program copy of CardDemo 33 s became 2.2 s,
+  and `lu ask` about a field (which runs it) 34 s became 2.9 s.
+* The `jcl` index: `JclFile.stamps` holds the stamp of the file, the
+  procedure libraries searched and their members; `jcl_index` serves a file
+  of the last build again while those hold (`JclFile.current`) and the
+  `Libraries` are the ones that build searched, and saves the index with
+  `FactsStore.save_extra("jcl", ...)`, so the next command parses only the
+  JCL that changed (`jobs_running` on 380 jobs: 2.1 s to 1.1 s).
+
+Tests: `tests/workspace/agent/test_mcp_change_scope.py` (kept rows equal the
+parsed answer, a second command parses nothing, an edited program alone is
+parsed) and `tests/workspace/agent/mcp_jcl_tools/test_jcl_index_reuse.py`.
+
+
 `codebase_index.py`, over `facts.py`. Every index is assembled from the
 per-file `FileFacts` of `Workspace.program_files()` (`lucille.toml`
 `extensions`, default `.cbl`/`.cob`/`.cobol`; hidden directories and

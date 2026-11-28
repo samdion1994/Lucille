@@ -1164,3 +1164,89 @@ def test_entry_points_scans_first_when_there_is_no_database(
     # The database is there now: it is read, not scanned again.
     code, again, err = _run(argv, capsys)
     assert (code, again, err) == (0, out, "")
+
+
+# -- the default database is brought up to date before it is read -------------
+
+
+def _repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    for rel, text in FILES.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+def test_the_default_database_follows_an_edit(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _repo(tmp_path)
+    monkeypatch.chdir(root)
+    code, before, _ = _run(["entry-points", "--format", "json"], capsys)
+    assert code == 0
+    job = next(e for e in json.loads(before) if e["kind"] == "batch_job")
+    path = root / job["path"]
+    text = path.read_text()
+    path.unlink()
+    code, after, err = _run(["entry-points", "--format", "json"], capsys)
+    assert code == 0 and "warning" not in err
+    assert job["name"] not in {e["name"] for e in json.loads(after)}
+    # A database named with --db is read as it is.
+    path.write_text(text)
+    code, named, _ = _run(
+        ["entry-points", "--db", "lucille-connections.db", "--format", "json"], capsys
+    )
+    assert job["name"] not in {e["name"] for e in json.loads(named)}
+    code, default, _ = _run(["entry-points", "--format", "json"], capsys)
+    assert job["name"] in {e["name"] for e in json.loads(default)}
+
+
+def test_a_database_whose_repository_is_gone_is_read_with_a_warning(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+
+    root = _repo(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    runner.scan_repository(root, elsewhere / "lucille-connections.db", jobs=1)
+    shutil.rmtree(root)
+    monkeypatch.chdir(elsewhere)
+    code, out, err = _run(["entry-points"], capsys)
+    assert code == 0 and out
+    assert "could not be brought up to date" in err
+
+
+def test_a_refresh_that_fails_reads_the_database_as_it_is(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _repo(tmp_path)
+    monkeypatch.chdir(root)
+    assert _run(["entry-points"], capsys)[0] == 0
+
+    def fails(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner, "scan_repository", fails)
+    code, out, err = _run(["entry-points"], capsys)
+    assert code == 0 and out
+    assert "disk full" in err
+
+
+def test_an_unreadable_default_database_is_reported(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lucille-connections.db").write_text("not a database")
+    code, _, err = _run(["entry-points"], capsys)
+    assert code == 2
+    assert "cannot read" in err

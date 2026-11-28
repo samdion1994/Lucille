@@ -458,3 +458,127 @@ class TestChangeScopeCommand:
         answer = json.loads(capsys.readouterr().out)["answer"]
         assert answer["found"] is True
         assert answer["recompile"] == ["PAYA", "PAYB"]
+
+
+# -- answered from the facts kept, not from a parse (goal: cost and time) -----
+
+
+def _stored(root: Path, cache: Path) -> CobolTools:
+    """Tools whose facts are kept in *cache* between workspaces."""
+    from lucille.workspace.agent import FactsStore
+
+    workspace = Workspace(root, ProjectConfig(copybook_path=(str(root / "copy"),)))
+    workspace.facts_store = FactsStore(workspace, workers=1, cache_dir=cache)
+    return CobolTools(workspace)
+
+
+FIELDS = [
+    "CURR-AMT",
+    ":P:-AMT",
+    "PREV-AMT",
+    "STAMP-YYYY",
+    "STAMP-YYYY OF ACCT-REC",
+    "L-AMT",
+    "O-X",
+    "WS-TOTAL",
+    "NO-SUCH-FIELD",
+]
+
+
+def _parses(tools: CobolTools, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record the files the workspace parses from here on."""
+    seen: list[str] = []
+    real = tools.workspace._parse
+
+    def recording(path: Path) -> object:
+        seen.append(Path(path).name)
+        return real(path)
+
+    monkeypatch.setattr(tools.workspace, "_parse", recording)
+    return seen
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_stored_rows_give_the_parsed_answer(
+    shop: Path, tmp_path_factory: pytest.TempPathFactory, field: str
+) -> None:
+    cache = tmp_path_factory.mktemp("facts")
+    first = _stored(shop, cache).change_scope(field)
+    again = _stored(shop, cache).change_scope(field)
+    assert first == again
+    for copybook in (None, "HISTREC"):
+        for program in (None, "PAYA"):
+            kept = _stored(shop, cache).change_scope(field, program, copybook)
+            fresh = _tools(shop).change_scope(field, program, copybook)
+            assert kept == fresh
+
+
+def test_a_second_command_parses_nothing(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "facts"
+    _stored(shop, cache).change_scope("O-X")
+    tools = _stored(shop, cache)
+    seen = _parses(tools, monkeypatch)
+    answer = tools.change_scope("CURR-AMT")["answer"]
+    assert seen == []
+    assert answer["recompile"] == ["PAYA", "PAYB"]
+
+
+def test_only_an_edited_program_is_parsed_again(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    cache = tmp_path / "facts"
+    _stored(shop, cache).change_scope("O-X")
+    path = shop / "src" / "OTHER.cbl"
+    path.write_text(
+        _program(
+            "OTHER", ["01  O-X  PIC X.", "01  O-Y  PIC X."], ["    MOVE O-X TO O-Y"]
+        )
+    )
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
+    tools = _stored(shop, cache)
+    seen = _parses(tools, monkeypatch)
+    answer = tools.change_scope("O-Y")["answer"]
+    assert seen == ["OTHER.cbl"]
+    assert answer["references"] == {
+        "src/OTHER.cbl": _lines(shop, "src/OTHER.cbl", "O-Y")
+    }
+    assert tools.change_scope("O-Y") == _tools(shop).change_scope("O-Y")
+
+
+def test_a_file_without_scope_facts_is_parsed(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.agent import facts as facts_module
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("no names")
+
+    monkeypatch.setattr(
+        "lucille.workspace.agent.tools.scope.file_rows", broken, raising=True
+    )
+    tools = _stored(shop, tmp_path / "facts")
+    held = facts_module.store_for(tools.workspace).facts()
+    assert all(f.scope is None for f in held)
+    monkeypatch.undo()
+    assert tools.change_scope("CURR-AMT") == _tools(shop).change_scope("CURR-AMT")
+
+
+def test_declared_names_cover_the_cross_reference(shop: Path) -> None:
+    from lucille.cobol.api import XrefAnalyzer
+
+    tools = _tools(shop)
+    for path in tools.workspace.program_files():
+        parsed = tools.workspace.cached_or_parse(path)
+        for unit in parsed.ast.program_units():
+            declared = {
+                e.name.upper()
+                for e in XrefAnalyzer().analyze(unit).entries
+                if e.kind in ("data-item", "condition-name") and e.definition
+            }
+            assert declared <= XrefAnalyzer().declared_names(unit)
+            assert declared

@@ -298,9 +298,15 @@ lu entry-points [--db FILE] [--repo DIR] [--kind K]... [--format text|json]
 lu call-tree NAME... | --all [--kind K]... [--db FILE] [--repo DIR] [--depth N] [--summary] [--format text|json]
 ```
 
-When `--db` does not exist, both scan `--repo` (default `.`) into it first
-(`map_cli._scan_first`, a full `scan_repository`), saying so on stderr; an
-existing database is read as it is, never rescanned.
+With no `--db`, both read `./lucille-connections.db`: when it does not
+exist they scan `--repo` (default `.`) into it first (`map_cli._scan_first`,
+a full `scan_repository`), saying so on stderr; when it does, they bring it
+up to date first with an incremental scan of the repository it was last
+scanned from (`map_cli._refresh`, the last `scans.repo_root`), so an answer
+never predates an edit (about half a second on CardDemo). A database that
+cannot be refreshed (its repository is gone, the write fails) is read as it
+is, with a warning. A database named with `--db` is read as it is, never
+rescanned.
 
 `lu scan` stores the entry points and their trees itself (`entry_points`,
 `flow_nodes`, `entry_point_members` above). The two commands print them,

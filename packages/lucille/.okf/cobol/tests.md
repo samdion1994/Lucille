@@ -403,6 +403,10 @@ Conventions and traps that have each cost real debugging time:
 
 ## Where behaviour is pinned
 
+Kept-between-runs answers (2026-11-28): `unit/analysis/test_codebase_graph_cache.py`
+(a cached graph equals the uncached one; which edits parse which files
+again) and `unit/cli/test_data_items_record.py` (`data-items --record`).
+
 Notable test files by area, beyond those in the layout above. Most
 regression files are named for their issue (`test_issue_NNN_*.py`) or audit
 (`test_audit_<date>*.py`, `test_bug_hunt_*.py`); grep

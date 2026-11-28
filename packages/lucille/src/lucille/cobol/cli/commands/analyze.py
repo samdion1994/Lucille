@@ -470,6 +470,41 @@ def _add_ddl_arg(p: argparse.ArgumentParser) -> None:
 # -- Subcommand: data-items ---------------------------------------------------
 
 
+def _add_record_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--record",
+        action="append",
+        metavar="NAME",
+        help="Only this record or group and the items under it (repeatable). "
+        "A large program declares thousands of items; naming the record "
+        "keeps the answer to the one layout asked about",
+    )
+
+
+def _items_under(
+    items: list[dict[str, Any]], wanted: list[str], file: str
+) -> list[dict[str, Any]]:
+    """The items named in *wanted* (upper-cased) and everything under them,
+    in the order given; a name nothing declares is a usage error."""
+    # A group is not always listed before its items: find the roots first.
+    named = [i for i in items if str(i.get("name") or "").upper() in wanted]
+    found = {str(i["name"]).upper() for i in named}
+    roots = [str(i.get("qualified_name") or "") for i in named]
+    kept = [
+        item
+        for item in items
+        if any(
+            str(item.get("qualified_name") or "") == root
+            or str(item.get("qualified_name") or "").startswith(root + ".")
+            for root in roots
+        )
+    ]
+    missing = [name for name in wanted if name not in found]
+    if missing:
+        _fail(f"{file}: no data item named {', '.join(missing)}")
+    return kept
+
+
 def _cmd_data_items(args: argparse.Namespace) -> None:
     from ...analysis.caveats import input_caveats, merge_caveats
     from ...layout.offsets import compute_program_data_items
@@ -482,6 +517,9 @@ def _cmd_data_items(args: argparse.Namespace) -> None:
         _fail(f"{args.file}: no DATA DIVISION found; no data items to report")
 
     output = compute_program_data_items(ast)
+    wanted = [name.upper() for name in getattr(args, "record", None) or []]
+    if wanted:
+        output["items"] = _items_under(output["items"], wanted, args.file)
     made = [
         f"{name}: a made-up 01 record holding the copybook's items (it has no "
         "01 of its own), as gen-data lays them out; byte offsets count from "
@@ -928,7 +966,9 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         "condition values for every data item in the program",
         handler=_cmd_data_items,
         profiling=True,
-        examples="  lu cobol analyze data-items program.cbl",
+        examples="  lu cobol analyze data-items program.cbl\n"
+        "  lu cobol analyze data-items program.cbl --record CUSTOMER-RECORD",
+        extra_args=_add_record_arg,
     ),
     "program-signature": AnalyzerCommand(
         help="Report a program's calling interface: every entry point's USING "
