@@ -685,7 +685,10 @@ compiler check runs for it (no `default.conf` check).
 **C compiler.** cobc translates to C and calls the system compiler. A Linux
 or macOS tree does not carry one: `ensure_toolchain` reads `COB_CC` (env,
 else `cobc --info`, cached per process) and fails with what to install when
-it is not on `PATH`. A Windows tree is expected to be a MinGW build with gcc
+it is not on `PATH`. `COB_CC` may carry flags and may be a path with spaces,
+quoted or not (the Windows installers set an unquoted
+`...\GnuCOBOL 4.0\mingw64\bin\gcc.exe`, which cobc runs as it is):
+`_compiler_program` takes the shortest leading part that names a program. A Windows tree is expected to be a MinGW build with gcc
 in `bin/`. gcov (`LUCILLE_MOCK_GCOV`, default `gcov`) and gdb are resolved to a
 full path on the child environment's `PATH` (`_resolve`) before they are
 spawned: Windows' CreateProcess looks a bare name up on the *parent's* `PATH`
