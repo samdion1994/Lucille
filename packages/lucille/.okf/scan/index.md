@@ -72,14 +72,19 @@ through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `Progre
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
 | `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. |
 | `map_cli.py` | `lu entry-points` and `lu call-tree` (below). |
+| `measures.py` | What extraction measures of one file, kept on `ScannedFile.measures` (and in `extract_json`, so an incremental scan reuses it). `text_measures`: every file's `bytes`, `lines`, `code_lines`, `comment_lines` (told apart for COBOL, JCL, assembler) and `tokens`, an estimate (`estimate_tokens`: a token per four characters of a word, per two of punctuation, per line break; no tokenizer is bundled). `program_measures` (a COBOL program with an AST): `statements`, `max_nesting`, `gotos`, `alters`, `extended_complexity`, the dead paragraphs (`DeadCodeAnalyzer`) and the program's own unused fields (`UnusedVariableAnalyzer`, origins stamped; `NAMES_KEPT` names each), `unused_in_copybooks`, and per copybook member the fields it names (`copy_fields`) or only reaches through a group it names (`copy_groups`). `copybook_fields`: the data items a copybook's text declares (levels 01-49 and 77, no FILLER). |
+| `metrics.py` | `write_metrics(con, files, repo_root)`, run by `store` after the flows, inside a savepoint (a failure stores no metric, keeps the rest; `ScanSummary.metrics_error`, the summary prints `metrics: not stored (...)`): the tables under "Metrics" below. Blast radius is a bit-set closure over the reversed `calls` / `includes` / `executes` rows (`closure`, cycles included), so it costs one pass, not a walk per file. |
+| `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
+| `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. |
+| `metrics_cli.py` | `lu metrics` (below). |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
 
 ## Schema
 
-`PRAGMA user_version = 4` (3 added `files.traits_json`, `entry_points`,
+`PRAGMA user_version = 5` (3 added `files.traits_json`, `entry_points`,
 `flow_nodes` and `entry_point_members`; 4 added `business_rules` and
-`program_metrics`; a database of another version makes `--incremental`
-rebuild).
+`program_metrics`; 5 added the metrics tables of "Metrics" below; a
+database of another version makes `--incremental` rebuild).
 
 * `scans(id, repo_root, mode, started_at, finished_at, lucille_version,
   detail_json)` -- `mode` is `rebuild` or `incremental`; `detail_json` holds
@@ -357,6 +362,73 @@ that file (kind `program`); a job that is no entry point (it executes no program
 is walked as a `batch_job` from its job name's rows. `flows.py` writes each
 tree's nodes in one `executemany` (ids numbered as the tree is flattened).
 
+## Metrics
+
+Schema 5. Everything here is derived when the database is written, so a
+reader gets a number without walking the graph or parsing again.
+
+* `file_metrics(file_id, bytes, lines, code_lines, comment_lines, tokens,
+  fan_in, fan_out, blast_files, blast_programs, blast_jobs,
+  blast_entry_points, blast_datasets)` -- every file. `fan_in`: the files
+  that call, include or execute it; `fan_out`: what it calls, includes or
+  executes (system names left out). Blast radius: every file depending on
+  it, directly or through others (`blast_files`; of those the programs and
+  jobs), the entry points whose flow reaches it, and the datasets and CICS
+  files it and the programs depending on it write.
+* `program_code(file_id, statements, max_nesting, gotos, alters,
+  extended_complexity, dead_paragraphs, unused_fields, unused_in_copybooks,
+  dead_json, unused_json)` -- COBOL programs with an AST; the JSON columns
+  are `[name, line]`, at most 50 each.
+* `field_metrics(id, file_id, copybook, field, level, line, programs,
+  via_group, blast_programs, blast_jobs)` -- each field a scanned copybook
+  declares: the programs naming it, those only reaching it through a group
+  they name, and what a change reaches. A `READ ... INTO` or a parameter
+  counts as naming every field of the record, as `UnusedVariableAnalyzer`
+  reads it. A name `COPY ... REPLACING` rewrites matches no use.
+* `dataset_metrics(name, reading_programs, writing_programs, jobs,
+  read_steps, write_steps)` and `dataset_touches(id, dataset, file_id, job,
+  step, seq, ddname, mode, program, line)` -- per dataset, the COBOL
+  programs reading and writing it (`COBOL_DATASET_*`) and the job steps
+  touching it; each touch in job order (`seq` numbers a job's steps by
+  their first line; `mode` `write` for a created dataset or `DISP=MOD`,
+  else `read`; `program` what the step runs). Temporary datasets and
+  `NULLFILE` are left out.
+* `mock_needs(file_id, kind, name, uses)` -- what a test of a program
+  stands in for: `call`, `cics` (LINK / XCTL / LOAD targets), `file`,
+  `cics_file`, `sql`, `ims`, `cics_command` (from the traits).
+* `test_status(file_id, suites, cases, result, passed, failed, ran_at,
+  mutation_score, suites_json)` -- programs with a `.cut` suite; `result`
+  `failed`, else `stale` (the saved run was of another version of the
+  program or suite), else `not_run`, else `passed`. No row: no tests.
+* `risk(file_id, score, level, reasons_json)` -- COBOL programs, 0 to 100:
+  up to 40 for complexity (20 when not measured), up to 35 for the
+  programs depending on it and entry points reaching it (log scale), up
+  to 25 for missing, failed, stale or weak tests. `high` from 60, `medium`
+  from 35. It ranks what to test first; it measures no defect rate.
+* `summaries(file_id, text, tokens, rules_tokens)` -- programs, execs and
+  jobs: a few sentences from the stored rows, what they cost to read, and
+  what the program's stored business rules cost.
+* view `program_overview` -- one row per program with the numbers above.
+
+Parse status and freshness were already stored (`files.parse_status`,
+`error`, `sha256`, `mtime`); `lu metrics` reports both.
+
+```text
+lu metrics [--by risk|blast|complexity|tokens|fan-in|dead] [--top N]
+lu metrics NAME... [--fields]      # program, job, copybook, dataset, COPYBOOK.FIELD or FIELD
+           [--db FILE] [--repo DIR] [--format text|json]
+```
+
+With no name: what was scanned, the files not read whole, the files
+changed or deleted since the scan (`stale_files`: hashed only when the
+modification time moved), the risk levels and the programs ranked. With a
+name: the stored summary, size and token cost, complexity, dead code,
+reach, what to mock, tests and risk; a copybook lists its fields
+(`--fields`: all), a dataset its touches in job order. The database is
+opened as `lu entry-points` opens it (the default one scanned or brought
+up to date; a named one read as it is). Exit 2 for a name that matches
+nothing or a database without the metrics tables.
+
 ## Tests
 
 `tests/scan/test_scan.py` (calls, includes, executes, datasets,
@@ -387,5 +459,8 @@ commands and their errors, an older database, incremental reuse of the
 traits, the stored `entry_points` / `flow_nodes` / `entry_point_members`,
 the summary line), `tests/scan/test_scan_review.py` (unnamed and repeated step
 names, PROC members without a PROC statement, DB2 catalog tables, DLITCBL,
-a raising COBOL parser) and the `scan`, `entry-points` and `call-tree`
-cases in `tests/cli/test_e2e_commands.py`.
+a raising COBOL parser), `tests/scan/test_scan_metrics.py` (the measures,
+each metrics table on a small job, test status from saved results, the
+closure through cycles, a metrics failure, incremental == rebuild, `lu
+metrics` and its errors) and the `scan`, `entry-points`, `call-tree` and
+`metrics` cases in `tests/cli/test_e2e_commands.py`.

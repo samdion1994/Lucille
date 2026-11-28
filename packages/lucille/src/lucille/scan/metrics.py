@@ -1,0 +1,609 @@
+"""The metrics a scan stores beside the connections (schema version 5).
+
+After the files, connections and flows are written, ``write_metrics``
+works these out from them (and from ``ScannedFile.measures``) and stores
+them, so the map, a command or an agent reads a number instead of walking
+the graph or parsing a program again:
+
+- ``file_metrics``: every file's size (``bytes``, ``lines``,
+  ``code_lines``, ``comment_lines``, ``tokens``: ``measures.py``), its
+  ``fan_in`` (the files that call, include or execute it) and ``fan_out``
+  (what it calls, includes or executes, system names left out), and its
+  blast radius: everything that depends on it, directly or through other
+  files (``blast_files``; of those ``blast_programs`` and ``blast_jobs``),
+  the entry points whose flow reaches it (``blast_entry_points``) and the
+  datasets and CICS files it and the programs depending on it write
+  (``blast_datasets``).
+- ``program_code``: a COBOL program's ``statements``, ``max_nesting``,
+  ``gotos``, ``alters``, ``extended_complexity``, ``dead_paragraphs`` and
+  ``unused_fields`` (with the first names in ``dead_json`` /
+  ``unused_json``) and ``unused_in_copybooks``.
+- ``field_metrics``: each field a scanned copybook declares, the programs
+  that name it (``programs``), those that only reach it through a group
+  they name (``via_group``: a MOVE of the whole record) and what a change
+  to it reaches (``blast_programs``, ``blast_jobs``: both kinds of user and
+  everything depending on them). ``programs = 0 AND via_group = 0``: no
+  scanned program uses it.
+- ``dataset_metrics`` and ``dataset_touches``: per dataset, the programs
+  reading and writing it and the jobs touching it; and each touch of a job
+  step in order (``seq`` within the job), with the program the step runs.
+- ``mock_needs``: what a test of a program has to stand in for: its CALLs,
+  files, SQL tables, CICS commands and files, IMS segments (``kind``,
+  ``name``, ``uses``).
+- ``test_status``, ``risk``, ``summaries``: ``mock_results.py`` and
+  ``summaries.py``.
+- view ``program_overview``: one row per program with the numbers above.
+
+Like the flows, the metrics are written inside a savepoint: a failure
+stores none of them and costs nothing else of the scan.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.scan import mock_results, summaries
+from lucille.scan.model import (
+    CALLS,
+    COBOL_DATASET_READS,
+    COBOL_DATASET_WRITES,
+    CREATES_DATASET,
+    DEPENDS_ON_DATASET,
+    EXECUTES,
+    INCLUDES,
+    READS_FILE,
+    SYSTEM,
+    USES_IMS_SEGMENT,
+    WRITES_FILE,
+    ScannedFile,
+)
+
+SCHEMA = """
+CREATE TABLE file_metrics (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id),
+    bytes INTEGER NOT NULL,
+    lines INTEGER NOT NULL,
+    code_lines INTEGER NOT NULL,
+    comment_lines INTEGER NOT NULL,
+    tokens INTEGER NOT NULL,
+    fan_in INTEGER NOT NULL,
+    fan_out INTEGER NOT NULL,
+    blast_files INTEGER NOT NULL,
+    blast_programs INTEGER NOT NULL,
+    blast_jobs INTEGER NOT NULL,
+    blast_entry_points INTEGER NOT NULL,
+    blast_datasets INTEGER NOT NULL
+);
+CREATE TABLE program_code (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id),
+    statements INTEGER NOT NULL,
+    max_nesting INTEGER NOT NULL,
+    gotos INTEGER NOT NULL,
+    alters INTEGER NOT NULL,
+    extended_complexity INTEGER NOT NULL,
+    dead_paragraphs INTEGER NOT NULL,
+    unused_fields INTEGER NOT NULL,
+    unused_in_copybooks INTEGER NOT NULL,
+    dead_json TEXT NOT NULL DEFAULT '[]',
+    unused_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE field_metrics (
+    id INTEGER PRIMARY KEY,
+    file_id INTEGER NOT NULL REFERENCES files(id),
+    copybook TEXT NOT NULL,
+    field TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    line INTEGER NOT NULL,
+    programs INTEGER NOT NULL,
+    via_group INTEGER NOT NULL,
+    blast_programs INTEGER NOT NULL,
+    blast_jobs INTEGER NOT NULL
+);
+CREATE TABLE dataset_metrics (
+    name TEXT PRIMARY KEY,
+    reading_programs INTEGER NOT NULL,
+    writing_programs INTEGER NOT NULL,
+    jobs INTEGER NOT NULL,
+    read_steps INTEGER NOT NULL,
+    write_steps INTEGER NOT NULL
+);
+CREATE TABLE dataset_touches (
+    id INTEGER PRIMARY KEY,
+    dataset TEXT NOT NULL,
+    file_id INTEGER NOT NULL REFERENCES files(id),
+    job TEXT NOT NULL,
+    step TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    ddname TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    program TEXT NOT NULL DEFAULT '',
+    line INTEGER
+);
+CREATE TABLE mock_needs (
+    file_id INTEGER NOT NULL REFERENCES files(id),
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    uses INTEGER NOT NULL,
+    PRIMARY KEY (file_id, kind, name)
+);
+CREATE TABLE test_status (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id),
+    suites INTEGER NOT NULL,
+    cases INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    passed INTEGER NOT NULL,
+    failed INTEGER NOT NULL,
+    ran_at TEXT NOT NULL DEFAULT '',
+    mutation_score REAL,
+    suites_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE risk (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id),
+    score INTEGER NOT NULL,
+    level TEXT NOT NULL,
+    reasons_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE summaries (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id),
+    text TEXT NOT NULL,
+    tokens INTEGER NOT NULL,
+    rules_tokens INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX ix_field_metrics_field ON field_metrics(field);
+CREATE INDEX ix_field_metrics_file ON field_metrics(file_id);
+CREATE INDEX ix_dataset_touches_dataset ON dataset_touches(dataset);
+CREATE INDEX ix_dataset_touches_file ON dataset_touches(file_id);
+CREATE INDEX ix_risk_score ON risk(score);
+CREATE VIEW program_overview AS
+    SELECT f.id AS file_id, f.path, f.name, f.language, f.parse_status,
+        fm.lines, fm.code_lines, fm.tokens, pm.paragraphs, pm.max_complexity,
+        pm.total_complexity, pc.statements, pc.max_nesting, pc.gotos,
+        pc.alters, pc.dead_paragraphs, pc.unused_fields, fm.fan_in,
+        fm.fan_out, fm.blast_files, fm.blast_programs, fm.blast_jobs,
+        fm.blast_entry_points, fm.blast_datasets,
+        COALESCE(t.suites, 0) AS test_suites, COALESCE(t.cases, 0) AS test_cases,
+        COALESCE(t.result, 'none') AS test_result, t.mutation_score,
+        r.score AS risk, r.level AS risk_level, s.text AS summary
+    FROM files f
+    LEFT JOIN file_metrics fm ON fm.file_id = f.id
+    LEFT JOIN program_metrics pm ON pm.file_id = f.id
+    LEFT JOIN program_code pc ON pc.file_id = f.id
+    LEFT JOIN test_status t ON t.file_id = f.id
+    LEFT JOIN risk r ON r.file_id = f.id
+    LEFT JOIN summaries s ON s.file_id = f.id
+    WHERE f.kind IN ('program', 'exec');
+"""
+
+#: The tables above, for a reader that checks a database has them.
+TABLES = (
+    "file_metrics",
+    "program_code",
+    "field_metrics",
+    "dataset_metrics",
+    "dataset_touches",
+    "mock_needs",
+    "test_status",
+    "risk",
+    "summaries",
+)
+
+#: The connection types that make their source depend on their target.
+DEPENDS = (CALLS, INCLUDES, EXECUTES)
+_PROGRAM_KINDS = frozenset({"program", "exec"})
+_STEP_SOURCES = frozenset({"job"})
+_SQL_KINDS = frozenset({"table", "view", "procedure"})
+
+
+@dataclass
+class Graph:
+    """What the metrics read back from the database, once."""
+
+    #: file id -> (path, language, kind, name)
+    files: dict[int, tuple[str, str, str, str]]
+    #: file id -> the files that call, include or execute it
+    dependents: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))
+    #: file id -> what it calls, includes or executes (ids, else names)
+    targets: dict[int, set[object]] = field(default_factory=lambda: defaultdict(set))
+    #: file id -> the datasets and CICS files its own rows write
+    writes: dict[int, set[str]] = field(default_factory=lambda: defaultdict(set))
+    #: file id -> every transitive dependent, as a bit set over ``bit``
+    reach: dict[int, int] = field(default_factory=dict)
+    bit: dict[int, int] = field(default_factory=dict)
+    #: the file ids in bit order
+    ids: list[int] = field(default_factory=list)
+    programs_mask: int = 0
+    jobs_mask: int = 0
+
+
+def closure(
+    children: dict[int, set[int]], seed: dict[int, int], nodes: list[int]
+) -> dict[int, int]:
+    """For each node, its seed OR-ed with the result of every child, to a
+    fixed point (cycles included). Bit sets as ints: one pass over a tree
+    walked children first, a few more where calls loop."""
+    order = _post_order(children, nodes)
+    out = {n: seed.get(n, 0) for n in nodes}
+    changed = True
+    while changed:
+        changed = False
+        for node in order:
+            value = out[node]
+            for child in children.get(node, ()):
+                value |= out.get(child, 0)
+            if value != out[node]:
+                out[node] = value
+                changed = True
+    return out
+
+
+def _post_order(children: dict[int, set[int]], nodes: list[int]) -> list[int]:
+    order: list[int] = []
+    seen: set[int] = set()
+    for start in nodes:
+        if start in seen:
+            continue
+        seen.add(start)
+        stack = [(start, iter(sorted(children.get(start, ()))))]
+        while stack:
+            node, rest = stack[-1]
+            for child in rest:
+                if child not in seen:
+                    seen.add(child)
+                    stack.append((child, iter(sorted(children.get(child, ())))))
+                    break
+            else:
+                order.append(node)
+                stack.pop()
+    return order
+
+
+def load_graph(con: sqlite3.Connection) -> Graph:
+    """The files and the dependency rows of the database in *con*."""
+    files = {
+        row[0]: (row[1], row[2], row[3], row[4])
+        for row in con.execute("SELECT id, path, language, kind, name FROM files")
+    }
+    graph = Graph(files)
+    marks = ", ".join("?" for _ in DEPENDS)
+    for source, target, name, resolution in con.execute(
+        "SELECT source_file_id, target_file_id, target_name, resolution"
+        f" FROM connections WHERE type IN ({marks})",
+        DEPENDS,
+    ):
+        if target is not None and target != source:
+            graph.dependents[target].add(source)
+            graph.targets[source].add(target)
+        elif target is None and resolution != SYSTEM:
+            graph.targets[source].add(name)
+    for source, name in con.execute(
+        "SELECT source_file_id, target_name FROM connections WHERE type = ?"
+        " OR (type = ? AND target_kind = 'cics_file')",
+        (COBOL_DATASET_WRITES, WRITES_FILE),
+    ):
+        graph.writes[source].add(name)
+    _reach(graph)
+    return graph
+
+
+def _reach(graph: Graph) -> None:
+    ids = graph.ids = sorted(graph.files)
+    graph.bit = {file_id: 1 << index for index, file_id in enumerate(ids)}
+    direct = {
+        target: sum(graph.bit[s] for s in sources)
+        for target, sources in graph.dependents.items()
+    }
+    graph.reach = closure(graph.dependents, direct, ids)
+    for file_id, (_, _, kind, _) in graph.files.items():
+        graph.reach[file_id] &= ~graph.bit[file_id]  # recursion: not itself
+        if kind in _PROGRAM_KINDS:
+            graph.programs_mask |= graph.bit[file_id]
+        elif kind == "job":
+            graph.jobs_mask |= graph.bit[file_id]
+
+
+def _blast_datasets(graph: Graph) -> dict[int, int]:
+    """Per file, how many datasets it and its dependents write."""
+    names = sorted({n for found in graph.writes.values() for n in found})
+    index = {name: 1 << i for i, name in enumerate(names)}
+    own = {f: sum(index[n] for n in found) for f, found in graph.writes.items()}
+    reached = closure(graph.dependents, own, sorted(graph.files))
+    return {file_id: value.bit_count() for file_id, value in reached.items()}
+
+
+def _file_rows(
+    con: sqlite3.Connection, graph: Graph, measures: dict[int, dict[str, Any]]
+) -> list[tuple[Any, ...]]:
+    try:
+        entry_points = dict(
+            con.execute(
+                "SELECT file_id, COUNT(DISTINCT entry_point_id) FROM flow_nodes"
+                " WHERE file_id IS NOT NULL GROUP BY file_id"
+            )
+        )
+    except sqlite3.Error:  # the flows were not stored (``flows.write_flows``)
+        entry_points = {}
+    datasets = _blast_datasets(graph)
+    rows = []
+    for file_id in sorted(graph.files):
+        size = measures.get(file_id, {})
+        reach = graph.reach[file_id]
+        rows.append(
+            (
+                file_id,
+                size.get("bytes", 0),
+                size.get("lines", 0),
+                size.get("code_lines", 0),
+                size.get("comment_lines", 0),
+                size.get("tokens", 0),
+                len(graph.dependents.get(file_id, ())),
+                len(graph.targets.get(file_id, ())),
+                reach.bit_count(),
+                (reach & graph.programs_mask).bit_count(),
+                (reach & graph.jobs_mask).bit_count(),
+                entry_points.get(file_id, 0),
+                datasets.get(file_id, 0),
+            )
+        )
+    return rows
+
+
+def _code_rows(measures: dict[int, dict[str, Any]]) -> list[tuple[Any, ...]]:
+    return [
+        (
+            file_id,
+            m["statements"],
+            m.get("max_nesting", 0),
+            m.get("gotos", 0),
+            m.get("alters", 0),
+            m.get("extended_complexity", 0),
+            m.get("dead_paragraphs", 0),
+            m.get("unused_fields", 0),
+            m.get("unused_in_copybooks", 0),
+            json.dumps(m.get("dead", [])),
+            json.dumps(m.get("unused", [])),
+        )
+        for file_id, m in sorted(measures.items())
+        if "statements" in m
+    ]
+
+
+def _field_users(
+    graph: Graph, measures: dict[int, dict[str, Any]], key: str
+) -> dict[tuple[str, str], int]:
+    """(member, field) -> the programs whose *key* measure lists it, as bits."""
+    users: dict[tuple[str, str], int] = defaultdict(int)
+    for file_id, m in measures.items():
+        for member, names in m.get(key, {}).items():
+            for name in names:
+                users[(member, name)] |= graph.bit[file_id]
+    return users
+
+
+def _field_rows(
+    graph: Graph, measures: dict[int, dict[str, Any]]
+) -> list[tuple[Any, ...]]:
+    """One row per field of each scanned copybook, with its users. A
+    program's use is keyed by the member name its COPY brought, so two
+    copybooks of one name share their users."""
+    named = _field_users(graph, measures, "copy_fields")
+    grouped = _field_users(graph, measures, "copy_groups")
+    rows = []
+    reached_by: dict[int, int] = {}  # fields of one copybook share their users
+    for file_id, m in sorted(measures.items()):
+        member = Path(graph.files[file_id][0]).stem.upper()
+        for name, level, line in m.get("fields") or ():
+            direct = named.get((member, name), 0)
+            through = grouped.get((member, name), 0) & ~direct
+            users = direct | through
+            if users not in reached_by:
+                reached_by[users] = users
+                for user, _ in _bits(users, graph):
+                    reached_by[users] |= graph.reach[user]
+            reached = reached_by[users]
+            rows.append(
+                (
+                    file_id,
+                    member,
+                    name,
+                    level,
+                    line,
+                    direct.bit_count(),
+                    through.bit_count(),
+                    (reached & graph.programs_mask).bit_count(),
+                    (reached & graph.jobs_mask).bit_count(),
+                )
+            )
+    return rows
+
+
+def _bits(value: int, graph: Graph) -> list[tuple[int, int]]:
+    """The (file id, bit) of each bit set in *value*."""
+    found = []
+    while value:
+        low = value & -value
+        found.append((graph.ids[low.bit_length() - 1], low))
+        value ^= low
+    return found
+
+
+def _step_programs(con: sqlite3.Connection) -> dict[tuple[int, str], str]:
+    """(job file, step) -> the program that step runs."""
+    found: dict[tuple[int, str], str] = {}
+    for file_id, target, detail in con.execute(
+        "SELECT source_file_id, target_name, detail_json FROM connections"
+        " WHERE type = ? AND source_kind = 'job'",
+        (EXECUTES,),
+    ):
+        step = str(json.loads(detail).get("step", ""))
+        found.setdefault((file_id, step), target)
+    return found
+
+
+def _touch_mode(kind: str, disp: str) -> str:
+    if kind == CREATES_DATASET or disp.upper().startswith("MOD"):
+        return "write"
+    return "read"
+
+
+def _is_dataset(name: str) -> bool:
+    return bool(name) and not name.startswith("&&") and name != "NULLFILE"
+
+
+def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    """Each job step's use of a dataset, in the order the job runs them:
+    ``seq`` numbers a job's steps from 1 by their first line."""
+    programs = _step_programs(con)
+    order: dict[int, dict[str, int]] = defaultdict(dict)
+    rows = []
+    for file_id, job, kind, dataset, line, detail in con.execute(
+        "SELECT source_file_id, source_name, type, target_name, line, detail_json"
+        " FROM connections WHERE type IN (?, ?) AND target_kind = 'dataset'"
+        " AND source_kind = 'job' ORDER BY source_file_id, line, id",
+        (DEPENDS_ON_DATASET, CREATES_DATASET),
+    ):
+        if not _is_dataset(dataset):
+            continue
+        facts = json.loads(detail)
+        step = str(facts.get("step", ""))
+        seq = order[file_id].setdefault(step, len(order[file_id]) + 1)
+        mode = _touch_mode(kind, str(facts.get("disp", "")))
+        ddname = str(facts.get("ddname", ""))
+        program = programs.get((file_id, step), "")
+        rows.append((dataset, file_id, job, step, seq, ddname, mode, program, line))
+    return rows
+
+
+def _dataset_rows(
+    con: sqlite3.Connection, touches: list[tuple[Any, ...]]
+) -> list[tuple[Any, ...]]:
+    readers: dict[str, set[int]] = defaultdict(set)
+    writers: dict[str, set[int]] = defaultdict(set)
+    for kind, dataset, file_id in con.execute(
+        "SELECT type, target_name, source_file_id FROM connections"
+        " WHERE type IN (?, ?)",
+        (COBOL_DATASET_READS, COBOL_DATASET_WRITES),
+    ):
+        (readers if kind == COBOL_DATASET_READS else writers)[dataset].add(file_id)
+    jobs: dict[str, set[int]] = defaultdict(set)
+    steps: dict[tuple[str, str], set[tuple[int, str]]] = defaultdict(set)
+    for dataset, file_id, _, step, _, _, mode, _, _ in touches:
+        jobs[dataset].add(file_id)
+        steps[(dataset, mode)].add((file_id, step))
+    names = sorted({*readers, *writers, *jobs})
+    return [
+        (
+            name,
+            len(readers.get(name, ())),
+            len(writers.get(name, ())),
+            len(jobs.get(name, ())),
+            len(steps.get((name, "read"), ())),
+            len(steps.get((name, "write"), ())),
+        )
+        for name in names
+        if _is_dataset(name)
+    ]
+
+
+def _need(kind: str, target_kind: str, detail: dict[str, Any]) -> str | None:
+    """Which kind of stand-in a program's row asks of its test."""
+    if kind == CALLS:
+        return "cics" if detail.get("cics_command") else "call"
+    if kind in (READS_FILE, WRITES_FILE):
+        return {"file": "file", "cics_file": "cics_file"}.get(target_kind)
+    if kind == USES_IMS_SEGMENT:
+        return "ims"
+    return "sql" if target_kind in _SQL_KINDS else None
+
+
+def _mock_rows(con: sqlite3.Connection, graph: Graph) -> list[tuple[Any, ...]]:
+    """What each program's test stands in for: one row per kind and name,
+    ``uses`` the statements (or rows) naming it. The CICS commands that
+    name no program or file (SEND, RECEIVE, RETURN...) come from the
+    program's traits."""
+    needs: dict[tuple[int, str, str], int] = defaultdict(int)
+    for file_id, kind, name, target_kind, detail_json in con.execute(
+        "SELECT source_file_id, type, target_name, target_kind, detail_json"
+        " FROM connections WHERE source_kind = 'program' AND derived = 0"
+    ):
+        detail = json.loads(detail_json)
+        need = _need(kind, target_kind, detail)
+        if need is not None:
+            lines = detail.get("lines")
+            needs[(file_id, need, name)] += len(lines) if lines else 1
+    for file_id, traits_json in con.execute(
+        "SELECT id, traits_json FROM files WHERE traits_json != '{}'"
+    ):
+        commands = (json.loads(traits_json).get("cics") or {}).get("commands", [])
+        for command in commands:
+            needs.setdefault((file_id, "cics_command", str(command)), 1)
+    return [
+        (file_id, kind, name, uses)
+        for (file_id, kind, name), uses in sorted(needs.items())
+        if file_id in graph.files
+    ]
+
+
+def _insert(con: sqlite3.Connection, table: str, rows: list[tuple[Any, ...]]) -> None:
+    """Insert *rows* into *table*: its columns in order, a generated ``id``
+    left out."""
+    if not rows:
+        return
+    info = con.execute(f"PRAGMA table_info({table})").fetchall()
+    columns = [row[1] for row in info if row[1] != "id"]
+    marks = ", ".join("?" for _ in columns)
+    con.executemany(
+        f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({marks})", rows
+    )
+
+
+def _store(
+    con: sqlite3.Connection, files: list[ScannedFile], repo_root: Path | None
+) -> dict[str, int]:
+    graph = load_graph(con)
+    ids = {path: file_id for file_id, (path, _, _, _) in graph.files.items()}
+    measures = {ids[f.path]: f.measures for f in files if f.path in ids}
+    touches = _touch_rows(con)
+    tables: dict[str, list[tuple[Any, ...]]] = {
+        "file_metrics": _file_rows(con, graph, measures),
+        "program_code": _code_rows(measures),
+        "field_metrics": _field_rows(graph, measures),
+        "dataset_touches": touches,
+        "dataset_metrics": _dataset_rows(con, touches),
+        "mock_needs": _mock_rows(con, graph),
+        "test_status": mock_results.rows(repo_root, graph.files, files),
+    }
+    for table, rows in tables.items():
+        _insert(con, table, rows)
+    tables["risk"] = summaries.risk_rows(con)
+    _insert(con, "risk", tables["risk"])
+    tables["summaries"] = summaries.summary_rows(con)
+    _insert(con, "summaries", tables["summaries"])
+    return {table: len(rows) for table, rows in tables.items()}
+
+
+def write_metrics(
+    con: sqlite3.Connection, files: list[ScannedFile], repo_root: Path | None
+) -> tuple[dict[str, int], str | None]:
+    """Work out and store the metrics of the files, connections and flows
+    already in *con*: the rows stored per table, and why none could be
+    (None when they were). *repo_root* is where the test suites are looked
+    for (None: no test status)."""
+    try:
+        con.executescript(SCHEMA)
+    except sqlite3.Error as exc:  # everything before is committed
+        return {}, f"{type(exc).__name__}: {exc}"[:500]
+    con.execute("SAVEPOINT metrics")
+    try:
+        counts = _store(con, files, repo_root)
+    except Exception as exc:  # the files, connections and flows are kept
+        if con.in_transaction:
+            con.execute("ROLLBACK TO SAVEPOINT metrics")
+            con.execute("RELEASE SAVEPOINT metrics")
+        return {}, f"{type(exc).__name__}: {exc}"[:500]
+    con.execute("RELEASE SAVEPOINT metrics")
+    return counts, None

@@ -147,6 +147,10 @@ Which command answers your question:
   Everything one job, transaction or program reaches (programs, copybooks,
   datasets, tables)?
       lu call-tree NAME        (lu entry-points lists the jobs and transactions)
+  How big, complex, risky or tested is it, and what does a change to it
+  reach (a program, job, copybook, dataset or COPYBOOK.FIELD)? A few lines
+  from the scan database, with a stored summary: read this before the source.
+      lu metrics NAME          (lu metrics alone ranks the programs by risk)
   Who CALLs / PERFORMs it?
       lu cobol analyze callers-of NAME
   Which programs COPY a copybook?

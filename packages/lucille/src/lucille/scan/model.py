@@ -170,6 +170,11 @@ class ScannedFile:
     #: (``lucille.scan.rules``), stored in ``business_rules`` and
     #: ``program_metrics``; ``{}`` for anything else.
     rules: dict[str, Any] = field(default_factory=dict)
+    #: Its size (``bytes``, ``lines``, ``code_lines``, ``comment_lines``,
+    #: ``tokens``) and, for a COBOL program, its code facts
+    #: (``lucille.scan.measures``), stored in ``file_metrics`` and
+    #: ``program_code``.
+    measures: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -186,6 +191,10 @@ class ScanSummary:
     entry_points: dict[str, int] = field(default_factory=dict)
     #: Why no entry point could be stored (None when they were).
     flows_error: str | None = None
+    #: The metric rows stored per table (``lucille.scan.metrics``).
+    metrics: dict[str, int] = field(default_factory=dict)
+    #: Why no metric could be stored (None when they were).
+    metrics_error: str | None = None
 
     @property
     def files_by_kind(self) -> Counter[str]:

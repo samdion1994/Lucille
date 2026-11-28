@@ -1001,10 +1001,22 @@ def build_graph(
             f"the scan is schema version {scan.version}: it stores no business "
             "rules or complexity; scan again with this lucille to show them"
         )
-    for path, found in complexity.items():
-        graph["code"].setdefault(path, {})["complexity"] = found
+    _add_measures(graph["code"], complexity, scan.metrics)
     graph["architect"] = build_architect(graph, scan)
     return graph
+
+
+def _add_measures(
+    code: dict[str, dict[str, Any]],
+    complexity: dict[str, Any],
+    metrics: dict[str, dict[str, Any]],
+) -> None:
+    """Each program's ``complexity`` and stored ``metrics`` (risk, reach,
+    dead code, tokens, tests), beside its code facts."""
+    for path, found in complexity.items():
+        code.setdefault(path, {})["complexity"] = found
+    for path, measured in metrics.items():
+        code.setdefault(path, {})["metrics"] = measured
 
 
 def _add_bms_links(builder: _Builder, scan: ScanData, root: Path) -> None:

@@ -122,6 +122,13 @@ def format_summary(summary: ScanSummary) -> str:
             f"entry points: {sum(stored.values())}"
             + (f" ({_counts(Counter(stored), ENTRY_KINDS)})" if stored else "")
         )
+    if summary.metrics_error:
+        lines.append(f"metrics: not stored ({summary.metrics_error})")
+    else:
+        lines.append(
+            f"metrics: {summary.metrics.get('risk', 0)} programs scored, "
+            f"{summary.metrics.get('summaries', 0)} summaries (`lu metrics`)"
+        )
     ambiguous = summary.ambiguous
     if ambiguous:
         ties = sum(1 for c in ambiguous if c.detail.get("candidate_choice") == TIE)

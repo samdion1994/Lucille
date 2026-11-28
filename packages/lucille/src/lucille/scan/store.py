@@ -5,7 +5,9 @@ how a COBOL program is started, and the ``entry_points`` / ``flow_nodes``
 tables and ``entry_point_members`` view of ``lucille.scan.flows``: every batch
 job and transaction and everything it reaches; 4 added ``business_rules``
 and ``program_metrics``, each COBOL program's business rules, their counts
-and its complexity, from ``lucille.scan.rules``). Each file keeps its extraction
+and its complexity, from ``lucille.scan.rules``; 5 added the metrics of
+``lucille.scan.metrics``: sizes, blast radius, code facts, field and dataset
+use, what a test mocks, test status, risk and summaries). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -35,10 +37,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.scan import flows
+from lucille.scan import flows, metrics
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"
@@ -168,6 +170,7 @@ def dump_extract(record: ScannedFile, context: str) -> str:
             "reads": list(record.reads),
             "traits": record.traits,
             "rules": record.rules,
+            "measures": record.measures,
             "connections": [asdict(c) for c in record.connections if not c.derived],
         },
         sort_keys=True,
@@ -196,6 +199,7 @@ def load_extract(stored: StoredFile) -> ScannedFile | None:
             tuple(data.get("reads", ())),
             dict(data.get("traits", {})),
             dict(data.get("rules", {})),
+            dict(data.get("measures", {})),
         )
     except (ValueError, KeyError, TypeError):
         return None
@@ -266,11 +270,13 @@ def write_database(
     members_tag: str = "",
 ) -> dict[str, Any]:
     """Write a fresh database at *db_path* (replacing any old one only once
-        the new one is complete). *history* is the earlier scans' rows,
-        *copy_members* the ``copy_members`` rows (sha256 -> member names), stored
-    under *members_tag* (``load_copy_members``). Returns
-        ``entry_points``, the number stored by kind (``lucille.scan.flows``), and
-        ``error``, why none could be (None when they were)."""
+    the new one is complete). *history* is the earlier scans' rows,
+    *copy_members* the ``copy_members`` rows (sha256 -> member names), stored
+    under *members_tag* (``load_copy_members``). Returns ``entry_points``,
+    the number stored by kind (``lucille.scan.flows``), ``error``, why none
+    could be (None when they were), and the same for the metrics
+    (``lucille.scan.metrics``): ``metrics``, the rows stored per table, and
+    ``metrics_error``."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
     handle, name = tempfile.mkstemp(
@@ -314,8 +320,15 @@ def _fill(
         sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
     )
     counts, error = flows.write_flows(con)
+    root = Path(run.repo_root) if run.repo_root else None
+    stored, metrics_error = metrics.write_metrics(con, files, root)
     con.commit()
-    return {"entry_points": dict(counts), "error": error}
+    return {
+        "entry_points": dict(counts),
+        "error": error,
+        "metrics": stored,
+        "metrics_error": metrics_error,
+    }
 
 
 def _run_row(run: ScanRun) -> tuple[Any, ...]:
