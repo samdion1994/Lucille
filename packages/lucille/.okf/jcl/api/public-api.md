@@ -54,7 +54,7 @@ PROC member; `job.validate()` and the JOB-card lint rules skip the JOB-statement
 
 ## Error / Enum Types
 
-`JCLParseError` (common base of the exceptions), `JCLSyntaxError`, `JCLValidationError`, `JCLStructureError`, `UndefinedSymbolError`, `CircularProcedureError`, `ExplosionDepthError`, `ProcedureNotFoundError`, `ErrorType`, `Severity` (`lucille.core.severity.Severity`; the old `ErrorSeverity` alias on `lucille.jcl`, `lucille.jcl.api` and `lucille.jcl.errors` was removed in 2.0.0), `ValidationLevel`
+`JCLParseError` (common base of the exceptions), `JCLSyntaxError`, `JCLValidationError`, `JCLStructureError`, `UndefinedSymbolError`, `CircularProcedureError`, `ExplosionDepthError`, `ProcedureNotFoundError` (carries optional `libraries` and `searched_dirs` tuples and includes them in the error message when provided), `ErrorType`, `Severity` (`lucille.core.severity.Severity`; the old `ErrorSeverity` alias on `lucille.jcl`, `lucille.jcl.api` and `lucille.jcl.errors` was removed in 2.0.0), `ValidationLevel`
 
 `ParseError` (frozen dataclass, what `validate_jcl` returns) and `ValidationError` (what `job.validate()` and `lint_job` return) are finding records, **not** exceptions — they do not derive from `JCLParseError` and are never raised.
 

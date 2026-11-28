@@ -20,7 +20,61 @@ from lucille.cobol.api import code_area, has_plain_sequence_area, is_fixed_comme
 
 from ..envelope import Response, ToolError
 from ..workspace import ParsedProgram
-from .common import BaseTools, _carry_index_caveats
+from .common import BaseTools, _carry_index_caveats, _listed
+
+_UNRESOLVED_COPY_RE = re.compile(
+    r"\b(?:COPY|EXEC\s+SQL\s+INCLUDE)\s+"
+    r"['\"]?([A-Z0-9@#$][A-Z0-9@#$_\-.]*)['\"]?"
+    r"(?:\s+(?:OF|IN)\s+['\"]?[A-Z0-9@#$][A-Z0-9@#$_\-.]*['\"]?)?"
+    r"\b[^;\n]*\bnot\s+expanded\b",
+    re.IGNORECASE,
+)
+
+
+def _ibm_supplied_copybooks() -> frozenset[str]:
+    """Upper-cased IBM-supplied copybook names (built-in stand-ins plus
+    standard DB2 SQL communication areas)."""
+    from lucille.cobol.api import SYSTEM_COPYBOOK_DIR
+
+    names = {"SQLCA", "SQLDA"}
+    if SYSTEM_COPYBOOK_DIR.is_dir():
+        names.update(p.stem.upper() for p in SYSTEM_COPYBOOK_DIR.glob("*.cpy"))
+    return frozenset(names)
+
+
+def _unresolved_member(detail: str) -> str | None:
+    """Member name from a ``COPY <name> was not expanded`` caveat, or None."""
+    match = _UNRESOLVED_COPY_RE.search(detail)
+    return match.group(1).upper() if match else None
+
+
+def _emit_unresolved_caveats(
+    response: Response,
+    by_member: dict[str, set[str]],
+    effects: dict[str, str | None],
+    other: list[tuple[str, str, str | None]],
+) -> None:
+    """Emit one ``unresolved-copybook`` caveat per missing member across all
+    programs, instead of repeating the same warning for every program file."""
+    ibm_supplied = _ibm_supplied_copybooks() if by_member else frozenset()
+    for member in sorted(by_member):
+        files = sorted(by_member[member])
+        tag = " (IBM-supplied)" if member in ibm_supplied else ""
+        if len(files) == 1:
+            detail = f"COPY {member}{tag} was not expanded in {files[0]}"
+        else:
+            detail = (
+                f"COPY {member}{tag} was not expanded in "
+                f"{len(files)} programs ({_listed(files)})"
+            )
+        response.caveat("unresolved-copybook", detail, effects.get(member))
+    for shown, detail, effect in other:
+        text = (
+            detail
+            if detail.startswith("copybook directories refused")
+            else f"{shown}: {detail}"
+        )
+        response.caveat("unresolved-copybook", text, effect)
 
 
 def _wanted_parts(field: str) -> tuple[str, list[str]]:
@@ -188,6 +242,9 @@ class ScopeTools(BaseTools):
         programs_declaring: set[str] = set()
         program_files: dict[str, str] = {}
         failed: list[str] = []
+        unresolved_by_member: dict[str, set[str]] = {}
+        unresolved_effects: dict[str, str | None] = {}
+        other_unresolved: list[tuple[str, str, str | None]] = []
         for path in self.workspace.program_files():
             shown = self.workspace.display(path)
             try:
@@ -198,12 +255,16 @@ class ScopeTools(BaseTools):
             if parsed.is_copybook:
                 continue
             # A member that was not expanded may be where FIELD is declared:
-            # say so, since the answer cannot see that declaration.
+            # aggregate by member name so repeated COPYs do not bloat caveats.
             for caveat in parsed.caveats:
-                if caveat.kind == "unresolved-copybook":
-                    response.caveat(
-                        caveat.kind, f"{shown}: {caveat.detail}", caveat.effect
-                    )
+                if caveat.kind != "unresolved-copybook":
+                    continue
+                member = _unresolved_member(caveat.detail)
+                if member is not None:
+                    unresolved_by_member.setdefault(member, set()).add(shown)
+                    unresolved_effects.setdefault(member, caveat.effect)
+                else:
+                    other_unresolved.append((shown, caveat.detail, caveat.effect))
             written_as = _written_as(parsed)
             for unit in parsed.ast.program_units():
                 name = (unit.program_name or Path(shown).stem).upper()
@@ -224,6 +285,9 @@ class ScopeTools(BaseTools):
                     programs_declaring,
                     wanted_copybook,
                 )
+        _emit_unresolved_caveats(
+            response, unresolved_by_member, unresolved_effects, other_unresolved
+        )
         if failed:
             response.caveat(
                 "incomplete-analysis",

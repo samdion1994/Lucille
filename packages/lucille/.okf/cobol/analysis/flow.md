@@ -156,17 +156,23 @@ step deliberately.
   `tests/cobol/unit/analysis/test_exit_section_and_alterable_goto.py`.
 * **PERFORM-only procedures do not fall through.** `graph._sequential_procedures`
   (given `entry_points`, which the analyzer always passes) decides which
-  procedures' ends run on: the interior of every performed range (`A` up to
-  the procedure before its end: `THRU` target, `A` itself, or a performed
-  section's last member), plus every procedure control reaches otherwise --
-  the entry point and ENTRYs, any target of a non-PERFORM edge (GO TO, ALTER,
-  CICS HANDLE, SQL WHENEVER), declarative sections (wholesale), declarative
-  procedures, an unreferenced section header whose first member is reached
-  (`_first_member`: the header inherits it), a procedure with no incoming edge that no
-  performed range holds (kept as before so dead-code does not move), and the
-  successor of any such procedure that does not terminate. A paragraph only
-  ever PERFORMed, as its range's last procedure, gets no `FALL_THROUGH` edge,
-  so the priming-read pattern (`PERFORM 1000-READ` then `PERFORM 2000-PROCESS
+  procedures' ends run on via a reachability fixpoint matching
+  `DeadCodeAnalyzer`: the reachable, non-terminating interior of every
+  reachable performed range (walking source order via `_walk_performed_range`
+  and stopping at unconditional terminators so bypassed intermediate paragraphs
+  inside `PERFORM ... THRU` ranges stay unreachable, just as `find_unreachable_nodes`
+  traverses runtime edges rather than blindly adding `range_members`), plus every
+  procedure control reaches otherwise --
+  the entry point and ENTRYs, declarative sections (wholesale), declarative
+  procedures, and any target of a non-PERFORM edge (`GO TO`, `ALTER`,
+  `CICS HANDLE`, `SQL WHENEVER`) from a reachable procedure that is not merely
+  an in-range jump inside a `PERFORM THRU` (such as the `GO TO 1000-EXIT`
+  idiom) or performed section, plus the successor of any such `free` procedure
+  that does not terminate. A paragraph only ever PERFORMed, as its range's last
+  procedure, gets no `FALL_THROUGH` edge (even if a dead paragraph sits before
+  it or a `GO TO` inside its THRU range lands on its exit), so `program-flow`
+  `unreachable_nodes` reconciles with `dead-code` on PERFORM-only paragraphs
+  and the priming-read pattern (`PERFORM 1000-READ` then `PERFORM 2000-PROCESS
   UNTIL ...`, each performing 1000-READ) no longer shows a MIXED cycle.
   A section entered through one of its paragraphs (PERFORM or PERFORM THRU
   into its middle) does not free the rest of its members: only the range

@@ -711,10 +711,9 @@ def parse_files_with_copybooks(
     if not path_list:
         return []
 
-    if skip_missing_copybooks:
-        from lucille.cobol.preprocess._system_copybooks import with_system_copybooks
+    from lucille.cobol.preprocess._system_copybooks import with_system_copybooks
 
-        copybook_paths = with_system_copybooks(list(copybook_paths))
+    copybook_paths = with_system_copybooks(list(copybook_paths))
     job = _CopybookJob(
         copybook_paths=tuple(copybook_paths),
         error_recovery=error_recovery,

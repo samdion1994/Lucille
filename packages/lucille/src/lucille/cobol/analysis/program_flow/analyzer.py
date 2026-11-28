@@ -170,6 +170,7 @@ class ProgramFlowAnalyzer:
                 and node.procedure_type == "SECTION"
             },
             entry_points=self._sequential_entries(declaratives),
+            branch_parents={bn.node_id: bn.parent_proc for bn in self._branch_nodes},
         )
 
         # Mark the first procedure as entry point before cycle/reachability analysis

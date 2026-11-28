@@ -7,7 +7,7 @@ entry points.
 
 from collections import deque
 
-from .edges import INTERNAL_EDGE_TYPES, PERFORM_EDGE_TYPES
+from .edges import GOTO_EDGE_TYPES, INTERNAL_EDGE_TYPES, PERFORM_EDGE_TYPES
 from .models import BranchNode, FlowEdge, FlowEdgeType, FlowNode
 
 
@@ -21,6 +21,7 @@ def build_fall_through_edges(
     sections_entered: set[str] | None = None,
     declarative_sections: set[str] | None = None,
     entry_points: list[str] | None = None,
+    branch_parents: dict[str, str] | None = None,
 ) -> None:
     """Build fall-through edges between sequential paragraphs.
 
@@ -67,6 +68,8 @@ def build_fall_through_edges(
             ends,
             entered,
             declarative,
+            exits,
+            branch_parents or {},
         )
     )
     fallen_into: set[str] = set()
@@ -131,6 +134,206 @@ def build_fall_through_edges(
         )
 
 
+def _performed_range_info(
+    edges: list[FlowEdge],
+    position: dict[str, int],
+    section_ends: dict[str, str],
+) -> tuple[set[str], dict[str, set[str]], dict[str, str], list[tuple[int, int]]]:
+    """Collect THRU range ends/starts, performed-section exits, and spans."""
+    range_ends: set[str] = set()
+    range_starts: dict[str, set[str]] = {}
+    section_exits: dict[str, str] = {}
+    spans: set[tuple[int, int]] = set()
+    for edge in edges:
+        if edge.edge_type not in PERFORM_EDGE_TYPES or edge.target not in position:
+            continue
+        start = position[edge.target]
+        raw_end = edge.thru_target or edge.target
+        last_name = section_ends.get(raw_end, raw_end)
+        last = position.get(last_name)
+        if last is None or last < start:
+            continue
+        spans.add((start, last))
+        if edge.thru_target is not None:
+            range_ends.add(last_name)
+            range_starts.setdefault(last_name, set()).add(edge.target)
+        if last_name != raw_end:
+            section_exits[last_name] = raw_end
+    return range_ends, range_starts, section_exits, sorted(spans)
+
+
+def _inside_range_to(
+    end: str,
+    source: str,
+    position: dict[str, int],
+    range_starts: dict[str, set[str]],
+) -> bool:
+    """Whether *source* lies inside some THRU range closing on *end*."""
+    end_pos = position.get(end)
+    src_pos = position.get(source)
+    if end_pos is None or src_pos is None:
+        return True
+    for start in range_starts.get(end, ()):
+        start_pos = position.get(start)
+        if start_pos is None or start_pos <= src_pos <= end_pos:
+            return True
+    return False
+
+
+def _jumps_out_of_a_range(
+    target: str,
+    source: str,
+    position: dict[str, int],
+    spans: list[tuple[int, int]],
+) -> bool:
+    """Whether a jump from *source* to *target* leaves a performed span."""
+    tgt_pos = position.get(target)
+    src_pos = position.get(source)
+    if tgt_pos is None or src_pos is None:
+        return False
+    for start_pos, stop_pos in spans:
+        if start_pos > src_pos:
+            break
+        if src_pos <= stop_pos < tgt_pos:
+            return True
+    return False
+
+
+def _stays_in_a_range(
+    target: str,
+    source: str,
+    position: dict[str, int],
+    range_ends: set[str],
+    range_starts: dict[str, set[str]],
+    spans: list[tuple[int, int]],
+) -> bool:
+    """Whether a GO TO from *source* to *target* stays inside one THRU range."""
+    tgt_pos = position.get(target)
+    src_pos = position.get(source)
+    if tgt_pos is None or src_pos is None:
+        return False
+    low, high = min(src_pos, tgt_pos), max(src_pos, tgt_pos)
+    holds = any(
+        (end_pos := position.get(end)) is not None
+        and end_pos >= high
+        and any(
+            (start_pos := position.get(start)) is not None and start_pos <= low
+            for start in range_starts.get(end, ())
+        )
+        for end in range_ends
+    )
+    return holds and not _jumps_out_of_a_range(target, source, position, spans)
+
+
+def _goto_frees_target(
+    edge: FlowEdge,
+    src: str,
+    free: set[str],
+    sections_entered: set[str],
+    position: dict[str, int],
+    range_ends: set[str],
+    range_starts: dict[str, set[str]],
+    section_exits: dict[str, str],
+    spans: list[tuple[int, int]],
+) -> bool:
+    """Whether a GOTO-family edge lets control keep falling through after its target."""
+    tgt = edge.target
+    if tgt in section_exits:
+        sec = section_exits[tgt]
+        return sec in sections_entered or sec in free
+    written = edge.edge_type in (FlowEdgeType.GOTO, FlowEdgeType.GOTO_DEPENDING)
+    if tgt in range_ends:
+        if not written:
+            return edge.edge_type == FlowEdgeType.SQL_WHENEVER and src in free
+        return (
+            src in free
+            or not _inside_range_to(tgt, src, position, range_starts)
+            or _jumps_out_of_a_range(tgt, src, position, spans)
+        )
+    if not written:
+        return True
+    return src in free or not _stays_in_a_range(
+        tgt, src, position, range_ends, range_starts, spans
+    )
+
+
+def _propagate_free_forward(
+    ordered_procedures: list[str],
+    terminating_paragraphs: set[str],
+    declarative_ends: set[str],
+    exit_section_procedures: dict[str, str],
+    section_ends: dict[str, str],
+    sections_entered: set[str],
+    declarative_sections: set[str],
+    position: dict[str, int],
+    free: set[str],
+    reachable: set[str],
+) -> None:
+    """Propagate *free* (and *reachable*) forward through non-terminating procedures."""
+    for index, name in enumerate(ordered_procedures[:-1]):
+        if name not in free:
+            continue
+        sec = exit_section_procedures.get(name)
+        if sec is not None:
+            if sec not in declarative_sections and (
+                sec in sections_entered or sec in free
+            ):
+                end_pos = position.get(section_ends.get(sec, sec))
+                if end_pos is not None and end_pos + 1 < len(ordered_procedures):
+                    succ = ordered_procedures[end_pos + 1]
+                    free.add(succ)
+                    reachable.add(succ)
+            continue
+        if name in terminating_paragraphs or name in declarative_ends:
+            continue
+        nxt = ordered_procedures[index + 1]
+        free.add(nxt)
+        reachable.add(nxt)
+
+
+def _walk_performed_range(
+    start: int,
+    last: int,
+    ordered_procedures: list[str],
+    terminating_paragraphs: set[str],
+    declarative_ends: set[str],
+    exit_section_procedures: dict[str, str],
+    section_ends: dict[str, str],
+    free: set[str],
+    jump_targets: set[str],
+    reachable: set[str],
+    in_range: set[str],
+) -> None:
+    """Walk a performed range in source order, stopping at unconditional terminators.
+
+    Mirrors ``DeadCodeAnalyzer._mark_thru_ranges``: an intermediate paragraph
+    bypassed by an unconditional ``GO TO`` / terminator (with no other jump
+    landing in it) is neither added to *reachable* nor given a fall-through
+    edge into the next paragraph.
+    """
+    live = True
+    section_exited = False
+    for idx in range(start, last + 1):
+        name = ordered_procedures[idx]
+        resumes = section_exited and name in section_ends
+        if resumes:
+            section_exited = False
+        reached = live or resumes or name in free or name in jump_targets
+        if reached:
+            reachable.add(name)
+            if name in exit_section_procedures:
+                section_exited = True
+        can_fall = (
+            reached
+            and name not in terminating_paragraphs
+            and name not in exit_section_procedures
+            and name not in declarative_ends
+        )
+        if can_fall and idx < last:
+            in_range.add(name)
+        live = can_fall
+
+
 def _sequential_procedures(
     nodes: dict[str, FlowNode],
     edges: list[FlowEdge],
@@ -140,96 +343,102 @@ def _sequential_procedures(
     section_ends: dict[str, str],
     sections_entered: set[str],
     declarative_sections: set[str],
+    exit_section_procedures: dict[str, str],
+    branch_parents: dict[str, str],
 ) -> set[str]:
     """The procedures whose end can run on into the next procedure.
 
     A PERFORM of ``A`` (``THRU C``) returns to its performer at the end of
     ``C`` (of ``A`` without THRU; of a section's last member when the range
-    ends on a section): only ``A`` up to the procedure before that end fall
-    through *because of* the PERFORM. Any procedure control can also reach
-    otherwise -- the entry point or an ENTRY, the target of a GO TO, ALTER,
-    CICS HANDLE or SQL WHENEVER, a member of a section entered from outside,
-    a DECLARATIVES procedure, a procedure nothing at all reaches and no
-    performed range holds (left as it was, so dead-code results do not
-    move), or the one after another such
-    procedure that does not stop -- falls through as well.
-
-    So ``1000-READ-EMP`` (only ever PERFORMed, from a main paragraph that
-    ends in GOBACK) no longer gets an edge into ``2000-PAY-EMP`` and a
-    "cycle" back through it (cobol-test run on PAYMAIN, 2026-11-06).
+    ends on a section): only reachable, non-terminating members of ``A`` up to
+    the procedure before that end fall through *because of* the PERFORM. Any
+    procedure control can also reach otherwise -- the entry point or an ENTRY,
+    a DECLARATIVES procedure, or a GO TO / ALTER / CICS HANDLE / SQL WHENEVER
+    target from a reachable procedure that is not merely an in-range jump
+    inside a PERFORM THRU or performed section -- falls through as well,
+    matching ``DeadCodeAnalyzer``'s runtime-accurate fall-through semantics.
     """
     position = {name: i for i, name in enumerate(ordered_procedures)}
-    in_range: set[str] = set()
-    covered: set[str] = set()  # every procedure some performed range holds
-    incoming: dict[str, set[FlowEdgeType]] = {}
+    declarative_ends = {section_ends.get(s, s) for s in declarative_sections}
+    range_ends, range_starts, section_exits, spans = _performed_range_info(
+        edges, position, section_ends
+    )
+    by_source: dict[str, list[FlowEdge]] = {}
     for edge in edges:
-        if edge.target not in position:
-            continue
-        incoming.setdefault(edge.target, set()).add(edge.edge_type)
-        if edge.edge_type not in PERFORM_EDGE_TYPES:
-            continue
-        start = position[edge.target]
-        last_name = edge.thru_target or edge.target
-        last_name = section_ends.get(last_name, last_name)
-        last = position.get(last_name)
-        if last is None or last < start:
-            continue
-        in_range.update(ordered_procedures[start:last])
-        covered.update(ordered_procedures[start : last + 1])
+        src = branch_parents.get(edge.source, edge.source)
+        if src in position and edge.target in position:
+            by_source.setdefault(src, []).append(edge)
 
-    def reached_otherwise(name: str) -> bool:
-        kinds = incoming.get(name) or set()
-        return any(kind not in PERFORM_EDGE_TYPES for kind in kinds)
-
-    def unreached(name: str) -> bool:
-        return not incoming.get(name) and name not in covered
-
-    free: set[str] = set(entry_points)
+    free: set[str] = {p for p in entry_points if p in position}
     for name in ordered_procedures:
         node = nodes.get(name)
-        first = _first_member(name, position, section_ends, ordered_procedures)
-        if reached_otherwise(name):
+        if node is not None and node.is_declarative:
             free.add(name)
-        elif unreached(name):
-            # A section header is only the start of its first paragraph: an
-            # unreferenced one is "reached" as that paragraph is (#842).
-            if first is None or unreached(first) or reached_otherwise(first):
-                free.add(name)
-        elif node is not None and node.is_declarative:
-            free.add(name)
-    # A DECLARATIVES section runs from the runtime: all of it is free. An
-    # entered section (the entry point's, a GO TO's) is free only from where
-    # control enters it -- the entry point or the GO TO target, already free
-    # above -- chained below through members that do not stop (#842).
     for section in declarative_sections:
         first_at = position.get(section)
         last_at = position.get(section_ends.get(section, section))
         if first_at is not None and last_at is not None:
             free.update(ordered_procedures[first_at : last_at + 1])
 
-    falls_on = set(in_range)
-    for index, name in enumerate(ordered_procedures[:-1]):
-        if name in free and name not in terminating_paragraphs:
-            falls_on.add(name)
-            free.add(ordered_procedures[index + 1])
-    return falls_on
+    reachable: set[str] = set(free)
+    jump_targets: set[str] = set()
+    in_range: set[str] = set()
+    while True:
+        before = (len(reachable), len(free), len(in_range), len(jump_targets))
+        _propagate_free_forward(
+            ordered_procedures,
+            terminating_paragraphs,
+            declarative_ends,
+            exit_section_procedures,
+            section_ends,
+            sections_entered,
+            declarative_sections,
+            position,
+            free,
+            reachable,
+        )
+        for src in list(reachable):
+            for edge in by_source.get(src, ()):
+                if edge.edge_type in PERFORM_EDGE_TYPES:
+                    start = position[edge.target]
+                    raw_end = edge.thru_target or edge.target
+                    last = position.get(section_ends.get(raw_end, raw_end))
+                    reachable.add(edge.target)
+                    if edge.thru_target and edge.thru_target in position:
+                        reachable.add(edge.thru_target)
+                    if last is not None and last >= start:
+                        _walk_performed_range(
+                            start,
+                            last,
+                            ordered_procedures,
+                            terminating_paragraphs,
+                            declarative_ends,
+                            exit_section_procedures,
+                            section_ends,
+                            free,
+                            jump_targets,
+                            reachable,
+                            in_range,
+                        )
+                elif edge.edge_type in GOTO_EDGE_TYPES:
+                    reachable.add(edge.target)
+                    jump_targets.add(edge.target)
+                    if _goto_frees_target(
+                        edge,
+                        src,
+                        free,
+                        sections_entered,
+                        position,
+                        range_ends,
+                        range_starts,
+                        section_exits,
+                        spans,
+                    ):
+                        free.add(edge.target)
+        if (len(reachable), len(free), len(in_range), len(jump_targets)) == before:
+            break
 
-
-def _first_member(
-    name: str,
-    position: dict[str, int],
-    section_ends: dict[str, str],
-    ordered_procedures: list[str],
-) -> str | None:
-    """The first paragraph of section *name*, or None when *name* is not a
-    section or has no paragraph."""
-    last = section_ends.get(name)
-    if last is None or last == name:
-        return None
-    at = position[name] + 1
-    if at >= len(ordered_procedures) or position.get(last, -1) < at:
-        return None
-    return ordered_procedures[at]
+    return free | in_range
 
 
 def compute_convergence_nodes(
@@ -262,21 +471,17 @@ def find_unreachable_nodes(
     Uses breadth-first search from all known entry points. Nodes that
     cannot be reached are returned as unreachable, in source order.
 
-    THRU ranges (``PERFORM A THRU C``, SORT/MERGE procedure ranges) execute
-    every paragraph the range physically spans, so each ``range_members``
-    entry counts as a neighbor of the edge's source. Without this, an
-    intermediate member whose fall-through edge from the preceding member is
-    suppressed (e.g. the predecessor contains a GO TO) was falsely reported
-    unreachable even though the range provably executes it.
+    Intermediate members of ``PERFORM ... THRU`` and SORT/MERGE ranges are
+    reached through their runtime ``FALL_THROUGH`` and ``GO TO`` edges rather
+    than blindly via ``range_members``, so a paragraph bypassed by an
+    unconditional ``GO TO`` or terminator inside a THRU range is reported
+    unreachable (matching ``DeadCodeAnalyzer``).
     """
     adj: dict[str, list[str]] = {name: [] for name in nodes}
     for edge in edges:
         if edge.edge_type in INTERNAL_EDGE_TYPES and edge.source in adj:
             if edge.target in nodes:
                 adj[edge.source].append(edge.target)
-            for member in edge.range_members:
-                if member in nodes:
-                    adj[edge.source].append(member)
 
     reachable: set[str] = set()
     queue: deque[str] = deque(entry_points)

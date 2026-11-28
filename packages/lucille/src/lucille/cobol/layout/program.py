@@ -376,9 +376,7 @@ class ProgramLayoutIndex:
     ) -> ProgramLayoutIndex:
         """:meth:`from_file` once *path* is read into *source*."""
         if copybook_paths:
-            search_paths = list(copybook_paths)
-            if not strict_copybooks:
-                search_paths = with_system_copybooks(search_paths)
+            search_paths = with_system_copybooks(list(copybook_paths))
             try:
                 result = parse_cobol_with_expansion(
                     source,

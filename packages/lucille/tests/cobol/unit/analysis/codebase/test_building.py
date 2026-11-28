@@ -194,9 +194,23 @@ class TestSerialization:
     def test_copy_edge_dict_shape(self):
         assert CopyEdge(program="A", member="M").to_dict() == {
             "program": "A",
+            "source": "A",
+            "source_kind": "program",
             "member": "M",
             "path": None,
             "nested": False,
+            "library": None,
+            "parent_path": None,
+        }
+
+    def test_nested_copy_edge_dict_shape(self):
+        assert CopyEdge(program="OUTER", member="INNER", nested=True).to_dict() == {
+            "program": "OUTER",
+            "source": "OUTER",
+            "source_kind": "copybook",
+            "member": "INNER",
+            "path": None,
+            "nested": True,
             "library": None,
             "parent_path": None,
         }

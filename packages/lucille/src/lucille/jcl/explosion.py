@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, TypeAlias
 
 from .condition_parser import parse_condition
@@ -2031,6 +2032,11 @@ class _IncludeExpandingLoader(ProcedureLoader):
             )
         return self._cache[key]
 
+    def searched_locations(
+        self, libraries: Sequence[str] | None = None
+    ) -> tuple[list[str], list[Path]]:
+        return self._inner.searched_locations(libraries)
+
     def for_call(
         self,
         proc: Procedure,
@@ -2320,7 +2326,13 @@ def _load_called_procedure(
     proc_name = step.procedure or ""
     procedure = proc_loader.load_procedure(proc_name, libraries)
     if procedure is None:
-        raise ProcedureNotFoundError(proc_name, step.line_number)
+        searched_libs, searched_dirs = proc_loader.searched_locations(libraries)
+        raise ProcedureNotFoundError(
+            proc_name,
+            step.line_number,
+            libraries=searched_libs,
+            searched_dirs=searched_dirs,
+        )
     if call_scope is not None:
         _resolve_call_in_proc_scope(
             step, procedure, call_scope, strict_symbols, warnings

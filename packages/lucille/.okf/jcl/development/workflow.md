@@ -93,7 +93,7 @@ Line counts as of 2026-10-29 (`wc -l`).
 | `_semantic_checks.py` | 455 | Operand checks (PARM, COND, SYSOUT, GDG) and cross-statement reference checks for `job.validate()` |
 | `model.py` | 1101 | `Job`, `Step`, `DDStatement`, `ConditionalBlock`, `Procedure`, `Statement`, `OutputStatement`, `Parameter` |
 | `explosion.py` | 1975 | `explode_job()`, `SymbolScope`, DD/EXEC overrides, `DEFAULT_MAX_STEPS` |
-| `proc_loader.py` | 439 | Loader chain, `create_default_loader()`, `JCLLIBProcedureLoader.list_all_procedures()` (library folders: `tests/jcl/unit/proc_loader/test_nested_library_folders.py`) |
+| `proc_loader.py` | 439 | Loader chain, `create_default_loader()`, `JCLLIBProcedureLoader` (library folders, direct-base fallback, `searched_locations()`, `list_all_procedures()`; tests: `tests/jcl/unit/proc_loader/`) |
 | `builtin_procs.py` | 246 | `BUILTIN_UTILITY_PROCS` last-resort templates |
 | `include_loader.py` | 518 | `resolve_includes()`, `resolve_includes_with_origins()` / `LineOrigin`, member loaders |
 | `_include_origins.py` | 129 | `IncludeLineMap` — translates INCLUDE-expanded line numbers back to the main source (#118) |
