@@ -176,7 +176,7 @@ lucille.cobol ships inside the one `lucille` distribution (AGPL-3.0-or-later, `L
 
 ## Other Directories
 
-- `design/cobol/` -- [`design/cobol/README.md`](../../../design/cobol/README.md) maps where each kind of doc lives; user guides ([`design/cobol/mcp-server.md`](../../../design/cobol/mcp-server.md), [`design/cobol/project-config.md`](../../../design/cobol/project-config.md), [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md)), design docs in `design/cobol/plans/`, and the idea backlog in [`design/cobol/feature-ideas.md`](../../../design/cobol/feature-ideas.md)
+- `design/cobol/` -- [`design/cobol/README.md`](../../../design/cobol/README.md) maps where each kind of doc lives; user guides ([`design/cobol/mcp-server.md`](../../../design/cobol/mcp-server.md), [`design/cobol/project-config.md`](../../../design/cobol/project-config.md), [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md)), and the idea backlog in [`design/cobol/feature-ideas.md`](../../../design/cobol/feature-ideas.md)
 - `tools/` (shared by every language) -- `okf_check.py` (OKF claims vs. code, run by the pre-commit hook), `okf_staleness_check.py` with `okf_maps/cobol.py` (which OKF file a source file maps to), `mypy_ratchet.py`
 - `scripts/cobol/` -- `validate_io_coverage.py`
 - `tools/cobol/` -- IO catalog, IO coverage, metrics and perf-threshold utilities

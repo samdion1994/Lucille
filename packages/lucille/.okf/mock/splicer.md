@@ -202,7 +202,7 @@ WHEN/ELSE words that are not COBOL block words — `_exec_range` /
 `annotate_nested_sites` then stamps every nested `BoundarySite` with either
 a validated `.span` or a precise `.unspliceable_reason` string (fail
 closed) — see the spliceability rules in
-[design/mock/2026-07-05-nested-mock-targets-design.md](../../design/mock/2026-07-05-nested-mock-targets-design.md).
+the 2026-07-05 nested-mock-targets design note (removed).
 Key preconditions checked there: no ancestor is itself a boundary
 statement, it owns its start
 line (own-verb terminators like END-CALL/END-READ are exempt — they
@@ -255,7 +255,7 @@ Unlike `build_site_dispatch`, `WHEN OTHER` is NOT an error trap here: a
 case that doesn't mock the target must run the real code. Soundness
 (target entered exclusively via PERFORM through its own header) is the
 refusal gate's job -- see [analysis](analysis.md) and
-design/mock/2026-07-20-paragraph-section-mocks-design.md.
+the 2026-07-20 paragraph-section-mocks design note (removed).
 
 # Dispatch and Trap Generation (injector.py)
 
@@ -303,7 +303,7 @@ WORKING-STORAGE target to write into (`refusal.check_test_case`'s
 ever reached if the `.cut` file used `FILE-STATUS IS` sugar against such a
 file, or -- see below -- a `MOCK READ ... ROWS` directive with no
 `TERMINAL` group targets one). See
-`design/mock/2026-07-20-before-blocks-and-file-status-design.md`.
+the 2026-07-20 before-blocks-and-file-status design note (removed).
 
 **`CAPTURE ARG` resolution.** For a matched `CALL`/`DYNCALL` directive
 with `directive.captures`, `build_site_dispatch` emits one `MOVE
@@ -334,7 +334,7 @@ for a numeric one, refused for X/N/G-prefixed) -- before 2026-09-28 it
 mirrored a same-named item's layout (`"ABC"` into `PIC 9(2)` read back
 `BC`) or refused as "not a uniquely-named data item". Emitted before
 `directive.body_lines`, in declared order. See [dsl](dsl.md)'s `CAPTURE
-ARG` grammar section and design/mock/2026-08-11-argument-capture-design.md.
+ARG` grammar section and the 2026-08-11 argument-capture design note (removed).
 
 The *target* half of the same feature lives in its own module,
 `splicer/captures.py` (2026-09-04), because it runs at static-check time
@@ -631,7 +631,7 @@ the declarations each real program gets, plus a **local**
 `UT-MOCK-STATUS` (shared, a callee's mock would overwrite the caller's
 outcome mid-dispatch); `instrument_real_program` splices a real program
 with the full suite and registry; `cancel_lines` adds `CANCEL "X"` to
-the WORKING-STORAGE reset. Design: [design/mock/2026-11-01-real-call-integration-design.md](../../design/mock/2026-11-01-real-call-integration-design.md).
+the WORKING-STORAGE reset. Design: the 2026-11-01 real-call-integration design note (removed).
 
 A **dynamic** CALL site (2026-11-02): `real_dynamic_routes(site, suite)`
 lists (program, case ids) of every USE REAL CALL in force, and
@@ -642,7 +642,7 @@ the reference as the CALL writes it (lucille cobol's
 `called_program_reference` metadata: `WS-TAB ( WS-I )`, `WS-PGM OF
 WS-GRP`), the bare key only when there is none (2026-11-05; the bare name
 of a table tested its first entry). Design:
-[design/mock/2026-11-02-real-dynamic-call-design.md](../../design/mock/2026-11-02-real-dynamic-call-design.md).
+the 2026-11-02 real-dynamic-call design note (removed).
 
 # Orchestration and Ordering Invariant (orchestrator.py)
 
@@ -739,7 +739,7 @@ width.
 
 # BEFORE-ALL state snapshot (snapshot.py)
 
-2026-10-10, suite hooks (`design/mock/2026-10-10-suite-hooks-design.md`). When
+2026-10-10, suite hooks (the 2026-10-10 suite-hooks design note (removed)). When
 a `.cut` has `BEFORE-ALL` steps, every case must start from the state
 they leave, not from the reset. `plan_snapshot(program, linkage_items)`
 covers exactly the items `reset.py` covers (top-level WORKING-STORAGE /
@@ -984,7 +984,7 @@ The LINKAGE SECTION storage that entry's `USING` would bind is therefore
 never allocated, and any reference to it from code reachable off the
 default entry dereferences unbound memory — verified against the real
 GnuCOBOL toolchain: SIGSEGV, exit 139. See
-[design/mock/2026-07-08-ims-linkage-support-design.md](../../design/mock/2026-07-08-ims-linkage-support-design.md).
+the 2026-07-08 ims-linkage-support design note (removed).
 
 `analysis.linkage.linkage_plan(program)` detects the shape (`None` for an
 ordinary CALL-only program: an absent/empty LINKAGE SECTION -- `ENTRY`
@@ -992,7 +992,7 @@ statements are optional, generalized 2026-08-27 to cover the idiomatic CICS
 `LINKAGE SECTION. 01 DFHCOMMAREA. ...` / `PROCEDURE DIVISION.` shape with no
 `ENTRY` at all, since the IMS design's own finding 2 already proved the
 storage is unbound regardless of `ENTRY`'s presence -- see
-design/mock/2026-08-27-cics-eib-linkage-support-design.md Part 1).
+the 2026-08-27 cics-eib-linkage-support design note (removed) Part 1).
 `refusal.check_linkage_layout(program, lines)` gates it
 with three guardrails, refusing `UNSUPPORTED_LINKAGE_LAYOUT` rather than
 guessing when any fails: the default entry's header must be delimitable
@@ -1247,7 +1247,7 @@ so a program referencing `EIBCALEN`/`EIBAID`/etc. from ordinary COBOL
 splices away whole) has no declaration for those names anywhere lucille mock's
 pipeline ever sees -- an undeclared-data-name `cobc` compile error, not the
 IMS case's runtime SIGSEGV. See
-design/mock/2026-08-27-cics-eib-linkage-support-design.md.
+the 2026-08-27 cics-eib-linkage-support design note (removed).
 
 `analysis.cics_eib.cics_eib_plan(program, lines, suite_lines=None)` detects
 the shape (`None` when no EIB/DIB name is referenced anywhere in `lines` or
@@ -1322,9 +1322,7 @@ logic today is the unrelated `PARSE_WARNING` gate in `check_whole_program`,
 triggered by lucille.cobol's own dropped-clause warning -- pinned by
 regression tests in `refusal/test_whole_program.py`/`test_terminator_support.py` so a
 future lucille.cobol fix that silences the warning without also fixing
-`perform_type` tagging fails loudly instead of reopening this silently.
-See `design/mock/2026-07-08-goback-stop-run-support-design.md`'s "Out of scope"
-section for the full writeup),
+`perform_type` tagging fails loudly instead of reopening this silently),
 never a `GO TO` target anywhere in the program
 (`refusal._go_to_targets`), and, for a `SECTION` member, entered in
 only one way (`refusal._section_member_modes`, 2026-10-27): inside a
@@ -1334,8 +1332,8 @@ PERFORMed only by its own name it leaves with `EXIT PARAGRAPH`
 (`TerminatorPlan.exit_kind`, and `chain_exit_kinds` for a chain PERFORM
 held in a section-mode member). A member entered both ways, inside a
 THRU range, or a GO TO target is refused — see
-`design/mock/2026-10-27-section-member-terminators-design.md` (which extends
-`design/mock/2026-07-10-section-scoped-terminator-support-design.md`). Safe
+the 2026-10-27 section-member-terminators design note (removed) (which extends
+the 2026-07-10 section-scoped-terminator-support design note (removed)). Safe
 terminators
 are replaced with `MOVE "Y" TO UT-EARLY-EXIT` + `EXIT PARAGRAPH`
 (`injector.build_terminator_neutralization`); every intermediate
@@ -1365,7 +1363,7 @@ once the flag has propagated back via ordinary, unmodified `PERFORM`
 returns. An earlier design (`GO TO` redirect into a `PERFORM ... THRU
 ...` range) was proven unsound by a verification spike and replaced
 before any of it shipped -- see
-[design/mock/2026-07-08-goback-stop-run-support-design.md](../../design/mock/2026-07-08-goback-stop-run-support-design.md).
+the 2026-07-08 goback-stop-run-support design note (removed).
 
 **Terminators that end the main line (2026-11-02, `TerminatorPlan.exit_kind`
 "PROGRAM").** A case PERFORMing THRU the program's last paragraph
@@ -1476,10 +1474,8 @@ instead of running them on the early-exit path.
 
 # GO-TO-to-EXIT-PARAGRAPH Simplification
 
-**STATUS: implemented, not yet verified against real GnuCOBOL** -- see
-[design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md](../../design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md)'s
-Status note before trusting this in production; the Docker-required
-integration fixture that would confirm it has not been run.
+**STATUS: implemented, not yet verified against real GnuCOBOL** -- the
+Docker-required integration fixture that would confirm it has not been run.
 
 `refusal.find_goto_exit_plans(program, scope_map, lines)` is whole-program
 and unconditional on any test case (like `NESTED_EXEC`'s reasoning, but
@@ -1491,7 +1487,7 @@ END-IF ... MAIN-EXIT. EXIT.` -- a `GO TO` into a paragraph whose entire
 body is one bare `EXIT.` (`refusal._is_exit_only_paragraph`). Rather than
 trying to fix the *target* paragraph's return machinery the way the two
 rejected candidates in
-[design/mock/2026-07-10-goto-reachable-terminators-design.md](../../design/mock/2026-07-10-goto-reachable-terminators-design.md)
+the 2026-07-10 goto-reachable-terminators design note (removed)
 did, this splices the `GO TO` **itself**, at its own call site, into
 `EXIT PARAGRAPH`/`EXIT SECTION` -- control never physically transfers to
 the target at runtime, so the "was this paragraph ever entered via GO TO"
@@ -1548,9 +1544,7 @@ left draft:**
 The same review also caught a fourth `find_terminator_plans` call site
 (`mutation/runner.py`, backing `lu mock mutate`) that was never wired
 up to compute or pass `goto_exit_plans` -- fixed the same way as
-`run`/`debug`/`export`. See
-`design/mock/2026-08-17-goto-exit-paragraph-simplification-design.md`'s
-"Revision note 2" for the full account.
+`run`/`debug`/`export`.
 
 **Span computation is the load-bearing detail, and the first
 implementation got it wrong** (caught by actually running `lucille
@@ -1903,7 +1897,7 @@ builds the `record_targets` dict the CLI passes in — see
 [analysis](analysis.md) — and `lucille.mock.report.record_rewrite` is what
 turns the recorded `__LUCILLE__ RECORD` lines back into a rewritten
 `.cut` file after the run — see [report](report.md). Full design:
-design/mock/2026-08-04-record-expectations-design.md.
+the 2026-08-04 record-expectations design note (removed).
 
 # See Also
 

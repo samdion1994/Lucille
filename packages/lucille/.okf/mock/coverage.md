@@ -138,7 +138,7 @@ replace one line with a multi-line mock body anywhere in the file.
 Remapping back to original line numbers needs a line-provenance map
 threaded through the whole splicer (`orchestrator.py`, `driver.py`,
 `linkage.py`, `sqlca.py`) — named as a v2 follow-up in
-`design/mock/2026-07-17-coverage-reporting-design.md`, not built.
+the 2026-07-17 coverage-reporting design note (removed), not built.
 
 **A fully-branch-covering suite still won't read near 100% (structural,
 not a suite-authoring gap).** The splicer emits one shared `EVALUATE
@@ -202,7 +202,7 @@ load-module suite are measured under their own program id. JSON version 1:
 `TRACE_BYTE_CAP` and only its start was measured, so what ran after the cut
 reads as never run; additive, so still version 1) and `programs[]` with
 `paragraphs`, `branches`, `statements`. Design:
-[design/mock/2026-11-06-branch-coverage-design.md](../../design/mock/2026-11-06-branch-coverage-design.md).
+the 2026-11-06 branch-coverage design note (removed).
 
 **Unreachable points (2026-11-07).** `report/unreachable.classify(ast,
 points, suite)` (called by `_write_branch_coverage` for the program under
