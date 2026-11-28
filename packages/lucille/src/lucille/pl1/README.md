@@ -37,13 +37,12 @@ lu pl1 --indent 4 parse prog.pli   # JSON indentation
 ## Commands
 
 ```bash
-# Tests
-pytest
-pytest --cov=lucille.pl1 --cov-report=term-missing
+# From packages/lucille
+pytest tests/pl1 -n auto --no-cov
 
 # Lint / format / type-check
-ruff check . && black .
-mypy src/lucille/pl1/
+ruff check . && ruff format --check .
+python tools/mypy_ratchet.py
 ```
 
 ## Documentation

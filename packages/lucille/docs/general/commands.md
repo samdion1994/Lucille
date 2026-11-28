@@ -37,15 +37,25 @@ Which command answers which question:
 Shows which `lucille.toml` the current folder uses and the settings read from it.
 
 ```bash
-cd examples/cobol/config
+cd tests/cobol/eval/shop
 lu config
 ```
 
 **Output:**
 
 ```text
-Config file: packages/lucille/pyproject.toml
+Config file: tests/cobol/eval/shop/lucille.toml
 Schema version: 1
+
+[cobol.project]
+  copybook_path:
+    - tests/cobol/eval/shop/orders/copy
+    - tests/cobol/eval/shop/enterprise/copybooks  (not an existing directory)
+    - tests/cobol/eval/shop/legacy/copy  (not an existing directory)
+  dialect: ibm-enterprise
+  extensions:
+    - .cbl
+    - .CBL
 ```
 
 ## `lu config migrate`
@@ -111,10 +121,6 @@ SENFLD against the DBD, `KEYLEN=`, `PROCSEQ=` indexes, logical and index DBD
 sources, and what each ACBGEN `BUILD` builds (`--strict` exits 1 on any finding):
 
 ```bash
-lu defs --link tests/defs/samples/ims/*.dbd tests/defs/samples/ims/ORDPSB.psb tests/defs/samples/ims/ACBGEN.acb
-```
-
-```bash
 lu defs tests/defs/samples/BANKCSD.csd
 ```
 
@@ -155,6 +161,42 @@ DEFINE TRANSACTION(ACUP) GROUP(BANKGRP) PROGRAM(ACCTUPD)
       "group": "BANKGRP",
       "description": "Account update",
 ...
+```
+
+With `--link`, it cross-checks IMS DBDs, PSBs and ACBGEN control statements:
+
+```bash
+lu defs --link tests/defs/samples/ims/*.dbd tests/defs/samples/ims/ORDPSB.psb tests/defs/samples/ims/ACBGEN.acb
+```
+
+**Output:**
+
+```json
+{
+  "source_files": [
+    "tests/defs/samples/ims/ORDCUSX.dbd",
+    "tests/defs/samples/ims/ORDDB.dbd",
+...
+  ],
+  "kind": "IMS",
+  "databases": [
+    {
+      "name": "ORDCUSX",
+      "organization": "INDEX",
+      "references": ["ORDDB"],
+      "used_by_psbs": ["ORDPSB"]
+    },
+...
+  ],
+  "psbs": [
+    {
+      "name": "ORDPSB",
+      "pcb_databases": ["ORDDB", "ORDLDB"],
+      "databases": ["ORDCUSX", "ORDDB", "ORDIX", "ORDLDB", "PARTDB"]
+    }
+  ],
+  "findings": []
+}
 ```
 
 ## `lu ask`
@@ -213,7 +255,7 @@ database: oraclemix.db
 
 ## `lu floorplan`
 
-Draws an interactive map of a checkout: programs, copybooks, jobs and definitions grouped into parts, the calls, includes and job steps between them, and the tables, datasets and IMS databases they use. The page is self-contained; open it in a browser. Without `--out` the map goes to `<repo>/floorplan/`.
+Draws an interactive map of a checkout: programs, copybooks, jobs and definitions grouped into parts, the calls, includes and job steps between them, and the tables, datasets and IMS databases they use. The self-contained page is built on the [floorplan](https://github.com/haydenschmitty/floorplan) viewer (MIT); open it in a browser. Without `--out` the map goes to `<repo>/floorplan/`.
 
 ```bash
 lu floorplan build examples/mock/oraclemix/src --out /tmp/oraclemix-map --no-progress

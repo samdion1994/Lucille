@@ -59,28 +59,59 @@ lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 Finds paragraphs and sections that nothing can reach.
 
 ```bash
-lu cobol analyze dead-code tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze dead-code tests/cobol/eval/shop/orders/ORDPOST.cbl --copybook-path tests/cobol/eval/shop/orders/copy
 ```
 
-**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), lines 27-29:
+**Input:** [`tests/cobol/eval/shop/orders/ORDPOST.cbl`](../../tests/cobol/eval/shop/orders/ORDPOST.cbl), lines 54-58:
 
 ```cobol
-       PROCEDURE DIVISION.
-       MAIN-PARA.
-           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+       9000-OLD-RECALC.
+           COMPUTE WS-FEE = ORD-AMT * WS-OLD-RATE.
+       9100-OLD-AUDIT.
+           MOVE 'Y' TO WS-AUDIT-FLAG
+           DISPLAY 'AUDIT ' ORD-ID.
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
-  "dead_code": [],
+  "source_file": "tests/cobol/eval/shop/orders/ORDPOST.cbl",
+  "program_id": "ORDPOST",
+  "dead_code": [
+    {
+      "name": "9000-OLD-RECALC",
+      "type": "PARAGRAPH",
+      "location": {
+        "line": 84,
+        "column": 1,
+        "length": 1
+      },
+      "origin": {
+        "file": "tests/cobol/eval/shop/orders/ORDPOST.cbl",
+        "line": 54
+      },
+      "location_basis": "expanded"
+    },
+    {
+      "name": "9100-OLD-AUDIT",
+      "type": "PARAGRAPH",
+      "location": {
+        "line": 86,
+        "column": 1,
+        "length": 1
+      },
+      "origin": {
+        "file": "tests/cobol/eval/shop/orders/ORDPOST.cbl",
+        "line": 56
+      },
+      "location_basis": "expanded"
+    }
+  ],
   "summary": {
-    "total_procedures": 1,
-    "referenced_procedures": 1,
-    "dead_procedures": 0
+    "total_procedures": 6,
+    "referenced_procedures": 4,
+    "dead_procedures": 2
   },
   "caveats": []
 }
@@ -272,58 +303,80 @@ lu cobol analyze redundancy tests/cobol/samples/lineage/WRITER.cbl
 Checks that files are opened before they are read or written, and closed afterwards.
 
 ```bash
-lu cobol analyze io-sequence tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze io-sequence tests/cobol/samples/io/negative/test_invalid_io.cob
 ```
 
-**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 29:
+**Input:** [`tests/cobol/samples/io/negative/test_invalid_io.cob`](../../tests/cobol/samples/io/negative/test_invalid_io.cob), lines 20-29:
 
 ```cobol
-           OPEN INPUT IN-FILE OUTPUT OUT-FILE
-```
-
-**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 46:
-
-```cobol
-           CLOSE IN-FILE OUT-FILE
+           OPEN INPUT BAD-FILE.
+...
+           DELETE BAD-FILE
+               INVALID KEY DISPLAY 'Sequential DELETE with INVALID KEY unsupported'
+           END-DELETE.
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
-  "has_violations": false,
-  "violation_count": 0,
-  "violations": [],
+  "source_file": "tests/cobol/samples/io/negative/test_invalid_io.cob",
+  "program_id": "TEST-NEGATIVE-IO",
+  "has_violations": true,
+  "violation_count": 1,
+  "violations": [
+    {
+      "kind": "DELETE_WRONG_MODE",
+      "file_name": "BAD-FILE",
+      "location": {
+        "line": 27,
+        "column": 5
+      },
+      "message": "DELETE on file 'BAD-FILE' opened INPUT, which does not allow it (file status 49)"
+    }
+  ],
   "caveats": []
 }
 ```
 
 ## `lu cobol analyze dynamic-calls`
 
-Lists every `CALL` and says whether the target is a literal or a variable.
+Lists every `CALL` and says whether the target is a literal or a variable (with its possible values).
 
 ```bash
-lu cobol analyze dynamic-calls tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze dynamic-calls examples/mock/raterte/RATERTE.cbl
 ```
 
-**Input:** [`tests/cobol/samples/lineage/WRITER.cbl`](../../tests/cobol/samples/lineage/WRITER.cbl), line 40:
+**Input:** [`examples/mock/raterte/RATERTE.cbl`](../../examples/mock/raterte/RATERTE.cbl), lines 15-26:
 
 ```cobol
-           CALL 'SUBPGM' USING WS-REC WS-FEE
+           CALL WS-PGM-NAME USING WS-BALANCE WS-RATE
+...
+           EVALUATE WS-ACCT-TIER
+               WHEN "STD"
+                   MOVE "STDRATE" TO WS-PGM-NAME
+               WHEN "PRM"
+                   MOVE "PRMRATE" TO WS-PGM-NAME
+               WHEN "VIP"
+                   MOVE "VIPRATE" TO WS-PGM-NAME
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
+  "source_file": "examples/mock/raterte/RATERTE.cbl",
+  "program_id": "RATERTE",
   "calls": [
     {
-      "called_program": "SUBPGM",
-      "is_dynamic": false
+      "called_program": "WS-PGM-NAME",
+      "is_dynamic": true,
+      "possible_values": [
+        " ",
+        "PRMRATE",
+        "STDRATE",
+        "VIPRATE"
+      ]
     }
   ],
   "caveats": []
@@ -332,27 +385,57 @@ lu cobol analyze dynamic-calls tests/cobol/samples/lineage/WRITER.cbl
 
 ## `lu cobol analyze language-env`
 
-Reports use of IBM Language Environment services (`CEE...` calls).
+Reports use of IBM Language Environment services (`CEE...` calls) and intrinsic functions.
 
 ```bash
-lu cobol analyze language-env tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze language-env tests/cobol/samples/enterprise/LESERV.cbl
+```
+
+**Input:** [`tests/cobol/samples/enterprise/LESERV.cbl`](../../tests/cobol/samples/enterprise/LESERV.cbl), lines 52-61:
+
+```cobol
+           CALL 'CEEHDLR' USING HANDLER-ROUTINE HANDLER-TOKEN
+                                FEEDBACK-CODE
+...
+           CALL 'CEEDAYS' USING CHAR-DATE PICTURE-STRING LILIAN-DATE
+                                FEEDBACK-CODE
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
-  "uses_intrinsic_functions": false,
-  "uses_language_environment": false,
-  "unique_functions": [],
-  "unique_services": [],
-  "service_categories": [],
-  "intrinsic_usages": [],
-  "le_service_calls": [],
-  "caveats": []
-}
+  "source_file": "tests/cobol/samples/enterprise/LESERV.cbl",
+  "program_id": "LESERV",
+  "uses_intrinsic_functions": true,
+  "uses_language_environment": true,
+  "unique_functions": [
+    "CURRENT-DATE",
+    "INTEGER-OF-DATE",
+    "LENGTH",
+    "MOD",
+    "TEST-DATE-YYYYMMDD",
+    "TRIM",
+    "UPPER-CASE"
+  ],
+  "unique_services": [
+    "CEE3ABD",
+    "CEEDATE",
+    "CEEDAYS",
+    "CEEFRST",
+    "CEEGMT",
+    "CEEGTST",
+    "CEEHDLR",
+    "CEEHDLU",
+    "CEEMOUT"
+  ],
+  "service_categories": [
+    "condition",
+    "datetime",
+    "runtime",
+    "storage"
+  ],
+...
 ```
 
 ## `lu cobol analyze ims-dli`
@@ -360,22 +443,39 @@ lu cobol analyze language-env tests/cobol/samples/lineage/WRITER.cbl
 Reports IMS DL/I database calls (`CBLTDLI`, `EXEC DLI`) in a program.
 
 ```bash
-lu cobol analyze ims-dli tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze ims-dli tests/cobol/samples/enterprise/IMSMPP.cbl
+```
+
+**Input:** [`tests/cobol/samples/enterprise/IMSMPP.cbl`](../../tests/cobol/samples/enterprise/IMSMPP.cbl), lines 69-83:
+
+```cobol
+               CALL 'CBLTDLI' USING DLI-GU IO-PCB INPUT-MESSAGE
+...
+           CALL 'CBLTDLI' USING DLI-GU ACCT-PCB ACCT-SEGMENT ACCT-SSA
 ```
 
 **Output:**
 
 ```json
 {
-  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
-  "program_id": "WRITER",
-  "is_ims_program": false,
+  "source_file": "tests/cobol/samples/enterprise/IMSMPP.cbl",
+  "program_id": "IMSMPP",
+  "is_ims_program": true,
   "entry_points": [],
-  "dli_call_count": 0,
-  "all_segments": [],
-  "dli_calls": [],
-  "caveats": []
-}
+  "dli_call_count": 7,
+  "all_segments": [
+    "ACCTSEG"
+  ],
+  "dli_calls": [
+    {
+      "interface": "CBLTDLI",
+      "function_code": "GU",
+      "function_code_var": "DLI-GU",
+      "pcb_name": "IO-PCB",
+      "io_area_name": "INPUT-MESSAGE",
+      "ssa_names": [],
+      "segment_names": [],
+...
 ```
 
 ## `lu cobol analyze data-items`
@@ -606,23 +706,28 @@ lu cobol analyze lineage tests/cobol/samples/lineage/WRITER.cbl --field WS-FEE
   "datasets": [],
   "hits": [
     {
-      "program": null,
-      "field": "ACCOUNT.BALANCE",
-      "node_kind": "table",
-      "derived": true,
-      "confidence": "opaque",
+      "program": "WRITER",
+      "field": "OUT-REC.OUT-FEE",
+      "node_kind": "item",
+      "derived": false,
+      "confidence": "exact",
       "path": [
         {
           "program": "WRITER",
-          "node": "call:SUBPGM#2@0+7",
-          "kind": "call",
-          "line": 40,
+          "node": "OUT-REC.OUT-FEE",
+          "kind": "move",
+          "line": 38,
+          "statement": "MOVE",
+          "confidence": "exact"
+        }
+      ]
+    },
 ...
 ```
 
 ## `lu cobol analyze diff`
 
-Compares two versions of a program by behaviour: what changed, not which lines moved.
+Compares two versions of a program (here, `WRITER.cbl` and `READER.cbl`) by behaviour: what changed, not which lines moved.
 
 ```bash
 lu cobol analyze diff tests/cobol/samples/lineage/WRITER.cbl tests/cobol/samples/lineage/READER.cbl

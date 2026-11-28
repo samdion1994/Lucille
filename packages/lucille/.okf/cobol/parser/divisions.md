@@ -391,8 +391,7 @@ a warning, harness META-C2). Regression cases:
 - The pattern loop collects symbol tokens including `DIVIDE_OP` / `MULTIPLY_OP`
   (what `/` and `*` lex to) -- not the `DIVIDE` / `MULTIPLY` *statement* token
   types, which would stop `PIC 99/99/99` at `"99"` and `PIC $***,**9.99` at `"$"`
-  and spawn phantom level-99 items (audit finding M16, recorded in
-  `design/cobol/CHANGELOG.md`).
+  and spawn phantom level-99 items (audit finding M16).
 - It stops at `_PICTURE_TERMINATOR_KEYWORDS` (report clause words, `VOLATILE`,
   `BYTE-LENGTH`, `DYNAMIC`, `OBJECT`, `NATIONAL`, `UTF-8`, ...) and at a word that sits on the pattern's line
   *after a gap* (`_follows_gap`, column arithmetic on the previous pattern

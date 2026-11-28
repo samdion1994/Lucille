@@ -7,9 +7,7 @@ records: designs, audits and sweeps, each true on the day it was written.
 The table below gives each doc's **current** status, checked against the
 code on 2026-11-07. Where it disagrees with a doc's own `Status:` line,
 the table is right. Many designs still say "proposed" for features that
-have since shipped. Implementation plans for shipped work are in
-[`archive/plans/`](archive/plans/), and superseded designs are in
-[`archive/`](archive/).
+have since shipped.
 
 When you add a design, add a row here. When it ships, or is superseded,
 update the row instead of editing the old doc's header.
@@ -70,9 +68,6 @@ update the row instead of editing the old doc's header.
 | [2026-11-06-branch-coverage-design](2026-11-06-branch-coverage-design.md) | `run --branch-coverage` | implemented |
 | [2026-11-06-real-files-and-job-runs-design](2026-11-06-real-files-and-job-runs-design.md) | `USE REAL FILE`, `job` | implemented |
 | [2026-11-26-floorplan-mock-picker-design](2026-11-26-floorplan-mock-picker-design.md) | `lu mock dependencies`, `generate --real-file`, the floorplan's "Unit test with mocks" panel | implemented (2026-11-26) |
-| [superpowers/specs/2026-08-11-lucille-mock-ai-skills-design](superpowers/specs/2026-08-11-mockymock-ai-skills-design.md) | Packaged AI skills | implemented |
-| [superpowers/specs/2026-08-16-scenario-generation-skill-design](superpowers/specs/2026-08-16-scenario-generation-skill-design.md) | Scenario-generation skill | implemented |
-| [archive/2026-07-29-integration-testing-direction-design](archive/2026-07-29-integration-testing-direction-design.md) | REAL-boundary direction | superseded by the 2026-11-01 real-call and 2026-11-06 real-files designs |
 
 ## Open work named by these docs
 
@@ -81,25 +76,6 @@ These are the only gaps left in the designs above:
 - A branch arm whose first statement shares its line (`ELSE MOVE ...`),
   or that has no statement, gets no generated reach check
   (scenario-branch-verification).
-
-## Audits, sweeps, reviews
-
-Point-in-time records, newest first. Each later audit re-checks the
-previous one's findings.
-
-| doc | kind |
-|---|---|
-| [2026-11-06-tech-debt-audit](2026-11-06-tech-debt-audit.md) | tech-debt audit (and the remediation that followed) |
-| [2026-09-21-cobol-testing-usability-design](2026-09-21-cobol-testing-usability-design.md) | first-ten-minutes usability review |
-| [2026-09-16-project-audit](2026-09-16-project-audit.md) | project audit |
-| [2026-09-05-project-deep-audit](2026-09-05-project-deep-audit.md) | deep audit |
-| [2026-08-12-framework-audit](2026-08-12-framework-audit.md) | framework audit |
-| [2026-08-10-framework-audit-and-roadmap](2026-08-10-framework-audit-and-roadmap.md) | audit and roadmap |
-| [2026-08-01-silent-gaps-audit-followup](2026-08-01-silent-gaps-audit-followup.md) | silent-gaps follow-up |
-| [2026-07-08-cobol-parser-corpus-sweep](2026-07-08-cobol-parser-corpus-sweep.md) | lu cobol corpus sweep |
-| [corpus-sweep-report](corpus-sweep-report.md) | corpus sweep output |
-| [2026-07-07-audit-report](2026-07-07-audit-report.md) | audit |
-| [2026-07-06-real-world-readiness-audit](2026-07-06-real-world-readiness-audit.md) | readiness audit |
 
 ## Reference
 

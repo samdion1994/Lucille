@@ -4,8 +4,7 @@
 `generate_with_scenarios`, and their `_from_file` counterparts) — backs the
 `lu cobol generate fixtures` CLI subcommand.
 **Consumed by:** lucille mock's `generate --with-data` (Phase 8 of the
-`gen-fixtures` program-scoped test-data initiative; see
-[`design/cobol/plans/2026-08-02-program-data-generation-design.md`](plans/2026-08-02-program-data-generation-design.md)).
+`gen-fixtures` program-scoped test-data initiative).
 **Current `bundle_version`:** `2` (since 2026-11-11: each distinct fixture is written once, in the top-level `fixtures` table, and a scenario lists fixture ids). `FixtureBundle.to_dict(bundle_version=1)`, `to_json(bundle_version=1)` and `gen-fixtures --bundle-version 1` still write the version 1 shape, and `expand_shared_fixtures(bundle_dict)` turns a version 2 dict into it.
 
 This is hand-written prose, not a JSON-Schema document — the repo has a
@@ -646,7 +645,3 @@ interesting unseeded run is always replayable after the fact.
   / `domains.py` (Phase 4, produce the witnesses scenarios pin), and
   `ConstantFolder` (Phase 7, produces `field_equals` expectations).
 * [`.okf/cobol/cli.md`](../../.okf/cobol/cli.md) — the `gen-fixtures` CLI subcommand's flags.
-* [`design/cobol/plans/2026-08-02-program-data-generation-design.md`](plans/2026-08-02-program-data-generation-design.md)
-  and
-  [`design/cobol/plans/2026-08-02-program-data-generation-implementation.md`](plans/2026-08-02-program-data-generation-implementation.md)
-  — the full 9-phase plan this bundle is Phase 3/5/6/7's deliverable of.

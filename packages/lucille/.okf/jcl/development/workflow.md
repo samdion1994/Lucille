@@ -65,7 +65,7 @@ The pre-commit hook (`.githooks/pre-commit` → `tools/okf_staleness_check.py`, 
 
 # Documentation Conventions
 
-`.okf/jcl/` is the only documentation tree for lucille.jcl. Reference pages (`core/`, `api/`, `advanced/`, `integration/`, `development/invariants.md`) describe **current** behaviour in the present tense, with at most an issue number (`#123`) as a pointer; what changed and when goes in the commit message (`.okf/jcl/log.md` is a closed archive since 2026-11-25). Release notes go in `packages/lucille/CHANGELOG.md` (written by release-please); `design/jcl/CHANGELOG.md` is the history of the old jcl-parser releases. Keep invariant counts in `src/lucille/jcl/CLAUDE.md`, `development/index.md` and `development/invariants.md` in step, and refresh the module inventory's line counts below when a module grows or shrinks noticeably.
+`.okf/jcl/` is the only documentation tree for lucille.jcl. Reference pages (`core/`, `api/`, `advanced/`, `integration/`, `development/invariants.md`) describe **current** behaviour in the present tense, with at most an issue number (`#123`) as a pointer; what changed and when goes in the commit message (`.okf/jcl/log.md` is a closed archive since 2026-11-25). Release notes go in `packages/lucille/CHANGELOG.md` (written by release-please). Keep invariant counts in `src/lucille/jcl/CLAUDE.md`, `development/index.md` and `development/invariants.md` in step, and refresh the module inventory's line counts below when a module grows or shrinks noticeably.
 
 # Backend
 

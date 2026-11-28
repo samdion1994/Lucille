@@ -79,7 +79,7 @@ For the whole picture (setting up Claude Code with both plugins and their
 hooks, Cursor, Copilot and Codex through `lu mcp`, which command an
 agent should run for which question, workflows, and benchmark results), see
 the guide [Using AI coding agents with lu cobol, lu jcl and
-mocky-mock](https://github.com/Landparty/lucille/blob/main/docs/ai-agents.md).
+mocky-mock](../../../design/cobol/ai-agents.md).
 
 lu mock ships four [Claude Code](https://claude.com/claude-code) skills,
 also packaged as the `cobol-testing` plugin:

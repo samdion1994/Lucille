@@ -67,13 +67,42 @@ lu jcl analyze steps examples/jcl/lineage/FEEJOB.jcl
 Lists the procedures (`PROC`) defined inline in a job.
 
 ```bash
-lu jcl analyze procs examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze procs tests/cobol/samples/jcl/payproc.jcl
+```
+
+**Input:** [`tests/cobol/samples/jcl/payproc.jcl`](../../tests/cobol/samples/jcl/payproc.jcl), lines 5-16:
+
+```jcl
+//PAYPROC  PROC HLQ=TEST.PAY,MEMBER=DEFAULT,SOUT=*
+//EXTRACT  EXEC PGM=PAYEXTR,PARM='&MEMBER'
+//PAYMAST  DD DSN=&HLQ..MASTER,DISP=SHR
+//PAYEXT   DD DSN=&&PAYWORK,DISP=(NEW,PASS),
+//            UNIT=SYSDA,SPACE=(CYL,(5,5)),
+//            DCB=(RECFM=FB,LRECL=120,BLKSIZE=12000)
+//SYSPRINT DD SYSOUT=&SOUT
+//REPORT   EXEC PGM=PAYRPT
+//PAYEXT   DD DSN=&&PAYWORK,DISP=(OLD,DELETE)
+//PAYRPT   DD SYSOUT=&SOUT
+//SYSPRINT DD SYSOUT=&SOUT
+//         PEND
 ```
 
 **Output:**
 
 ```text
-(no inline procedures)
+PROC: PAYPROC  [inline]
+  HLQ=TEST.PAY
+  MEMBER=DEFAULT
+  SOUT=*
+  Steps: 2
+    EXTRACT  PGM=PAYEXTR
+      PAYMAST      &HLQ..MASTER  DISP=SHR
+      PAYEXT       &&PAYWORK  DISP=(NEW,PASS)
+      SYSPRINT     SYSOUT=&SOUT
+    REPORT  PGM=PAYRPT
+      PAYEXT       &&PAYWORK  DISP=(OLD,DELETE)
+      PAYRPT       SYSOUT=&SOUT
+      SYSPRINT     SYSOUT=&SOUT
 ```
 
 ## `lu jcl analyze detect`
@@ -157,13 +186,28 @@ PROD.TRAN.DAILY(0)
 Finds SQL statements run by the job (for example by `DSNTEP2` or `IKJEFT01`).
 
 ```bash
-lu jcl analyze sql examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze sql examples/mock/oraclemix/src/DB2JOB.jcl
+```
+
+**Input:** [`examples/mock/oraclemix/src/DB2JOB.jcl`](../../examples/mock/oraclemix/src/DB2JOB.jcl), lines 1-10:
+
+```jcl
+//DB2JOB   JOB (ACCT),'DB2 REPORT',CLASS=A,MSGCLASS=X
+//RUNRPT   EXEC PGM=IKJEFT01,DYNAMNBR=20
+//STEPLIB  DD DSN=DSN.SDSNLOAD,DISP=SHR
+//RPTOUT   DD SYSOUT=*
+//SYSTSPRT DD SYSOUT=*
+//SYSTSIN  DD *
+  DSN SYSTEM(DB2P)
+  RUN PROGRAM(DB2RPT) PLAN(DB2RPTP) LIB('PROD.LOADLIB')
+  END
+/*
 ```
 
 **Output:**
 
 ```text
-(no SQL detected)
+  RUNRPT       PGM=IKJEFT01 [DB2 program]
 ```
 
 ## `lu jcl analyze utilities`
@@ -201,13 +245,34 @@ lu jcl analyze utilities examples/jcl/lineage/FEEJOB.jcl
 Shows the return-code paths through a job (`COND`, `IF`/`THEN`) and reports steps that can never run.
 
 ```bash
-lu jcl analyze paths examples/jcl/lineage/FEEJOB.jcl
+lu jcl analyze paths tests/jcl/fixtures/sample_jcl/conditional_if_then_else.jcl
+```
+
+**Input:** [`tests/jcl/fixtures/sample_jcl/conditional_if_then_else.jcl`](../../tests/jcl/fixtures/sample_jcl/conditional_if_then_else.jcl), lines 5-19:
+
+```jcl
+//  SET VAR1=10
+//  SET VAR2=20
+//  SET ENV='TEST'
+...
+//  IF &VAR1 > &VAR2 THEN
+//    SET BIGGER='VAR1'
+//  ELSE
+//    SET BIGGER='VAR2'
+//  ENDIF
 ```
 
 **Output:**
 
 ```text
-(no feasibility issues found)
+Contradictory conditions:
+  10 > 20  vs  never true over RC domain
+  10 < 10  vs  never true over RC domain
+  10 > 25  vs  never true over RC domain
+  10 > 50  vs  never true over RC domain
+Not analysed:
+  TEST = 'TEST'  (not analysed: the condition is not a relational expression the parser understands)
+...
 ```
 
 ## `lu jcl analyze lineage`
@@ -215,7 +280,7 @@ lu jcl analyze paths examples/jcl/lineage/FEEJOB.jcl
 Reads a folder of jobs, follows the datasets one job passes to the next, and prints the run order.
 
 ```bash
-lu jcl analyze examples/jcl/lineage
+lu jcl analyze lineage examples/jcl/lineage
 ```
 
 **Input:** [`examples/jcl/lineage/ZZPROD.jcl`](../../examples/jcl/lineage/ZZPROD.jcl), line 3:

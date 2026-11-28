@@ -40,8 +40,33 @@ class TestTopLevelHelp:
         assert out.index("Which command answers your question:") < out.index(
             "Commands:"
         )
-        assert "reach X src/ --jcl jcl/ --dataset INPUT.DSN" in out
-        assert "change-scope X" in out
+        assert "lu cobol analyze reach X src/ --jcl jcl/ --dataset INPUT.DSN" in out
+        assert "lu cobol analyze change-scope X" in out
+
+
+def test_every_command_in_the_question_table_runs_under_lu() -> None:
+    """The table is what an agent copies: each command it names is a verb
+    path ``lu`` accepts, not a ``python -m lucille.cobol`` command name."""
+    import re
+    import subprocess
+    import sys
+
+    from lucille.cobol.cli._help import QUESTIONS
+
+    paths = re.findall(
+        r"\blu ((?:cobol (?:analyze|check) [a-z-]+)|jcl analyze|ask)\b", QUESTIONS
+    )
+    assert len(paths) >= 10
+    for words in paths:
+        done = subprocess.run(
+            [sys.executable, "-m", "lucille", *words.split(), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, (words, done.stderr[-300:])
+    commands = [ln.strip() for ln in QUESTIONS.splitlines() if ln.startswith("      ")]
+    bare = [c for c in commands if not c.startswith(("lu ", "(or "))]
+    assert not bare, bare
 
 
 class TestRenderText:

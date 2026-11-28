@@ -20,8 +20,7 @@ PR and runs the tests only on manual dispatch; nothing in it publishes.
 
 The old mocky-mock repository published its own sdist and wheel to PyPI as
 `mockymock` (releases through 0.17.x). That pipeline, its Trusted Publisher
-setup and its version-drift fixes are history now: see [log.md](log.md) and
-`design/mock/PUBLISHING.md`.
+setup and its version-drift fixes are history now: see [log.md](log.md).
 
 There is no standalone executable. The one-file Nuitka `lu` binary (the
 `binary` workflow, its build script and the `packaging` folder) was
@@ -76,5 +75,3 @@ aliases in the next minor release after the one that ships the move.
   `analyze` delegates in-process to lucille.cobol.
 - [runtime.md](runtime.md) — the GnuCOBOL toolchains (native or Docker) `lu mock`
   runs programs with.
-- [../PUBLISHING.md](../../design/mock/PUBLISHING.md) — history of the retired
-  mocky-mock executable pipeline.

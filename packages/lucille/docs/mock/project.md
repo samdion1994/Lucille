@@ -15,7 +15,7 @@ lu mock doctor
 
 **Output:**
 
-```json
+```text
 [  OK] Docker daemon        reachable
 [  OK] Toolchain image      lucille-gnucobol:dfc0302b present
 [  OK] Toolchain container  lucille-cobc-1a2b3c4d running
@@ -85,16 +85,15 @@ Installs the lucille AI skills (instructions for Claude Code, Codex and others) 
 
 ```bash
 cd examples/mock/custprog
-lu mock skills install --project --target claude --skill lucille-mock
+lu mock skills install --project --target claude --skill lucille-mock --force
 ```
 
 **Output:**
 
 ```text
-lu mock skills install: examples/mock/custprog/.claude/skills/lucille-mock already exists; use --force to overwrite
+lu mock skills install: installed -> examples/mock/custprog/.claude/skills/lucille-mock
+lu mock skills install: start a new Claude Code session to pick up the skills; ask it to set up this repository for lu mock (lucille-mock-setup), or to test a COBOL program (cobol-test).
 ```
-
-Exit code: 1.
 
 ## `lu mock runner`
 

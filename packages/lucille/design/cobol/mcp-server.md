@@ -422,9 +422,7 @@ lu cobol analyze slice src/ACCTUPD.cbl BALANCE --forward
 lu cobol analyze where-from CUST-BAL src/ACCTUPD.cbl --depth 1 --json
 ```
 
-## Design
+## Internals
 
-Why the server is shaped the way it is, and where each phase differed from
-the plan: [the design plan](plans/2026-10-15-mcp-server-design.md). How it
-works inside (envelope, caveat kinds, cache, workspace guard):
+How the server works inside (envelope, caveat kinds, cache, workspace guard):
 [.okf/mcp.md](../../.okf/cobol/mcp.md).

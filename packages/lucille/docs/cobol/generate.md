@@ -83,6 +83,40 @@ lu cobol generate fixtures tests/cobol/samples/lineage/WRITER.cbl --seed 1
 **Output:**
 
 ```json
-{"source_file": "tests/cobol/samples/lineage/WRITER.cbl", "bundle_version": 2, "program_name": "WRITER", "seed": 1, "...
+{
+  "source_file": "tests/cobol/samples/lineage/WRITER.cbl",
+  "bundle_version": 2,
+  "program_name": "WRITER",
+  "seed": 1,
+  "scenarios": [
+    {
+      "name": "happy path",
+      "intent": "layout-valid values for every boundary, no branch targeting",
+      ...
+    }
+  ],
+  "fixtures": {
+    "READ:IN-FILE": {
+      "category": "READ",
+      "key": "IN-FILE",
+      "paragraph": "MAIN-PARA",
+      "line": 30,
+      "direction": "IN",
+      "sequence": [
+        {"WS-ACCT": "WS0000001", "WS-AMT": "804886.57"},
+        {"WS-ACCT": "WS0000002", "WS-AMT": "512873.82"}
+      ]
+    },
+    "CALL:SUBPGM": {
+      "category": "CALL",
+      "key": "SUBPGM",
+      "paragraph": "MAIN-PARA",
+      "line": 40,
+      "direction": "BIDIRECTIONAL",
+      "sequence": [{"WS-FEE": "28816.68"}]
+    }
+  },
+  "coverage": {"total_boundaries": 8, "resolved_boundaries": 8, "unresolved_boundaries": 0}
+}
 ```
 

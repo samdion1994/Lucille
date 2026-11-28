@@ -371,6 +371,50 @@ tools. "raw" is the agent with no parser; "tools" has the CLIs installed; the
 other arms add a hook, a plugin or a runner. All runs below are Claude Sonnet
 5.5 through Claude Code.
 
+### On Lucille (2026-11-27)
+
+The first runs since cobol-parser, jcl-parser and mockymock became `lu cobol`,
+`lu jcl` and `lu mock`: Lucille main `7c68f14`, one repeat, 126 runs, every
+family with a raw arm
+([report](https://github.com/samdion1994/parser-eval/blob/main/reports/2026-11-27-lucille-screen.md)).
+Only tasks where every arm ran are counted.
+
+| Benchmark | Tasks | Without Lucille (raw) | `lu` on `PATH` (tools) | Lucille run for the agent |
+|---|---|---|---|---|
+| Field lineage through job streams | 8 synthetic tasks | 8/8 exact, $0.227 a run, 76 s | 8/8, $0.198, 65 s (a parser called in 1/8 runs) | prompt hook 8/8, $0.025, 13 s; `AGENTS.md` block 8/8, $0.059, 19 s (a parser called in every run) |
+| Edits with a `PERFORM THRU` / SECTION / COPY REPLACING trap | 11 synthetic large-shop tasks | 11/11, $0.064 | 11/11, $0.066 | `lu mock affected` hook 11/11, $0.071 |
+| Which datasets a change alters, hard synthetic modules | 4 changes to one six-job module | 3/4, $0.334 | 3/4, $0.135 | `lu mock app` 4/4, $0.037 |
+| Which datasets a change alters, AWS CardDemo | 8 changes to CardDemo's nightly batch | 5/8, $0.101 | 6/8, $0.112 (no parser called) | `lu mock app diff` hook 7/8, $0.024; `lu mock app` 6/8, $0.063 |
+| Field impact, AWS CardDemo | 6 renames and widenings | 6/6, $0.050 | 6/6, $0.053 (a parser called in 3/6 runs) | not run |
+
+What this screen shows:
+
+- **Accuracy is a tie where the raw agent is already right.** Lineage, the
+  trap edits and CardDemo field impact were 100% in every arm, raw included.
+  The traps that caught the raw and tools arms on November 17 (49/54, 44/48)
+  caught nobody here.
+- **The gain is cost and time, and only when Lucille runs for the agent.**
+  The lineage prompt hook cost a ninth of raw and took a sixth of the time.
+  With `lu` only on `PATH` the agent called it in 1 lineage run of 8 and in no
+  CardDemo module run, and cost what raw did.
+- **Running the code is where correctness moves.** `lu mock app` and the diff
+  hook were the best arms on both module benchmarks, at a quarter to a ninth
+  of raw's cost.
+- **`lu mock` is one answer behind mockymock on CardDemo.** The diff hook
+  alone is 11/12 exact (mockymock: 12/12): for a change INTCALC later erases
+  it still reports the account file as different after POSTTRAN. The cause is
+  not traced (the runs used GnuCOBOL 3.2.0; the keys were built with 3.1.2).
+
+One repeat on part of each family (8 of 18 lineage tasks, 4 of 12 hard
+modules, 8 of 12 CardDemo changes): a gap of one or two tasks is noise, the
+several-fold cost and time gaps are not.
+
+### Before Lucille (2026-11-17 and 18)
+
+These measured cobol-parser, jcl-parser and mockymock, the tools Lucille was
+built from. They have more repeats than the screen above and are kept for
+that; the commands are spelled as they are in Lucille today.
+
 | Benchmark | Tasks | Without the tools | With the tools | Report |
 |---|---|---|---|---|
 | Field lineage through job streams | 18 synthetic tasks, 3 repeats | raw 49/54 exact, $0.190 a run | tools 52/54, $0.156; plugin 52/54, $0.183. Every run that called `reach` was exact (48/48). | [phase 10](https://github.com/samdion1994/parser-eval/blob/main/reports/2026-11-17-phase10-dry.md) (PR 11) |

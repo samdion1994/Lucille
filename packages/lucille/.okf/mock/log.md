@@ -2660,7 +2660,7 @@ Read-only audit of the tree at `f78d7e8`: the nine findings of the
 2026-09-05 audit re-checked one by one, then the ~3,500 lines of CLI
 surface added since (`init`, `doctor`, `explain`, `collect --boundaries`,
 AI modes, copybook discovery, actionable refusals, universal `cobol.yml`).
-Report: [design/mock/2026-09-16-project-audit.md](../../design/mock/2026-09-16-project-audit.md).
+Report: 2026-09-16 project audit (removed).
 Nothing was fixed -- the report is the deliverable.
 
 Two of last month's findings are fixed: `--version` reports `0.8.0` (and
@@ -3110,7 +3110,7 @@ the AST's paragraph list, with no warning of its own.
 ## 2026-09-05 — Seventh audit: nine findings, none fixed
 
 Whole-repository audit at `b0d5235`, every finding reproduced rather than
-inferred. Full report: [design/mock/2026-09-05-project-deep-audit.md](../../design/mock/2026-09-05-project-deep-audit.md).
+inferred (2026-09-05 project deep audit).
 
 > **Status as of 2026-09-15:** finding 1 (the `--version` drift) is fixed
 > -- `2a58c6c` re-pointed release-please at `src/lucille/mock/__init__.py` via
@@ -4217,7 +4217,7 @@ audit doc itself now carries per-finding status lines.
 
 ## 2026-08-12 — Sixth framework audit: 20 new findings, none fixed yet
 
-[design/mock/2026-08-12-framework-audit.md](../../design/mock/2026-08-12-framework-audit.md) —
+2026-08-12 framework audit —
 a static read-through (no Docker, no `lucille.cobol` reachable in this
 environment — the private-repo clone hit the same auth wall the 2026-08-10
 CI-outage finding described) split across six areas run in parallel: core

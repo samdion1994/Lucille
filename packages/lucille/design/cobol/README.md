@@ -39,11 +39,7 @@ public API shape.
 
 ## History (not kept current)
 
-These record what was planned or found at a point in time. Each design plan
-starts with a status line saying whether, and where, it was built.
-
 | Folder | What it holds |
 |---|---|
-| [plans/](plans/) | Design plans and implementation plans, by date |
+| [plans/](plans/) | Proposed design plans |
 | [`.okf/cobol/history/`](../../.okf/cobol/history/) and [`.okf/cobol/log.md`](../../.okf/cobol/log.md) | Dated fix write-ups moved out of the topic files, and the OKF change log |
-| [`design/cobol/CHANGELOG.md`](CHANGELOG.md) | What changed in each release (release-please) |

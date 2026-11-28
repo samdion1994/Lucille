@@ -41,14 +41,12 @@ See [`.okf/asm/macros.md`](../../../.okf/asm/macros.md) for what is expanded and
 ## Commands
 
 ```bash
-# Tests
-python -m pytest tests/ -v
-python -m pytest --cov=lucille.asm --cov-report=html
+# From packages/lucille
+pytest tests/asm -n auto --no-cov
 
 # Lint / format / type-check
-ruff check .
-black .
-mypy src/lucille/asm/
+ruff check . && ruff format --check .
+python tools/mypy_ratchet.py
 ```
 
 ## Documentation

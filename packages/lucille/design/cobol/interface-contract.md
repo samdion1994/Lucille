@@ -327,7 +327,7 @@ bundle.to_json()   # str  -- printed verbatim as `lu mock fixtures`'s entire std
 **No bump for the 2026-09-07 audit fixes, and why.** That pass changed which
 arms a bundle reports as `targeted` vs `missed`, and removed scenarios for
 arms whose constraints turned out not to be modellable at all (audit
-findings H1/H2, recorded in [CHANGELOG.md](CHANGELOG.md)). No key was added, removed, retyped, or
+findings H1/H2). No key was added, removed, retyped, or
 given a new meaning: `targeted` still means "a scenario pins this arm",
 `missed` still means "it does not, and here is why". What changed is that
 both are now *true* — arms were previously reported targeted on the strength

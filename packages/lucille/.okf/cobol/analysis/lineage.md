@@ -533,5 +533,4 @@ fixtures in `tests/cobol/samples/lineage/`.
 * [../jcl.md](../jcl.md) -- the separate `lucille.cobol.jcl` adapter (not used here)
 * [../cli.md](../cli.md) -- `lineage`, `field-impact`, `widen-check`
 * [../batch.md](../batch.md) -- `scan --analyzer lineage`
-* `design/cobol/plans/2026-10-08-field-lineage-design.md` -- design
 * [history](../history/analysis.md) -- archived dated notes
