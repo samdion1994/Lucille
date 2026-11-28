@@ -210,7 +210,7 @@ def register_skills(
         action="append",
         help=(
             "Install only this skill (repeatable): lucille-mock, cobol-analysis, "
-            "cobol-test or lucille-mock-setup. Default: all four"
+            "cobol-test, lucille-mock-setup or lucille-floorplan. Default: all five"
         ),
     )
     skills_install_parser.set_defaults(func=_cmd_skills_install)

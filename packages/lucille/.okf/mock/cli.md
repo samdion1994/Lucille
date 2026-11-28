@@ -1951,11 +1951,12 @@ copied into the wheel at `lucille/_data/skills/` by `hatch_build.py`;
 it names against the `lucille` CLI)
 to `~/.claude/skills/<name>` (default) or `./.claude/skills/<name>`
 (`--project`). `--skill` (repeatable) narrows the set; without it all
-four are installed. `--target` (2026-10-04) picks the assistant:
+five are installed (the `--skill` help names all five). `--target` (2026-10-04) picks the assistant:
 `claude` (default, paths above), `copilot` (`~/.copilot/skills/<name>`,
 `--project`: `./.github/skills/<name>`, the directories GitHub Docs'
 "About agent skills" lists for personal/project skills) or `all`. The
 skills are standard Agent Skills, so the files are identical per target;
+`tests/mock/unit/test_skill_commands.py` runs `--help` on every `lu` line in a `bash` block of every shipped skill (the command path has to be a command of its own, `lu cobol analyze lint` is not, and every flag has to be in its help);
 `tests/mock/unit/test_agent_skills_format.py` pins the spec's frontmatter rules
 (name = directory, lowercase-hyphen, <= 64; description <= 1024). Fail-closed as a set (2026-10-04): every target is
 checked before anything is copied, so one existing directory without

@@ -97,7 +97,7 @@ Five skills ship with Lucille. Each one tells the agent when to reach for Lucill
 | [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | The reference for `lu mock`: mocking calls, files, SQL, CICS and IMS, and reading a failure or a refusal | `cobol-testing` |
 | [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | Inspects the repo, asks for what it cannot work out, writes `lucille.toml` and the VS Code settings, and proves the setup works | `cobol-testing` |
 
-Without a plugin, `lu mock skills install --project --target claude` copies the analysis and testing skills into the checkout.
+Without a plugin, `lu mock skills install --project --target claude` copies all five into the checkout.
 
 ## Contributing
 

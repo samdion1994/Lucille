@@ -72,7 +72,7 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 ## Integration & Testing
 
 * [Integration Contract](integration.md) — the lucille.cobol AST surface lu mock depends on (distills the repo-root [interface-contract.md](../../design/mock/interface-contract.md))
-* [Testing](testing.md) — unit/integration split, the Docker-availability skip gate, `tests/mock/integration/fixtures/` corpus, the enterprise program-type corpus, the worked examples, and **which CI jobs are currently switched off**
+* [Testing](testing.md) — unit/integration split, the Docker-availability skip gate, `tests/mock/integration/fixtures/` corpus, the enterprise program-type corpus, the worked examples, the check of every command the shipped skills name, and **which CI jobs are currently switched off**
 * [Coverage](coverage.md) — `lu mock run --coverage`: GnuCOBOL/gcov-based per-line coverage reporting
 
 ## Publishing

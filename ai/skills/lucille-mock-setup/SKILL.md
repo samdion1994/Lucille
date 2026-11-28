@@ -92,7 +92,7 @@ grep -n "tool.lucille\|tool.mockymock" pyproject.toml 2>/dev/null
 commands below. If neither exists, tell the developer to install the
 extension (or install lucille) and stop; installing is their call.
 
-Then inventory the COBOL. Skip `.git`, `node_modules`, `.mockymock`,
+Then inventory the COBOL. Skip `.git`, `node_modules`, `.lucille`, `.mockymock`,
 build output and anything `.gitignore`d:
 
 - **Programs**: files ending `.cbl`, `.cob`, `.cobol` (any case) that
