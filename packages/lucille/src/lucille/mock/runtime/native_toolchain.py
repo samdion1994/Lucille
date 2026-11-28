@@ -549,11 +549,32 @@ def check_toolchain() -> None:
     _check_c_compiler(home)
 
 
+def _compiler_program(compiler: str, search: str) -> str:
+    """The program in a `COB_CC` value, which may carry flags after it
+    (`gcc -m64`) and may be a path with spaces in it, quoted or not: the
+    Windows installers set `COB_CC` to an unquoted path to gcc.exe under
+    `GnuCOBOL 4.0`, which cobc runs as it is. So the shortest leading part that names a program on `search` wins
+    (what CreateProcess does with an unquoted command line), and the first
+    word is the answer when none does."""
+    text = compiler.strip()
+    if text[:1] in ('"', "'"):
+        end = text.find(text[0], 1)
+        if end > 0:
+            return text[1:end]
+    for gap in re.finditer(r"\s+|$", text):
+        candidate = text[: gap.start()]
+        if candidate and find_executable(candidate, search) is not None:
+            return candidate
+    words = text.split()
+    return words[0] if words else text
+
+
 def _check_c_compiler(home: Path) -> None:
     info = _cobc_info(home)
     compiler = os.environ.get("COB_CC") or info.get("COB_CC") or "gcc"
-    program = compiler.split()[0]
-    if find_executable(program, _env(home)["PATH"]) is None:
+    search = _env(home)["PATH"]
+    program = _compiler_program(compiler, search)
+    if find_executable(program, search) is None:
         raise ToolchainNotAvailableError(
             f"GnuCOBOL toolchain missing a C compiler: cobc "
             f"compiles through `{program}`, which is not on PATH -- "

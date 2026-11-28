@@ -473,6 +473,14 @@ with `PATH` naming only an empty one, and checks that no toolchain lookup finds
 them and the job log's `cobc --version` never runs them. Its premise only
 bites on Windows, where `shutil.which` searches the current folder first.
 
+`tests/mock/unit/test_native_toolchain.py` must pass on a machine with a
+GnuCOBOL installed: the Windows installers set `COB_CC`, `COB_CFLAGS`,
+`COB_LDFLAGS`, `COB_CONFIG_DIR`, `COB_COPY_DIR` (and some `COB_LIBRARY_PATH`)
+for the whole user, and `_env` lets a variable already set win, so its
+autouse fixture clears each one. The `COB_CC` cases (an unquoted path with a
+space, the same with flags, a quoted one) call `_check_c_compiler` directly
+and run on every platform; the fake-cobc ones are POSIX only.
+
 # Enterprise program-type corpus (2026-09-15)
 
 The corpus is lucille cobol's `tests/cobol/samples/enterprise/` (`*.cbl` +

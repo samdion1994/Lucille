@@ -34,7 +34,17 @@ def _clean_env(monkeypatch):
     monkeypatch.setattr(gnucobol_download, "installed_home", lambda: None)
     monkeypatch.setattr(native_toolchain, "_path_home", lambda: None)
     monkeypatch.setattr(gnucobol_download, "asset", lambda: None)
-    for name in ("COB_CFLAGS", "COB_LIBS", "COB_LDFLAGS", "COB_CONFIG_DIR", "COB_CC"):
+    # An installed GnuCOBOL sets these for the whole machine (the Windows
+    # installers do), and `_env` lets a variable already set win.
+    for name in (
+        "COB_CFLAGS",
+        "COB_LIBS",
+        "COB_LDFLAGS",
+        "COB_CONFIG_DIR",
+        "COB_COPY_DIR",
+        "COB_LIBRARY_PATH",
+        "COB_CC",
+    ):
         monkeypatch.delenv(name, raising=False)
     native_toolchain._cobc_info.cache_clear()
     native_toolchain._VERSION_CACHE.clear()
@@ -432,6 +442,33 @@ def test_missing_c_compiler_says_what_to_install(monkeypatch, tmp_path):
         native_toolchain.ensure_toolchain()
     assert "no-such-cc-mockymock" in str(exc.value)
     assert "C compiler" in str(exc.value)
+
+
+def _gcc_in_folder_with_a_space(tmp_path: Path) -> Path:
+    folder = tmp_path / "GnuCOBOL 4.0" / "mingw64" / "bin"
+    folder.mkdir(parents=True)
+    gcc = folder / f"gcc{_EXE}"
+    gcc.write_text("")
+    gcc.chmod(gcc.stat().st_mode | stat.S_IEXEC)
+    return gcc
+
+
+@pytest.mark.parametrize("form", ["{gcc}", "{gcc} -m64 -pipe", '"{gcc}" -m64'])
+def test_c_compiler_path_with_a_space_is_found(monkeypatch, tmp_path, form):
+    # The Windows GnuCOBOL installers set COB_CC to an unquoted path under
+    # "GnuCOBOL 4.0"; cobc runs it, so the check must not cut it at the space.
+    gcc = _gcc_in_folder_with_a_space(tmp_path)
+    monkeypatch.setenv("COB_CC", form.format(gcc=gcc))
+    monkeypatch.setattr(native_toolchain, "_cobc_info", lambda _home: {})
+    native_toolchain._check_c_compiler(tmp_path)
+
+
+def test_c_compiler_flags_are_not_part_of_the_program(monkeypatch, tmp_path):
+    monkeypatch.setenv("COB_CC", "no-such-cc-mockymock -m64")
+    monkeypatch.setattr(native_toolchain, "_cobc_info", lambda _home: {})
+    with pytest.raises(native_toolchain.ToolchainNotAvailableError) as exc:
+        native_toolchain._check_c_compiler(tmp_path)
+    assert "`no-such-cc-mockymock`" in str(exc.value)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake cobc")
