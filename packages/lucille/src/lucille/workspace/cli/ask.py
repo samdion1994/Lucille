@@ -15,8 +15,9 @@ subcommands take the choice away:
   symbol, SET and INCLUDE resolved, and the job dependencies.
 * ``lu init`` writes the question-to-command table, with this
   checkout's folders filled in, into ``AGENTS.md`` and ``CLAUDE.md`` (between
-  markers, so it can be rerun), and a ``lucille.toml`` naming the copybook
-  folders when there is none.
+  markers, so it can be rerun), a ``lucille.toml`` naming the copybook
+  folders when there is none, and the Claude Code hooks that run lucille for
+  the agent into ``.claude/settings.json`` (``init_hooks``).
 
 Matching is exact: a data name counts only when some program or copybook
 declares it with a PICTURE, a dataset only when some JCL step codes it. A
@@ -49,6 +50,8 @@ from lucille.cobol.api import (
 )
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
+
+from .init_hooks import SETTINGS_FILE, SettingsError, merge_settings
 
 #: Lines of each command's output kept in an ``ask`` answer.
 DEFAULT_MAX_LINES = 80
@@ -564,6 +567,25 @@ def _write(path: Path, root: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _hook_writes(root: str) -> list[tuple[str, str]]:
+    """The write that adds the Claude Code hooks to the checkout's
+    ``.claude/settings.json``, or none when it runs them all already. A
+    settings file that cannot be read as one stops init before any write."""
+    path = os.path.join(root, *SETTINGS_FILE.split("/"))
+    try:
+        # JSON is UTF-8: not `_read`, which detects a source member's encoding.
+        old = Path(path).read_text(encoding="utf-8") if os.path.exists(path) else ""
+        new = merge_settings(old)
+    except (OSError, UnicodeDecodeError, SettingsError) as exc:
+        print(
+            f"lu init: cannot add the hooks to {SETTINGS_FILE}: {exc}. Fix the "
+            "file, or pass --no-hooks.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return [(path, new)] if new != old else []
+
+
 def _cmd_init(args: argparse.Namespace) -> None:
     root = os.path.abspath(args.root or os.getcwd())
     checkout = Checkout.scan(discover_layout(root))
@@ -581,6 +603,8 @@ def _cmd_init(args: argparse.Namespace) -> None:
     has_config = os.path.exists(os.path.join(root, "lucille.toml"))
     if not has_config and not args.no_config_file:
         writes.append((os.path.join(root, "lucille.toml"), _config_toml(checkout)))
+    if not args.no_hooks:
+        writes.extend(_hook_writes(root))
     for path, text in writes:
         if args.dry_run:
             print(f"--- would write {os.path.relpath(path, root)}\n{text}")
@@ -646,18 +670,26 @@ def _build_ask_parser(subparsers: Subparsers) -> None:
 def _build_init_parser(subparsers: Subparsers) -> None:
     p = subparsers.add_parser(
         "init",
-        help="write the question-to-command table into AGENTS.md / CLAUDE.md "
-        "(and a lucille.toml) so coding agents run lu cobol first",
+        help="write the question-to-command table into AGENTS.md / CLAUDE.md, "
+        "a lucille.toml and the Claude Code hooks, so lucille runs for coding "
+        "agents",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  lu init                 # AGENTS.md, CLAUDE.md, lucille.toml\n"
+            "  lu init                 # AGENTS.md, CLAUDE.md, lucille.toml,\n"
+            "                          # .claude/settings.json\n"
             "  lu init --dry-run\n"
-            "  lu init --file AGENTS.md\n"
+            "  lu init --file AGENTS.md --no-hooks\n"
             "\n"
             "The block sits between markers, so rerunning init refreshes it and\n"
             "leaves the rest of each file alone. lucille.toml is written only when\n"
-            "there is none."
+            "there is none.\n"
+            "\n"
+            "The hooks go into .claude/settings.json beside whatever it holds: in\n"
+            "Claude Code, `lu ask` and `lu mock app diff` then run before a\n"
+            "prompt, `lu cobol check edits` and `lu mock affected` after an edit,\n"
+            "and the agent starts from their output. A hook the file already runs\n"
+            "is not added again, and each does nothing where lu is not on PATH."
         ),
     )
     p.add_argument(
@@ -679,6 +711,11 @@ def _build_init_parser(subparsers: Subparsers) -> None:
         "--no-config-file",
         action="store_true",
         help="Do not write a lucille.toml",
+    )
+    p.add_argument(
+        "--no-hooks",
+        action="store_true",
+        help="Do not add the Claude Code hooks to .claude/settings.json",
     )
     p.add_argument("--dry-run", action="store_true", help="Print what would be written")
     p.set_defaults(func=_cmd_init)
