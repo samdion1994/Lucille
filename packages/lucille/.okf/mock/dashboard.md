@@ -22,7 +22,7 @@ ready, 1 otherwise -- where doctor's `ready` is "no check is `DOWN`" (a
 exits 0, since `setup`/the next `run` sorts it out; this is looser than
 `probe()`'s own `ready`, which is `all(state == ok)`). Never builds or
 starts anything, same as this page.
-See design/mock/2026-09-15-doctor-command-design.md.
+See the 2026-09-15 doctor-command design note (removed).
 
 ```
 lu mock dashboard [--port N] [--no-browser]

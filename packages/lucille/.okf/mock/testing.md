@@ -27,7 +27,7 @@ including that every example program's real-able files are exactly what
 `test_stub_expectations.py` (2026-08-04: the `*> STUB EXPECT` raw-text
 scanner), `test_record_rewrite.py` (2026-08-04: matching a scan against a
 recorded run, value rendering, `.cut` rewriting -- see
-design/mock/2026-08-04-record-expectations-design.md),
+the 2026-08-04 record-expectations design note (removed)),
 `test_malformed_input.py` (2026-08-13: a standing, parametrized
 "garbage input never surfaces an untyped exception" contract check for
 `dsl.parser.parse_cut`/`report.results.parse_stdout`, distinct from the
@@ -68,7 +68,7 @@ and sweep files were folded into the feature files (new: `test_job_runner.py`,
 `test_job_utilities.py`, `test_sql_whenever.py`, `test_chain_early_exit.py`,
 `test_debugging_mode_lines.py`, `test_malformed_input.py`), and the PAYMAIN /
 PAYCALC fixtures moved to `fixtures/payroll_load_module/`. On 2026-11-07 (tech-debt audit item 10,
-design/mock/2026-11-06-tech-debt-audit.md) the 18 date/round-named unit files were
+the 2026-11-06 tech-debt-audit note (removed)) the 18 date/round-named unit files were
 regrouped this way, and `generate --with-data`'s shared test helper moved to
 `tests/mock/unit/_generate.py`. On 2026-11-09 the 12 date-named integration
 files were renamed by feature the same way (whole files, since each covers
@@ -264,7 +264,7 @@ Notable design points the README calls out explicitly:
   plain `lucille-cobc` container.
 - The last test case drives `0000-MAIN`, the program's real entry point,
   through its full `PERFORM` chain to `GOBACK` -- the terminator-
-  neutralization feature (`design/mock/2026-07-08-goback-stop-run-support-design.md`)
+  neutralization feature (the 2026-07-08 goback-stop-run-support design note (removed))
   applied to a CICS program.
 
 Run: `lu mock run examples/custinq/CUSTINQ.cbl --cut examples/custinq/CUSTINQ.cut`

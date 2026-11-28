@@ -41,5 +41,4 @@ public API shape.
 
 | Folder | What it holds |
 |---|---|
-| [plans/](plans/) | Proposed design plans |
 | [`.okf/cobol/history/`](../../.okf/cobol/history/) and [`.okf/cobol/log.md`](../../.okf/cobol/log.md) | Dated fix write-ups moved out of the topic files, and the OKF change log |

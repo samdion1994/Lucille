@@ -13,7 +13,7 @@ through the **native backend** (see **Native toolchain** below): the
 GnuCOBOL in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2+ `cobc` on
 PATH, else the pinned tree `lu mock setup` downloads (none is pinned yet,
 so today a host GnuCOBOL 3.2+ or Docker). Docker had been the default since
-2026-07-04 (`design/mock/2026-07-04-docker-toolchain-design.md`); it was
+2026-07-04 (the 2026-07-04 docker-toolchain design note (removed)); it was
 swapped because Docker is the larger obstacle for most users, and the
 native backend had been proven since 2026-10-25 by the VS Code extension.
 
@@ -50,7 +50,7 @@ lu mock setup / lu mock run
 
 Before 2026-07-04 lu mock shelled out to a host-installed `cobc` and ran the
 compiled binary directly on the host. Two chronic Windows failures forced the
-move (`design/mock/2026-07-04-docker-toolchain-design.md` §1):
+move (the 2026-07-04 docker-toolchain design note (removed) §1):
 
 1. **`COB_CONFIG_DIR` propagation** — Chocolatey-installed GnuCOBOL needs a
    user-scope env var; any shell that doesn't inherit it fails every compile

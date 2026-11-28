@@ -245,7 +245,7 @@ TESTCASE "<name>" [ TAGS "<tag>" ... ] [ USING PROVIDER <name> ]
 At most one of each per `TESTSUITE`, all after the `TESTSUITE` header and
 before the first `TESTCASE`. `BEFORE-*` close with `END-BEFORE`, `AFTER-*`
 with `END-AFTER` (the wrong one is a parse error naming the right one).
-Design: `design/mock/2026-10-10-suite-hooks-design.md`.
+Design: the 2026-10-10 suite-hooks design note (removed).
 
 **Steps** (2026-10-10): `MOVE <value> TO <target>` and `PERFORM <para>
 [THRU <para>]` lines in any of the four blocks become `HookStep`s, in
@@ -293,7 +293,7 @@ selection: when the selected cases leave a shared mock unmatched, the
 unselected cases are checked for their matches only (their own refusals
 are discarded), so selecting a case never refuses a clean suite (issue
 #250). See
-`design/mock/2026-07-20-before-blocks-and-file-status-design.md`.
+the 2026-07-20 before-blocks-and-file-status design note (removed).
 
 ### `FILE-STATUS IS <mnemonic-or-code>`
 
@@ -306,7 +306,7 @@ status field (issue #221). `<mnemonic>` is one of `SUCCESS`, `END-OF-FILE`,
 `MOVE "00"` (default success) before the mock's own body whenever the
 target file declares a `FILE STATUS` field, whether or not
 `FILE-STATUS IS` is used. See
-`design/mock/2026-07-20-before-blocks-and-file-status-design.md`.
+the 2026-07-20 before-blocks-and-file-status design note (removed).
 
 Fail-closed on malformed input: any mock-body line that starts with the
 `FILE-STATUS` keyword but doesn't fully match the mnemonic-or-quoted-literal
@@ -442,7 +442,7 @@ from `using_parameters`, the text re-scan then trusts nothing, and a quoted
 literal on that CALL still reads as a data-name -- consistently in both
 the generator and the splicer, so no refusal.
 
-See design/mock/2026-08-11-argument-capture-design.md for the full design and
+See the 2026-08-11 argument-capture design note (removed) for the full design and
 rejected alternatives (a dedicated `VERIFY ... WAS CALLED WITH ARG n =
 value` combined syntax; capturing by COBOL variable name instead of
 position; per-call history capture). That doc lists `generate` emitting
@@ -532,7 +532,7 @@ runtime, report, and every CLI flag never learn `PROVIDER` existed. A
 `TESTCASE` with no `USING PROVIDER` is never scanned for `{...}` tokens
 at all -- strict backward compatibility.
 
-See `design/mock/2026-07-20-provider-parameterized-test-cases-design.md` for
+See the 2026-07-20 provider-parameterized-test-cases design note (removed) for
 the full design and rejected alternatives (a single compiled
 `OCCURS`-table loop, `ROW ( FIELD = value, ... )` pairs, `MOCK`-body
 templating).
@@ -642,7 +642,7 @@ Allowed wherever a `MOCK` is (TESTCASE, BEFORE-EACH, BEFORE-ALL). The parser
 `REAL CALL "X"`. Because it is a directive, BEFORE-* precedence and the
 duplicate-MOCK rule apply unchanged. Static CALL by literal only; a
 malformed line fails with "malformed USE REAL directive". What it does
-downstream: [design/mock/2026-11-01-real-call-integration-design.md](../../design/mock/2026-11-01-real-call-integration-design.md).
+downstream: the 2026-11-01 real-call-integration design note (removed).
 
 ## `*> STUB EXPECT` comments (`lu mock run --record-expectations`)
 
@@ -672,7 +672,7 @@ recorded, the resulting `EXPECT` line is an ordinary one in every way —
 nothing distinguishes it from a hand-written `EXPECT`, and nothing about
 this feature can ever touch it again (there's no more `*> STUB EXPECT`
 text left to match). See
-design/mock/2026-08-04-record-expectations-design.md for the full design.
+the 2026-08-04 record-expectations design note (removed) for the full design.
 
 A stub on an item the program fills from the system clock (`dsl.pictures.clock_value_fields`: the target of `ACCEPT x FROM DATE/TIME/DAY/DAY-OF-WEEK` or `MOVE FUNCTION CURRENT-DATE TO x`, direct targets only) is **skipped, with the reason**, unless its case pins the clock with `MOCK ACCEPT x` (#240): today's value recorded as a golden fails on a later run.
 
@@ -960,7 +960,7 @@ Rules:
   (`cli/commands/generate.py`'s `_fill_cut_file`) both get their fix text from, so a
   refusal's suggestion and a fresh scaffold can never disagree about what
   a site's directive looks like. See
-  design/mock/2026-09-15-actionable-refusals-and-fill-design.md.
+  the 2026-09-15 actionable-refusals-and-fill design note (removed).
 - Output shape per paragraph:
   ```
   TESTCASE "<paragraph> boundaries: <label1>, <label2>"
@@ -1017,8 +1017,7 @@ comma inside the literal. An empty `ROWS` block (`ROWS` immediately
 followed by `END-MOCK`/`TERMINAL`) is a `CutParseError`, not a silent
 no-op.
 
-**`FROM CSV "<path>"` (2026-11-14,
-[design](../../design/mock/2026-07-31-csv-sourced-rows-design.md)).** Inside any
+**`FROM CSV "<path>"` (2026-11-14).** Inside any
 ROWS block, a `FROM CSV "<path>"` line (`_CSV_ROWS_RE`) records a
 `model.CsvRows` (path as written, .cut line, `position` = inline rows
 before it) on `MockDirective.csv_rows`; the parser does not open the file
@@ -1156,7 +1155,7 @@ mock fixtures`' JSON output; `dsl/generator/`'s bundle-driven scaffold
 still hand-rolls its own `EVALUATE`/`WHEN <tally> = N` block for a
 multi-row READ sequence (`_read_body`), mirroring this sugar's generated
 shape rather than reusing the sugar's syntax. See
-design/mock/2026-07-31-csv-sourced-rows-design.md, which proposed both this
+the 2026-07-31 csv-sourced-rows design note (removed), which proposed both this
 inline form (now shipped) and a still-unimplemented `ROWS FROM CSV
 "<path>"` row-source extension for `SQL` and `READ` alike.
 
@@ -1927,7 +1926,7 @@ file the real program READs, one more TESTCASE, a copy of the first case,
 whose `MOCK READ <file>` returns the matching record once (`MOVE <item> TO
 <field>`, other fields from a seeded `ValueFactory`) and then the
 placeholder's end-of-file body. Design:
-[design/mock/2026-11-02-real-dynamic-call-design.md](../../design/mock/2026-11-02-real-dynamic-call-design.md).
+the 2026-11-02 real-dynamic-call design note (removed).
 
 ## Generated DL/I, MQ and CICS replies (2026-11-02 stress test)
 
@@ -2029,4 +2028,4 @@ first case with `USE REAL CALL "<NAME>" FROM "<path>"` in place of its
 mocks (skipped under `--real`). `rewrite_assigns` reads only columns 8-72
 and takes an `ASSIGN TO` name from the next line.
 Design:
-[design/mock/2026-11-06-real-files-and-job-runs-design.md](../../design/mock/2026-11-06-real-files-and-job-runs-design.md).
+the 2026-11-06 real-files-and-job-runs design note (removed).
