@@ -77,11 +77,12 @@ through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `Progre
 | `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
 | `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. |
 | `metrics_cli.py` | `lu metrics` (below). |
+| `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
 
 ## Schema
 
-`PRAGMA user_version = 5` (3 added `files.traits_json`, `entry_points`,
+`PRAGMA user_version = 6` (6 added the stored results, below; 3 added `files.traits_json`, `entry_points`,
 `flow_nodes` and `entry_point_members`; 4 added `business_rules` and
 `program_metrics`; 5 added the metrics tables of "Metrics" below; a
 database of another version makes `--incremental` rebuild).
@@ -308,7 +309,11 @@ exist they scan `--repo` (default `.`) into it first (`map_cli._scan_first`,
 a full `scan_repository`), saying so on stderr; when it does, they bring it
 up to date first with an incremental scan of the repository it was last
 scanned from (`map_cli._refresh`, the last `scans.repo_root`), so an answer
-never predates an edit (about half a second on CardDemo). A database that
+never predates an edit. When the database was written by this lucille and
+every discovered file has the modification time it stores
+(`map_cli._up_to_date`), nothing is scanned: the scan would rewrite the
+whole database to say the same. Otherwise the refresh also stores the
+changed programs' results (`store_results=True`). A database that
 cannot be refreshed (its repository is gone, the write fails) is read as it
 is, with a warning. A database named with `--db` is read as it is, never
 rescanned.
@@ -361,6 +366,50 @@ that is no entry point but names a program, exec or job file is walked from
 that file (kind `program`); a job that is no entry point (it executes no program)
 is walked as a `batch_job` from its job name's rows. `flows.py` writes each
 tree's nodes in one `executemany` (ids numbered as the tree is flattened).
+
+## Stored results
+
+Schema 6, `lucille.scan.results`. `lu scan` (not `--no-results`;
+`scan_repository(store_results=True)`) stores what `lucille.cobol`'s
+analyzers find in each COBOL program, so the questions that read every
+program parse nothing afterwards:
+
+* `file_results(digest, namespace, path, stamps, facts)`: the per-file
+  results exactly as the analyzers return them (JSON, zlib-compressed),
+  each with the stamps of the files it was computed from. It is
+  `lucille.cobol`'s `FactsCache` with the database as its store
+  ([batch.md](../cobol/batch.md)): namespace `scan` holds each program's
+  lineage report (`reach --all-paths`, `field-impact`, `widen-check`),
+  `graph` its part of the codebase graph (`codebase-graph`,
+  `copybook-impact`, `unused`). Those commands default their `--cache-dir`
+  to `./lucille-connections.db`, so their answers are the ones a parse
+  gives.
+* `data_items(file_id, program, qualified_name, name, level, is_group,
+  record, offset, length, usage)`: every data item of every program.
+* `field_flows(file_id, program, source_kind, source, source_field,
+  target_kind, target, target_field, kind, statement, line, paragraph,
+  guarded, exact)`: every flow of a value from one field, file, call
+  argument or SQL column to another (`*_field` is the last name of the
+  qualified one, indexed).
+
+`fill` runs the commands themselves from the repository root (`python -P -m
+lucille cobol analyze reach --all-paths LUCILLE-SCAN-FILL . --cache-dir DB`
+and `copybook-impact`, at the same time), so the rows are stored under the
+settings a later question uses (the `lucille.toml` copybook path and the
+rest), then `write_tables` turns the stored lineage reports into
+`data_items` and `field_flows` for the programs that have none.
+`store.write_database` calls `carry` when it replaces the database: the two
+newest `file_results` rows per file and namespace are copied (each proves
+itself current by its stamps when read), and the `data_items` and
+`field_flows` rows of the files whose `sha256` and `context` are unchanged.
+`ScanSummary.results` holds the rows per table and `error`; the summary
+prints `results: N data items, M field flows`. On CardDemo copied ten times
+(310 programs) the scan takes 77 s with results and 17 s without, the
+database is 78 MB, and `reach --all-paths` drops from 21 s to 2.5 s.
+
+Not stored yet: field references and statements (`change-scope`,
+`find-statements`), the JCL index (`dataset-users`, `jobs-running`): the
+`lucille.workspace` tools keep those in their own per-user store.
 
 ## Metrics
 
@@ -459,7 +508,10 @@ commands and their errors, an older database, incremental reuse of the
 traits, the stored `entry_points` / `flow_nodes` / `entry_point_members`,
 the summary line), `tests/scan/test_scan_review.py` (unnamed and repeated step
 names, PROC members without a PROC statement, DB2 catalog tables, DLITCBL,
-a raising COBOL parser), `tests/scan/test_scan_metrics.py` (the measures,
+a raising COBOL parser), `tests/scan/test_scan_results.py` (the stored
+data items and field flows, `reach` answering the same from them, no
+worker when every result is held, incremental carry-over, the two newest
+results kept, `--no-results`), `tests/scan/test_scan_metrics.py` (the measures,
 each metrics table on a small job, test status from saved results, the
 closure through cycles, a metrics failure, incremental == rebuild, `lu
 metrics` and its errors) and the `scan`, `entry-points`, `call-tree` and

@@ -195,6 +195,9 @@ class ScanSummary:
     metrics: dict[str, int] = field(default_factory=dict)
     #: Why no metric could be stored (None when they were).
     metrics_error: str | None = None
+    #: What ``lucille.scan.results.fill`` stored: the rows per table and
+    #: ``error``; empty when the scan was not asked to store results.
+    results: dict[str, Any] = field(default_factory=dict)
 
     @property
     def files_by_kind(self) -> Counter[str]:

@@ -46,6 +46,15 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-results",
+        action="store_true",
+        help=(
+            "do not store each COBOL program's analysis results (data items, "
+            "field flows, its part of the call graph): the scan is faster, and "
+            "the first question about the whole checkout parses every program"
+        ),
+    )
+    parser.add_argument(
         "--suffix-only",
         action="store_true",
         help=(
@@ -103,6 +112,16 @@ def _mode(summary: ScanSummary) -> str:
     )
 
 
+def _results_line(stored: dict[str, object]) -> str:
+    line = (
+        f"results: {stored.get('data_items', 0)} data items, "
+        f"{stored.get('field_flows', 0)} field flows"
+    )
+    if stored.get("error"):
+        line += f" (incomplete: {stored['error']})"
+    return line
+
+
 def format_summary(summary: ScanSummary) -> str:
     """The short report printed when a scan ends."""
     connections = summary.connections
@@ -129,6 +148,8 @@ def format_summary(summary: ScanSummary) -> str:
             f"metrics: {summary.metrics.get('risk', 0)} programs scored, "
             f"{summary.metrics.get('summaries', 0)} summaries (`lu metrics`)"
         )
+    if summary.results:
+        lines.append(_results_line(summary.results))
     ambiguous = summary.ambiguous
     if ambiguous:
         ties = sum(1 for c in ambiguous if c.detail.get("candidate_choice") == TIE)
@@ -167,6 +188,7 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
             jobs=args.jobs,
             sniff_extensionless=not args.suffix_only,
             progress=line,
+            store_results=not args.no_results,
         )
     except (OSError, sqlite3.Error) as exc:
         print(f"{prog}: error: cannot write {args.db}: {exc}", file=sys.stderr)

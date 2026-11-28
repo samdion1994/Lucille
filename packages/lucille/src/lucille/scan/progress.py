@@ -22,6 +22,7 @@ READ = "read"
 EXTRACT = "extract"
 RESOLVE = "resolve"
 WRITE = "write"
+RESULTS = "results"
 
 #: Each phase's share of the whole scan, and how it is named on screen.
 #: Extraction (parsing every file) is nearly all of the time.
@@ -31,6 +32,7 @@ PHASES: dict[str, tuple[float, float, str]] = {
     EXTRACT: (0.08, 0.92, "extracting"),
     RESOLVE: (0.92, 0.96, "resolving names"),
     WRITE: (0.96, 1.00, "writing the database"),
+    RESULTS: (1.00, 1.00, "storing each program's analysis results"),
 }
 
 
