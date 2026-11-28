@@ -381,6 +381,41 @@ tools. "raw" is the agent with no parser; "tools" has the CLIs installed; the
 other arms add a hook, a plugin or a runner. All runs below are Claude Sonnet
 5.5 through Claude Code.
 
+### A plain `lu init` (2026-11-28)
+
+The same five benchmarks on Lucille main `eb201fb`, every task of each
+family, one repeat, 120 runs
+([report](https://github.com/samdion1994/parser-eval/blob/main/reports/2026-11-28-lu-init-screen.md)).
+The Lucille arm is a checkout where `lu init` was run and committed: the
+`AGENTS.md` / `CLAUDE.md` routing block and the four hooks in
+`.claude/settings.json`, nothing wired by hand.
+
+| Benchmark | Tasks | Without Lucille (raw) | After `lu init` |
+|---|---|---|---|
+| Field lineage through job streams | 18 | 17/18 exact, $0.199 a run, 68 s | 17/18, $0.036, 13 s |
+| Edits with a `PERFORM THRU` / SECTION / COPY REPLACING trap | 12 | 11/12, $0.070, 20 s | 12/12, $0.079, 26 s |
+| Which datasets a change alters, hard synthetic modules | 12 | 8/12, $0.265, 68 s | 12/12, $0.071, 52 s |
+| Which datasets a change alters, AWS CardDemo | 12 | 8/12, $0.129, 35 s | 12/12, $0.036, 36 s |
+| Field impact, AWS CardDemo | 6 | 6/6, $0.050, 15 s | 6/6, $0.031, 15 s |
+| All five | 60 | 50/60, $0.158, 46 s | 59/60, $0.051, 28 s |
+
+What this screen shows:
+
+- **The default setup delivers the gain.** A plain `lu init` gives what the
+  hand-wired hook arms gave the day before: a third of raw's cost and 60% of
+  its time over the 60 tasks.
+- **It is more often right on the module tasks.** Raw missed four hard
+  modules and four CardDemo changes; the init arm missed none. One repeat:
+  the gap is suggestive, three repeats would settle it.
+- **The two losses of the first screen are gone.** The diff hook alone is
+  12/12 on CardDemo (a dataset is listed by how the run leaves it).
+- **Edits cost a little more**: `lu mock affected` runs the suites after
+  each edit.
+- **The one miss was a misreading.** `lu ask` printed all eight right
+  fields; the agent kept only the four marked `*`.
+- Headless Claude Code runs a project's hooks only in a trusted folder; the
+  eval passes the file `lu init` wrote with `--settings`.
+
 ### On Lucille (2026-11-27)
 
 The first runs since cobol-parser, jcl-parser and mockymock became `lu cobol`,
@@ -410,10 +445,10 @@ What this screen shows:
 - **Running the code is where correctness moves.** `lu mock app` and the diff
   hook were the best arms on both module benchmarks, at a quarter to a ninth
   of raw's cost.
-- **`lu mock` is one answer behind mockymock on CardDemo.** The diff hook
-  alone is 11/12 exact (mockymock: 12/12): for a change INTCALC later erases
-  it still reports the account file as different after POSTTRAN. The cause is
-  not traced (the runs used GnuCOBOL 3.2.0; the keys were built with 3.1.2).
+- **`lu mock` was one answer behind mockymock on CardDemo.** The diff hook
+  alone was 11/12 exact (mockymock: 12/12): for a change INTCALC later erases
+  it reported the account file as different after POSTTRAN. Fixed the next
+  day (see above); it was not a GnuCOBOL version effect.
 
 One repeat on part of each family (8 of 18 lineage tasks, 4 of 12 hard
 modules, 8 of 12 CardDemo changes): a gap of one or two tasks is noise, the
