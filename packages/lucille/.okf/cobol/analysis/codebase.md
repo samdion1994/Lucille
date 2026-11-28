@@ -247,7 +247,7 @@ reads". `codebase-graph` output has no JCL in it. See [jcl.md](../jcl.md).
 
 `CodebaseGraphBuilder(cache_dir=DIR).build(...)` (and `build_from_directory`)
 keeps each file's `GraphPart` in `DIR/graph/` through
-`lucille.cobol._facts_cache.FactsCache`, and the next build parses only the
+`lucille.cobol._facts_cache.FactsCache` (imported at module level: it reads only `lucille.core`, so it is a leaf in the layer table), and the next build parses only the
 files whose part is not current: the file itself, a copybook one of its COPY
 edges resolved to (nested ones too), or a copybook directory changed
 (`(mtime_ns, size)` stamps; the key holds the copybook paths, the encoding
