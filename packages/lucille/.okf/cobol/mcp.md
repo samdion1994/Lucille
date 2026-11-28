@@ -446,7 +446,7 @@ kept in the facts store's cache directory (2026-11-28; `FACTS_VERSION` 13):
   under each spelling a `COPY ... REPLACING` gives it. `None` when the file
   did not parse or the names could not be read: `change_scope` then parses
   the file as before.
-* `FileFacts.scope_rows` (a heavy field, read back per file): for each
+* `FileFacts.scope_rows` (kept in the `scope` column of the file's row and read back one file at a time by `FactsStore.scope_rows()`, so the tools that load the `HEAVY_FIELDS` do not pay for it): for each
   program unit, one `tools.scope.ScopeRow` per declared name with the
   declaring file, its ancestors, the layout notes and the lines of the
   statements that refer to it (`tools.scope.file_rows`, the same code the
