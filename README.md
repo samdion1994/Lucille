@@ -59,7 +59,24 @@ Lucille's most involved feature: write and run COBOL unit tests with calls, file
 
 ## AI agents
 
-Run `lu init` in a COBOL checkout. It writes the question-to-command block into `AGENTS.md` and `CLAUDE.md` and adds the Claude Code hooks to `.claude/settings.json`, so Lucille runs for the agent before a prompt and after an edit instead of waiting to be called. In the benchmarks that is what cut cost about ninefold; `lu` on `PATH` alone gained nothing. See [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
+Run `lu init` in a COBOL checkout. It writes the question-to-command block into `AGENTS.md` and `CLAUDE.md` and adds the Claude Code hooks to `.claude/settings.json`, so Lucille runs for the agent before a prompt and after an edit instead of waiting to be called. See [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
+
+### Benchmark
+
+The same agent on 60 tasks, with no Lucille and in a checkout where `lu init` was run (Claude Sonnet, one repeat, 2026-11-28):
+
+| Task | Tasks | Without Lucille | After `lu init` |
+| --- | --- | --- | --- |
+| Trace a field through a job stream | 18 | 17 exact, $0.199, 68 s | 17 exact, $0.036, 13 s |
+| Make an edit without breaking shared code | 12 | 11 exact, $0.070, 20 s | 12 exact, $0.079, 26 s |
+| Say which datasets a change alters, hard synthetic modules | 12 | 8 exact, $0.265, 68 s | 12 exact, $0.071, 52 s |
+| Say which datasets a change alters, AWS CardDemo | 12 | 8 exact, $0.129, 35 s | 12 exact, $0.036, 36 s |
+| Say what a field change touches, AWS CardDemo | 6 | 6 exact, $0.050, 15 s | 6 exact, $0.031, 15 s |
+| **All** | **60** | **50 exact, $0.158, 46 s** | **59 exact, $0.051, 28 s** |
+
+Cost and time are per run. Lucille on `PATH` alone, with no `lu init`, gained nothing in an earlier run: the agent rarely called it. What this does not show yet: one repeat only, one model, codebases small enough for the agent to read whole, and questions that name fields and datasets exactly. The [full results](packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show) have the method and the limits.
+
+The parsers have their own benchmark, recorded per release: [COBOL](packages/lucille/tools/cobol/corpus/BENCH.md) (2,412 corpus files, no crashes, 217 hand-checked cases) and [JCL](packages/lucille/tools/jcl/corpus/BENCH.md) (329 files, no crashes, 146 cases).
 
 ## Plugins
 
@@ -67,6 +84,20 @@ The plugins add the skills and the MCP server.
 
 - Claude Code: `/plugin marketplace add Landparty/lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
 - GitHub Copilot: `copilot plugin marketplace add Landparty/lucille`, then `copilot plugin install lucille@lucille`. VS Code setup, MCP config examples and what differs from Claude Code: [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
+
+### Skills
+
+Five skills ship with Lucille. Each one tells the agent when to reach for Lucille and how to read what it prints.
+
+| Skill | Ask the agent to | What it does | Plugin |
+| --- | --- | --- | --- |
+| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks, decode a record | Runs the right `lu cobol` or `lu jcl` command instead of reading the source by eye, and checks COBOL edits afterwards | `cobol`, `cobol-testing` |
+| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | map or give an overview of a codebase | Draws an interactive map of the checkout, with every program, copybook, job and CICS transaction named and described in a line | `cobol`, `cobol-testing` |
+| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | Reads the program with `lu cobol`, then builds and runs a `lu mock` suite under GnuCOBOL, with subprograms mocked or run for real | `cobol-testing` |
+| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | The reference for `lu mock`: mocking calls, files, SQL, CICS and IMS, and reading a failure or a refusal | `cobol-testing` |
+| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | Inspects the repo, asks for what it cannot work out, writes `lucille.toml` and the VS Code settings, and proves the setup works | `cobol-testing` |
+
+Without a plugin, `lu mock skills install --project --target claude` copies the analysis and testing skills into the checkout.
 
 ## Contributing
 
