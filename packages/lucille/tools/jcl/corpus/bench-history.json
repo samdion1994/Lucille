@@ -1493,6 +1493,811 @@
     "meta": "8e7a18a8a5d7d7f3",
     "fuzz": "f281690be114e5fb"
    }
+  },
+  {
+   "release": "main@eb201fb",
+   "date": "2026-11-28",
+   "env": {
+    "python": "3.13.18",
+    "implementation": "CPython",
+    "system": "Linux x86_64",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpus": 4,
+    "machine": "7b9a764e3f7d",
+    "calibration_ms": 22.58,
+    "parser": {
+     "name": "lucille",
+     "version": "2.0.0",
+     "commit": "eb201fb6e765"
+    },
+    "harness": {
+     "name": "parser-harness",
+     "version": "0.1.0",
+     "commit": "e029aea5403c"
+    }
+   },
+   "settings": {
+    "corpus": {
+     "timeout": 60,
+     "twice": false,
+     "only": []
+    },
+    "perf": {
+     "repeat": 3,
+     "sample": null,
+     "mem": 40
+    },
+    "cases": {},
+    "coverage": {
+     "generated": 200,
+     "seed": 0
+    },
+    "meta": {
+     "sample": 300,
+     "transforms": [
+      "comment-fields",
+      "comment-statements",
+      "compact-fields",
+      "continue-quoted",
+      "instream-dlm",
+      "instream-end-marker",
+      "library-procs",
+      "pad-fields",
+      "reorder-keywords",
+      "sequence-numbers",
+      "split-every-comma",
+      "split-operands"
+     ]
+    },
+    "fuzz": {
+     "sample": 150,
+     "mutants": 5,
+     "seed": 0
+    },
+    "generate": {
+     "examples": 200,
+     "seed": 0
+    },
+    "mutate": {
+     "modules": [
+      "lucille.jcl.continuation_handler"
+     ],
+     "max": 30,
+     "seed": 0
+    }
+   },
+   "metrics": {
+    "cases.command_evidence_pct": {
+     "value": 100.0,
+     "unit": "%",
+     "better": "higher"
+    },
+    "cases.commands": {
+     "value": 65,
+     "unit": "commands",
+     "better": "none"
+    },
+    "cases.commands_uncovered": {
+     "value": 0,
+     "unit": "commands",
+     "better": "lower"
+    },
+    "cases.evidence": {
+     "value": 146,
+     "unit": "cases",
+     "better": "higher"
+    },
+    "cases.evidence_pct": {
+     "value": 100.0,
+     "unit": "%",
+     "better": "higher"
+    },
+    "cases.fail": {
+     "value": 0,
+     "unit": "cases",
+     "better": "lower"
+    },
+    "cases.kind.command": {
+     "value": 76,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.kind.expect": {
+     "value": 67,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.kind.metamorphic": {
+     "value": 3,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.known_bugs": {
+     "value": 0,
+     "unit": "cases",
+     "better": "lower"
+    },
+    "cases.pass": {
+     "value": 146,
+     "unit": "cases",
+     "better": "higher"
+    },
+    "cases.provenance.hand": {
+     "value": 82,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.provenance.oracle": {
+     "value": 3,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.provenance.spec": {
+     "value": 61,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.seconds": {
+     "value": 8.3571,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "cases.snapshot": {
+     "value": 0,
+     "unit": "cases",
+     "better": "none"
+    },
+    "cases.total": {
+     "value": 146,
+     "unit": "cases",
+     "better": "none"
+    },
+    "corpus.added.control": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.added.dds": {
+     "value": 2,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.baseline.entries": {
+     "value": 24,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.baseline.improvements": {
+     "value": 0,
+     "unit": "",
+     "better": "none"
+    },
+    "corpus.baseline.regressions": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.caveat_files": {
+     "value": 2,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.check_cpu_s": {
+     "value": 0.361,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "corpus.check_wall_s": {
+     "value": 0.1251,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "corpus.clean_pct": {
+     "value": 92.71,
+     "unit": "%",
+     "better": "higher"
+    },
+    "corpus.diagnostics.drop_warnings": {
+     "value": 2,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.diagnostics.errors": {
+     "value": 62,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.files": {
+     "value": 329,
+     "unit": "files",
+     "better": "none"
+    },
+    "corpus.findings": {
+     "value": 5,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.lines": {
+     "value": 19003,
+     "unit": "lines",
+     "better": "none"
+    },
+    "corpus.lost.control": {
+     "value": 39,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.lost.dds": {
+     "value": 3,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.missing_input_files": {
+     "value": 7,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.not_clean": {
+     "value": 24,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.bank-of-z.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.carddemo.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.cics-cbsa.not_clean": {
+     "value": 13,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.cics-genapp.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.cobol-programming-course.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.dbb.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.ibm-z-zos.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.jcl-parser-proclibs.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.jcl-parser-real-world.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.jcl-parser-samples.not_clean": {
+     "value": 10,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.metalbobinou-jcl-examples.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.stocktrader-cash-account.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.z-ansible-samples.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.zecs.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.zopeneditor-sample.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.zos-cweb-toolkit.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.zosconnect-apirequester.not_clean": {
+     "value": 1,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.source.zowe-install-packaging.not_clean": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "corpus.stale_findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.status.clean": {
+     "value": 305,
+     "unit": "",
+     "better": "higher"
+    },
+    "corpus.status.crash": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.status.dropped": {
+     "value": 2,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.status.errors": {
+     "value": 21,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.status.mismatch": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.status.timeout": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.status.unchecked": {
+     "value": 1,
+     "unit": "",
+     "better": "lower"
+    },
+    "corpus.unexplained": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "coverage.corpus_weighted_pct": {
+     "value": 99.8,
+     "unit": "%",
+     "better": "higher"
+    },
+    "coverage.evidence_pct": {
+     "value": 92.42,
+     "unit": "%",
+     "better": "higher"
+    },
+    "coverage.features": {
+     "value": 132,
+     "unit": "",
+     "better": "none"
+    },
+    "coverage.generator_reach_pct": {
+     "value": 87.2,
+     "unit": "%",
+     "better": "higher"
+    },
+    "coverage.generator_unreached": {
+     "value": 16,
+     "unit": "",
+     "better": "lower"
+    },
+    "coverage.snapshot_only": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "coverage.thin_used": {
+     "value": 10,
+     "unit": "",
+     "better": "lower"
+    },
+    "coverage.with_evidence": {
+     "value": 122,
+     "unit": "",
+     "better": "higher"
+    },
+    "coverage.without_evidence": {
+     "value": 10,
+     "unit": "",
+     "better": "lower"
+    },
+    "fuzz.files_with_findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "fuzz.hangs": {
+     "value": 0,
+     "unit": "signatures",
+     "better": "lower"
+    },
+    "fuzz.inputs": {
+     "value": 750,
+     "unit": "",
+     "better": "none"
+    },
+    "fuzz.inputs_per_s": {
+     "value": 3336.78,
+     "unit": "inputs/s",
+     "better": "higher",
+     "noisy": true,
+     "speed": -1
+    },
+    "fuzz.seconds": {
+     "value": 0.2248,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "fuzz.signatures": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "generate.examples": {
+     "value": 200,
+     "unit": "",
+     "better": "none"
+    },
+    "generate.examples_per_s": {
+     "value": 100.92,
+     "unit": "inputs/s",
+     "better": "higher",
+     "noisy": true,
+     "speed": -1
+    },
+    "generate.failures": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "generate.seconds": {
+     "value": 1.9817,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "harness.cases_s": {
+     "value": 8.426,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "harness.corpus_s": {
+     "value": 0.13,
+     "unit": "s",
+     "better": "none"
+    },
+    "harness.coverage_s": {
+     "value": 1.938,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "harness.fuzz_s": {
+     "value": 0.227,
+     "unit": "s",
+     "better": "none"
+    },
+    "harness.generate_s": {
+     "value": 1.982,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "harness.meta_s": {
+     "value": 1.309,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "harness.mutate_s": {
+     "value": 184.264,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "harness.perf_s": {
+     "value": 6.885,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "meta.applicable_pct": {
+     "value": 64.58,
+     "unit": "%",
+     "better": "none"
+    },
+    "meta.causes": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.checks": {
+     "value": 3600,
+     "unit": "",
+     "better": "none"
+    },
+    "meta.checks_per_s": {
+     "value": 2761.79,
+     "unit": "checks/s",
+     "better": "higher",
+     "noisy": true,
+     "speed": -1
+    },
+    "meta.crashes": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.files": {
+     "value": 300,
+     "unit": "files",
+     "better": "none"
+    },
+    "meta.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.seconds": {
+     "value": 1.3035,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "meta.transform.comment-fields.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.comment-statements.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.compact-fields.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.continue-quoted.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.instream-dlm.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.instream-end-marker.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.library-procs.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.pad-fields.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.reorder-keywords.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.sequence-numbers.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.split-every-comma.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "meta.transform.split-operands.findings": {
+     "value": 0,
+     "unit": "",
+     "better": "lower"
+    },
+    "mutate.killed": {
+     "value": 24,
+     "unit": "",
+     "better": "higher"
+    },
+    "mutate.module.lucille.jcl.continuation_handler.mutants": {
+     "value": 30,
+     "unit": "",
+     "better": "none"
+    },
+    "mutate.module.lucille.jcl.continuation_handler.score_pct": {
+     "value": 80.0,
+     "unit": "%",
+     "better": "higher"
+    },
+    "mutate.module.lucille.jcl.continuation_handler.survived_reached": {
+     "value": 6,
+     "unit": "",
+     "better": "lower"
+    },
+    "mutate.mutants": {
+     "value": 30,
+     "unit": "",
+     "better": "none"
+    },
+    "mutate.score_pct": {
+     "value": 80.0,
+     "unit": "%",
+     "better": "higher"
+    },
+    "perf.crashes": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "perf.files": {
+     "value": 329,
+     "unit": "files",
+     "better": "none"
+    },
+    "perf.files_per_s": {
+     "value": 1032.74,
+     "unit": "files/s",
+     "better": "higher",
+     "noisy": true,
+     "speed": -1
+    },
+    "perf.growth_exponent": {
+     "value": 0.4621,
+     "unit": "",
+     "better": "lower",
+     "noisy": true
+    },
+    "perf.import_ms": {
+     "value": 74.3643,
+     "unit": "ms",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "perf.lines": {
+     "value": 19003,
+     "unit": "lines",
+     "better": "none"
+    },
+    "perf.lines_per_s": {
+     "value": 59651.02,
+     "unit": "lines/s",
+     "better": "higher",
+     "noisy": true,
+     "speed": -1
+    },
+    "perf.max_ms": {
+     "value": 12.0809,
+     "unit": "ms",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "perf.mem_files": {
+     "value": 52,
+     "unit": "files",
+     "better": "none"
+    },
+    "perf.ms_per_kloc": {
+     "value": 16.7642,
+     "unit": "ms",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "perf.p50_ms": {
+     "value": 0.569,
+     "unit": "ms",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "perf.p90_ms": {
+     "value": 2.0711,
+     "unit": "ms",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "perf.p99_ms": {
+     "value": 4.0137,
+     "unit": "ms",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    },
+    "perf.peak_kb_per_kloc_p50": {
+     "value": 648.2892,
+     "unit": "KB",
+     "better": "lower",
+     "noisy": true
+    },
+    "perf.peak_mb_max": {
+     "value": 0.7453,
+     "unit": "MB",
+     "better": "lower",
+     "noisy": true
+    },
+    "perf.peak_mb_p50": {
+     "value": 0.0246,
+     "unit": "MB",
+     "better": "lower",
+     "noisy": true
+    },
+    "perf.timeouts": {
+     "value": 0,
+     "unit": "files",
+     "better": "lower"
+    },
+    "perf.timing_spread_pct": {
+     "value": 7.36,
+     "unit": "%",
+     "better": "none"
+    },
+    "perf.total_s": {
+     "value": 0.3186,
+     "unit": "s",
+     "better": "lower",
+     "noisy": true,
+     "speed": 1
+    }
+   },
+   "inputs": {
+    "corpus": "ceb429b02abfd0ae",
+    "perf": "ceb429b02abfd0ae",
+    "cases": "f148159031088f11",
+    "coverage": "c0dbd5ed637fc1db",
+    "meta": "8e7a18a8a5d7d7f3",
+    "fuzz": "f281690be114e5fb"
+   }
   }
  ]
 }
