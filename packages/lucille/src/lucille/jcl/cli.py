@@ -7,11 +7,11 @@ Usage:
     lu jcl analyze procs FILE [PROCNAME]             List/detail procedures
     lu jcl analyze procs FILE --explode              Show procedure expansion audit
     lu jcl analyze procs FILE --list-available       List PROCs in --proc-path libraries
-    lu jcl show FILE STEP                         Show step details
-    lu jcl show FILE STEP.DDNAME                  Show a specific DD statement
-    lu jcl show FILE DDNAME                       Show all DDs with that name
+    lu jcl analyze FILE STEP                         Show step details
+    lu jcl analyze FILE STEP.DDNAME                  Show a specific DD statement
+    lu jcl analyze FILE DDNAME                       Show all DDs with that name
     lu jcl parse FILE                       Full parse result as JSON
-    lu jcl check syntax FILE                   Validate the JCL
+    lu jcl analyze --validate FILE                   Validate the JCL
     lu jcl analyze detect FILE                       Detect file type (JCL/PROC/UNKNOWN)
     lu jcl analyze metrics FILE                      Structural metrics for the job
     lu jcl lint FILE [--format sarif]        Run lint rules against the job
@@ -23,7 +23,7 @@ Usage:
     lu jcl analyze paths FILE                        RC feasibility path analysis
     lu jcl analyze DIR [lineage] [dot|mermaid]       Cross-job dataset lineage
     lu jcl lint DIR [--format sarif]         Lint every job of a directory
-    lu jcl check syntax DIR [--format sarif]   Validate every file of a directory
+    lu jcl analyze --validate DIR [--format sarif]   Validate every file of a directory
 
 Lint reads the [jcl.lint] table of the nearest lucille.toml (or
 --config) and honours ``//* jcl-lint: disable=CODE`` comments; the separate
@@ -324,9 +324,9 @@ queries (the words after FILE):
 examples:
   lu jcl analyze PAYROLL.jcl
   lu jcl analyze steps PAYROLL.jcl --explode --proc-path ./proclib
-  lu jcl show PAYROLL.jcl STEP010.SYSIN
+  lu jcl analyze PAYROLL.jcl STEP010.SYSIN
   lu jcl lint PAYROLL.jcl --fail-on info
-  lu jcl check syntax PAYROLL.jcl --format json
+  lu jcl analyze --validate PAYROLL.jcl --format json
   lu jcl analyze lineage jobs/ mermaid > lineage.mmd
   lu jcl lint jobs/*.jcl --format sarif -o jcl.sarif   (several files, for CI)
 

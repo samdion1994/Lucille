@@ -6,6 +6,8 @@ Checks that report problems a compiler would not catch.
 
 ## `lu cobol check recursion`
 
+> Retired name: use `lu cobol lint FILE --rule recursion-check`. `lu cobol check recursion` still runs, but no help lists it.
+
 Finds `PERFORM`/`GO TO` cycles and self-calling `CALL`s that could loop forever.
 
 ```bash
@@ -51,6 +53,8 @@ lu cobol check recursion examples/cobol/cobol/CM101M.CBL
 
 ## `lu cobol check move-types`
 
+> Retired name: use `lu cobol lint FILE --rule move-type-check`. `lu cobol check move-types` still runs, but no help lists it.
+
 Checks that the source and target of each `MOVE` are compatible kinds of data (for example, text moved into a number).
 
 ```bash
@@ -91,6 +95,8 @@ lu cobol check move-types examples/mock/real-world/INTCALC/INTCALC.cbl
 ```
 
 ## `lu cobol check linkage`
+
+> Retired name: use `lu cobol lint FILE --rule linkage-check`. `lu cobol check linkage` still runs, but no help lists it.
 
 Checks the `LINKAGE SECTION` items against the `USING` lists of `CALL` and `ENTRY`.
 
@@ -133,6 +139,8 @@ lu cobol check linkage tests/cobol/samples/lineage/SUBPGM.cbl
 ```
 
 ## `lu cobol check sql-cics`
+
+> Retired name: use `lu cobol lint FILE --rule sql-cics-check`. `lu cobol check sql-cics` still runs, but no help lists it.
 
 Lints embedded SQL and CICS: unchecked `SQLCODE`, SQL built by joining strings, hard-coded credentials, CICS commands with no `RESP`.
 
@@ -273,6 +281,8 @@ lu cobol check edits tests/cobol/samples/lineage/WRITER.cbl --all --root tests/c
 ```
 
 ## `lu cobol check widen`
+
+> Retired name: use `lu cobol analyze change-scope FIELD --to PIC`. `lu cobol check widen` still runs, but no help lists it.
 
 Shows what changing one field's `PICTURE` breaks: receivers that would truncate, and records, files and calls whose layout changes.
 

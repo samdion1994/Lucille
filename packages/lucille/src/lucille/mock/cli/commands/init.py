@@ -121,7 +121,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             "suite with real test data but could not run it to record "
             f"expected values. Run 'lu mock run {source_path} --cut "
             f"{output_path} --record-expectations' once Docker is set up "
-            "(see 'lu mock doctor')."
+            "(see 'lu mock setup --check')."
         )
         return OK
 

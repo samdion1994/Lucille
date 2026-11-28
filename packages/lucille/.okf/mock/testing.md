@@ -501,3 +501,7 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 - [runtime](runtime.md) -- generated SQLCA, tally fields, and other
   runtime-support scaffolding that mock bodies (like INVUPDT's `READ` tally
   and `SQLCODE` sets) depend on.
+
+## Retired command names
+
+`doctor` and `collect` still run but `lu mock --help` lists `setup --check` and `suites --cases` instead (`lucille.cli.RETIRED`): `unit/test_entry_point.py` expects the help to list every mock command but those two, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.

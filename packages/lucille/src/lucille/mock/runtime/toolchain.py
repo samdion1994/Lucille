@@ -17,7 +17,7 @@ default). `auto` is native whenever the native backend can work here: a
 GnuCOBOL is found (`LUCILLE_MOCK_GNUCOBOL_HOME`, a GnuCOBOL 3.2+ `cobc` on
 PATH, or the downloaded tree) or this lucille pins a tree it can download for
 this platform (`gnucobol_download.asset()`). A cobc on PATH older than 3.2
-does not count. `decision()` also says why, for `lu mock doctor`.
+does not count. `decision()` also says why, for `lu mock setup --check`.
 Only otherwise is it Docker, as it was for everyone before 2026-11-20; so
 a lucille with no pinned hashes behaves exactly like the old default instead
 of pointing at a download that cannot succeed. Commands call `active()` at run time

@@ -15,9 +15,9 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | --- | --- |
 | [`lu jcl`](commands.md#lucille-jcl) | Shows the verbs of `lu jcl`. Every verb has its own `--help`. |
 | [`lu jcl parse`](commands.md#lucille-jcl-parse) | Parses a JCL job and prints its structure (job, steps, DD statements) as JSON. |
-| [`lu jcl show`](commands.md#lucille-jcl-show) | Prints one step, one DD (`STEP.DD`) or the whole job. |
+| [`lu jcl show`](commands.md#lucille-jcl-show) | Prints one step, one DD (`STEP.DD`) or the whole job. Retired: use `lu jcl analyze`. |
 | [`lu jcl lint`](commands.md#lucille-jcl-lint) | Lints a job against the JCL rules and lists the findings. |
-| [`lu jcl check syntax`](commands.md#lucille-jcl-check-syntax) | Checks only that the JCL is well formed, and exits non-zero when it is not. |
+| [`lu jcl check syntax`](commands.md#lucille-jcl-check-syntax) | Checks only that the JCL is well formed, and exits non-zero when it is not. Retired: use `lu jcl analyze FILE --validate`. |
 | [`lu jcl deps`](commands.md#lucille-jcl-deps) | Lists the programs (inside its PROCs too, and those its launcher steps run) and procedures a job runs. |
 | [`lu jcl analyze`](analyze.md#lucille-jcl-analyze) | Runs the analyzers on one job and prints a combined summary. |
 | [`lu jcl analyze steps`](analyze.md#lucille-jcl-analyze-steps) | Lists the steps of a job with the program each one runs. |

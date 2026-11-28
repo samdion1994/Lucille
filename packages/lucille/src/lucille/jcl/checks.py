@@ -4,7 +4,7 @@
 return one :class:`FileReport` per file; :func:`reports_to_sarif`,
 :func:`reports_to_dict` and :func:`format_reports` render them.  The
 ``lu jcl lint`` console script (:func:`lint_main`) is built on them, as are
-``lu jcl lint DIR`` and ``lu jcl check syntax DIR``.
+``lu jcl lint DIR`` and ``lu jcl analyze --validate DIR``.
 """
 
 from __future__ import annotations

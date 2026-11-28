@@ -17,7 +17,7 @@ Input (string / file / IO)
   → [3] ContinuationLineHandler.merge_continuation_lines() continuation_handler.py — merges col-71 continuations (called from _source_scanner.merge_source_lines)
   → [4] parse_jcl() core loop             parser.py         — orchestrates; the source pre-scan lives in _source_scanner.py, statement-line parsing lives in _statement_parser.py, model assembly in _job_builder.py (JobBuilder) + _model_factories.py, post-parse passes in _post_parse.py
   → [5] ParameterParser                   parameter_ast.py  — splits each statement's operands (from _statement_parser, during stage 4); typed DCB/SPACE ASTs are built lazily by dd.dcb / dd.space
-  → [6] validate_jcl()                    parser.py → validators.py [optional] — structural checks
+  → [6] validate_jcl()                    parser.py → validators.py [optional] — structural checks (CLI: `lu jcl analyze FILE --validate`; `lu jcl check syntax` is the older spelling, still routed)
   → [7] explode_job()                     explosion.py      [optional] — PROC + symbol expansion
   → Job object
 ```

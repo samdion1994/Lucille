@@ -294,9 +294,13 @@ process), an unchanged incremental scan about 4 s.
 ## Entry points and call trees
 
 ```text
-lu entry-points [--db FILE] [--kind K]... [--format text|json]
-lu call-tree NAME... | --all [--kind K]... [--db FILE] [--depth N] [--summary] [--format text|json]
+lu entry-points [--db FILE] [--repo DIR] [--kind K]... [--format text|json]
+lu call-tree NAME... | --all [--kind K]... [--db FILE] [--repo DIR] [--depth N] [--summary] [--format text|json]
 ```
+
+When `--db` does not exist, both scan `--repo` (default `.`) into it first
+(`map_cli._scan_first`, a full `scan_repository`), saying so on stderr; an
+existing database is read as it is, never rescanned.
 
 `lu scan` stores the entry points and their trees itself (`entry_points`,
 `flow_nodes`, `entry_point_members` above). The two commands print them,

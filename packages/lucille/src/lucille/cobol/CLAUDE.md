@@ -58,7 +58,7 @@ python tools/okf_check.py [--write]           # cobol OKF claims vs. code
 lu cobol parse prog.cbl --copybook-path ./copybooks -o out.json
 lu cobol lint prog.cbl --format sarif
 lu cobol analyze --tree src/*.cbl --analyzer health --cache-dir .cache
-lu cobol check widen CUST-ID src/ --to '9(9)'
+lu cobol analyze change-scope CUST-ID --to '9(9)' --root src/
 lu cobol generate fixtures prog.cbl --scenarios all -o bundle.json
 lu mcp --root .                         # MCP server for AI agents ([mcp] extra)
 ```

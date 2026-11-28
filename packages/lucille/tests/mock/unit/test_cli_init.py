@@ -44,7 +44,7 @@ def test_init_without_docker_scaffolds_but_does_not_attempt_run(
     assert out_cut.is_file()
     assert "*> STUB EXPECT" in out_cut.read_text()  # --with-data, not filled in
     assert "Docker isn't available" in out
-    assert "lu mock doctor" in out
+    assert "lu mock setup --check" in out
     assert run_calls == []  # run was never attempted
 
 

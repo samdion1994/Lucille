@@ -81,7 +81,7 @@ record and stray bytes in in-stream data do not count, `parser._looks_binary`), 
 (empty input keeps "No JOB statement found"). The line-by-line pass reports the first
 20 "Invalid JCL statement (must start with //)" records and sums up the rest as one
 `N more record(s) do not start with //` finding (`parser._MAX_NON_JCL_RECORD_ERRORS`),
-so `lu jcl check syntax DIR --glob '**/*'` over a repository with PDFs and archives
+so `lu jcl analyze --validate DIR --glob '**/*'` over a repository with PDFs and archives
 stays small.
 
 ## What It Checks

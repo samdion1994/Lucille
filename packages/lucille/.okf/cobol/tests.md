@@ -32,6 +32,8 @@ corpus), `tests/cobol/contracts/` (public API shapes other repos depend on). Bef
 writing one, read [Writing tests](#writing-tests): fixed-format fixtures have
 a column-72 trap, and several registries are pinned by self-maintaining tests.
 
+`unit/cli/test_retired_verbs.py` pins the verbs `lu cobol` hides because another verb covers them (`verbs.RETIRED`, equal to the cobol part of `lucille.cli.RETIRED`) and the mode flags (`verbs.mode_argv`); `tests/cli/test_retired_commands.py` runs each old spelling against its replacement through `lu`.
+
 ## Contents
 
 - [Directory Layout](#directory-layout)

@@ -45,7 +45,7 @@ tuple, in that order, followed by the seven bug-pattern rules of
 rules](#code-pattern-rules), which have no subcommand) rather
 than a second private
 vocabulary, so
-`lint --rule dead-code` and `lu cobol analyze dead-code` are visibly the same
+`lint --rule dead-code` and `lu cobol analyze unused --inside` are visibly the same
 analyzer. One more id appears in output but not in `RULES`: `parse`, the
 error-severity findings `add_parse_errors()` makes from `ParseResult.errors`
 (the `lint` CLI adds them; see cli.md, #249). The `sql-cics-check` caveat on a

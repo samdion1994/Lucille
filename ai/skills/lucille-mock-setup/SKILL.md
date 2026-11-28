@@ -79,7 +79,7 @@ From the repository root (`git rev-parse --show-toplevel`, else the open
 folder):
 
 ```bash
-lu mock --version && lu mock doctor          # CLI, toolchain, config file in effect, AI mode
+lu mock --version && lu mock setup --check          # CLI, toolchain, config file in effect, AI mode
 ls lucille.toml cobol.yml cobol.yaml mockymock.toml zapp.yml zapp.yaml .vscode/settings.json 2>/dev/null
 grep -n "tool.lucille\|tool.mockymock" pyproject.toml 2>/dev/null
 ```
@@ -241,7 +241,7 @@ ai_mode = "guided"
 
 ## Step 4: toolchain
 
-A terminal `lu mock doctor` checks the GnuCOBOL the CLI would use: the
+A terminal `lu mock setup --check` checks the GnuCOBOL the CLI would use: the
 one in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2 or later `cobc`
 on PATH (an older or pre-release `-dev`/`-rc` one is ignored), else a
 tree `lu mock setup` downloaded, where it can (Docker with `LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto`
@@ -271,7 +271,7 @@ block step 5.
 Run from the repository root, so the CLI picks up the new `lucille.toml`:
 
 ```bash
-lu mock doctor                       # [ OK] config file -> the lucille.toml you wrote
+lu mock setup --check                       # [ OK] config file -> the lucille.toml you wrote
 lu mock fixtures src/pay/PAY.cbl     # per program: exit 0, or a refusal naming what is missing
 lu mock suites src/pay/PAY.cbl       # where New Test Suite will write its suite
 ```

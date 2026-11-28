@@ -79,6 +79,42 @@ CHECK: dict[str, str] = {
     "records": "compare",
 }
 
+#: Verbs another verb now covers. They still run, but no help lists them and
+#: ``lu`` says which spelling replaced them (``lucille.cli.RETIRED``).
+RETIRED: frozenset[str] = frozenset(
+    {
+        "analyze dead-code",
+        "analyze unused-variables",
+        "analyze redundancy",
+        "analyze slice",
+        "analyze field-impact",
+        "analyze le-info",
+        "check recursion",
+        "check move-types",
+        "check linkage",
+        "check sql-cics",
+        "check widen",
+    }
+)
+
+#: ``command --flag`` runs another command: ``unused --inside`` is
+#: ``redundancy``. The flag is dropped and the other words stay as they are.
+MODES: dict[tuple[str, str], str] = {
+    ("unused", "--inside"): "redundancy",
+    ("reach", "--all-paths"): "field-impact",
+    ("language-env", "--lookup"): "le-info",
+}
+
+
+def mode_argv(argv: list[str]) -> list[str]:
+    """*argv* (cobol's command, then its words) with a :data:`MODES` flag
+    turned into the command it stands for."""
+    for (command, flag), target in MODES.items():
+        if argv[:1] == [command] and flag in argv[1:]:
+            return [target, *[a for a in argv[1:] if a != flag]]
+    return argv
+
+
 #: ``deps`` is not a command of cobol's parser: :mod:`.commands.deps` runs it.
 DEPS = "deps"
 
@@ -101,8 +137,14 @@ VERBS: tuple[Verb, ...] = (
         "health",
         "Health report; analyze NAME runs one analyzer, --tree DIR a whole tree",
     ),
-    *(_v(f"analyze {name}", command) for name, command in ANALYZE.items()),
-    *(_v(f"check {name}", command) for name, command in CHECK.items()),
+    *(
+        _v(f"analyze {name}", command, hidden=f"analyze {name}" in RETIRED)
+        for name, command in ANALYZE.items()
+    ),
+    *(
+        _v(f"check {name}", command, hidden=f"check {name}" in RETIRED)
+        for name, command in CHECK.items()
+    ),
     _v("generate data", "gen-data", "Test data from a copybook"),
     _v("generate decode", "decode", "Record image to rows"),
     _v("generate fixtures", "gen-fixtures", "Fixture bundle for a program"),
@@ -205,4 +247,4 @@ def command_argv(
         rest = [a for a in rest if a != "--tree"]
         analyzer = [] if verb.words == ("analyze",) else ["--analyzer", verb.command]
         return ["scan", *rest, *analyzer]
-    return [verb.command, *rest]
+    return mode_argv([verb.command, *rest])

@@ -6,6 +6,8 @@ Analyzers that search across the programs in a folder. They take `--root` (defau
 
 ## `lu cobol analyze slice`
 
+> Retired name: use `lu cobol analyze where-from FIELD FILE --statements`. `lu cobol analyze slice` still runs, but no help lists it.
+
 Shows only the statements that affect one variable (a program slice).
 
 ```bash
@@ -438,6 +440,8 @@ lu cobol analyze unused tests/cobol/samples/lineage --jcl examples/jcl/lineage
 ```
 
 ## `lu cobol analyze field-impact`
+
+> Retired name: use `lu cobol analyze reach --all-paths`. `lu cobol analyze field-impact` still runs, but no help lists it.
 
 Follows a field across programs, tables and datasets and lists everything its value reaches (or comes from, with `--direction backward`).
 

@@ -67,7 +67,7 @@ after it, in step 6.
 
 1. **The run decides pass/fail.** Never say a test passes without a
    `lu mock run` result that says so. No toolchain (neither Docker nor
-   a native GnuCOBOL, `lu mock doctor` says which) means no run: say
+   a native GnuCOBOL, `lu mock setup --check` says which) means no run: say
    that plainly and continue with the static steps.
 2. **Never edit the program under test.** A wrong-looking result is a
    finding to report, with the expected and the actual value.
@@ -119,7 +119,7 @@ in every `--cut`, from the first journal line on. Several steps at once take one
 
 ```bash
 lu mock skills mode
-lu mock doctor            # toolchain (Docker or native GnuCOBOL), config, copybooks
+lu mock setup --check            # toolchain (Docker or native GnuCOBOL), config, copybooks
 ```
 
 Toolchain not ready: say so in one line, run `lu mock setup` only if the

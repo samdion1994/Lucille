@@ -55,7 +55,9 @@ def test_command_help_names_every_verb_lucille_mock_help_lists(
         for line in capsys.readouterr().out.splitlines()
         if line.startswith("  ")
     }
-    assert listed == set(api.command_help())
+    # doctor and collect still run; `setup --check` and `suites --cases`
+    # replaced them in the help (lucille.cli.RETIRED).
+    assert listed == set(api.command_help()) - {"doctor", "collect"}
 
 
 @pytest.mark.parametrize(

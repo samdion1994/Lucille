@@ -180,7 +180,7 @@ _DAEMON_HINT = (
     "install GnuCOBOL 3.2 or later so cobc is on PATH (or point "
     "LUCILLE_MOCK_GNUCOBOL_HOME at a GnuCOBOL tree) and unset "
     "LUCILLE_MOCK_TOOLCHAIN; where this lucille can download one, 'lu mock "
-    "setup' does it. 'lu mock doctor' checks either setup."
+    "setup' does it. 'lu mock setup --check' checks either setup."
 )
 
 

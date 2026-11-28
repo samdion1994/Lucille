@@ -162,6 +162,10 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
   it only to add a command, and keep a deprecated alias for anything renamed
   (`add_deprecated_alias`) until the next major release, which turns it into
   a hidden usage error naming the new spelling (`add_removed_alias`).
+  A command another command now covers goes in `lucille.cli.RETIRED` (and,
+  for cobol, `lucille.cobol.cli.verbs.RETIRED`): it keeps its golden line and
+  still runs, no help lists it, and a use names the new spelling on stderr
+  (`tests/cli/test_retired_commands.py`).
   `tests/cli/test_e2e_commands.py` runs every one of those paths for real
   through `lucille`; a new command needs a case there too.
 - **No runtime dependencies** in the core. Optional extras: `mcp`, `profiling`.

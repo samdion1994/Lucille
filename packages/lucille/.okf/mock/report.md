@@ -481,6 +481,8 @@ count programs, boundary tallies count sites. Tests:
 
 ## Test report (`report/test_report.py`, `report/html_report.py`, `report/journal.py`) (2026-10-04)
 
+The environment step names `lu mock setup --check` (the readiness report, formerly spelled `lu mock doctor`, which still runs) as the command that says what is missing.
+
 Backs `lu mock report` and `lu mock journal` (see [cli](cli.md)) and
 the `cobol-test` skill's hand-over.
 

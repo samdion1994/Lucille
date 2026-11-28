@@ -99,7 +99,7 @@ def test_format_doctor_text_reports_ready(monkeypatch):
     monkeypatch.setattr(status, "probe", lambda: _fake_toolchain(ready=True))
     report = doctor_mod.gather_full_status()
     text = doctor_mod.format_doctor_text(report)
-    assert "lu mock doctor: ready." in text
+    assert "lu mock setup --check: ready." in text
 
 
 def test_format_doctor_text_reports_not_ready(monkeypatch):

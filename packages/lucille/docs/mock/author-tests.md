@@ -160,6 +160,8 @@ lu mock lint: no problems found.
 
 ## `lu mock collect`
 
+> Retired name: use `lu mock suites --cases`. `lu mock collect` still runs, but no help lists it.
+
 Lists the test cases of a suite without running them.
 
 ```bash

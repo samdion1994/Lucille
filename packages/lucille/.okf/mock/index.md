@@ -67,7 +67,7 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 ## Entry Point
 
 * [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups.
-* [Dashboard](dashboard.md) — `lu mock dashboard` (loopback static page) and `lu mock doctor` (terminal-native), plus the read-only `runtime.status` Docker health probe both sit on
+* [Dashboard](dashboard.md) — `lu mock dashboard` (loopback static page) and `lu mock setup --check` (terminal-native), plus the read-only `runtime.status` Docker health probe both sit on
 
 ## Integration & Testing
 

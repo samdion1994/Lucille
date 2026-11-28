@@ -620,7 +620,7 @@ Finds recursion-driven infinite-loop risks. Two mechanisms, both surfaced as
 
 Exported from both `lucille.cobol.analysis` and the top-level `lucille.cobol`
 package, same as `DeadCodeAnalyzer`/`ProgramFlowAnalyzer`. CLI:
-`lu cobol check recursion <file.cbl>` (see cli.md).
+`lu cobol lint --rule recursion-check <file.cbl>` (see cli.md).
 
 ## ComplexityAnalyzer
 
@@ -841,7 +841,7 @@ groups: a paragraph too small to be meaningful redundancy inside one program
 is no more meaningful across two, and emitting every three-line paragraph in
 a 5,000-file shop would dominate a scan's output.
 
-CLI: `lu cobol analyze redundancy <file.cbl> [--min-clone-statements N]` for the
+CLI: `lu cobol analyze unused --inside <file.cbl> [--min-clone-statements N]` for the
 full report (the only surface that exposes the fingerprints), and embedded in
 `lu cobol analyze <file.cbl>`'s `redundancy_summary` as before. Across
 files: `lu cobol analyze --tree --clones` (see cli.md and batch.md).

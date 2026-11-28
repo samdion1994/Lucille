@@ -134,7 +134,7 @@ class TestAnalyzeHelpDiscoverability:
         assert "reach" in out and "--dataset" in out
         assert "change-scope" in out
         assert "data-items" in out
-        assert "dead-code" in out
+        assert "unused --inside PROG.cbl" in out
         assert "codebase-graph" in out
         assert "lu ask" in out
         assert "analyze reach" in out

@@ -6,6 +6,8 @@ Check the setup, keep a journal, clean up, install AI skills and run the worker.
 
 ## `lu mock doctor`
 
+> Retired name: use `lu mock setup --check`. `lu mock doctor` still runs, but no help lists it.
+
 Checks that everything `lu mock` needs is in place (toolchain, config, optional Docker) and says what is missing.
 
 ```bash

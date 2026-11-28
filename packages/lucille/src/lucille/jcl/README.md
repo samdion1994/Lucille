@@ -38,7 +38,7 @@ CLI:
 
 ```bash
 lu jcl analyze steps FILE          # list all steps
-lu jcl check syntax FILE     # validate JCL
+lu jcl analyze --validate FILE     # validate JCL
 lu jcl lint FILE           # run lint rules
 lu jcl parse FILE         # full parse result as JSON (job.to_dict())
 lu jcl parse --json-schema       # JSON Schema of that document

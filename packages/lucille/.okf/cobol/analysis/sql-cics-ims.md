@@ -445,7 +445,7 @@ Categories are cross-checked against
 `IBMEnterpriseCobol.IBM_LE_SERVICE_CATEGORIES` per service by the same test
 module.
 
-Exposed to non-Python consumers as `lu cobol analyze le-info` (see `.okf/cobol/cli.md`),
+Exposed to non-Python consumers as `lu cobol analyze language-env --lookup` (see `.okf/cobol/cli.md`),
 which is what the VS Code extension's LE hover reads.
 
 ## Caveats

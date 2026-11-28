@@ -330,17 +330,17 @@ writes one report.
 | `diff` | What changed in behavior between two versions (reformatting is no change) |
 
 ```bash
-lu cobol analyze dead-code src/ORDPOST.cbl
-lu cobol analyze unused-variables src/ORDPOST.cbl --exclude-copybook-variables
+lu cobol analyze unused --inside src/ORDPOST.cbl
+lu cobol analyze unused-variables src/ORDPOST.cbl --exclude-copybook-variables   # older name, for this flag
 lu cobol analyze program-flow src/ORDPOST.cbl --format mermaid -o flow.mmd
-lu cobol check recursion src/ORDPOST.cbl
+lu cobol lint --rule recursion-check src/ORDPOST.cbl
 lu cobol analyze complexity src/ORDPOST.cbl
 lu cobol analyze src/ORDPOST.cbl
-lu cobol analyze redundancy src/ORDPOST.cbl --min-clone-statements 5
+lu cobol analyze unused --inside src/ORDPOST.cbl --min-clone-statements 5
 lu cobol analyze io-sequence src/ORDPOST.cbl
-lu cobol check move-types src/ORDPOST.cbl
-lu cobol check linkage src/POSTDOM.cbl
-lu cobol check sql-cics src/DB2BATCH.cbl
+lu cobol lint --rule move-type-check src/ORDPOST.cbl
+lu cobol lint --rule linkage-check src/POSTDOM.cbl
+lu cobol lint --rule sql-cics-check src/DB2BATCH.cbl
 lu cobol check dclgen src/DB2BATCH.cbl
 lu cobol check dclgen src/ACCTUPD.cbl --ddl defs/BANKDDL.ddl
 lu cobol analyze dynamic-calls src/ORDPOST.cbl
@@ -387,9 +387,9 @@ lu cobol analyze codebase-graph src/ --format mermaid -o graph.mmd
 lu cobol analyze copybook-impact ORDREC src/
 lu cobol analyze unused src/ --copybook-path copybooks --jcl jcl/ --format text
 lu cobol check calls src/ --format text --fail-on error
-lu cobol analyze field-impact ORD-AMT src/ --jcl jcl/ --format text
-lu cobol analyze field-impact --dataset PROD.ORD.HISTORY src/ --jcl jcl/ --format text
-lu cobol check widen ORD-CUST-ID src/ --to '9(10)' --jcl jcl/ --format text
+lu cobol analyze reach --all-paths ORD-AMT src/ --jcl jcl/ --format text
+lu cobol analyze reach --all-paths --dataset PROD.ORD.HISTORY src/ --jcl jcl/ --format text
+lu cobol analyze change-scope ORD-CUST-ID --to '9(10)' --root src/ --jcl jcl/ --format text
 lu jcl analyze programs jcl/ORDNIGHT.jcl --bindings
 lu jcl analyze programs jcl/ORDNIGHT.jcl --dd-map
 lu defs defs/BANKCSD.csd
@@ -398,7 +398,7 @@ lu defs defs/BANKDDL.ddl --kind ddl
 ```
 
 ```text
-$ lu cobol check widen ORD-CUST-ID src/ --to '9(10)' --jcl jcl/ --format text
+$ lu cobol analyze change-scope ORD-CUST-ID --to '9(10)' --root src/ --jcl jcl/ --format text
 ORD-CUST-ID -> PIC 9(10)
   ORDEDIT:ORD-REC.ORD-CUST-ID  PIC 9(8) (8 bytes) -> PIC 9(10) (10 bytes)
   ...
@@ -464,7 +464,7 @@ current directory), and what could not be checked listed under caveats.
 | `jobs-running` | Every JCL step that runs a program, with its DD -> dataset bindings (needs `lucille.jcl`) |
 
 ```bash
-lu cobol analyze slice src/ACCTUPD.cbl BALANCE --copybook-path copybooks
+lu cobol analyze where-from BALANCE src/ACCTUPD.cbl --statements --copybook-path copybooks
 lu cobol analyze brief src/ACCTUPD.cbl --follow-calls
 lu cobol analyze callers-of ACCTUPD
 lu cobol analyze find-statements --verb 'EXEC CICS LINK'
@@ -482,9 +482,9 @@ top-level `lu mcp` command (needs the `[mcp]` extra), not a `lu cobol`
 subcommand.
 
 ```bash
-lu cobol analyze le-info CEEDAYS
-lu cobol analyze le-info NUMVAL-C
-lu cobol analyze le-info --kind service
+lu cobol analyze language-env --lookup CEEDAYS
+lu cobol analyze language-env --lookup NUMVAL-C
+lu cobol analyze language-env --lookup --kind service
 claude mcp add cobol -- lu mcp --root /path/to/checkout
 copilot mcp add cobol -- lu mcp --root /path/to/checkout
 ```

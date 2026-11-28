@@ -36,6 +36,7 @@ from lucille.cobol.api import add_compact_arg as _add_compact_arg
 from lucille.cobol.api import add_output_arg as _add_output_arg
 from lucille.cobol.api import cli_fail as _fail
 from lucille.cobol.api import json_out as _json_out
+from lucille.cobol.api import main as cobol_main
 from lucille.cobol.api import text_out as _text_out
 
 #: The subcommands this module adds, each with the MCP tool it runs. The
@@ -452,9 +453,13 @@ def _build_where_from_parser(subparsers: Subparsers) -> None:
         "The fields, datasets, DB2 columns and CALL arguments whose values "
         "flow into a field, followed across programs through CALLs, files "
         "and tables, each hit with its path from the field. trail_ends are "
-        "the ultimate sources.",
+        "the ultimate sources. With --statements (and FILE): only the "
+        "statements of that one program that can change the field, with the "
+        "IFs, PERFORMs and EVALUATEs they run under, each at its file and "
+        "line.",
         [
             "lu cobol analyze where-from WS-TOTAL PROG.cbl",
+            "lu cobol analyze where-from WS-TOTAL PROG.cbl --statements",
             "lu cobol analyze where-from CUST-BALANCE --root src --depth 1",
         ],
     )
@@ -471,6 +476,18 @@ def _build_where_from_parser(subparsers: Subparsers) -> None:
         metavar="NAME",
         help="PROGRAM-ID of a unit in a file holding several (default: the outermost)",
     )
+    p.add_argument(
+        "--statements",
+        action="store_true",
+        help="The statements of FILE that can change the field, not the "
+        "fields across programs (needs FILE)",
+    )
+    p.add_argument(
+        "--aliases",
+        action="store_true",
+        help="With --statements: also follow inexact REDEFINES / record-area "
+        "aliases (listed under aliases_not_followed otherwise)",
+    )
     _add_full_paths(p)
     _add_limit(p)
     _add_workspace_args(p)
@@ -481,6 +498,24 @@ def _cmd_where_from(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
     if args.depth is not None and args.depth < 0:
         _fail("--depth must be 0 or more")
+    if args.statements:
+        if args.file is None:
+            _fail("--statements needs the FILE holding the field")
+        _run(
+            args,
+            f"slice {args.field} (backward)",
+            lambda tools: tools.slice(
+                _under_root(args.file, root),
+                args.field,
+                "backward",
+                args.program,
+                args.limit,
+                args.aliases,
+            ),
+        )
+        return
+    if args.aliases:
+        _fail("--aliases goes with --statements")
     _run(
         args,
         f"where-from {args.field}",
@@ -575,13 +610,16 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         "and every program to recompile because its source declares the "
         "field, directly or through nested copybooks. A field a COPY ... "
         "REPLACING renames is found under its member spelling (:P:-AMT) or "
-        "any program's (CURR-AMT). What breaks at the new size is "
-        "widen-check's job.",
+        "any program's (CURR-AMT). With --to PIC: what breaks at that new "
+        "size instead (every receiver that truncates the new value, and "
+        "every record, file, dataset, CALL and REDEFINES whose layout must "
+        "change with it), over the COBOL under --root.",
         [
             "lu cobol analyze change-scope CUST-BAL --root .",
             "lu cobol analyze change-scope ':P:-AMT' --copybook-path copy",
             "lu cobol analyze change-scope 'AUD-DATE OF ACCT-REC' --json",
             "lu cobol analyze change-scope CUST-FICO-CREDIT-SCORE --copybook CVCUS01Y",
+            "lu cobol analyze change-scope CUST-BAL --to 'S9(11)V99' --root src",
         ],
     )
     p.add_argument(
@@ -602,11 +640,71 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         help="Only the declaration in this copybook, when two copybooks "
         "declare the same name (default: every declaration)",
     )
+    p.add_argument(
+        "--to",
+        default=None,
+        metavar="PIC",
+        help="The new PICTURE: report what breaks at that size (exit 1 on a "
+        "finding), not what refers to the field",
+    )
+    p.add_argument(
+        "--usage",
+        default=None,
+        metavar="USAGE",
+        help="With --to: the new USAGE (default: the field keeps its own)",
+    )
+    p.add_argument(
+        "--jcl",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="With --to: JCL file or folder whose DD statements bind programs "
+        "to datasets, so the change is followed through them (repeatable)",
+    )
+    p.add_argument(
+        "--proc-path",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="With --to: folder of cataloged PROCs, to expand EXEC PROC= "
+        "steps in --jcl (repeatable)",
+    )
     _add_workspace_args(p)
     p.set_defaults(func=_cmd_change_scope, limit=None)
 
 
+def _widen_argv(args: argparse.Namespace) -> list[str]:
+    """``lu cobol check widen``'s words for ``change-scope FIELD --to PIC``."""
+    argv = ["check", "widen", args.field, args.root, "--to", args.to]
+    if args.program:
+        argv += ["--program", args.program]
+    for directory in args.copybook_path:
+        argv += ["--copybook-path", directory]
+    if args.workers is not None:
+        argv += ["--workers", str(args.workers)]
+    if args.usage:
+        argv += ["--usage", args.usage]
+    for flag, values in (("--jcl", args.jcl), ("--proc-path", args.proc_path)):
+        for value in values:
+            argv += [flag, value]
+    if getattr(args, "output_format", "text") == "json":
+        argv.append("--json")
+    else:
+        argv += ["--format", "text"]
+    if args.compact:
+        argv.append("--compact")
+    if args.output:
+        argv += ["--output", args.output]
+    return argv
+
+
 def _cmd_change_scope(args: argparse.Namespace) -> None:
+    if args.to is not None:
+        if args.copybook:
+            _fail("--copybook does not go with --to")
+        sys.exit(cobol_main(_widen_argv(args)))
+    if args.usage or args.jcl or args.proc_path:
+        _fail("--usage, --jcl and --proc-path go with --to")
     _run(
         args,
         f"change-scope {args.field}",
