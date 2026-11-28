@@ -110,6 +110,18 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ),
 )
 
+#: Compact 6-line routing header printed at the top of ``lu cobol analyze --help``
+#: and ``lu cobol --help`` so users and agents jump straight to the right command.
+ANALYZE_COMMON_QUESTIONS = """\
+Most common questions:
+  Forward multi-step / JCL field impact?   lu cobol analyze reach FIELD src/ --jcl jcl/ --dataset DSN
+  Everything a field change touches?       lu cobol analyze change-scope FIELD --root .
+  Record byte offsets & lengths?           lu cobol analyze data-items PROG.cbl
+  Unreachable paragraphs / dead code?      lu cobol analyze dead-code PROG.cbl
+  CALL / LINK / copybook dependency graph? lu cobol analyze codebase-graph src/ --copybook-path copy/
+  Not sure which command?                  lu ask "your question in plain English"
+"""
+
 #: The questions an agent or a person most often brings, each with the one
 #: command that answers it whole. Printed first: an agent reading
 #: ``--help`` decides from this block whether to run a command or read the
@@ -130,6 +142,8 @@ Which command answers your question:
       lu cobol analyze data-items PROG.cbl
   Which paragraphs can never run?
       lu cobol analyze dead-code PROG.cbl
+  CALL / LINK / copybook dependency graph?
+      lu cobol analyze codebase-graph src/ --copybook-path copy/
   Who CALLs / PERFORMs it?
       lu cobol analyze callers-of NAME
   Which programs COPY a copybook?

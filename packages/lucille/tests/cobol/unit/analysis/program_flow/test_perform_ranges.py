@@ -306,6 +306,100 @@ L-1.
         assert ("W-1", "W-2") in edges
         assert ("W-2", "LAST-SECTION") not in edges
 
+    def test_goto_to_thru_range_end_does_not_fall_through_to_dead_paragraphs(self):
+        source = """
+IDENTIFICATION DIVISION.
+PROGRAM-ID. THRUEXIT.
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+01 WS-ERR PIC 9 VALUE 0.
+PROCEDURE DIVISION.
+0000-MAIN.
+    PERFORM 1000-INIT THRU 1000-EXIT
+    STOP RUN.
+1000-INIT.
+    IF WS-ERR = 1
+        GO TO 1000-EXIT
+    END-IF
+    DISPLAY 'OK'.
+1000-EXIT.
+    EXIT.
+2000-DEAD-1.
+    DISPLAY 'D1'.
+2100-DEAD-2.
+    DISPLAY 'D2'.
+"""
+        flow = ProgramFlowAnalyzer().analyze(parse(source, recovery=FAIL_FAST).ast)
+        edges = {
+            (e.source, e.target)
+            for e in flow.edges
+            if e.edge_type.value == "FALL_THROUGH"
+        }
+        assert ("1000-EXIT", "2000-DEAD-1") not in edges
+        assert flow.unreachable_nodes == ["2000-DEAD-1", "2100-DEAD-2"]
+        assert flow.to_dict()["summary"]["unreachable_node_count"] == 2
+
+    def test_goto_inside_thru_range_does_not_free_range_end(self):
+        source = """
+IDENTIFICATION DIVISION.
+PROGRAM-ID. THRUMID.
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+01 WS-ERR PIC 9 VALUE 0.
+PROCEDURE DIVISION.
+0000-MAIN.
+    PERFORM 1000-INIT THRU 1000-EXIT
+    STOP RUN.
+1000-INIT.
+    IF WS-ERR = 1
+        GO TO 1000-MID
+    END-IF.
+1000-MID.
+    DISPLAY 'M'.
+1000-EXIT.
+    EXIT.
+2000-DEAD.
+    DISPLAY 'D'.
+"""
+        flow = ProgramFlowAnalyzer().analyze(parse(source, recovery=FAIL_FAST).ast)
+        assert flow.unreachable_nodes == ["2000-DEAD"]
+
+    def test_dead_paragraph_before_performed_paragraph_does_not_free_it(self):
+        source = """
+IDENTIFICATION DIVISION.
+PROGRAM-ID. DEADBEF.
+PROCEDURE DIVISION.
+0000-MAIN.
+    PERFORM 1000-LIVE
+    STOP RUN.
+0500-DEAD-BEFORE.
+    DISPLAY 'DEAD1'.
+1000-LIVE.
+    DISPLAY 'LIVE'.
+2000-DEAD-AFTER.
+    DISPLAY 'DEAD2'.
+"""
+        flow = ProgramFlowAnalyzer().analyze(parse(source, recovery=FAIL_FAST).ast)
+        assert flow.unreachable_nodes == ["0500-DEAD-BEFORE", "2000-DEAD-AFTER"]
+
+    def test_goto_from_dead_paragraph_does_not_free_performed_target(self):
+        source = """
+IDENTIFICATION DIVISION.
+PROGRAM-ID. DEADGOTO.
+PROCEDURE DIVISION.
+0000-MAIN.
+    PERFORM 1000-LIVE
+    STOP RUN.
+0500-DEAD-BEFORE.
+    GO TO 1000-LIVE.
+1000-LIVE.
+    DISPLAY 'LIVE'.
+2000-DEAD-AFTER.
+    DISPLAY 'DEAD2'.
+"""
+        flow = ProgramFlowAnalyzer().analyze(parse(source, recovery=FAIL_FAST).ast)
+        assert flow.unreachable_nodes == ["0500-DEAD-BEFORE", "2000-DEAD-AFTER"]
+
 
 class TestProgramFlowClauseBodyRecursion:
     SRC = """       IDENTIFICATION DIVISION.

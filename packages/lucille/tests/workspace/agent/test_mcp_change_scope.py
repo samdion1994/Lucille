@@ -346,6 +346,51 @@ class TestChangeScope:
         with pytest.raises(ToolError):
             _tools(shop).change_scope("  ")
 
+    def test_unresolved_copybook_caveats_are_aggregated_by_member(
+        self, tmp_path: Path
+    ) -> None:
+        # P1 #5b: repeated COPY DFHAID / MISSING across many programs must emit
+        # one aggregated caveat per member instead of one per program.
+        (tmp_path / "src").mkdir()
+        for idx in range(7):
+            name = f"PGM{idx:02d}"
+            (tmp_path / "src" / f"{name}.cbl").write_text(
+                _program(
+                    name,
+                    [
+                        "COPY DFHAID.",
+                        "COPY MISSING1.",
+                        "01  WS-X  PIC X.",
+                    ],
+                    ["    DISPLAY WS-X"],
+                )
+            )
+        (tmp_path / "src" / "SOLO.cbl").write_text(
+            _program(
+                "SOLO",
+                ["COPY ONLYONE.", "COPY ONLYONE.", "01  WS-X  PIC X."],
+                ["    DISPLAY WS-X"],
+            )
+        )
+        result = CobolTools(Workspace(tmp_path, ProjectConfig())).change_scope("WS-X")
+        unresolved = [
+            c for c in result["caveats"] if c["kind"] == "unresolved-copybook"
+        ]
+        assert len(unresolved) == 3
+        by_detail = {c["detail"]: c for c in unresolved}
+        dfhaid = [d for d in by_detail if "DFHAID" in d]
+        missing = [d for d in by_detail if "MISSING1" in d]
+        onlyone = [d for d in by_detail if "ONLYONE" in d]
+        assert len(dfhaid) == 1
+        assert "(IBM-supplied)" in dfhaid[0]
+        assert "7 programs" in dfhaid[0]
+        assert "and 2 more" in dfhaid[0]
+        assert len(missing) == 1
+        assert "(IBM-supplied)" not in missing[0]
+        assert "7 programs" in missing[0]
+        assert len(onlyone) == 1
+        assert "in src/SOLO.cbl" in onlyone[0]
+
 
 def _run(argv: list[str]) -> int:
     """``lu cobol analyze <argv>`` through the controller."""
@@ -389,3 +434,27 @@ class TestChangeScopeCommand:
         out = capsys.readouterr().out
         assert "records: ACCT-REC, CUST-REC" in out
         assert _run(["change-scope", "NOPE", *base]) == 1
+
+    def test_auto_discovers_copy_dir_without_config(
+        self,
+        shop: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # P1 #6: without lucille.toml or --copybook-path, standard copy/ under
+        # --root is discovered automatically.
+        monkeypatch.chdir(shop)
+        code = _run(
+            [
+                "change-scope",
+                ":P:-AMT",
+                "--root",
+                str(shop),
+                "--no-disk-cache",
+                "--json",
+            ]
+        )
+        assert code == 0
+        answer = json.loads(capsys.readouterr().out)["answer"]
+        assert answer["found"] is True
+        assert answer["recompile"] == ["PAYA", "PAYB"]

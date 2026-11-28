@@ -656,11 +656,9 @@ def _cmd_expand(args: argparse.Namespace) -> None:
     # expanded, and the missing ones are listed in `unexpanded_copybooks`
     # and on stderr. --strict-copybooks keeps the old exit 1.
     strict_copybooks = bool(getattr(args, "strict_copybooks", False))
-    copybook_paths = list(args.copybook_path or [])
-    if not strict_copybooks:
-        from ...preprocess._system_copybooks import with_system_copybooks
+    from ...preprocess._system_copybooks import with_system_copybooks
 
-        copybook_paths = with_system_copybooks(copybook_paths)
+    copybook_paths = with_system_copybooks(list(args.copybook_path or []))
 
     try:
         result = expand_copybooks(

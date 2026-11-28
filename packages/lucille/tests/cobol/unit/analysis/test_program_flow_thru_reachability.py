@@ -48,7 +48,7 @@ class TestThruRangeReachability:
         assert "PARA-B" not in report.unreachable_nodes
         assert report.unreachable_nodes == []
 
-    def test_member_behind_unconditional_goto_is_reachable(self) -> None:
+    def test_member_behind_unconditional_goto_is_unreachable(self) -> None:
         src = """
        IDENTIFICATION DIVISION.
        PROGRAM-ID. THRUSKIP.
@@ -64,7 +64,33 @@ class TestThruRangeReachability:
            EXIT.
 """
         report = _analyze(src)
-        assert "PARA-B" not in report.unreachable_nodes
+        assert "PARA-B" in report.unreachable_nodes
+
+    def test_bypassed_pair_inside_thru_range_both_unreachable(self) -> None:
+        src = """
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. THRUSKIP2.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           PERFORM PARA-A THRU PARA-D.
+           STOP RUN.
+       PARA-A.
+           GO TO PARA-D.
+       PARA-B.
+           DISPLAY 'B'.
+       PARA-C.
+           DISPLAY 'C'.
+       PARA-D.
+           EXIT.
+"""
+        report = _analyze(src)
+        assert report.unreachable_nodes == ["PARA-B", "PARA-C"]
+        fall_through = {
+            (e.source, e.target)
+            for e in report.edges
+            if e.edge_type.value == "FALL_THROUGH"
+        }
+        assert ("PARA-B", "PARA-C") not in fall_through
 
     def test_paragraph_outside_range_still_unreachable(self) -> None:
         # The range fix must not blanket-mark everything reachable: a
@@ -87,7 +113,7 @@ class TestThruRangeReachability:
         report = _analyze(src)
         assert "ORPHAN-PARA" in report.unreachable_nodes
 
-    def test_sort_input_procedure_range_member_reachable(self) -> None:
+    def test_sort_input_procedure_bypassed_member_unreachable(self) -> None:
         src = """
        IDENTIFICATION DIVISION.
        PROGRAM-ID. SORTREACH.
@@ -117,4 +143,4 @@ class TestThruRangeReachability:
            EXIT.
 """
         report = _analyze(src)
-        assert "IN-MIDDLE" not in report.unreachable_nodes
+        assert "IN-MIDDLE" in report.unreachable_nodes

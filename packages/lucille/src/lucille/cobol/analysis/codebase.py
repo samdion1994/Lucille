@@ -365,6 +365,8 @@ class CopyEdge:
     def to_dict(self) -> dict[str, Any]:
         return {
             "program": self.program,
+            "source": self.program,
+            "source_kind": "copybook" if self.nested else "program",
             "member": self.member,
             "path": self.path,
             "nested": self.nested,
@@ -627,13 +629,46 @@ class CodebaseGraph:
 
         return sorted(components)
 
+    def _transitive_copies_by_program(self) -> dict[str, list[str]]:
+        """Each program's direct and transitively nested copybook members, sorted."""
+        direct_by_prog: dict[str, list[CopyEdge]] = {}
+        nested_by_parent: dict[str, list[CopyEdge]] = {}
+        for edge in self.copy_edges:
+            if edge.nested:
+                nested_by_parent.setdefault(edge.program, []).append(edge)
+            else:
+                direct_by_prog.setdefault(edge.program, []).append(edge)
+        result: dict[str, list[str]] = {}
+        for prog in self.programs:
+            if prog.program_id in result:
+                continue
+            members: set[str] = set(prog.copies)
+            queue: list[CopyEdge] = list(direct_by_prog.get(prog.program_id, ()))
+            seen: set[CopyEdge] = set(queue)
+            while queue:
+                parent = queue.pop()
+                members.add(parent.member)
+                for child in nested_by_parent.get(parent.member, ()):
+                    if child._is_parent(parent) and child not in seen:
+                        seen.add(child)
+                        queue.append(child)
+            result[prog.program_id] = sorted(members)
+        return result
+
     # -- serialization ----------------------------------------------------
 
     def to_dict(self) -> dict[str, Any]:
         """Serializable form. Byte-identical for the same input tree."""
         cycles = self.cycles()
+        transitive = self._transitive_copies_by_program()
         return {
-            "programs": [p.to_dict() for p in self.programs],
+            "programs": [
+                {
+                    **p.to_dict(),
+                    "transitive_copies": transitive.get(p.program_id, list(p.copies)),
+                }
+                for p in self.programs
+            ],
             "call_edges": [e.to_dict() for e in self.call_edges],
             "copy_edges": [e.to_dict() for e in self.copy_edges],
             "cycles": cycles,

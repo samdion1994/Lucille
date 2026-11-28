@@ -108,8 +108,48 @@ def test_strict_copybooks_restores_exit_1(tree: Path, monkeypatch, capsys) -> No
     )
     assert code == 2
     assert out == ""
-    # Strict means no stand-ins either: DFHAID is the first member missing.
-    assert "Copybook expansion failed" in err and "not found" in err
+    # Built-in system copybooks (DFHAID) still resolve under --strict-copybooks;
+    # the genuinely missing user member ABSENT causes the failure.
+    assert "Copybook expansion failed" in err and "ABSENT" in err
+
+
+def test_strict_copybooks_still_resolves_system_copybooks(
+    tree: Path, monkeypatch, capsys
+) -> None:
+    cics_only = tree / "CICS_ONLY.cbl"
+    cics_only.write_text(PROGRAM.replace("       COPY ABSENT.\n", ""))
+    code, out, err = _run(
+        monkeypatch,
+        capsys,
+        "dead-code",
+        str(cics_only),
+        "--copybook-path",
+        str(tree / "cpy"),
+        "--strict-copybooks",
+    )
+    assert code == 0, err
+    assert "Copybook expansion failed" not in err
+    assert json.loads(out)["summary"]["dead_procedures"] == 0
+
+    # expand --strict-copybooks also resolves DFHAID from the built-in stand-in.
+    exp_code, exp_out, exp_err = _run(
+        monkeypatch,
+        capsys,
+        "expand",
+        str(cics_only),
+        "--copybook-path",
+        str(tree / "cpy"),
+        "--strict-copybooks",
+    )
+    assert exp_code == 0, exp_err
+    assert "DFHENTER" in json.loads(exp_out)["expanded_source"]
+
+    # batch strict mode also resolves DFHAID while still failing on ABSENT.
+    [ok] = parse_files_with_copybooks(
+        [cics_only], copybook_paths=[str(tree / "cpy")], skip_missing_copybooks=False
+    )
+    assert ok.copybook_error is None
+    assert ok.result is not None and ok.result.success
 
 
 def test_scan_keeps_every_other_member(tree: Path) -> None:

@@ -17,6 +17,7 @@ next-call hints; the default is a text rendering of the same envelope.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -27,6 +28,7 @@ from lucille.cobol.api import (
     ConfigError,
     ProjectConfig,
     Subparsers,
+    discover_layout,
     load_project_config,
     render_envelope_text,
 )
@@ -53,9 +55,21 @@ QUESTION_COMMANDS: dict[str, str] = {
 _ENVELOPE_NOTE = (
     "Locations are files and lines under --root. lucille.toml comes from the "
     "current directory or a parent (as for every subcommand), else from "
-    "--root itself; --copybook-path replaces its copybook_path. --json "
+    "--root itself; --copybook-path replaces its copybook_path. When neither "
+    "sets copybook_path, conventional copybook directories under --root "
+    "(copy/, cpy/, copybooks/) are discovered automatically. --json "
     "prints the answer the MCP tool of the same name returns."
 )
+
+#: Directory names (lowercased) auto-discovered as copybook search paths under
+#: ``--root`` when neither ``lucille.toml`` nor ``--copybook-path`` sets one.
+_CONVENTIONAL_COPYBOOK_DIRS: frozenset[str] = frozenset(
+    {"copy", "cpy", "copybook", "copybooks", "copylib", "cpylib"}
+)
+_SKIPPED_WALK_DIRS: frozenset[str] = frozenset(
+    {"__pycache__", "node_modules", "venv", "dist", "build"}
+)
+_PROGRAM_SUFFIXES: frozenset[str] = frozenset({".cbl", ".cob", ".cobol"})
 
 # -- shared flags and the workspace -------------------------------------------
 
@@ -136,10 +150,41 @@ def _add_full_paths(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _discover_copybook_dirs(root: Path) -> tuple[str, ...]:
+    """Conventional copybook directories under *root* (``copy/``, ``cpy/``,
+    ``copybooks/``, case-insensitive) plus any copybook-only directories
+    :func:`discover_layout` finds, sorted and resolved."""
+    discovered: set[Path] = set()
+    program_dirs: set[Path] = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".") and d.lower() not in _SKIPPED_WALK_DIRS
+        )
+        current = Path(dirpath)
+        if current != root and current.name.lower() in _CONVENTIONAL_COPYBOOK_DIRS:
+            if filenames or dirnames:
+                discovered.add(current.resolve())
+            dirnames[:] = []
+            continue
+        if any(Path(name).suffix.lower() in _PROGRAM_SUFFIXES for name in filenames):
+            program_dirs.add(current.resolve())
+    layout = discover_layout(str(root))
+    for entry in layout.copybook_dirs:
+        candidate = Path(entry).resolve()
+        if candidate == root or candidate not in program_dirs:
+            discovered.add(candidate)
+    return tuple(str(p) for p in sorted(discovered))
+
+
 def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
     """The config the workspace answers with: the one the CLI found or was
     given, else ``--root``'s own ``lucille.toml``; ``--copybook-path`` (merged
-    with the file's by the CLI already) wins over the file."""
+    with the file's by the CLI already) wins over the file. When neither a
+    config file nor ``--copybook-path`` sets ``copybook_path`` (and
+    ``--no-config`` / ``--config`` was not passed), conventional copybook
+    directories under ``--root`` are discovered automatically."""
     from lucille.workspace.agent import root_config_file as _root_config_file
 
     config: ProjectConfig = getattr(args, "_project_config", None) or ProjectConfig()
@@ -153,6 +198,10 @@ def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
                 _fail(str(exc))
     if args.copybook_path:
         config = replace(config, copybook_path=tuple(args.copybook_path))
+    elif not explicit and not config.copybook_path:
+        discovered = _discover_copybook_dirs(root)
+        if discovered:
+            config = replace(config, copybook_path=discovered)
     return config
 
 

@@ -561,10 +561,9 @@ def _do_parse(args: argparse.Namespace) -> tuple[Any, Any]:
     # missing member is left as written and named on stderr (lint also names
     # it in the report's caveats). `--strict-copybooks` keeps the old exit 1.
     lenient_copybooks = not getattr(args, "strict_copybooks", False)
-    if lenient_copybooks:
-        from ..preprocess._system_copybooks import with_system_copybooks
+    from ..preprocess._system_copybooks import with_system_copybooks
 
-        copybook_paths = with_system_copybooks(list(copybook_paths))
+    copybook_paths = with_system_copybooks(list(copybook_paths))
     defines = _parse_defines(getattr(args, "define", []))
     # Set in the process that analyzes (a --workers child parses here too).
     from ..analysis._abend import set_site_abend_programs

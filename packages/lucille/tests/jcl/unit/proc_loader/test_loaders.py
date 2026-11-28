@@ -393,3 +393,128 @@ class TestCompositeProcedureLoaderNoCacheNone:
         toggle._procs.clear()
         r2 = loader.load_procedure("CACHED", ())
         assert r1 is r2
+
+
+@pytest.mark.unit
+class TestDirectBaseFallback:
+    """Fallback to base directly when --proc-path already points at the library dir."""
+
+    def test_proc_path_ending_in_jcllib_library_name(self, tmp_path: Path) -> None:
+        from lucille.jcl import explode_job
+
+        proclib = tmp_path / "proclib" / "SYS1.PROCLIB"
+        proclib.mkdir(parents=True)
+        (proclib / "ORDEXT.jcl").write_text(
+            "//ORDEXT   PROC\n//STEP1    EXEC PGM=ORDPGM\n//         PEND\n",
+            encoding="utf-8",
+        )
+
+        # Direct loader lookup
+        loader = JCLLIBProcedureLoader(base_path=proclib)
+        proc = loader.load_procedure("ORDEXT", ["SYS1.PROCLIB"])
+        assert proc is not None
+        assert [s.program for s in proc.steps] == ["ORDPGM"]
+
+        # End-to-end parse + explode with JCLLIB ORDER=(SYS1.PROCLIB)
+        jcl = (
+            "//ORDNITE  JOB (ACCT),'TEST'\n"
+            "//         JCLLIB ORDER=(SYS1.PROCLIB)\n"
+            "//S1       EXEC ORDEXT\n"
+        )
+        job = parse_jcl(jcl, proc_base_path=proclib, strict_mode=True)
+        exploded = explode_job(job)
+        assert [s.program for s in exploded.steps] == ["ORDPGM"]
+
+    def test_flat_base_dir_fallback_when_no_library_subdir_exists(
+        self, tmp_path: Path
+    ) -> None:
+        flat_dir = tmp_path / "flat_procs"
+        flat_dir.mkdir()
+        (flat_dir / "MYPROC.jcl").write_text(
+            "//MYPROC   PROC\n//S1       EXEC PGM=FLATPGM\n//         PEND\n",
+            encoding="utf-8",
+        )
+
+        loader = JCLLIBProcedureLoader(base_path=flat_dir)
+        proc = loader.load_procedure("MYPROC", ["APP.PROCLIB"])
+        assert proc is not None
+        assert [s.program for s in proc.steps] == ["FLATPGM"]
+
+    def test_no_fallback_when_library_subdir_exists(self, tmp_path: Path) -> None:
+        (tmp_path / "APP.PROCLIB").mkdir()
+        (tmp_path / "STRAY.jcl").write_text(
+            "//STRAY    PROC\n//S1       EXEC PGM=STRAY\n//         PEND\n",
+            encoding="utf-8",
+        )
+
+        loader = JCLLIBProcedureLoader(base_path=tmp_path)
+        assert loader.load_procedure("STRAY", ["APP.PROCLIB"]) is None
+
+    def test_escaping_library_never_falls_back_to_base(self, tmp_path: Path) -> None:
+        base = tmp_path / "base"
+        base.mkdir()
+        (base / "P.jcl").write_text(
+            "//P        PROC\n//S1       EXEC PGM=BASE\n//         PEND\n",
+            encoding="utf-8",
+        )
+        loader = JCLLIBProcedureLoader(base_path=base)
+        assert loader._load_from_base(base, "P", "../OUT") is None
+
+
+@pytest.mark.unit
+class TestProcedureNotFoundDiagnostics:
+    """ProcedureNotFoundError reports searched JCLLIB ORDER libraries and directories."""
+
+    def test_explosion_error_includes_libraries_and_searched_dirs(
+        self, tmp_path: Path
+    ) -> None:
+        from lucille.jcl import ProcedureNotFoundError, explode_job
+
+        proclib = tmp_path / "proclib" / "SYS1.PROCLIB"
+        proclib.mkdir(parents=True)
+        jcl = (
+            "//ORDNITE  JOB (ACCT),'TEST'\n"
+            "//         JCLLIB ORDER=(APP.PROCLIB,SYS1.PROCLIB)\n"
+            "//S1       EXEC MISSINGP\n"
+        )
+        job = parse_jcl(
+            jcl,
+            proc_base_path=proclib,
+            strict_mode=False,
+            enable_external_procs=True,
+        )
+        with pytest.raises(ProcedureNotFoundError) as exc_info:
+            explode_job(job)
+
+        err = exc_info.value
+        msg = str(err)
+        assert "MISSINGP" in msg
+        assert "APP.PROCLIB" in msg
+        assert "SYS1.PROCLIB" in msg
+        assert str(proclib) in msg
+        assert "APP.PROCLIB" in err.libraries
+        assert "SYS1.PROCLIB" in err.libraries
+        assert str(proclib) in err.searched_dirs
+
+    def test_error_without_search_context_preserves_compact_message(self) -> None:
+        import pickle
+
+        from lucille.jcl import ProcedureNotFoundError
+
+        err = ProcedureNotFoundError("NOPROC", line_number=4)
+        assert str(err) == "Line 4: Procedure not found: NOPROC"
+        assert err.libraries == ()
+        assert err.searched_dirs == ()
+
+        err_with_ctx = ProcedureNotFoundError(
+            "NOPROC",
+            line_number=4,
+            libraries=["APP.PROCLIB"],
+            searched_dirs=[Path("/tmp/proclib/APP.PROCLIB")],
+        )
+        assert "APP.PROCLIB" in str(err_with_ctx)
+        assert "proclib" in str(err_with_ctx)
+        clone = pickle.loads(pickle.dumps(err_with_ctx))
+        assert str(clone) == str(err_with_ctx)
+        assert clone.libraries == err_with_ctx.libraries
+        assert clone.searched_dirs == err_with_ctx.searched_dirs

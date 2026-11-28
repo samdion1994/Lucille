@@ -122,3 +122,32 @@ class TestFirstRunErrors:
         err = capsys.readouterr().err
         assert "1 copybook(s) not expanded (MISSING)" in err
         assert "--copybook-path" in err
+
+
+class TestAnalyzeHelpDiscoverability:
+    def test_analyze_help_shows_common_questions_and_analyzers(self, capsys):
+        from lucille.cobol.cli import entry
+
+        assert entry.main(["analyze", "--help"]) == 0
+        out = capsys.readouterr().out
+        assert "Most common questions:" in out
+        assert "reach" in out and "--dataset" in out
+        assert "change-scope" in out
+        assert "data-items" in out
+        assert "dead-code" in out
+        assert "codebase-graph" in out
+        assert "lu ask" in out
+        assert "analyze reach" in out
+
+    def test_cobol_help_shows_common_questions(self, capsys):
+        from lucille.cobol.cli import entry
+
+        assert entry.main(["--help"]) == 0
+        out = capsys.readouterr().out
+        assert "Most common questions:" in out
+
+    @pytest.mark.parametrize("cmd", ["lineage", "field-impact"])
+    def test_lineage_and_field_impact_epilogs_cross_reference_reach(self, capsys, cmd):
+        assert _run([cmd, "--help"]) == 0
+        out = capsys.readouterr().out
+        assert "lu cobol analyze reach" in out

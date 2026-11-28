@@ -5,8 +5,10 @@ Provides comprehensive error handling with detailed context information
 for syntax errors, validation errors, and parsing failures.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from lucille.core.severity import Severity as Severity
@@ -155,9 +157,25 @@ class CircularProcedureError(JCLParseError):
 class ProcedureNotFoundError(JCLParseError):
     """Exception raised when a referenced procedure cannot be found"""
 
-    def __init__(self, procedure_name: str, line_number: int = 0):
+    def __init__(
+        self,
+        procedure_name: str,
+        line_number: int = 0,
+        *,
+        libraries: Sequence[str] | None = None,
+        searched_dirs: Sequence[str | Path] | None = None,
+    ):
         self.procedure_name = procedure_name
-        message = f"Procedure not found: {procedure_name}"
+        self.libraries: tuple[str, ...] = tuple(libraries) if libraries else ()
+        self.searched_dirs: tuple[str, ...] = (
+            tuple(str(d) for d in searched_dirs) if searched_dirs else ()
+        )
+        parts = [f"Procedure not found: {procedure_name}"]
+        if self.libraries:
+            parts.append(f"JCLLIB ORDER libraries: {', '.join(self.libraries)}")
+        if self.searched_dirs:
+            parts.append(f"searched directories: {', '.join(self.searched_dirs)}")
+        message = "; ".join(parts)
         super().__init__(message, line_number)
 
 

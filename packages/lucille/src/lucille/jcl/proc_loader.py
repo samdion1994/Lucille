@@ -147,6 +147,17 @@ class ProcedureLoader(ABC):
         """
         return self.load_procedure(name, libraries) is not None
 
+    def searched_locations(
+        self, libraries: Sequence[str] | None = None
+    ) -> tuple[list[str], list[Path]]:
+        """Return ``(libraries, directories)`` searched for a lookup.
+
+        Subclasses that search external libraries override this so
+        :class:`~lucille.jcl.errors.ProcedureNotFoundError` can report the
+        ``JCLLIB ORDER`` libraries and concrete directories inspected.
+        """
+        return (list(libraries) if libraries else [], [])
+
 
 class InlineProcedureLoader(ProcedureLoader):
     """
@@ -299,11 +310,7 @@ class JCLLIBProcedureLoader(ProcedureLoader):
 
         if cache_key in self._cache:
             return self._cache[cache_key]
-        listed = list(libraries or [])
-        listed_upper = {lib.upper() for lib in listed}
-        search = listed + [
-            lib for lib in DEFAULT_SYSTEM_PROCLIBS if lib.upper() not in listed_upper
-        ]
+        search = self._search_libraries(libraries)
 
         # Try each library in order
         for library in search:
@@ -312,8 +319,82 @@ class JCLLIBProcedureLoader(ProcedureLoader):
                 self._cache[cache_key] = proc
                 return proc
 
+        # Flat-directory fallback: when a base holds no library subdirectory
+        # for any searched library, also check the base directory directly.
+        for base in self._flat_fallback_bases(search):
+            proc = self._load_from_dir(base, name)
+            if proc is not None:
+                self._cache[cache_key] = proc
+                return proc
+
         self._cache[cache_key] = None
         return None
+
+    def _search_libraries(self, libraries: Sequence[str] | None) -> list[str]:
+        """The library names searched for a lookup: *libraries* in order, then
+        any :data:`DEFAULT_SYSTEM_PROCLIBS` not already listed."""
+        listed = list(libraries or [])
+        listed_upper = {lib.upper() for lib in listed}
+        return listed + [
+            lib for lib in DEFAULT_SYSTEM_PROCLIBS if lib.upper() not in listed_upper
+        ]
+
+    @staticmethod
+    def _base_matches_library(base: Path, library: str) -> bool:
+        """True when *base* itself ends in *library* (dotted or per-qualifier)."""
+        if base.name.upper() == library.upper():
+            return True
+        if "." in library:
+            parts = library.split(".")
+            if len(base.parts) >= len(parts) and [
+                p.upper() for p in base.parts[-len(parts) :]
+            ] == [p.upper() for p in parts]:
+                return True
+        return False
+
+    @staticmethod
+    def _base_has_any_library_dir(base: Path, libraries: Sequence[str]) -> bool:
+        """True when *base* already contains a subdirectory for any of *libraries*."""
+        return any(d.is_dir() for lib in libraries for d in library_dirs(base, lib))
+
+    def _flat_fallback_bases(self, libraries: Sequence[str]) -> list[Path]:
+        """Base directories eligible for direct flat lookup when no searched
+        library subdirectory exists under them."""
+        return [
+            base
+            for base in self.base_paths
+            if any(library_dirs(base, lib) for lib in libraries)
+            and not self._base_has_any_library_dir(base, libraries)
+        ]
+
+    def _base_dirs_for_library(self, base: Path, library: str) -> list[Path]:
+        """The concrete directories under *base* searched for *library*.
+
+        Tries :func:`~lucille.jcl.utils.library_dirs` first. When *base*
+        already ends in *library* (e.g. ``--proc-path proclib/SYS1.PROCLIB``
+        with ``JCLLIB ORDER=(SYS1.PROCLIB)``), also checks *base* directly.
+        Escaping libraries (where ``library_dirs`` returns empty) never fall
+        back to *base*.
+        """
+        dirs = library_dirs(base, library)
+        if not dirs:
+            return []
+        if self._base_matches_library(base, library):
+            return [*dirs, base]
+        return dirs
+
+    def searched_locations(
+        self, libraries: Sequence[str] | None = None
+    ) -> tuple[list[str], list[Path]]:
+        """Return the libraries (including system defaults) and concrete
+        directories this loader inspects for a lookup."""
+        search_libs = self._search_libraries(libraries)
+        dirs: list[Path] = []
+        for library in search_libs:
+            for base in self.base_paths:
+                dirs.extend(self._base_dirs_for_library(base, library))
+        dirs.extend(self._flat_fallback_bases(search_libs))
+        return (search_libs, list(dict.fromkeys(dirs)))
 
     def list_all_procedures(self) -> dict[str, list[str]]:
         """Discover all available PROCs under the base paths.
@@ -353,14 +434,15 @@ class JCLLIBProcedureLoader(ProcedureLoader):
 
     def _load_from_base(self, base: Path, name: str, library: str) -> Procedure | None:
         """:meth:`_load_from_library` under one base directory, in each of
-        the library's folders (:func:`~lucille.jcl.utils.library_dirs`).
+        the library's folders (:func:`~lucille.jcl.utils.library_dirs`), with
+        a direct fallback to *base* when *base* already ends in *library*.
 
         JCLLIB ORDER comes from the JCL being parsed: an absolute or ``..``
         library must not escape the configured base directory. That is
         checked lexically, so a library the operator symlinked into
         base_path works.
         """
-        for library_path in library_dirs(base, library):
+        for library_path in self._base_dirs_for_library(base, library):
             proc = self._load_from_dir(library_path, name)
             if proc is not None:
                 return proc
@@ -465,6 +547,18 @@ class CompositeProcedureLoader(ProcedureLoader):
     def has_procedure(self, name: str, libraries: Sequence[str] | None = None) -> bool:
         """Check if any loader can provide the procedure"""
         return self.load_procedure(name, libraries) is not None
+
+    def searched_locations(
+        self, libraries: Sequence[str] | None = None
+    ) -> tuple[list[str], list[Path]]:
+        """Aggregate libraries and directories searched across child loaders."""
+        all_libs: list[str] = list(libraries) if libraries else []
+        all_dirs: list[Path] = []
+        for loader in self.loaders:
+            child_libs, child_dirs = loader.searched_locations(libraries)
+            all_libs.extend(child_libs)
+            all_dirs.extend(child_dirs)
+        return (list(dict.fromkeys(all_libs)), list(dict.fromkeys(all_dirs)))
 
 
 #: The origin :class:`ChainedProcLoader` records for a procedure none of its

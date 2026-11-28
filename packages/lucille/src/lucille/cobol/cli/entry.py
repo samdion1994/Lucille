@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from lucille.core.exit_codes import USAGE
 
-from . import verbs
+from . import _help, verbs
 
 if TYPE_CHECKING:
     from .parse import CommandBuilder
@@ -63,8 +63,19 @@ def command_help(
 def _print_help(prog: str, commands: Mapping[str, CommandBuilder] | None) -> None:
     print(f"usage: {prog} <verb> [options]\n")
     print(verbs.DESCRIPTION + "\n")
+    print(_help.ANALYZE_COMMON_QUESTIONS)
     print(_lines(list(command_help(commands).items())))
     print(f"\nRun `{prog} <verb> --help` for a verb's flags.")
+
+
+def _print_analyze_help(
+    prog: str, commands: Mapping[str, CommandBuilder] | None
+) -> None:
+    print(f"usage: {prog} analyze [NAME] [options]\n")
+    print(_help.ANALYZE_COMMON_QUESTIONS)
+    print("Analyzers (or omit NAME to run the health report on a file):")
+    print(_lines(list(_group_verbs("analyze", commands).items())))
+    print(f"\nRun `{prog} analyze <NAME> --help` for an analyzer's flags.")
 
 
 def _group_verbs(
@@ -116,6 +127,11 @@ def main(
     if not argv or argv[0] in ("-h", "--help"):
         _print_help(prog, commands)
         return 0 if argv else USAGE
+    if argv == ["analyze"] or (
+        len(argv) == 2 and argv[0] == "analyze" and argv[1] in ("-h", "--help")
+    ):
+        _print_analyze_help(prog, commands)
+        return 0 if len(argv) == 2 else USAGE
     found = verbs.match(argv)
     if found is None:
         group = _group(argv, prog, commands)
