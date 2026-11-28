@@ -54,7 +54,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 |---|---|
 | Not sure which command? Run the one a plain question needs | `lu ask "QUESTION"` (names the fields and datasets it spells; prints the command it ran) |
 | Make every agent in this checkout run lu cobol first | `lu init` (AGENTS.md / CLAUDE.md block, `lucille.toml`, and the Claude Code hooks in `.claude/settings.json`) |
-| What is in this program, structurally? | `lu cobol parse FILE` (AST JSON), `--stats` for counts |
+| What is in this program, structurally? | `lu cobol parse FILE -o ast.json` (the whole AST as JSON, hundreds of KB for a real program: write it to a file and query that; `--stats` adds counts) |
 | What does this program do and touch, on one screen? | `lu cobol analyze brief FILE [--follow-calls]` |
 | Which statements can change this field? | `lu cobol analyze slice FILE FIELD [--forward]` |
 | Who PERFORMs this paragraph / CALLs this program? | `lu cobol analyze callers-of NAME [FILE]` |
@@ -106,7 +106,9 @@ what IBM's compiler rejects or warns about: `undefined-name`, `value-clause`,
 `arithmetic-operand`; nor do its eight code-pattern rules, taken from other
 COBOL linters: `constant-condition`, `duplicate-branch`, `self-assignment`,
 `stop-run-in-subprogram`, `string-pointer`, `loop-variable`, `evaluate-other`
-and `nesting-depth` (the last two are info). `lint --callee-path DIR`
+and `nesting-depth` (the last two are info). Beside those
+rules `lint` checks the source text itself with `line-length` (code past
+column 72 in fixed format). `lint --callee-path DIR`
 adds `check calls` (each CALL against the callee's USING). `analyze --tree` runs
 analyzers over many files **in one process**, with per-file fault isolation —
 prefer it to looping the CLI over a directory. It takes file paths, a

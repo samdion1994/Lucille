@@ -383,6 +383,18 @@ regenerated in the same change -- see either repo's own
 
 Run: `lu mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut`
 
+# Shipped skills
+
+`tests/mock/unit/test_skill_commands.py` reads every `lu` line in a `bash`
+block of every skill under `ai/skills/` and checks it against the real
+command: the command path has to be a command of its own (its `--help` names
+it; a word after a group such as `cobol analyze` has to be one of the
+group's subcommands) and every flag on the line has to be in that help. It
+exists because `cobol-test` told the assistant to run `lu cobol analyze
+lint`, which is not a command (`lu cobol lint` is). Prose mentions and
+tables are not covered; `tests/cobol/unit/test_cobol_analysis_skill.py`
+covers the `cobol-analysis` question table.
+
 # Gotchas
 
 **A globally `uv tool install`-ed `lucille` on `PATH` goes stale silently.**

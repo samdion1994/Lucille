@@ -121,7 +121,7 @@ lu mock skills plugin            # writes <plugins>/claude-plugin and prints the
 for a single session instead.) Or copy the skills with the CLI:
 
 ```bash
-lu mock skills install            # all four, into ~/.claude/skills/
+lu mock skills install            # all five, into ~/.claude/skills/
 lu mock skills install --project  # into ./.claude/skills/ for the team
 lu mock skills install --skill cobol-test
 lu mock skills install --target copilot  # GitHub Copilot: ~/.copilot/skills/

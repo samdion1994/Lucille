@@ -132,7 +132,7 @@ otherwise continue with the static-only loop (`lint`, no `run`).
 lu cobol analyze program-flow PROGRAM.cbl      # paragraphs, entry point, unreachable
 lu cobol analyze business-rules PROGRAM.cbl    # decisions, validations, calculations
 lu cobol analyze complexity PROGRAM.cbl        # where the risk concentrates
-lu cobol analyze lint PROGRAM.cbl --format text
+lu cobol lint PROGRAM.cbl --format text
 ```
 
 (Each is the lu cobol subcommand of the same name. `business-rules`,
