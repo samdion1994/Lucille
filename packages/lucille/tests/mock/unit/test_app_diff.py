@@ -13,13 +13,16 @@ import pytest
 
 from lucille.mock.cli.main import main
 from lucille.mock.jobstream.app_diff import (
+    AppDiff,
     asks_about_datasets,
     changed_sources,
     dataset_base_name,
     differing_datasets,
+    format_app_diff,
     job_members,
     order_from_text,
     report_gaps,
+    restored_datasets,
 )
 
 JOBS = {"LOADA", "LOADB", "POST", "REPORT"}
@@ -77,6 +80,79 @@ def test_differing_datasets_and_gaps_come_from_the_compare_report():
     assert details["PROD.REJ"].startswith("differs in job POST: xxx")
     assert len(details["PROD.REJ"]) < 140
     assert report_gaps(report) == ["job REPORT step S2 RPT: gap -- why"]
+
+
+def _job(name: str, **statuses: str) -> dict:
+    return {
+        "name": name,
+        "datasets": [
+            {"name": n.replace("_", "."), "status": s} for n, s in statuses.items()
+        ],
+    }
+
+
+def test_the_last_job_that_writes_a_dataset_decides():
+    """CardDemo's cycdebit: POSTTRAN leaves the account file different and
+    INTCALC writes it back as it was, so the run does not change it."""
+    report = {
+        "jobs": [
+            _job("POSTTRAN", PROD_ACCT="differs", PROD_TRAN="differs"),
+            _job("INTCALC", PROD_ACCT="matches", PROD_SYSTRAN="matches"),
+        ]
+    }
+    names, details = differing_datasets(report)
+    assert names == ["PROD.TRAN"]
+    assert "PROD.ACCT" not in details
+    assert restored_datasets(report) == {
+        "PROD.ACCT": "differs after job POSTTRAN, the same after job INTCALC"
+    }
+
+
+def test_a_dataset_a_later_job_changes_again_still_differs():
+    report = {
+        "jobs": [
+            _job("A", PROD_KS="differs"),
+            _job("B", PROD_KS="matches"),
+            _job("C", PROD_KS="missing"),
+        ]
+    }
+    names, details = differing_datasets(report)
+    assert names == ["PROD.KS"]
+    assert details["PROD.KS"] == "missing in job C"
+    assert restored_datasets(report) == {}
+
+
+def test_a_gdg_generation_that_differs_is_not_undone_by_a_later_one():
+    """Each (+1) is a dataset of its own: the second job's generation
+    matching says nothing about the first job's."""
+    report = {
+        "jobs": [
+            {"name": "BKP", "datasets": [{"name": "PROD.BK(+1)", "status": "differs"}]},
+            {
+                "name": "BKP.2",
+                "datasets": [{"name": "PROD.BK(+1)", "status": "matches"}],
+            },
+        ]
+    }
+    names, details = differing_datasets(report)
+    assert names == ["PROD.BK"]
+    assert details["PROD.BK"] == "differs in job BKP"
+    assert restored_datasets(report) == {}
+
+
+def test_the_text_names_restored_datasets_apart_from_the_answer():
+    diff = AppDiff(root=Path("."), base="HEAD", changed_files=["src/A.cbl"])
+    diff.order = ["POSTTRAN", "INTCALC"]
+    diff.restored = {
+        "PROD.ACCT": "differs after job POSTTRAN, the same after job INTCALC"
+    }
+    text = format_app_diff(diff)
+    assert "No catalogued dataset comes out different." in text
+    assert "Not in that list" in text
+    assert (
+        "  PROD.ACCT (differs after job POSTTRAN, the same after job INTCALC)" in text
+    )
+    assert diff.to_dict()["restored"] == diff.restored
 
 
 def test_question_and_change_filters():

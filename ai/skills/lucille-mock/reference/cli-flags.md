@@ -840,8 +840,10 @@ files out in a second copy (`app.toml` and the generated inputs are
 untracked, so both runs read the same ones), records there and compares
 the changed copy against it. It prints each catalogued dataset that
 differs (a GDG by its base name) and every step that did not run, marked
-as failing in both runs or in one. Exit 0 ran, 2 a problem (no git, no
-change, no job).
+as failing in both runs or in one. A dataset differs when the last job
+that writes it leaves it different: one that a job changes and a later
+job writes back as it was is listed apart, as "not in that list" (JSON:
+`restored`). Exit 0 ran, 2 a problem (no git, no change, no job).
 
 As a hook (the cobol-testing plugin's `UserPromptSubmit` entry) it runs
 only when the prompt says "dataset" or "DSN" and a tracked COBOL,

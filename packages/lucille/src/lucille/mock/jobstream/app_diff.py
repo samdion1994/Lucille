@@ -56,6 +56,9 @@ class AppDiff:
     differs: list[str] = field(default_factory=list)
     #: dataset -> how it differs (from the compare run's report)
     details: dict[str, str] = field(default_factory=dict)
+    #: datasets a job leaves different and a later job writes back the same
+    #: (not in ``differs``): dataset -> which jobs
+    restored: dict[str, str] = field(default_factory=dict)
     #: steps or jobs that did not run, so the answer may be incomplete
     gaps: list[str] = field(default_factory=list)
     order: list[str] = field(default_factory=list)
@@ -69,6 +72,7 @@ class AppDiff:
             "changed_files": self.changed_files,
             "differs": self.differs,
             "details": self.details,
+            "restored": self.restored,
             "gaps": self.gaps,
             "order": self.order,
             "problem": self.problem,
@@ -187,20 +191,67 @@ def _inputs_folder(root: Path, given: str | None) -> str:
     return INPUT_FOLDERS[0]
 
 
+_DIFFERENT = ("differs", "missing", "new")
+
+
+def _dataset_detail(dataset: dict[str, Any], job: Any) -> str:
+    detail = f"{dataset['status']} in job {job}"
+    if dataset.get("detail"):
+        text = str(dataset["detail"])
+        detail += f": {text[:100]}" + ("..." if len(text) > 100 else "")
+    return detail
+
+
 def differing_datasets(report: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
     """The datasets a compare run names as differing or missing, GDGs by
-    base name, with each one's detail."""
-    names: dict[str, str] = {}
+    base name, with each one's detail.
+
+    The run compares a dataset after every job that writes it, and the
+    answer is how the run leaves it: the last of those jobs decides. A
+    dataset that differs after one job and that a later job writes back
+    the same is not in the list (:func:`restored_datasets` names it). A
+    GDG generation (``A.B(+1)``) is a dataset of its own each time, so one
+    that differs keeps its base in the list whatever a later job writes."""
+    last: dict[str, str | None] = {}
+    generations: dict[str, str] = {}
     for job in report.get("jobs", []):
         for dataset in job.get("datasets", []):
-            if dataset.get("status") in ("differs", "missing", "new"):
-                name = dataset_base_name(str(dataset["name"]))
-                detail = f"{dataset['status']} in job {job.get('name')}"
-                if dataset.get("detail"):
-                    text = str(dataset["detail"])
-                    detail += f": {text[:100]}" + ("..." if len(text) > 100 else "")
-                names.setdefault(name, detail)
+            full = str(dataset["name"])
+            name = dataset_base_name(full)
+            different = dataset.get("status") in _DIFFERENT
+            detail = _dataset_detail(dataset, job.get("name")) if different else None
+            if name != full:
+                if detail is not None:
+                    generations.setdefault(name, detail)
+            else:
+                last[name] = detail
+    names = {n: d for n, d in last.items() if d is not None}
+    for name, detail in generations.items():
+        names.setdefault(name, detail)
     return sorted(names), names
+
+
+def restored_datasets(report: dict[str, Any]) -> dict[str, str]:
+    """Datasets that differ after one job and match again after a later
+    job that writes them: dataset -> "differs after job A, the same after
+    job B". They are not part of the answer (the run leaves them as it did
+    before the change), but a reader of the jobs would expect them in it."""
+    differed: dict[str, str] = {}
+    restored: dict[str, str] = {}
+    for job in report.get("jobs", []):
+        for dataset in job.get("datasets", []):
+            name = str(dataset["name"])
+            if dataset_base_name(name) != name:
+                continue
+            if dataset.get("status") in _DIFFERENT:
+                differed[name] = str(job.get("name"))
+                restored.pop(name, None)
+            elif name in differed:
+                restored[name] = (
+                    f"differs after job {differed.pop(name)}, "
+                    f"the same after job {job.get('name')}"
+                )
+    return restored
 
 
 def report_gaps(report: dict[str, Any]) -> list[str]:
@@ -317,6 +368,7 @@ def app_diff(
             *(f"with the change only: {g}" for g in new_gaps if g not in base_gaps),
         ]
         result.differs, result.details = differing_datasets(compared)
+        result.restored = restored_datasets(compared)
         return result
     finally:
         if keep:
@@ -341,6 +393,12 @@ def format_app_diff(diff: AppDiff) -> str:
         lines += [f"  {name} ({diff.details[name]})" for name in diff.differs]
     else:
         lines.append("No catalogued dataset comes out different.")
+    if diff.restored:
+        lines.append(
+            "Not in that list, because a later job writes them back as they were "
+            "without the change:"
+        )
+        lines += [f"  {name} ({how})" for name, how in sorted(diff.restored.items())]
     if diff.gaps:
         lines.append(
             "Steps that did not run (one that failed in both runs failed the same "
