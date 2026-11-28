@@ -4,6 +4,7 @@ touch a table."""
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -479,6 +480,74 @@ def _cics_programs(
     }
 
 
+#: How close a dataset name must be (difflib ratio) to be suggested.
+_SUGGEST_CUTOFF = 0.75
+
+
+def _similar_datasets(wanted: str, names: set[str]) -> list[str]:
+    """Dataset names under the root close to *wanted* (a qualifier prefix in
+    common, or near enough by character), nearest first, at most five.
+    ``&&`` temporaries are not suggested: no other job can name them."""
+    scored: dict[str, float] = {}
+    for name in names:
+        if name.startswith("&&"):
+            continue
+        if wanted in name or name in wanted:
+            scored[name] = 1.0
+            continue
+        ratio = difflib.SequenceMatcher(None, wanted, name).ratio()
+        if ratio >= _SUGGEST_CUTOFF:
+            scored[name] = ratio
+    return [
+        name for name, _ in sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    ]
+
+
+def _explain_empty(
+    answer: dict[str, Any],
+    wanted: str,
+    dd_datasets: dict[str, set[str]],
+    all_datasets: set[str],
+    index: Any,
+) -> None:
+    """Fill the answer being built so an empty one explains itself: a DD
+    name points at the datasets behind it, a near miss at similar dataset
+    names under the root, otherwise the plain note."""
+    behind = dd_datasets.get(wanted)
+    if behind:
+        answer["ddname_hint"] = {"ddname": wanted, "datasets": sorted(behind)}
+        answer["note"] = (
+            f"{wanted} is a DD name, not a dataset; the dataset(s) it "
+            f"names under the root: {', '.join(sorted(behind))}"
+        )
+        return
+    near = _similar_datasets(wanted, all_datasets)
+    if near:
+        answer["suggestions"] = near
+        answer["note"] = (
+            "no DD under the root names this dataset; similar "
+            f"dataset names: {', '.join(near)}"
+        )
+        return
+    answer["note"] = "no DD under the root names this dataset" + (
+        "" if index.files else " (the root holds no .jcl / .job file)"
+    )
+
+
+def _remember_dataset(
+    dd_datasets: dict[str, set[str]],
+    all_datasets: set[str],
+    dd: Any,
+) -> None:
+    """Record what *dd* names, for the hints an empty answer offers."""
+    upper = (dd.dataset or "").upper()
+    if not upper:
+        return
+    all_datasets.add(upper.split("(", 1)[0])
+    if dd.name:
+        dd_datasets.setdefault(dd.name.upper(), set()).add(upper)
+
+
 def dataset_users(
     workspace: Workspace, dataset: str, limit: int | None = None
 ) -> dict[str, Any]:
@@ -490,10 +559,17 @@ def dataset_users(
     found: list[dict[str, Any]] = []
     programs = _ProgramUses(workspace, response)
     members = _ControlMembers(workspace)
+    #: Every dataset any DD under the root names, upper-cased, for the
+    #: suggestions an empty answer offers instead of a bare zero.
+    all_datasets: set[str] = set()
+    #: DD name (upper) -> the datasets named behind it, for the hint an
+    #: answer gives when the query was a DD name all along.
+    dd_datasets: dict[str, set[str]] = {}
     for jfile in index.parsed():
         assert jfile.result is not None
         locator = _Locator(jfile, workspace)
         for job, step, dd, path in _cards(jfile.result, locator):
+            _remember_dataset(dd_datasets, all_datasets, dd)
             if dd.dataset is None or not matches(dd.dataset.upper()):
                 continue
             row: dict[str, Any] = {
@@ -616,9 +692,7 @@ def dataset_users(
     if cics:
         answer["cics_programs"] = cics
     if not found and not sql and not cics:
-        answer["note"] = "no DD under the root names this dataset" + (
-            "" if index.files else " (the root holds no .jcl / .job file)"
-        )
+        _explain_empty(answer, wanted, dd_datasets, all_datasets, index)
     elif any(row.get("temporary") for row in found):
         answer["temporary_note"] = (
             "a && temporary dataset exists only within its job: uses in "

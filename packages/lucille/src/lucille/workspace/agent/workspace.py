@@ -1063,7 +1063,9 @@ class Workspace:
             **format_kwargs,
         }
         defines = _defined_symbols(self.config.define)
-        copybook_paths = list(self.config.copybook_path)
+        from lucille.cobol.api import with_system_copybooks
+
+        copybook_paths = with_system_copybooks(list(self.config.copybook_path))
         caveats: list[Caveat] = [
             Caveat(
                 "incomplete-analysis",

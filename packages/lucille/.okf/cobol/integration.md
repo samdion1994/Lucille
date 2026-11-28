@@ -238,7 +238,8 @@ parsing, preprocessing, record layout and generated data,
 the analyzers mock and `lucille.scan` run (`IMSSegmentAnalyzer` included), the per-statement I/O facts `lucille.scan` formats (`file_io_facts`, `sql_fact`, `cics_file_fact`, `cics_file_facts`, `FileIOFact`, `SqlFact`, `CicsFileFact`, `sql_table_name`; see [analysis/data-use.md](analysis/data-use.md)), `parse_jcl` / `JclParseResult` for decks with their
 COBOL DD bindings, project config (`load_project_config` / `ConfigError`; since 2.0.0 not the old cobol.yml reader), `SOURCE_SUFFIXES` / `COPYBOOK_SUFFIXES`,
 `SYSTEM_COPYBOOK_DIR`: the CICS stand-ins, which mock's GnuCOBOL copies are
-generated from, #67),
+generated from, #67), `with_system_copybooks(paths)` (the paths with the
+stand-in folder appended once; empty stays empty, as before),
 `lucille.cobol.ast` (every AST node class, the EXEC CICS / IMS nodes included,
 the statement-body walkers with `ClauseAttr`, the attribute-name
 constants, and `parse_exec_sql`, which `lucille.scan` uses for

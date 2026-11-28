@@ -94,7 +94,10 @@ from ..models.statements.call import CallStatement, EntryStatement
 from ..models.walk import own_statements
 from ..parsers.statements.ibm_exec_statements import ExecCicsStatement
 from ..preprocess import PreprocessingError
-from ..preprocess._system_copybooks import SYSTEM_COPYBOOKS
+from ..preprocess._system_copybooks import (
+    SYSTEM_COPYBOOKS,
+    with_system_copybooks,
+)
 from ..preprocess.copy_statement_parser import extract_copy_statements
 from ..preprocess.copybook_expander import read_program_source
 from ..preprocess.models import CopybookSearchPath
@@ -954,7 +957,9 @@ class CodebaseGraphBuilder:
         encoding: str | None = None,
         debug_lines: bool = False,
     ) -> None:
-        self.copybook_paths: list[str] = list(copybook_paths or [])
+        self.copybook_paths: list[str] = with_system_copybooks(
+            list(copybook_paths or [])
+        )
         self.debug_lines = debug_lines
         self.workers = workers
         self.chunk_size = max(1, chunk_size)

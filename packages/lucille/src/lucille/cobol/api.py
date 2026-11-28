@@ -183,7 +183,10 @@ if TYPE_CHECKING:
         preprocess_conditional_compilation,
         strip_compiler_directives,
     )
-    from .preprocess._system_copybooks import SYSTEM_COPYBOOK_DIR
+    from .preprocess._system_copybooks import (
+        SYSTEM_COPYBOOK_DIR,
+        with_system_copybooks,
+    )
     from .preprocess.copy_statement_parser import (
         CopyStatementLexer,
         extract_copy_statements,
@@ -271,6 +274,7 @@ _LAZY: dict[str, str] = {
     "ErrorRecoveryMode": ".plugins.options",
     "CopybookNotFoundError": ".preprocess",
     "SYSTEM_COPYBOOK_DIR": ".preprocess._system_copybooks",
+    "with_system_copybooks": ".preprocess._system_copybooks",
     "expand_copybooks": ".preprocess",
     "normalize_fixed_format": ".preprocess",
     "strip_compiler_directives": ".preprocess",
@@ -402,6 +406,7 @@ __all__ = [
     "extract_copy_statements",
     "CopyStatementLexer",
     "SYSTEM_COPYBOOK_DIR",
+    "with_system_copybooks",
     # One fixed-format line's columns (sequence, indicator, code areas)
     "code_area",
     "has_plain_sequence_area",

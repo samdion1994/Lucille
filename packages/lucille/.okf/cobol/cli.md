@@ -96,13 +96,19 @@ Also `cli/_project_config.py` (the `lucille.toml` → argv merge),
 `COMMAND_GROUPS`, listed flat by `grouped_command_names()`, rendered by
 `TopLevelParser.format_help()` instead of
 argparse's flat `{parse,batch,...}` block), then a quick start, the exit
-codes and where defaults come from. `cli/entry.py` also prints
-`_help.ANALYZE_COMMON_QUESTIONS` (a compact 6-line "Most common questions"
-routing header highlighting `reach --dataset`, `change-scope`, `data-items`,
-`dead-code`, `codebase-graph`, and `lu ask`) at the top of `lu cobol --help`
-and `lu cobol analyze --help` (which lists all `analyze <NAME>` verbs), and the
-`lineage` and `field-impact` epilogs cross-reference `lu cobol analyze reach`
-for forward multi-step / JCL lineage. Every registered subcommand must sit in
+codes and where defaults come from. `python -m lucille.cobol --help` prints
+`QUESTIONS` first ("Which command answers your question"), each command
+spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol check widen`,
+`lu jcl analyze`, `lu ask`), never cobol's own command names, since agents
+copy the line (`lu init` puts the same table in AGENTS.md);
+`test_question_command_tables.py` runs every one under `lu`. `cli/entry.py`
+also prints `_help.ANALYZE_COMMON_QUESTIONS` (a compact 6-line "Most common
+questions" routing header highlighting `reach --dataset`, `change-scope`,
+`data-items`, `dead-code`, `codebase-graph`, and `lu ask`) at the top of
+`lu cobol --help` and `lu cobol analyze --help` (which lists all
+`analyze <NAME>` verbs), and the `lineage` and `field-impact` epilogs
+cross-reference `lu cobol analyze reach` for forward multi-step / JCL lineage.
+Every registered subcommand must sit in
 exactly one group (`tests/cobol/unit/cli/test_cli_help_overview.py`), so a new one
 needs a line there too. `<name> --help` shows flags,
 defaults and runnable examples: subparsers are built with
@@ -390,7 +396,13 @@ stated" stays distinct from "equals the default"):
 | `mockymock:` / `analyzer:` | validated only as mappings, carried verbatim on `ProjectConfig.tools`; `tool_section(name)` returns the mapping or `{}` |
 
 * **Discovery** — `lucille.toml` then `lucille.toml` in the cwd and each parent,
-  first match wins, at most 32 levels. Finding nothing is normal. Paths inside
+  first match wins, at most 32 levels. Finding nothing is normal — except that
+  `cli/parse.py` then retries from the nearest `lucille.toml` to the first
+  file argument (`_config_anchor`: the dests `file`, `files`, `old`, `new`), so
+  `lu cobol dead-code elsewhere/prog.cbl` run from a configless directory
+  still parses with the project the file belongs to; `--config` /
+  `--no-config` and a config at or above the cwd win over it, as before.
+  Paths inside
   resolve against **the file's own directory**, so a run from a subdirectory
   searches the same copybook libraries as one from the root.
 * **Precedence** — explicit CLI flag > config file > built-in default, merged

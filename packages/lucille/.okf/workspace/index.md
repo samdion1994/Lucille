@@ -84,7 +84,9 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
 * `init` renders cobol's `QUESTIONS_HELP` (`lucille.cobol.api`) with the checkout's program and JCL
   folders substituted into the `reach` / `copybook-impact` lines, between
   `MARK_START` / `MARK_END`; `_merge()` replaces an existing block in place
-  and appends otherwise. With jobs, the block also names `lu jcl analyze <dir>
+  (`lu init`'s own, else one between `LEGACY_MARKS`, the `cobol-parser init`
+  and `zlens init` markers an earlier tool wrote, so a migrated checkout
+  keeps one block) and appends otherwise. With jobs, the block also names `lu jcl analyze <dir>
   lineage` and `lu jcl analyze <dir>/JOB.jcl --explode` with the checkout's
   `--proc-path` (`_jcl_lines()`).
 

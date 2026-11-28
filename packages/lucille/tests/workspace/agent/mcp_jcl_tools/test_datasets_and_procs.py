@@ -350,3 +350,33 @@ class TestAccessFromTheProgram:
         assert rows[("PROD.MASTER", "STEP4")]["access"] == "read"
         assert rows[("PROD.COPY", "STEP5")]["access"] == "write"
         assert rows[("PROD.MASTER", "STEP5")]["access"] == "read"
+
+
+class TestDatasetHints:
+    """An empty answer explains itself: a DD name points at the datasets
+    behind it, a near miss at similar dataset names."""
+
+    def test_a_dd_name_hints_at_its_datasets(self, root: Path) -> None:
+        answer = tools_for(root).dataset_users("INFILE")["answer"]
+        assert answer["use_count"] == 0
+        hint = answer["ddname_hint"]
+        assert hint["ddname"] == "INFILE"
+        assert hint["datasets"] == ["PROD.TRAN.DAILY(0)", "PROD.TRAN.EXTRA"]
+        assert "DD name" in answer["note"]
+
+    def test_a_near_miss_is_suggested(self, root: Path) -> None:
+        answer = tools_for(root).dataset_users("PROD.PAY.MASTER.WEEKL")["answer"]
+        assert answer["use_count"] == 0
+        assert "PROD.PAY.MASTER.WEEKLY" in answer["suggestions"]
+        assert "similar dataset names" in answer["note"]
+
+    def test_a_qualifier_prefix_is_suggested(self, root: Path) -> None:
+        answer = tools_for(root).dataset_users("PROD.PAY")["answer"]
+        assert answer["use_count"] == 0
+        assert "PROD.PAY.MASTER.WEEKLY" in answer["suggestions"]
+
+    def test_nothing_similar_stays_a_plain_zero(self, root: Path) -> None:
+        answer = tools_for(root).dataset_users("ZZZZ.NO.SUCH.ANYWHERE")["answer"]
+        assert answer["use_count"] == 0
+        assert "suggestions" not in answer
+        assert "ddname_hint" not in answer

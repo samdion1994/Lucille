@@ -131,22 +131,28 @@ QUESTIONS = """\
 Which command answers your question:
   If field X of an input changes, which output fields change (step by step
   through the job, every job that reads the dataset)?
-      reach X src/ --jcl jcl/ --dataset INPUT.DSN   (or --program PGM)
+      lu cobol analyze reach X src/ --jcl jcl/ --dataset INPUT.DSN
+      (or --program PGM)
   What does widening / changing field X touch: every line that refers to
   it, the records that change length, the programs to recompile?
-      change-scope X --root .
+      lu cobol analyze change-scope X --root .
   What breaks at the new size (truncation, layouts, CALLs, datasets)?
-      widen-check X src/ --to '9(11)'
+      lu cobol check widen X src/ --to '9(11)'
   Byte offsets and lengths of every field in a record?
-      data-items PROG.cbl
-  Which paragraphs can never run?            dead-code PROG.cbl
-  CALL / LINK / copybook dependency graph?   codebase-graph src/ --copybook-path copy/
-  Who CALLs / PERFORMs it?                   callers-of NAME
-  Which programs COPY a copybook?            copybook-impact MEMBER src/
-  Which steps does a job run, with which datasets?   jcl JOB.jcl
+      lu cobol analyze data-items PROG.cbl
+  Which paragraphs can never run?
+      lu cobol analyze dead-code PROG.cbl
+  CALL / LINK / copybook dependency graph?
+      lu cobol analyze codebase-graph src/ --copybook-path copy/
+  Who CALLs / PERFORMs it?
+      lu cobol analyze callers-of NAME
+  Which programs COPY a copybook?
+      lu cobol analyze copybook-impact MEMBER src/
+  Which steps does a job run, with which datasets?
+      lu jcl analyze JOB.jcl
   Did my edit break a reference here or in what it reaches?
-      check --format text                   (vs HEAD; --since origin/main in CI)
-  Not sure?  ask "the question in plain words"   (runs the command for you)
+      lu cobol check edits --format text   (vs HEAD; --since origin/main in CI)
+  Not sure?  lu ask "the question in plain words"   (runs the command for you)
   An empty answer from these commands is an answer: the analysis found no
   path, not "nothing was checked" (the output says why).
 """
