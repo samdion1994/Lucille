@@ -64,6 +64,7 @@ from lucille.mock.jobstream.runner import (
     readable_path_of,
     real_subprograms,
     run_job_stream,
+    source_view_of,
     write_execution_path,
 )
 from lucille.mock.jobstream.utilities import (
@@ -1537,7 +1538,8 @@ def _path_lines(report: dict[str, Any]) -> list[str]:
     readable = readable_path_of(report["execution_path"])
     return [
         f"  execution path: {readable} ({traced} COBOL steps traced;"
-        " steps: path.json beside it)"
+        " steps: path.json beside it)",
+        f"  lines that ran, on the source: {source_view_of(report['execution_path'])}",
     ]
 
 

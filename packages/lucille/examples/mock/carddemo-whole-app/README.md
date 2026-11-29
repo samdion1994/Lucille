@@ -2,7 +2,8 @@
 
 Runs the daily batch cycle of [AWS CardDemo](https://github.com/aws-samples/aws-mainframe-modernization-carddemo)
 with `lu mock app run --trace` (20 jobs, 67 steps, 4 COBOL programs traced)
-and writes the execution path to read (`out/trace/path.md`). CardDemo is not in this repository; clone it first.
+and writes the execution path to read (`out/trace/path.md`) and each program's
+source with the lines that ran marked (`out/trace/index.html`). CardDemo is not in this repository; clone it first.
 
 ```bash
 git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo

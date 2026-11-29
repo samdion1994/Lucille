@@ -84,6 +84,7 @@ APP app: recorded (20 jobs: 20 recorded)
   job TRANIDX   recorded   3/3 steps ran
   job OPENFIL   recorded   1/1 steps ran, 1 stubbed
   execution path: out/trace/path.md (4 COBOL steps traced; steps: path.json beside it)
+  lines that ran, on the source: out/trace/index.html
 ```
 
 20 jobs and 67 steps in about 9 seconds. The four COBOL programs are compiled and run on real files; IDCAMS, IEBGENER, IEFBR14 and SORT are emulated. From 300 daily transactions the run posted 262 and rejected 38 as over the credit limit, wrote 50 interest transactions and 50 customer statements, and printed a transaction report.
@@ -91,6 +92,8 @@ APP app: recorded (20 jobs: 20 recorded)
 `--trace` is what records the path:
 
 ```text
+out/trace/index.html                                 every step, linking each program's source page
+out/trace/POSTTRAN/STEP15.CBTRN02C.html              the program's source, the lines that ran marked
 out/trace/path.md                                    the path, to read (step 5)
 out/trace/path.json                                  every step, in the order it ran
 out/trace/POSTTRAN/STEP15.CBTRN02C.trace.json        every statement the program executed
@@ -128,7 +131,25 @@ Start: 0000-DALYTRAN-OPEN > 0100-TRANFILE-OPEN > 0200-XREFFILE-OPEN > 0300-DALYR
 End: 9000-DALYTRAN-CLOSE > 9100-TRANFILE-CLOSE > 9200-XREFFILE-CLOSE > 9300-DALYREJS-CLOSE > 9400-ACCTFILE-CLOSE > 9500-TCATBALF-CLOSE
 ```
 
-262 passes posted a transaction, 38 wrote a reject, and the abend paragraphs never ran. The statement program CBSTM03A calls CBSTM03B for all its file I/O; Lucille ran CBSTM03B as the real program, and its paragraphs are in the same trace.
+262 passes posted a transaction, 38 wrote a reject, and the abend paragraphs never ran.
+
+Open `out/trace/index.html` to see the same run on the source itself, the way a test coverage report shows it. Each COBOL program has a page with its source, where a line that ran is green with the number of times it ran, a statement that did not run is red, and a decision with an outcome never taken is yellow with the count of each outcome:
+
+```text
+ 202  303x      PERFORM UNTIL END-OF-FILE = 'Y'
+ 203  301x          IF  END-OF-FILE = 'N'                    [IF: true 301, false 0]
+ 204  301x              PERFORM 1000-DALYTRAN-GET-NEXT
+ 205  301x              IF  END-OF-FILE = 'N'                [IF: true 300, false 1]
+ 206  300x                ADD 1 TO WS-TRANSACTION-COUNT
+ 210  300x                PERFORM 1500-VALIDATE-TRAN
+ 211  300x                IF WS-VALIDATION-FAIL-REASON = 0   [IF: true 262, false 38]
+ 212  262x                  PERFORM 2000-POST-TRANSACTION
+ 213                      ELSE
+ 214   38x                  ADD 1 TO WS-REJECT-COUNT
+ 215   38x                  PERFORM 2500-WRITE-REJECT-REC
+```
+
+A statement written over several lines is marked on its first line. CBSTM03B, called for real, has no page of its own yet; the page of CBSTM03A gives its total. The statement program CBSTM03A calls CBSTM03B for all its file I/O; Lucille ran CBSTM03B as the real program, and its paragraphs are in the same trace.
 
 ## Online transactions
 

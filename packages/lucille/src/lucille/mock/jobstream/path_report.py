@@ -109,6 +109,11 @@ def _program_section(step: dict[str, Any], trace: dict[str, Any]) -> list[str]:
         f"{entries} trace entries, {len(names)} paragraph entries."
         f" Every statement: `{step['trace']}`.",
     ]
+    if step.get("source"):
+        out += [
+            "",
+            f"The source with the lines that ran marked: [{step['source']}]({step['source']}).",
+        ]
     if start:
         out += ["", "Start: " + " > ".join(squash(start))]
     if loop:

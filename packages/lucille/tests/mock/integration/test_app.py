@@ -189,3 +189,9 @@ def test_trace_records_the_execution_path_of_the_whole_app(tmp_path: Path):
     assert "## NITEXT, step " in page and ": CUSTEXT" in page
     assert "| Passes | Route of one pass |" in page
     assert f"execution path: {trace / 'path.md'}" in format_app_console(report)
+    # The source of each traced program, with the lines that ran marked.
+    assert traced["CUSTEXT"]["source"].endswith(".CUSTEXT.html")
+    source = (trace / traced["CUSTEXT"]["source"]).read_text(encoding="utf-8")
+    assert 'class="ran"' in source and "PROCEDURE DIVISION" in source
+    assert traced["CUSTEXT"]["source"] in (trace / "index.html").read_text()
+    assert f"on the source: {trace / 'index.html'}" in format_app_console(report)

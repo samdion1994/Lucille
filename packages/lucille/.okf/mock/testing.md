@@ -70,7 +70,8 @@ covered all three ways, the `IF LASTCC NE 0 THEN DEFINE` idiom included.
 `integration/test_app.py` runs appflow with `trace_dir` on a real compiler
 and reads the trace and coverage files back. `test_path_report.py` covers
 the readable `path.md` (routes, a called program's paragraphs, a missing
-trace file) on hand-written traces.
+trace file) and `test_source_view.py` the source pages (line states,
+escaping, the index, a source that is gone) on hand-written traces.
 
 **Where a regression test goes.** A regression test lives in the test file
 of the feature it exercises (`test_runner.py`, `test_dsl_parser.py`,

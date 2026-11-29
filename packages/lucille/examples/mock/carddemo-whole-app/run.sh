@@ -36,4 +36,4 @@ echo "3. CardDemo's sample data in place of generated inputs"
 
 echo "4. run every job and record what executed"
 lu mock app run "$WORK/app.toml" --record --json-report "$WORK/record.json" \
-  --trace "$WORK/trace" -q | grep -E "^APP|^  job|execution path" || true
+  --trace "$WORK/trace" -q | grep -E "^APP|^  job|execution path|lines that ran" || true

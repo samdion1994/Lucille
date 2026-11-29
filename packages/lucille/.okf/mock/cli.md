@@ -2310,7 +2310,21 @@ called for real (an entry with a `file`) is prefixed `called program:`; a
 trace file that cannot be read gets a "No trace was written" section. A
 program whose outer paragraph repeats (CardDemo's CBSTM03A, driven by
 `0000-START` and GO TOs) gets long, uneven routes: the page shows them as
-they are. `job --trace DIR`
+they are. It also writes the source pages (`jobstream/source_view.py`):
+`DIR/<JOB>/<STEP>.<PROGRAM>.html` is the program's source (`trace.programFile`,
+split with `split_source_lines`) with each line marked from the step's two
+files, the way a coverage report shows it: `ran` with its count (trace entries
+on that line; entries with a `file` belong to a called program and are left
+out, their lines are not that program's own), `miss` (the coverage file's
+`statements.uncovered`), `part` (a line that ran holding a decision with an
+outcome not covered; each outcome's count is printed after the line), and
+unmarked otherwise. A multi-line statement is marked on its first line; the
+harness's `UT-ORIGINAL-ENTRY` paragraph is not listed; a called program gets a
+totals line, no page; a step whose source cannot be read gets no page. Each
+step with a page names it in `path.json` as `source`, `path.md` links it, and
+`DIR/index.html` lists every step with the links (the console names it:
+`runner.source_view_of`). The pages are self-contained (inline CSS, light and
+dark) and every value goes through `html.escape`. `job --trace DIR`
 writes the same files for its one job. Utilities and stubs have no trace. A
 `--work-dir` that does not exist is now created (it was a traceback).
 Walk-through on AWS CardDemo: `docs/mock/whole-app.md`,
