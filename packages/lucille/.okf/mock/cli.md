@@ -2564,10 +2564,17 @@ name, stem or PROGRAM-ID of a reached member, which covers COPY, CALL
 is reached when its JCL member is), then by dataset (`dataset_closure`:
 down to every job that reads or writes a dataset a reached job writes,
 `LIB(MEMBER)` as `LIB`; then up `AppJob.after`, so the kept jobs find
-their inputs). With no `app.toml` the module is mapped twice: once
-without mocks to find the jobs (`map_application(command=None)`), then
-with them for the kept jobs only (`only_jobs=`, the folders still the
-whole checkout's); with one, `run_application(only=)`. A given order is
+their inputs). With no `app.toml` the module is mapped three times
+(`_reached_job_files`): a light map of every job
+(`map_application(light=True)`: no program parsed, a DD's role from its
+DISP alone, no run order) gives the jobs the change reaches by name
+(`directly_reached`) and every job sharing a dataset with them whatever
+the roles (`sharing_jobs`, wider than `dataset_closure`); an accurate map
+without mocks of those near jobs only (`only_jobs=`) gives
+`reached_jobs`; then the map with mocks of the kept jobs (the folders
+still the whole checkout's). `map_application` lists the PROC libraries
+once for all jobs (`JclParser(library=library_members(...))`). With an
+`app.toml`, `run_application(only=)`. A given order is
 kept among the reached jobs. A change to `app.toml` or a file of the
 inputs folder reaches every job (`reached_jobs` returns None); a change
 no job reaches runs nothing (`AppDiff.unreached`, the text says so and
@@ -2575,8 +2582,9 @@ names `--all-jobs`). What it cannot see: a program name built at run time
 whose literal appears nowhere. `AppDiff.jobs_total` (JSON `jobs_total`)
 is the module's job count, `order` the jobs that ran. Measured
 (parser-eval, 2026-11-29, 4 CPUs): hard module under 500 programs 400 s
--> 22 s (1 of 168 jobs); the 36 change questions at base size give the
-same datasets with and without `--all-jobs`.
+-> 22 s (1 of 168 jobs); at 5,000 programs 23 s (1 of 800 jobs; over
+7 minutes before the light map); the 36 change questions at base size
+give the same datasets with and without `--all-jobs`.
 
 `_share_generated_inputs`: the recording run generates placeholder lines
 for an outside dataset with no file; those files are copied into the

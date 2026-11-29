@@ -371,17 +371,11 @@ def _map_new_tree(
     folder = Path(_inputs_folder(new_root, inputs))
     only_jobs = None
     if not all_jobs:
-        light = map_application(new_root, inputs_dir=folder, order=order)
-        reach = reached_jobs(light, changed) if light.jobs else None
-        if reach is not None:
-            result.jobs_total = reach.total
-            kept = set(reach.jobs)
-            if order:
-                order = [name for name in order if name.upper() in kept]
-                kept = kept if order else set()
-            if not kept:
+        found = _reached_job_files(new_root, folder, changed, order)
+        if found is not None:
+            result.jobs_total, only_jobs, order = found
+            if not only_jobs:
                 return _unreached(result)
-            only_jobs = [job.jcl for job in light.jobs if job.name in kept]
     run.say("mapping the module (app init) with the change in place")
     app = map_application(
         new_root,
@@ -395,6 +389,55 @@ def _map_new_tree(
         return False
     write_app_toml(app, app_toml)
     return True
+
+
+def _reached_job_files(
+    root: Path, inputs: Path, changed: list[Path], order: list[str]
+) -> tuple[int, list[Path], list[str]] | None:
+    """(jobs under *root*, the JCL members of the jobs *changed* reaches,
+    *order* cut to those jobs), or None when every job must run (no job
+    found, or a change to the run itself).
+
+    Three steps, so that a checkout of thousands of programs parses only
+    the programs that matter: a light map of every job (no program parsed)
+    gives the jobs reached by name and every job sharing a dataset with
+    them; a full map of those jobs alone gives each DD's real role, and
+    with it the jobs the change reaches (`app_reach.reached_jobs`)."""
+    from lucille.mock.jobstream.app import map_application
+    from lucille.mock.jobstream.app_reach import (
+        directly_reached,
+        reached_jobs,
+        sharing_jobs,
+    )
+
+    light = map_application(root, inputs_dir=inputs, light=True)
+    names = {job.name for job in light.jobs}
+    unknown = [name.upper() for name in order if name.upper() not in names]
+    if unknown:
+        raise ValueError(f"--order names jobs that are not here: {', '.join(unknown)}")
+    direct = directly_reached(light, changed) if light.jobs else None
+    if direct is None:
+        return None
+    near = sharing_jobs(light.jobs, direct)
+    if not near:
+        return len(light.jobs), [], []
+    closer = map_application(
+        root,
+        inputs_dir=inputs,
+        only_jobs=[job.jcl for job in light.jobs if job.name in near],
+    )
+    reach = reached_jobs(closer, changed)
+    if reach is None:
+        return None
+    kept = set(reach.jobs)
+    if order:
+        order = [name for name in order if name.upper() in kept]
+        kept = kept if order else set()
+    return (
+        len(light.jobs),
+        [job.jcl for job in closer.jobs if job.name in kept],
+        order,
+    )
 
 
 def _unreached(result: AppDiff) -> bool:
