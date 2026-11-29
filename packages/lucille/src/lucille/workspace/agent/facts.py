@@ -633,6 +633,24 @@ class FactsStore:
 
     def _load(self, key: str) -> None:
         self._loaded = True
+        self._load_cache(key)
+        self._load_scan(key)
+
+    def _load_scan(self, key: str) -> None:
+        """Start the files the per-user cache does not hold from the scan
+        database's rows (``lu scan`` stored them under the same key), so a
+        checkout that was scanned needs no parse on a machine, or for a
+        user, that never asked a question about it. Their heavy fields are
+        read when a tool asks for them."""
+        from . import scope_store
+
+        database = scope_store.open_for(self.workspace, key)
+        if database is None:
+            return
+        for path, facts in database.core_facts().items():
+            self._facts.setdefault(path, facts)
+
+    def _load_cache(self, key: str) -> None:
         cache = self._cache_file()
         if cache is None:
             return

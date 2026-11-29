@@ -95,7 +95,8 @@ CREATE TABLE scope_files (
     failed TEXT,
     caveats TEXT NOT NULL DEFAULT '[]',
     has_statements INTEGER NOT NULL DEFAULT 0,
-    uses TEXT
+    uses TEXT,
+    core BLOB
 );
 CREATE TABLE program_dd_uses (
     file INTEGER NOT NULL REFERENCES scope_files(id),
@@ -249,7 +250,7 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
 #: tables name it by ``scope_files.id``).
 _SCOPE_TABLES = {
     "scope_files": "id, path, key, stamps, usable, is_copybook, units, unresolved,"
-    " rows, display, failed, caveats, has_statements, uses",
+    " rows, display, failed, caveats, has_statements, uses, core",
     "program_dd_uses": "file, unit, program, ddname, mode, file_name, opened_in, line",
     "scope_names": "file, name",
     "field_declarations": "file, unit, program, seq, name, declared_in, parent",

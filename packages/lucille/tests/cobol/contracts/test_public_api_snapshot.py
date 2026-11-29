@@ -132,6 +132,8 @@ API = [
     "flag_record_layout",
     "flatten_record",
     "function_references",
+    "graph_part_from_json",
+    "graph_part_to_json",
     "group_fragment_records",
     "has_plain_sequence_area",
     "indicator",

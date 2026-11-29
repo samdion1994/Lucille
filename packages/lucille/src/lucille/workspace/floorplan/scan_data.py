@@ -13,7 +13,7 @@ from typing import Any
 #: (a scan whose flows could not be stored has neither); 4 added
 #: ``business_rules`` and ``program_metrics``; 5 added the metrics of
 #: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present.
-SCHEMA_VERSIONS = (2, 3, 4, 5, 6)
+SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7)
 
 
 class ScanDataError(Exception):
