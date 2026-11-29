@@ -43,6 +43,8 @@ wrote my-app.toml
 next: lu mock app run --record, then lu mock app run
 ```
 
+For a full walk-through on a real application, with the path each program took, see [Run a whole application and record what executed](whole-app.md).
+
 ## `lu mock datasets`
 
 Generates the input datasets a program needs, one file per DD name, from its copybooks.

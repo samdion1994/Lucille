@@ -10,6 +10,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 - [Run, debug and report](run-and-debug.md)
 - [Project setup and housekeeping](project.md)
 - [Jobs and applications](jobs-and-apps.md)
+- [Use case: run a whole application and record what executed](whole-app.md)
 
 ## Commands
 

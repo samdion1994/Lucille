@@ -96,6 +96,7 @@ Lucille's most involved feature: write and run COBOL unit tests with calls, file
 - [Run, debug and report](packages/lucille/docs/mock/run-and-debug.md)
 - [Project setup and housekeeping](packages/lucille/docs/mock/project.md)
 - [Jobs and applications](packages/lucille/docs/mock/jobs-and-apps.md)
+- [Use case: run a whole application and record what executed](packages/lucille/docs/mock/whole-app.md)
 
 ## AI agents
 
