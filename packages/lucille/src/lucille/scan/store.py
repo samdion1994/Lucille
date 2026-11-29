@@ -42,7 +42,7 @@ from typing import Any
 from lucille.scan import flows, metrics, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"

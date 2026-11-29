@@ -97,6 +97,14 @@ def _decode(held: dict[str, Any]) -> Any:
     )
 
 
+def _blob(value: Any) -> bytes:
+    return zlib.compress(json.dumps(value).encode("utf-8"), 6)
+
+
+def _unblob(blob: bytes) -> Any:
+    return json.loads(zlib.decompress(blob).decode("utf-8"))
+
+
 def _packed(rows: list[tuple[str, list[Any]]]) -> bytes:
     value = [[name, [_encode(row) for row in unit_rows]] for name, unit_rows in rows]
     return zlib.compress(json.dumps(value).encode("utf-8"), 6)
@@ -246,12 +254,47 @@ class ScopeDatabase:
         found: dict[str, Any] = {}
         for path, blob in rows:
             try:
-                held = json.loads(zlib.decompress(blob).decode("utf-8"))
-                found[path] = facts_json.decode(held)
+                found[path] = facts_json.decode(_unblob(blob))
             except (zlib.error, KeyError, TypeError, ValueError):
                 log.debug(
                     "facts of %s not read from %s", path, self.path, exc_info=True
                 )
+        return found
+
+    def heavy_facts(self, paths: list[str]) -> dict[str, dict[str, Any]]:
+        """Path -> the heavy fields stored for each of *paths* under this
+        key (``lineage``, ``lineage_problems``, ``statements``) with the
+        ``stamps`` they are valid for. A row that cannot be read is left
+        out, so that file's are computed."""
+        found: dict[str, dict[str, Any]] = {}
+        try:
+            con = self._connect()
+        except sqlite3.Error:
+            log.debug("heavy facts not read from %s", self.path, exc_info=True)
+            return found
+        try:
+            for path in paths:
+                row = con.execute(
+                    "SELECT stamps, heavy FROM scope_files WHERE path = ?"
+                    " AND key = ? AND heavy IS NOT NULL",
+                    (path, self.key),
+                ).fetchone()
+                if row is None:
+                    continue
+                try:
+                    held = facts_json.decode_heavy(_unblob(row[1]))
+                except (zlib.error, KeyError, TypeError, ValueError):
+                    log.debug("heavy facts of %s not read", path, exc_info=True)
+                    continue
+                held["stamps"] = {
+                    name: None if value is None else (value[0], value[1])
+                    for name, value in json.loads(row[0]).items()
+                }
+                found[path] = held
+        except sqlite3.Error:
+            log.debug("heavy facts not read from %s", self.path, exc_info=True)
+        finally:
+            con.close()
         return found
 
     def survey(self, held: dict[str, HeldFile], paths: list[str]) -> Survey:
@@ -420,7 +463,8 @@ class ScopeDatabase:
         file = con.execute(
             "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
             " units, unresolved, rows, display, failed, caveats, has_statements,"
-            " uses, core) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " uses, core, heavy)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 self.key,
@@ -440,7 +484,8 @@ class ScopeDatabase:
                 json.dumps([[c.kind, c.detail, c.effect] for c in facts.caveats]),
                 1 if has_statements else 0,
                 None if uses is None else json.dumps(uses),
-                zlib.compress(json.dumps(facts_json.encode(facts)).encode("utf-8"), 6),
+                _blob(facts_json.encode(facts)),
+                _blob(facts_json.encode_heavy(facts)) if facts.heavy else None,
             ),
         ).lastrowid
         assert file is not None
@@ -559,7 +604,7 @@ def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
         try:
             # The newest column: a database from before it is not written to.
             found = any(
-                row[1] == "core"
+                row[1] == "heavy"
                 for row in con.execute("PRAGMA table_info(scope_files)")
             )
         finally:

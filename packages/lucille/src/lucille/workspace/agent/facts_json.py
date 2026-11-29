@@ -5,7 +5,8 @@ scan database sits in the checkout and may be shared, so it holds only
 JSON: :func:`encode` writes the facts every root-wide index reads (not the
 :data:`~.facts.HEAVY_FIELDS` and not the scope rows, which have their own
 tables), and :func:`decode` gives back an equal ``FileFacts`` with those
-left out (``heavy`` False).
+left out (``heavy`` False). :func:`encode_heavy` and :func:`decode_heavy`
+do the same for the heavy fields: the field-flow reports and the statements.
 """
 
 from __future__ import annotations
@@ -94,3 +95,42 @@ def decode(held: dict[str, Any]) -> Any:
         uses=held["uses"],
         heavy=False,
     )
+
+
+def encode_heavy(facts: Any) -> dict[str, Any]:
+    """The :data:`~.facts.HEAVY_FIELDS` of *facts* as a JSON value."""
+    return {
+        "lineage": [
+            {
+                "program": entry.program,
+                "report": entry.report,
+                "edge_files": [[list(key), file] for key, file in entry.edge_files],
+            }
+            for entry in facts.lineage
+        ],
+        "lineage_problems": facts.lineage_problems,
+        "statements": [dataclasses.asdict(row) for row in facts.statements],
+    }
+
+
+def decode_heavy(held: dict[str, Any]) -> dict[str, Any]:
+    """Field name -> value of the heavy fields :func:`encode_heavy` wrote;
+    raises on a value of another shape."""
+    from .facts import LineageFacts
+    from .navigation import StatementRow
+
+    return {
+        "lineage": [
+            LineageFacts(
+                program=entry["program"],
+                report=entry["report"],
+                edge_files=[
+                    ((program, line, kind, statement), file)
+                    for (program, line, kind, statement), file in entry["edge_files"]
+                ],
+            )
+            for entry in held["lineage"]
+        ],
+        "lineage_problems": list(held["lineage_problems"]),
+        "statements": [StatementRow(**row) for row in held["statements"]],
+    }
