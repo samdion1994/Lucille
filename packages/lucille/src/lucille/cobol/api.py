@@ -74,6 +74,7 @@ if TYPE_CHECKING:
         normalize_ddname,
         overlay_class,
     )
+    from .analysis.field_widening import widening_text
     from .analysis.ims_segment_analyzer import IMSSegmentAnalyzer
     from .analysis.input_dependence import (
         InputDependenceAnalyzer,
@@ -373,6 +374,7 @@ _LAZY: dict[str, str] = {
     "LintDefaults": ".config.project",
     "set_site_abend_programs": ".analysis._abend",
     "site_abend_programs": ".analysis._abend",
+    "widening_text": ".analysis.field_widening",
 }
 
 
@@ -395,6 +397,7 @@ __all__ = [
     "json_out",
     "read_cli_source",
     "text_out",
+    "widening_text",
     "render_envelope_text",
     "Layout",
     "discover_layout",

@@ -248,6 +248,32 @@ Caveats (what could not be checked):
     every one of them; pass copybook to keep one member's declaration
 ```
 
+With `--to PIC` it answers "what breaks if this field gets that size", before any edit. The summary comes first: the programs to change, the programs to recompile, the records and files that change size, the jobs to rerun and the `.cut` test suites to rerun. The copybook folders, the job folders and the PROC library under `--root` are found without a flag.
+
+```bash
+lu cobol analyze change-scope WS-FEE --to '9(7)V99' --root tests/cobol/samples/lineage --no-disk-cache
+```
+
+**Output:**
+
+```text
+WS-FEE -> PIC 9(7)V99
+  WS-FEE  PIC 9(5)V99 (7 bytes) -> PIC 9(7)V99 (9 bytes) in 2 programs
+Summary:
+  programs to change (2): SUBPGM, WRITER
+  programs to recompile (3): READER, SUBPGM, WRITER
+  record WS-FEE: 7 -> 9 bytes in 2 program(s)
+  jobs to rerun (1): FEEJOB
+  tests to rerun: none
+ERROR   truncation   SUBPGM:LK-FEE (line 11)
+        the value reaches a field holding 5 integer + 2 decimal digits; the new PICTURE carries 7 integer + 2 decimal digits: loses high-order digits
+ERROR   truncation   WRITER:OUT-REC.OUT-FEE (line 38)
+        the value reaches a field holding 5 integer + 2 decimal digits; the new PICTURE carries 7 integer + 2 decimal digits: loses high-order digits
+...
+INFO    same-layout  WS-FEE  in 2 programs: READER, WRITER
+        declares the same field with PIC 9(5)V99 (the same copybook, or a copy of it): change it there too, or the programs disagree about the record
+```
+
 ## `lu cobol analyze dataset-users`
 
 Finds the programs (and jobs) that use a dataset.

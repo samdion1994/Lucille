@@ -608,4 +608,4 @@ README example needs no test change unless it names a sample file
 
 ## AST JSON schema (#63)
 
-`tests/cobol/contracts/test_public_api_snapshot.py` lists `AST_JSON_SCHEMA` and `AST_SCHEMA_VERSION` (#63); the corpus check against them is `tests/test_ast_schemas.py`.
+`tests/cobol/contracts/test_public_api_snapshot.py` lists `AST_JSON_SCHEMA` and `AST_SCHEMA_VERSION` (#63) and `widening_text`; `unit/analysis/test_field_widening.py::TestImpactSummary` covers the widen report's `impact` summary and its folded text; the corpus check against them is `tests/test_ast_schemas.py`.

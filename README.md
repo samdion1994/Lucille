@@ -19,7 +19,7 @@ But mostly, **it is a passion project**.
 
 | You are wondering | Run | You get |
 | --- | --- | --- |
-| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Every record, file and program that has to change with it |
+| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Before any edit: the programs to change and recompile, the records and files that change size, and the jobs and tests to rerun |
 | **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
 | **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
 | **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
