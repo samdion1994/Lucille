@@ -11,6 +11,8 @@ Need to parse a COBOL program, maybe check if a variable is used, or need to see
 
 Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse, lint, analyze and check programs, generate test data from copybooks, mock dependencies and run tests. Everything runs purely on your own system—no external servers, cloud services, or data leaving your machine.
 
+**No AI inside.** Lucille reads your code with parsers, not a model, so the same code always gives the same answer. AI agents can use what it prints, but it never needs one. The only place a model can appear is the optional Ask bar of `lu floorplan serve`, which passes your question to the Claude Code or Copilot CLI if you have one.
+
 But mostly, **it is a passion project**.
 
 ## Install
