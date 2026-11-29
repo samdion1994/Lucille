@@ -139,5 +139,6 @@ Every command path the `lu` controller routes (`tests/cli/golden_commands.tsv`) 
 - [x] [`lu entry-points`](general/commands.md#lucille-entry-points)
 - [x] [`lu call-tree`](general/commands.md#lucille-call-tree)
 - [x] [`lu metrics`](general/commands.md#lucille-metrics)
+- [x] [`lu docs`](general/commands.md#lucille-docs)
 - [x] [`lu bench`](general/commands.md#lucille-bench)
 

@@ -39,6 +39,7 @@ database path.
 `.importlinter`): it reads each language through its `lucille.<lang>.api`
 (and `lucille.cobol.ast` for `parse_exec_sql`). Other packages reach it
 through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `ProgressLine`,
+`open_metrics_database` and `stale_files`, which `lu docs` reads the database with,
 `Connection`, `ScannedFile`, `ScanSummary`, `CONNECTION_TYPES`,
 `RESOLUTIONS`, and for entry points `load_graph`, `ScanGraph`,
 `find_entry_points`, `EntryPoint`, `build_tree`, `CallTree`, `Node`,
