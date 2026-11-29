@@ -16,6 +16,8 @@ from lucille.scan.entry_points import (
 )
 from lucille.scan.map_cli import call_tree_main, entry_points_main
 from lucille.scan.metrics_cli import main as metrics_main
+from lucille.scan.metrics_cli import open_database as open_metrics_database
+from lucille.scan.metrics_cli import stale_files
 from lucille.scan.model import (
     CONNECTION_TYPES,
     RESOLUTIONS,
@@ -45,5 +47,7 @@ __all__ = [
     "load_graph",
     "main",
     "metrics_main",
+    "open_metrics_database",
     "scan_repository",
+    "stale_files",
 ]

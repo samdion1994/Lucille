@@ -412,6 +412,12 @@ CASES: dict[str, Case] = {
         "Started by job CUSTJOB",
         before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
     ),
+    "docs": Case(
+        ("--db", "{ws}/jobs.db", "--out", "{ws}/docs"),
+        0,
+        "wrote 2 program pages and 1 job pages",
+        before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
+    ),
     "bench": Case(
         (LIN, "--quick", "--no-progress", "--jobs", "1"),
         0,

@@ -1,0 +1,229 @@
+"""What ``lu docs`` reads from a scan database, loaded once.
+
+A :class:`Book` holds the scanned files that get a page (programs and execs
+under ``programs/``, jobs under ``jobs/``), every connection by its source
+and by its target file, and the stored rows a page quotes (summaries,
+business rules, measures, risk, tests, entry points). Loading everything in
+a few queries keeps a checkout of thousands of programs to one pass.
+
+Page file names are the member name. Members sharing a name (two
+``CUSTJOB`` in different directories, or names differing only by case, the
+same file on Windows and macOS) are told apart by their path.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.scan import api as scan_api
+
+PROGRAM_KINDS = ("program", "exec")
+JOB_KIND = "job"
+_UNSAFE = re.compile(r'[<>:"/\\|?*\s]')
+
+
+@dataclass
+class Member:
+    """A scanned file."""
+
+    id: int
+    path: str
+    language: str
+    kind: str
+    name: str
+    sha: str
+    status: str
+    error: str
+    #: Its page, relative to the output folder; '' when it gets none.
+    page: str = ""
+
+
+@dataclass
+class Link:
+    """One row of ``connections``."""
+
+    source: int
+    source_name: str
+    type: str
+    target: str
+    target_kind: str
+    target_id: int | None
+    resolution: str
+    line: int | None
+    detail: dict[str, Any]
+
+
+@dataclass
+class EntryPoint:
+    """One row of ``entry_points``."""
+
+    kind: str
+    name: str
+    file_id: int | None
+
+
+@dataclass
+class Book:
+    """Everything the pages are written from (module doc)."""
+
+    members: dict[int, Member] = field(default_factory=dict)
+    out: dict[int, list[Link]] = field(default_factory=lambda: defaultdict(list))
+    into: dict[int, list[Link]] = field(default_factory=lambda: defaultdict(list))
+    summaries: dict[int, str] = field(default_factory=dict)
+    rules: dict[int, list[dict[str, Any]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    measures: dict[int, dict[str, Any]] = field(default_factory=dict)
+    risk_reasons: dict[int, list[str]] = field(default_factory=dict)
+    tests: dict[int, dict[str, Any]] = field(default_factory=dict)
+    entry_points: list[EntryPoint] = field(default_factory=list)
+    #: The entry points a file defines.
+    entries_of: dict[int, list[EntryPoint]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    #: The entry points whose tree reaches a file.
+    reached_by: dict[int, list[EntryPoint]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    #: The repository the scan read, when it is still there.
+    root: Path | None = None
+    scanned_at: str = ""
+    version: str = ""
+    #: Paths changed or deleted since the scan, and which.
+    stale: dict[str, str] = field(default_factory=dict)
+
+    def paged(self, folder: str) -> list[Member]:
+        """The members with a page under *folder*, by name then path."""
+        found = [m for m in self.members.values() if m.page.startswith(folder + "/")]
+        return sorted(found, key=lambda m: (m.name.upper(), m.path))
+
+
+def _rows(con: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:
+    cursor = con.execute(sql)
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, row, strict=True)) for row in cursor]
+
+
+def _slug(text: str) -> str:
+    return _UNSAFE.sub("_", text)
+
+
+def _assign_pages(members: dict[int, Member]) -> None:
+    """Give each program, exec and job its page (module doc)."""
+    folders = dict.fromkeys(PROGRAM_KINDS, "programs") | {JOB_KIND: "jobs"}
+    paged = [m for m in members.values() if m.kind in folders]
+    shared = Counter((folders[m.kind], m.name.upper()) for m in paged)
+    taken: Counter[str] = Counter()
+    for member in sorted(paged, key=lambda m: m.path):
+        folder = folders[member.kind]
+        stem = _slug(member.name)
+        if shared[folder, member.name.upper()] > 1:
+            where = member.path.rpartition("/")[0] or "top"
+            stem += "--" + _slug(where.replace("/", "-"))
+        key = f"{folder}/{stem}".upper()
+        taken[key] += 1
+        if taken[key] > 1:
+            stem += f"-{taken[key]}"
+        member.page = f"{folder}/{stem}.md"
+
+
+def _load_members(con: sqlite3.Connection, book: Book) -> None:
+    for row in _rows(
+        con,
+        "SELECT id, path, language, kind, name, sha256, parse_status, error"
+        " FROM files ORDER BY id",
+    ):
+        book.members[row["id"]] = Member(
+            id=row["id"],
+            path=row["path"],
+            language=row["language"],
+            kind=row["kind"],
+            name=row["name"],
+            sha=row["sha256"],
+            status=row["parse_status"],
+            error=row["error"] or "",
+        )
+    _assign_pages(book.members)
+
+
+def _load_links(con: sqlite3.Connection, book: Book) -> None:
+    for row in _rows(
+        con,
+        "SELECT source_file_id, source_name, type, target_name, target_kind,"
+        " target_file_id, resolution, line, detail_json FROM connections"
+        " ORDER BY id",
+    ):
+        link = Link(
+            source=row["source_file_id"],
+            source_name=row["source_name"],
+            type=row["type"],
+            target=row["target_name"],
+            target_kind=row["target_kind"],
+            target_id=row["target_file_id"],
+            resolution=row["resolution"],
+            line=row["line"],
+            detail=json.loads(row["detail_json"] or "{}"),
+        )
+        book.out[link.source].append(link)
+        if link.target_id is not None:
+            book.into[link.target_id].append(link)
+
+
+def _load_stored(con: sqlite3.Connection, book: Book) -> None:
+    for row in _rows(con, "SELECT file_id, text FROM summaries"):
+        book.summaries[row["file_id"]] = row["text"]
+    for row in _rows(
+        con,
+        "SELECT file_id, kind, text, line, paragraph, copybook FROM business_rules"
+        " ORDER BY file_id, seq",
+    ):
+        book.rules[row["file_id"]].append(row)
+    for row in _rows(con, "SELECT * FROM program_overview"):
+        book.measures[row["file_id"]] = row
+    for row in _rows(con, "SELECT file_id, reasons_json FROM risk"):
+        book.risk_reasons[row["file_id"]] = json.loads(row["reasons_json"])
+    for row in _rows(con, "SELECT * FROM test_status"):
+        book.tests[row["file_id"]] = row
+
+
+def _load_entry_points(con: sqlite3.Connection, book: Book) -> None:
+    by_id = {}
+    for row in _rows(
+        con, "SELECT id, kind, name, file_id FROM entry_points ORDER BY id"
+    ):
+        by_id[row["id"]] = EntryPoint(row["kind"], row["name"], row["file_id"])
+    book.entry_points = list(by_id.values())
+    for entry in book.entry_points:
+        if entry.file_id is not None:
+            book.entries_of[entry.file_id].append(entry)
+    for row in _rows(
+        con,
+        "SELECT DISTINCT entry_point_id, file_id FROM entry_point_members"
+        " WHERE file_id IS NOT NULL ORDER BY entry_point_id",
+    ):
+        book.reached_by[row["file_id"]].append(by_id[row["entry_point_id"]])
+
+
+def load(con: sqlite3.Connection) -> Book:
+    """The :class:`Book` of the database behind *con*."""
+    book = Book()
+    _load_members(con, book)
+    _load_links(con, book)
+    _load_stored(con, book)
+    _load_entry_points(con, book)
+    scan = con.execute(
+        "SELECT repo_root, lucille_version FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if scan is not None:
+        book.version = scan[1]
+        if scan[0] and Path(scan[0]).is_dir():
+            book.root = Path(scan[0])
+    book.scanned_at, stale = scan_api.stale_files(con)
+    book.stale = {entry["path"]: entry["state"] for entry in stale}
+    return book

@@ -28,8 +28,8 @@ GROUPS: dict[str, str] = {
 
 #: The shared verbs, in help order. ``config migrate`` and ``cache`` are
 #: core's; ``mcp`` is lucille.mcp's; ``scan``, ``entry-points``,
-#: ``call-tree`` and ``metrics`` are lucille.scan's; ``floorplan`` and ``bench`` are
-#: lucille.workspace's, run directly; ``ask``,
+#: ``call-tree`` and ``metrics`` are lucille.scan's; ``floorplan``, ``docs`` and
+#: ``bench`` are lucille.workspace's, run directly; ``ask``,
 #: ``init`` and ``defs`` are lucille.workspace's and ``config`` is cobol's, all
 #: run by cobol's command line (:func:`_cobol_main`).
 TOP: dict[str, str] = {
@@ -44,6 +44,7 @@ TOP: dict[str, str] = {
     "entry-points": "List the batch jobs and transactions of a checkout",
     "call-tree": "Map every program, copybook and file a job or transaction reaches",
     "metrics": "Risk, blast radius, size and test status of a checkout or one item",
+    "docs": "Write Markdown pages for every program and job of a checkout",
     "bench": "Benchmark lucille on a checkout (speed, coverage, resolution)",
     "cache": "Per-user caches, toolchains and plugins",
     "cache info": "Where lucille keeps per-user state, and its size",
@@ -232,6 +233,10 @@ def _run_top(head: str, rest: list[str]) -> int:
         from lucille.workspace import api as workspace_api
 
         return workspace_api.floorplan_main(rest, prog="lu floorplan")
+    if head == "docs":
+        from lucille.workspace import api as workspace_api
+
+        return workspace_api.docs_main(rest, prog="lu docs")
     if head == "bench":
         from lucille.workspace import api as workspace_api
 

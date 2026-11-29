@@ -121,3 +121,4 @@ entry-points	0	usage: lu entry-points
 call-tree	0	usage: lu call-tree
 metrics	0	usage: lu metrics
 bench	0	usage: lu bench
+docs	0	usage: lu docs

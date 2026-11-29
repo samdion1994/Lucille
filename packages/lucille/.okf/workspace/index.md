@@ -3,7 +3,7 @@ type: Module
 title: Workspace commands (cross-language)
 description: lucille.workspace -- the commands that compose COBOL with JCL, PL/I, HLASM and the definitions over a checkout: the question subcommands (`lu cobol analyze slice|brief|callers-of|where-from|find-statements|change-scope|dataset-users|jobs-running`), `lu ask`, `lu init`, `lu defs` and `lu jcl analyze programs`, built into lucille cobol's command line through its slots; and `lu floorplan build|describe`, an interactive map of a checkout drawn by floorplan's vendored viewer from a `lu scan` database, named by an agent through architecture.json and descriptions files.
 tags: [workspace, cross-language, ask, init, defs, questions, jcl, cli, layers, floorplan, map]
-timestamp: 2026-11-26T00:00:00Z
+timestamp: 2026-11-29T00:00:00Z
 ---
 
 # Workspace commands (cross-language)
@@ -22,6 +22,7 @@ the 2026-11-24 workspace-layer note (removed)). Layers:
 | `cli/init_hooks.py` | The four Claude Code hooks `init` adds to `.claude/settings.json` (`HOOKS`, `merge_settings`) |
 | `cli/defs.py` | `defs` (CICS CSD, BMS, DB2 DDL, IMS DBD/PSB/ACBGEN through `lucille.defs`; `--link` cross-checks IMS members with `link_ims`) |
 | `floorplan/` | `lu floorplan build` and `describe` (its own parser, run by the `lucille` controller through `lucille.workspace.api.floorplan_main`; see "floorplan" below) |
+| `docs/` | `lu docs` (Markdown pages per program and per job plus an index, written from the scan database; run through `lucille.workspace.api.docs_main`; see "docs" below) |
 | `bench/` | `lu bench` (read-only, offline enterprise self-benchmark over scan, incremental, query, and floorplan latency, parse health, resolution gaps, and `--redact` scorecards; run through `lucille.workspace.api.bench_main`) |
 | `cli/jcl_programs.py` | `jcl`: `lu jcl analyze programs` (steps to COBOL programs and DD bindings through cobol's JCL adapter, `lucille.cobol.api.parse_jcl` / `resolve_dd_bindings`) |
 
@@ -260,6 +261,28 @@ commands, flags and example architecture.
 
 Tests: `tests/workspace/floorplan/` (`test_floorplan_mock.py` for the mock section), and the `floorplan`, `floorplan build`
 and `floorplan describe` e2e cases.
+
+## docs
+
+`src/lucille/workspace/docs/` writes documentation for a checkout from the
+scan database: no source is parsed and no AI is asked (the header comment
+of a member is read for its purpose, as the map does, `floorplan/purpose.py`).
+
+```text
+lu docs [--out DIR] [--db FILE] [--repo DIR] [--format text|json]
+```
+
+| Module | Role |
+|---|---|
+| `book.py` | `load(con)` -> `Book`: every `files` row as a `Member`, every `connections` row as a `Link` by source and by target file, and the stored rows a page quotes (`summaries`, `business_rules`, the `program_overview` view, `risk` reasons, `test_status`, `entry_points` and which of them reach each file through `entry_point_members`), in a few queries however large the checkout. `scan_api.stale_files` gives the scan time and the files changed since. Programs and execs get a page under `programs/`, jobs under `jobs/` (PROCs, copybooks and definitions get none): the member name, with characters a file system refuses replaced by `_`; members sharing a name (case ignored, as Windows and macOS do) get `NAME--<directory>`, and a last clash a number. |
+| `pages.py` | `build(book)` -> `{path: markdown}`. `program_page`: header (name, language and kind, path, the not-read-whole and changed-since-the-scan warnings, the purpose, the stored summary), "What starts it" (the jobs whose steps run it, whether it is an entry point itself, the other entry points reaching it, 12 listed), "Calls" and "Called by" with lines, "Copybooks", "Data it reads and writes" (tables, views, datasets with the job, step and DD that bind them, COBOL and CICS files, IMS segments), "Business rules", "Measures". `job_page`: "Steps" (the `executes` rows in order), "Datasets" (`depends_on_dataset` reads, `creates_dataset` writes, with DD and DISP), "Procedures it uses". `index_page`: counts and scan time, "Needs attention", jobs, programs (purpose, else the summary without its name; lines; risk), entry points by kind. A target with a page is a relative link (percent-encoded), anything else is code with `(system)`, `(IBM-supplied)` or `(not in the scan)`. Every page opens with `MARKER`. Pages carry no date, only the first 12 characters of the source's hash, so a scan that changed nothing rewrites nothing but the index. |
+| `cli.py` | The command. The database is opened by `scan_api.open_metrics_database`, as `lu metrics` does (the default one scanned when missing, brought up to date otherwise; a named one read as it is). `in_the_way`: a file at a page's path that does not open with `MARKER` stops the run before anything is written (exit 2). `write`: a page whose text is unchanged is not rewritten; a marked `programs/*.md` or `jobs/*.md` with no member any more is removed. Prints the counts (`--format json`: `out`, `index`, `programs`, `jobs`, `written`, `unchanged`, `removed`, `not_read_whole`, `changed_since_scan`). Default `--out` is `./lucille-docs`. |
+
+Not there yet: a data dictionary (pages per copybook from `data_items` and
+`field_flows`), diagrams, pages for PROCs, and text written by an agent.
+
+Tests: `tests/workspace/docs/test_docs.py`, and the `docs` case of
+`tests/cli/test_e2e_commands.py`.
 
 ## bench
 
