@@ -28,7 +28,7 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -229,6 +229,7 @@ def reach_across_jobs(
     join_caveats: Iterable[str] = (),
     origins: Mapping[str, Origin] | None = None,
     dataset: str | None = None,
+    declaring: Collection[str] | None = None,
 ) -> JobReachReport:
     """Follow *start* (a data name of *program*, or of every program that
     declares it) through *programs* and on through the datasets *bindings*
@@ -246,6 +247,12 @@ def reach_across_jobs(
     job step binds to that dataset as input: *start* is a field of the
     dataset's record, as those programs name it. Every job reading it is
     followed, the question a single job's JCL cannot answer.
+
+    ``declaring`` names the only programs *start* can be found in
+    (PROGRAM-IDs, upper case; see :func:`~.value_reach.may_start`): when no
+    ``program`` is named, the others are not looked at, which is what
+    looking at them comes to. With programs that load on demand
+    (:class:`LazyPrograms`) those are then never loaded.
     """
     origin_of = origins if origins is not None else {}
     asts = _by_program_id(programs)
@@ -291,12 +298,7 @@ def reach_across_jobs(
             report.start_found = True
             report.runs.append(ProgramRun(name, b.job, b.step, start, found))
             pending += _outputs(report, name, b, found, by_program)
-    starts = (
-        []
-        if dataset is not None
-        else ([report.program] if report.program else sorted(asts))
-    )
-    for name in starts:
+    for name in _starts(report, asts, dataset, declaring):
         ast = asts.get(name or "")
         if ast is None:
             report.caveats.append(f"no source for program {name}")
@@ -373,6 +375,58 @@ def reach_across_jobs(
             )
             pending += _outputs(report, name, b, found, by_program)
     return report
+
+
+class LazyPrograms(Mapping[str, CobolProgram]):
+    """PROGRAM-ID (upper case) -> AST for :func:`reach_across_jobs`, each
+    one loaded by ``load(name)`` when the flow first gets to it and kept.
+    A program ``load`` gives None for is one whose source was not given."""
+
+    #: :func:`reach_across_jobs` reads it one program at a time, uncopied.
+    loads_on_demand = True
+
+    def __init__(
+        self, names: Iterable[str], load: Callable[[str], CobolProgram | None]
+    ) -> None:
+        self._names = sorted(set(names))
+        self._known = frozenset(self._names)
+        self._load = load
+        self._held: dict[str, CobolProgram | None] = {}
+
+    def __getitem__(self, name: str) -> CobolProgram:
+        if name not in self._known:
+            raise KeyError(name)
+        if name not in self._held:
+            self._held[name] = self._load(name)
+        ast = self._held[name]
+        if ast is None:
+            raise KeyError(name)
+        return ast
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._known
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+def _starts(
+    report: JobReachReport,
+    asts: Mapping[str, CobolProgram],
+    dataset: str | None,
+    declaring: Collection[str] | None,
+) -> list[str]:
+    """The programs the start is looked up in by name."""
+    if dataset is not None:
+        return []
+    if report.program:
+        return [report.program]
+    if declaring is None:
+        return sorted(asts)
+    return [name for name in sorted(asts) if name in declaring]
 
 
 def _outputs(
