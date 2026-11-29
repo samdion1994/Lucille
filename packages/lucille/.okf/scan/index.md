@@ -180,7 +180,7 @@ variable nothing answers to). Unresolved rows are kept.
 | PL/I PLITDLI segment arguments | `uses_ims_segment` | segment | 0.8 | |
 | `EXEC PGM=X` | `executes` | program | 0.95 | `step` |
 | `EXEC PGM=*.STEP.DD` (an earlier step's DD; `lucille.jcl.api.resolve_backward_reference`, which follows a DD whose DSN is itself `*.STEP.DD` / `*.DD`, as `lu jcl deps` does; `ddname` is the DD the PGM names, `dataset` the one at the end of the chain) | `executes` (its member) / `depends_on_dataset` (no literal member) | program / dataset | 0.95 | `program_ref`, `ddname`, `dataset` |
-| JOBLIB DD and its concatenation | `depends_on_dataset` | dataset | 0.8 | `job_level`, `ddname: JOBLIB` |
+| JOBLIB DD and its concatenation | `depends_on_dataset` | dataset | 0.8 | `job_level`, `ddname: JOBLIB`; the name with the job's SET symbols in, as a step's DD |
 | `EXEC X` (a PROC) | `includes` | proc | 0.9 | `is_proc_target`, `step`, `instream` |
 | programs inside an expanded PROC | `executes` | program | 0.9 | `step` (`STEP.PROCSTEP`), `proc`, `via` |
 | `RUN PROGRAM(X)` or `CALL X` in SYSTSIN or PARM of IKJEFT01/1A/1B; 2nd PARM field of a DFSRRC00/02 BMP/DLI/DBB region (none for MSG/IFP); `PGM X` of BPXBATCH (PARM or STDPARM); all read by `lucille.jcl.api.step_launched_programs` | `executes` | program | 0.7 | `via` (`IKJEFT01 RUN PROGRAM`, `IKJEFT01 CALL`, `DFSRRC00 PARM`, `BPXBATCH PGM`), `region`, `psb` |
@@ -257,8 +257,8 @@ could read besides itself, found or not:
 * PL/I, REXX, copybooks and definition members read nothing else
   (`%INCLUDE`, COPY and calls become rows; nothing is expanded).
 
-Every context starts with `runner.EXTRACT_VERSION` (6 since CSD members read
-`USERDEFINE`, #436). It is raised whenever an extractor yields different rows
+Every context starts with `runner.EXTRACT_VERSION` (8 since JOBLIB dataset
+names take the job's SET symbols). It is raised whenever an extractor yields different rows
 for the same text, so the next incremental scan extracts every file again.
 
 Two caches keep the check itself fast on a large repository: each program

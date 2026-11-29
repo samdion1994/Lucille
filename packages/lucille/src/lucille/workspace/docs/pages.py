@@ -401,9 +401,13 @@ def program_page(book: Book, member: Member) -> str:
 
 def _steps(book: Book, member: Member) -> list[str]:
     rows = []
-    for number, link in enumerate(book.steps(member.id), 1):
+    for number, run in enumerate(book.runs(member.id), 1):
+        link = run.link
         step = _code(link.detail.get("step", ""))
-        rows.append((number, step, _target(book, member.page, link), link.line or ""))
+        what = _target(book, member.page, link)
+        if run.launcher:
+            what += f", through {_code(run.launcher.target)}"
+        rows.append((number, step, what, link.line or ""))
     if not rows:
         return []
     return ["## Steps", "", *_table(("#", "Step", "Runs", "Line"), rows)]

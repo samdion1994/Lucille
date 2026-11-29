@@ -1950,6 +1950,10 @@ def explode_job(
     exploded_steps = _process_steps(job.steps)
 
     exploded_job = _exploded_job(job, exploded_steps)
+    # JOBLIB is coded before the first step and so is in none: its dataset
+    # names take the job's SET symbols here (an undefined one stays as coded).
+    for dd in exploded_job.joblib_dds:
+        substitute_dd_statement(dd, base_scope, allow_undefined=True)
     from ._instream_symbols import substitute_instream_symbols
 
     substitute_instream_symbols(exploded_job)

@@ -219,6 +219,19 @@ def test_joblib_datasets(db: sqlite3.Connection) -> None:
     assert {r["detail"]["ddname"] for r in rows} == {"JOBLIB"}
 
 
+def test_joblib_names_take_the_set_symbols() -> None:
+    text = (
+        "//J        JOB (A),'X'\n"
+        "//   SET DB2S=DAZ1\n"
+        "//JOBLIB   DD DSN=OEM.DB2.&DB2S..SDSNLOAD,DISP=SHR\n"
+        "//         DD DSN=&NOWHERE..LOAD,DISP=SHR\n"
+        "//S1       EXEC PGM=IEFBR14\n"
+    )
+    found = scan_jcl.extract_job(text, "J.jcl", "J", {})
+    names = [c.target_name for c in found.connections if c.detail.get("job_level")]
+    assert names == ["OEM.DB2.DAZ1.SDSNLOAD", "&NOWHERE..LOAD"]
+
+
 def test_expanded_proc_rows_sit_at_the_exec_line(db: sqlite3.Connection) -> None:
     rows = _rows(
         db, "f.path = 'jcl/NIGHTLY.jcl' AND c.detail_json LIKE '%\"proc\": \"BUILD\"%'"

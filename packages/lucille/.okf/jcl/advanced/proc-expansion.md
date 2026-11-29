@@ -163,6 +163,13 @@ inside the loader's base path (checked lexically, so an operator-symlinked libra
 an absolute library, or one with any `..` segment (`LINKED/..` would resolve outside the base through the link), is skipped (`lucille.core.paths.library_dir_within`). INCLUDE members (`JCLLIBMemberLoader`) follow the same
 rule, and the member file must resolve inside its own library directory (#317).
 
+# JOBLIB
+
+`explode_job` substitutes the job's SET symbols in the dataset names of the
+exploded job's `joblib_dds` (the JOBLIB concatenation is coded before the first
+step and so is in no step). An undefined symbol stays as coded; the parsed job
+is not changed.
+
 # Citations
 
 [1] [api/public-api.md](../api/public-api.md) — Tier 2 loader and explosion exports

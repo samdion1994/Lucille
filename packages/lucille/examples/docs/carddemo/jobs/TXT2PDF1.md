@@ -10,7 +10,7 @@ Batch job, 1 step. Runs TXT2PDF. Reads AWS.M2.CARDDEMO.STATEMNT.PS, AWS.M2.LBD.T
 
 ```mermaid
 flowchart LR
-    n0["TXT2PDF<br/>IKJEFT1B"]:::outside
+    n0["TXT2PDF<br/>TXT2PDF"]:::outside
     n1[("AWS.M2.LBD.TXT2PDF.EXEC")]
     n2[("AWS.M2.CARDDEMO.STATEMNT.PS")]
     n1 --> n0
@@ -22,8 +22,7 @@ flowchart LR
 
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
-| 1 | `TXT2PDF` | `IKJEFT1B` (system) | 24 |
-| 2 | `TXT2PDF` | `TXT2PDF` (not in the scan) | 24 |
+| 1 | `TXT2PDF` | `TXT2PDF` (not in the scan), through `IKJEFT1B` | 24 |
 
 ## Datasets
 

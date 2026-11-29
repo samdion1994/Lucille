@@ -189,7 +189,8 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: when their wording changes.
 #: 6: CSD USERDEFINE commands (#436).
 #: 7: file sizes and COBOL code facts (``measures.py``).
-EXTRACT_VERSION = 7
+#: 8: JOBLIB dataset names take the job's SET symbols.
+EXTRACT_VERSION = 8
 
 
 def _members_tag() -> str:

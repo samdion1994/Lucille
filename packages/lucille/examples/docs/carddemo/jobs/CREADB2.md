@@ -49,8 +49,8 @@ flowchart LR
 
 | Step | DD | Dataset | Use | DISP |
 | --- | --- | --- | --- | --- |
-| job | JOBLIB | `OEM.DB2.&DB2S..SDSNLOAD` | reads | `SHR` |
-| job | JOBLIB | `OEM.DB2.&DB2S..SDSNLOAD` | reads | `SHR` |
+| job | JOBLIB | `OEM.DB2.DAZ1.SDSNLOAD` | reads | `SHR` |
+| job | JOBLIB | `OEM.DB2.DAZ1.SDSNLOAD` | reads | `SHR` |
 | job | JOBLIB | `CEE.SCEERUN` | reads | `SHR` |
 | `FREEPLN` | STEPLIB | `OEM.DB2.DAZ1.SDSNEXIT` | reads | `SHR` |
 | `FREEPLN` | STEPLIB | `OEMA.DB2.VERSIONA.SDSNLOAD` | reads | `SHR` |

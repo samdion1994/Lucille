@@ -111,7 +111,7 @@ def _step_nodes(member: Member, runs: list[Link], chart: Chart) -> dict[str, str
 
 def job_chart(book: Book, member: Member) -> list[str]:
     """The steps of a job and the datasets passing through them (module doc)."""
-    runs = book.steps(member.id)
+    runs = [run.link for run in book.runs(member.id)]
     data = [
         link
         for link in book.out[member.id]

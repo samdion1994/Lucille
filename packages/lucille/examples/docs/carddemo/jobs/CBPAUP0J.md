@@ -10,7 +10,7 @@ Batch job, 1 step. Runs CBPAUP0C. Reads IMS.DBDLIB, IMS.PROCLIB, IMS.PSBLIB, IMS
 
 ```mermaid
 flowchart LR
-    n0["STEP01<br/>DFSRRC00"]:::outside
+    n0["STEP01<br/>CBPAUP0C"]
     n1[("IMS.SDFSRESL")]
     n2[("IMS.PROCLIB")]
     n3[("IMS.PSBLIB")]
@@ -19,15 +19,13 @@ flowchart LR
     n2 --> n0
     n3 --> n0
     n4 --> n0
-    classDef outside stroke-dasharray:4 3
 ```
 
 ## Steps
 
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
-| 1 | `STEP01` | `DFSRRC00` (system) | 24 |
-| 2 | `STEP01` | [CBPAUP0C](../programs/CBPAUP0C.md) | 24 |
+| 1 | `STEP01` | [CBPAUP0C](../programs/CBPAUP0C.md), through `DFSRRC00` | 24 |
 
 ## Datasets
 

@@ -66,6 +66,17 @@ class Link:
 
 
 @dataclass
+class Run:
+    """What one step of a job runs."""
+
+    #: The program: the one a launcher starts, when the step runs a launcher.
+    link: Link
+    #: The launcher's own row (``DFSRRC00``, ``IKJEFT01``...), when the scan
+    #: read which program it starts.
+    launcher: Link | None = None
+
+
+@dataclass
 class EntryPoint:
     """One row of ``entry_points``."""
 
@@ -123,6 +134,22 @@ class Book:
         last = max((link.line or 0 for link in found), default=0) + 1
         return sorted(found, key=lambda link: link.line or last)
 
+    def runs(self, file_id: int) -> list[Run]:
+        """The steps of a job, one :class:`Run` per program a step runs: a
+        launcher and the program it starts are one, not two."""
+        found: list[Run] = []
+        for link in self.steps(file_id):
+            before = found[-1] if found else None
+            launched = "via" in link.detail and "proc" not in link.detail
+            if launched and before and _same_step(before.link, link):
+                launcher = before.launcher or before.link
+                if before.launcher is None:
+                    found.pop()
+                found.append(Run(link, launcher))
+            else:
+                found.append(Run(link))
+        return found
+
     def dd_uses(self, job: Member) -> dict[tuple[str, str], set[str]]:
         """``(step, DD)`` -> how the program a step of *job* runs uses the DD
         (``reads``, ``writes``), where the scan matched the program's file
@@ -145,6 +172,10 @@ class Book:
         """The members with a page under *folder*, by name then path."""
         found = [m for m in self.members.values() if m.page.startswith(folder + "/")]
         return sorted(found, key=lambda m: (m.name.upper(), m.path))
+
+
+def _same_step(one: Link, other: Link) -> bool:
+    return one.line == other.line and one.detail.get("step") == other.detail.get("step")
 
 
 def _rows(con: sqlite3.Connection, sql: str) -> list[dict[str, Any]]:

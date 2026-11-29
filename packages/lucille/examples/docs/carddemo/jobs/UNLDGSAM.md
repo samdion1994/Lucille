@@ -10,7 +10,7 @@ Batch job, 1 step. Runs DBUNLDGS. Reads AWS.M2.CARDDEMO.LOADLIB, AWS.M2.CARDDEMO
 
 ```mermaid
 flowchart LR
-    n0["STEP01<br/>DFSRRC00"]:::outside
+    n0["STEP01<br/>DBUNLDGS"]
     n1[("OEMA.IMS.IMSP.SDFSRESL")]
     n2[("OEM.IMS.IMSP.PSBLIB")]
     n3[("OEM.IMS.IMSP.DBDLIB")]
@@ -27,15 +27,13 @@ flowchart LR
     n6 --> n0
     n7 --> n0
     n8 --> n0
-    classDef outside stroke-dasharray:4 3
 ```
 
 ## Steps
 
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
-| 1 | `STEP01` | `DFSRRC00` (system) | 26 |
-| 2 | `STEP01` | [DBUNLDGS](../programs/DBUNLDGS.md) | 26 |
+| 1 | `STEP01` | [DBUNLDGS](../programs/DBUNLDGS.md), through `DFSRRC00` | 26 |
 
 ## Datasets
 

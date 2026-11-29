@@ -13,8 +13,8 @@ flowchart LR
     n0["STEP10<br/>IEBGENER"]:::outside
     n1["STEP20<br/>IEBGENER"]:::outside
     n2["STEP30<br/>IEFBR14"]:::outside
-    n3["STEP40<br/>IKJEFT01"]:::outside
-    n4["STEP50<br/>IKJEFT01"]:::outside
+    n3["STEP40<br/>DSNTIAUL"]:::outside
+    n4["STEP50<br/>DSNTIAUL"]:::outside
     n5[("AWS.M2.CARDDEMO.TRANTYPE.PS")]
     n6[("AWS.M2.CARDDEMO.TRANTYPE.BKUP(+1)")]
     n7[("AWS.M2.CARDDEMO.TRANCATG.PS")]
@@ -41,10 +41,8 @@ flowchart LR
 | 1 | `STEP10` | `IEBGENER` (system) | 31 |
 | 2 | `STEP20` | `IEBGENER` (system) | 42 |
 | 3 | `STEP30` | `IEFBR14` (system) | 53 |
-| 4 | `STEP40` | `IKJEFT01` (system) | 65 |
-| 5 | `STEP40` | `DSNTIAUL` (system) | 65 |
-| 6 | `STEP50` | `IKJEFT01` (system) | 95 |
-| 7 | `STEP50` | `DSNTIAUL` (system) | 95 |
+| 4 | `STEP40` | `DSNTIAUL` (system), through `IKJEFT01` | 65 |
+| 5 | `STEP50` | `DSNTIAUL` (system), through `IKJEFT01` | 95 |
 
 ## Datasets
 
