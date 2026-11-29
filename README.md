@@ -26,6 +26,29 @@ But mostly, **it is a passion project**.
 | **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
 | **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
 
+### If I change a shared routine, what do I impact?
+
+`CSUTLDTC` is the date check that AWS CardDemo's screens share. Ask who calls it:
+
+```console
+$ lu cobol analyze callers-of CSUTLDTC --root . --format text
+caller_count: 5
+calling_programs: COACTUPC, CORPT00C, COTRN02C
+callers:
+  - copy/CSUTLDPY.cpy:293  COACTUPC
+    via: CALL
+    copied_at: src/COACTUPC.cbl:4232
+    from: EDIT-DATE-LE
+    runs_as: online (CICS)
+  - src/CORPT00C.cbl:392  CORPT00C
+    via: CALL
+    from: PROCESS-ENTER-KEY
+    runs_as: online (CICS)
+  ...
+```
+
+Three programs and five call sites to retest, all online (output shortened). Searching the programs for `CSUTLDTC` finds only two of them: `COACTUPC` never names it, because its call sits in a copybook it copies. Lucille follows the `COPY` and gives you both lines.
+
 ## Install
 
 Install the latest version of Lucille and run it:
