@@ -250,6 +250,17 @@ reads". `codebase-graph` output has no JCL in it. See [jcl.md](../jcl.md).
 value of another shape): the form the cache below keeps, and the one
 `lucille.workspace` stores in the scan database.
 
+`builder.keep(cache_dir, part, spelled=PATH, own=STAMP)` stores a part that
+`absorb` gave for a file under another spelling of its path as the part of
+`PATH` (the path in the part, in its nodes and quoted in its notes is
+respelled), where a `build` with that `cache_dir` and the same settings
+looks for it, with the stamps `build` would have stored; False (nothing
+kept) for a part with errors or without the file's stamp from before the
+parse. It is for a caller that parsed the file itself: `lucille.workspace`
+keeps each program's part this way while it stores the facts in the scan
+database, so the scan's `copybook-impact` run parses only what is left. The
+caller answers for its parse being the one `build` makes.
+
 `CodebaseGraphBuilder(cache_dir=DIR).build(...)` (and `build_from_directory`)
 keeps each file's `GraphPart` in `DIR/graph/` through
 `lucille.cobol._facts_cache.FactsCache` (imported at module level: it reads only `lucille.core`, so it is a leaf in the layer table), and the next build parses only the

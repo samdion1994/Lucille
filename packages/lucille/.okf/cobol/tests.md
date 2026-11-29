@@ -405,7 +405,8 @@ Conventions and traps that have each cost real debugging time:
 
 Kept-between-runs answers (2026-11-28): `unit/analysis/test_codebase_graph_cache.py`
 (a cached graph equals the uncached one; which edits parse which files
-again) and `unit/cli/test_data_items_record.py` (`data-items --record`).
+again; a part kept with `keep()` under another spelling of the path is read
+without a parse) and `unit/cli/test_data_items_record.py` (`data-items --record`).
 
 Notable test files by area, beyond those in the layout above. Most
 regression files are named for their issue (`test_issue_NNN_*.py`) or audit

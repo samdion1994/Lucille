@@ -283,3 +283,121 @@ def test_heavy_facts_of_an_edited_file_are_computed(
     answer = CobolTools(workspace).where_from("PAY-AMT")
     assert seen == ["PAYCALC.cbl"]
     assert answer == CobolTools(_workspace(root)).where_from("PAY-AMT")
+
+
+# -- the call-graph parts the call-graph commands read ----------------------
+
+
+def _graph_rows(db: Path) -> list[str]:
+    con = sqlite3.connect(db)
+    try:
+        found = con.execute(
+            "SELECT path FROM file_results WHERE namespace = 'graph' ORDER BY path"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        con.close()
+    return [Path(path).name for (path,) in found]
+
+
+def _graph(root: Path, db: Path | None, parsed: list[str] | None = None) -> object:
+    """The graph ``lu cobol analyze codebase-graph .`` builds from the root."""
+    from lucille.cobol.api import CodebaseGraphBuilder
+
+    builder = CodebaseGraphBuilder(
+        copybook_paths=[str(root / "copy")], cache_dir=str(db) if db else None
+    )
+    if parsed is not None:
+        real = builder._parse_chunk
+
+        def recording(chunk: list[str]) -> object:
+            parsed.extend(Path(path).name for path in chunk)
+            return real(chunk)
+
+        builder._parse_chunk = recording  # type: ignore[method-assign]
+    return builder.build_from_directory(".").to_dict()
+
+
+def test_the_call_graph_command_reads_the_parts_the_facts_pass_kept(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(root)
+    db = _filled(root, tmp_path)
+    assert _graph_rows(db) == ["PAYBAD.cbl", "PAYCALC.cbl", "PAYMAIN.cbl"]
+    parsed: list[str] = []
+    assert _graph(root, db, parsed) == _graph(root, None)
+    assert parsed == []
+
+
+def test_a_kept_part_is_the_row_the_command_writes(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(root)
+    db = _filled(root, tmp_path)
+
+    def rows() -> list[tuple[object, ...]]:
+        con = sqlite3.connect(db)
+        try:
+            return con.execute(
+                "SELECT digest, path, stamps, facts FROM file_results"
+                " WHERE namespace = 'graph' ORDER BY digest"
+            ).fetchall()
+        finally:
+            con.close()
+
+    kept = rows()
+    con = sqlite3.connect(db)
+    with con:
+        con.execute("DELETE FROM file_results WHERE namespace = 'graph'")
+    con.close()
+    parsed: list[str] = []
+    _graph(root, db, parsed)
+    assert len(parsed) == 3
+    assert rows() == kept
+
+
+def test_a_changed_program_is_parsed_again_by_the_command(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(root)
+    db = _filled(root, tmp_path)
+    path = root / "src" / "PAYCALC.cbl"
+    path.write_text(CALC.replace("ADD 1 TO PAY-AMT", "ADD 2 TO PAY-AMT"))
+    os.utime(path, ns=(1, 1))
+    parsed: list[str] = []
+    _graph(root, db, parsed)
+    assert parsed == ["PAYCALC.cbl"]
+
+
+def test_no_part_is_kept_from_another_directory(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commands spell a file by its path from where they run."""
+    monkeypatch.chdir(tmp_path)
+    assert _graph_rows(_filled(root, tmp_path)) == []
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"define": ("X=1",)},
+        {"source_format": "fixed"},
+        {"debug_lines": True},
+        {"abend_programs": ("ABENDIT",)},
+    ],
+)
+def test_no_part_is_kept_when_the_config_changes_the_parse(
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: dict[str, object],
+) -> None:
+    """The call-graph command parses with the copybook paths alone."""
+    monkeypatch.chdir(root)
+    db = _scan(root)
+    config = ProjectConfig(copybook_path=(str(root / "copy"),), **setting)  # type: ignore[arg-type]
+    workspace = Workspace(root, config)
+    workspace.facts_store = FactsStore(workspace, workers=1, cache_dir=tmp_path / "f")
+    CobolTools(workspace).change_scope("PAY-AMT")
+    assert _graph_rows(db) == []
