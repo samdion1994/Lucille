@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">The same agent with and without Lucille, by size of the checkout</title>
+<desc id="d">Exact answers: without Lucille 14 of 17, 15 of 19, 16 of 19; with Lucille 17 of 17, 19 of 19, 18 of 19. Cost per question: $0.24, $0.30, $0.25 without; $0.06, $0.05, $0.05 with. Time per question: 72, 83, 72 seconds without; 19, 20, 30 seconds with. Sizes: 6 to 50, about 530 and about 5,030 programs.</desc>
+<rect x="20" y="14" width="12" height="12" rx="3" fill="#f47230"/><text x="38" y="25" font-size="13" fill="#191919">Without Lucille</text>
+<rect x="150" y="14" width="12" height="12" rx="3" fill="#257de0"/><text x="168" y="25" font-size="13" fill="#191919">With Lucille (after lu init)</text>
+<text x="20" y="62" font-size="15" font-weight="600" fill="#191919">Exact answers</text>
+<line x1="64" x2="310" y1="262.0" y2="262.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="56" y="266.0" font-size="11" text-anchor="end" fill="#666666">0%</text>
+<line x1="64" x2="310" y1="177.0" y2="177.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="56" y="181.0" font-size="11" text-anchor="end" fill="#666666">50%</text>
+<line x1="64" x2="310" y1="92.0" y2="92.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="56" y="96.0" font-size="11" text-anchor="end" fill="#666666">100%</text>
+<path d="M80.0,262.0 V125.9 Q80.0,121.9 84.0,121.9 H100.0 Q104.0,121.9 104.0,125.9 V262.0 Z" fill="#f47230"><title>Without Lucille, 6 to 50 programs: 14 of 17</title></path>
+<text x="83.0" y="115.9" font-size="11" text-anchor="middle" fill="#191919">14 of 17</text>
+<path d="M106.0,262.0 V96.0 Q106.0,92.0 110.0,92.0 H126.0 Q130.0,92.0 130.0,96.0 V262.0 Z" fill="#257de0"><title>With Lucille, 6 to 50 programs: 17 of 17</title></path>
+<text x="127.0" y="86.0" font-size="11" text-anchor="middle" fill="#191919">17 of 17</text>
+<text x="105.0" y="280" font-size="12" text-anchor="middle" fill="#666666">6 to 50</text>
+<path d="M162.0,262.0 V131.9 Q162.0,127.9 166.0,127.9 H182.0 Q186.0,127.9 186.0,131.9 V262.0 Z" fill="#f47230"><title>Without Lucille, about 530 programs: 15 of 19</title></path>
+<text x="165.0" y="121.9" font-size="11" text-anchor="middle" fill="#191919">15 of 19</text>
+<path d="M188.0,262.0 V96.0 Q188.0,92.0 192.0,92.0 H208.0 Q212.0,92.0 212.0,96.0 V262.0 Z" fill="#257de0"><title>With Lucille, about 530 programs: 19 of 19</title></path>
+<text x="209.0" y="86.0" font-size="11" text-anchor="middle" fill="#191919">19 of 19</text>
+<text x="187.0" y="280" font-size="12" text-anchor="middle" fill="#666666">about 530</text>
+<path d="M244.0,262.0 V122.9 Q244.0,118.9 248.0,118.9 H264.0 Q268.0,118.9 268.0,122.9 V262.0 Z" fill="#f47230"><title>Without Lucille, about 5,030 programs: 16 of 19</title></path>
+<text x="247.0" y="112.9" font-size="11" text-anchor="middle" fill="#191919">16 of 19</text>
+<path d="M270.0,262.0 V105.0 Q270.0,101.0 274.0,101.0 H290.0 Q294.0,101.0 294.0,105.0 V262.0 Z" fill="#257de0"><title>With Lucille, about 5,030 programs: 18 of 19</title></path>
+<text x="291.0" y="95.0" font-size="11" text-anchor="middle" fill="#191919">18 of 19</text>
+<text x="269.0" y="280" font-size="12" text-anchor="middle" fill="#666666">about 5,030</text>
+<text x="187.0" y="300" font-size="11" text-anchor="middle" fill="#666666">programs in the checkout</text>
+<text x="340" y="62" font-size="15" font-weight="600" fill="#191919">Cost per question</text>
+<line x1="384" x2="630" y1="262.0" y2="262.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="376" y="266.0" font-size="11" text-anchor="end" fill="#666666">$0.00</text>
+<line x1="384" x2="630" y1="205.3" y2="205.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="376" y="209.3" font-size="11" text-anchor="end" fill="#666666">$0.10</text>
+<line x1="384" x2="630" y1="148.7" y2="148.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="376" y="152.7" font-size="11" text-anchor="end" fill="#666666">$0.20</text>
+<line x1="384" x2="630" y1="92.0" y2="92.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="376" y="96.0" font-size="11" text-anchor="end" fill="#666666">$0.30</text>
+<path d="M400.0,262.0 V127.7 Q400.0,123.7 404.0,123.7 H420.0 Q424.0,123.7 424.0,127.7 V262.0 Z" fill="#f47230"><title>Without Lucille, 6 to 50 programs: $0.24</title></path>
+<text x="403.0" y="117.7" font-size="11" text-anchor="middle" fill="#191919">$0.24</text>
+<path d="M426.0,262.0 V234.8 Q426.0,230.8 430.0,230.8 H446.0 Q450.0,230.8 450.0,234.8 V262.0 Z" fill="#257de0"><title>With Lucille, 6 to 50 programs: $0.06</title></path>
+<text x="447.0" y="224.8" font-size="11" text-anchor="middle" fill="#191919">$0.06</text>
+<text x="425.0" y="280" font-size="12" text-anchor="middle" fill="#666666">6 to 50</text>
+<path d="M482.0,262.0 V98.8 Q482.0,94.8 486.0,94.8 H502.0 Q506.0,94.8 506.0,98.8 V262.0 Z" fill="#f47230"><title>Without Lucille, about 530 programs: $0.30</title></path>
+<text x="485.0" y="88.8" font-size="11" text-anchor="middle" fill="#191919">$0.30</text>
+<path d="M508.0,262.0 V236.5 Q508.0,232.5 512.0,232.5 H528.0 Q532.0,232.5 532.0,236.5 V262.0 Z" fill="#257de0"><title>With Lucille, about 530 programs: $0.05</title></path>
+<text x="529.0" y="226.5" font-size="11" text-anchor="middle" fill="#191919">$0.05</text>
+<text x="507.0" y="280" font-size="12" text-anchor="middle" fill="#666666">about 530</text>
+<path d="M564.0,262.0 V123.2 Q564.0,119.2 568.0,119.2 H584.0 Q588.0,119.2 588.0,123.2 V262.0 Z" fill="#f47230"><title>Without Lucille, about 5,030 programs: $0.25</title></path>
+<text x="567.0" y="113.2" font-size="11" text-anchor="middle" fill="#191919">$0.25</text>
+<path d="M590.0,262.0 V239.9 Q590.0,235.9 594.0,235.9 H610.0 Q614.0,235.9 614.0,239.9 V262.0 Z" fill="#257de0"><title>With Lucille, about 5,030 programs: $0.05</title></path>
+<text x="611.0" y="229.9" font-size="11" text-anchor="middle" fill="#191919">$0.05</text>
+<text x="589.0" y="280" font-size="12" text-anchor="middle" fill="#666666">about 5,030</text>
+<text x="507.0" y="300" font-size="11" text-anchor="middle" fill="#666666">programs in the checkout</text>
+<text x="660" y="62" font-size="15" font-weight="600" fill="#191919">Time per question</text>
+<line x1="704" x2="950" y1="262.0" y2="262.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="696" y="266.0" font-size="11" text-anchor="end" fill="#666666">0 s</text>
+<line x1="704" x2="950" y1="205.3" y2="205.3" stroke="#e7e7e7" stroke-width="1"/>
+<text x="696" y="209.3" font-size="11" text-anchor="end" fill="#666666">30 s</text>
+<line x1="704" x2="950" y1="148.7" y2="148.7" stroke="#e7e7e7" stroke-width="1"/>
+<text x="696" y="152.7" font-size="11" text-anchor="end" fill="#666666">60 s</text>
+<line x1="704" x2="950" y1="92.0" y2="92.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="696" y="96.0" font-size="11" text-anchor="end" fill="#666666">90 s</text>
+<path d="M720.0,262.0 V130.0 Q720.0,126.0 724.0,126.0 H740.0 Q744.0,126.0 744.0,130.0 V262.0 Z" fill="#f47230"><title>Without Lucille, 6 to 50 programs: 72 s</title></path>
+<text x="723.0" y="120.0" font-size="11" text-anchor="middle" fill="#191919">72 s</text>
+<path d="M746.0,262.0 V230.1 Q746.0,226.1 750.0,226.1 H766.0 Q770.0,226.1 770.0,230.1 V262.0 Z" fill="#257de0"><title>With Lucille, 6 to 50 programs: 19 s</title></path>
+<text x="767.0" y="220.1" font-size="11" text-anchor="middle" fill="#191919">19 s</text>
+<text x="745.0" y="280" font-size="12" text-anchor="middle" fill="#666666">6 to 50</text>
+<path d="M802.0,262.0 V109.2 Q802.0,105.2 806.0,105.2 H822.0 Q826.0,105.2 826.0,109.2 V262.0 Z" fill="#f47230"><title>Without Lucille, about 530 programs: 83 s</title></path>
+<text x="805.0" y="99.2" font-size="11" text-anchor="middle" fill="#191919">83 s</text>
+<path d="M828.0,262.0 V228.2 Q828.0,224.2 832.0,224.2 H848.0 Q852.0,224.2 852.0,228.2 V262.0 Z" fill="#257de0"><title>With Lucille, about 530 programs: 20 s</title></path>
+<text x="849.0" y="218.2" font-size="11" text-anchor="middle" fill="#191919">20 s</text>
+<text x="827.0" y="280" font-size="12" text-anchor="middle" fill="#666666">about 530</text>
+<path d="M884.0,262.0 V130.0 Q884.0,126.0 888.0,126.0 H904.0 Q908.0,126.0 908.0,130.0 V262.0 Z" fill="#f47230"><title>Without Lucille, about 5,030 programs: 72 s</title></path>
+<text x="887.0" y="120.0" font-size="11" text-anchor="middle" fill="#191919">72 s</text>
+<path d="M910.0,262.0 V209.3 Q910.0,205.3 914.0,205.3 H930.0 Q934.0,205.3 934.0,209.3 V262.0 Z" fill="#257de0"><title>With Lucille, about 5,030 programs: 30 s</title></path>
+<text x="931.0" y="199.3" font-size="11" text-anchor="middle" fill="#191919">30 s</text>
+<text x="909.0" y="280" font-size="12" text-anchor="middle" fill="#666666">about 5,030</text>
+<text x="827.0" y="300" font-size="11" text-anchor="middle" fill="#666666">programs in the checkout</text>
+</svg>

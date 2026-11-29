@@ -74,7 +74,26 @@ The same agent on 60 tasks, with no Lucille and in a checkout where `lu init` wa
 | Say what a field change touches, AWS CardDemo | 6 | 6 exact, $0.050, 15 s | 6 exact, $0.031, 15 s |
 | **All** | **60** | **50 exact, $0.158, 46 s** | **59 exact, $0.051, 28 s** |
 
-Cost and time are per run. Lucille on `PATH` alone, with no `lu init`, gained nothing in an earlier run: the agent rarely called it. What this does not show yet: one repeat only, one model, codebases small enough for the agent to read whole, and questions that name fields and datasets exactly. The [full results](packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show) have the method and the limits.
+Cost and time are per run. Lucille on `PATH` alone, with no `lu init`, gained nothing in an earlier run: the agent rarely called it. What this does not show yet: one repeat only, one model, and questions that name fields and datasets exactly. The [full results](packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show) have the method and the limits.
+
+### In a large checkout
+
+The same questions asked again with 500 and 5,000 unrelated programs laid over the workspace, half of them real open-source mainframe code, so the agent can no longer read everything (19 questions a size, 17 at the smallest; Claude Sonnet, one repeat, 2026-11-29):
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/bench/scale-benchmark-dark.svg">
+    <img src="assets/bench/scale-benchmark-light.svg" alt="Three bar charts comparing the agent without Lucille and with Lucille at 6 to 50, about 530 and about 5,030 programs. Exact answers: 14 of 17, 15 of 19, 16 of 19 without; 17 of 17, 19 of 19, 18 of 19 with. Cost per question: $0.24, $0.30, $0.25 without; $0.06, $0.05, $0.05 with. Time per question: 72, 83, 72 seconds without; 19, 20, 30 seconds with." width="900">
+  </picture>
+</p>
+
+| Programs in the checkout | Without Lucille | After `lu init` |
+| --- | --- | --- |
+| 6 to 50 | 14 of 17 exact, $0.244, 72 s | 17 of 17 exact, $0.055, 19 s |
+| About 530 | 15 of 19 exact, $0.295, 83 s | 19 of 19 exact, $0.052, 20 s |
+| About 5,030 | 16 of 19 exact, $0.252, 72 s | 18 of 19 exact, $0.046, 30 s |
+
+Size alone did not break the agent without Lucille; it stayed at about four answers in five. With Lucille the answers stayed right, at about a fifth of the cost and under half the time, at every size. The runs without Lucille are from 2026-11-28. Half or more of the added code is generated, and most of the real code is parser test programs, not applications.
 
 The parsers have their own benchmark, recorded per release: [COBOL](packages/lucille/tools/cobol/corpus/BENCH.md) (2,412 corpus files, no crashes, 217 hand-checked cases) and [JCL](packages/lucille/tools/jcl/corpus/BENCH.md) (329 files, no crashes, 146 cases).
 
