@@ -81,6 +81,7 @@ API = [
     "QUESTIONS_HELP",
     "REPRO_IN_RE",
     "REPRO_OUT_RE",
+    "RESULTS_TABLE",
     "ROLE_CONDITION",
     "ROLE_WRITE",
     "RULE_KINDS",

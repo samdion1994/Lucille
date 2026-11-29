@@ -6,6 +6,7 @@ and MQ listeners, as the LandParty backend's entry point detector finds them."""
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -1235,9 +1236,29 @@ def test_a_refresh_that_fails_reads_the_database_as_it_is(
         raise OSError("disk full")
 
     monkeypatch.setattr(runner, "scan_repository", fails)
+    changed = next(root.rglob("*.cbl"))
+    changed.write_text(changed.read_text() + "      * edited\n")
+    os.utime(changed, (2_000_000_000, 2_000_000_000))
     code, out, err = _run(["entry-points"], capsys)
     assert code == 0 and out
     assert "disk full" in err
+
+
+def test_a_database_that_matches_the_files_is_not_scanned_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _repo(tmp_path)
+    monkeypatch.chdir(root)
+    assert _run(["entry-points"], capsys)[0] == 0
+
+    def fails(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("scanned again although no file changed")
+
+    monkeypatch.setattr(runner, "scan_repository", fails)
+    code, out, err = _run(["entry-points"], capsys)
+    assert code == 0 and out and not err
 
 
 def test_an_unreadable_default_database_is_reported(

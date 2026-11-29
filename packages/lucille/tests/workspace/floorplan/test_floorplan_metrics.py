@@ -34,7 +34,7 @@ def _scan(tmp_path: Path) -> Path:
 
 def test_the_map_reads_each_programs_metrics(tmp_path: Path) -> None:
     scan = load_scan(_scan(tmp_path))
-    assert scan.version == 5
+    assert scan.version == 6
     found = scan.metrics["PAYCALC.cbl"]
     assert found["tests"] == "none"
     assert "no tests" in found["reasons"]

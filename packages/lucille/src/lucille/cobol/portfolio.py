@@ -522,16 +522,9 @@ def scan_one(path: str, options: ScanOptions) -> FileScan:
     from ._facts_cache import FactsCache, directory_stamps, stamp
 
     cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
-    held = cache.get(path)
-    if held is not None:
-        try:
-            cached = FileScan.from_dict(held)
-        except (KeyError, TypeError, ValueError):
-            pass
-        else:
-            cached.path = path
-            cached.from_cache = True
-            return cached
+    cached = _held_scan(cache, path)
+    if cached is not None:
+        return cached
     own = stamp(path)
     sources: set[str] = set()
     scan = _scan_one(path, options, sources)
@@ -540,6 +533,39 @@ def scan_one(path: str, options: ScanOptions) -> FileScan:
         stamps.update(directory_stamps(options.copybook_paths))
         cache.put(path, scan.to_dict(), stamps)
     return scan
+
+
+def _held_scan(cache: Any, path: str) -> FileScan | None:
+    """The report *cache* holds for *path* as it is now, or None."""
+    held = cache.get(path)
+    if held is None:
+        return None
+    try:
+        cached = FileScan.from_dict(held)
+    except (KeyError, TypeError, ValueError):
+        return None
+    cached.path = path
+    cached.from_cache = True
+    return cached
+
+
+def _held_scans(paths: list[str], options: ScanOptions) -> dict[str, FileScan]:
+    """The files of *paths* a cache already answers, read in this process:
+    a run where nothing changed starts no worker at all."""
+    from ._facts_cache import FactsCache
+    from ._file_limits import oversize_reason
+
+    if not options.cache_dir:
+        return {}
+    cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
+    held: dict[str, FileScan] = {}
+    for path in paths:
+        if path in held or oversize_reason(path, options.max_file_bytes) is not None:
+            continue
+        cached = _held_scan(cache, path)
+        if cached is not None:
+            held[path] = cached
+    return held
 
 
 def _scan_one(
@@ -903,22 +929,28 @@ def scan_files(
     if not path_list:
         return ScanReport(options=opts)
 
-    args = [(p, opts) for p in path_list]
     resolved_workers = workers if workers is not None else (os.cpu_count() or 1)
 
     if opts.timeout_seconds is None and resolved_workers == 1:
         return ScanReport(options=opts, files=[scan_one(p, opts) for p in path_list])
 
-    # Isolated worker processes (#58): a worker that dies costs its file.
-    files = run_with_timeouts(
-        scan_one,
-        args,
-        timeout_seconds=opts.timeout_seconds,
-        workers=resolved_workers,
-        failure=_scan_limit_failure(path_list),
-        warmup=_warm_scan_worker,
-        warmup_args=(opts,),
-    )
+    held = _held_scans(path_list, opts)
+    todo = [p for p in path_list if p not in held]
+    if todo:
+        # Isolated worker processes (#58): a worker that dies costs its file.
+        fresh = run_with_timeouts(
+            scan_one,
+            [(p, opts) for p in todo],
+            timeout_seconds=opts.timeout_seconds,
+            workers=resolved_workers,
+            failure=_scan_limit_failure(todo),
+            warmup=_warm_scan_worker,
+            warmup_args=(opts,),
+        )
+        scanned = iter(fresh)
+        files = [held[p] if p in held else next(scanned) for p in path_list]
+    else:
+        files = [held[p] for p in path_list]
     return ScanReport(options=opts, files=files)
 
 

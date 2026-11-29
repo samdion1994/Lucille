@@ -905,3 +905,63 @@ def _loc(loc: Any) -> dict[str, int] | None:
 def _fail(message: str) -> NoReturn:
     print(f"error: {message}", file=sys.stderr)
     sys.exit(USAGE)
+
+
+#: The scan database's file name (``lu scan`` writes it in the folder it is
+#: run from). It holds the ``file_results`` rows the cache below reads.
+SCAN_DATABASE = "lucille-connections.db"
+
+
+def _add_cache_args(p: argparse.ArgumentParser) -> None:
+    """The flags of the commands that read every program: each file's result
+    is kept between runs, so only changed files are parsed."""
+    p.add_argument(
+        "--cache-dir",
+        default=None,
+        metavar="DIR",
+        help="Where each file's result is kept between runs, so the next run "
+        "parses only the files that changed: a folder, or a scan database "
+        f"(default: ./{SCAN_DATABASE} when `lu scan` wrote one that keeps "
+        "results, else the per-user cache, see `lu cache info`)",
+    )
+    p.add_argument(
+        "--no-disk-cache",
+        action="store_true",
+        help="Parse every file again and keep nothing",
+    )
+
+
+def _keeps_results(database: str) -> bool:
+    """Whether the scan database at *database* has the ``file_results``
+    table (one from before it is left as it is)."""
+    import sqlite3
+    from pathlib import Path
+
+    try:
+        con = sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+                " AND name = 'file_results'"
+            ).fetchone()
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error):
+        return False
+    return row is not None
+
+
+def _cache_dir(args: argparse.Namespace) -> str | None:
+    """Where the command keeps per-file results: ``--cache-dir``, else the
+    scan database of the current folder, else the per-user cache; None with
+    ``--no-disk-cache``."""
+    if getattr(args, "no_disk_cache", False):
+        return None
+    chosen = getattr(args, "cache_dir", None)
+    if chosen:
+        return str(chosen)
+    if os.path.isfile(SCAN_DATABASE) and _keeps_results(SCAN_DATABASE):
+        return os.path.abspath(SCAN_DATABASE)
+    from lucille.core import state
+
+    return str(state.area_dir("facts"))

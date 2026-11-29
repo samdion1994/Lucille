@@ -24,7 +24,18 @@ from pathlib import Path
 
 from lucille import __version__
 from lucille.core.isolated import iter_isolated
-from lucille.scan import asm, cobol, datasets, defs, jcl, measures, pl1, rexx, store
+from lucille.scan import (
+    asm,
+    cobol,
+    datasets,
+    defs,
+    jcl,
+    measures,
+    pl1,
+    results,
+    rexx,
+    store,
+)
 from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
@@ -40,6 +51,7 @@ from lucille.scan.progress import (
     EXTRACT,
     READ,
     RESOLVE,
+    RESULTS,
     WRITE,
     ProgressFn,
 )
@@ -479,6 +491,7 @@ def scan_repository(
     jobs: int | None = None,
     sniff_extensionless: bool = True,
     progress: ProgressFn | None = None,
+    store_results: bool = False,
 ) -> ScanSummary:
     """Scan every source file under *repo* and write the database *db_path*.
 
@@ -490,7 +503,9 @@ def scan_repository(
     *sniff_extensionless* a file without an extension is scanned when its
     content says what it is (``lucille.scan.discover.sniff``). *progress*
     is called with ``(phase, done, total)`` as the scan goes
-    (``lucille.scan.progress``).
+    (``lucille.scan.progress``). With *store_results*, every COBOL program's
+    analysis results are stored too (``lucille.scan.results``), so the
+    questions asked afterwards parse nothing.
     """
     report = progress or _quiet
     root = Path(repo).resolve()
@@ -535,4 +550,8 @@ def scan_repository(
     summary.flows_error = flows["error"]
     summary.metrics = flows["metrics"]
     summary.metrics_error = flows["metrics_error"]
+    if store_results:
+        report(RESULTS, 0, 1)
+        summary.results = results.fill(root, db)
+        report(RESULTS, 1, 1)
     return summary

@@ -1,0 +1,184 @@
+"""The scan stores each COBOL program's analysis results
+(``lucille.scan.results``), and the commands that read every program
+answer from them."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lucille.cobol.api import RESULTS_TABLE
+from lucille.scan import results, runner
+
+PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. {name}.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY CUSTREC.
+       01  WS-TOTAL            PIC 9(7).
+       01  WS-COPY             PIC 9(7).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           MOVE CUST-BALANCE TO WS-TOTAL.
+           MOVE WS-TOTAL TO WS-COPY.
+           GOBACK.
+"""
+
+COPYBOOK = """\
+       01  CUST-RECORD.
+           05  CUST-ID         PIC X(6).
+           05  CUST-BALANCE    PIC 9(7).
+"""
+
+
+def _checkout(tmp_path: Path) -> Path:
+    root = tmp_path / "shop"
+    (root / "src").mkdir(parents=True)
+    (root / "copy").mkdir()
+    for name in ("PROGA", "PROGB"):
+        (root / "src" / f"{name}.cbl").write_text(PROGRAM.format(name=name))
+    (root / "copy" / "CUSTREC.cpy").write_text(COPYBOOK)
+    (root / "lucille.toml").write_text(
+        '[cobol]\nversion = 1\n\n[cobol.project]\ncopybook_path = ["copy"]\n'
+    )
+    return root
+
+
+def _rows(db: Path, sql: str) -> list[tuple[Any, ...]]:
+    con = sqlite3.connect(db)
+    try:
+        return con.execute(sql).fetchall()
+    finally:
+        con.close()
+
+
+def _reach(root: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-P", "-m", "lucille", "cobol", "analyze", "reach"]
+        + ["--all-paths", "CUST-BALANCE", ".", *extra],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.fixture(scope="module")
+def scanned(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    root = _checkout(tmp_path_factory.mktemp("results"))
+    db = root / "lucille-connections.db"
+    summary = runner.scan_repository(root, db, jobs=1, store_results=True)
+    assert summary.results["error"] is None
+    assert summary.results["data_items"] and summary.results["field_flows"]
+    return root, db
+
+
+def test_the_scan_stores_data_items_and_field_flows(
+    scanned: tuple[Path, Path],
+) -> None:
+    _root, db = scanned
+    items = _rows(
+        db,
+        "SELECT program, qualified_name, level, offset, length FROM data_items"
+        " WHERE name = 'CUST-BALANCE' ORDER BY program",
+    )
+    assert items == [
+        ("PROGA", "CUST-RECORD.CUST-BALANCE", 5, 6, 7),
+        ("PROGB", "CUST-RECORD.CUST-BALANCE", 5, 6, 7),
+    ]
+    flows = _rows(
+        db,
+        "SELECT program, source_field, target_field, kind, statement, paragraph"
+        " FROM field_flows WHERE source_field = 'CUST-BALANCE' ORDER BY program",
+    )
+    assert flows == [
+        ("PROGA", "CUST-BALANCE", "WS-TOTAL", "move", "MOVE", "MAIN-PARA"),
+        ("PROGB", "CUST-BALANCE", "WS-TOTAL", "move", "MOVE", "MAIN-PARA"),
+    ]
+    stored = dict(_rows(db, "SELECT namespace, count(*) FROM file_results GROUP BY 1"))
+    assert stored == {"graph": 2, "scan": 2}
+
+
+def test_reach_answers_from_the_stored_results(scanned: tuple[Path, Path]) -> None:
+    root, db = scanned
+    parsed = _reach(root, "--no-disk-cache")
+    before = _rows(db, "SELECT digest FROM file_results ORDER BY 1")
+    stored = _reach(root)
+    assert (stored.returncode, stored.stdout, stored.stderr) == (
+        parsed.returncode,
+        parsed.stdout,
+        parsed.stderr,
+    )
+    assert "WS-COPY" in stored.stdout
+    # Nothing new was stored: every program's result was already there,
+    # under the settings this question used.
+    assert _rows(db, "SELECT digest FROM file_results ORDER BY 1") == before
+
+
+def test_an_incremental_scan_keeps_the_rows_of_unchanged_programs(
+    tmp_path: Path,
+) -> None:
+    root = _checkout(tmp_path)
+    db = root / "lucille-connections.db"
+    runner.scan_repository(root, db, jobs=1, store_results=True)
+    changed = root / "src" / "PROGB.cbl"
+    changed.write_text(changed.read_text().replace("WS-COPY", "WS-OTHER"))
+    os.utime(changed, (2_000_000_000, 2_000_000_000))
+    runner.scan_repository(root, db, jobs=1, incremental=True)
+    # Without store_results the changed program has no rows; the other's
+    # were carried over.
+    programs = _rows(db, "SELECT DISTINCT program FROM field_flows")
+    assert programs == [("PROGA",)]
+    summary = runner.scan_repository(
+        root, db, jobs=1, incremental=True, store_results=True
+    )
+    targets = _rows(
+        db,
+        "SELECT program, target_field FROM field_flows"
+        " WHERE source_field = 'WS-TOTAL' ORDER BY program",
+    )
+    assert targets == [("PROGA", "WS-COPY"), ("PROGB", "WS-OTHER")]
+    assert summary.results["error"] is None
+
+
+def test_no_results_leaves_the_tables_empty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from lucille.scan.cli import main
+
+    root = _checkout(tmp_path)
+    db = root / "lucille-connections.db"
+    assert main([str(root), "--db", str(db), "--no-progress", "--no-results"]) == 0
+    assert "results:" not in capsys.readouterr().out
+    assert _rows(db, "SELECT count(*) FROM field_flows") == [(0,)]
+    assert main([str(root), "--db", str(db), "--no-progress"]) == 0
+    assert "results: " in capsys.readouterr().out
+    assert _rows(db, "SELECT count(*) FROM field_flows")[0][0] > 0
+
+
+def test_carry_keeps_the_two_newest_results_of_a_file(tmp_path: Path) -> None:
+    old, new = tmp_path / "old.db", tmp_path / "new.db"
+    con = sqlite3.connect(old)
+    con.execute(RESULTS_TABLE)
+    con.executemany(
+        "INSERT INTO file_results VALUES (?, 'scan', '/shop/A.cbl', '{}', x'00')",
+        [(f"digest-{index}",) for index in range(4)],
+    )
+    con.commit()
+    con.close()
+    con = sqlite3.connect(new)
+    con.executescript(
+        "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, sha256 TEXT,"
+        " context TEXT);" + results.SCHEMA
+    )
+    results.carry(con, old)
+    con.close()
+    kept = _rows(new, "SELECT digest FROM file_results ORDER BY rowid")
+    assert kept == [("digest-2",), ("digest-3",)]

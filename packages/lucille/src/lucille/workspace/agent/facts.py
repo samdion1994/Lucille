@@ -63,7 +63,7 @@ log = logging.getLogger(__name__)
 
 #: Bumped whenever :class:`FileFacts` or anything it holds changes shape:
 #: facts on disk from another version are never read.
-FACTS_VERSION = "13"
+FACTS_VERSION = "14"
 
 #: The fields only the lineage and statement indexes and ``change_scope`` read. They are most of
 #: the bytes of a file's facts (a field-flow report per unit), so on disk they
@@ -151,6 +151,10 @@ class FileFacts:
     #: None while they are on disk only (their own column: only
     #: change_scope reads them, one file at a time).
     scope_rows: list[tuple[str, list[Any]]] | None = None
+    #: Per program unit, the DD names it opens and how
+    #: (``tools.jcl_common.file_uses``): what the JCL tools join a step's
+    #: DDs to. None when it could not be worked out: the file is then parsed.
+    uses: list[dict[str, Any]] | None = None
     #: False while the :data:`HEAVY_FIELDS` are on disk, not in memory.
     heavy: bool = True
     #: The failure is the pool's (a dead worker, a result that could not be
@@ -238,6 +242,7 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
     _lineage_facts(workspace, parsed, facts)
     _health_facts(parsed, facts)
     _statement_facts(workspace, parsed, facts)
+    _uses_facts(parsed, facts)
     return facts
 
 
@@ -405,6 +410,15 @@ def _statement_facts(
         facts.note(caveat)
 
 
+def _uses_facts(parsed: ParsedProgram, facts: FileFacts) -> None:
+    from .tools.jcl_common import file_uses
+
+    try:
+        facts.uses = file_uses(parsed, facts.display)
+    except Exception:  # noqa: BLE001 -- the JCL tools then parse the file
+        log.debug("file uses of %s not kept", facts.display, exc_info=True)
+
+
 # ---------------------------------------------------------------------------
 # Worker processes
 # ---------------------------------------------------------------------------
@@ -546,6 +560,11 @@ class FactsStore:
         }
 
     # -- identity -------------------------------------------------------------
+
+    def config_key(self) -> str:
+        """The key the facts are valid under: this lucille build and every
+        setting that changes what a parse finds."""
+        return self._config_key()
 
     def _config_key(self) -> str:
         from lucille.core.build_fingerprint import build_fingerprint

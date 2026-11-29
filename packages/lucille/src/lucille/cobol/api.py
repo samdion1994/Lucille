@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     # Imported lazily (``__getattr__`` below): importing this module must stay
     # cheap, because lucille mock's hook paths need only a preprocess or layout
     # name and the analyzers, generators and JCL parser cost ~0.1 s more.
+    from ._facts_cache import RESULTS_TABLE
     from ._source_text.columns import (
         code_area,
         has_plain_sequence_area,
@@ -353,6 +354,7 @@ _LAZY: dict[str, str] = {
     "read_program_source": ".preprocess.copybook_expander",
     "repro_commands": ".analysis.lineage_jcl:_repro_commands",
     "source_column_offsets": ".analysis.lint",
+    "RESULTS_TABLE": "._facts_cache",
     "stamp_body_origins": ".portfolio:_stamp_body_origins",
     "stamp_report_origins": ".analysis.lint",
     "using_site_abend_programs": ".analysis._abend",
@@ -541,6 +543,7 @@ __all__ = [
     "read_program_source",
     "repro_commands",
     "source_column_offsets",
+    "RESULTS_TABLE",
     "stamp_body_origins",
     "stamp_report_origins",
     "using_site_abend_programs",

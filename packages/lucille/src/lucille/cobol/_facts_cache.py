@@ -21,6 +21,11 @@ run) and the file's absolute path. Entries are written atomically (a
 temporary file renamed over the entry), so worker processes may share one
 directory, and a corrupt or unreadable entry is a miss, never an error: the
 cache can only ever cost a re-run.
+
+*directory* may instead be a SQLite database (the scan database,
+``lucille-connections.db``): the entries are then rows of its
+``file_results`` table, which ``lu scan`` fills and carries from one scan
+to the next, so a question after a scan parses nothing.
 """
 
 from __future__ import annotations
@@ -28,7 +33,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import tempfile
+import zlib
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -39,6 +46,28 @@ from lucille.core.build_fingerprint import build_fingerprint
 CACHE_FORMAT = 1
 
 Stamp = tuple[int, int] | None
+
+#: The table a database-backed cache keeps its entries in (``facts`` is the
+#: JSON value, zlib-compressed: a program's results are a few hundred KB). ``lucille.scan``
+#: creates it with the rest of the scan database's schema.
+RESULTS_TABLE = """
+CREATE TABLE IF NOT EXISTS file_results (
+    digest TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL,
+    path TEXT NOT NULL,
+    stamps TEXT NOT NULL,
+    facts BLOB NOT NULL
+)
+"""
+
+#: Seconds a reader or writer waits for another process's write.
+_DB_TIMEOUT = 30.0
+
+
+def is_database(directory: str | Path) -> bool:
+    """Whether *directory* names a SQLite database file, not a folder."""
+    path = Path(directory)
+    return path.suffix == ".db" and not path.is_dir()
 
 
 def stamp(path: str) -> Stamp:
@@ -74,7 +103,8 @@ class FactsCache:
     """
 
     def __init__(self, directory: str | Path, namespace: str, settings: Any) -> None:
-
+        self.database = Path(directory) if is_database(directory) else None
+        self.namespace = namespace
         self.directory = Path(directory) / namespace
         # The running code's fingerprint, not __version__, which stays put
         # between releases while the analyzers change (#61).
@@ -84,21 +114,66 @@ class FactsCache:
         self.hits = 0
         self.misses = 0
 
-    def _entry(self, path: str) -> Path:
-        digest = hashlib.sha256(
+    def _digest(self, path: str) -> str:
+        return hashlib.sha256(
             (self._prefix + "\0" + os.path.abspath(path)).encode("utf-8")
         ).hexdigest()
+
+    def _entry(self, path: str) -> Path:
+        digest = self._digest(path)
         return self.directory / digest[:2] / f"{digest}.json"
+
+    def _row(self, path: str) -> dict[str, Any]:
+        """The entry of *path* in the database; raises as a missing file
+        would when there is none."""
+        assert self.database is not None
+        con = sqlite3.connect(
+            self.database.resolve().as_uri() + "?mode=ro", uri=True, timeout=_DB_TIMEOUT
+        )
+        try:
+            row = con.execute(
+                "SELECT stamps, facts FROM file_results WHERE digest = ?",
+                (self._digest(path),),
+            ).fetchone()
+        finally:
+            con.close()
+        if row is None:
+            raise KeyError(path)
+        facts = json.loads(zlib.decompress(row[1]).decode("utf-8"))
+        return {"stamps": json.loads(row[0]), "facts": facts}
+
+    def _write_row(self, path: str, entry: dict[str, Any]) -> None:
+        assert self.database is not None
+        con = sqlite3.connect(self.database, timeout=_DB_TIMEOUT)
+        try:
+            with con:
+                con.execute(RESULTS_TABLE)
+                con.execute(
+                    "INSERT OR REPLACE INTO file_results"
+                    " (digest, namespace, path, stamps, facts) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        self._digest(path),
+                        self.namespace,
+                        entry["path"],
+                        json.dumps(entry["stamps"]),
+                        zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
+                    ),
+                )
+        finally:
+            con.close()
 
     def get(self, path: str) -> Any | None:
         """The facts stored for *path*, or None when there are none or any
         file or directory they were computed from has changed since."""
         try:
-            with open(self._entry(path), encoding="utf-8") as handle:
-                entry = json.load(handle)
+            if self.database is not None:
+                entry = self._row(path)
+            else:
+                with open(self._entry(path), encoding="utf-8") as handle:
+                    entry = json.load(handle)
             stamps = entry["stamps"]
             facts = entry["facts"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zlib.error):
             self.misses += 1
             return None
         for name, held in stamps.items():
@@ -121,6 +196,12 @@ class FactsCache:
             },
             "facts": facts,
         }
+        if self.database is not None:
+            try:
+                self._write_row(path, entry)
+            except (OSError, TypeError, ValueError, sqlite3.Error):
+                pass
+            return
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             handle, temporary = tempfile.mkstemp(dir=target.parent, suffix=".tmp")

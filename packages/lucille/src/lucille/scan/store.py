@@ -7,7 +7,9 @@ job and transaction and everything it reaches; 4 added ``business_rules``
 and ``program_metrics``, each COBOL program's business rules, their counts
 and its complexity, from ``lucille.scan.rules``; 5 added the metrics of
 ``lucille.scan.metrics``: sizes, blast radius, code facts, field and dataset
-use, what a test mocks, test status, risk and summaries). Each file keeps its extraction
+use, what a test mocks, test status, risk and summaries; 6 added the
+results of ``lucille.scan.results``: each COBOL program's analysis results,
+its data items and its field flows). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -37,10 +39,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.scan import flows, metrics
+from lucille.scan import flows, metrics, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"
@@ -289,6 +291,7 @@ def write_database(
         try:
             rows = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
             counts = _fill(con, run, files, history or [], rows)
+            results.carry(con, db_path)
         finally:
             con.close()
         os.replace(tmp, db_path)
@@ -306,6 +309,7 @@ def _fill(
     copy_members: dict[str, list[str]],
 ) -> dict[str, Any]:
     con.executescript(SCHEMA)
+    con.executescript(results.SCHEMA)
     con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     con.executemany(
         "INSERT INTO scans (repo_root, mode, started_at, finished_at,"

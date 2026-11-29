@@ -107,6 +107,34 @@ def _scanned_root(path: Path) -> Path | None:
     return Path(row[0])
 
 
+def _up_to_date(path: Path, root: Path) -> bool:
+    """Whether the database at *path* already describes *root* as it is:
+    written by this lucille, with the same files at the same modification
+    times. Then there is nothing to scan (the scan would rewrite the whole
+    database to say the same)."""
+    from lucille import __version__
+    from lucille.scan import store
+    from lucille.scan.discover import discover
+
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            if con.execute("PRAGMA user_version").fetchone()[0] != store.SCHEMA_VERSION:
+                return False
+            last = con.execute(
+                "SELECT lucille_version FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            stored = dict(con.execute("SELECT path, mtime FROM files"))
+        finally:
+            con.close()
+        if last is None or last[0] != __version__:
+            return False
+        found = {source.rel: source.path.stat().st_mtime for source in discover(root)}
+    except (OSError, sqlite3.Error):
+        return False
+    return found == stored
+
+
 def _refresh(path: Path) -> None:
     """Bring the default database up to date with its repository: an
     incremental scan, which reads only the files that changed. A database
@@ -122,8 +150,10 @@ def _refresh(path: Path) -> None:
             file=sys.stderr,
         )
         return
+    if _up_to_date(path, root):
+        return
     try:
-        scan_repository(root, path, incremental=True)
+        scan_repository(root, path, incremental=True, store_results=True)
     except (OSError, sqlite3.Error) as exc:
         print(
             f"warning: {path} could not be brought up to date ({exc}); it is "

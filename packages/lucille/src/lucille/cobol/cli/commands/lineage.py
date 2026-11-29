@@ -12,6 +12,7 @@ from typing import Any
 from lucille.core.exit_codes import FAIL_ON_CHOICES, FINDINGS, NEVER, exit_for
 
 from .._common import (
+    _add_cache_args,
     _add_compact_arg,
     _add_copybook_args,
     _add_define_args,
@@ -21,6 +22,7 @@ from .._common import (
     _add_output_arg,
     _add_program_arg,
     _add_source_format_args,
+    _cache_dir,
     _defined_symbol_pairs,
     _fail,
     _json_out,
@@ -224,6 +226,7 @@ def _build_field_impact_parser(subparsers: Subparsers) -> None:
         metavar="N",
         help="Worker processes for the parse (default: chosen by size)",
     )
+    _add_cache_args(p)
     p.add_argument(
         "--format",
         choices=["json", "text"],
@@ -289,6 +292,7 @@ def _lineage_reports(
             debug_lines=bool(source_format.get("debug_lines", False)),
             defined_symbols=_defined_symbol_pairs(args),
             abend_programs=tuple(getattr(args, "abend_programs", None) or ()),
+            cache_dir=_cache_dir(args),
         ),
         workers=args.workers,
     )
@@ -591,6 +595,7 @@ def _build_widen_check_parser(subparsers: Subparsers) -> None:
         metavar="N",
         help="Worker processes for the parse (default: chosen by size)",
     )
+    _add_cache_args(p)
     p.add_argument(
         "--format",
         choices=["json", "text"],
