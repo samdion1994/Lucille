@@ -589,8 +589,55 @@ def synced(
             statements = list(facts.statements) if facts.failed is None else None
             entries.append((facts, rows, statements))
         database.write(entries)
+        _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
         held, _ = database.files(paths)
     return database, held, paths
+
+
+def _parses_as_graph_command(config: Any) -> bool:
+    """Whether a file's parse here is the one ``lu cobol analyze
+    codebase-graph`` (and ``copybook-impact``) makes from the checkout: that
+    command takes the copybook paths and nothing else that this config
+    could set."""
+    return not (
+        config.define
+        or config.source_format
+        or config.debug_lines
+        or config.abend_programs
+    )
+
+
+def _keep_graph_parts(
+    workspace: Any, database: ScopeDatabase, entries: list[Any]
+) -> None:
+    """Keep each file's call-graph part where the call-graph commands look
+    for it when they are run from the root with the database as their
+    ``--cache-dir`` (the scan runs one after the facts are in), so they do
+    not parse the file again. Nothing is kept when this process is not at
+    the root (the commands spell a file by its path from there) or the
+    config makes this parse another one than theirs; they then work the
+    part out themselves, as they do for any file that has none."""
+    root = Path(workspace.root)
+    try:
+        at_root = Path.cwd().resolve() == root.resolve()
+    except OSError:
+        return
+    if not at_root or not _parses_as_graph_command(workspace.config):
+        return
+    from lucille.cobol.api import CodebaseGraphBuilder
+
+    builder = CodebaseGraphBuilder(copybook_paths=list(workspace.config.copybook_path))
+    for facts in entries:
+        part = facts.graph_part
+        if part is None or facts.failed is not None:
+            continue
+        try:
+            spelled = str(Path(facts.path).relative_to(root))
+        except ValueError:
+            continue
+        builder.keep(
+            str(database.path), part, spelled=spelled, own=facts.stamps.get(facts.path)
+        )
 
 
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:

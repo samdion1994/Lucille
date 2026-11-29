@@ -956,6 +956,23 @@ def _part_from_cache(held: Any, path: str) -> GraphPart | None:
         return None
 
 
+def _respelled(part: GraphPart, spelled: str) -> GraphPart:
+    """*part* as :meth:`CodebaseGraphBuilder.absorb` gives it for the same
+    file under the path *spelled*: the path is in the part, in its nodes and
+    quoted in its notes."""
+    if part.path == spelled:
+        return part
+    return dataclasses.replace(
+        part,
+        path=spelled,
+        nodes=[
+            dataclasses.replace(node, path=spelled) if node.path == part.path else node
+            for node in part.nodes
+        ],
+        unresolved=[note.replace(part.path, spelled) for note in part.unresolved],
+    )
+
+
 def graph_part_to_json(part: GraphPart) -> dict[str, Any]:
     """*part* as a JSON value (:func:`graph_part_from_json` reads it back)."""
     return dataclasses.asdict(part)
@@ -1059,11 +1076,7 @@ class CodebaseGraphBuilder:
         the same whichever files were parsed beside it; :meth:`assemble`
         drops the repeats."""
 
-        cache = FactsCache(
-            self.cache_dir or "",
-            "graph",
-            (tuple(self.copybook_paths), self.encoding, self.debug_lines),
-        )
+        cache = self._cache(self.cache_dir or "")
         self.begin_build()
         parts: dict[str, GraphPart] = {}
         for path in files:
@@ -1083,6 +1096,31 @@ class CodebaseGraphBuilder:
                 self._reported_failures = set()
                 parts[path] = self.absorb_missing(path)
         return self.assemble(parts[path] for path in files)
+
+    def _cache(self, directory: str) -> FactsCache:
+        """The parts kept under *directory* for this builder's settings."""
+        return FactsCache(
+            directory,
+            "graph",
+            (tuple(self.copybook_paths), self.encoding, self.debug_lines),
+        )
+
+    def keep(self, cache_dir: str, part: GraphPart, *, spelled: str, own: Any) -> bool:
+        """Keep *part* in *cache_dir* as the part of *spelled*, another
+        spelling of its file's path, so a :meth:`build` with that
+        ``cache_dir`` and this builder's settings that is given the file as
+        *spelled* does not parse it. For a caller that absorbed the file's
+        own parse (:meth:`absorb`) under the path it knows the file by.
+        *own* is the file's stamp from before that parse. False when
+        nothing was kept: a part with errors is computed again by the build.
+
+        The caller answers for its parse being the one :meth:`build` makes
+        (the same copybook paths, encoding and debugging lines, no other
+        setting that changes what is parsed)."""
+        if part.errors or own is None:
+            return False
+        self._store_part(self._cache(cache_dir), _respelled(part, spelled), own)
+        return True
 
     def _store_part(self, cache: Any, part: GraphPart, own: Any) -> None:
         """Keep *part* while its file (stamped *own* before the parse), the

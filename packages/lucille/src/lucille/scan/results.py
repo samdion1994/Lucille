@@ -32,6 +32,7 @@ import logging
 import sqlite3
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -412,16 +413,61 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
     return counts
 
 
-def _commands(db: Path) -> list[list[str]]:
+def _commands(db: Path) -> tuple[list[list[str]], list[list[str]]]:
     """The commands whose per-file results the scan stores, run as a user
-    would run them from the checkout (so config and paths are the same)."""
+    would run them from the checkout (so config and paths are the same):
+    those started at once, and those started when the last of the first
+    ones has ended. ``change-scope`` is that last one: it keeps each
+    program's call-graph part as it goes, so ``copybook-impact`` after it
+    parses only the programs whose part it could not keep."""
     cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
     cache = ["--cache-dir", str(db)]
-    return [
-        [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
-        [*cobol, "copybook-impact", FILL_FIELD, ".", *cache],
-        [*cobol, "change-scope", FILL_FIELD, "--root", "."],
-    ]
+    return (
+        [
+            [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
+            [*cobol, "change-scope", FILL_FIELD, "--root", "."],
+        ],
+        [[*cobol, "copybook-impact", FILL_FIELD, ".", *cache]],
+    )
+
+
+class _Fill:
+    """The fill's commands as they run from *root*; :attr:`error` is why the
+    last one that failed to run did (None when all ran)."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.error: str | None = None
+        self.deadline = time.monotonic() + FILL_TIMEOUT
+
+    def start(
+        self, commands: list[list[str]]
+    ) -> list[tuple[list[str], subprocess.Popen[bytes]]]:
+        running = []
+        for command in commands:
+            try:
+                process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
+                    command,
+                    cwd=self.root,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as exc:
+                self.error = f"{' '.join(command[4:7])}: {exc}"
+                continue
+            running.append((command, process))
+        return running
+
+    def wait(self, command: list[str], process: subprocess.Popen[bytes]) -> None:
+        try:
+            process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            self.error = (
+                f"{' '.join(command[4:7])}: still running after {FILL_TIMEOUT:.0f} s"
+            )
 
 
 def fill(root: Path, db: Path) -> dict[str, Any]:
@@ -429,30 +475,15 @@ def fill(root: Path, db: Path) -> dict[str, Any]:
     from *root*): run the commands of :func:`_commands` with the database as
     their cache, then write the plain tables. Returns the rows per table and
     ``error``, why a command could not run (None when all did)."""
-    error: str | None = None
-    running: list[tuple[list[str], subprocess.Popen[bytes]]] = []
-    for command in _commands(db):
-        try:
-            process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
-                command,
-                cwd=root,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as exc:
-            error = f"{' '.join(command[4:7])}: {exc}"
-            continue
-        running.append((command, process))
+    first, then = _commands(db)
+    run = _Fill(root)
+    running = run.start(first)
+    if running:
+        run.wait(*running[-1])
+    running += run.start(then)
     for command, process in running:
-        try:
-            process.wait(timeout=FILL_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            error = (
-                f"{' '.join(command[4:7])}: still running after {FILL_TIMEOUT:.0f} s"
-            )
+        run.wait(command, process)
+    error = run.error
     try:
         counts: dict[str, Any] = dict(write_tables(db, root))
     except (sqlite3.Error, ValueError) as exc:
