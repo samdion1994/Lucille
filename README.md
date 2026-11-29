@@ -24,6 +24,7 @@ But mostly, **it is a passion project**.
 | **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
 | **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
 | **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
+| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
 | **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
 
 ## Install
