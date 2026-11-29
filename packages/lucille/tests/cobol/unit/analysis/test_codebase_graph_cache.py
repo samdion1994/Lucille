@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -162,3 +163,50 @@ def test_unreadable_entry_is_a_miss(tree: Path, tmp_path: Path) -> None:
         entry.write_text('{"stamps": {}, "facts": {"path": 1}}')
     assert _build(tree, cache) == plain
     assert codebase._part_from_cache({"path": "x"}, "x") is None
+
+
+# -- keep(): a part absorbed under another spelling of the path --------------
+
+
+def _absorbed(tree: Path, name: str) -> tuple[CodebaseGraphBuilder, Any, Any]:
+    """*name*'s part as a caller with its own parse gets it, under the
+    absolute path, and the file's stamp from before the parse."""
+    from lucille.cobol.batch import parse_files_with_copybooks
+
+    builder = CodebaseGraphBuilder(copybook_paths=[str(tree / "copy")])
+    builder.begin_build()
+    path = str((tree / "src" / name).resolve())
+    own = codebase.stamp(path)
+    (result,) = parse_files_with_copybooks(
+        [path], copybook_paths=builder.copybook_paths, skip_missing_copybooks=True
+    )
+    return builder, builder.absorb(result), own
+
+
+def test_a_kept_part_is_read_under_the_other_spelling(
+    tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tree)
+    cache = tmp_path / "cache"
+    for name in ("PGMA.cbl", "PGMB.cbl", "PGMC.cbl"):
+        builder, part, own = _absorbed(tree, name)
+        spelled = str(Path("src") / name)
+        assert builder.keep(str(cache), part, spelled=spelled, own=own)
+    seen = _parsed(monkeypatch)
+    builder = CodebaseGraphBuilder(
+        copybook_paths=[str(tree / "copy")], cache_dir=str(cache)
+    )
+    kept = builder.build_from_directory("src").to_dict()
+    assert seen == []
+    plain = CodebaseGraphBuilder(copybook_paths=[str(tree / "copy")])
+    assert kept == plain.build_from_directory("src").to_dict()
+
+
+def test_keep_leaves_out_what_a_build_would_not_store(
+    tree: Path, tmp_path: Path
+) -> None:
+    builder, part, own = _absorbed(tree, "PGMA.cbl")
+    assert not builder.keep(str(tmp_path / "c"), part, spelled="src/PGMA.cbl", own=None)
+    part.errors.append({"path": "x", "message": "bad"})
+    assert not builder.keep(str(tmp_path / "c"), part, spelled="src/PGMA.cbl", own=own)
+    assert not (tmp_path / "c").exists()

@@ -394,9 +394,18 @@ program parse nothing afterwards:
 
 `fill` runs the commands themselves from the repository root (`python -P -m
 lucille cobol analyze reach --all-paths LUCILLE-SCAN-FILL . --cache-dir DB`
-and `copybook-impact`, at the same time), so the rows are stored under the
+and `change-scope` at the same time, then `copybook-impact` once
+`change-scope` has ended), so the rows are stored under the
 settings a later question uses (the `lucille.toml` copybook path and the
-rest), then `write_tables` turns the stored lineage reports into
+rest). `copybook-impact` comes last because `change-scope` keeps each
+program's call-graph part as it stores the facts (`scope_store.synced`,
+`CodebaseGraphBuilder.keep`): the part is the one `copybook-impact` would
+work out from its own parse, so it parses only the programs that have none.
+A part is kept only when `lucille.toml` sets nothing that changes the parse
+but the copybook path (no `define`, `source_format`, `debug_lines` or
+`abend_programs`); with no copybook path in `lucille.toml` the two commands
+run under different settings and `copybook-impact` parses every program as
+before. Then `write_tables` turns the stored lineage reports into
 `data_items` and `field_flows` for the programs that have none.
 `store.write_database` calls `carry` when it replaces the database: the two
 newest `file_results` rows per file and namespace are copied (each proves
@@ -470,7 +479,11 @@ itself 17 s, `reach --all-paths` 22 s, `copybook-impact` 52 s (one process),
 `change-scope` 62 s. Parsing is about a tenth of the facts computation; the
 analyses are the rest (the value tracker runs 4 to 5 times per program and
 the cross-reference 6), so one shared parse would save little. Sharing the
-results between the three commands is what would.
+results between the three commands is what does: with `copybook-impact`
+reading the parts `change-scope` kept, the same scan takes about 97 s
+instead of 108 (an empty per-user store both times). What is left is the
+facts pass itself and `reach --all-paths`, which still works out field
+flows the facts pass also has.
 
 Not stored yet: the JCL index (parsed again by the first JCL question of a
 user, 1 s on 380 jobs) and `reach` without `--all-paths`: the

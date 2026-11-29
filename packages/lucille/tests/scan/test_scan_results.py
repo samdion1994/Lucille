@@ -148,6 +148,65 @@ def test_an_incremental_scan_keeps_the_rows_of_unchanged_programs(
     assert summary.results["error"] is None
 
 
+def test_the_call_graph_command_runs_after_the_facts_are_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``change-scope`` keeps each program's call-graph part as it goes, so
+    ``copybook-impact`` is started only once it has ended."""
+    from lucille.scan import results
+
+    events: list[str] = []
+
+    class Process:
+        def __init__(self, command: list[str], **_: Any) -> None:
+            self.name = command[6]
+            events.append(f"start {self.name}")
+
+        def wait(self, timeout: float | None = None) -> int:
+            if f"end {self.name}" not in events:
+                events.append(f"end {self.name}")
+            return 0
+
+    monkeypatch.setattr(results.subprocess, "Popen", Process)
+    monkeypatch.setattr(results, "write_tables", lambda db, root: {})
+    assert results.fill(tmp_path, tmp_path / "x.db") == {"error": None}
+    assert events.index("end change-scope") < events.index("start copybook-impact")
+    assert events.index("start reach") < events.index("start change-scope")
+    assert events[-1] == "end copybook-impact"
+
+
+def test_a_command_that_cannot_start_is_told_and_the_rest_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.scan import results
+
+    started: list[str] = []
+
+    class Process:
+        def __init__(self, command: list[str], **_: Any) -> None:
+            if command[6] == "change-scope":
+                raise OSError("no such interpreter")
+            started.append(command[6])
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    monkeypatch.setattr(results.subprocess, "Popen", Process)
+    monkeypatch.setattr(results, "write_tables", lambda db, root: {})
+    told = results.fill(tmp_path, tmp_path / "x.db")
+    assert told["error"] == "cobol analyze change-scope: no such interpreter"
+    assert started == ["reach", "copybook-impact"]
+
+
+def test_the_scan_parses_each_program_for_the_call_graph_once(
+    scanned: tuple[Path, Path],
+) -> None:
+    """After the scan the call-graph command finds every program's part."""
+    root, db = scanned
+    held = _rows(db, "SELECT path FROM file_results WHERE namespace = 'graph'")
+    assert sorted(Path(p).name for (p,) in held) == ["PROGA.cbl", "PROGB.cbl"]
+
+
 def test_no_results_leaves_the_tables_empty(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
