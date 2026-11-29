@@ -84,6 +84,34 @@ JOB = """\
 """
 
 
+def test_steps_of_a_proc_call_sit_where_the_job_calls_it(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        "proc/COPYPROC.prc",
+        "//COPYPROC PROC\n"
+        "//PRC1     EXEC PGM=IDCAMS\n"
+        "//FILEOUT  DD DSN=PROD.CUST.COPY,DISP=(NEW,CATLG)\n"
+        "// PEND\n",
+    )
+    _write(
+        repo,
+        "jcl/JOB2.jcl",
+        "//JOB2     JOB (ACCT),'PROC FIRST'\n"
+        "//FIRST    EXEC PROC=COPYPROC\n"
+        "//LAST     EXEC PGM=MAINPGM\n"
+        "//CUSTIN   DD DSN=PROD.CUST.COPY,DISP=SHR\n",
+    )
+    path = tmp_path / "proc.db"
+    scan_repository(repo, path)
+    page = _pages(path)["jobs/JOB2.md"]
+    assert "| 1 | `FIRST.PRC1` | `IDCAMS` (system) | 2 |" in page
+    assert "| 2 | `LAST` | [MAINPGM](../programs/MAINPGM.md) | 3 |" in page
+    assert page.index("| `FIRST.PRC1` | FILEOUT |") < page.index("| `LAST` | CUSTIN |")
+    assert 'n0["FIRST.PRC1<br/>IDCAMS"]' in page
+
+
 def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -8,17 +8,17 @@ Batch job, 1 step. Runs only utilities (IDCAMS). Reads AWS.M2.CARDDEMO.CNTL(REPR
 
 ```mermaid
 flowchart LR
-    n0["STEP05<br/>IDCAMS"]:::outside
-    n1["STEP10<br/>IDCAMS"]:::outside
-    n2["STEP05R.PRC001<br/>IDCAMS"]:::outside
+    n0["STEP05R.PRC001<br/>IDCAMS"]:::outside
+    n1["STEP05<br/>IDCAMS"]:::outside
+    n2["STEP10<br/>IDCAMS"]:::outside
     n3[("AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS")]
     n4[("AWS.M2.CARDDEMO.TRANSACT.BKUP(+1)")]
     n5[("AWS.M2.CARDDEMO.CNTL(REPROCT)")]
     n0 ==> n1
     n1 ==> n2
-    n3 --> n2
-    n2 --> n4
-    n5 --> n2
+    n3 --> n0
+    n0 --> n4
+    n5 --> n0
     classDef outside stroke-dasharray:4 3
 ```
 
@@ -26,9 +26,9 @@ flowchart LR
 
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
-| 1 | `STEP05` | `IDCAMS` (system) | 37 |
-| 2 | `STEP10` | `IDCAMS` (system) | 51 |
-| 3 | `STEP05R.PRC001` | `IDCAMS` (system) | 23 |
+| 1 | `STEP05R.PRC001` | `IDCAMS` (system) | 23 |
+| 2 | `STEP05` | `IDCAMS` (system) | 37 |
+| 3 | `STEP10` | `IDCAMS` (system) | 51 |
 
 ## Datasets
 
