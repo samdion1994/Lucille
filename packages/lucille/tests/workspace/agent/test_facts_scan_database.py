@@ -14,6 +14,7 @@ import pytest
 
 from lucille.cobol.api import ProjectConfig
 from lucille.workspace.agent import CobolTools, FactsStore, Workspace, facts_json
+from lucille.workspace.agent.facts import HEAVY_FIELDS
 
 MAIN = """\
        IDENTIFICATION DIVISION.
@@ -70,6 +71,9 @@ QUESTIONS: list[tuple[str, dict[str, str | None]]] = [
     ("change_scope", {"field": "PAY-AMT"}),
     ("find_statements", {"verb": "CALL"}),
     ("program_brief", {"file": "src/PAYMAIN.cbl"}),
+    ("where_from", {"field": "PAY-AMT"}),
+    ("where_from", {"field": "PAY-ID"}),
+    ("where_from", {"field": "NO-SUCH-FIELD"}),
 ]
 
 
@@ -121,7 +125,7 @@ def _parses(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_facts_come_back_equal_from_json(root: Path, tmp_path: Path) -> None:
     store = FactsStore(_workspace(root), workers=1, cache_dir=tmp_path / "facts")
-    all_facts = store.facts()
+    all_facts = store.facts(heavy=True)
     assert len(all_facts) == 3
     for facts in all_facts:
         core = dataclasses.replace(
@@ -134,6 +138,10 @@ def test_facts_come_back_equal_from_json(root: Path, tmp_path: Path) -> None:
         )
         held = json.loads(json.dumps(facts_json.encode(facts)))
         assert facts_json.decode(held) == core
+        heavy = json.loads(json.dumps(facts_json.encode_heavy(facts)))
+        back = facts_json.decode_heavy(heavy)
+        assert back == {name: getattr(facts, name) for name in HEAVY_FIELDS}
+    assert any(f.lineage for f in all_facts) and any(f.statements for f in all_facts)
     assert any(f.caveats for f in all_facts)  # PAYBAD's unexpanded COPY
     assert any(u.entries for f in all_facts for u in f.units)  # PAYALT
 
@@ -220,9 +228,58 @@ def test_a_database_from_before_the_column_is_left_alone(
     db = _filled(root, tmp_path)
     con = sqlite3.connect(db)
     with con:
-        con.execute("ALTER TABLE scope_files DROP COLUMN core")
+        con.execute("ALTER TABLE scope_files DROP COLUMN heavy")
     con.close()
     workspace = _workspace(root, tmp_path / "empty")
     assert scope_store.open_for(workspace, "key") is None
     expected = CobolTools(_workspace(root)).callers_of(None, "PAYCALC")
     assert CobolTools(workspace).callers_of(None, "PAYCALC") == expected
+
+
+def test_heavy_facts_come_from_the_database_and_are_then_kept(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _filled(root, tmp_path)
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute(
+            "SELECT count(*), sum(heavy IS NOT NULL) FROM scope_files"
+        ).fetchone()
+    finally:
+        con.close()
+    assert rows == (3, 3)
+    expected = FactsStore(_workspace(root), workers=1).facts(heavy=True)
+    cache = tmp_path / "empty"
+    workspace = _workspace(root, cache)
+    seen = _parses(workspace, monkeypatch)
+    held = workspace.facts_store.facts(heavy=True)
+    assert seen == []
+    for mine, theirs in zip(held, expected, strict=True):
+        assert mine.heavy
+        for name in HEAVY_FIELDS:
+            assert getattr(mine, name) == getattr(theirs, name)
+    # The next workspace finds them in the user's own cache: the database
+    # is not asked for them again.
+    from lucille.workspace.agent import scope_store
+
+    def unread(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the scan database was read for heavy facts")
+
+    monkeypatch.setattr(scope_store.ScopeDatabase, "heavy_facts", unread)
+    again = _workspace(root, cache)
+    assert [f.heavy for f in again.facts_store.facts(heavy=True)] == [True] * 3
+
+
+def test_heavy_facts_of_an_edited_file_are_computed(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _filled(root, tmp_path)
+    path = root / "src" / "PAYCALC.cbl"
+    path.write_text(CALC.replace("ADD 1 TO PAY-AMT", "MOVE 5 TO PAY-AMT"))
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    answer = CobolTools(workspace).where_from("PAY-AMT")
+    assert seen == ["PAYCALC.cbl"]
+    assert answer == CobolTools(_workspace(root)).where_from("PAY-AMT")

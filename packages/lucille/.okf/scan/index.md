@@ -369,7 +369,7 @@ tree's nodes in one `executemany` (ids numbered as the tree is flattened).
 
 ## Stored results
 
-Schema 6 (7 since `scope_files.core`), `lucille.scan.results`. `lu scan` (not `--no-results`;
+Schema 6 (7 since `scope_files.core`, 8 since `scope_files.heavy`), `lucille.scan.results`. `lu scan` (not `--no-results`;
 `scan_repository(store_results=True)`) stores what `lucille.cobol`'s
 analyzers find in each COBOL program, so the questions that read every
 program parse nothing afterwards:
@@ -449,17 +449,32 @@ database is 78 MB, and `reach --all-paths` drops from 21 s to 2.5 s.
   the checkout. `scope_store.open_for` reads only a database that has the
   column.
 
+* `scope_files.heavy`: the file's field-flow reports (one per program
+  unit, with the file of each edge), the units that produced none, and its
+  statements, as JSON, compressed (`facts_json.encode_heavy`): the facts
+  store's heavy fields, which the lineage index behind `where-from` joins.
+  The facts store reads them here when the per-user cache has none
+  (`FactsStore._load_heavy_scan`) and then keeps them in that cache, whose
+  pickles load faster.
+
 `carry` keeps the scope rows and the statements of the files the new
 database still has. With all of it stored, the same 310 programs scan in
-about 115 s and the database is 149 MB; `find-statements` over the root
-then takes 0.6 to 1.1 s (2.6 s from the per-user store, 53 s parsing),
+about 115 s and the database is about 145 MB; `find-statements` over the
+root then takes 0.6 to 1.1 s (2.6 s from the per-user store, 53 s parsing),
 `dataset-users` 1.2 s (3.9 s), and with an empty per-user store
-`callers-of` takes 1.1 s (55 s).
+`callers-of` takes 1.1 s (55 s) and `where-from` 5 to 7 s once, then 3.9 s
+(56 s).
+
+Where the scan's time goes (310 programs, alone on 4 cores): the scan
+itself 17 s, `reach --all-paths` 22 s, `copybook-impact` 52 s (one process),
+`change-scope` 62 s. Parsing is about a tenth of the facts computation; the
+analyses are the rest (the value tracker runs 4 to 5 times per program and
+the cross-reference 6), so one shared parse would save little. Sharing the
+results between the three commands is what would.
 
 Not stored yet: the JCL index (parsed again by the first JCL question of a
-user, 1 s on 380 jobs), the field flows `where-from` joins, and `reach`
-without `--all-paths`: the `lucille.workspace` tools keep those in their own
-per-user store.
+user, 1 s on 380 jobs) and `reach` without `--all-paths`: the
+`lucille.workspace` tools keep those in their own per-user store.
 
 ## Metrics
 

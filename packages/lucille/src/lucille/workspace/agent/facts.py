@@ -705,6 +705,26 @@ class FactsStore:
             log.warning("heavy facts in %s unreadable: %s", cache, exc)
         return missing
 
+    def _load_heavy_scan(self, paths: set[str]) -> set[str]:
+        """Put the heavy fields of *paths*' facts back from the scan
+        database's rows; the paths it had none for, or had them for other
+        stamps."""
+        from . import scope_store
+
+        if not paths or self._key is None:
+            return paths
+        database = scope_store.open_for(self.workspace, self._key)
+        if database is None:
+            return paths
+        missing = set(paths)
+        for path, held in database.heavy_facts(sorted(paths)).items():
+            if self._put_heavy(self._facts[path], {**held, "key": self._key}):
+                missing.discard(path)
+                # Kept in the per-user cache from here on: its pickles load
+                # faster than the database's JSON.
+                self._dirty.add(path)
+        return missing
+
     def _put_heavy(self, facts: FileFacts, held: Any) -> bool:
         if (
             not isinstance(held, dict)
@@ -916,11 +936,11 @@ class FactsStore:
             light = [
                 p for p in wanted if p not in stale_set and not self._facts[p].heavy
             ]
-            missing = self._load_heavy(light)
+            missing = self._load_heavy_scan(self._load_heavy(light))
             stale += [p for p in light if p in missing]
         if stale:
             self._compute(stale, stamp_of=stamp_of)
-        changed = bool(stale)
+        changed = bool(stale) or bool(self._dirty)
         # Files no longer under the root are dropped, so the cache does not
         # grow with every rename.
         if paths is None:
