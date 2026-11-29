@@ -9,8 +9,8 @@ Batch job, 3 steps. Runs only utilities (IEFBR14, IDCAMS, SORT). Reads AWS.M2.CA
 ```mermaid
 flowchart LR
     n0["DELDEF<br/>IEFBR14"]:::outside
-    n1["STEP10R<br/>SORT"]:::outside
-    n2["STEP05R.PRC001<br/>IDCAMS"]:::outside
+    n1["STEP05R.PRC001<br/>IDCAMS"]:::outside
+    n2["STEP10R<br/>SORT"]:::outside
     n3[("AWS.M2.CARDDEMO.TCATBALF.REPT")]
     n4[("AWS.M2.CARDDEMO.TCATBALF.BKUP(+1)")]
     n5[("AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS")]
@@ -18,11 +18,11 @@ flowchart LR
     n0 ==> n1
     n1 ==> n2
     n0 --> n3
-    n4 --> n1
-    n1 --> n3
-    n5 --> n2
-    n2 --> n4
-    n6 --> n2
+    n4 --> n2
+    n2 --> n3
+    n5 --> n1
+    n1 --> n4
+    n6 --> n1
     classDef outside stroke-dasharray:4 3
 ```
 
@@ -31,19 +31,19 @@ flowchart LR
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
 | 1 | `DELDEF` | `IEFBR14` (system) | 21 |
-| 2 | `STEP10R` | `SORT` (system) | 43 |
-| 3 | `STEP05R.PRC001` | `IDCAMS` (system) | 29 |
+| 2 | `STEP05R.PRC001` | `IDCAMS` (system) | 29 |
+| 3 | `STEP10R` | `SORT` (system) | 43 |
 
 ## Datasets
 
 | Step | DD | Dataset | Use | DISP |
 | --- | --- | --- | --- | --- |
 | `DELDEF` | THEFILE | `AWS.M2.CARDDEMO.TCATBALF.REPT` | writes | `MOD,DELETE` |
-| `STEP10R` | SORTIN | `AWS.M2.CARDDEMO.TCATBALF.BKUP(+1)` | reads | `SHR` |
-| `STEP10R` | SORTOUT | `AWS.M2.CARDDEMO.TCATBALF.REPT` | writes | `NEW,CATLG,DELETE` |
 | `STEP05R.PRC001` | FILEIN | `AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS` | reads | `SHR` |
 | `STEP05R.PRC001` | FILEOUT | `AWS.M2.CARDDEMO.TCATBALF.BKUP(+1)` | writes | `NEW,CATLG,DELETE` |
 | `STEP05R.PRC001` | SYSIN | `AWS.M2.CARDDEMO.CNTL(REPROCT)` | reads | `SHR` |
+| `STEP10R` | SORTIN | `AWS.M2.CARDDEMO.TCATBALF.BKUP(+1)` | reads | `SHR` |
+| `STEP10R` | SORTOUT | `AWS.M2.CARDDEMO.TCATBALF.REPT` | writes | `NEW,CATLG,DELETE` |
 
 What else reads and writes these: [data.md](../data.md).
 

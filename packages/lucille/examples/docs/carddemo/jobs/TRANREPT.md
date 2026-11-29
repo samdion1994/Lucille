@@ -8,9 +8,9 @@ Batch job, 3 steps. Runs CBTRN03C. Reads AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS, AWS
 
 ```mermaid
 flowchart LR
-    n0["STEP05R@37<br/>SORT"]:::outside
-    n1["STEP10R<br/>CBTRN03C"]
-    n2["STEP05R.PRC001<br/>IDCAMS"]:::outside
+    n0["STEP05R.PRC001<br/>IDCAMS"]:::outside
+    n1["STEP05R@37<br/>SORT"]:::outside
+    n2["STEP10R<br/>CBTRN03C"]
     n3[("AWS.M2.CARDDEMO.TRANSACT.BKUP(+1)")]
     n4[("AWS.M2.CARDDEMO.TRANSACT.DALY(+1)")]
     n5[("AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS")]
@@ -22,17 +22,17 @@ flowchart LR
     n11[("AWS.M2.CARDDEMO.CNTL(REPROCT)")]
     n0 ==> n1
     n1 ==> n2
-    n3 --> n0
-    n0 --> n4
-    n4 --> n1
-    n5 --> n1
-    n6 --> n1
-    n7 --> n1
-    n8 --> n1
-    n1 --> n9
-    n10 --> n2
-    n2 --> n3
-    n11 --> n2
+    n3 --> n1
+    n1 --> n4
+    n4 --> n2
+    n5 --> n2
+    n6 --> n2
+    n7 --> n2
+    n8 --> n2
+    n2 --> n9
+    n10 --> n0
+    n0 --> n3
+    n11 --> n0
     classDef outside stroke-dasharray:4 3
 ```
 
@@ -40,14 +40,17 @@ flowchart LR
 
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
-| 1 | `STEP05R@37` | `SORT` (system) | 37 |
-| 2 | `STEP10R` | [CBTRN03C](../programs/CBTRN03C.md) | 59 |
-| 3 | `STEP05R.PRC001` | `IDCAMS` (system) | 23 |
+| 1 | `STEP05R.PRC001` | `IDCAMS` (system) | 23 |
+| 2 | `STEP05R@37` | `SORT` (system) | 37 |
+| 3 | `STEP10R` | [CBTRN03C](../programs/CBTRN03C.md) | 59 |
 
 ## Datasets
 
 | Step | DD | Dataset | Use | DISP |
 | --- | --- | --- | --- | --- |
+| `STEP05R.PRC001` | FILEIN | `AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS` | reads | `SHR` |
+| `STEP05R.PRC001` | FILEOUT | `AWS.M2.CARDDEMO.TRANSACT.BKUP(+1)` | writes | `NEW,CATLG,DELETE` |
+| `STEP05R.PRC001` | SYSIN | `AWS.M2.CARDDEMO.CNTL(REPROCT)` | reads | `SHR` |
 | `STEP05R@37` | SORTIN | `AWS.M2.CARDDEMO.TRANSACT.BKUP(+1)` | reads | `SHR` |
 | `STEP05R@37` | SORTOUT | `AWS.M2.CARDDEMO.TRANSACT.DALY(+1)` | writes | `NEW,CATLG,DELETE` |
 | `STEP10R` | STEPLIB | `AWS.M2.CARDDEMO.LOADLIB` | reads | `SHR` |
@@ -57,9 +60,6 @@ flowchart LR
 | `STEP10R` | TRANCATG | `AWS.M2.CARDDEMO.TRANCATG.VSAM.KSDS` | reads | `SHR` |
 | `STEP10R` | DATEPARM | `AWS.M2.CARDDEMO.DATEPARM` | reads | `SHR` |
 | `STEP10R` | TRANREPT | `AWS.M2.CARDDEMO.TRANREPT(+1)` | writes | `NEW,CATLG,DELETE` |
-| `STEP05R.PRC001` | FILEIN | `AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS` | reads | `SHR` |
-| `STEP05R.PRC001` | FILEOUT | `AWS.M2.CARDDEMO.TRANSACT.BKUP(+1)` | writes | `NEW,CATLG,DELETE` |
-| `STEP05R.PRC001` | SYSIN | `AWS.M2.CARDDEMO.CNTL(REPROCT)` | reads | `SHR` |
 
 What else reads and writes these: [data.md](../data.md).
 

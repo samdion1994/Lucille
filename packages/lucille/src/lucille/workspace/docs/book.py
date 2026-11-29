@@ -112,12 +112,16 @@ class Book:
     extra_pages: set[str] = field(default_factory=set)
 
     def steps(self, file_id: int) -> list[Link]:
-        """The program each step of a job runs, in order."""
-        return [
+        """The program each step of a job runs, in the order the job runs
+        them. The scan stores the steps a PROC call expands to after the
+        job's own, with the line of the call, so they are put back by line."""
+        found = [
             link
             for link in self.out[file_id]
             if link.type == "executes" and link.source_kind in STEP_KINDS
         ]
+        last = max((link.line or 0 for link in found), default=0) + 1
+        return sorted(found, key=lambda link: link.line or last)
 
     def dd_uses(self, job: Member) -> dict[tuple[str, str], set[str]]:
         """``(step, DD)`` -> how the program a step of *job* runs uses the DD

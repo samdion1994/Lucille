@@ -423,9 +423,18 @@ def _step_use(book: Book, member: Member, link: Link) -> str:
 
 def _step_data(book: Book, member: Member) -> list[str]:
     rows = []
-    for link in book.out[member.id]:
-        if link.type not in STEP_DATA:
-            continue
+    steps = book.steps(member.id)
+    order = {run.detail.get("step"): at for at, run in enumerate(steps)}
+    links = [link for link in book.out[member.id] if link.type in STEP_DATA]
+    # Job-level DDs first, then each step's in the order the steps run.
+    last = len(steps)
+
+    def place(link: Link) -> int:
+        step = link.detail.get("step")
+        return order.get(step, last) if step else -1
+
+    links.sort(key=place)
+    for link in links:
         detail = link.detail
         name = _code(link.target) + (" (temporary)" if detail.get("temporary") else "")
         disp = _code(detail["disp"]) if detail.get("disp") else ""
