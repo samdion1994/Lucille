@@ -55,6 +55,8 @@ if TYPE_CHECKING:
         CallEdge,
         CodebaseGraphBuilder,
         CopybookImpactAnalyzer,
+        graph_part_from_json,
+        graph_part_to_json,
         program_graph_ids,
     )
     from .analysis.codebase import _normalize_member as normalize_member
@@ -305,6 +307,8 @@ _LAZY: dict[str, str] = {
     "CONFIG_FILE_NAMES": ".config.project",
     "CallEdge": ".analysis.codebase",
     "CodebaseGraphBuilder": ".analysis.codebase",
+    "graph_part_from_json": ".analysis.codebase",
+    "graph_part_to_json": ".analysis.codebase",
     "CopybookImpactAnalyzer": ".analysis.codebase",
     "CopybookLayoutError": ".layout.errors",
     "DDStatement": ".jcl.models",
@@ -528,6 +532,8 @@ __all__ = [
     "filter_by_severity",
     "flag_record_layout",
     "function_references",
+    "graph_part_from_json",
+    "graph_part_to_json",
     "is_special_register",
     "library_members",
     "load_jobs",

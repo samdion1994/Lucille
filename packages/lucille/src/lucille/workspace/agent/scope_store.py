@@ -51,6 +51,7 @@ from typing import Any
 
 from lucille.scan.api import DEFAULT_DB
 
+from . import facts_json
 from .envelope import Caveat
 from .workspace import _stamp
 
@@ -222,6 +223,37 @@ class ScopeDatabase:
         }
         return usable, set(held) - set(usable), missing
 
+    def core_facts(self) -> dict[str, Any]:
+        """Path -> the ``FileFacts`` (without its heavy fields) of every
+        file stored under this key: what the facts store starts from when
+        the per-user cache has nothing. A row that cannot be read is left
+        out, so that file is computed."""
+        try:
+            con = self._connect()
+        except sqlite3.Error:
+            log.debug("facts not read from %s", self.path, exc_info=True)
+            return {}
+        try:
+            rows = con.execute(
+                "SELECT path, core FROM scope_files WHERE key = ? AND core IS NOT NULL",
+                (self.key,),
+            ).fetchall()
+        except sqlite3.Error:
+            log.debug("facts not read from %s", self.path, exc_info=True)
+            return {}
+        finally:
+            con.close()
+        found: dict[str, Any] = {}
+        for path, blob in rows:
+            try:
+                held = json.loads(zlib.decompress(blob).decode("utf-8"))
+                found[path] = facts_json.decode(held)
+            except (zlib.error, KeyError, TypeError, ValueError):
+                log.debug(
+                    "facts of %s not read from %s", path, self.path, exc_info=True
+                )
+        return found
+
     def survey(self, held: dict[str, HeldFile], paths: list[str]) -> Survey:
         """The files of *paths* (in that order), the ones that failed and
         each one's caveats, as the facts store's own survey records them."""
@@ -388,7 +420,7 @@ class ScopeDatabase:
         file = con.execute(
             "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
             " units, unresolved, rows, display, failed, caveats, has_statements,"
-            " uses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " uses, core) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 path,
                 self.key,
@@ -408,6 +440,7 @@ class ScopeDatabase:
                 json.dumps([[c.kind, c.detail, c.effect] for c in facts.caveats]),
                 1 if has_statements else 0,
                 None if uses is None else json.dumps(uses),
+                zlib.compress(json.dumps(facts_json.encode(facts)).encode("utf-8"), 6),
             ),
         ).lastrowid
         assert file is not None
@@ -517,17 +550,18 @@ def synced(
 
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
     """The scope tables of *workspace*'s scan database, or None when it has
-    no scan database or one from before the tables."""
+    no scan database or one from before the tables as they are now."""
     path = Path(workspace.root) / DEFAULT_DB
     if not path.is_file():
         return None
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
-            found = con.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table'"
-                " AND name = 'scope_files'"
-            ).fetchone()
+            # The newest column: a database from before it is not written to.
+            found = any(
+                row[1] == "core"
+                for row in con.execute("PRAGMA table_info(scope_files)")
+            )
         finally:
             con.close()
     except (OSError, sqlite3.Error):

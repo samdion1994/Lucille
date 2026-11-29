@@ -369,7 +369,7 @@ tree's nodes in one `executemany` (ids numbered as the tree is flattened).
 
 ## Stored results
 
-Schema 6, `lucille.scan.results`. `lu scan` (not `--no-results`;
+Schema 6 (7 since `scope_files.core`), `lucille.scan.results`. `lu scan` (not `--no-results`;
 `scan_repository(store_results=True)`) stores what `lucille.cobol`'s
 analyzers find in each COBOL program, so the questions that read every
 program parse nothing afterwards:
@@ -438,16 +438,28 @@ database is 78 MB, and `reach --all-paths` drops from 21 s to 2.5 s.
   (JSON); `dataset-users` and `jobs-running` join a step's DDs to it, and
   `dataset-users` takes the EXEC SQL naming a table from `statements`.
 
+* `scope_files.core`: the file's facts every root-wide index reads (its
+  program units with their calls, ENTRY names, services and CICS files, its
+  part of the call and COPY graph, health, redundancy fingerprints,
+  caveats), as JSON, compressed (`workspace/agent/facts_json.py`). The
+  facts store starts from these rows for every file its per-user cache does
+  not hold (`FactsStore._load_scan`), so `callers-of`, `dataset-users`,
+  `jobs-running`, `change-scope` and the other tools built on the programs
+  index need no parse for a user, or on a machine, that never asked about
+  the checkout. `scope_store.open_for` reads only a database that has the
+  column.
+
 `carry` keeps the scope rows and the statements of the files the new
 database still has. With all of it stored, the same 310 programs scan in
-about 110 s and the database is 140 MB; `find-statements` over the root
-then takes 0.6 to 1.1 s (2.6 s from the per-user store, 53 s parsing) and
-`dataset-users` 1.2 s (3.9 s).
+about 115 s and the database is 149 MB; `find-statements` over the root
+then takes 0.6 to 1.1 s (2.6 s from the per-user store, 53 s parsing),
+`dataset-users` 1.2 s (3.9 s), and with an empty per-user store
+`callers-of` takes 1.1 s (55 s).
 
-Not stored yet: the programs index (callers, copybook users; `dataset-users`
-reads it for CICS file definitions), the JCL index, `where-from`, and `reach`
+Not stored yet: the JCL index (parsed again by the first JCL question of a
+user, 1 s on 380 jobs), the field flows `where-from` joins, and `reach`
 without `--all-paths`: the `lucille.workspace` tools keep those in their own
-per-user store, which a first question on a machine still fills.
+per-user store.
 
 ## Metrics
 

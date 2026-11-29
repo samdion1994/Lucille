@@ -245,6 +245,11 @@ reads". `codebase-graph` output has no JCL in it. See [jcl.md](../jcl.md).
 
 ### Parts kept between builds
 
+`graph_part_to_json(part)` and `graph_part_from_json(held)` (on
+`lucille.cobol.api`) give a `GraphPart` as a JSON value and back (None for a
+value of another shape): the form the cache below keeps, and the one
+`lucille.workspace` stores in the scan database.
+
 `CodebaseGraphBuilder(cache_dir=DIR).build(...)` (and `build_from_directory`)
 keeps each file's `GraphPart` in `DIR/graph/` through
 `lucille.cobol._facts_cache.FactsCache` (imported at module level: it reads only `lucille.core`, so it is a leaf in the layer table), and the next build parses only the

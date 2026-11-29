@@ -1,0 +1,228 @@
+"""The facts every root-wide index reads are kept in the scan database as
+JSON: after ``lu scan``, a user whose own facts store is empty gets the
+same answers without a parse."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from lucille.cobol.api import ProjectConfig
+from lucille.workspace.agent import CobolTools, FactsStore, Workspace, facts_json
+
+MAIN = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAYMAIN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY PAYREC.
+       01  WS-PGM              PIC X(8) VALUE 'PAYRATE'.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'PAYCALC' USING PAY-REC
+           CALL WS-PGM USING PAY-REC
+           EXEC CICS LINK PROGRAM('PAYLOG') END-EXEC
+           GOBACK.
+"""
+
+CALC = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAYCALC.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       COPY PAYREC.
+       PROCEDURE DIVISION USING PAY-REC.
+       MAIN-PARA.
+           ADD 1 TO PAY-AMT
+           GOBACK.
+       ENTRY 'PAYALT' USING PAY-REC.
+           GOBACK.
+"""
+
+BROKEN = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAYBAD.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY NOSUCH.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CALL 'PAYCALC'
+           GOBACK.
+"""
+
+PAYREC = """\
+       01  PAY-REC.
+           05  PAY-ID          PIC X(6).
+           05  PAY-AMT         PIC S9(7)V99 COMP-3.
+"""
+
+QUESTIONS: list[tuple[str, dict[str, str | None]]] = [
+    ("callers_of", {"file": None, "name": "PAYCALC"}),
+    ("callers_of", {"file": None, "name": "PAYLOG"}),
+    ("callers_of", {"file": None, "name": "PAYALT"}),
+    ("callers_of", {"file": None, "name": "NOSUCH"}),
+    ("change_scope", {"field": "PAY-AMT"}),
+    ("find_statements", {"verb": "CALL"}),
+    ("program_brief", {"file": "src/PAYMAIN.cbl"}),
+]
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    shop = tmp_path / "shop"
+    (shop / "src").mkdir(parents=True)
+    (shop / "copy").mkdir()
+    (shop / "src" / "PAYMAIN.cbl").write_text(MAIN)
+    (shop / "src" / "PAYCALC.cbl").write_text(CALC)
+    (shop / "src" / "PAYBAD.cbl").write_text(BROKEN)
+    (shop / "copy" / "PAYREC.cpy").write_text(PAYREC)
+    return shop
+
+
+def _workspace(root: Path, cache: Path | None = None) -> Workspace:
+    workspace = Workspace(root, ProjectConfig(copybook_path=(str(root / "copy"),)))
+    if cache is not None:
+        workspace.facts_store = FactsStore(workspace, workers=1, cache_dir=cache)
+    return workspace
+
+
+def _scan(root: Path) -> Path:
+    from lucille.scan.api import DEFAULT_DB, scan_repository
+
+    scan_repository(root, root / DEFAULT_DB, jobs=1)
+    return root / DEFAULT_DB
+
+
+def _filled(root: Path, tmp_path: Path) -> Path:
+    """A scan database holding every program file's facts, as the scan's
+    own fill leaves it."""
+    db = _scan(root)
+    CobolTools(_workspace(root, tmp_path / "filler")).change_scope("PAY-AMT")
+    return db
+
+
+def _parses(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    seen: list[str] = []
+    real = workspace._parse
+
+    def recording(path: Path) -> object:
+        seen.append(Path(path).name)
+        return real(path)
+
+    monkeypatch.setattr(workspace, "_parse", recording)
+    return seen
+
+
+def test_facts_come_back_equal_from_json(root: Path, tmp_path: Path) -> None:
+    store = FactsStore(_workspace(root), workers=1, cache_dir=tmp_path / "facts")
+    all_facts = store.facts()
+    assert len(all_facts) == 3
+    for facts in all_facts:
+        core = dataclasses.replace(
+            facts,
+            lineage=[],
+            lineage_problems=[],
+            statements=[],
+            scope_rows=None,
+            heavy=False,
+        )
+        held = json.loads(json.dumps(facts_json.encode(facts)))
+        assert facts_json.decode(held) == core
+    assert any(f.caveats for f in all_facts)  # PAYBAD's unexpanded COPY
+    assert any(u.entries for f in all_facts for u in f.units)  # PAYALT
+
+
+@pytest.mark.parametrize(("tool", "asked"), QUESTIONS)
+def test_an_empty_facts_store_answers_from_the_scan_database(
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    asked: dict[str, str | None],
+) -> None:
+    expected = getattr(CobolTools(_workspace(root)), tool)(**asked)
+    _filled(root, tmp_path)
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    assert getattr(CobolTools(workspace), tool)(**asked) == expected
+    # program_brief reads the one file it is about; nothing else is parsed.
+    assert set(seen) <= ({"PAYMAIN.cbl"} if tool == "program_brief" else set())
+
+
+def test_the_store_starts_from_the_database_rows(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _filled(root, tmp_path)
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute(
+            "SELECT count(*), sum(core IS NOT NULL) FROM scope_files"
+        ).fetchone()
+    finally:
+        con.close()
+    assert rows == (3, 3)
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    store = workspace.facts_store
+    held = {Path(f.path).name: f for f in store.facts()}
+    assert seen == []
+    assert sorted(held) == ["PAYBAD.cbl", "PAYCALC.cbl", "PAYMAIN.cbl"]
+    assert not any(f.heavy for f in held.values())
+    assert [u.program_id for u in held["PAYCALC.cbl"].units] == ["PAYCALC"]
+
+
+def test_an_edited_program_alone_is_parsed(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _filled(root, tmp_path)
+    path = root / "src" / "PAYMAIN.cbl"
+    path.write_text(MAIN.replace("CALL 'PAYCALC'", "CALL 'PAYOTHER'"))
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    answer = CobolTools(workspace).callers_of(None, "PAYOTHER")
+    assert seen == ["PAYMAIN.cbl"]
+    assert answer == CobolTools(_workspace(root)).callers_of(None, "PAYOTHER")
+
+
+def test_rows_of_other_settings_or_another_shape_are_not_used(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.agent import scope_store
+
+    db = _filled(root, tmp_path)
+    workspace = _workspace(root, tmp_path / "empty")
+    assert scope_store.ScopeDatabase(db, "another key").core_facts() == {}
+    con = sqlite3.connect(db)
+    with con:
+        con.execute("UPDATE scope_files SET core = x'00' WHERE path LIKE '%PAYBAD.cbl'")
+    con.close()
+    key = workspace.facts_store.config_key()
+    kept = scope_store.ScopeDatabase(db, key).core_facts()
+    assert sorted(Path(p).name for p in kept) == ["PAYCALC.cbl", "PAYMAIN.cbl"]
+    seen = _parses(workspace, monkeypatch)
+    assert len(workspace.facts_store.facts()) == 3
+    assert seen == ["PAYBAD.cbl"]
+
+
+def test_a_database_from_before_the_column_is_left_alone(
+    root: Path, tmp_path: Path
+) -> None:
+    from lucille.workspace.agent import scope_store
+
+    db = _filled(root, tmp_path)
+    con = sqlite3.connect(db)
+    with con:
+        con.execute("ALTER TABLE scope_files DROP COLUMN core")
+    con.close()
+    workspace = _workspace(root, tmp_path / "empty")
+    assert scope_store.open_for(workspace, "key") is None
+    expected = CobolTools(_workspace(root)).callers_of(None, "PAYCALC")
+    assert CobolTools(workspace).callers_of(None, "PAYCALC") == expected

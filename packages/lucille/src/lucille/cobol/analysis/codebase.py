@@ -956,6 +956,19 @@ def _part_from_cache(held: Any, path: str) -> GraphPart | None:
         return None
 
 
+def graph_part_to_json(part: GraphPart) -> dict[str, Any]:
+    """*part* as a JSON value (:func:`graph_part_from_json` reads it back)."""
+    return dataclasses.asdict(part)
+
+
+def graph_part_from_json(held: Any) -> GraphPart | None:
+    """The :class:`GraphPart` that :func:`graph_part_to_json` wrote, or None
+    when *held* is not one."""
+    if not isinstance(held, dict):
+        return None
+    return _part_from_cache(held, str(held.get("path")))
+
+
 class CodebaseGraphBuilder:
     """Builds a :class:`CodebaseGraph` from a set of COBOL source files.
 
