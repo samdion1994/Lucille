@@ -51,11 +51,13 @@ __all__ = [
     "DEFAULT_CACHE_MAX_BYTES",
     "Entry",
     "area_dir",
+    "cache_bytes",
     "cache_max_bytes",
     "clear",
     "command",
     "entries",
     "evict",
+    "nearly_full",
     "migrate_dir",
     "state_root",
     "usage",
@@ -194,6 +196,34 @@ def usage() -> dict[str, dict[str, object]]:
     return report
 
 
+#: The share of the limit from which :func:`nearly_full` speaks up.
+NEARLY_FULL = 0.8
+
+
+def cache_bytes(report: dict[str, dict[str, object]] | None = None) -> int:
+    """Bytes the bounded ``cache/`` areas hold now (*report*: a
+    :func:`usage` result already in hand)."""
+    report = usage() if report is None else report
+    return sum(int(str(report[area]["bytes"])) for area in CACHE_AREAS)
+
+
+def nearly_full(used: int | None = None, limit: int | None = None) -> str | None:
+    """A sentence to show the user when the bounded caches hold
+    :data:`NEARLY_FULL` of their limit or more, else None. Past the limit
+    the least recently used checkouts' stored facts are dropped, and the
+    next question about them parses everything again."""
+    used = cache_bytes() if used is None else used
+    limit = cache_max_bytes() if limit is None else limit
+    if limit <= 0 or used < NEARLY_FULL * limit:
+        return None
+    return (
+        f"lucille's stored facts take {_size(used)} of the {_size(limit)} they "
+        "may (the least recently used checkouts' go first when it is full, "
+        f"and are then parsed again); set {CACHE_MAX_ENV} to a larger number "
+        "of bytes, or free room with `lu cache clear`"
+    )
+
+
 def _remove(entry: Entry) -> bool:
     """Delete *entry* (a directory is emptied, and kept); False when any
     part of it could not be removed."""
@@ -299,6 +329,7 @@ def _info(args: argparse.Namespace) -> int:
                 {
                     "root": str(state_root()),
                     "cache_max_bytes": cache_max_bytes(),
+                    "cache_bytes": cache_bytes(report),
                     "areas": report,
                 },
                 indent=2,
@@ -313,7 +344,13 @@ def _info(args: argparse.Namespace) -> int:
             f"{row['entries']:>4} entr{'y' if row['entries'] == 1 else 'ies'}  "
             f"{row['path']}"
         )
-    print(f"cache limit: {_size(cache_max_bytes())} (cache/ areas, {CACHE_MAX_ENV})")
+    limit, used = cache_max_bytes(), cache_bytes(report)
+    print(f"cache limit: {_size(limit)} (cache/ areas, {CACHE_MAX_ENV})")
+    share = f", {100 * used // limit}%" if limit else ""
+    print(f"cache in use: {_size(used)}{share}")
+    warning = nearly_full(used, limit)
+    if warning:
+        print(f"warning: {warning}")
     return 0
 
 

@@ -853,7 +853,7 @@ class TestPerFileRowsIssue57:
         facts_store.facts(heavy=True)
         for blob in rows(cache).values():
             assert blob is not None
-            facts = pickle.loads(blob)
+            facts = facts_module._unpack(blob)
             assert not facts.heavy
             assert facts.statements == []
 
@@ -1216,7 +1216,6 @@ class TestRestartFromCache:
     def test_the_core_cache_holds_no_heavy_fields(
         self, shop: Path, tmp_path: Path
     ) -> None:
-        import pickle
 
         cache = tmp_path / "cache"
         make_tools_3(shop, workers=1, cache_dir=cache).where_from(
@@ -1226,7 +1225,7 @@ class TestRestartFromCache:
         with sqlite3.connect(db_file) as db:
             cores = [row[0] for row in db.execute("SELECT core FROM facts")]
         assert cores
-        for facts in map(pickle.loads, cores):
+        for facts in map(facts_module._unpack, cores):
             assert not facts.heavy
             assert all(getattr(facts, name) == [] for name in HEAVY_FIELDS)
 
@@ -1263,3 +1262,15 @@ class TestWarmIndexes:
             warm_indexes(workspace).join(timeout=120)
         assert workspace.built_index("programs") is None
         assert workspace.built_index("jcl") is not None
+
+
+def test_rows_are_compressed_and_bare_pickles_still_load() -> None:
+    """A row is a compressed pickle (a 5,000-program checkout's facts were
+    1.7 GiB of the 2 GiB cache limit); one written before that is read as
+    it is, so an upgrade does not start from an empty store."""
+    value = {"key": "k", "rows": [("WS-AMOUNT", ["src/PAYROLL.cbl", 120])] * 400}
+    packed = facts_module._pack(value)
+    bare = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+    assert len(packed) < len(bare) // 4
+    assert facts_module._unpack(packed) == value
+    assert facts_module._unpack(bare) == value

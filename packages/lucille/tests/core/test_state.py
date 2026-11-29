@@ -192,6 +192,28 @@ class TestCommand:
         assert f"lucille state: {root}" in out
         assert "2.0 KiB" in out and "1 entry" in out and "0 entries" in out
         assert "cache limit: 2.0 GiB" in out
+        assert "cache in use: " in out and "warning" not in out
+
+    def test_info_warns_when_the_caches_near_their_limit(
+        self,
+        root: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        facts = state.area_dir("facts")
+        facts.mkdir(parents=True, exist_ok=True)
+        (facts / "facts-big.sqlite").write_bytes(b"x" * 900)
+        monkeypatch.setenv(state.CACHE_MAX_ENV, "1000")
+        assert state.cache_bytes() >= 900
+        assert state.command(["info"]) == 0
+        out = capsys.readouterr().out
+        assert "cache in use: " in out and "%" in out
+        assert "warning: lucille's stored facts take" in out
+        assert state.CACHE_MAX_ENV in out and "lu cache clear" in out
+        # Under four fifths of the limit, and with no limit, it says nothing.
+        assert state.nearly_full(799, 1000) is None
+        assert state.nearly_full(800, 1000) is not None
+        assert state.nearly_full(10**12, 0) is None
 
     def test_info_json(self, root: Path, capsys: pytest.CaptureFixture[str]) -> None:
         assert state.command(["info", "--json"]) == 0

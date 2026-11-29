@@ -371,6 +371,16 @@ and that READs the DD (`reads_dd`), each run labelled with its job and
 step: every job using the dataset, with no "declared in N programs" spread.
 `final_datasets()`: reached
 datasets nothing reads or copies further. CLI `reach`, MCP `value_reach`.
+`to_text` gives the answer first: "Datasets reached" (the final ones
+before the ones a later step reads), then "How, program by program" with
+each run's evidence, then problems and caveats, so a reader that keeps
+only the head (an agent hook's capped output) keeps the answer.
+A `programs` mapping with a true `loads_on_demand` attribute is read one
+program at a time and never copied (`_by_program_id`): the CLI's
+`_ReachPrograms` (`cli/commands/lineage.py`) parses a file when the flow
+first asks for its program, so `reach --dataset` / `--program` in a
+checkout of thousands of programs parses the handful the flow reaches
+(15 s -> 1.5 s under 500 programs, parser-eval 2026-11-29).
 Checked against GnuCOBOL runs (`tests/cobol/samples/value_reach`, and the
 parser-eval lineage tasks: 8 of 8 exact, 3 to 5 fields, where `field-impact`
 lists 8 or 9 of the 9; on parser-eval's realistic job streams -- COMP-3,

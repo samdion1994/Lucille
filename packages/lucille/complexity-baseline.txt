@@ -115,7 +115,7 @@ src/lucille/cobol/analysis/value_reach.py::_Pass._unroll 13
 src/lucille/cobol/analysis/value_reach.py::_Storage._index_files 15
 src/lucille/cobol/analysis/value_reach.py::_Storage._place 13
 src/lucille/cobol/analysis/value_reach.py::_scan_refs 20
-src/lucille/cobol/analysis/value_reach_jobs.py::reach_across_jobs 26
+src/lucille/cobol/analysis/value_reach_jobs.py::reach_across_jobs 25
 src/lucille/cobol/analysis/value_tracker.py::DynamicCallAnalyzer._literal_group_slices 14
 src/lucille/cobol/analysis/value_tracker.py::DynamicCallAnalyzer._mark_externally_supplied 15
 src/lucille/cobol/analysis/value_tracker.py::DynamicCallAnalyzer._mark_untracked_writes 21
@@ -254,7 +254,6 @@ src/lucille/mock/analysis/row_stops.py::row_fields 15
 src/lucille/mock/analysis/row_stops.py::written_words 13
 src/lucille/mock/analysis/sql_whenever.py::whenever_can_fire 15
 src/lucille/mock/cli/commands/affected.py::_affected 13
-src/lucille/mock/cli/commands/app.py::_cmd_app_diff 14
 src/lucille/mock/cli/commands/collect.py::_cmd_collect 18
 src/lucille/mock/cli/commands/debug.py::_cmd_debug 14
 src/lucille/mock/cli/commands/export.py::_cmd_export 13
@@ -289,7 +288,6 @@ src/lucille/mock/jobstream/app.py::discover 15
 src/lucille/mock/jobstream/app.py::map_application 30
 src/lucille/mock/jobstream/app.py::run_application 15
 src/lucille/mock/jobstream/app.py::write_app_toml 14
-src/lucille/mock/jobstream/app_diff.py::app_diff 13
 src/lucille/mock/jobstream/conditions.py::_IfParser.atom 15
 src/lucille/mock/jobstream/idcams.py::Idcams._repro 14
 src/lucille/mock/jobstream/runner.py::JobRun._carry 13

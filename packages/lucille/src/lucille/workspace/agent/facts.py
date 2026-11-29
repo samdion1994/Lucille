@@ -48,6 +48,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -668,7 +669,7 @@ class FactsStore:
                     return
                 facts: dict[str, FileFacts] = {}
                 for path, blob in db.execute("SELECT path, core FROM facts"):
-                    held = pickle.loads(blob)  # noqa: S301 -- our own cache dir
+                    held = _unpack(blob)
                     if isinstance(held, FileFacts):
                         facts[path] = held
         except sqlite3.OperationalError as exc:
@@ -698,7 +699,7 @@ class FactsStore:
                     ).fetchone()
                     if row is None or row[0] is None:
                         continue
-                    held = pickle.loads(row[0])  # noqa: S301 -- our own cache dir
+                    held = _unpack(row[0])
                     if self._put_heavy(self._facts[path], held):
                         missing.discard(path)
         except Exception as exc:  # noqa: BLE001 -- a bad row is no row
@@ -813,7 +814,7 @@ class FactsStore:
             scope_rows=None,
             heavy=False,
         )
-        dumps = functools.partial(pickle.dumps, protocol=pickle.HIGHEST_PROTOCOL)
+        dumps = _pack
         stamped: dict[str, Any] = {"key": self._key, "stamps": facts.stamps}
         heavy = None
         if facts.heavy:
@@ -847,7 +848,7 @@ class FactsStore:
                 ).fetchone()
             if row is None or row[0] is None:
                 return None
-            held = pickle.loads(row[0])  # noqa: S301 -- our own cache dir
+            held = _unpack(row[0])
         except Exception as exc:  # noqa: BLE001 -- a bad row is no row
             log.warning("field references in %s unreadable: %s", cache, exc)
             return None
@@ -1238,3 +1239,25 @@ def surveyed(
         for caveat in facts.caveats:
             survey.note(facts.display, caveat)
     return all_facts
+
+
+#: First byte of a zlib stream at the level :func:`_pack` writes; a pickle
+#: (protocol 2 and later) starts with 0x80, so the two cannot be mixed up.
+_ZLIB_LEAD = b"\x78"
+
+
+def _pack(value: Any) -> bytes:
+    """*value* pickled and compressed, as a row of the facts database
+    holds it. The rows are mostly repeated names and paths: compressed they
+    take about a sixth of the room (a 5,000-program checkout's facts were
+    1.7 GiB of the 2 GiB the per-user caches may use), for a few
+    milliseconds a file."""
+    return zlib.compress(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL), 1)
+
+
+def _unpack(blob: bytes) -> Any:
+    """What :func:`_pack` kept; a row written before rows were compressed
+    (a bare pickle) is read as it is."""
+    if blob[:1] == _ZLIB_LEAD:
+        blob = zlib.decompress(blob)
+    return pickle.loads(blob)  # noqa: S301 -- our own cache dir

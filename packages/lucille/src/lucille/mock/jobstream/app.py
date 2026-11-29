@@ -337,6 +337,14 @@ def _looks_like_jcl(path: Path) -> bool:
         return False
 
 
+def _only(job_files: list[Path], only_jobs: list[Path] | None) -> list[Path]:
+    """*job_files*, or those of them *only_jobs* names."""
+    if only_jobs is None:
+        return job_files
+    wanted = {p.resolve() for p in only_jobs}
+    return [p for p in job_files if p.resolve() in wanted]
+
+
 def map_application(
     root: Path,
     *,
@@ -352,6 +360,7 @@ def map_application(
     scenario_inputs: bool = True,
     probes: bool = True,
     order: list[str] | None = None,
+    only_jobs: list[Path] | None = None,
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `command` is the lu mock CLI, run in-process to generate each
@@ -360,7 +369,10 @@ def map_application(
     the inputs folder yet is written there from lucille cobol's fixture
     scenarios for the program that reads it first (`write_scenario_inputs`).
     With `probes` (and `command`), each program that reads a dataset made
-    inside the module gets probe records for it (`write_probes`)."""
+    inside the module gets probe records for it (`write_probes`).
+    `only_jobs` keeps only these JCL members of the jobs found (`app diff`
+    maps the jobs a change reaches; `app_reach`): the folders are still
+    the whole checkout's."""
     from lucille.cobol.api import parse_jcl
 
     root = root.resolve()
@@ -381,6 +393,7 @@ def map_application(
             if d.resolve() != root and d.resolve().is_relative_to(root)
         ],
     )
+    job_files = _only(job_files, only_jobs)
     app = AppMap(
         root=root,
         name=root.name,

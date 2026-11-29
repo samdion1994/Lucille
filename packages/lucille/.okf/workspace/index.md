@@ -79,7 +79,21 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   under `$ lu jcl analyze lineage <dir> ...`. A name no job uses gives nothing.
 * `ask --hook` reads `{prompt, cwd}` and prints `HOOK_PREAMBLE` + the answer
   as `additionalContext`; any exception is printed to stderr and the hook
-  exits 0, so a prompt is never blocked. The plugin runs it from
+  exits 0, so a prompt is never blocked. It has a time budget
+  (`ASK_HOOK_BUDGET`, 60 s; `LUCILLE_HOOK_BUDGET` seconds, `0`/`off` none;
+  `lucille.core.hook_budget`): each planned command gets the time left as
+  its timeout (`run_command(timeout=)`, status `TIMED_OUT`), and one it
+  does not cover is printed as `$ command` + "(not finished: ... Run it
+  yourself and wait for it ...)" (`_unfinished`) instead of being waited
+  for until Claude Code's 180 s limit drops the hook without a word. By
+  hand (`lu ask QUESTION`) there is no budget, only `COMMAND_TIMEOUT`
+  (300 s) per command.
+* The JCL lineage answer lists only the job dependencies that lead to or
+  from the jobs using the named datasets, through any number of jobs
+  (`_related_dependencies`), and counts the rest in one line.
+* `lu init`'s warm-up line carries `state.nearly_full()`'s warning when
+  the stored facts take four fifths of the cache limit or more. Tests:
+  `tests/workspace/cli/test_ask_budget.py`. The plugin runs it from
   `ai/plugins/cobol/hooks/ask-prompt.sh` (UserPromptSubmit; `COBOL_ASK_HOOK=off` turns it off;
   uvx fallback like `check-edit.sh`, but silent when neither is found).
 * `init` renders cobol's `QUESTIONS_HELP` (`lucille.cobol.api`) with the checkout's program and JCL

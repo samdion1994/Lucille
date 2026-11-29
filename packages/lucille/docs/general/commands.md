@@ -6,7 +6,7 @@ Commands that work on any language or on the project as a whole.
 
 ## `lu init`
 
-Sets a checkout up so lucille runs for an AI assistant. It writes `AGENTS.md` and `CLAUDE.md` that point the assistant at the right lucille commands, and adds four Claude Code hooks to `.claude/settings.json`: `lu ask` and `lu mock app diff` run before a prompt, `lu cobol check edits` and `lu mock affected` after an edit, and the assistant starts from their output. Rerunning it adds nothing twice. `--no-hooks` leaves the settings file alone, and `--dry-run` shows what it would write.
+Sets a checkout up so lucille runs for an AI assistant. It writes `AGENTS.md` and `CLAUDE.md` that point the assistant at the right lucille commands, and adds four Claude Code hooks to `.claude/settings.json`: `lu ask` and `lu mock app diff` run before a prompt, `lu cobol check edits` and `lu mock affected` after an edit, and the assistant starts from their output. A prompt hook that cannot answer within its time budget (60 seconds for `lu ask`, 120 for `lu mock app diff`; `LUCILLE_HOOK_BUDGET` sets another number of seconds) says so and names the command to run, so the prompt is not held for nothing. Rerunning it adds nothing twice. `--no-hooks` leaves the settings file alone, and `--dry-run` shows what it would write.
 
 ```bash
 lu init --root examples/mock/custprog --dry-run

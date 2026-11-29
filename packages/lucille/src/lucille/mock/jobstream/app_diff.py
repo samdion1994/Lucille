@@ -15,6 +15,11 @@ without it, run with it) as one command that never touches the work tree:
 
 The datasets the second run names as different are the answer. A job that
 did not run in either tree is reported, never guessed.
+
+Only the jobs the change can reach are mapped and run (:mod:`.app_reach`):
+a job that runs, copies or names no changed member and shares no dataset
+with one that does writes the same bytes in both runs. ``--all-jobs`` runs
+every job.
 """
 
 from __future__ import annotations
@@ -61,7 +66,12 @@ class AppDiff:
     restored: dict[str, str] = field(default_factory=dict)
     #: steps or jobs that did not run, so the answer may be incomplete
     gaps: list[str] = field(default_factory=list)
+    #: the jobs that ran, in order
     order: list[str] = field(default_factory=list)
+    #: jobs of the module, when only the ones the change reaches ran (else 0)
+    jobs_total: int = 0
+    #: no job runs, copies or names a changed member: nothing was run
+    unreached: bool = False
     problem: str | None = None
     report: dict[str, Any] | None = None
 
@@ -75,6 +85,8 @@ class AppDiff:
             "restored": self.restored,
             "gaps": self.gaps,
             "order": self.order,
+            "jobs_total": self.jobs_total or len(self.order),
+            "unreached": self.unreached,
             "problem": self.problem,
         }
 
@@ -277,16 +289,11 @@ def app_diff(
     work_dir: Path | None = None,
     keep: bool = False,
     progress: Callable[[str], None] | None = None,
+    all_jobs: bool = False,
 ) -> AppDiff:
     """Run the module at *base* and with the work tree's changes; see the
-    module docstring."""
-    from lucille.mock.jobstream.app import (
-        load_app_toml,
-        map_application,
-        run_application,
-        write_app_toml,
-    )
-
+    module docstring. Only the jobs the change can reach run
+    (:mod:`.app_reach`), unless *all_jobs*."""
     root = root.resolve()
     result = AppDiff(root=root, base=base)
     top = git_top(root)
@@ -303,72 +310,9 @@ def app_diff(
         return result
     scratch = Path(tempfile.mkdtemp(prefix="lucille-mock-app-diff-", dir=work_dir))
     try:
-        new_top, base_top = scratch / "new", scratch / "base"
-        shutil.copytree(top, new_top, symlinks=True)
-        new_root = new_top / root.relative_to(top)
-        app_toml = new_root / "app.toml"
-        if not app_toml.is_file():
-            if progress is not None:
-                progress("mapping the module (app init) with the change in place")
-            app = map_application(
-                new_root,
-                inputs_dir=Path(_inputs_folder(new_root, inputs)),
-                command=command,
-                order=list(order or []),
-            )
-            if not app.jobs:
-                result.problem = f"no JCL job under {root}"
-                return result
-            write_app_toml(app, app_toml)
-        shutil.copytree(new_top, base_top, symlinks=True)
-        base_root = base_top / root.relative_to(top)
-        mapped = load_app_toml(app_toml)
-        survivors = [app_toml, mapped.resolve(mapped.inputs_dir)]
-        failure = restore_base(
-            base_top,
-            base,
-            [
-                base_root / p.resolve().relative_to(new_root.resolve())
-                for p in survivors
-                if p.resolve().is_relative_to(new_root.resolve())
-            ],
-        )
-        if failure is not None:
-            result.problem = failure
-            return result
-        if progress is not None:
-            progress(f"recording the module at {base}")
-        base_app = load_app_toml(base_root / "app.toml")
-        recorded = run_application(
-            base_app,
-            record=True,
-            command=command,
-            work_dir=scratch,
-            progress=progress,
-        )
-        base_gaps = report_gaps(recorded)
-        new_app = load_app_toml(app_toml)
-        result.order = list(new_app.order) or [j.name for j in new_app.jobs]
-        expected = new_app.resolve(new_app.expected_dir)
-        if expected.exists():
-            shutil.rmtree(expected)
-        recording = base_app.resolve(base_app.expected_dir)
-        if recording.is_dir():
-            shutil.copytree(recording, expected)
-        if progress is not None:
-            progress("running the module with the change")
-        compared = run_application(
-            new_app, command=command, work_dir=scratch, progress=progress
-        )
-        result.report = compared
-        new_gaps = report_gaps(compared)
-        result.gaps = [
-            *(f"in both runs: {g}" for g in base_gaps if g in new_gaps),
-            *(f"at {base} only: {g}" for g in base_gaps if g not in new_gaps),
-            *(f"with the change only: {g}" for g in new_gaps if g not in base_gaps),
-        ]
-        result.differs, result.details = differing_datasets(compared)
-        result.restored = restored_datasets(compared)
+        run = _Run(result, top, scratch, command, progress)
+        if _map_new_tree(run, inputs, list(order or []), all_jobs):
+            _run_both(run)
         return result
     finally:
         if keep:
@@ -377,34 +321,239 @@ def app_diff(
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def format_app_diff(diff: AppDiff) -> str:
+@dataclass
+class _Run:
+    """One `app diff`: where its two trees are and what it was asked."""
+
+    result: AppDiff
+    top: Path
+    scratch: Path
+    command: Callable[[list[str]], int] | None
+    progress: Callable[[str], None] | None
+    #: The jobs to run when the checkout's own app.toml maps more of them.
+    only: list[str] | None = None
+
+    @property
+    def new_top(self) -> Path:
+        return self.scratch / "new"
+
+    @property
+    def new_root(self) -> Path:
+        return self.new_top / self.result.root.relative_to(self.top)
+
+    def say(self, text: str) -> None:
+        if self.progress is not None:
+            self.progress(text)
+
+
+def _map_new_tree(
+    run: _Run, inputs: str | None, order: list[str], all_jobs: bool
+) -> bool:
+    """Copy the work tree to ``new/`` and make sure it holds an ``app.toml``
+    of the jobs to run. False when there is nothing to run: the result says
+    why (a problem, or a change no job reaches)."""
+    from lucille.mock.jobstream.app import (
+        load_app_toml,
+        map_application,
+        write_app_toml,
+    )
+    from lucille.mock.jobstream.app_reach import reached_jobs
+
+    result, new_root = run.result, run.new_root
+    shutil.copytree(run.top, run.new_top, symlinks=True)
+    changed = [run.new_top / name for name in result.changed_files]
+    app_toml = new_root / "app.toml"
+    if app_toml.is_file():
+        reach = None if all_jobs else reached_jobs(load_app_toml(app_toml), changed)
+        if reach is not None:
+            result.jobs_total, run.only = reach.total, reach.jobs
+        return reach is None or bool(reach.jobs) or _unreached(result)
+    folder = Path(_inputs_folder(new_root, inputs))
+    only_jobs = None
+    if not all_jobs:
+        light = map_application(new_root, inputs_dir=folder, order=order)
+        reach = reached_jobs(light, changed) if light.jobs else None
+        if reach is not None:
+            result.jobs_total = reach.total
+            kept = set(reach.jobs)
+            if order:
+                order = [name for name in order if name.upper() in kept]
+                kept = kept if order else set()
+            if not kept:
+                return _unreached(result)
+            only_jobs = [job.jcl for job in light.jobs if job.name in kept]
+    run.say("mapping the module (app init) with the change in place")
+    app = map_application(
+        new_root,
+        inputs_dir=folder,
+        command=run.command,
+        order=order,
+        only_jobs=only_jobs,
+    )
+    if not app.jobs:
+        result.problem = f"no JCL job under {result.root}"
+        return False
+    write_app_toml(app, app_toml)
+    return True
+
+
+def _unreached(result: AppDiff) -> bool:
+    result.unreached = True
+    return False
+
+
+def _run_both(run: _Run) -> None:
+    """Record the module at the base in ``base/``, run it with the change
+    in ``new/`` against that recording, and read the answer off the second
+    run's report."""
+    from lucille.mock.jobstream.app import load_app_toml, run_application
+
+    result, new_root, scratch = run.result, run.new_root, run.scratch
+    base, base_top = result.base, scratch / "base"
+    app_toml = new_root / "app.toml"
+    shutil.copytree(run.new_top, base_top, symlinks=True)
+    base_root = base_top / result.root.relative_to(run.top)
+    mapped = load_app_toml(app_toml)
+    survivors = [app_toml, mapped.resolve(mapped.inputs_dir)]
+    failure = restore_base(
+        base_top,
+        base,
+        [
+            base_root / p.resolve().relative_to(new_root.resolve())
+            for p in survivors
+            if p.resolve().is_relative_to(new_root.resolve())
+        ],
+    )
+    if failure is not None:
+        result.problem = failure
+        return
+    run.say(f"recording the module at {base}")
+    base_app = load_app_toml(base_root / "app.toml")
+    recorded = run_application(
+        base_app,
+        record=True,
+        command=run.command,
+        work_dir=scratch,
+        only=run.only,
+        progress=run.progress,
+    )
+    base_gaps = report_gaps(recorded)
+    new_app = load_app_toml(app_toml)
+    _share_generated_inputs(base_app, new_app)
+    result.order = [
+        name
+        for name in (list(new_app.order) or [j.name for j in new_app.jobs])
+        if run.only is None or name in run.only
+    ]
+    expected = new_app.resolve(new_app.expected_dir)
+    if expected.exists():
+        shutil.rmtree(expected)
+    recording = base_app.resolve(base_app.expected_dir)
+    if recording.is_dir():
+        shutil.copytree(recording, expected)
+    run.say("running the module with the change")
+    compared = run_application(
+        new_app,
+        command=run.command,
+        work_dir=scratch,
+        only=run.only,
+        progress=run.progress,
+    )
+    result.report = compared
+    new_gaps = report_gaps(compared)
+    result.gaps = [
+        *(f"in both runs: {g}" for g in base_gaps if g in new_gaps),
+        *(f"at {base} only: {g}" for g in base_gaps if g not in new_gaps),
+        *(f"with the change only: {g}" for g in new_gaps if g not in base_gaps),
+    ]
+    result.differs, result.details = differing_datasets(compared)
+    result.restored = restored_datasets(compared)
+
+
+def _share_generated_inputs(base_app: Any, new_app: Any) -> None:
+    """Give the changed tree the outside datasets the recording run had to
+    generate (placeholder lines for a dataset no file was given for). Both
+    runs must read the same inputs: without this the second run finds the
+    dataset missing, its step gaps, and what the job writes is reported as
+    different although the change never touched it."""
+    made = base_app.resolve(base_app.inputs_dir)
+    wanted = new_app.resolve(new_app.inputs_dir)
+    if not made.is_dir():
+        return
+    for path in sorted(made.iterdir()):
+        if path.is_file() and not (wanted / path.name).exists():
+            wanted.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, wanted / path.name)
+
+
+#: Lines of one list a hook's answer keeps (the command prints them all).
+HOOK_LIST_LINES = 15
+
+
+def _listed(lines: list[str], limit: int | None) -> list[str]:
+    if limit is None or len(lines) <= limit:
+        return lines
+    more = len(lines) - limit
+    return [*lines[:limit], f"  ... and {more} more (lu mock app diff lists them)"]
+
+
+def _how_it_ran(diff: AppDiff) -> str:
+    """One sentence: which jobs ran, of how many, and why not the rest."""
+    ran = len(diff.order)
+    files = ", ".join(diff.changed_files)
+    if diff.jobs_total > ran:
+        return (
+            f"Ran {ran} of {diff.jobs_total} jobs at {diff.base} and with the "
+            f"change to {files}, in this order: {', '.join(diff.order)}. The "
+            f"other {diff.jobs_total - ran} neither run, copy nor name a changed "
+            "member and share no dataset with a job that does, so they write "
+            "the same with and without the change (--all-jobs runs them too)."
+        )
+    return (
+        f"Ran the module at {diff.base} and with the change to {files} "
+        f"(jobs in order: {', '.join(diff.order)})."
+    )
+
+
+def format_app_diff(diff: AppDiff, *, list_lines: int | None = None) -> str:
+    """The answer first (the datasets that differ), then how the module was
+    run, then the steps that did not run. *list_lines* cuts each of the
+    lists after the answer (a hook's output is capped; the answer is not
+    cut)."""
     if diff.problem:
         return f"lu mock app diff: {diff.problem}"
-    lines = [
-        f"lu mock app diff: ran the module at {diff.base} and with the change "
-        f"to {', '.join(diff.changed_files)} (jobs in order: {', '.join(diff.order)})."
-    ]
+    if diff.unreached:
+        return (
+            "lu mock app diff: No catalogued dataset comes out different: none "
+            f"of the {diff.jobs_total} jobs runs, copies or names a changed "
+            f"member ({', '.join(diff.changed_files)}), so no job was run. "
+            "`lu mock app diff --all-jobs` runs every job anyway."
+        )
     if diff.differs:
         count = len(diff.differs)
-        lines.append(
-            f"{count} catalogued dataset{'s come' if count > 1 else ' comes'} "
-            "out different:"
-        )
+        lines = [
+            f"lu mock app diff: {count} catalogued "
+            f"dataset{'s come' if count > 1 else ' comes'} out different:"
+        ]
         lines += [f"  {name} ({diff.details[name]})" for name in diff.differs]
     else:
-        lines.append("No catalogued dataset comes out different.")
+        lines = ["lu mock app diff: No catalogued dataset comes out different."]
     if diff.restored:
         lines.append(
             "Not in that list, because a later job writes them back as they were "
             "without the change:"
         )
-        lines += [f"  {name} ({how})" for name, how in sorted(diff.restored.items())]
+        lines += _listed(
+            [f"  {name} ({how})" for name, how in sorted(diff.restored.items())],
+            list_lines,
+        )
+    lines.append(_how_it_ran(diff))
     if diff.gaps:
         lines.append(
             "Steps that did not run (one that failed in both runs failed the same "
             "way with and without the change):"
         )
-        lines += [f"  {gap}" for gap in diff.gaps]
+        lines += _listed([f"  {gap}" for gap in diff.gaps], list_lines)
     return "\n".join(lines)
 
 

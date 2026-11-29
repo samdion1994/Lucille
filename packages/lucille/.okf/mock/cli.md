@@ -2555,6 +2555,41 @@ keeps its base name in `differs` whatever a later generation does; `gaps`
 = steps with status gap/abended/failed, tagged "in both runs" / "at BASE
 only" / "with the change only".
 
+Only the jobs the change can reach run (`jobstream/app_reach.py`,
+`reached_jobs`), unless `--all-jobs`. Two closures, both wider than the
+truth: by name (`reached_members`: a member is reached when it is a
+changed file or its upper-cased text spells, as a whole word, the file
+name, stem or PROGRAM-ID of a reached member, which covers COPY, CALL
+'X', EXEC PGM=, EXEC PROC and a member named on a DD with no parse; a job
+is reached when its JCL member is), then by dataset (`dataset_closure`:
+down to every job that reads or writes a dataset a reached job writes,
+`LIB(MEMBER)` as `LIB`; then up `AppJob.after`, so the kept jobs find
+their inputs). With no `app.toml` the module is mapped twice: once
+without mocks to find the jobs (`map_application(command=None)`), then
+with them for the kept jobs only (`only_jobs=`, the folders still the
+whole checkout's); with one, `run_application(only=)`. A given order is
+kept among the reached jobs. A change to `app.toml` or a file of the
+inputs folder reaches every job (`reached_jobs` returns None); a change
+no job reaches runs nothing (`AppDiff.unreached`, the text says so and
+names `--all-jobs`). What it cannot see: a program name built at run time
+whose literal appears nowhere. `AppDiff.jobs_total` (JSON `jobs_total`)
+is the module's job count, `order` the jobs that ran. Measured
+(parser-eval, 2026-11-29, 4 CPUs): hard module under 500 programs 400 s
+-> 22 s (1 of 168 jobs); the 36 change questions at base size give the
+same datasets with and without `--all-jobs`.
+
+`_share_generated_inputs`: the recording run generates placeholder lines
+for an outside dataset with no file; those files are copied into the
+changed tree before the compare run. Without it the second run found the
+dataset missing, its step gapped, and the job's outputs were reported as
+different for any change (CardDemo: INTRDRJ1/2's FTP datasets).
+
+`format_app_diff` prints the answer first (the datasets that differ),
+then the restored ones, then one sentence on what ran ("Ran 3 of 290 jobs
+... in this order"), then the steps that did not run; `list_lines=` (the
+hook: `HOOK_LIST_LINES`, 15) cuts each list after the answer, never the
+answer.
+
 `--hook` (the cobol-testing plugin's `UserPromptSubmit` entry in
 `plugin_hooks/hooks.json`, timeout 600): silent unless the prompt matches
 `asks_about_datasets` (dataset / DSN), `git diff --name-only BASE` lists a
@@ -2563,7 +2598,12 @@ member (`job_members`). `order_from_text`: the longest comma-separated
 list (3+ names, capitals) of job names in the prompt is the order. Cache:
 `$(git rev-parse --absolute-git-dir)/mockymock/app-diff.json`, keyed by
 `change_fingerprint` (base commit, diff, order). Any exception exits 0 with
-nothing printed. On parser-eval's 12 CardDemo module tasks the hook alone,
+nothing printed. Budget (`_app_diff_hook`, `lucille.core.hook_budget`):
+after `DIFF_HOOK_BUDGET` (120 s; `LUCILLE_HOOK_BUDGET` seconds, `0`/`off`
+none) a timer thread prints `_out_of_time` as the hook's context ("not
+finished after N s ... run it yourself and wait: `lu mock app diff
+[--order ...]`"), removes the hook's scratch folder and ends the process
+with 0, so the prompt is not held to the 600 s limit for nothing. On parser-eval's 12 CardDemo module tasks the hook alone,
 fed the task prompt, is 12/12 exact at about 27 s a task; without the
 prompt's job order (dependency order) it is 7/12.
 

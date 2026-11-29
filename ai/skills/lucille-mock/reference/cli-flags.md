@@ -847,8 +847,12 @@ uses the checkout's own `app.toml`), checks the base revision's tracked
 files out in a second copy (`app.toml` and the generated inputs are
 untracked, so both runs read the same ones), records there and compares
 the changed copy against it. It prints each catalogued dataset that
-differs (a GDG by its base name) and every step that did not run, marked
-as failing in both runs or in one. A dataset differs when the last job
+differs (a GDG by its base name) first, then which jobs it ran, then every
+step that did not run, marked as failing in both runs or in one. It runs
+only the jobs the change can reach: the ones that run, copy or name a
+changed member, the jobs that share a dataset one of those writes, and
+the jobs that feed them. In a checkout of hundreds of jobs that is
+usually a handful; `--all-jobs` runs every job. A dataset differs when the last job
 that writes it leaves it different: one that a job changes and a later
 job writes back as it was is listed apart, as "not in that list" (JSON:
 `restored`). Exit 0 ran, 2 a problem (no git, no change, no job).
@@ -859,7 +863,10 @@ copybook or JCL member differs from HEAD, and hands Claude the result; a
 comma-separated list of three or more of the checkout's job names in the
 prompt (`A, B, C`) sets the run order. The answer is cached under the git
 dir by base commit, diff and order, so later prompts on the same change
-reuse it. `LUCILLE_MOCK_APP_DIFF_HOOK=off` turns it off.
+reuse it. `LUCILLE_MOCK_APP_DIFF_HOOK=off` turns it off. When the run is
+not finished after 120 seconds (`LUCILLE_HOOK_BUDGET` sets another number
+of seconds, `off` none) the hook says so and names the command to run,
+instead of holding the prompt.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -867,6 +874,7 @@ reuse it. `LUCILLE_MOCK_APP_DIFF_HOOK=off` turns it off.
 | `--base REF` | `HEAD` | The revision to compare with. |
 | `--inputs DIR` | first of `app/inputs`, `data`, `inputs` | The outside datasets, when there is no `app.toml`. |
 | `--order JOB,JOB,...` | dependency order | Run order, when there is no `app.toml` (repeatable). |
+| `--all-jobs` | off | Run every job, not only the jobs the change can reach. |
 | `--json` | off | Print the result as JSON. |
 | `--hook` | off | Read a UserPromptSubmit event on stdin; print `additionalContext` or nothing. |
 | `--work-dir DIR` / `--keep` | temp / off | Where the scratch copies go; keep them. |
@@ -946,7 +954,7 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `datasets` | no | `-o`, `--root`, `--src`, `--copybook-path`, `--proclib`, `--rows`, `--seed`, `--random`, `--force` |
 | `lu mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
 | `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--quiet` |
-| `app diff` | yes | `--base`, `--inputs`, `--order`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |
+| `app diff` | yes | `--base`, `--inputs`, `--order`, `--all-jobs`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |
 | `skills install` | no | `--project`, `--force`, `--skill` |
 | `skills plugin` | no | `--force` |
 | `skills mode` | no | `--set`, `--json` |

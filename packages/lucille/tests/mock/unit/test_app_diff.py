@@ -343,3 +343,51 @@ def test_app_diff_base_run_does_not_see_an_added_program(tmp_path, monkeypatch):
     with pytest.raises(Stop):
         app_diff(root, work_dir=tmp_path / "scratch")
     assert seen == {"new_program": False, "old_program": True, "inputs": True}
+
+
+def test_hook_out_of_time_names_the_command_to_run(tmp_path, monkeypatch, capsys):
+    """A run that outlasts the budget: the hook says so, with the command,
+    instead of holding the prompt (the timer thread ends the process; here
+    it is called directly)."""
+    import os
+
+    from lucille.core import hook_budget
+    from lucille.mock.cli.commands import app as app_command
+
+    root = _repo(tmp_path)
+    (root / "jcl" / "LOAD.jcl").write_text("//LOAD JOB (1),'X'\n//S1 EXEC PGM=A\n")
+    (root / "jcl" / "RPT.jcl").write_text("//RPT JOB (1),'X'\n//S1 EXEC PGM=A\n")
+    (root / "src" / "A.cbl").write_text("       IDENTIFICATION DIVISION.\n*> x\n")
+    started: list[Path] = []
+
+    def slow_app_diff(*_args, **kwargs):
+        # The scratch folder is the hook's own: the cleanup removes it.
+        assert kwargs["work_dir"].is_dir()
+        started.append(kwargs["work_dir"])
+        raise RuntimeError("still running")
+
+    expired: list[str] = []
+    real_start = hook_budget.HookBudget.start
+
+    def start(self, on_expire):
+        monkeypatch.setattr(os, "_exit", lambda code: expired.append(f"exit {code}"))
+        self._expire(on_expire)
+        self._done = False
+        real_start(self, lambda: None)
+
+    monkeypatch.setattr(hook_budget.HookBudget, "start", start)
+    monkeypatch.setattr("lucille.mock.jobstream.app_diff.app_diff", slow_app_diff)
+    monkeypatch.setenv("LUCILLE_HOOK_BUDGET", "7")
+    prompt = "The batch runs LOAD, POST, RPT. Which datasets come out different?"
+    out = _hook(monkeypatch, capsys, {"prompt": prompt, "cwd": str(root)})
+    text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert text.startswith("lu mock app diff: not finished after 7 s")
+    assert "`lu mock app diff --order LOAD,POST,RPT`" in text
+    assert expired == ["exit 0"]
+    assert app_command._out_of_time(120, []).count("`lu mock app diff`") == 1
+
+
+def test_hook_preamble_says_which_jobs_ran():
+    from lucille.mock.cli.commands.app import HOOK_PREAMBLE
+
+    assert "every job the uncommitted change can reach" in HOOK_PREAMBLE
