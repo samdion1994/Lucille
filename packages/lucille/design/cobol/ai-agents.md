@@ -438,6 +438,13 @@ repeat). The chart in the repository README draws this table.
 - Half or more of the added code is generated, and most of the real code is
   parser test programs, not applications.
 
+Setup: no separate `lu scan` was run. `lu init` ran once in each checkout
+before each question's clock started; it reads every program once and stores
+the facts (`--no-warm` skips that). This one-time cost is in neither the
+seconds nor the dollars above. It was about 4 minutes the first time at 5,000
+programs and about 5 seconds afterwards, measured on 2026-11-28 and not
+measured again on the 2026-11-29 code. The side without Lucille has no setup.
+
 Other limits of both screens: one repeat, one model, and questions that name
 fields and datasets exactly. Lucille on `PATH` alone, with no `lu init`,
 gained nothing in an earlier run: the agent rarely called it.
