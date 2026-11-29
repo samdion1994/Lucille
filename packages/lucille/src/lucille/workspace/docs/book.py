@@ -25,6 +25,9 @@ from lucille.scan import api as scan_api
 
 PROGRAM_KINDS = ("program", "exec")
 JOB_KIND = "job"
+#: The ``source_kind`` of the rows that are steps of a job.
+STEP_KINDS = ("job", "proc")
+_DATASET_USE = {"COBOL_DATASET_READS": "reads", "COBOL_DATASET_WRITES": "writes"}
 _UNSAFE = re.compile(r'[<>:"/\\|?*\s]')
 
 
@@ -50,6 +53,9 @@ class Link:
 
     source: int
     source_name: str
+    #: What in the source file the row is about: ``job`` or ``proc`` for a
+    #: step, ``transaction`` for a CSD definition, ``program``...
+    source_kind: str
     type: str
     target: str
     target_kind: str
@@ -66,6 +72,8 @@ class EntryPoint:
     kind: str
     name: str
     file_id: int | None
+    #: The programs it starts, by name.
+    programs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -73,6 +81,8 @@ class Book:
     """Everything the pages are written from (module doc)."""
 
     members: dict[int, Member] = field(default_factory=dict)
+    #: A job's steps are its ``executes`` rows about a job or PROC; the same
+    #: file may also define CICS transactions (in-stream DFHCSDUP input).
     out: dict[int, list[Link]] = field(default_factory=lambda: defaultdict(list))
     into: dict[int, list[Link]] = field(default_factory=lambda: defaultdict(list))
     summaries: dict[int, str] = field(default_factory=dict)
@@ -97,6 +107,35 @@ class Book:
     version: str = ""
     #: Paths changed or deleted since the scan, and which.
     stale: dict[str, str] = field(default_factory=dict)
+    #: The cross-reference pages being written (``data.md``, ``copybooks.md``),
+    #: so other pages link only to the ones that exist.
+    extra_pages: set[str] = field(default_factory=set)
+
+    def steps(self, file_id: int) -> list[Link]:
+        """The program each step of a job runs, in order."""
+        return [
+            link
+            for link in self.out[file_id]
+            if link.type == "executes" and link.source_kind in STEP_KINDS
+        ]
+
+    def dd_uses(self, job: Member) -> dict[tuple[str, str], set[str]]:
+        """``(step, DD)`` -> how the program a step of *job* runs uses the DD
+        (``reads``, ``writes``), where the scan matched the program's file
+        to the DD. It says more than the DISP: a file opened I-O under
+        DISP=SHR is written."""
+        found: dict[tuple[str, str], set[str]] = {}
+        for run in self.steps(job.id):
+            for link in self.out[run.target_id] if run.target_id else []:
+                how = _DATASET_USE.get(link.type)
+                if how is None or link.detail.get("jcl_file") != job.path:
+                    continue
+                key = (
+                    str(link.detail.get("step", "")),
+                    str(link.detail.get("dd_name", "")),
+                )
+                found.setdefault(key, set()).add(how)
+        return found
 
     def paged(self, folder: str) -> list[Member]:
         """The members with a page under *folder*, by name then path."""
@@ -155,13 +194,14 @@ def _load_members(con: sqlite3.Connection, book: Book) -> None:
 def _load_links(con: sqlite3.Connection, book: Book) -> None:
     for row in _rows(
         con,
-        "SELECT source_file_id, source_name, type, target_name, target_kind,"
+        "SELECT source_file_id, source_name, source_kind, type, target_name, target_kind,"
         " target_file_id, resolution, line, detail_json FROM connections"
         " ORDER BY id",
     ):
         link = Link(
             source=row["source_file_id"],
             source_name=row["source_name"],
+            source_kind=row["source_kind"],
             type=row["type"],
             target=row["target_name"],
             target_kind=row["target_kind"],
@@ -195,9 +235,15 @@ def _load_stored(con: sqlite3.Connection, book: Book) -> None:
 def _load_entry_points(con: sqlite3.Connection, book: Book) -> None:
     by_id = {}
     for row in _rows(
-        con, "SELECT id, kind, name, file_id FROM entry_points ORDER BY id"
+        con,
+        "SELECT id, kind, name, file_id, programs_json FROM entry_points ORDER BY id",
     ):
-        by_id[row["id"]] = EntryPoint(row["kind"], row["name"], row["file_id"])
+        by_id[row["id"]] = EntryPoint(
+            row["kind"],
+            row["name"],
+            row["file_id"],
+            json.loads(row["programs_json"] or "[]"),
+        )
     book.entry_points = list(by_id.values())
     for entry in book.entry_points:
         if entry.file_id is not None:

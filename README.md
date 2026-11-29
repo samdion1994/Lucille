@@ -48,6 +48,33 @@ Each page has every command with a short example, a sample input and its real ou
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).
 
+## Documentation
+
+`lu docs` writes a page for every program and job of a checkout, with diagrams, straight from the scan and without AI: what each one is for, what starts it, what it calls, the data it reads and writes, and its business rules.
+
+```bash
+lu scan . && lu docs
+```
+
+See [what it writes for AWS CardDemo](packages/lucille/examples/docs/carddemo/README.md), 46 programs and 46 jobs. This is the diagram on the page of its `INTCALC` job, which computes interest:
+
+```mermaid
+flowchart LR
+    n0["STEP15<br/>CBACT04C"]
+    n1[("AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS")]
+    n2[("AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS")]
+    n3[("AWS.M2.CARDDEMO.CARDXREF.VSAM.AIX.PATH")]
+    n4[("AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS")]
+    n5[("AWS.M2.CARDDEMO.DISCGRP.VSAM.KSDS")]
+    n6[("AWS.M2.CARDDEMO.SYSTRAN(+1)")]
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 <--> n4
+    n5 --> n0
+    n0 --> n6
+```
+
 ## Mocks
 
 Lucille's most involved feature: write and run COBOL unit tests with calls, files and SQL replaced by test data. It has its own docs, commands and examples.
