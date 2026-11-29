@@ -20,8 +20,7 @@ ORDER=CLOSEFIL,DEFGDGB,ACCTFILE,CARDFILE,XREFFILE,CUSTFILE,TRANFILE,TRANCATG
 ORDER=$ORDER,TRANTYPE,DISCGRP,TCATBALF,DUSRSECJ,POSTTRAN,INTCALC,TRANBKP
 ORDER=$ORDER,COMBTRAN,CREASTMT,TRANREPT,TRANIDX,OPENFIL
 
-rm -rf "$WORK/wd" "$WORK/inputs" "$WORK/expected" "$WORK/traces"
-mkdir -p "$WORK/wd" "$WORK/traces"   # --work-dir must exist
+rm -rf "$WORK/inputs" "$WORK/expected" "$WORK/trace"
 
 echo "1. entry points"
 (cd "$APP/.." && lu entry-points --db "$WORK/connections.db" --repo . | tail -1)
@@ -35,22 +34,10 @@ lu mock app init "$APP" --jcl "$APP/jcl" --src "$APP/cbl" \
 echo "3. CardDemo's sample data in place of generated inputs"
 "$PYTHON" "$HERE/prepare_data.py" "$APP" "$WORK/inputs"
 
-echo "4. run every job"
+echo "4. run every job and record what executed"
 lu mock app run "$WORK/app.toml" --record --json-report "$WORK/record.json" \
-  --work-dir "$WORK/wd" --keep -q | grep -E "^APP|^  job" || true
+  --trace "$WORK/trace" -q | grep -E "^APP|^  job|execution path" || true
 
-echo "5. trace each COBOL step from the suite the run kept"
-for cut in "$WORK"/wd/*/lucille-mock-job-*/steps/*/*.cut; do
-  program="$(basename "$cut" .cut)"
-  case_name="$(grep TESTCASE "$cut" | sed 's/.*"\(.*\)"/\1/')"
-  source="$(ls "$APP"/cbl/"$program".* | head -1)"
-  lu mock run "$source" --cut "$cut" --copybook-path "$APP/cpy" \
-    --case "$case_name" --trace-json "$WORK/traces/$program.trace.json" \
-    --branch-coverage "$WORK/traces/$program.coverage.json" \
-    > "$WORK/traces/$program.log" 2>&1 || true
-  grep "branch coverage" "$WORK/traces/$program.log" || true
-done
-
-echo "6. one readable path"
-"$PYTHON" "$HERE/path_summary.py" "$WORK" > "$WORK/path.md"
+echo "5. one readable path"
+"$PYTHON" "$HERE/path_summary.py" "$WORK/trace" > "$WORK/path.md"
 echo "wrote $WORK/path.md"

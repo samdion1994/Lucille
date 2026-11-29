@@ -3,7 +3,7 @@ type: Module
 title: CLI
 description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
-timestamp: 2026-11-26T12:00:00Z
+timestamp: 2026-11-29T12:00:00Z
 ---
 
 # Overview
@@ -2285,6 +2285,25 @@ tests jobs pass `--branch-coverage` (suite `coverage`, the whole document: its
 marked `"level": 2` with `--real-files` (suite `files`: the data and golden
 files the `.cut` names, base64) and run the manifest's `jobs` with
 `lu mock job --generate-inputs` (job `report` and `files`).
+
+**`--trace DIR` on `lu mock job` and `lu mock app run` (2026-11-29).**
+`JobOptions.trace_dir`: each COBOL step's `lu mock run` also gets
+`--case "step <NAME>" --trace-json DIR/<STEP>.<PROGRAM>.trace.json
+--branch-coverage DIR/<STEP>.<PROGRAM>.coverage.json` (`runner._trace_flags`;
+the step's suite has exactly one case, which `--trace-json` requires), and
+the step's result names the files it wrote (`StepResult.trace`, `.coverage`,
+in the job report too). The trace `run` also prints is cut from the step's
+log (`_without_trace`), which keeps its last 8,000 characters only.
+`app run --trace DIR` gives each job `DIR/<JOB>/` (`<JOB>.<n>` for a job run
+again, as `expected/` does) and writes `DIR/path.json`
+(`runner.write_execution_path`, `PATH_VERSION = 1`): every step of every job
+in the order it ran (`job`, `step`, `program`, `kind`, `status`, `rc`) with
+`trace` and `coverage` relative to DIR for the COBOL steps; the report's
+`execution_path` is that file and the console names it. `job --trace DIR`
+writes the same file for its one job. Utilities and stubs have no trace. A
+`--work-dir` that does not exist is now created (it was a traceback).
+Walk-through on AWS CardDemo: `docs/mock/whole-app.md`,
+`examples/mock/carddemo-whole-app/`.
 
 The job runner also takes, from `JobOptions` (2026-11-17, for `app run`):
 `carry` (a folder every surviving non-temporary dataset is written back to

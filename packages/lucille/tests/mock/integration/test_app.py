@@ -159,3 +159,30 @@ def test_probes_reach_a_guard_the_module_data_never_trips(tmp_path: Path, probes
         if d["status"] == "differs"
     }
     assert differs == ({"PROD.CUST.CHECKED"} if probes else set())
+
+
+@requires_docker
+def test_trace_records_the_execution_path_of_the_whole_app(tmp_path: Path):
+    import json
+
+    app_dir = tmp_path / "appflow"
+    shutil.copytree(APPFLOW, app_dir)
+    trace = tmp_path / "trace"
+    report = run_application(
+        load_app_toml(app_dir / "app.toml"),
+        command=main,
+        trace_dir=trace,
+        work_dir=tmp_path / "work" / "new",
+    )
+    assert report["verdict"] == "passed", format_app_console(report)
+    path = json.loads((trace / "path.json").read_text(encoding="utf-8"))
+    assert report["execution_path"] == str(trace / "path.json")
+    assert [s["job"] for s in path["steps"]][0] == "NITEXT"
+    assert path["steps"][-1]["job"] == "DAYRPT"
+    traced = {s["program"]: s for s in path["steps"] if s.get("trace")}
+    assert set(traced) == {"CUSTEXT", "CUSTRPT"}
+    extract = json.loads((trace / traced["CUSTEXT"]["trace"]).read_text())
+    assert any(e.get("paragraph") for e in extract["path"])
+    coverage = json.loads((trace / traced["CUSTEXT"]["coverage"]).read_text())
+    assert coverage["programs"][0]["programId"] == "CUSTEXT"
+    assert "execution path:" in format_app_console(report)

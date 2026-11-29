@@ -68,9 +68,7 @@ def main(app: Path, inputs: Path) -> None:
     for suffix, (length, offsets) in EBCDIC_FILES.items():
         raw = (app / "data" / "EBCDIC" / (PREFIX + suffix)).read_bytes()
         text = raw.decode("cp037")
-        lines = "\n".join(
-            text[at : at + length] for at in range(0, len(text), length)
-        )
+        lines = "\n".join(text[at : at + length] for at in range(0, len(text), length))
         (inputs / (PREFIX + suffix)).write_text(_records(lines, length, offsets))
     card = (app / "ctl" / "REPROCT.ctl").read_text()
     (inputs / (PREFIX + "CNTL(REPROCT)")).write_text(_records(card, 80, ()))

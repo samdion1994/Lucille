@@ -63,6 +63,7 @@ from lucille.mock.jobstream.runner import (
     mock_header,
     real_subprograms,
     run_job_stream,
+    write_execution_path,
 )
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
@@ -1390,9 +1391,12 @@ def run_application(
     keep: bool = False,
     only: list[str] | None = None,
     progress: Callable[[str], None] | None = None,
+    trace_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run every job of `app` in order through one catalog; the app report."""
-    work = Path(tempfile.mkdtemp(prefix="lucille-mock-app-", dir=work_dir))
+    """Run every job of `app` in order through one catalog; the app report.
+    With `trace_dir`, each COBOL step's trace and coverage go in
+    `trace_dir/<JOB>/` and the steps in run order in `trace_dir/path.json`."""
+    work = _work_folder(work_dir)
     catalog = work / "catalog"
     catalog.mkdir()
     inputs = app.resolve(app.inputs_dir)
@@ -1468,6 +1472,7 @@ def run_application(
                 stubs=stubs,
                 mocks=mocks,
                 probes=probes,
+                trace_dir=_job_trace(trace_dir, run_name),
             )
             job_report = run_job_stream(options)
             for dataset in job_report.get("generated_inputs", []):
@@ -1497,12 +1502,40 @@ def run_application(
             ),
             None,
         )
+        _note_execution_path(report, trace_dir)
         return report
     finally:
         if keep:
             report["work_dir"] = str(work)
         else:
             shutil.rmtree(work, ignore_errors=True)
+
+
+def _work_folder(work_dir: Path | None) -> Path:
+    """A fresh folder for the run, under `work_dir` (made when missing)."""
+    if work_dir is not None:
+        work_dir.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="lucille-mock-app-", dir=work_dir))
+
+
+def _job_trace(trace_dir: Path | None, run_name: str) -> Path | None:
+    return None if trace_dir is None else trace_dir / run_name
+
+
+def _note_execution_path(report: dict[str, Any], trace_dir: Path | None) -> None:
+    if trace_dir is not None:
+        report["execution_path"] = str(write_execution_path(trace_dir, report["jobs"]))
+
+
+def _path_lines(report: dict[str, Any]) -> list[str]:
+    if not report.get("execution_path"):
+        return []
+    traced = sum(
+        1 for j in report.get("jobs", []) for s in j.get("steps", []) if s.get("trace")
+    )
+    return [
+        f"  execution path: {report['execution_path']} ({traced} COBOL steps traced)"
+    ]
 
 
 def _input_file(folder: Path, dataset: str) -> Path | None:
@@ -1559,6 +1592,7 @@ def format_app_console(report: dict[str, Any]) -> str:
         lines.append(f"  first job that did not pass: {report['first_failure']}")
     for dataset in report.get("generated_inputs", []):
         lines.append(f"  generated input dataset: {dataset}")
+    lines.extend(_path_lines(report))
     return "\n".join(lines)
 
 

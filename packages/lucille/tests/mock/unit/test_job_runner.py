@@ -616,3 +616,97 @@ def test_missing_command_fails_before_any_step_runs(monkeypatch, tmp_path):
             sources=[src],
         )
     assert ran == []
+
+
+# -- --trace: the execution path -----------------------------------------------
+
+
+def test_execution_path_lists_steps_in_order_with_relative_trace_files(tmp_path):
+    from lucille.mock.jobstream.runner import write_execution_path
+
+    trace = tmp_path / "trace"
+    jobs = [
+        {
+            "name": "NIGHT",
+            "steps": [
+                {"name": "CLEAN", "program": "IEFBR14", "kind": "utility",
+                 "status": "ran", "rc": 0},
+                {"name": "POST", "program": "POSTPGM", "kind": "cobol",
+                 "status": "ran", "rc": 4,
+                 "trace": str(trace / "NIGHT" / "POST.POSTPGM.trace.json"),
+                 "coverage": str(trace / "NIGHT" / "POST.POSTPGM.coverage.json")},
+            ],
+        },
+        {"job": "DAY", "steps": [{"name": "RPT", "program": "SORT",
+                                  "kind": "stub", "status": "ran", "rc": 0}]},
+    ]  # fmt: skip
+    path = write_execution_path(trace, jobs)
+    import json
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert path == trace / "path.json"
+    assert [(s["job"], s["step"]) for s in written["steps"]] == [
+        ("NIGHT", "CLEAN"),
+        ("NIGHT", "POST"),
+        ("DAY", "RPT"),
+    ]
+    assert written["steps"][1]["trace"] == "NIGHT/POST.POSTPGM.trace.json"
+    assert written["steps"][1]["coverage"] == "NIGHT/POST.POSTPGM.coverage.json"
+    assert written["steps"][1]["rc"] == 4
+    assert "trace" not in written["steps"][0]
+
+
+def test_step_log_drops_the_printed_trace():
+    from lucille.mock.jobstream.runner import _without_trace
+
+    log = "  [PASS] step S1\nExecution trace for case: step S1\n    line 1 MOVE\n"
+    kept = _without_trace(log)
+    assert kept.startswith("  [PASS] step S1\n")
+    assert "line 1 MOVE" not in kept
+    assert _without_trace("no trace here") == "no trace here"
+
+
+def test_trace_asks_each_cobol_step_for_its_trace_and_coverage(tmp_path):
+    """The step's `lu mock run` gets the one case and both files; a step
+    whose run wrote them names them in its result."""
+    seen: list[list[str]] = []
+
+    def command(argv: list[str]) -> int:
+        seen.append(argv)
+        if argv[0] == "generate":
+            cut = Path(argv[argv.index("-o") + 1])
+            cut.write_text('TESTSUITE "P"\n\nTESTCASE "c"\n    PERFORM MAIN\n')
+        else:
+            for flag in ("--trace-json", "--branch-coverage"):
+                Path(argv[argv.index(flag) + 1]).write_text("{}")
+        return 0
+
+    proj = tmp_path / "proj"
+    (proj / "catalog").mkdir(parents=True)
+    (proj / "src").mkdir()
+    (proj / "src" / "P.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n"
+        "       PROCEDURE DIVISION.\n       MAIN.\n           GOBACK.\n"
+    )
+    (proj / "job.jcl").write_text("//J JOB 1\n//S1 EXEC PGM=P\n")
+    report = _run_real(
+        tmp_path, proj, command=command, trace_dir=tmp_path / "trace" / "J"
+    )
+    run = next(argv for argv in seen if argv[0] == "run")
+    assert run[run.index("--case") + 1] == "step S1"
+    step = report["steps"][0]
+    assert step["trace"] == str(tmp_path / "trace" / "J" / "S1.P.trace.json")
+    assert step["coverage"] == str(tmp_path / "trace" / "J" / "S1.P.coverage.json")
+
+
+def test_work_dir_is_created_when_missing(tmp_path):
+    proj = _project(tmp_path, "A.B")
+    report = run_job_stream(
+        JobOptions(
+            jcl=proj / "job.jcl",
+            sources=[proj / "src"],
+            data=proj / "catalog",
+            work_dir=tmp_path / "not" / "there",
+        )
+    )
+    assert report["steps"][0]["status"] == "ran"

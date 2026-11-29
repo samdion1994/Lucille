@@ -43,6 +43,30 @@ wrote my-app.toml
 next: lu mock app run --record, then lu mock app run
 ```
 
+`run --trace DIR` also records what executed: `DIR/path.json` lists every step in the order it ran, and each COBOL step writes its statement trace and its coverage under `DIR/<JOB>/`. `lu mock job` takes `--trace DIR` too.
+
+```bash
+cd examples/mock/appflow
+lu mock app run --trace trace -q
+```
+
+**Output:**
+
+```text
+APP appflow: passed (2 jobs: 2 passed)
+  job NITEXT    passed     2/2 steps ran, 1 stubbed
+  job DAYRPT    passed     4/4 steps ran
+  execution path: trace/path.json (2 COBOL steps traced)
+```
+
+```text
+trace/DAYRPT/REPORT.CUSTRPT.coverage.json
+trace/DAYRPT/REPORT.CUSTRPT.trace.json
+trace/NITEXT/EXTRACT.CUSTEXT.coverage.json
+trace/NITEXT/EXTRACT.CUSTEXT.trace.json
+trace/path.json
+```
+
 For a full walk-through on a real application, with the path each program took, see [Run a whole application and record what executed](whole-app.md).
 
 ## `lu mock datasets`

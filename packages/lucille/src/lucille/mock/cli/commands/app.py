@@ -141,6 +141,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
         keep=args.keep,
         only=args.job or None,
         progress=progress,
+        trace_dir=Path(args.trace) if args.trace else None,
     )
     print(format_app_console(report))
     if args.json_report:
@@ -457,6 +458,15 @@ def register_app(
     )
     run.add_argument(
         "--keep", action="store_true", help="Keep the work folder (for debugging)"
+    )
+    run.add_argument(
+        "--trace",
+        metavar="DIR",
+        help=(
+            "Record what executed: DIR/path.json lists every step in run "
+            "order, and each COBOL step writes its statement trace and its "
+            "paragraph, branch and statement coverage under DIR/<JOB>/"
+        ),
     )
     run.add_argument(
         "-q", "--quiet", action="store_true", help="Do not print each job as it starts"

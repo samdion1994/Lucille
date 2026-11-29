@@ -11,7 +11,7 @@ git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo
 examples/mock/carddemo-whole-app/run.sh aws-mainframe-modernization-carddemo out
 ```
 
-It is a script and not one `lu` command because three of its steps are not in Lucille yet. They are marked **By hand** below and listed under [What Lucille does not do yet](#what-lucille-does-not-do-yet).
+It is a script and not one `lu` command because two of its steps are not in Lucille yet. They are marked **By hand** below and listed under [What Lucille does not do yet](#what-lucille-does-not-do-yet).
 
 ## 1. Find the entry points
 
@@ -62,11 +62,10 @@ With nothing in `out/inputs`, the run generates every outside dataset from the r
 
 **By hand:** [`prepare_data.py`](../../examples/mock/carddemo-whole-app/prepare_data.py) writes CardDemo's own sample data into `out/inputs`, one file per dataset name, one record per line. It also rewrites the signed amounts, which use mainframe sign characters that GnuCOBOL does not read on an ASCII machine, and supplies the real IDCAMS control card and a date range for the report.
 
-## 4. Run every job
+## 4. Run every job and record what executed
 
 ```bash
-mkdir -p out/wd
-lu mock app run out/app.toml --record --json-report out/record.json --work-dir out/wd --keep
+lu mock app run out/app.toml --record --json-report out/record.json --trace out/trace
 ```
 
 **Output** (cut):
@@ -84,35 +83,37 @@ APP app: recorded (20 jobs: 20 recorded)
   job TRANREPT  recorded   3/3 steps ran, 1 stubbed
   job TRANIDX   recorded   3/3 steps ran
   job OPENFIL   recorded   1/1 steps ran, 1 stubbed
+  execution path: out/trace/path.json (4 COBOL steps traced)
 ```
 
-20 jobs and 67 steps in about 9 seconds. The four COBOL programs are compiled and run on real files; IDCAMS, IEBGENER, IEFBR14 and SORT are emulated. From 300 daily transactions the run posted 262 and rejected 38 as over the credit limit, wrote 50 interest transactions and 50 customer statements, and printed a transaction report. `out/record.json` lists each step with its return code and the datasets it read and wrote.
+20 jobs and 67 steps in about 9 seconds. The four COBOL programs are compiled and run on real files; IDCAMS, IEBGENER, IEFBR14 and SORT are emulated. From 300 daily transactions the run posted 262 and rejected 38 as over the credit limit, wrote 50 interest transactions and 50 customer statements, and printed a transaction report.
 
-## 5. Record the path inside each program
-
-**By hand:** `lu mock app run` records which steps ran, not what ran inside them. `--keep` leaves the test suite Lucille generated for each COBOL step under `out/wd`, and each can be run again with a trace:
-
-```bash
-lu mock run $APP/cbl/CBTRN02C.cbl --cut out/wd/.../steps/STEP15/CBTRN02C.cut \
-  --copybook-path $APP/cpy --case "step STEP15" \
-  --trace-json out/traces/CBTRN02C.trace.json \
-  --branch-coverage out/traces/CBTRN02C.coverage.json
-```
-
-**Output** (cut):
+`--trace` is what records the path:
 
 ```text
-lu mock run: branch coverage: CBTRN02C: paragraphs 24/27 (89%), branches 54/96 (56%), statements 226/339 (67%)
-Execution trace for case: step STEP15
-    line    194             DISPLAY
-    line    195             PERFORM
-    line    236  paragraph  0000-DALYTRAN-OPEN
-    line    237             MOVE
-    line    238             OPEN
+out/trace/path.json                                  every step, in the order it ran
+out/trace/POSTTRAN/STEP15.CBTRN02C.trace.json        every statement the program executed
+out/trace/POSTTRAN/STEP15.CBTRN02C.coverage.json     paragraphs, branches and statements reached
+out/trace/INTCALC/STEP15.CBACT04C.trace.json
 ...
 ```
 
-The trace file holds every statement executed, on the original line numbers: about 100,000 entries for the four programs. [`path_summary.py`](../../examples/mock/carddemo-whole-app/path_summary.py) folds them into the routes each main loop took. For the posting program:
+```json
+{
+  "job": "POSTTRAN",
+  "step": "STEP15",
+  "program": "CBTRN02C",
+  "kind": "cobol",
+  "status": "ran",
+  "rc": 4,
+  "trace": "POSTTRAN/STEP15.CBTRN02C.trace.json",
+  "coverage": "POSTTRAN/STEP15.CBTRN02C.coverage.json"
+}
+```
+
+## 5. Read the path
+
+The trace files hold every statement executed, on the original line numbers: about 100,000 entries for the four programs. [`path_summary.py`](../../examples/mock/carddemo-whole-app/path_summary.py) folds them into the routes each main loop took. For the posting program:
 
 ```text
 Start: 0000-DALYTRAN-OPEN > 0100-TRANFILE-OPEN > 0200-XREFFILE-OPEN > 0300-DALYREJS-OPEN > 0400-ACCTFILE-OPEN > 0500-TCATBALF-OPEN
@@ -157,7 +158,8 @@ The generated case leaves the user ID blank, so the program asks for it again. T
 
 ## What Lucille does not do yet
 
-- **A trace of the whole run.** `lu mock app run` and `lu mock job` have no trace option; step 5 is done per program and joined by a script.
+- **A readable path.** `--trace` writes the files; folding them into routes (step 5) is a script.
+- **Where the application starts and the order of its jobs** (steps 1 and 2): `--order` is yours to give when the order worked out from the datasets is not the real one.
 - **A chain of online screens.** `XCTL`, `RETURN TRANSID` and the commarea passed between CICS programs are mocked, so a transaction is followed one program at a time.
 - **The JCL PARM.** A step's `PARM=` is not passed to the program; INTCALC's program received a generated date.
 - **Mainframe sign characters** in real data files; convert them first, as `prepare_data.py` does.

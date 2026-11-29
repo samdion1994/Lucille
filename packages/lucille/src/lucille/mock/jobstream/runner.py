@@ -80,6 +80,9 @@ class StepResult:
     reads: list[str] = field(default_factory=list)
     writes: list[str] = field(default_factory=list)
     log: str = ""
+    #: `--trace`: the step's execution trace and coverage files.
+    trace: str | None = None
+    coverage: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -95,6 +98,10 @@ class StepResult:
             out["detail"] = self.detail
         if self.log:
             out["log"] = self.log[-8000:]
+        if self.trace:
+            out["trace"] = self.trace
+        if self.coverage:
+            out["coverage"] = self.coverage
         return out
 
 
@@ -145,6 +152,10 @@ class JobOptions:
     work_dir: Path | None = None
     keep: bool = False
     timeout: int = 60
+    #: `--trace DIR`: each COBOL step also writes what it executed there,
+    #: `<STEP>.<PROGRAM>.trace.json` (`lu mock run --trace-json`) and
+    #: `<STEP>.<PROGRAM>.coverage.json` (`--branch-coverage`).
+    trace_dir: Path | None = None
     #: A folder the job's datasets are written back to when it ends (the
     #: datasets an application run hands to the next job): every
     #: non-temporary dataset is copied there under its name, and one the
@@ -232,6 +243,8 @@ class JobRun:
 
     def __init__(self, options: JobOptions) -> None:
         self.options = options
+        if options.work_dir is not None:
+            options.work_dir.mkdir(parents=True, exist_ok=True)
         self.work = Path(
             tempfile.mkdtemp(prefix="lucille-mock-job-", dir=options.work_dir)
         )
@@ -1021,9 +1034,14 @@ class JobRun:
         ]
         for path in self.options.copybook_paths:
             run += ["--copybook-path", str(path)]
+        trace, coverage = self._trace_files(name, program)
+        run += _trace_flags(name, trace, coverage)
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             _quiet(command, run)
-        result = StepResult(name, program, "cobol", "ran", log=log.getvalue())
+        result = StepResult(
+            name, program, "cobol", "ran", log=_without_trace(log.getvalue())
+        )
+        _note_trace(result, trace, coverage)
         result.reads = sorted(
             {dd.dataset for f in files if f.reads for dd in f.cards if dd.dataset}
         )
@@ -1075,6 +1093,15 @@ class JobRun:
                 if key:
                     result.writes.append(key)
         return result
+
+    def _trace_files(self, name: str, program: str) -> tuple[Path | None, Path | None]:
+        """Where `--trace` puts the step's trace and coverage, or no path."""
+        folder = self.options.trace_dir
+        if folder is None:
+            return None, None
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = f"{_safe(name)}.{_safe(program)}"
+        return folder / f"{stem}.trace.json", folder / f"{stem}.coverage.json"
 
     def _real_subprograms(self, source: Path) -> list[Path]:
         return real_subprograms(source, self._source_index)
@@ -1678,6 +1705,38 @@ def _return_code(case: dict[str, Any]) -> int:
     return 0
 
 
+def _trace_flags(name: str, trace: Path | None, coverage: Path | None) -> list[str]:
+    """What `--trace` adds to a step's `lu mock run`. The step's suite has
+    one case (`step_suite`), which is what `--trace-json` asks for."""
+    if trace is None or coverage is None:
+        return []
+    return [
+        "--case",
+        f"step {name}",
+        "--trace-json",
+        str(trace),
+        "--branch-coverage",
+        str(coverage),
+    ]
+
+
+def _note_trace(result: StepResult, trace: Path | None, coverage: Path | None) -> None:
+    if trace is not None and trace.is_file():
+        result.trace = str(trace)
+    if coverage is not None and coverage.is_file():
+        result.coverage = str(coverage)
+
+
+_TRACE_HEADING = "Execution trace for case:"
+
+
+def _without_trace(log: str) -> str:
+    """The step's log without the trace `lu mock run --trace-json` also
+    prints: the file holds it, and the log keeps its last lines only."""
+    at = log.find(_TRACE_HEADING)
+    return log if at < 0 else log[:at] + "(execution trace: see the trace file)\n"
+
+
 def _quiet(command: Any, argv: list[str]) -> int:
     try:
         return int(command(argv) or 0)
@@ -1767,6 +1826,46 @@ def _verdict(
     return "passed"
 
 
+PATH_VERSION = 1
+
+
+def execution_path(jobs: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
+    """Every step of `jobs` (job reports) in the order it ran, with the
+    trace and coverage file of each COBOL step, named from `folder`: what
+    `--trace` writes there as `path.json`."""
+    steps = []
+    for job in jobs:
+        for step in job.get("steps", []):
+            entry: dict[str, Any] = {
+                "job": job.get("name") or job.get("job"),
+                "step": step.get("name"),
+                "program": step.get("program"),
+                "kind": step.get("kind"),
+                "status": step.get("status"),
+                "rc": step.get("rc"),
+            }
+            for key in ("trace", "coverage"):
+                if step.get(key):
+                    entry[key] = _relative(Path(step[key]), folder)
+            steps.append(entry)
+    return {"version": PATH_VERSION, "steps": steps}
+
+
+def _relative(path: Path, folder: Path) -> str:
+    try:
+        return path.relative_to(folder).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def write_execution_path(folder: Path, jobs: list[dict[str, Any]]) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "path.json"
+    text = json.dumps(execution_path(jobs, folder), indent=2) + "\n"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def run_job_stream(options: JobOptions) -> dict[str, Any]:
     """Run the job; its report (see the module docstring)."""
     return JobRun(options).run()
@@ -1791,4 +1890,6 @@ def format_job_console(report: dict[str, Any]) -> str:
         lines.append(f"  note: {note}")
     for generated in report.get("generated_inputs", []):
         lines.append(f"  generated input dataset: {generated}")
+    if report.get("execution_path"):
+        lines.append(f"  execution path: {report['execution_path']}")
     return "\n".join(lines)
