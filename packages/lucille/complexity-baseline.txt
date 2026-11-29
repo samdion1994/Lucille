@@ -326,7 +326,6 @@ src/lucille/pl1/parsers/statements/declare_scanner.py::_read_entry_item 21
 src/lucille/workspace/agent/claims.py::_flows_to 15
 src/lucille/workspace/agent/claims.py::_storage_aliases 21
 src/lucille/workspace/agent/codebase_index.py::_absorb_other_languages 17
-src/lucille/workspace/agent/codebase_index.py::_build_lineage 15
 src/lucille/workspace/agent/codebase_index.py::call_chain 19
 src/lucille/workspace/agent/languages.py::_read_pli 16
 src/lucille/workspace/agent/navigation.py::find_statements 13

@@ -112,6 +112,7 @@ if TYPE_CHECKING:
         UnusedVariableAnalyzer,
         collect_declared_items,
     )
+    from .analysis.value_reach import may_start, start_names
     from .analysis.value_reach_jobs import reach_across_jobs
     from .analysis.value_tracker import DynamicCallAnalyzer
     from .analysis.xref import (
@@ -354,7 +355,9 @@ _LAZY: dict[str, str] = {
     "own_statements": ".models.walk",
     "preprocess_conditional_compilation": ".preprocess",
     "program_graph_ids": ".analysis.codebase",
+    "may_start": ".analysis.value_reach",
     "reach_across_jobs": ".analysis.value_reach_jobs",
+    "start_names": ".analysis.value_reach",
     "read_program_source": ".preprocess.copybook_expander",
     "repro_commands": ".analysis.lineage_jcl:_repro_commands",
     "source_column_offsets": ".analysis.lint",
@@ -545,8 +548,10 @@ __all__ = [
     "own_statements",
     "preprocess_conditional_compilation",
     "program_graph_ids",
+    "may_start",
     "reach_across_jobs",
     "read_program_source",
+    "start_names",
     "repro_commands",
     "source_column_offsets",
     "RESULTS_TABLE",

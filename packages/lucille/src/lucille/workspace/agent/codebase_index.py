@@ -151,6 +151,10 @@ class LineageIndex(_Survey):
     bindings: list[Any] = field(default_factory=list)
     passthroughs: list[Any] = field(default_factory=list)
     jcl_caveats: list[str] = field(default_factory=list)
+    #: PROGRAM-ID -> the names ``value_reach`` can find a start under in
+    #: that program (``lucille.cobol.api.start_names``); a program that is
+    #: not here is parsed to see.
+    start_names: dict[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -347,6 +351,21 @@ def lineage_index(workspace: Workspace) -> LineageIndex:
     return index
 
 
+def _place_unit(index: LineageIndex, facts: Any, unit: Any) -> None:
+    """The first unit of a PROGRAM-ID: where it was read from, the names a
+    reach can start under, where its edges are."""
+    index.program_files[unit.program] = facts.display
+    if unit.start_names is not None:
+        index.start_names[unit.program] = frozenset(unit.start_names)
+    if facts.expanded:
+        index.expanded.add(unit.program)
+    for key, file in unit.edge_files:
+        if key in index.edge_files and index.edge_files[key] != file:
+            index.edge_files[key] = None  # ambiguous: never guess
+        else:
+            index.edge_files[key] = file
+
+
 def _build_lineage(workspace: Workspace) -> tuple[LineageIndex, dict[str, Stamp]]:
     from lucille.cobol.api import LineageGraph
 
@@ -363,14 +382,7 @@ def _build_lineage(workspace: Workspace) -> tuple[LineageIndex, dict[str, Stamp]
             reports.append(unit.report)
             if unit.program in index.program_files:
                 continue  # LineageGraph keeps the first; its caveat says so
-            index.program_files[unit.program] = facts.display
-            if facts.expanded:
-                index.expanded.add(unit.program)
-            for key, file in unit.edge_files:
-                if key in index.edge_files and index.edge_files[key] != file:
-                    index.edge_files[key] = None  # ambiguous: never guess
-                else:
-                    index.edge_files[key] = file
+            _place_unit(index, facts, unit)
 
     bindings: list[Any] = []
     passthroughs: list[Any] = []

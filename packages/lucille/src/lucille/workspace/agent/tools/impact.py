@@ -739,8 +739,30 @@ def _trail_caveats(
     return shown, left_out
 
 
+def _may_declare(index: Any, files: dict[str, str], start: str) -> set[str]:
+    """The programs of *files* *start* can be found in, from the names the
+    ``lineage`` index holds of each (:func:`lucille.cobol.api.may_start`);
+    a program it holds none for, or one read from another file than the
+    index read it from, counts: it is parsed to see."""
+    from lucille.cobol.api import may_start
+
+    out: set[str] = set()
+    for program, file in files.items():
+        names = index.start_names.get(program)
+        if (
+            names is None
+            or index.program_files.get(program) != file
+            or may_start(names, start)
+        ):
+            out.add(program)
+    return out
+
+
 class _LazyPrograms(Mapping[str, Any]):
     """PROGRAM-ID -> AST, parsed only when ``value_reach`` reaches it."""
+
+    #: ``reach_across_jobs`` reads it one program at a time, uncopied.
+    loads_on_demand = True
 
     def __init__(self, workspace: Workspace, files: dict[str, str]) -> None:
         self.workspace = workspace
@@ -836,6 +858,9 @@ class ReachTools(BaseTools):
                 + _did_you_mean(chosen, sorted(files))
             )
         programs = _LazyPrograms(self.workspace, files)
+        declaring = None
+        if chosen is None and dataset is None:
+            declaring = _may_declare(index, files, text)
         report = reach_across_jobs(
             programs,
             text,
@@ -845,6 +870,7 @@ class ReachTools(BaseTools):
             join_caveats=index.jcl_caveats,
             origins=_LazyOrigins(programs),
             dataset=" ".join(dataset.split()).upper() if dataset else None,
+            declaring=declaring,
         )
         for caveat in report.caveats:
             response.caveat(
