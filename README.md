@@ -59,7 +59,18 @@ Lucille's most involved feature: write and run COBOL unit tests with calls, file
 
 ## AI agents
 
-Run `lu init` in a COBOL checkout. It writes the question-to-command block into `AGENTS.md` and `CLAUDE.md` and adds the Claude Code hooks to `.claude/settings.json`, so Lucille runs for the agent before a prompt and after an edit instead of waiting to be called. See [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
+Run this once in a COBOL checkout:
+
+```bash
+lu init
+```
+
+The agent then uses Lucille on its own:
+
+- `AGENTS.md` and `CLAUDE.md` get a short table of which `lu` command answers which question.
+- Claude Code gets hooks in `.claude/settings.json` that run Lucille before a prompt and after an edit.
+
+`lu init --dry-run` shows what it would write, and `--no-hooks` leaves the hooks out. For Copilot, Cursor and Codex, see [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
 
 ### Benchmark
 
@@ -99,24 +110,21 @@ The parsers have their own benchmark, recorded per release: [COBOL](packages/luc
 
 ## Plugins
 
-The plugins add the skills and the MCP server.
+Optional. The plugins add five skills and the MCP server.
 
 - Claude Code: `/plugin marketplace add Landparty/lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
-- GitHub Copilot: `copilot plugin marketplace add Landparty/lucille`, then `copilot plugin install lucille@lucille`. VS Code setup, MCP config examples and what differs from Claude Code: [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
+- GitHub Copilot: `copilot plugin marketplace add Landparty/lucille`, then `copilot plugin install lucille@lucille`. More in the [Copilot setup](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
+- No plugin: `lu mock skills install --project --target claude` copies the skills into the checkout.
 
 ### Skills
 
-Five skills ship with Lucille. Each one tells the agent when to reach for Lucille and how to read what it prints.
-
-| Skill | Ask the agent to | What it does | Plugin |
-| --- | --- | --- | --- |
-| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks, decode a record | Runs the right `lu cobol` or `lu jcl` command instead of reading the source by eye, and checks COBOL edits afterwards | `cobol`, `cobol-testing` |
-| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | map or give an overview of a codebase | Draws an interactive map of the checkout, with every program, copybook, job and CICS transaction named and described in a line | `cobol`, `cobol-testing` |
-| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | Reads the program with `lu cobol`, then builds and runs a `lu mock` suite under GnuCOBOL, with subprograms mocked or run for real | `cobol-testing` |
-| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | The reference for `lu mock`: mocking calls, files, SQL, CICS and IMS, and reading a failure or a refusal | `cobol-testing` |
-| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | Inspects the repo, asks for what it cannot work out, writes `lucille.toml` and the VS Code settings, and proves the setup works | `cobol-testing` |
-
-Without a plugin, `lu mock skills install --project --target claude` copies all five into the checkout.
+| Skill | Ask the agent to | Plugin |
+| --- | --- | --- |
+| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks | `cobol`, `cobol-testing` |
+| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | draw an interactive map of the codebase | `cobol`, `cobol-testing` |
+| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | `cobol-testing` |
+| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | `cobol-testing` |
+| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | `cobol-testing` |
 
 ## Contributing
 
