@@ -11,7 +11,7 @@ Batch job, 2 steps. Runs PAUDBUNL. Reads AWS.M2.CARDDEMO.LOADLIB, AWS.M2.CARDDEM
 ```mermaid
 flowchart LR
     n0["STEP0<br/>IEFBR14"]:::outside
-    n1["STEP01<br/>DFSRRC00"]:::outside
+    n1["STEP01<br/>PAUDBUNL"]
     n2[("AWS.M2.CARDDEMO.PAUTDB.ROOT.FILEO")]
     n3[("AWS.M2.CARDDEMO.PAUTDB.CHILD.FILEO")]
     n4[("OEMA.IMS.IMSP.SDFSRESL")]
@@ -39,8 +39,7 @@ flowchart LR
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
 | 1 | `STEP0` | `IEFBR14` (system) | 25 |
-| 2 | `STEP01` | `DFSRRC00` (system) | 38 |
-| 3 | `STEP01` | [PAUDBUNL](../programs/PAUDBUNL.md) | 38 |
+| 2 | `STEP01` | [PAUDBUNL](../programs/PAUDBUNL.md), through `DFSRRC00` | 38 |
 
 ## Datasets
 

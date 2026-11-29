@@ -262,6 +262,8 @@ def _explode(job: jcl_api.Job, loader: _ScanLoader) -> tuple[list[Any], str | No
         exploded = jcl_api.explode_job(job, loader, system_provider=_KEEP_SYMBOLS)
     except Exception as exc:  # reported as a warning on the file
         return [], f"PROC expansion failed: {type(exc).__name__}: {exc}"
+    # the JOBLIB names with the job's SET symbols in, as the steps' DDs have
+    job.joblib_dds = exploded.joblib_dds
     steps = list(jcl_api.iter_execution_steps(exploded.steps))
     _scrub_null_marks(s for s in steps if s.is_exploded)
     return steps, None

@@ -2,7 +2,7 @@
 
 # Application documentation
 
-46 programs and 46 jobs of `app`, from 200 files scanned 2026-11-29T17:54:22+00:00 by Lucille 2.0.0. Every page is written from the scan database: run `lu docs` again after a change. 24 files could not be read whole: see [Needs attention](#needs-attention).
+46 programs and 46 jobs of `app`, from 200 files scanned 2026-11-29T18:18:19+00:00 by Lucille 2.0.0. Every page is written from the scan database: run `lu docs` again after a change. 24 files could not be read whole: see [Needs attention](#needs-attention).
 
 - [Data](data.md): every dataset, table and file, with what reads it and what writes it
 - [Copybooks](copybooks.md): every copybook, with what includes it

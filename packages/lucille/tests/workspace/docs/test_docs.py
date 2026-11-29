@@ -112,6 +112,28 @@ def test_steps_of_a_proc_call_sit_where_the_job_calls_it(
     assert 'n0["FIRST.PRC1<br/>IDCAMS"]' in page
 
 
+def test_a_launcher_and_the_program_it_starts_are_one_step(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        "jcl/JOB3.jcl",
+        "//JOB3     JOB (ACCT),'IMS'\n"
+        "//STEP1    EXEC PGM=DFSRRC00,PARM='BMP,MAINPGM,MAINPSB'\n"
+        "//STEP2    EXEC PGM=IEFBR14\n",
+    )
+    path = tmp_path / "launch.db"
+    scan_repository(repo, path)
+    page = _pages(path)["jobs/JOB3.md"]
+    assert (
+        "| 1 | `STEP1` | [MAINPGM](../programs/MAINPGM.md), through `DFSRRC00` | 2 |"
+        in page
+    )
+    assert "| 2 | `STEP2` | `IEFBR14` (system) | 3 |" in page
+    assert 'n0["STEP1<br/>MAINPGM"]' in page
+    assert "DFSRRC00<br/>" not in page and "<br/>DFSRRC00" not in page
+
+
 def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)

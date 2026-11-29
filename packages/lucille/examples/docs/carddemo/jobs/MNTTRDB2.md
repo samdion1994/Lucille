@@ -10,20 +10,18 @@ Batch job, 1 step. Runs COBTUPDT. Reads AWS.M2.CARDDEMO.DBRMLIB, AWS.M2.CARDDEMO
 
 ```mermaid
 flowchart LR
-    n0["STEP1<br/>IKJEFT01"]:::outside
+    n0["STEP1<br/>COBTUPDT"]
     n1[("AWS.M2.CARDDEMO.DBRMLIB")]
     n2[("INPFILE")]
     n1 --> n0
     n2 --> n0
-    classDef outside stroke-dasharray:4 3
 ```
 
 ## Steps
 
 | # | Step | Runs | Line |
 | --- | --- | --- | --- |
-| 1 | `STEP1` | `IKJEFT01` (system) | 21 |
-| 2 | `STEP1` | [COBTUPDT](../programs/COBTUPDT.md) | 21 |
+| 1 | `STEP1` | [COBTUPDT](../programs/COBTUPDT.md), through `IKJEFT01` | 21 |
 
 ## Datasets
 
