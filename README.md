@@ -15,6 +15,17 @@ Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse,
 
 But mostly, **it is a passion project**.
 
+## What you can ask it
+
+| You are wondering | Run | You get |
+| --- | --- | --- |
+| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Every record, file and program that has to change with it |
+| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
+| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
+| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
+| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
+| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
+
 ## Install
 
 Install the latest version of Lucille and run it:
