@@ -12,8 +12,8 @@ git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo
 
 Needs `lu` and GnuCOBOL 3.2 or later (`lu mock setup --check`). About 20 seconds.
 
-* `run.sh`: the commands, in order.
-* `prepare_data.py`: CardDemo's sample data as the inputs the run reads.
+`run.sh` is the whole thing: three `lu` commands. The run reads CardDemo's own
+EBCDIC sample files (`app init --data`, `--signs mainframe`); no data is converted by hand.
 
 What each step does, its output, and what is still done by hand:
 [docs/mock/whole-app.md](../../../docs/mock/whole-app.md).

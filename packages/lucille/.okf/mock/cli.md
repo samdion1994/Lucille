@@ -3,7 +3,7 @@ type: Module
 title: CLI
 description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
-timestamp: 2026-11-29T12:00:00Z
+timestamp: 2026-11-29T20:00:00Z
 ---
 
 # Overview
@@ -2570,6 +2570,39 @@ those of the programs it CALLs that run for real (`_step_files(reals=)`:
 CBSTM03A reads its four VSAM files through CBSTM03B; a file name two of
 them declare stays with the first). parser-eval's 12 module tasks, the
 runner alone: see log.md.
+
+### Real data and mainframe signs (2026-11-29)
+
+`run --signs native|mainframe` (default native) compiles the program with
+`compile_source(mainframe_signs=True)` (`.okf/mock/runtime.md`): signed
+DISPLAY fields are read and written with the mainframe's sign characters.
+`job --signs` sets `JobOptions.signs`, and each COBOL step's `run` gets
+`--signs mainframe` (`runner._sign_flags`); `app init --signs` writes
+`[app] signs = "mainframe"` (absent when native; any other value is a
+`ValueError`, which `app run` reports as a usage error), and `run_application`
+hands it to every job. `jobstream/signs.py` holds the two forms: an input the
+runner generates from a layout (`_generate_input`) is rewritten to the
+mainframe's form (`to_mainframe`, the overpunched sign bytes of
+`RealFilePlan.specs`: zoned, signed, not SIGN SEPARATE). Not rewritten: the
+scenario inputs and probes `app init` writes, which stay in GnuCOBOL's form (a
+negative generated amount then reads as positive). A SORT's ZD key
+(`utilities._zoned`) reads both forms in either mode.
+
+`app init --data DIR` (repeatable; `jobstream/real_data.py`, `app._real_inputs`):
+each outside dataset with no file in the inputs folder and a file of its name
+(without case) in a DIR is copied into the inputs folder, `generate = "file"`;
+it runs before the scenario inputs, which skip a dataset that has a file. A
+file `detect_encoding` calls EBCDIC is decoded through cp037 to ASCII bytes,
+and one note names every converted file: only text converts, so a record with
+packed or binary fields comes out wrong. Such a file has no newlines and no
+LRECL. `JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that
+is a whole number of the reader's records, in the reader's record length and
+keeps that length for later readers: the reader is the program's INDEXED file
+(`_keyed_input`) or the cluster a REPRO loads (`Idcams._target_lrecl` sets
+`Catalog.input_lrecl` while the input is read). Anything else stays a gap
+("record length unknown"); a fixed sequential program file already took the
+bytes as they are. Not done: an alternate-index path is not resolved to its
+base cluster (CardDemo's `CARDXREF.VSAM.AIX.PATH` is given a file of its own).
 
 ## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 

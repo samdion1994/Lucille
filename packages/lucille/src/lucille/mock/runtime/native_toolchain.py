@@ -120,6 +120,7 @@ from lucille.mock.runtime._proc import (
 from lucille.mock.runtime.compiler import CompileResult
 from lucille.mock.runtime.docker_toolchain import (
     _LIBXML_VERSION_WARNING_RE,
+    MAINFRAME_SIGN_FLAG,
     DockerNotAvailableError,
     GcovResult,
 )
@@ -149,7 +150,9 @@ WORK_ROOT = toolchains_dir() / "work"
 _EXE = ".exe" if sys.platform == "win32" else ""
 
 # Same flags as the container compile; see docker_toolchain.compile_source.
-_COBC_DIALECT_FLAGS: tuple[str, ...] = ("-free", "-std=mvs")
+# `-fno-arithmetic-osvs`: -std=mvs turns on an OS/VS arithmetic emulation
+# that GnuCOBOL 3.2 gets wrong (see docker_toolchain.compile_source).
+_COBC_DIALECT_FLAGS: tuple[str, ...] = ("-free", "-std=mvs", "-fno-arithmetic-osvs")
 
 #: stderr text this module writes when the toolchain, not the program,
 #: failed -- read by `mutate` the way it reads docker's own errors.
@@ -633,11 +636,13 @@ def compile_source(
     trace: bool = False,
     debug: bool = False,
     extra_sources: Sequence[Path] = (),
+    mainframe_signs: bool = False,
 ) -> CompileResult:
     """Compile a free-form COBOL source file next to itself, with the same
     flags as the container compile. The compiler runs from the source's
     own directory for the same reason the container one uses `-w`: gcov
-    bakes the `.gcno` path in from the compiler's working directory."""
+    bakes the `.gcno` path in from the compiler's working directory.
+    `mainframe_signs`: see `docker_toolchain.MAINFRAME_SIGN_FLAG`."""
     binary_path = source_path.with_suffix(_EXE)
     try:
         home = _require_home()
@@ -654,6 +659,8 @@ def compile_source(
         cmd.append("-ftraceall")
     if debug:
         cmd.append("-g")
+    if mainframe_signs:
+        cmd.append(MAINFRAME_SIGN_FLAG)
     # `extra_sources`: the instrumented USE REAL CALL subprograms, linked
     # into the same executable (they live in the same sandbox directory).
     cmd += [

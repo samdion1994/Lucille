@@ -964,17 +964,18 @@ class _SuiteRun:
             )
             extra_sources.append(real_path)
 
-        return (
-            toolchain.compile_source(
-                instrumented_path,
-                coverage=args.coverage,
-                trace=self.trace_compile,
-                extra_sources=extra_sources,
-            )
-            if extra_sources
-            else toolchain.compile_source(
-                instrumented_path, coverage=args.coverage, trace=self.trace_compile
-            )
+        # Only what the run asks for is passed, so a toolchain stand-in
+        # that takes the earlier arguments still works.
+        options: dict[str, Any] = {}
+        if extra_sources:
+            options["extra_sources"] = extra_sources
+        if getattr(args, "signs", "native") == "mainframe":
+            options["mainframe_signs"] = True
+        return toolchain.compile_source(
+            instrumented_path,
+            coverage=args.coverage,
+            trace=self.trace_compile,
+            **options,
         )
 
     def _compile_failed(
@@ -2129,6 +2130,18 @@ def register_run(
             "Exit non-zero when fewer than PERCENT of the program's "
             "boundaries were reached. Prints the boundary-coverage summary "
             "even without --boundary-coverage"
+        ),
+    )
+    run_parser.add_argument(
+        "--signs",
+        choices=("native", "mainframe"),
+        default="native",
+        help=(
+            "How a signed DISPLAY field keeps its sign. native (default): "
+            "GnuCOBOL's own form. mainframe: the form of a z/OS file "
+            "transcoded to ASCII ({ and A-I positive, } and J-R negative), "
+            "so real files from a mainframe are read as they are and the "
+            "files the program writes carry the same characters"
         ),
     )
     run_parser.add_argument(

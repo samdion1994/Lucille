@@ -49,6 +49,7 @@ from lucille.core.source_io import read_source
 from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
 from lucille.mock.jobstream.idcams import IDCAMS_PROGRAMS, Idcams, VsamCluster
+from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -156,6 +157,10 @@ class JobOptions:
     #: `<STEP>.<PROGRAM>.trace.json` (`lu mock run --trace-json`) and
     #: `<STEP>.<PROGRAM>.coverage.json` (`--branch-coverage`).
     trace_dir: Path | None = None
+    #: `native` or `mainframe`: how a signed DISPLAY field keeps its sign
+    #: in the job's data (`jobstream.signs`); each COBOL step is run with
+    #: `lu mock run --signs` of the same.
+    signs: str = "native"
     #: A folder the job's datasets are written back to when it ends (the
     #: datasets an application run hands to the next job): every
     #: non-temporary dataset is copied there under its name, and one the
@@ -569,7 +574,7 @@ class JobRun:
                 f"input dataset {cards[0].dataset} (DD {ddname}) does not exist",
             )
         try:
-            records = self.records_of(key)
+            records = self.records_of(key, record_length)
         except UtilityGap as exc:
             return None, f"dataset {cards[0].dataset} (DD {ddname}): {exc}"
         target = self.steps_dir / f"{step_name}.{ddname}.keyed"
@@ -587,9 +592,16 @@ class JobRun:
             return known
         return line_framed(data, record_length) and len(data) % record_length != 0
 
-    def records_of(self, key: str) -> list[bytes]:
+    def records_of(self, key: str, reader_lrecl: int | None = None) -> list[bytes]:
         """Dataset *key*'s records, newlines off: its lines when it is
-        newline-framed, else chunks of its LRECL."""
+        newline-framed, else chunks of its LRECL.
+
+        `reader_lrecl` is the record length of what reads it (the program's
+        file, the VSAM cluster a REPRO loads). A dataset with no newlines
+        and no LRECL of its own that is a whole number of such records is
+        read as them, and keeps that length: a real file given as it is on
+        z/OS (`app init --data`) carries no length, and its reader's is the
+        one the mainframe would require of it."""
         path = self.datasets[key]
         data = path.read_bytes()
         lrecl = self.lrecls.get(key)
@@ -600,6 +612,8 @@ class JobRun:
             return [
                 r[:-1] if r.endswith(b"\n") else r for r in split_records(data, None)
             ]
+        if not lrecl and reader_lrecl and _whole_records(data, reader_lrecl):
+            lrecl = self.lrecls[key] = reader_lrecl
         return split_records(data, lrecl)
 
     def _apply_dispositions(self, step: Any, normal: bool) -> None:
@@ -1035,7 +1049,7 @@ class JobRun:
         for path in self.options.copybook_paths:
             run += ["--copybook-path", str(path)]
         trace, coverage = self._trace_files(name, program)
-        run += _trace_flags(name, trace, coverage)
+        run += _trace_flags(name, trace, coverage) + _sign_flags(self.options.signs)
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             _quiet(command, run)
         result = StepResult(
@@ -1218,6 +1232,8 @@ class JobRun:
         data = encode_rows(
             plan, [{} for _ in range(self.options.input_rows)], self.options.seed
         )
+        if self.options.signs == MAINFRAME:
+            data = to_mainframe(data, plan.specs, plan.line_sequential)
         kept = self._folder_file(self.options.data, dataset)
         if kept is not None:
             self.options.data.mkdir(parents=True, exist_ok=True)
@@ -1342,6 +1358,8 @@ class _StepCatalog:
         self.bindings = bindings
         self.vsam = run.vsam
         self.reads: set[str] = set()
+        #: See `idcams.Catalog.input_lrecl`.
+        self.input_lrecl: int | None = None
         self.writes: set[str] = set()
 
     def exists(self, dataset: str) -> bool:
@@ -1366,7 +1384,7 @@ class _StepCatalog:
             data = self.run.datasets[key].read_bytes()
             size = self.run.vsam[key].lrecl or 1
             return [data[i : i + size] for i in range(0, len(data), size)]
-        return self.run.records_of(key)
+        return self.run.records_of(key, self.input_lrecl)
 
     def store(self, dataset: str, records: list[bytes], cluster: VsamCluster) -> None:
         key = dataset_key(dataset)
@@ -1718,6 +1736,15 @@ def _trace_flags(name: str, trace: Path | None, coverage: Path | None) -> list[s
         "--branch-coverage",
         str(coverage),
     ]
+
+
+def _whole_records(data: bytes, length: int) -> bool:
+    """Whether `data` is unframed records of `length` bytes."""
+    return bool(data) and b"\n" not in data and len(data) % length == 0
+
+
+def _sign_flags(signs: str) -> list[str]:
+    return [] if signs == NATIVE else ["--signs", signs]
 
 
 def _note_trace(result: StepResult, trace: Path | None, coverage: Path | None) -> None:

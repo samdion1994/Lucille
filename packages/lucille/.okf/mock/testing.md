@@ -73,6 +73,14 @@ the readable `path.md` (routes, a called program's paragraphs, a missing
 trace file) and `test_source_view.py` the source pages (line states,
 escaping, the index, a source that is gone) on hand-written traces.
 
+Mainframe signs and real data (2026-11-29): `test_signs_and_real_data.py`
+covers the sign rewrite on stand-in specs, a ZD key in both forms, the EBCDIC
+conversion, `app init --data` on a one-job module, `[app] signs`, the
+reader's record length (`records_of`) and REPRO asking for the target
+cluster's length through a noting catalog. On a real compiler,
+`integration/test_real_files_and_jobs.py` runs a job with `--signs mainframe`
+over amounts written the mainframe's way and reads the output bytes back.
+
 **Where a regression test goes.** A regression test lives in the test file
 of the feature it exercises (`test_runner.py`, `test_dsl_parser.py`,
 `test_injector.py`, `terminators/test_*.py`, ...), with its provenance -- the

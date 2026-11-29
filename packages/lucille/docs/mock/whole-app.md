@@ -11,7 +11,7 @@ git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo
 examples/mock/carddemo-whole-app/run.sh aws-mainframe-modernization-carddemo out
 ```
 
-It is a script and not one `lu` command because two of its steps are not in Lucille yet. They are marked **By hand** below and listed under [What Lucille does not do yet](#what-lucille-does-not-do-yet).
+The script is three `lu` commands. Two things are still yours to supply, the order of the jobs and three small data files; they are marked **By hand** below and listed under [What Lucille does not do yet](#what-lucille-does-not-do-yet).
 
 ## 1. Find the entry points
 
@@ -60,7 +60,23 @@ wrote out/app.toml
 
 With nothing in `out/inputs`, the run generates every outside dataset from the record layouts. That is enough to see every job run, but generated files share no keys, so CardDemo's posting program rejects every transaction.
 
-**By hand:** [`prepare_data.py`](../../examples/mock/carddemo-whole-app/prepare_data.py) writes CardDemo's own sample data into `out/inputs`, one file per dataset name, one record per line. It also rewrites the signed amounts, which use mainframe sign characters that GnuCOBOL does not read on an ASCII machine, and supplies the real IDCAMS control card and a date range for the report.
+To run on real data, add two options to the `app init` of step 2:
+
+```bash
+lu mock app init $APP ... --data $APP/data/EBCDIC --data out/data --signs mainframe
+```
+
+**Output** (added lines, cut):
+
+```text
+  copied 13 real data files into out/inputs: AWS.M2.CARDDEMO.ACCTDATA.PS, AWS.M2.CARDDEMO.CARDDATA.PS, ...
+  note: 11 data files were converted from EBCDIC as text (a record with packed or binary fields does not convert): ...
+```
+
+- `--data DIR` is a folder of real files, one per dataset name. Each outside dataset with a file of its name there is copied into `out/inputs` instead of being generated. CardDemo ships its sample data that way in `app/data/EBCDIC`. A file in EBCDIC is converted to ASCII text, and its fixed-length records are read in the record length of whatever reads them.
+- `--signs mainframe` makes every program read and write signed amounts the way z/OS does: `+12.34` in a `PIC S9(3)V99` is `0123D`, and `-5.00` is `0050}`. Without it, GnuCOBOL reads those characters as other numbers and 299 of CardDemo's 300 transactions are rejected. The files the run writes carry the same characters.
+
+**By hand:** three datasets the cycle reads have no file in `app/data/EBCDIC`, and [`run.sh`](../../examples/mock/carddemo-whole-app/run.sh) puts them in `out/data` with two `cp` and one `printf`: the IDCAMS control card `CNTL(REPROCT)` (kept in `app/ctl`), the date range `DATEPARM`, and the card cross-reference again under the name of its alternate-index path.
 
 ## 4. Run every job and record what executed
 
@@ -183,7 +199,8 @@ The generated case leaves the user ID blank, so the program asks for it again. T
 - **Where the application starts and the order of its jobs** (steps 1 and 2): `--order` is yours to give when the order worked out from the datasets is not the real one.
 - **A chain of online screens.** `XCTL`, `RETURN TRANSID` and the commarea passed between CICS programs are mocked, so a transaction is followed one program at a time.
 - **The JCL PARM.** A step's `PARM=` is not passed to the program; INTCALC's program received a generated date.
-- **Mainframe sign characters** in real data files; convert them first, as `prepare_data.py` does.
+- **Packed or binary fields in an EBCDIC file.** `--data` converts an EBCDIC file as text; a record with `COMP` or `COMP-3` fields needs its layout to convert, and that is not done.
+- **An alternate-index path** is not resolved to its base cluster; give it a file of its own.
 - **SORT with SYMNAMES or `OUTREC` ZD** is replaced by a copy of the input (TRANREPT, PRTCATBL).
 - **An indexed file whose key is not at one fixed place** is refused, which fails CardDemo's CBEXPORT and CBIMPORT jobs. Both are outside the daily cycle.
 - The optional DB2, IMS and MQ modules of CardDemo were not tried.

@@ -416,13 +416,23 @@ def sort_key(
     return sort_plan(statements)[0]
 
 
+#: The last byte of a negative ZD key, in GnuCOBOL's form and in the
+#: mainframe's (a z/OS file transcoded to ASCII), and of a positive one in
+#: the mainframe's; the position in each is the digit.
+_ZD_NEGATIVE = ("pqrstuvwxy", "}JKLMNOPQR")
+_ZD_POSITIVE = "{ABCDEFGHI"
+
+
 def _zoned(raw: bytes) -> int:
     digits = raw.decode("latin-1")
     sign = 1
     last = digits[-1:] if digits else ""
-    if last in "pqrstuvwxy" and last:
-        sign = -1
-        digits = digits[:-1] + str("pqrstuvwxy".index(last))
+    for negative in _ZD_NEGATIVE:
+        if last and last in negative:
+            sign = -1
+            digits = digits[:-1] + str(negative.index(last))
+    if last and last in _ZD_POSITIVE:
+        digits = digits[:-1] + str(_ZD_POSITIVE.index(last))
     try:
         return sign * int(digits or "0")
     except ValueError as exc:

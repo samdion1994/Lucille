@@ -137,6 +137,13 @@ def _image_tag(
 
 
 WORK_ROOT = toolchains_dir() / "work"
+#: `compile_source(mainframe_signs=True)` (`lu mock run --signs mainframe`):
+#: a signed DISPLAY field keeps its sign the way z/OS does once the file is
+#: transcoded to ASCII (`{` and A to I for a positive last digit, `}` and J
+#: to R for a negative one), so data taken off a mainframe is read as it
+#: is and the files the program writes carry the same characters. Without
+#: it GnuCOBOL uses its own ASCII form (a plain digit, `p` to `y`).
+MAINFRAME_SIGN_FLAG = "-fsign=EBCDIC"
 _TAG = _image_tag()
 IMAGE = f"lucille-gnucobol:{_TAG}"
 # One container per tag (issue #523): with one shared name, two lucille versions
@@ -490,6 +497,7 @@ def compile_source(
     trace: bool = False,
     debug: bool = False,
     extra_sources: Sequence[Path] = (),
+    mainframe_signs: bool = False,
 ) -> CompileResult:
     """Compile a free-form COBOL source file (which must live under
     WORK_ROOT) inside the container. The binary is written next to the
@@ -570,6 +578,8 @@ def compile_source(
         cmd.append("-ftraceall")
     if debug:
         cmd.append("-g")
+    if mainframe_signs:
+        cmd.append(MAINFRAME_SIGN_FLAG)
     # `extra_sources` (USE REAL CALL, design/mock/2026-11-01-real-call-integration-
     # design.md): the instrumented real subprograms, compiled into the same
     # executable so the program's CALL resolves to them.

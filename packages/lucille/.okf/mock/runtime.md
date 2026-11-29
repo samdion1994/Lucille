@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
 tags: [runtime, docker, gnucobol, native]
-timestamp: 2026-11-26T12:00:00Z
+timestamp: 2026-11-29T20:00:00Z
 ---
 
 # Overview
@@ -291,6 +291,16 @@ re-mounted per run. Consequences:
   `SKIP1`/`SKIP2`/`SKIP3`) that real z/OS mainframe sources use between
   paragraphs/sections — those otherwise fail to compile even though
   lu cobol itself already treats them as no-ops.
+- `mainframe_signs=True` (both backends; `lu mock run --signs mainframe`)
+  adds `MAINFRAME_SIGN_FLAG`, `-fsign=EBCDIC`: a signed DISPLAY field keeps
+  its sign as z/OS does once a file is transcoded to ASCII (`{`, A to I for a
+  positive last digit, `}`, J to R for a negative one; `+12.34` in
+  `S9(3)V99` is `0123D`), read and written. Without it GnuCOBOL uses its own
+  ASCII form (a plain digit, `p` to `y`), and reads the mainframe's
+  characters as other numbers. Checked on GnuCOBOL 3.2. `run` passes the
+  argument only when asked, so a toolchain stand-in with the earlier
+  signature still works. DISPLAY of a signed item prints a separate sign in
+  both modes, so recorded values and EXPECTs do not change.
 - `-fno-arithmetic-osvs` undoes one setting `-std=mvs` brings with it.
   GnuCOBOL 3.2's OS/VS intermediate-result emulation is wrong:
   `COMPUTE X = P * (1 - D)` (and `P * (1 + D)`, `(1 - D) * P`,
@@ -724,8 +734,10 @@ GC32-BDB (gcc 9.2, gcov, gdb, BDB, GMP, cJSON; no libxml2). It keeps
 `config/`, `copy/`, `extras/` at the root (no `share/`); `_tree_dir` finds
 both layouts. Smart App Control did not block compiled binaries there.
 
-**Behaviour kept from the container.** Same cobc flags (`-free -std=mvs`,
-`--coverage`, `-ftraceall`, `-g`); the compiler runs from the sandbox
+**Behaviour kept from the container.** Same cobc flags (`-free -std=mvs
+-fno-arithmetic-osvs`, `--coverage`, `-ftraceall`, `-g`; until 2026-11-29 the
+native compile left `-fno-arithmetic-osvs` out, so `P * (1 - D)` with `D` zero
+gave 0 there and `test_osvs_arithmetic` failed on a native compiler); the compiler runs from the sandbox
 directory (gcov bakes the `.gcno` path in from the compiler's CWD) with
 `TMPDIR` pointed at the sandbox; timeouts exit 124 and kill the binary's
 whole **process group** (`start_new_session`, `killpg`; `taskkill /T` on
