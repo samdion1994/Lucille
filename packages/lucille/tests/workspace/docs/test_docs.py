@@ -13,6 +13,7 @@ import pytest
 from lucille.scan.api import scan_repository
 from lucille.workspace.api import docs_main
 from lucille.workspace.docs import book as book_module
+from lucille.workspace.docs import diagrams, markdown
 from lucille.workspace.docs import pages as pages_module
 
 COPYBOOK = """\
@@ -112,8 +113,12 @@ def _pages(db: Path) -> dict[str, str]:
         return pages_module.build(book_module.load(con))
 
 
-def test_one_page_per_program_and_job_plus_the_index(db: Path) -> None:
+def test_one_page_per_program_and_job_plus_the_index_and_cross_references(
+    db: Path,
+) -> None:
     assert sorted(_pages(db)) == [
+        "copybooks.md",
+        "data.md",
         "index.md",
         "jobs/JOB1.md",
         "programs/MAINPGM.md",
@@ -127,12 +132,13 @@ def test_program_page_says_what_the_scan_stored(db: Path) -> None:
     assert "*COBOL program · `src/MAINPGM.cbl`*" in page
     # its own header comment, then the stored summary
     assert "> Copy the customers with an id to the output file" in page
-    assert "MAINPGM: COBOL batch program" in page
+    # ... without repeating the name
+    assert "\nCOBOL batch program, 33 lines" in page
     assert "- Run by job [JOB1](../jobs/JOB1.md), step `STEP1`" in page
     # the job that runs it is not listed a second time as an entry point
     assert "Reached from" not in page
-    assert "| [SUBPGM](SUBPGM.md) | 29 |" in page
-    assert "| `NOWHERE` (not in the scan) | 30 |" in page
+    assert "| [SUBPGM](SUBPGM.md) | CALL | 29 |" in page
+    assert "| `NOWHERE` (not in the scan) | CALL | 30 |" in page
     assert "| `CUSTREC` | `copy/CUSTREC.cpy` | 18 |" in page
     assert (
         "| `PROD.CUST.IN` | dataset | reads | job JOB1, step STEP1, DD CUSTIN |" in page
@@ -141,14 +147,18 @@ def test_program_page_says_what_the_scan_stored(db: Path) -> None:
     assert "| Customer id is missing | validation | 26 | MAIN-PARA |" in page
     assert "- Tests: none" in page
     assert "- Risk: " in page
-    assert "[Index](../index.md)" in page
+    assert "What else reads and writes these: [data.md](../data.md)." in page
+    assert (
+        "[Index](../index.md) · [Data](../data.md) · [Copybooks](../copybooks.md)"
+        in page
+    )
 
 
 def test_called_program_links_back_to_its_caller(db: Path) -> None:
     page = _pages(db)["programs/SUBPGM.md"]
     assert "## Called by" in page
-    assert "| [MAINPGM](MAINPGM.md) | `src/MAINPGM.cbl` | 29 |" in page
-    assert "- Reached from job [JOB1](../jobs/JOB1.md)" in page
+    assert "| [MAINPGM](MAINPGM.md) | CALL | 29 |" in page
+    assert "- Reached through other programs from job [JOB1](../jobs/JOB1.md)" in page
     assert "## Business rules" not in page
 
 
@@ -167,7 +177,7 @@ def test_job_page_lists_steps_and_datasets_in_order(db: Path) -> None:
 
 def test_index_lists_everything_with_what_it_is_for(db: Path) -> None:
     page = _pages(db)["index.md"]
-    assert "2 programs and 1 jobs of `repo`, from 4 files scanned " in page
+    assert "2 programs and 1 job of `repo`, from 4 files scanned " in page
     assert (
         "| [JOB1](jobs/JOB1.md) | Copy the customer file, then back it up |"
         " `jcl/JOB1.jcl` |" in page
@@ -175,7 +185,9 @@ def test_index_lists_everything_with_what_it_is_for(db: Path) -> None:
     assert "| [MAINPGM](programs/MAINPGM.md) | Copy the customers with an id" in page
     # no header comment: the stored summary, without the leading name
     assert "| [SUBPGM](programs/SUBPGM.md) | COBOL program, 11 lines" in page
-    assert "- Batch jobs (1): [JOB1](jobs/JOB1.md)" in page
+    # programs are grouped by directory
+    assert "### `src`" in page
+    assert "- [Data](data.md): every dataset" in page
     assert "## Needs attention" not in page
 
 
@@ -207,7 +219,13 @@ def test_a_file_not_read_whole_says_so(repo: Path, tmp_path: Path) -> None:
     scan_repository(repo, path)
     pages = _pages(path)
     assert "> **Not read whole** (partial" in pages["programs/BROKEN.md"]
-    assert "- `src/BROKEN.cbl` was not read whole (partial" in pages["index.md"]
+    index = pages["index.md"]
+    assert "1 file could not be read whole: see [Needs attention]" in index
+    # grouped by reason, after everything else
+    assert index.index("## Needs attention") > index.index("## Programs")
+    assert "(1 file): `src/BROKEN.cbl`" in index
+    # the summary's own "not read whole" sentence is not said twice
+    assert pages["programs/BROKEN.md"].count("Not read whole") == 1
 
 
 def test_members_sharing_a_name_get_pages_named_by_directory(
@@ -224,9 +242,132 @@ def test_members_sharing_a_name_get_pages_named_by_directory(
 
 
 def test_names_are_escaped_in_links_and_tables() -> None:
-    assert pages_module._href("programs/A.md", "programs/PAY#1.md") == "PAY%231.md"
-    assert pages_module._href("index.md", "jobs/A B.md") == "jobs/A%20B.md"
-    assert pages_module._cell("A | B") == "A \\| B"
+    assert markdown.href("programs/A.md", "programs/PAY#1.md") == "PAY%231.md"
+    assert markdown.href("index.md", "jobs/A B.md") == "jobs/A%20B.md"
+    assert markdown.cell("A | B") == "A \\| B"
+
+
+# -- diagrams ---------------------------------------------------------------
+
+
+def _chart(page: str) -> list[str]:
+    start = page.index("```mermaid\n") + len("```mermaid\n")
+    return page[start : page.index("\n```", start)].splitlines()
+
+
+def test_job_page_draws_its_steps_and_the_datasets_through_them(db: Path) -> None:
+    chart = _chart(_pages(db)["jobs/JOB1.md"])
+    assert chart[0] == "flowchart LR"
+    assert '    n0["STEP1<br/>MAINPGM"]' in chart
+    # a utility is drawn dashed: no page stands behind it
+    assert '    n1["STEP2<br/>IEBGENER"]:::outside' in chart
+    assert "    n0 ==> n1" in chart
+    # STEP1 writes the dataset STEP2 reads
+    out = next(line.split("[")[0].strip() for line in chart if "PROD.CUST.OUT" in line)
+    assert f"    n0 --> {out}" in chart
+    assert f"    {out} --> n1" in chart
+
+
+def test_program_page_draws_its_neighbours(db: Path) -> None:
+    chart = _chart(_pages(db)["programs/MAINPGM.md"])
+    assert '    n0["MAINPGM"]:::focus' in chart
+    assert '    n1(["JOB1"])' in chart and "    n1 --> n0" in chart
+    assert '    n3["NOWHERE"]:::outside' in chart
+    assert '    n4[("PROD.CUST.IN")]' in chart and "    n4 --> n0" in chart
+    # a COBOL file name is the program's own: not drawn
+    assert not any("CUST-FILE" in line for line in chart)
+
+
+def test_index_draws_a_small_checkout_and_not_a_large_one(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _chart(_pages(db)["index.md"])[1:4] == [
+        '    n0(["JOB1"])',
+        '    n1["MAINPGM"]',
+        '    n2["SUBPGM"]',
+    ]
+    monkeypatch.setattr(diagrams, "MAX_OVERVIEW", 2)
+    assert "```mermaid" not in _pages(db)["index.md"]
+
+
+def test_a_chart_caps_its_neighbours_and_escapes_names() -> None:
+    chart = diagrams.Chart()
+    focus = chart.node("p", 'A "quoted" & <odd> name', "program")
+    assert chart.lines() == []  # nothing to draw without an edge
+    keys, more = diagrams._capped(chart, "in", list(range(11)))
+    assert keys == list(range(8))
+    chart.edge(more, focus)
+    block = chart.lines()
+    assert '    n0["A #quot;quoted#quot; #amp; #lt;odd#gt; name"]' in block
+    assert '    n1("+3 more")' in block
+    assert block[0] == "```mermaid" and block[-2:] == ["```", ""]
+
+
+def test_job_dataset_use_follows_the_program_not_only_the_disp(
+    repo: Path, tmp_path: Path
+) -> None:
+    # CUSTIN is DISP=SHR in the JCL, but the program opens it I-O
+    _write(repo, "src/MAINPGM.cbl", MAINPGM.replace("OPEN INPUT", "OPEN I-O"))
+    path = tmp_path / "io.db"
+    scan_repository(repo, path)
+    pages = _pages(path)
+    assert (
+        "| `STEP1` | CUSTIN | `PROD.CUST.IN` | reads and writes | `SHR` |"
+        in pages["jobs/JOB1.md"]
+    )
+    assert "    n0 <--> n2" in _chart(pages["jobs/JOB1.md"])
+
+
+# -- cross-references -------------------------------------------------------
+
+
+def test_data_page_lists_readers_and_writers(db: Path) -> None:
+    page = _pages(db)["data.md"]
+    assert page.startswith(pages_module.MARKER)
+    assert (
+        "| `PROD.CUST.IN` | [MAINPGM](programs/MAINPGM.md), "
+        "[JOB1](jobs/JOB1.md) (job) |  |" in page
+    )
+    assert "| `PROD.CUST.BKUP` |  | [JOB1](jobs/JOB1.md) (job) |" in page
+    # the program's own file names are not data of the checkout
+    assert "CUST-FILE" not in page
+
+
+def test_copybooks_page_lists_users_and_what_the_scan_did_not_find(
+    repo: Path, db: Path, tmp_path: Path
+) -> None:
+    page = _pages(db)["copybooks.md"]
+    assert (
+        "| `CUSTREC` | `copy/CUSTREC.cpy` | 2 | [MAINPGM](programs/MAINPGM.md), "
+        "[SUBPGM](programs/SUBPGM.md) |" in page
+    )
+    assert "## Not in the scan" not in page
+    _write(repo, "src/SUBPGM.cbl", SUBPGM.replace("CUSTREC", "GONE"))
+    path = tmp_path / "gone.db"
+    scan_repository(repo, path)
+    page = _pages(path)["copybooks.md"]
+    assert "## Not in the scan" in page
+    assert "| `GONE` | [SUBPGM](programs/SUBPGM.md) |" in page
+
+
+def test_online_transactions_name_the_program_each_starts(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        "csd/APP.csd",
+        "DEFINE TRANSACTION(SUB1) GROUP(APP) PROGRAM(SUBPGM)\n",
+    )
+    path = tmp_path / "online.db"
+    scan_repository(repo, path)
+    pages = _pages(path)
+    assert "## Online transactions" in pages["index.md"]
+    assert "| `SUB1` | [SUBPGM](programs/SUBPGM.md) |" in pages["index.md"]
+    page = pages["programs/SUBPGM.md"]
+    assert "- Started by CICS transaction `SUB1` (defined in `csd/APP.csd`)" in page
+    assert '(["SUB1"])' in page
+    # a definition is no step of a job
+    assert "SUB1" not in pages["jobs/JOB1.md"]
 
 
 # -- the command -----------------------------------------------------------
@@ -239,7 +380,7 @@ def test_command_writes_the_folder_and_reports(
     assert docs_main(["--db", str(db), "--out", str(out)]) == 0
     printed = capsys.readouterr().out
     assert "wrote 2 program pages and 1 job pages" in printed
-    assert "(4 written, 0 unchanged, 0 removed)" in printed
+    assert "(6 pages: 6 written, 0 unchanged, 0 removed)" in printed
     assert (
         (out / "index.md").read_text(encoding="utf-8").startswith(pages_module.MARKER)
     )
@@ -249,7 +390,7 @@ def test_command_writes_the_folder_and_reports(
     assert docs_main(["--db", str(db), "--out", str(out), "--format", "json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["programs"] == 2 and report["jobs"] == 1
-    assert report["written"] == 0 and report["unchanged"] == 4
+    assert report["written"] == 0 and report["unchanged"] == 6
     assert report["index"] == str(out / "index.md")
 
 
@@ -264,6 +405,7 @@ def test_command_removes_the_page_of_a_deleted_program_only(
     assert docs_main(["--db", str(db), "--out", str(out)]) == 0
     assert "1 removed" in capsys.readouterr().out
     assert not (out / "programs" / "SUBPGM.md").exists()
+    assert (out / "copybooks.md").is_file()
     assert mine.read_text(encoding="utf-8") == "# my own notes\n"
 
 

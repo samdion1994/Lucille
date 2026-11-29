@@ -8,7 +8,8 @@ otherwise, a named one is read as it is.
 Only files this command wrote are touched: each page opens with
 ``pages.MARKER``. A file in the way that lacks it stops the run (exit 2,
 nothing written); a marked page under ``programs/`` or ``jobs/`` that no
-longer has a member (a program deleted or renamed) is removed. A page whose
+longer has a member (a program deleted or renamed) is removed, as is a
+marked ``data.md`` or ``copybooks.md`` with nothing left to list. A page whose
 text did not change is not rewritten.
 """
 
@@ -95,11 +96,17 @@ def write(out: Path, pages: dict[str, str]) -> dict[str, int]:
             continue
         path.write_text(text, encoding="utf-8", newline="\n")
         counts["written"] += 1
+    gone = [out / name for name in pages_module.ROOT_PAGES if name not in pages]
     for folder in ("programs", "jobs"):
-        for path in sorted((out / folder).glob("*.md")):
-            if f"{folder}/{path.name}" not in pages and _is_ours(path):
-                path.unlink()
-                counts["removed"] += 1
+        gone += [
+            path
+            for path in sorted((out / folder).glob("*.md"))
+            if f"{folder}/{path.name}" not in pages
+        ]
+    for path in gone:
+        if path.is_file() and _is_ours(path):
+            path.unlink()
+            counts["removed"] += 1
     return counts
 
 
@@ -111,6 +118,7 @@ def _report(
         "index": str(out / "index.md"),
         "programs": len(book.paged("programs")),
         "jobs": len(book.paged("jobs")),
+        "pages": counts["written"] + counts["unchanged"],
         **counts,
         "not_read_whole": sum(m.status != "ok" for m in book.members.values()),
         "changed_since_scan": len(book.stale),
@@ -120,7 +128,7 @@ def _report(
 def _text(report: dict[str, Any]) -> str:
     lines = [
         f"wrote {report['programs']} program pages and {report['jobs']} job pages "
-        f"to {report['out']} ({report['written']} written, "
+        f"to {report['out']} ({report['pages']} pages: {report['written']} written, "
         f"{report['unchanged']} unchanged, {report['removed']} removed)",
         f"start at {report['index']}",
     ]
