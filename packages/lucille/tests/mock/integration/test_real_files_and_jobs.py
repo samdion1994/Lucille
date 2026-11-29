@@ -351,3 +351,93 @@ def test_a_called_programs_indexed_file_is_real_and_a_control_block_walk_ends(
     )
     assert main(["run", str(tmp_path / "MAINP.cbl"), "--cut", str(cut)]) == 0
     assert (tmp_path / "out.dat").read_bytes() == b"0001AAAAAA0003BBBBBB"
+
+
+SUMAMT = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SUMAMT.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-FILE ASSIGN TO INFILE.
+           SELECT OUT-FILE ASSIGN TO OUTFILE.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-FILE.
+       01  IN-REC.
+           05  IN-AMT    PIC S9(3)V99.
+           05  FILLER    PIC X(5).
+       FD  OUT-FILE.
+       01  OUT-REC.
+           05  OUT-TOTAL PIC S9(5)V99.
+           05  OUT-LOW   PIC S9(3)V99.
+           05  FILLER    PIC X(3).
+       WORKING-STORAGE SECTION.
+       01  WS-EOF   PIC X VALUE 'N'.
+       01  WS-TOTAL PIC S9(5)V99 VALUE 0.
+       01  WS-LOW   PIC S9(3)V99 VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-FILE OUTPUT OUT-FILE
+           PERFORM UNTIL WS-EOF = 'Y'
+               READ IN-FILE
+                   AT END MOVE 'Y' TO WS-EOF
+                   NOT AT END
+                       ADD IN-AMT TO WS-TOTAL
+                       IF IN-AMT < WS-LOW
+                           MOVE IN-AMT TO WS-LOW
+                       END-IF
+               END-READ
+           END-PERFORM
+           MOVE SPACES TO OUT-REC
+           MOVE WS-TOTAL TO OUT-TOTAL
+           MOVE WS-LOW TO OUT-LOW
+           WRITE OUT-REC
+           CLOSE IN-FILE OUT-FILE
+           GOBACK.
+"""
+
+SUMJOB = """\
+//SUMJOB   JOB 1
+//SUM      EXEC PGM=SUMAMT
+//INFILE   DD DSN=PROD.AMOUNTS,DISP=SHR
+//OUTFILE  DD DSN=PROD.TOTAL,DISP=(NEW,CATLG),DCB=(RECFM=FB,LRECL=15)
+"""
+
+
+@requires_docker
+def test_mainframe_signs_are_read_and_written_as_the_mainframe_does(tmp_path: Path):
+    """`--signs mainframe`: a file whose signed amounts end in the
+    mainframe's sign characters is read as it is, and what the program
+    writes carries them too."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "SUMAMT.cbl").write_text(SUMAMT)
+    (tmp_path / "SUMJOB.jcl").write_text(SUMJOB)
+    data = tmp_path / "data"
+    data.mkdir()
+    # +12.34, -5.00, -1.01 as z/OS writes them, transcoded to ASCII.
+    (data / "PROD.AMOUNTS").write_bytes(b"0123D     0050}     0010J     ")
+    expected = tmp_path / "expected"
+    report = tmp_path / "job.json"
+    code = main(
+        [
+            "job",
+            str(tmp_path / "SUMJOB.jcl"),
+            "--src",
+            str(tmp_path / "src"),
+            "--data",
+            str(data),
+            "--expected",
+            str(expected),
+            "--record",
+            "--signs",
+            "mainframe",
+            "--json-report",
+            str(report),
+        ]
+    )
+    document = json.loads(report.read_text())
+    assert code == 0, document
+    assert document["steps"][0]["status"] == "ran"
+    # Total +6.33 and lowest -5.00, in the mainframe's form.
+    assert (expected / "PROD.TOTAL").read_bytes() == b"000063C0050}   "

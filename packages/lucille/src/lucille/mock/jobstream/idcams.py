@@ -96,6 +96,10 @@ class Catalog(Protocol):
     """What IDCAMS needs of the job run."""
 
     vsam: dict[str, VsamCluster]
+    #: The record length of the cluster a REPRO is loading, while its input
+    #: is read: an input with no newlines and no LRECL of its own is read
+    #: as records of that length (`JobRun.records_of`).
+    input_lrecl: int | None
 
     def exists(self, dataset: str) -> bool: ...
 
@@ -641,15 +645,19 @@ class Idcams:
                 continue
             if word not in _REPRO_IGNORED:
                 raise UtilityGap(f"IDCAMS REPRO {word} is not emulated")
-        if fields.get("INFILE"):
-            _, records = self.catalog.dd_records(_flat(fields["INFILE"] or [])[0])
-        elif fields.get("INDATASET"):
-            name = _flat(fields["INDATASET"] or [])[0].strip("'")
-            if not self.catalog.exists(name):
-                return 12
-            records = self.catalog.read_records(name)
-        else:
-            raise UtilityGap("IDCAMS REPRO with no INFILE or INDATASET")
+        self.catalog.input_lrecl = self._target_lrecl(fields)
+        try:
+            if fields.get("INFILE"):
+                _, records = self.catalog.dd_records(_flat(fields["INFILE"] or [])[0])
+            elif fields.get("INDATASET"):
+                name = _flat(fields["INDATASET"] or [])[0].strip("'")
+                if not self.catalog.exists(name):
+                    return 12
+                records = self.catalog.read_records(name)
+            else:
+                raise UtilityGap("IDCAMS REPRO with no INFILE or INDATASET")
+        finally:
+            self.catalog.input_lrecl = None
         if fields.get("OUTFILE"):
             ddname = _flat(fields["OUTFILE"] or [])[0]
             target = self.catalog.dd_dataset(ddname)
@@ -670,6 +678,21 @@ class Idcams:
         if not self.catalog.exists(target):
             return 12
         return self._into_cluster(target, cluster, records, replace, reuse, limit)
+
+    def _target_lrecl(self, fields: dict[str, list[Any] | None]) -> int | None:
+        """The record length of the VSAM cluster a REPRO writes to, if it
+        writes to one that has a length."""
+        try:
+            if fields.get("OUTFILE"):
+                target = self.catalog.dd_dataset(_flat(fields["OUTFILE"] or [])[0])
+            elif fields.get("OUTDATASET"):
+                target = _flat(fields["OUTDATASET"] or [])[0].strip("'")
+            else:
+                return None
+        except UtilityGap:
+            return None
+        cluster = self.catalog.vsam.get(target)
+        return cluster.lrecl if cluster is not None else None
 
     def _into_cluster(
         self,

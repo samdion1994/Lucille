@@ -47,6 +47,11 @@ from lucille.mock.jobstream.idcams import (
     operands,
     tokens,
 )
+from lucille.mock.jobstream.real_data import (
+    FROM_FILE,
+    copy_real_input,
+    find_data_file,
+)
 from lucille.mock.jobstream.runner import (
     JobOptions,
     StubSpec,
@@ -61,9 +66,13 @@ from lucille.mock.jobstream.runner import (
     is_output_dd,
     launched_program,
     mock_header,
+    readable_path_of,
     real_subprograms,
     run_job_stream,
+    source_view_of,
+    write_execution_path,
 )
+from lucille.mock.jobstream.signs import NATIVE, SIGN_MODES
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -171,6 +180,9 @@ class AppMap:
     rows: int = 10
     seed: int = 0
     timeout: int = 60
+    #: `native` or `mainframe`: how signed DISPLAY fields keep their sign
+    #: in the module's data (`jobstream.signs`).
+    signs: str = "native"
     jobs: list[AppJob] = field(default_factory=list)
     inputs: list[AppInput] = field(default_factory=list)
     programs: list[AppProgram] = field(default_factory=list)
@@ -360,6 +372,8 @@ def map_application(
     scenario_inputs: bool = True,
     probes: bool = True,
     order: list[str] | None = None,
+    signs: str = "native",
+    data: list[Path] | None = None,
     only_jobs: list[Path] | None = None,
     light: bool = False,
 ) -> AppMap:
@@ -411,6 +425,7 @@ def map_application(
         expected_dir=expected_dir,
         rows=rows,
         seed=seed,
+        signs=signs,
     )
     index = index_sources(src_dirs)
     # Light: no program is parsed, so a DD's role is its DISP's.
@@ -514,6 +529,7 @@ def map_application(
         return app
     _inputs_and_outputs(app, jobs, uses, index)
     _member_inputs(app, app_inputs)
+    _real_inputs(app, app_inputs, data or [])
     if order:
         wanted = [name.upper() for name in order]
         unknown = [name for name in wanted if name not in jobs]
@@ -755,6 +771,28 @@ def _member_inputs(app: AppMap, inputs: Path) -> None:
         inputs.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(member, inputs / entry.dataset)
         entry.generate = "member"
+
+
+def _real_inputs(app: AppMap, inputs: Path, folders: list[Path]) -> None:
+    """Each outside input with no file in the inputs folder yet and a file
+    of its name in a `--data` folder is copied there (`generate = "file"`;
+    `jobstream.real_data`). A file converted from EBCDIC is named in a note."""
+    converted = []
+    for entry in app.inputs:
+        if not folders or _input_file(inputs, entry.dataset):
+            continue
+        source = find_data_file(folders, entry.dataset)
+        if source is None:
+            continue
+        if copy_real_input(source, inputs, entry.dataset):
+            converted.append(entry.dataset)
+        entry.generate = FROM_FILE
+    if converted:
+        app.notes.append(
+            f"{len(converted)} data files were converted from EBCDIC as text "
+            "(a record with packed or binary fields does not convert): "
+            + ", ".join(converted)
+        )
 
 
 def write_probes(
@@ -1177,6 +1215,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
         f"rows = {app.rows}",
         f"seed = {app.seed}",
         f"timeout = {app.timeout}",
+        *_signs_lines(app),
         "",
     ]
     for note in app.notes:
@@ -1213,6 +1252,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
     out.append(
         "# lucille cobol's fixture scenarios for the program that reads it first),"
     )
+    out.append('# "file" (app init copied it from a --data folder),')
     out.append('# "layout" (from that program\'s record layout) or "lines" (numbered')
     out.append(
         "# placeholder lines); used by --record when the inputs folder has no file of"
@@ -1308,6 +1348,7 @@ def load_app_toml(path: Path) -> AppMap:
         rows=int(section.get("rows", 10)),
         seed=int(section.get("seed", 0)),
         timeout=int(section.get("timeout", 60)),
+        signs=_signs(section.get("signs", NATIVE)),
     )
     app.order = [str(x).upper() for x in section.get("order", [])]
     for job in data.get("job", []):
@@ -1390,9 +1431,12 @@ def run_application(
     keep: bool = False,
     only: list[str] | None = None,
     progress: Callable[[str], None] | None = None,
+    trace_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run every job of `app` in order through one catalog; the app report."""
-    work = Path(tempfile.mkdtemp(prefix="lucille-mock-app-", dir=work_dir))
+    """Run every job of `app` in order through one catalog; the app report.
+    With `trace_dir`, each COBOL step's trace and coverage go in
+    `trace_dir/<JOB>/` and the steps in run order in `trace_dir/path.json`."""
+    work = _work_folder(work_dir)
     catalog = work / "catalog"
     catalog.mkdir()
     inputs = app.resolve(app.inputs_dir)
@@ -1464,10 +1508,12 @@ def run_application(
                 keep=keep,
                 timeout=app.timeout,
                 command=command,
+                signs=app.signs,
                 carry=catalog,
                 stubs=stubs,
                 mocks=mocks,
                 probes=probes,
+                trace_dir=_job_trace(trace_dir, run_name),
             )
             job_report = run_job_stream(options)
             for dataset in job_report.get("generated_inputs", []):
@@ -1497,12 +1543,53 @@ def run_application(
             ),
             None,
         )
+        _note_execution_path(report, trace_dir)
         return report
     finally:
         if keep:
             report["work_dir"] = str(work)
         else:
             shutil.rmtree(work, ignore_errors=True)
+
+
+def _work_folder(work_dir: Path | None) -> Path:
+    """A fresh folder for the run, under `work_dir` (made when missing)."""
+    if work_dir is not None:
+        work_dir.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="lucille-mock-app-", dir=work_dir))
+
+
+def _job_trace(trace_dir: Path | None, run_name: str) -> Path | None:
+    return None if trace_dir is None else trace_dir / run_name
+
+
+def _note_execution_path(report: dict[str, Any], trace_dir: Path | None) -> None:
+    if trace_dir is not None:
+        report["execution_path"] = str(write_execution_path(trace_dir, report["jobs"]))
+
+
+def _path_lines(report: dict[str, Any]) -> list[str]:
+    if not report.get("execution_path"):
+        return []
+    traced = sum(
+        1 for j in report.get("jobs", []) for s in j.get("steps", []) if s.get("trace")
+    )
+    readable = readable_path_of(report["execution_path"])
+    return [
+        f"  execution path: {readable} ({traced} COBOL steps traced;"
+        " steps: path.json beside it)",
+        f"  lines that ran, on the source: {source_view_of(report['execution_path'])}",
+    ]
+
+
+def _signs_lines(app: AppMap) -> list[str]:
+    if app.signs == NATIVE:
+        return []
+    return [
+        "# How signed DISPLAY fields keep their sign in the data: mainframe is",
+        "# { and A-I for a positive last digit, } and J-R for a negative one.",
+        f"signs = {_q(app.signs)}",
+    ]
 
 
 def _input_file(folder: Path, dataset: str) -> Path | None:
@@ -1512,6 +1599,12 @@ def _input_file(folder: Path, dataset: str) -> Path | None:
         if path.is_file() and path.name.upper() == dataset.upper():
             return path
     return None
+
+
+def _signs(value: Any) -> str:
+    if value not in SIGN_MODES:
+        raise ValueError(f"signs must be one of {', '.join(SIGN_MODES)}: {value!r}")
+    return str(value)
 
 
 def _app_verdict(jobs: list[dict[str, Any]], record: bool) -> str:
@@ -1559,6 +1652,7 @@ def format_app_console(report: dict[str, Any]) -> str:
         lines.append(f"  first job that did not pass: {report['first_failure']}")
     for dataset in report.get("generated_inputs", []):
         lines.append(f"  generated input dataset: {dataset}")
+    lines.extend(_path_lines(report))
     return "\n".join(lines)
 
 

@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-11-26T00:00:00Z
+timestamp: 2026-11-29T00:00:00Z
 ---
 # Overview
 
@@ -64,6 +64,22 @@ the step does not code) goes through the real `runner._StepCatalog`, built
 with `test_job_runner.py`'s `_job` and `_dd_2`; a whole job goes through
 `run_job_stream`. The LISTCAT / PRINT / VERIFY condition codes (#438) are
 covered all three ways, the `IF LASTCC NE 0 THEN DEFINE` idiom included.
+
+`--trace` (2026-11-29): `test_job_runner.py` checks the flags a COBOL step's
+`lu mock run` gets and `path.json` with a fake command (no compiler);
+`integration/test_app.py` runs appflow with `trace_dir` on a real compiler
+and reads the trace and coverage files back. `test_path_report.py` covers
+the readable `path.md` (routes, a called program's paragraphs, a missing
+trace file) and `test_source_view.py` the source pages (line states,
+escaping, the index, a source that is gone) on hand-written traces.
+
+Mainframe signs and real data (2026-11-29): `test_signs_and_real_data.py`
+covers the sign rewrite on stand-in specs, a ZD key in both forms, the EBCDIC
+conversion, `app init --data` on a one-job module, `[app] signs`, the
+reader's record length (`records_of`) and REPRO asking for the target
+cluster's length through a noting catalog. On a real compiler,
+`integration/test_real_files_and_jobs.py` runs a job with `--signs mainframe`
+over amounts written the mainframe's way and reads the output bytes back.
 
 **Where a regression test goes.** A regression test lives in the test file
 of the feature it exercises (`test_runner.py`, `test_dsl_parser.py`,

@@ -212,6 +212,7 @@ Docker, execute, and report pass/fail.
 | `--timeout SECONDS` | `30` | Binary execution timeout. A mocked `CALL` that removes a loop's terminating condition would otherwise hang until this kills it. |
 | `--trace` | off | Replay one test case's execution path plus the mock timeline, in order. **Requires exactly one `--case` and no `--tag`.** |
 | `--trace-json PATH` | none | Write a machine-readable execution trace. Implies `--trace`. |
+| `--signs native\|mainframe` | `native` | How a signed DISPLAY field keeps its sign. `mainframe` compiles the program to read and write the form of a z/OS file transcoded to ASCII (`{` and A-I for a positive last digit, `}` and J-R for a negative one), so a real mainframe file is read as it is. `native` is GnuCOBOL's own form (a plain digit, `p`-`y`). |
 | `--record-expectations` | off | For every `*> STUB EXPECT <name>` comment, capture the value the program actually produced and rewrite it into a real `EXPECT`, in place. Never overwrites a hand-written `EXPECT`. Never changes the run's exit code. |
 | `--branch-coverage FILE` | none | Paragraph, IF / EVALUATE outcome and statement coverage of every case, read from the GnuCOBOL trace, as JSON (real subprograms of a load-module suite measured too). Prints a one-line summary per program. |
 | `--boundary-coverage FILE` | none | Which of the program's boundaries (CALLs, file I/O, EXEC SQL/CICS/DLI, ACCEPT, ...) the suite reached, and which of those a VERIFY pins, as JSON. Prints a summary listing the boundaries no case reached and those reached but never VERIFYed. |
@@ -781,6 +782,8 @@ failed, 3 incomplete.
 | `--timeout S` | 60 | Seconds one step may run. |
 | `--json-report FILE` | none | The job report: steps (status, RC), datasets (same / differs / missing / recorded), gaps. |
 | `--work-dir DIR` / `--keep` | temp / off | Where the run's datasets and step suites go; keep them. |
+| `--trace DIR` | none | Record what executed, as `app run --trace` does for its one job. |
+| `--signs native\|mainframe` | `native` | How signed DISPLAY fields keep their sign in the job's data; see `run --signs`. |
 
 ## `lu mock app init` / `lu mock app run`
 
@@ -826,11 +829,14 @@ did not pass. Exit 0 passed / recorded, 1 failed, 3 incomplete (a gap).
 | `init --random-inputs` | off | Do not write the outside datasets from lucille cobol's scenarios; `run --record` then generates random records from the layout. Run `init` with a change in place so the scenarios cover the changed program's branches. |
 | `init --no-probes` | off | Do not write probe records for programs that read a dataset made inside the module (lu cobol scenarios for the program, in `app/probes/`, appended to what it reads in every run so later-stage guards are exercised). |
 | `init --order JOB,JOB,...` | job dependency order | Run these jobs in this order (repeatable; a job named twice runs twice, its second run's outputs under `expected/<JOB>.2/`). Written to `[app] order`. |
+| `init --data DIR` | none | Folder of real data files, one per dataset name (repeatable). Each outside dataset with a file of its name there is copied into the inputs folder (`generate = "file"`) instead of being generated. A file in EBCDIC is converted to ASCII text and named in a note; a record with packed or binary fields does not convert. |
+| `init --signs native\|mainframe` | `native` | How signed DISPLAY fields keep their sign in the module's data, written to `[app] signs`; every COBOL step runs with `run --signs` of the same. Use `mainframe` with real mainframe data. |
 | `init -o FILE` / `--force` | `ROOT/app.toml` / off | Where to write; replace an existing file. |
 | `run --record` | off | Record instead of compare. |
 | `run --job NAME` (repeatable) | all | Run only these jobs. |
 | `run --json-report FILE` | none | The app report: every job's report, `first_failure`, generated inputs. |
 | `run --work-dir DIR` / `--keep` | temp / off | Where the catalog and step suites go; keep them. |
+| `run --trace DIR` | none | Record what executed: `DIR/index.html` links each COBOL program's source with the lines that ran marked (like a coverage report), `DIR/path.md` is the path to read (every step in order, then each program's loop routes and how many passes took each), `DIR/path.json` lists the steps, and each COBOL step writes its statement trace and coverage under `DIR/<JOB>/`. |
 | `run -q` / `--quiet` | off | Do not print each job as it starts. |
 
 ## `lu mock app diff`
@@ -936,7 +942,7 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `init` | yes (degrades) | `-o`, `--seed`, `--scenarios`, `--copybook-path`, `--force` |
 | `generate` | no | `-o`, `--fill`, `--copybook-path`, `--with-data`, `--fixtures`, `--seed`, `--scenarios`, `--rows`, `--placeholder`, `--real`, `--real-files`, `--real-file` |
 | `fixtures` | no | `--scenarios`, `--seed`, `--rows`, `--copybook-path` |
-| `run` | yes | `--cut`, `--junit-xml`, `--json-report`, `--case`, `--tag`, `--copybook-path`, `--keep-sandbox`, `--verbose`, `--coverage[-out\|-json\|-fail-under]`, `--trace[-json]`, `--timeout`, `--record-expectations`, `--record-baseline`, `--baseline[-json]`, `--branch-coverage`, `--boundary-coverage[-fail-under]` |
+| `run` | yes | `--cut`, `--junit-xml`, `--json-report`, `--case`, `--tag`, `--copybook-path`, `--keep-sandbox`, `--verbose`, `--coverage[-out\|-json\|-fail-under]`, `--trace[-json]`, `--timeout`, `--record-expectations`, `--record-baseline`, `--baseline[-json]`, `--branch-coverage`, `--boundary-coverage[-fail-under]`, `--signs` |
 | `debug` | yes | `--cut`, `--case`, `--copybook-path`, `--dap-stdio` |
 | `lint` | no | `--cut`, `--copybook-path` |
 | `mutate` | yes (unless `--list`) | `--cut`, `--copybook-path`, `--list`, `--timeout`, `--json-report`, `--fail-under` |
@@ -949,11 +955,11 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `report` | only with `--execute`/`--mutate` | `--cut`, `-o`, `--json-report`, `--execute`, `--mutate`, `--run-json`, `--coverage-json`, `--mutation-json`, `--journal`, `--scenarios`, `--seed`, `--timeout`, `--mutation-threshold`, `--copybook-path` |
 | `journal` | no | `--cut`, `--file`, `--step`, `--summary`, `--status`, `--command`, `--decision` |
 | `runner` | yes (native GnuCOBOL) | `--url`, `--token-env`, `--name`, `--once`, `--poll-interval`, `--suite-timeout`, `--work-dir`, `--keep`, `--log-file`, `--log-format`, `--log-level` |
-| `job` | yes | `--src`, `--data`, `--expected`, `--record`, `--generate-inputs`, `--rows`, `--copybook-path`, `--proclib`, `--seed`, `--timeout`, `--json-report`, `--work-dir`, `--keep` |
-| `app init` | no (generates mocks) | `--jcl`, `--src`, `--copybook-path`, `--proclib`, `--inputs`, `--expected`, `--rows`, `--seed`, `--no-mocks`, `--random-inputs`, `--no-probes`, `--order`, `-o`, `--force` |
+| `job` | yes | `--src`, `--data`, `--expected`, `--record`, `--generate-inputs`, `--rows`, `--copybook-path`, `--proclib`, `--seed`, `--timeout`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--signs` |
+| `app init` | no (generates mocks) | `--jcl`, `--src`, `--copybook-path`, `--proclib`, `--inputs`, `--expected`, `--rows`, `--seed`, `--no-mocks`, `--random-inputs`, `--no-probes`, `--order`, `--data`, `--signs`, `-o`, `--force` |
 | `datasets` | no | `-o`, `--root`, `--src`, `--copybook-path`, `--proclib`, `--rows`, `--seed`, `--random`, `--force` |
 | `lu mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
-| `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--quiet` |
+| `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--quiet` |
 | `app diff` | yes | `--base`, `--inputs`, `--order`, `--all-jobs`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |
 | `skills install` | no | `--project`, `--force`, `--skill` |
 | `skills plugin` | no | `--force` |

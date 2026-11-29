@@ -3,7 +3,7 @@ type: Module
 title: CLI
 description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
-timestamp: 2026-11-26T12:00:00Z
+timestamp: 2026-11-29T20:00:00Z
 ---
 
 # Overview
@@ -2286,6 +2286,50 @@ marked `"level": 2` with `--real-files` (suite `files`: the data and golden
 files the `.cut` names, base64) and run the manifest's `jobs` with
 `lu mock job --generate-inputs` (job `report` and `files`).
 
+**`--trace DIR` on `lu mock job` and `lu mock app run` (2026-11-29).**
+`JobOptions.trace_dir`: each COBOL step's `lu mock run` also gets
+`--case "step <NAME>" --trace-json DIR/<STEP>.<PROGRAM>.trace.json
+--branch-coverage DIR/<STEP>.<PROGRAM>.coverage.json` (`runner._trace_flags`;
+the step's suite has exactly one case, which `--trace-json` requires), and
+the step's result names the files it wrote (`StepResult.trace`, `.coverage`,
+in the job report too). The trace `run` also prints is cut from the step's
+log (`_without_trace`), which keeps its last 8,000 characters only.
+`app run --trace DIR` gives each job `DIR/<JOB>/` (`<JOB>.<n>` for a job run
+again, as `expected/` does) and writes `DIR/path.json`
+(`runner.write_execution_path`, `PATH_VERSION = 1`): every step of every job
+in the order it ran (`job`, `step`, `program`, `kind`, `status`, `rc`) with
+`trace` and `coverage` relative to DIR for the COBOL steps; the report's
+`execution_path` is that file. `write_execution_path` also writes the page to
+read, `DIR/path.md` (`jobstream/path_report.py`), and the console names that
+one (`runner.readable_path_of`): a table of the steps, then for each traced
+program the paragraphs before its main loop, each distinct route of one pass
+with the number of passes that took it, and the paragraphs after. The loop is
+read from the trace alone: its head is the first paragraph entered more than
+once, the end is the tail of paragraphs entered once; a paragraph of a program
+called for real (an entry with a `file`) is prefixed `called program:`; a
+trace file that cannot be read gets a "No trace was written" section. A
+program whose outer paragraph repeats (CardDemo's CBSTM03A, driven by
+`0000-START` and GO TOs) gets long, uneven routes: the page shows them as
+they are. It also writes the source pages (`jobstream/source_view.py`):
+`DIR/<JOB>/<STEP>.<PROGRAM>.html` is the program's source (`trace.programFile`,
+split with `split_source_lines`) with each line marked from the step's two
+files, the way a coverage report shows it: `ran` with its count (trace entries
+on that line; entries with a `file` belong to a called program and are left
+out, their lines are not that program's own), `miss` (the coverage file's
+`statements.uncovered`), `part` (a line that ran holding a decision with an
+outcome not covered; each outcome's count is printed after the line), and
+unmarked otherwise. A multi-line statement is marked on its first line; the
+harness's `UT-ORIGINAL-ENTRY` paragraph is not listed; a called program gets a
+totals line, no page; a step whose source cannot be read gets no page. Each
+step with a page names it in `path.json` as `source`, `path.md` links it, and
+`DIR/index.html` lists every step with the links (the console names it:
+`runner.source_view_of`). The pages are self-contained (inline CSS, light and
+dark) and every value goes through `html.escape`. `job --trace DIR`
+writes the same files for its one job. Utilities and stubs have no trace. A
+`--work-dir` that does not exist is now created (it was a traceback).
+Walk-through on AWS CardDemo: `docs/mock/whole-app.md`,
+`examples/mock/carddemo-whole-app/`.
+
 The job runner also takes, from `JobOptions` (2026-11-17, for `app run`):
 `carry` (a folder every surviving non-temporary dataset is written back to
 when the job ends, a deleted one removed; per-dataset framing and LRECL kept
@@ -2526,6 +2570,39 @@ those of the programs it CALLs that run for real (`_step_files(reals=)`:
 CBSTM03A reads its four VSAM files through CBSTM03B; a file name two of
 them declare stays with the first). parser-eval's 12 module tasks, the
 runner alone: see log.md.
+
+### Real data and mainframe signs (2026-11-29)
+
+`run --signs native|mainframe` (default native) compiles the program with
+`compile_source(mainframe_signs=True)` (`.okf/mock/runtime.md`): signed
+DISPLAY fields are read and written with the mainframe's sign characters.
+`job --signs` sets `JobOptions.signs`, and each COBOL step's `run` gets
+`--signs mainframe` (`runner._sign_flags`); `app init --signs` writes
+`[app] signs = "mainframe"` (absent when native; any other value is a
+`ValueError`, which `app run` reports as a usage error), and `run_application`
+hands it to every job. `jobstream/signs.py` holds the two forms: an input the
+runner generates from a layout (`_generate_input`) is rewritten to the
+mainframe's form (`to_mainframe`, the overpunched sign bytes of
+`RealFilePlan.specs`: zoned, signed, not SIGN SEPARATE). Not rewritten: the
+scenario inputs and probes `app init` writes, which stay in GnuCOBOL's form (a
+negative generated amount then reads as positive). A SORT's ZD key
+(`utilities._zoned`) reads both forms in either mode.
+
+`app init --data DIR` (repeatable; `jobstream/real_data.py`, `app._real_inputs`):
+each outside dataset with no file in the inputs folder and a file of its name
+(without case) in a DIR is copied into the inputs folder, `generate = "file"`;
+it runs before the scenario inputs, which skip a dataset that has a file. A
+file `detect_encoding` calls EBCDIC is decoded through cp037 to ASCII bytes,
+and one note names every converted file: only text converts, so a record with
+packed or binary fields comes out wrong. Such a file has no newlines and no
+LRECL. `JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that
+is a whole number of the reader's records, in the reader's record length and
+keeps that length for later readers: the reader is the program's INDEXED file
+(`_keyed_input`) or the cluster a REPRO loads (`Idcams._target_lrecl` sets
+`Catalog.input_lrecl` while the input is read). Anything else stays a gap
+("record length unknown"); a fixed sequential program file already took the
+bytes as they are. Not done: an alternate-index path is not resolved to its
+base cluster (CardDemo's `CARDXREF.VSAM.AIX.PATH` is given a file of its own).
 
 ## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 

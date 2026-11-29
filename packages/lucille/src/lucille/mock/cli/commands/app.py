@@ -65,6 +65,8 @@ def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
         scenario_inputs=not args.random_inputs,
         probes=not args.no_probes,
         order=order,
+        signs=args.signs,
+        data=_paths(args.data),
     )
 
 
@@ -95,6 +97,9 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
             f"  wrote {len(written)} outside datasets from lucille cobol's fixture "
             f"scenarios into {inputs}: {', '.join(written)}"
         )
+    real = [i.dataset for i in app.inputs if i.generate == "file"]
+    if real:
+        print(f"  copied {len(real)} real data files into {inputs}: " + ", ".join(real))
     members = [i.dataset for i in app.inputs if i.generate == "member"]
     if members:
         print(
@@ -127,7 +132,11 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return USAGE
-    app = load_app_toml(path)
+    try:
+        app = load_app_toml(path)
+    except ValueError as exc:
+        print(f"lu mock app run: {path}: {exc}", file=sys.stderr)
+        return USAGE
 
     def progress(text: str) -> None:
         if not args.quiet:
@@ -141,6 +150,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
         keep=args.keep,
         only=args.job or None,
         progress=progress,
+        trace_dir=Path(args.trace) if args.trace else None,
     )
     print(format_app_console(report))
     if args.json_report:
@@ -427,6 +437,28 @@ def register_app(
         ),
     )
     init.add_argument(
+        "--data",
+        action="append",
+        metavar="DIR",
+        help=(
+            "Folder of real data files, one per dataset name (repeatable): each "
+            "outside dataset with a file of its name there is copied into the "
+            "inputs folder instead of being generated; a file in EBCDIC is "
+            "converted to ASCII text (use --signs mainframe with it)"
+        ),
+    )
+    init.add_argument(
+        "--signs",
+        choices=("native", "mainframe"),
+        default="native",
+        help=(
+            "How signed DISPLAY fields keep their sign in the module's data, "
+            "written to app.toml: native (GnuCOBOL's form, the default) or "
+            "mainframe ({ and A-I positive, } and J-R negative, as in a z/OS "
+            "file transcoded to ASCII), so real mainframe data is read as it is"
+        ),
+    )
+    init.add_argument(
         "--force", action="store_true", help="Replace an existing app.toml"
     )
     init.set_defaults(func=_cmd_app_init)
@@ -457,6 +489,15 @@ def register_app(
     )
     run.add_argument(
         "--keep", action="store_true", help="Keep the work folder (for debugging)"
+    )
+    run.add_argument(
+        "--trace",
+        metavar="DIR",
+        help=(
+            "Record what executed: DIR/path.json lists every step in run "
+            "order, and each COBOL step writes its statement trace and its "
+            "paragraph, branch and statement coverage under DIR/<JOB>/"
+        ),
     )
     run.add_argument(
         "-q", "--quiet", action="store_true", help="Do not print each job as it starts"

@@ -49,6 +49,7 @@ from lucille.core.source_io import read_source
 from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
 from lucille.mock.jobstream.idcams import IDCAMS_PROGRAMS, Idcams, VsamCluster
+from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -80,6 +81,9 @@ class StepResult:
     reads: list[str] = field(default_factory=list)
     writes: list[str] = field(default_factory=list)
     log: str = ""
+    #: `--trace`: the step's execution trace and coverage files.
+    trace: str | None = None
+    coverage: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -95,6 +99,10 @@ class StepResult:
             out["detail"] = self.detail
         if self.log:
             out["log"] = self.log[-8000:]
+        if self.trace:
+            out["trace"] = self.trace
+        if self.coverage:
+            out["coverage"] = self.coverage
         return out
 
 
@@ -145,6 +153,14 @@ class JobOptions:
     work_dir: Path | None = None
     keep: bool = False
     timeout: int = 60
+    #: `--trace DIR`: each COBOL step also writes what it executed there,
+    #: `<STEP>.<PROGRAM>.trace.json` (`lu mock run --trace-json`) and
+    #: `<STEP>.<PROGRAM>.coverage.json` (`--branch-coverage`).
+    trace_dir: Path | None = None
+    #: `native` or `mainframe`: how a signed DISPLAY field keeps its sign
+    #: in the job's data (`jobstream.signs`); each COBOL step is run with
+    #: `lu mock run --signs` of the same.
+    signs: str = "native"
     #: A folder the job's datasets are written back to when it ends (the
     #: datasets an application run hands to the next job): every
     #: non-temporary dataset is copied there under its name, and one the
@@ -232,6 +248,8 @@ class JobRun:
 
     def __init__(self, options: JobOptions) -> None:
         self.options = options
+        if options.work_dir is not None:
+            options.work_dir.mkdir(parents=True, exist_ok=True)
         self.work = Path(
             tempfile.mkdtemp(prefix="lucille-mock-job-", dir=options.work_dir)
         )
@@ -556,7 +574,7 @@ class JobRun:
                 f"input dataset {cards[0].dataset} (DD {ddname}) does not exist",
             )
         try:
-            records = self.records_of(key)
+            records = self.records_of(key, record_length)
         except UtilityGap as exc:
             return None, f"dataset {cards[0].dataset} (DD {ddname}): {exc}"
         target = self.steps_dir / f"{step_name}.{ddname}.keyed"
@@ -574,9 +592,16 @@ class JobRun:
             return known
         return line_framed(data, record_length) and len(data) % record_length != 0
 
-    def records_of(self, key: str) -> list[bytes]:
+    def records_of(self, key: str, reader_lrecl: int | None = None) -> list[bytes]:
         """Dataset *key*'s records, newlines off: its lines when it is
-        newline-framed, else chunks of its LRECL."""
+        newline-framed, else chunks of its LRECL.
+
+        `reader_lrecl` is the record length of what reads it (the program's
+        file, the VSAM cluster a REPRO loads). A dataset with no newlines
+        and no LRECL of its own that is a whole number of such records is
+        read as them, and keeps that length: a real file given as it is on
+        z/OS (`app init --data`) carries no length, and its reader's is the
+        one the mainframe would require of it."""
         path = self.datasets[key]
         data = path.read_bytes()
         lrecl = self.lrecls.get(key)
@@ -587,6 +612,8 @@ class JobRun:
             return [
                 r[:-1] if r.endswith(b"\n") else r for r in split_records(data, None)
             ]
+        if not lrecl and reader_lrecl and _whole_records(data, reader_lrecl):
+            lrecl = self.lrecls[key] = reader_lrecl
         return split_records(data, lrecl)
 
     def _apply_dispositions(self, step: Any, normal: bool) -> None:
@@ -1021,9 +1048,14 @@ class JobRun:
         ]
         for path in self.options.copybook_paths:
             run += ["--copybook-path", str(path)]
+        trace, coverage = self._trace_files(name, program)
+        run += _trace_flags(name, trace, coverage) + _sign_flags(self.options.signs)
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             _quiet(command, run)
-        result = StepResult(name, program, "cobol", "ran", log=log.getvalue())
+        result = StepResult(
+            name, program, "cobol", "ran", log=_without_trace(log.getvalue())
+        )
+        _note_trace(result, trace, coverage)
         result.reads = sorted(
             {dd.dataset for f in files if f.reads for dd in f.cards if dd.dataset}
         )
@@ -1075,6 +1107,15 @@ class JobRun:
                 if key:
                     result.writes.append(key)
         return result
+
+    def _trace_files(self, name: str, program: str) -> tuple[Path | None, Path | None]:
+        """Where `--trace` puts the step's trace and coverage, or no path."""
+        folder = self.options.trace_dir
+        if folder is None:
+            return None, None
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = f"{_safe(name)}.{_safe(program)}"
+        return folder / f"{stem}.trace.json", folder / f"{stem}.coverage.json"
 
     def _real_subprograms(self, source: Path) -> list[Path]:
         return real_subprograms(source, self._source_index)
@@ -1191,6 +1232,8 @@ class JobRun:
         data = encode_rows(
             plan, [{} for _ in range(self.options.input_rows)], self.options.seed
         )
+        if self.options.signs == MAINFRAME:
+            data = to_mainframe(data, plan.specs, plan.line_sequential)
         kept = self._folder_file(self.options.data, dataset)
         if kept is not None:
             self.options.data.mkdir(parents=True, exist_ok=True)
@@ -1315,6 +1358,8 @@ class _StepCatalog:
         self.bindings = bindings
         self.vsam = run.vsam
         self.reads: set[str] = set()
+        #: See `idcams.Catalog.input_lrecl`.
+        self.input_lrecl: int | None = None
         self.writes: set[str] = set()
 
     def exists(self, dataset: str) -> bool:
@@ -1339,7 +1384,7 @@ class _StepCatalog:
             data = self.run.datasets[key].read_bytes()
             size = self.run.vsam[key].lrecl or 1
             return [data[i : i + size] for i in range(0, len(data), size)]
-        return self.run.records_of(key)
+        return self.run.records_of(key, self.input_lrecl)
 
     def store(self, dataset: str, records: list[bytes], cluster: VsamCluster) -> None:
         key = dataset_key(dataset)
@@ -1678,6 +1723,47 @@ def _return_code(case: dict[str, Any]) -> int:
     return 0
 
 
+def _trace_flags(name: str, trace: Path | None, coverage: Path | None) -> list[str]:
+    """What `--trace` adds to a step's `lu mock run`. The step's suite has
+    one case (`step_suite`), which is what `--trace-json` asks for."""
+    if trace is None or coverage is None:
+        return []
+    return [
+        "--case",
+        f"step {name}",
+        "--trace-json",
+        str(trace),
+        "--branch-coverage",
+        str(coverage),
+    ]
+
+
+def _whole_records(data: bytes, length: int) -> bool:
+    """Whether `data` is unframed records of `length` bytes."""
+    return bool(data) and b"\n" not in data and len(data) % length == 0
+
+
+def _sign_flags(signs: str) -> list[str]:
+    return [] if signs == NATIVE else ["--signs", signs]
+
+
+def _note_trace(result: StepResult, trace: Path | None, coverage: Path | None) -> None:
+    if trace is not None and trace.is_file():
+        result.trace = str(trace)
+    if coverage is not None and coverage.is_file():
+        result.coverage = str(coverage)
+
+
+_TRACE_HEADING = "Execution trace for case:"
+
+
+def _without_trace(log: str) -> str:
+    """The step's log without the trace `lu mock run --trace-json` also
+    prints: the file holds it, and the log keeps its last lines only."""
+    at = log.find(_TRACE_HEADING)
+    return log if at < 0 else log[:at] + "(execution trace: see the trace file)\n"
+
+
 def _quiet(command: Any, argv: list[str]) -> int:
     try:
         return int(command(argv) or 0)
@@ -1767,6 +1853,66 @@ def _verdict(
     return "passed"
 
 
+PATH_VERSION = 1
+
+
+def execution_path(jobs: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
+    """Every step of `jobs` (job reports) in the order it ran, with the
+    trace and coverage file of each COBOL step, named from `folder`: what
+    `--trace` writes there as `path.json`."""
+    steps = []
+    for job in jobs:
+        for step in job.get("steps", []):
+            entry: dict[str, Any] = {
+                "job": job.get("name") or job.get("job"),
+                "step": step.get("name"),
+                "program": step.get("program"),
+                "kind": step.get("kind"),
+                "status": step.get("status"),
+                "rc": step.get("rc"),
+            }
+            for key in ("trace", "coverage"):
+                if step.get(key):
+                    entry[key] = _relative(Path(step[key]), folder)
+            steps.append(entry)
+    return {"version": PATH_VERSION, "steps": steps}
+
+
+def _relative(path: Path, folder: Path) -> str:
+    try:
+        return path.relative_to(folder).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def write_execution_path(folder: Path, jobs: list[dict[str, Any]]) -> Path:
+    """Write `folder/path.json` and, from it and the trace files it names,
+    the pages to read: `folder/index.html` with each traced program's
+    source, the lines that ran marked (`source_view`), and `folder/path.md`
+    (`path_report`). The JSON file's path."""
+    from lucille.mock.jobstream.path_report import write_readable_path
+    from lucille.mock.jobstream.source_view import write_source_views
+
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "path.json"
+    steps = execution_path(jobs, folder)
+    # Before path.json: each step that got a page names it as `source`.
+    write_source_views(folder, steps)
+    path.write_text(json.dumps(steps, indent=2) + "\n", encoding="utf-8")
+    write_readable_path(folder, steps)
+    return path
+
+
+def readable_path_of(execution_path: str) -> str:
+    """The readable page written beside the `path.json` a report names."""
+    return str(Path(execution_path).with_suffix(".md"))
+
+
+def source_view_of(execution_path: str) -> str:
+    """The index of the source pages written beside that `path.json`."""
+    return str(Path(execution_path).with_name("index.html"))
+
+
 def run_job_stream(options: JobOptions) -> dict[str, Any]:
     """Run the job; its report (see the module docstring)."""
     return JobRun(options).run()
@@ -1791,4 +1937,10 @@ def format_job_console(report: dict[str, Any]) -> str:
         lines.append(f"  note: {note}")
     for generated in report.get("generated_inputs", []):
         lines.append(f"  generated input dataset: {generated}")
+    if report.get("execution_path"):
+        readable = readable_path_of(report["execution_path"])
+        lines.append(f"  execution path: {readable} (steps: path.json beside it)")
+        lines.append(
+            f"  lines that ran, on the source: {source_view_of(report['execution_path'])}"
+        )
     return "\n".join(lines)

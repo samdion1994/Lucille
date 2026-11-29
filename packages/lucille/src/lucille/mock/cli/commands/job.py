@@ -23,6 +23,7 @@ def _cmd_job(args: argparse.Namespace) -> int:
         JobOptions,
         format_job_console,
         run_job_stream,
+        write_execution_path,
     )
 
     jcl = Path(args.jcl)
@@ -54,8 +55,14 @@ def _cmd_job(args: argparse.Namespace) -> int:
         keep=args.keep,
         timeout=args.timeout,
         command=cli_main,
+        trace_dir=Path(args.trace) if args.trace else None,
+        signs=args.signs,
     )
     report = run_job_stream(options)
+    if options.trace_dir is not None:
+        report["execution_path"] = str(
+            write_execution_path(options.trace_dir, [report])
+        )
     print(format_job_console(report))
     if args.json_report:
         _write_report_file(
@@ -138,5 +145,25 @@ def register_job(
     )
     job_parser.add_argument(
         "--keep", action="store_true", help="Keep the work folder (for debugging)"
+    )
+    job_parser.add_argument(
+        "--trace",
+        metavar="DIR",
+        help=(
+            "Record what executed: DIR/path.json lists every step in run "
+            "order, and each COBOL step writes its statement trace and its "
+            "paragraph, branch and statement coverage in DIR"
+        ),
+    )
+    job_parser.add_argument(
+        "--signs",
+        choices=("native", "mainframe"),
+        default="native",
+        help=(
+            "How signed DISPLAY fields keep their sign in the job's data: "
+            "native (GnuCOBOL's form, the default) or mainframe ({ and A-I "
+            "positive, } and J-R negative, as in a z/OS file transcoded to "
+            "ASCII); see lu mock run --signs"
+        ),
     )
     job_parser.set_defaults(func=_cmd_job)
