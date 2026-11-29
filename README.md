@@ -83,6 +83,8 @@ The same agent on the same questions, without Lucille and after `lu init`, in ch
   </picture>
 </p>
 
+Setup was one `lu init` per checkout, run before the clock started: about 4 minutes the first time at 5,000 programs, about 5 seconds after that. Without Lucille there is no setup.
+
 [Full results and method](packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show). Parser benchmarks: [COBOL](packages/lucille/tools/cobol/corpus/BENCH.md), [JCL](packages/lucille/tools/jcl/corpus/BENCH.md).
 
 ## Plugins
