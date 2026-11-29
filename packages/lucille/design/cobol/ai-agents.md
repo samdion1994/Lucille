@@ -417,6 +417,31 @@ What this screen shows:
 - Headless Claude Code runs a project's hooks only in a trusted folder; the
   eval passes the file `lu init` wrote with `--settings`.
 
+### In a large checkout (2026-11-29)
+
+The questions asked again with 500 and 5,000 unrelated programs laid over
+the workspace, half of them real open-source mainframe code, so the agent can
+no longer read everything (19 questions a size, 17 at the smallest; one
+repeat). The chart in the repository README draws this table.
+
+| Programs in the checkout | Without Lucille | After `lu init` |
+| --- | --- | --- |
+| 6 to 50 | 14 of 17 exact, $0.244, 72 s | 17 of 17 exact, $0.055, 19 s |
+| About 530 | 15 of 19 exact, $0.295, 83 s | 19 of 19 exact, $0.052, 20 s |
+| About 5,030 | 16 of 19 exact, $0.252, 72 s | 18 of 19 exact, $0.046, 30 s |
+
+- Size alone did not break the agent without Lucille; it stayed at about four
+  answers in five.
+- With Lucille the answers stayed right, at about a fifth of the cost and
+  under half the time, at every size.
+- The runs without Lucille are from 2026-11-28.
+- Half or more of the added code is generated, and most of the real code is
+  parser test programs, not applications.
+
+Other limits of both screens: one repeat, one model, and questions that name
+fields and datasets exactly. Lucille on `PATH` alone, with no `lu init`,
+gained nothing in an earlier run: the agent rarely called it.
+
 ### On Lucille (2026-11-27)
 
 The first runs since cobol-parser, jcl-parser and mockymock became `lu cobol`,
