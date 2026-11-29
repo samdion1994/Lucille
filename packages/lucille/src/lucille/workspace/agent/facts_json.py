@@ -105,6 +105,7 @@ def encode_heavy(facts: Any) -> dict[str, Any]:
                 "program": entry.program,
                 "report": entry.report,
                 "edge_files": [[list(key), file] for key, file in entry.edge_files],
+                "start_names": entry.start_names,
             }
             for entry in facts.lineage
         ],
@@ -128,6 +129,7 @@ def decode_heavy(held: dict[str, Any]) -> dict[str, Any]:
                     ((program, line, kind, statement), file)
                     for (program, line, kind, statement), file in entry["edge_files"]
                 ],
+                start_names=entry["start_names"],
             )
             for entry in held["lineage"]
         ],

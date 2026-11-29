@@ -115,3 +115,103 @@ def test_value_reach_from_a_dataset(tools: CobolTools) -> None:
     assert answer["final_datasets"] == {"P.OUT": ["O-REC.O-TWO"]}
     nothing = tools.value_reach("I-ONE", dataset="P.NONE")["answer"]
     assert nothing["found"] is False and nothing["dataset"] == "P.NONE"
+
+
+# -- only the programs the flow gets to are parsed ----------------------------
+
+OTHER = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OTHER.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-OWN PIC X(4).
+           88 WS-OWN-BLANK VALUE SPACES.
+       PROCEDURE DIVISION.
+           MOVE SPACES TO WS-OWN
+           GOBACK.
+"""
+
+
+@pytest.fixture()
+def wide(tools: CobolTools) -> CobolTools:
+    (tools.workspace.root / "src" / "OTHER.cbl").write_text(OTHER)
+    return tools
+
+
+def _fresh(tools: CobolTools, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Build the indexes, then forget every parse and record the next ones:
+    what a question costs once the facts are stored."""
+    from lucille.workspace.agent.codebase_index import lineage_index
+
+    lineage_index(tools.workspace)
+    tools.workspace._cache.clear()
+    seen: list[str] = []
+    real = tools.workspace._parse
+
+    def recording(path: Path) -> object:
+        seen.append(Path(path).name)
+        return real(path)
+
+    monkeypatch.setattr(tools.workspace, "_parse", recording)
+    return seen
+
+
+def test_the_index_holds_each_programs_start_names(wide: CobolTools) -> None:
+    from lucille.workspace.agent.codebase_index import lineage_index
+
+    names = lineage_index(wide.workspace).start_names
+    assert sorted(names) == ["FIRST", "OTHER", "SECOND"]
+    assert {"WS-OWN", "WS-OWN-BLANK"} <= names["OTHER"]
+    assert "I-ONE" in names["FIRST"] and "I-ONE" not in names["OTHER"]
+
+
+@pytest.mark.parametrize(
+    ("field", "parsed"),
+    [
+        ("WS-OWN", ["OTHER.cbl"]),
+        ("WS-OWN-BLANK", ["OTHER.cbl"]),
+        ("I-ONE", ["FIRST.cbl", "SECOND.cbl"]),
+        ("I-ONE OF I-REC", ["FIRST.cbl", "SECOND.cbl"]),
+        ("NO-SUCH-FIELD", []),
+    ],
+)
+def test_a_question_parses_only_the_programs_the_field_is_in(
+    wide: CobolTools, monkeypatch: pytest.MonkeyPatch, field: str, parsed: list[str]
+) -> None:
+    seen = _fresh(wide, monkeypatch)
+    wide.value_reach(field)
+    assert sorted(set(seen)) == parsed
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"field": "I-ONE"},
+        {"field": "WS-OWN"},
+        {"field": "I-TWO"},
+        {"field": "NO-SUCH-FIELD"},
+        {"field": "I-ONE", "program": "FIRST"},
+        {"field": "I-TWO", "dataset": "P.IN"},
+    ],
+)
+def test_the_answer_is_the_one_every_program_parsed_gives(
+    wide: CobolTools, monkeypatch: pytest.MonkeyPatch, asked: dict[str, str]
+) -> None:
+    from lucille.workspace.agent.codebase_index import lineage_index
+
+    held = wide.value_reach(**asked)
+    # Without stored names every program is parsed to see, as before.
+    monkeypatch.setattr(lineage_index(wide.workspace), "start_names", {})
+    assert wide.value_reach(**asked) == held
+
+
+def test_a_named_program_or_dataset_parses_what_the_flow_reaches(
+    wide: CobolTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _fresh(wide, monkeypatch)
+    wide.value_reach("I-ONE", program="FIRST")
+    assert sorted(set(seen)) == ["FIRST.cbl", "SECOND.cbl"]
+    seen.clear()
+    wide.workspace._cache.clear()
+    wide.value_reach("I-TWO", dataset="P.IN")
+    assert "OTHER.cbl" not in seen

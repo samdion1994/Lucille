@@ -64,7 +64,7 @@ log = logging.getLogger(__name__)
 
 #: Bumped whenever :class:`FileFacts` or anything it holds changes shape:
 #: facts on disk from another version are never read.
-FACTS_VERSION = "14"
+FACTS_VERSION = "15"
 
 #: The fields only the lineage and statement indexes and ``change_scope`` read. They are most of
 #: the bytes of a file's facts (a field-flow report per unit), so on disk they
@@ -103,6 +103,10 @@ class LineageFacts:
     edge_files: list[tuple[tuple[str, int, str, str], str]] = field(
         default_factory=list
     )
+    #: The names ``value_reach`` can find a start under in the unit
+    #: (``lucille.cobol.api.start_names``), sorted; None when they could
+    #: not be read: the unit is then parsed to see.
+    start_names: list[str] | None = None
 
 
 @dataclass
@@ -348,6 +352,7 @@ def _lineage_facts(
         )
         program = str(data.get("program_id") or "").upper()
         entry = LineageFacts(program=program, report=data)
+        entry.start_names = _start_names(unit)
         for edge in report.edges:
             line = edge.origin_line or edge.line
             if not line:
@@ -359,6 +364,16 @@ def _lineage_facts(
             )
             entry.edge_files.append(((program, line, edge.kind, edge.statement), file))
         facts.lineage.append(entry)
+
+
+def _start_names(unit: Any) -> list[str] | None:
+    from lucille.cobol.api import start_names
+
+    try:
+        return sorted(start_names(unit))
+    except Exception:  # noqa: BLE001 -- value_reach then parses the unit
+        log.debug("start names not read", exc_info=True)
+        return None
 
 
 def _health_facts(parsed: ParsedProgram, facts: FileFacts) -> None:
