@@ -28,7 +28,7 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -122,6 +122,10 @@ class JobReachReport:
         }
 
     def to_text(self, problems: Iterable[str] = ()) -> str:
+        """The answer first: the datasets reached (the final ones before
+        the ones a later step reads), then each program run with its
+        evidence, then problems and caveats. A reader that keeps only the
+        head of the text (an agent hook's capped output) keeps the answer."""
         problems = list(problems)
         lines = [
             f"Value reach of {self.start}"
@@ -130,50 +134,61 @@ class JobReachReport:
         ]
         if not self.start_found:
             lines.append("  start not found")
+        lines += self._datasets_text()
         for run in self.runs:
-            where = "/".join(x for x in (run.job, run.step) if x)
-            lines.append(
-                f"  {run.program}{f' ({where})' if where else ''} <- {run.entry}"
-            )
-            for write in run.report.writes:
-                shown = ", ".join(
-                    f.name + ("*" if f.partial else "") for f in write.fields
-                )
-                flag = " [runs only on some values]" if write.controlled else ""
-                at = (
-                    f"{write.origin[0]}:{write.origin[1]}"
-                    if write.origin
-                    else f"line {write.line}"
-                )
-                lines.append(
-                    f"    {at}: {write.verb} {write.record}"
-                    f" -> {write.dd or write.file}: {shown or '(none)'}{flag}"
-                )
-                if write.evidence:
-                    lines.append("      because:")
-                    lines += [f"        {e.to_text()}" for e in write.evidence]
-            for decision in run.report.decisions:
-                lines.append(
-                    f"    {decision.where()}: {decision.kind} reads "
-                    f"{', '.join(decision.reads)}"
-                )
-            if run.report.explanation:
-                lines.append("    reaches no WRITE, because:")
-                lines += [f"      - {e}" for e in run.report.explanation]
-        if self.datasets:
-            lines.append("  Datasets reached:")
-            for name, ds in sorted(self.datasets.items()):
-                end = "" if ds.read_by or ds.copied_to else "  (final)"
-                if not ds.fields:
-                    spans = ", ".join(f"{lo}-{hi - 1}" for lo, hi in ds.ranges)
-                    lines.append(f"    {name}{end}: bytes {spans} (a utility copy)")
-                for writer, names in sorted(ds.fields.items()):
-                    lines.append(f"    {name}{end}: {', '.join(names)}  [{writer}]")
+            lines += self._run_text(run)
         if problems:
             lines.append("Problems:")
             lines += [f"  - {p}" for p in problems]
         lines += caveats_text(self.caveats)
         return "\n".join(lines) + "\n"
+
+    def _datasets_text(self) -> list[str]:
+        if not self.datasets:
+            return []
+        lines = ["  Datasets reached:"]
+        final = set(self.final_datasets())
+        for name, ds in sorted(
+            self.datasets.items(), key=lambda item: (item[0] not in final, item[0])
+        ):
+            end = "  (final)" if name in final else ""
+            if not ds.fields:
+                spans = ", ".join(f"{lo}-{hi - 1}" for lo, hi in ds.ranges)
+                lines.append(f"    {name}{end}: bytes {spans} (a utility copy)")
+            for writer, names in sorted(ds.fields.items()):
+                lines.append(f"    {name}{end}: {', '.join(names)}  [{writer}]")
+        if self.runs:
+            lines.append("  How, program by program:")
+        return lines
+
+    @staticmethod
+    def _run_text(run: ProgramRun) -> list[str]:
+        where = "/".join(x for x in (run.job, run.step) if x)
+        lines = [f"  {run.program}{f' ({where})' if where else ''} <- {run.entry}"]
+        for write in run.report.writes:
+            shown = ", ".join(f.name + ("*" if f.partial else "") for f in write.fields)
+            flag = " [runs only on some values]" if write.controlled else ""
+            at = (
+                f"{write.origin[0]}:{write.origin[1]}"
+                if write.origin
+                else f"line {write.line}"
+            )
+            lines.append(
+                f"    {at}: {write.verb} {write.record}"
+                f" -> {write.dd or write.file}: {shown or '(none)'}{flag}"
+            )
+            if write.evidence:
+                lines.append("      because:")
+                lines += [f"        {e.to_text()}" for e in write.evidence]
+        for decision in run.report.decisions:
+            lines.append(
+                f"    {decision.where()}: {decision.kind} reads "
+                f"{', '.join(decision.reads)}"
+            )
+        if run.report.explanation:
+            lines.append("    reaches no WRITE, because:")
+            lines += [f"      - {e}" for e in run.report.explanation]
+        return lines
 
 
 def _mask(ranges: Iterable[tuple[int, int]]) -> int:
@@ -192,6 +207,18 @@ def _program_id(ast: CobolProgram) -> str:
     return (getattr(ast, "program_name", None) or "").upper()
 
 
+def _by_program_id(
+    programs: Mapping[str, CobolProgram] | Iterable[CobolProgram],
+) -> Mapping[str, CobolProgram]:
+    """*programs* keyed by upper-case PROGRAM-ID; a mapping that loads on
+    demand is handed back as it is (copying it would load every program)."""
+    if isinstance(programs, Mapping):
+        if getattr(programs, "loads_on_demand", False):
+            return programs
+        return {k.upper(): v for k, v in programs.items()}
+    return {_program_id(a): a for a in programs}
+
+
 def reach_across_jobs(
     programs: Mapping[str, CobolProgram] | Iterable[CobolProgram],
     start: str,
@@ -202,6 +229,7 @@ def reach_across_jobs(
     join_caveats: Iterable[str] = (),
     origins: Mapping[str, Origin] | None = None,
     dataset: str | None = None,
+    declaring: Collection[str] | None = None,
 ) -> JobReachReport:
     """Follow *start* (a data name of *program*, or of every program that
     declares it) through *programs* and on through the datasets *bindings*
@@ -210,16 +238,24 @@ def reach_across_jobs(
     ``origins`` maps a PROGRAM-ID to its :data:`~.value_reach.Origin` (line of
     the parsed text -> file and line on disk), so evidence cites the files.
 
+    A mapping with a true ``loads_on_demand`` attribute is read as it is,
+    one program at a time (``.get(name)``), never copied: the caller parses
+    a program when the flow first reaches it. Its ``origins`` may fill as
+    it loads.
+
     ``dataset`` (instead of ``program``) starts the flow in every program a
     job step binds to that dataset as input: *start* is a field of the
     dataset's record, as those programs name it. Every job reading it is
     followed, the question a single job's JCL cannot answer.
+
+    ``declaring`` names the only programs *start* can be found in
+    (PROGRAM-IDs, upper case; see :func:`~.value_reach.may_start`): when no
+    ``program`` is named, the others are not looked at, which is what
+    looking at them comes to. With programs that load on demand
+    (:class:`LazyPrograms`) those are then never loaded.
     """
     origin_of = origins if origins is not None else {}
-    if isinstance(programs, Mapping):
-        asts = {k.upper(): v for k, v in programs.items()}
-    else:
-        asts = {_program_id(a): a for a in programs}
+    asts = _by_program_id(programs)
     report = JobReachReport(start, program.upper() if program else None, False)
     report.caveats.extend(join_caveats)
     binding_list = list(bindings)
@@ -262,12 +298,7 @@ def reach_across_jobs(
             report.start_found = True
             report.runs.append(ProgramRun(name, b.job, b.step, start, found))
             pending += _outputs(report, name, b, found, by_program)
-    starts = (
-        []
-        if dataset is not None
-        else ([report.program] if report.program else sorted(asts))
-    )
-    for name in starts:
+    for name in _starts(report, asts, dataset, declaring):
         ast = asts.get(name or "")
         if ast is None:
             report.caveats.append(f"no source for program {name}")
@@ -344,6 +375,58 @@ def reach_across_jobs(
             )
             pending += _outputs(report, name, b, found, by_program)
     return report
+
+
+class LazyPrograms(Mapping[str, CobolProgram]):
+    """PROGRAM-ID (upper case) -> AST for :func:`reach_across_jobs`, each
+    one loaded by ``load(name)`` when the flow first gets to it and kept.
+    A program ``load`` gives None for is one whose source was not given."""
+
+    #: :func:`reach_across_jobs` reads it one program at a time, uncopied.
+    loads_on_demand = True
+
+    def __init__(
+        self, names: Iterable[str], load: Callable[[str], CobolProgram | None]
+    ) -> None:
+        self._names = sorted(set(names))
+        self._known = frozenset(self._names)
+        self._load = load
+        self._held: dict[str, CobolProgram | None] = {}
+
+    def __getitem__(self, name: str) -> CobolProgram:
+        if name not in self._known:
+            raise KeyError(name)
+        if name not in self._held:
+            self._held[name] = self._load(name)
+        ast = self._held[name]
+        if ast is None:
+            raise KeyError(name)
+        return ast
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._known
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+def _starts(
+    report: JobReachReport,
+    asts: Mapping[str, CobolProgram],
+    dataset: str | None,
+    declaring: Collection[str] | None,
+) -> list[str]:
+    """The programs the start is looked up in by name."""
+    if dataset is not None:
+        return []
+    if report.program:
+        return [report.program]
+    if declaring is None:
+        return sorted(asts)
+    return [name for name in sorted(asts) if name in declaring]
 
 
 def _outputs(

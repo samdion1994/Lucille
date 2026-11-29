@@ -48,6 +48,8 @@ from lucille.cobol.api import (
     load_project_config,
     sequence_area,
 )
+from lucille.core import state
+from lucille.core.hook_budget import HookBudget, budget_seconds
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
 
@@ -275,12 +277,25 @@ def _clip(text: str, limit: int) -> str:
     return "\n".join([*lines[:limit], f"... ({more} more lines; run it yourself)"])
 
 
+#: Seconds one planned command may take when `ask` is run by hand.
+COMMAND_TIMEOUT = 300.0
+#: Seconds `lu ask --hook` works before it says what it could not finish
+#: (the `lu init` hook entry gives it 180; `LUCILLE_HOOK_BUDGET` overrides).
+ASK_HOOK_BUDGET = 60.0
+#: Exit status :func:`run_command` gives a command that ran out of time.
+TIMED_OUT = -1
+
+
 def run_command(
-    argv: Sequence[str], root: str, config_flags: Sequence[str] = ()
+    argv: Sequence[str],
+    root: str,
+    config_flags: Sequence[str] = (),
+    timeout: float = COMMAND_TIMEOUT,
 ) -> tuple[int, str]:
     """Run one lu cobol subcommand in *root* (with *config_flags*, the
     ``--config FILE`` / ``--no-config`` ask itself was given, #102);
-    ``(exit status, output)``."""
+    ``(exit status, output)``, the status :data:`TIMED_OUT` when it was
+    stopped after *timeout* seconds."""
     try:
         done = subprocess.run(
             # -P: the cwd is the analysed tree; never import Python planted there (#150).
@@ -288,12 +303,25 @@ def run_command(
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired:
+        return TIMED_OUT, ""
+    except OSError as exc:
         return 1, str(exc)
     return done.returncode, done.stdout + (done.stderr if done.returncode else "")
+
+
+def _unfinished(command: str, budget: HookBudget) -> str:
+    """What an answer says of a command the budget left no time for."""
+    return (
+        f"$ {command}\n"
+        f"(not finished: lu ask had {budget.seconds or 0:.0f} s to answer before "
+        "your turn and this command needs longer in a checkout of this size. "
+        "Run it yourself and wait for it, allowing 10 minutes; its output is "
+        "the answer, so do not redo the analysis by hand.)"
+    )
 
 
 def lineage_argv(checkout: Checkout) -> list[list[str]]:
@@ -304,9 +332,29 @@ def lineage_argv(checkout: Checkout) -> list[list[str]]:
     return [[d, "lineage", *extra] for d in checkout.job_dirs()]
 
 
+def _related_dependencies(
+    deps: list[dict[str, object]], jobs: set[str]
+) -> list[dict[str, object]]:
+    """The dependencies that lead to or from *jobs* (job stems), through
+    any number of jobs: the others are between jobs the question's
+    datasets never pass."""
+
+    def ends(dep: dict[str, object]) -> set[str]:
+        return {Path(str(dep.get(k))).stem for k in ("producer", "consumer")}
+
+    linked = set(jobs)
+    grew = True
+    while grew:
+        more = {j for dep in deps if ends(dep) & linked for j in ends(dep)} - linked
+        linked |= more
+        grew = bool(more)
+    return [dep for dep in deps if ends(dep) & linked]
+
+
 def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
-    """The writer and reader steps of *datasets* and the job dependencies,
-    from ``lu jcl analyze lineage DIR --json``; ``''`` when none of them is there."""
+    """The writer and reader steps of *datasets* and the job dependencies
+    that lead to or from their jobs, from ``lu jcl analyze lineage DIR
+    --json``; ``''`` when none of them is there."""
     by_name = {
         str(d.get("dataset")): d
         for d in data.get("datasets", []) or []  # type: ignore[attr-defined]
@@ -316,42 +364,66 @@ def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
     if not found:
         return ""
     lines = []
+    jobs: set[str] = set()
     for d in found:
         lines.append(f"Dataset {d['dataset']}:")
         for role in ("writers", "readers"):
             for use in d.get(role, []) or []:
+                jobs.add(Path(str(use.get("job"))).stem)
                 lines.append(
                     f"  {role[:-1]:<6} job {Path(str(use.get('job'))).stem} "
                     f"step {use.get('step')} DD {use.get('dd')} DISP={use.get('disp')}"
                 )
+    every = [d for d in data.get("dependencies", []) or [] if isinstance(d, dict)]  # type: ignore[attr-defined]
+    related = _related_dependencies(every, jobs)
     lines.append("Job dependencies (producer -> consumer: datasets):")
-    for dep in data.get("dependencies", []) or []:  # type: ignore[attr-defined]
+    for dep in related:
         lines.append(
             f"  {Path(str(dep.get('producer'))).stem} -> "
             f"{Path(str(dep.get('consumer'))).stem}: "
-            + ", ".join(dep.get("datasets", []) or [])
+            + ", ".join(dep.get("datasets", []) or [])  # type: ignore[arg-type]
+        )
+    if len(every) > len(related):
+        lines.append(
+            f"  ({len(every) - len(related)} more between jobs these datasets "
+            "never pass; --json lists them)"
         )
     return "\n".join(lines)
 
 
-def _jcl_lineage(question: str, checkout: Checkout, root: str, max_lines: int) -> str:
+def _jcl_lineage(
+    question: str,
+    checkout: Checkout,
+    root: str,
+    max_lines: int,
+    budget: HookBudget | None = None,
+) -> str:
     """lucille jcl's lineage for the datasets *question* names, or ``''``."""
     names = list(dict.fromkeys(_DATASET.findall(question.upper())))
     if not names:
         return ""
     parts = []
     for argv in lineage_argv(checkout):
+        left = budget.left() if budget else None
+        if left is not None and left <= 0:
+            assert budget is not None
+            parts.append(_unfinished(jcl_shown(argv), budget))
+            continue
         try:
             done = subprocess.run(
                 [sys.executable, "-P", "-m", "lucille.jcl", *argv, "--json"],
                 cwd=root,
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=COMMAND_TIMEOUT if left is None else left,
                 check=False,
             )
             data = json.loads(done.stdout)
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        except subprocess.TimeoutExpired:
+            if budget is not None:
+                parts.append(_unfinished(jcl_shown(argv), budget))
+            continue
+        except (OSError, json.JSONDecodeError):
             continue
         text = _lineage_text(data, names) if isinstance(data, dict) else ""
         if text:
@@ -364,18 +436,36 @@ def answer(
     root: str,
     max_lines: int = DEFAULT_MAX_LINES,
     config: ProjectConfig | None = None,
+    budget: HookBudget | None = None,
 ) -> str:
     """Each planned command with its output; ``''`` when none applies or
     none found its start. A question that names no data item but names a
-    dataset of the job stream gets lucille jcl's lineage for it."""
+    dataset of the job stream gets lucille jcl's lineage for it. With a
+    *budget* (the hook), a command the time left does not cover is named
+    as not finished, with what to do, instead of being waited for."""
     checkout = Checkout.scan(discover_layout(root))
     parts = []
     planned = plan(question, checkout, config)
     flags = config_flags(config)
     for planned_argv in planned:
-        status, out = run_command(planned_argv, root, flags)
         # Shown with the config it ran with, so rerunning it agrees.
         argv = [*flags, *planned_argv]
+        left = budget.left() if budget else None
+        if left is not None and left <= 0:
+            status, out = TIMED_OUT, ""
+        else:
+            status, out = run_command(
+                planned_argv, root, flags, COMMAND_TIMEOUT if left is None else left
+            )
+        if status == TIMED_OUT:
+            if budget is not None:
+                parts.append(_unfinished(shown(argv), budget))
+            else:
+                parts.append(
+                    f"$ {shown(argv)}\n(stopped after {COMMAND_TIMEOUT:.0f} s; "
+                    "run it yourself)"
+                )
+            continue
         if not out.strip():
             continue
         if status not in (0, 2):
@@ -389,7 +479,7 @@ def answer(
             continue
         parts.append(f"$ {shown(argv)}\n{_clip(out, max_lines)}")
     if not planned and checkout.layout.jcl:
-        lineage = _jcl_lineage(question, checkout, root, max_lines)
+        lineage = _jcl_lineage(question, checkout, root, max_lines, budget)
         if lineage:
             parts.append(lineage)
     return "\n\n".join(parts)
@@ -439,11 +529,12 @@ def _explicit_config(args: argparse.Namespace) -> ProjectConfig | None:
 
 def _cmd_ask(args: argparse.Namespace) -> None:
     if args.hook:
+        budget = HookBudget(budget_seconds(ASK_HOOK_BUDGET))
         prompt, cwd = _hook_prompt()
         root = args.root or cwd or os.getcwd()
         try:
             found = (
-                answer(prompt, root, args.max_lines, _explicit_config(args))
+                answer(prompt, root, args.max_lines, _explicit_config(args), budget)
                 if prompt
                 else ""
             )
@@ -637,7 +728,8 @@ def _warm(root: str, checkout: Checkout) -> str:
 
     started = time.monotonic()
     argv = ["change-scope", _WARM_FIELD, "--root", ".", *checkout.copybook_argv()]
-    status, out = run_command([*argv, "--format", "text"], root)
+    # Reading thousands of programs for the first time takes minutes.
+    status, out = run_command([*argv, "--format", "text"], root, timeout=3600)
     count = len(checkout.layout.programs)
     # Exit 1 is the expected "no program declares it"; 2 a partly parsed one.
     if status not in (0, 1, 2) or "found: no" not in out:
@@ -646,9 +738,11 @@ def _warm(root: str, checkout: Checkout) -> str:
             "first question will read them"
         )
     seconds = time.monotonic() - started
+    warning = state.nearly_full()
     return (
         f"read {count} program(s) in {seconds:.0f} s, so questions are answered "
         "from what is kept, not from a new parse (--no-warm skips this)"
+        + (f"\nwarning: {warning}" if warning else "")
     )
 
 

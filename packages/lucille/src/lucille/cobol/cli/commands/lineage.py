@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from lucille.core.exit_codes import FAIL_ON_CHOICES, FINDINGS, NEVER, exit_for
+from lucille.core.lines import split_source_lines
 
 from .._common import (
     _add_cache_args,
@@ -729,6 +731,7 @@ def _build_reach_parser(subparsers: Subparsers) -> None:
     _add_error_recovery_arg(p)
     _add_source_format_args(p)
     _add_define_args(p)
+    _add_cache_args(p)
     p.set_defaults(func=_cmd_reach)
 
 
@@ -755,30 +758,88 @@ def _origin_of(
     return origin
 
 
-def _cmd_reach(args: argparse.Namespace) -> None:
-    from ...analysis.value_reach_jobs import reach_across_jobs
-    from .._common import _UNEXPANDED_COPY, _do_parse
+_PROGRAM_ID_LINE = re.compile(
+    r"\bPROGRAM-ID\s*\.?\s*['\"]?([A-Z0-9][A-Z0-9-]*)", re.IGNORECASE
+)
 
-    files = _cobol_files(args.paths)
-    if not files:
-        _fail("no COBOL sources given")
-    from ...analysis.caveats import parse_caveats
 
-    asts: dict[str, Any] = {}
-    origins: dict[str, Any] = {}
-    problems: list[str] = []
-    lost: list[str] = []
-    for path in files:
-        one = argparse.Namespace(**vars(args))
+def _spelled_program_id(path: str) -> str | None:
+    """The PROGRAM-ID *path* spells on its first PROGRAM-ID line that is
+    not a comment, upper case, read without parsing; None when it spells
+    none (or cannot be read)."""
+    from lucille.core.source_io import read_source
+
+    from ..._source_text.columns import is_fixed_comment_line
+
+    try:
+        text = read_source(path)
+    except (OSError, UnicodeError):
+        return None
+    if "PROGRAM-ID" not in text.upper():
+        return None
+    for line in split_source_lines(text):
+        if is_fixed_comment_line(line) or line.lstrip().startswith("*>"):
+            continue
+        found = _PROGRAM_ID_LINE.search(line)
+        if found:
+            return found.group(1).upper()
+    return None
+
+
+class _ReachPrograms(Mapping[str, Any]):
+    """PROGRAM-ID -> AST over the files given to ``reach``, each file
+    parsed when a program it may hold is first asked for.
+
+    ``reach`` follows a value from a start through the job steps it
+    reaches: in a checkout of thousands of programs that is a handful, and
+    parsing the rest is most of the time the command takes. The files are
+    read once for the PROGRAM-ID they spell; a name is looked up among the
+    files that spell it or carry it as file stem, and the parser's own
+    PROGRAM-ID decides, as when every file is parsed. A file that spells
+    none is parsed at once. Problems and parse caveats are those of the
+    files parsed: the others take no part in the answer.
+    """
+
+    #: `reach_across_jobs` reads it one program at a time, uncopied.
+    loads_on_demand = True
+
+    def __init__(self, args: argparse.Namespace, files: list[str], lazy: bool) -> None:
+        self._args = args
+        self.asts: dict[str, Any] = {}
+        self.origins: dict[str, Any] = {}
+        #: (PROGRAM-ID the file holds, or None when it did not parse; text)
+        self._problems: list[tuple[str | None, str]] = []
+        self._lost: list[tuple[str, str]] = []
+        self._lazy = lazy
+        self._asked: set[str] = set()
+        self._files: dict[str, list[str]] = {}
+        self._order = {path: number for number, path in enumerate(files)}
+        self._parsed: set[str] = set()
+        for path in files:
+            spelled = _spelled_program_id(path) if lazy else None
+            if spelled is None:
+                self._parse(path)
+                continue
+            stem = os.path.splitext(os.path.basename(path))[0].upper()
+            for name in dict.fromkeys((spelled, stem)):
+                self._files.setdefault(name, []).append(path)
+
+    def _parse(self, path: str) -> None:
+        from ...analysis.caveats import parse_caveats
+        from .._common import _UNEXPANDED_COPY, _do_parse
+
+        self._parsed.add(path)
+        one = argparse.Namespace(**vars(self._args))
         one.file = path
         result, _prof = _do_parse(one)
         if result.ast is None:
-            problems.append(f"{path}: not parsed")
-            continue
+            self._problems.append((None, f"{path}: not parsed"))
+            return
+        name = (result.ast.program_name or os.path.basename(path)).upper()
         # What the parse lost (a dropped statement, a COPY not expanded)
         # hides flows no analysis of the tree can see.
-        lost += [
-            f"{os.path.basename(path)}: {caveat}"
+        self._lost += [
+            (name, f"{os.path.basename(path)}: {caveat}")
             for caveat in parse_caveats(
                 len(result.errors), getattr(result, "warnings", None)
             )
@@ -789,18 +850,154 @@ def _cmd_reach(args: argparse.Namespace) -> None:
             if m
         ]
         if members:
-            lost.append(
-                f"{os.path.basename(path)}: copybooks not expanded "
-                f"({', '.join(dict.fromkeys(members))}); flows through their "
-                "fields are missing -- pass --copybook-path DIR"
+            self._lost.append(
+                (
+                    name,
+                    f"{os.path.basename(path)}: copybooks not expanded "
+                    f"({', '.join(dict.fromkeys(members))}); flows through their "
+                    "fields are missing -- pass --copybook-path DIR",
+                )
             )
-        name = (result.ast.program_name or os.path.basename(path)).upper()
-        if name in asts:
-            problems.append(f"{path}: PROGRAM-ID {name} already read; skipped")
-            continue
-        asts[name] = result.ast
-        origins[name] = _origin_of(path, getattr(result, "expansion_source_map", None))
+        if name in self.asts:
+            self._problems.append(
+                (name, f"{path}: PROGRAM-ID {name} already read; skipped")
+            )
+            return
+        self.asts[name] = result.ast
+        self.origins[name] = _origin_of(
+            path, getattr(result, "expansion_source_map", None)
+        )
+
+    def _related(self, name: str | None) -> bool:
+        """Whether a problem with program *name* (None: a file that did not
+        parse, which may be a program the flow asked for and did not find)
+        can touch the answer."""
+        if not self._lazy:
+            return True
+        if name is None:
+            return bool(self._asked - set(self.asts))
+        return name in self._asked
+
+    @property
+    def problems(self) -> list[str]:
+        """Problems of the files the flow asked for (all of them when every
+        file was parsed)."""
+        return [text for name, text in self._problems if self._related(name)]
+
+    @property
+    def lost(self) -> list[str]:
+        return [text for name, text in self._lost if self._related(name)]
+
+    def __getitem__(self, name: str) -> Any:
+        key = name.upper()
+        self._asked.add(key)
+        for path in self._files.pop(key, []):
+            if path not in self._parsed:
+                self._parse(path)
+        return self.asts[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(dict.fromkeys([*self.asts, *self._files]))
+
+    def __len__(self) -> int:
+        return len(set(self.asts) | set(self._files))
+
+
+def _related_jcl_problems(problems: list[str], report: Any) -> list[str]:
+    """The JCL problems (``FILE: what``) of members that name a dataset or
+    a program of *report*'s flow, and one line counting the rest: a member
+    that names none of them cannot add a step to this answer, and in a
+    large checkout such lines bury it."""
+    from lucille.core.source_io import read_source
+
+    names = {r.program.upper() for r in report.runs}
+    names |= {d for d in (*report.datasets, report.dataset or "") if d and "/" not in d}
+    kept: list[str] = []
+    others = 0
+    for problem in problems:
+        path = problem.partition(": ")[0]
+        try:
+            text = read_source(path).upper() if os.path.isfile(path) else None
+        except (OSError, UnicodeError):
+            text = None
+        if text is None or any(name in text for name in names):
+            kept.append(problem)
+        else:
+            others += 1
+    if others:
+        kept.append(
+            f"{others} other JCL member{'s' if others > 1 else ''} with problems "
+            "left out: they name no dataset or program of this answer "
+            "(`lu jcl lint` lists them)"
+        )
+    return kept
+
+
+class _KeptPrograms:
+    """The programs of the files given to ``reach`` when no program or
+    dataset names where the flow starts: every program FIELD can be found
+    in is a start. Which ones those are, each file's PROGRAM-ID and what
+    its parse lost come from the rows kept per file
+    (:class:`~._reach_files.ReachFiles`), so only the programs the flow
+    gets to are parsed, and the answer says about the others what it says
+    when every file is parsed."""
+
+    def __init__(self, args: argparse.Namespace, files: list[str]) -> None:
+        from ...analysis.value_reach import may_start
+        from ...analysis.value_reach_jobs import LazyPrograms
+        from ._reach_files import ReachFiles
+
+        self._reader = ReachFiles(args)
+        self._path_of: dict[str, str] = {}
+        self.origins: dict[str, Any] = {}
+        self.declaring: set[str] = set()
+        self.problems: list[str] = []
+        self.lost: list[str] = []
+        for path in files:
+            row = self._reader.read(path)
+            if row is None:
+                self.problems.append(f"{path}: not parsed")
+                continue
+            self.lost += row["lost"]
+            name = row["name"]
+            if name in self._path_of:
+                self.problems.append(f"{path}: PROGRAM-ID {name} already read; skipped")
+                continue
+            self._path_of[name] = path
+            if may_start(row["names"], args.field):
+                self.declaring.add(name)
+        self.programs = LazyPrograms(self._path_of, self._load)
+
+    def _load(self, name: str) -> Any:
+        found = self._reader.tree(self._path_of[name])
+        if found is None:
+            return None
+        self.origins[name] = found[1]
+        return found[0]
+
+
+def _cmd_reach(args: argparse.Namespace) -> None:
+    from ...analysis.lineage_graph import DatasetBinding, Passthrough
+    from ...analysis.value_reach_jobs import reach_across_jobs
+
+    files = _cobol_files(args.paths)
+    if not files:
+        _fail("no COBOL sources given")
+    # With a start (a program or a dataset) the flow names the programs it
+    # needs; without one every program declaring FIELD is a start.
+    lazy = bool(args.program or args.dataset)
+    source: Any = (
+        _ReachPrograms(args, files, lazy=True) if lazy else _KeptPrograms(args, files)
+    )
+    asts = source if lazy else source.programs
     bindings, passthroughs, jcl_problems, jcl_caveats = _load_bindings(args)
+    # A --bindings file gives rows; the flow reads bindings.
+    bindings = [
+        DatasetBinding.from_dict(b) if isinstance(b, dict) else b for b in bindings
+    ]
+    passthroughs = [
+        Passthrough.from_dict(p) if isinstance(p, dict) else p for p in passthroughs
+    ]
     report = reach_across_jobs(
         asts,
         args.field,
@@ -808,11 +1005,14 @@ def _cmd_reach(args: argparse.Namespace) -> None:
         bindings=bindings,
         passthroughs=passthroughs,
         join_caveats=jcl_caveats,
-        origins=origins,
+        origins=source.origins,
         dataset=args.dataset,
+        declaring=None if lazy else source.declaring,
     )
-    report.caveats[:0] = lost
-    all_problems = problems + jcl_problems
+    report.caveats[:0] = source.lost
+    if lazy:
+        jcl_problems = _related_jcl_problems(jcl_problems, report)
+    all_problems = source.problems + jcl_problems
     if args.output_format == "text":
         _text_out(report.to_text(all_problems), getattr(args, "output", None))
     else:

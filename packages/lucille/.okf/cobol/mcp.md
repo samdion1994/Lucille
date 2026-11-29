@@ -519,7 +519,11 @@ one row, not the whole cache. `HEAVY_FIELDS`
 out of the `core` column (`FileFacts.heavy` false there) in the `heavy`
 column, checked against the file's stamps and key on read, all in one read (`_load_heavy(paths)`), loaded only by `facts(heavy=True)` /
 `surveyed(heavy=True)` -- the `lineage` and `statements` builds; a heavy
-column that is missing or stale recomputes that file. The pickle cache of
+column that is missing or stale recomputes that file. Each column is a
+compressed pickle (`_pack`: zlib level 1 over the pickle; `_unpack` reads
+a bare pickle written before that as it is, told apart by its first
+byte), about a sixth of the room: a 5,000-program checkout's facts were
+1.7 GiB of the 2 GiB the per-user caches may hold. The pickle cache of
 earlier versions (`facts-<sha>.pickle` and its shard folder) is removed on
 first load (`_drop_legacy`). Re-validation is cheap: `FileFacts.current()`
 takes a memoized stamp function so a copybook shared by N programs is

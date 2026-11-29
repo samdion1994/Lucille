@@ -808,3 +808,149 @@ def test_evaluate_subject_on_a_known_value_prunes_whens(
     ast = parse(_evaluate_program(set_n, whens), recovery=FAIL_FAST).ast
     assert _reached(ast, "IN-A") == reached_a
     assert _reached(ast, "IN-B") == reached_b
+
+
+# -- reach parses only the programs the flow asks for ------------------------
+
+
+def _reach_shop(tmp_path: Path) -> tuple[Path, Path]:
+    """FIRST -> SECOND through P.MID, beside two programs that share a
+    PROGRAM-ID and take no part."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "FIRST.cbl").write_text(_stage("FIRST", "           MOVE I-ONE TO O-TWO\n"))
+    (src / "second-stage.cbl").write_text(
+        "      * PROGRAM-ID. OLDNAME.\n"
+        + _stage("SECOND", "           MOVE I-TWO TO O-ONE\n")
+    )
+    (src / "DUP1.cbl").write_text(_stage("DUP", "           MOVE I-ONE TO O-ONE\n"))
+    (src / "DUP2.cbl").write_text(_stage("DUP", "           MOVE I-ONE TO O-ONE\n"))
+    bindings = tmp_path / "bindings.json"
+    bindings.write_text(
+        json.dumps(
+            {
+                "bindings": [
+                    {"program": p, "ddname": dd, "dataset": dsn, "job": "J", "step": s}
+                    for p, dd, dsn, s in (
+                        ("FIRST", "INFILE", "P.IN", "S1"),
+                        ("FIRST", "OUTFILE", "P.MID", "S1"),
+                        ("SECOND", "INFILE", "P.MID", "S2"),
+                        ("SECOND", "OUTFILE", "P.OUT", "S2"),
+                    )
+                ]
+            }
+        )
+    )
+    return src, bindings
+
+
+def _reach_cli(argv: list[str]) -> None:
+    from unittest.mock import patch
+
+    from lucille.cobol.cli import main as cli_main
+
+    with patch("sys.argv", ["lu cobol", "reach", *argv]):
+        cli_main()
+
+
+def test_cli_reach_parses_only_the_programs_the_flow_reaches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.cli import _common
+
+    src, bindings = _reach_shop(tmp_path)
+    parsed: list[str] = []
+    real = _common._do_parse
+
+    def counting(args: object) -> object:
+        parsed.append(Path(args.file).name)  # type: ignore[attr-defined]
+        return real(args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(_common, "_do_parse", counting)
+    flags = [str(src), "--bindings", str(bindings), "--compact"]
+    _reach_cli(["I-ONE", *flags, "--dataset", "P.IN"])
+    lazy = json.loads(capsys.readouterr().out)
+    # The comment's PROGRAM-ID is not the program's; DUP is never asked for.
+    assert sorted(parsed) == ["FIRST.cbl", "second-stage.cbl"]
+    assert lazy["final_datasets"] == ["P.OUT"] and lazy["problems"] == []
+    assert [r["program"] for r in lazy["runs"]] == ["FIRST", "SECOND"]
+
+    parsed.clear()
+    _reach_cli(["I-ONE", *flags, "--program", "FIRST"])
+    by_program = json.loads(capsys.readouterr().out)
+    assert sorted(parsed) == ["FIRST.cbl", "second-stage.cbl"]
+    assert by_program["datasets"] == lazy["datasets"]
+
+    # With no start every program that declares the field is one: all are
+    # parsed the first time (each file's row is then kept, see
+    # test_value_reach_lazy.py), and the second DUP is reported.
+    parsed.clear()
+    _reach_cli(["I-ONE", *flags])
+    every = json.loads(capsys.readouterr().out)
+    assert len(parsed) == 4
+    assert any("PROGRAM-ID DUP already read" in p for p in every["problems"])
+
+
+def test_cli_reach_reports_a_duplicate_of_a_program_it_reads(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    src, bindings = _reach_shop(tmp_path)
+    (src / "FIRSTB.cbl").write_text(_stage("FIRST", "           MOVE I-ONE TO O-ONE\n"))
+    _reach_cli(["I-ONE", str(src), "--bindings", str(bindings), "--program", "FIRST"])
+    data = json.loads(capsys.readouterr().out)
+    assert [p.split(": ", 1)[1] for p in data["problems"]] == [
+        "PROGRAM-ID FIRST already read; skipped"
+    ]
+
+
+def test_cli_reach_finds_a_program_by_its_file_stem(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The PROGRAM-ID a file spells is only a hint: the parser's decides."""
+    src, bindings = _reach_shop(tmp_path)
+    text = (src / "FIRST.cbl").read_text()
+    # The name on a continuation the one-line read does not see.
+    (src / "FIRST.cbl").write_text(
+        text.replace("PROGRAM-ID. FIRST.", "PROGRAM-ID.\n           FIRST.")
+    )
+    _reach_cli(["I-ONE", str(src), "--bindings", str(bindings), "--dataset", "P.IN"])
+    assert json.loads(capsys.readouterr().out)["final_datasets"] == ["P.OUT"]
+
+
+def test_reach_text_gives_the_datasets_before_the_evidence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    src, bindings = _reach_shop(tmp_path)
+    _reach_cli(
+        ["I-ONE", str(src), "--bindings", str(bindings), "--dataset", "P.IN"]
+        + ["--format", "text"]
+    )
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Value reach of I-ONE of P.IN"
+    assert lines[1] == "  Datasets reached:"
+    # The final dataset first, then the one a later step reads.
+    assert lines[2].startswith("    P.OUT  (final): O-REC.O-ONE")
+    assert lines[3].startswith("    P.MID: ")
+    assert lines[4] == "  How, program by program:"
+    assert lines[5].startswith("  FIRST (J/S1) <- I-ONE")
+
+
+def test_jcl_problems_of_members_outside_the_answer_are_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.analysis.value_reach_jobs import JobReachReport, ReachedDataset
+    from lucille.cobol.cli.commands.lineage import _related_jcl_problems
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "jcl" / "NEAR.jcl").write_text("//S EXEC X\n//D DD DSN=P.OUT\n")
+    (tmp_path / "jcl" / "FAR1.jcl").write_text("//S EXEC Y\n")
+    (tmp_path / "jcl" / "FAR2.jcl").write_text("//S EXEC Z\n")
+    report = JobReachReport("F", None, True, dataset="P.IN")
+    report.datasets["P.OUT"] = ReachedDataset("P.OUT")
+    problems = [f"jcl/{n}.jcl: EXEC before JOB" for n in ("NEAR", "FAR1", "FAR2")]
+    problems.append("jcl/GONE.jcl: unreadable")  # not there to check: kept
+    kept = _related_jcl_problems(problems, report)
+    assert kept[:2] == ["jcl/NEAR.jcl: EXEC before JOB", "jcl/GONE.jcl: unreadable"]
+    assert kept[2].startswith("2 other JCL members with problems left out")
+    assert _related_jcl_problems(problems[:1], report) == problems[:1]

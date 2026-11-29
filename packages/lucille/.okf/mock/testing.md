@@ -14,6 +14,16 @@ Two-tier split under `tests/mock/`:
 | Unit | `tests/mock/unit/` | DSL parser/generator, splicer, orchestrator, naming, refusal rules, SQLCA, sandbox, source maps, reporting -- all in-process, no compiler | No |
 | Integration | `tests/mock/integration/` | Full pipeline: parse -> splice -> compile with real GnuCOBOL (in Docker) -> run -> assert exit code | Yes (skipped otherwise) |
 
+`tests/mock/unit/test_app_reach.py` (no compiler): which jobs a change
+reaches (a program, a copybook, a job, a change no job names, a change
+to the run itself, whole-word names, PROGRAM-ID as a name, every writer
+of a shared dataset, a library read whole), `map_application(only_jobs=)`,
+and `app diff` running only those jobs with `run_application` stubbed
+(with and without an `app.toml`, `--all-jobs`, a given order kept, a
+change nothing reaches running nothing), the answer-first text and the
+hook's cut lists, both runs reading the inputs the recording generated.
+`test_app_diff.py` adds the hook out of time naming the command to run.
+
 Unit tests (`tests/mock/unit/`, 255 `test_*.py` files counting `refusal/` and
 `terminators/`, against `tests/mock/integration/`'s 84; 4232 tests on 2026-11-24, no Docker) include `test_dsl_parser.py` / `test_dsl_parser_v2.py`,
 `test_dsl_generator.py`, `test_injector.py`, `test_mock_surface.py` / `_v2.py`,

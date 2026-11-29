@@ -25,6 +25,7 @@ OKF_MAP: list[tuple[str, list[str]]] = [
     ("src/lucille/core/frontend.py", [".okf/core/modules.md"]),
     ("src/lucille/core/isolated.py", [".okf/core/modules.md"]),
     ("src/lucille/core/state.py", [".okf/core/modules.md"]),
+    ("src/lucille/core/hook_budget.py", [".okf/core/modules.md"]),
     ("src/lucille/core/source_io.py", [".okf/core/modules.md"]),
     ("src/lucille/core/lazy.py", [".okf/core/modules.md"]),
     ("src/lucille/core/build_fingerprint.py", [".okf/core/modules.md"]),

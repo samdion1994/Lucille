@@ -371,6 +371,33 @@ and that READs the DD (`reads_dd`), each run labelled with its job and
 step: every job using the dataset, with no "declared in N programs" spread.
 `final_datasets()`: reached
 datasets nothing reads or copies further. CLI `reach`, MCP `value_reach`.
+`to_text` gives the answer first: "Datasets reached" (the final ones
+before the ones a later step reads), then "How, program by program" with
+each run's evidence, then problems and caveats, so a reader that keeps
+only the head (an agent hook's capped output) keeps the answer.
+A `programs` mapping with a true `loads_on_demand` attribute is read one
+program at a time and never copied (`_by_program_id`): the CLI's
+`_ReachPrograms` (`cli/commands/lineage.py`) parses a file when the flow
+first asks for its program, so `reach --dataset` / `--program` in a
+checkout of thousands of programs parses the handful the flow reaches
+(15 s -> 1.5 s under 500 programs, parser-eval 2026-11-29).
+With neither flag every program the start can be found in is a start, and
+those are known without the trees: `value_reach.start_names(ast)` gives the
+names `analyze` looks a start up in (data names, condition names, file
+names: plain strings to keep per program), `may_start(names, start)` is
+False only when none of the words the lookups of `_Storage.spans` use is
+among them, and `reach_across_jobs(declaring=)` takes the programs it is
+true for: the others are not looked at, which is what analyzing them comes
+to. `LazyPrograms(names, load)` is the loading mapping for that
+(`loads_on_demand`, `load(name)` called when the flow first gets to a
+program). The CLI's `_KeptPrograms` uses both with the rows of
+`cli/commands/_reach_files.py`: per file the PROGRAM-ID, what the parse
+lost and the start names (`FactsCache`, namespace `reach`, valid while the
+file, the copybooks it expanded and the copybook folders are unchanged), so
+a later `reach FIELD .` parses only the programs the flow gets to and says
+about the others what it says when all are parsed (310 programs: 38 s -> 15
+s for a field many programs declare, 28 s -> 4 s for one few do; the same
+output on 182 questions over 7 codebases).
 Checked against GnuCOBOL runs (`tests/cobol/samples/value_reach`, and the
 parser-eval lineage tasks: 8 of 8 exact, 3 to 5 fields, where `field-impact`
 lists 8 or 9 of the 9; on parser-eval's realistic job streams -- COMP-3,

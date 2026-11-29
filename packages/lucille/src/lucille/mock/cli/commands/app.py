@@ -162,52 +162,108 @@ def _cmd_app_diff(args: argparse.Namespace) -> int:
     """`lu mock app diff`: 0 ran (whatever differs), 2 bad arguments or the
     module could not be run. As a hook it never blocks the prompt: any
     problem exits 0 with nothing added."""
-    import json
-    import os
-
     from lucille.core.output import emit
+    from lucille.mock.jobstream.app_diff import app_diff, format_app_diff
+
+    if args.hook:
+        return _app_diff_hook(args)
+    diff = app_diff(
+        Path(args.root),
+        base=args.base,
+        inputs=args.inputs,
+        order=_order(args),
+        command=args._cli_main,
+        work_dir=Path(args.work_dir) if args.work_dir else None,
+        keep=args.keep,
+        progress=(
+            None
+            if args.quiet
+            else (lambda text: print(text, file=sys.stderr, flush=True))
+        ),
+        all_jobs=args.all_jobs,
+    )
+    if args.json:
+        emit(diff.to_dict())
+    else:
+        print(format_app_diff(diff))
+    # 2 here means the comparison could not be made (`diff.problem`), the
+    # same value as a usage error.
+    return USAGE if diff.problem else OK
+
+
+#: Seconds the hook works before it says it cannot answer in time (the
+#: `lu init` hook entry gives it 600; `LUCILLE_HOOK_BUDGET` overrides).
+DIFF_HOOK_BUDGET = 120.0
+
+
+def _hook_question(args: argparse.Namespace) -> tuple[Path, Path, list[str]] | None:
+    """(root, git top, job order) when the event on stdin is a question
+    about datasets in a checkout with an uncommitted source change and
+    jobs; else None: the hook has nothing to say."""
+    import json
+
     from lucille.mock.jobstream.app_diff import (
-        app_diff,
         asks_about_datasets,
-        cached_answer,
-        change_fingerprint,
         changed_sources,
         changed_tracked_files,
-        format_app_diff,
         git_top,
         job_members,
         order_from_text,
+    )
+
+    try:
+        event = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    prompt = str(event.get("prompt") or "")
+    root = Path(args.root if args.root != "." else event.get("cwd") or ".")
+    top = git_top(root) if prompt and asks_about_datasets(prompt) else None
+    files = changed_tracked_files(top, args.base) if top else None
+    if top is None or not files or not changed_sources(files):
+        return None
+    jobs = job_members(root)
+    if not jobs:
+        return None
+    return root, top, _order(args) or order_from_text(prompt, jobs)
+
+
+def _app_diff_hook(args: argparse.Namespace) -> int:
+    """`lu mock app diff --hook`: always 0. Prints the answer, the cached
+    one for an unchanged change, or (the budget spent) that it could not
+    finish and the command to run."""
+    import os
+    import shutil
+    import tempfile
+
+    from lucille.core.hook_budget import HookBudget, budget_seconds
+    from lucille.mock.jobstream.app_diff import (
+        HOOK_LIST_LINES,
+        app_diff,
+        cached_answer,
+        change_fingerprint,
+        format_app_diff,
         store_answer,
     )
 
-    if args.hook:
-        if os.environ.get("LUCILLE_MOCK_APP_DIFF_HOOK", "on") == "off":
-            return OK
-        try:
-            event = json.loads(sys.stdin.read() or "{}")
-        except ValueError:
-            return OK
-        if not isinstance(event, dict):
-            return OK
-        prompt = str(event.get("prompt") or "")
-        root = Path(args.root if args.root != "." else event.get("cwd") or ".")
-        top = git_top(root) if prompt and asks_about_datasets(prompt) else None
-        files = changed_tracked_files(top, args.base) if top else None
-        if not files or not changed_sources(files):
-            return OK
-        jobs = job_members(root)
-        if not jobs:
-            return OK
-        order = _order(args) or order_from_text(prompt, jobs)
-        key = change_fingerprint(top, args.base, order) if top else None
-        text = cached_answer(top, key) if top and key else None
-        if text:
-            _print_hook_context(text)
-            return OK
-    else:
-        root = Path(args.root)
-        order = _order(args)
-        top = key = None
+    if os.environ.get("LUCILLE_MOCK_APP_DIFF_HOOK", "on") == "off":
+        return OK
+    budget = HookBudget(budget_seconds(DIFF_HOOK_BUDGET))
+    question = _hook_question(args)
+    if question is None:
+        return OK
+    root, top, order = question
+    key = change_fingerprint(top, args.base, order)
+    text = cached_answer(top, key) if key else None
+    if text:
+        _print_hook_context(HOOK_PREAMBLE + text)
+        return OK
+    scratch = Path(
+        tempfile.mkdtemp(prefix="lucille-mock-app-diff-hook-", dir=args.work_dir)
+    )
+    budget.add_cleanup(lambda: shutil.rmtree(scratch, ignore_errors=True))
+    budget.start(lambda: _print_hook_context(_out_of_time(budget.seconds, order)))
     try:
         diff = app_diff(
             root,
@@ -215,46 +271,49 @@ def _cmd_app_diff(args: argparse.Namespace) -> int:
             inputs=args.inputs,
             order=order,
             command=args._cli_main,
-            work_dir=Path(args.work_dir) if args.work_dir else None,
-            keep=args.keep,
-            progress=(
-                None
-                if args.quiet or args.hook
-                else (lambda text: print(text, file=sys.stderr, flush=True))
-            ),
+            work_dir=scratch,
+            all_jobs=args.all_jobs,
         )
     except Exception as exc:  # noqa: BLE001 -- a hook never blocks on its own bug
-        if not args.hook:
-            raise
+        budget.finish()
         print(
             f"lu mock app diff --hook: {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
         return OK
-    text = format_app_diff(diff)
-    if args.hook:
-        if diff.problem is None:
-            if top and key:
-                store_answer(top, key, text)
-            _print_hook_context(text)
-        return OK
-    if args.json:
-        emit(diff.to_dict())
-    else:
-        print(text)
-    # 2 here means the comparison could not be made (`diff.problem`), the
-    # same value as a usage error.
-    return USAGE if diff.problem else OK
+    finally:
+        if not args.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+    budget.finish()
+    if diff.problem is None:
+        text = format_app_diff(diff, list_lines=HOOK_LIST_LINES)
+        if key:
+            store_answer(top, key, text)
+        _print_hook_context(HOOK_PREAMBLE + text)
+    return OK
 
 
 #: What the hook tells the agent about its output.
 HOOK_PREAMBLE = (
-    "lu mock ran this checkout's whole batch with GnuCOBOL before you "
-    "started: every job in order on the module's own input data, once at HEAD "
-    "and once with the uncommitted change, comparing every dataset the jobs "
-    "write. Its list is what the change does to the run. Answer with it; "
-    "read the source only for a step it says did not run.\n\n"
+    "lu mock ran this checkout's batch with GnuCOBOL before you started: "
+    "every job the uncommitted change can reach, in order, on the module's "
+    "own input data, once at HEAD and once with the change, comparing every "
+    "dataset the jobs write. Its list is what the change does to the run. "
+    "Answer with it; read the source only for a step it says did not run.\n\n"
 )
+
+
+def _out_of_time(seconds: float | None, order: list[str]) -> str:
+    """What the hook says when its budget is spent."""
+    command = "lu mock app diff" + (f" --order {','.join(order)}" if order else "")
+    return (
+        f"lu mock app diff: not finished after {seconds or 0:.0f} s, so there is "
+        "no answer here yet. It runs every job the uncommitted change can "
+        "reach, once at HEAD and once with the change, and names each "
+        "catalogued dataset that comes out different. Run it yourself and "
+        f"wait for it (allow 10 minutes): `{command}`. Its list is the "
+        "answer; reading the source does not settle what a run changes."
+    )
 
 
 def _print_hook_context(text: str) -> None:
@@ -264,7 +323,7 @@ def _print_hook_context(text: str) -> None:
         {
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": HOOK_PREAMBLE + text,
+                "additionalContext": text,
             }
         },
         indent=0,
@@ -407,8 +466,8 @@ def register_app(
     diff = actions.add_parser(
         "diff",
         help=(
-            "Run the whole module at a base revision and with the work tree's "
-            "uncommitted changes, in scratch copies, and name each dataset that differs"
+            "Run the jobs an uncommitted change can reach at a base revision and "
+            "with the change, in scratch copies, and name each dataset that differs"
         ),
     )
     diff.add_argument(
@@ -432,6 +491,15 @@ def register_app(
         action="append",
         metavar="JOB,JOB,...",
         help="The jobs to run, in this order, when there is no app.toml",
+    )
+    diff.add_argument(
+        "--all-jobs",
+        action="store_true",
+        help=(
+            "Run every job, not only the jobs the change can reach (the ones that "
+            "run, copy or name a changed member, the jobs sharing a dataset one "
+            "of them writes, and the jobs that feed those)"
+        ),
     )
     add_format(diff, "Print the result as JSON")
     diff.add_argument(
