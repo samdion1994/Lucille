@@ -185,4 +185,7 @@ def test_trace_records_the_execution_path_of_the_whole_app(tmp_path: Path):
     assert any(e.get("paragraph") for e in extract["path"])
     coverage = json.loads((trace / traced["CUSTEXT"]["coverage"]).read_text())
     assert coverage["programs"][0]["programId"] == "CUSTEXT"
-    assert "execution path:" in format_app_console(report)
+    page = (trace / "path.md").read_text(encoding="utf-8")
+    assert "## NITEXT, step " in page and ": CUSTEXT" in page
+    assert "| Passes | Route of one pass |" in page
+    assert f"execution path: {trace / 'path.md'}" in format_app_console(report)

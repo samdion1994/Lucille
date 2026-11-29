@@ -83,7 +83,7 @@ APP app: recorded (20 jobs: 20 recorded)
   job TRANREPT  recorded   3/3 steps ran, 1 stubbed
   job TRANIDX   recorded   3/3 steps ran
   job OPENFIL   recorded   1/1 steps ran, 1 stubbed
-  execution path: out/trace/path.json (4 COBOL steps traced)
+  execution path: out/trace/path.md (4 COBOL steps traced; steps: path.json beside it)
 ```
 
 20 jobs and 67 steps in about 9 seconds. The four COBOL programs are compiled and run on real files; IDCAMS, IEBGENER, IEFBR14 and SORT are emulated. From 300 daily transactions the run posted 262 and rejected 38 as over the credit limit, wrote 50 interest transactions and 50 customer statements, and printed a transaction report.
@@ -91,6 +91,7 @@ APP app: recorded (20 jobs: 20 recorded)
 `--trace` is what records the path:
 
 ```text
+out/trace/path.md                                    the path, to read (step 5)
 out/trace/path.json                                  every step, in the order it ran
 out/trace/POSTTRAN/STEP15.CBTRN02C.trace.json        every statement the program executed
 out/trace/POSTTRAN/STEP15.CBTRN02C.coverage.json     paragraphs, branches and statements reached
@@ -113,7 +114,7 @@ out/trace/INTCALC/STEP15.CBACT04C.trace.json
 
 ## 5. Read the path
 
-The trace files hold every statement executed, on the original line numbers: about 100,000 entries for the four programs. [`path_summary.py`](../../examples/mock/carddemo-whole-app/path_summary.py) folds them into the routes each main loop took. For the posting program:
+The trace files hold every statement executed, on the original line numbers: about 100,000 entries for the four programs. `out/trace/path.md` is the same run to read: a table of every job and step in the order it ran, then, for each COBOL program, the routes its main loop took through its paragraphs and how many passes took each. For the posting program:
 
 ```text
 Start: 0000-DALYTRAN-OPEN > 0100-TRANFILE-OPEN > 0200-XREFFILE-OPEN > 0300-DALYREJS-OPEN > 0400-ACCTFILE-OPEN > 0500-TCATBALF-OPEN
@@ -158,7 +159,6 @@ The generated case leaves the user ID blank, so the program asks for it again. T
 
 ## What Lucille does not do yet
 
-- **A readable path.** `--trace` writes the files; folding them into routes (step 5) is a script.
 - **Where the application starts and the order of its jobs** (steps 1 and 2): `--order` is yours to give when the order worked out from the datasets is not the real one.
 - **A chain of online screens.** `XCTL`, `RETURN TRANSID` and the commarea passed between CICS programs are mocked, so a transaction is followed one program at a time.
 - **The JCL PARM.** A step's `PARM=` is not passed to the program; INTCALC's program received a generated date.

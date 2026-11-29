@@ -654,6 +654,9 @@ def test_execution_path_lists_steps_in_order_with_relative_trace_files(tmp_path)
     assert written["steps"][1]["coverage"] == "NIGHT/POST.POSTPGM.coverage.json"
     assert written["steps"][1]["rc"] == 4
     assert "trace" not in written["steps"][0]
+    # The readable page is written beside it, from the same steps.
+    page = (trace / "path.md").read_text(encoding="utf-8")
+    assert "| NIGHT | POST | POSTPGM | COBOL, compiled and run | ran | 4 |" in page
 
 
 def test_step_log_drops_the_printed_trace():

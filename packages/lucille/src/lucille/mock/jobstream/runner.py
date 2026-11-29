@@ -1859,11 +1859,21 @@ def _relative(path: Path, folder: Path) -> str:
 
 
 def write_execution_path(folder: Path, jobs: list[dict[str, Any]]) -> Path:
+    """Write `folder/path.json` and, from it and the trace files it names,
+    the readable `folder/path.md` (`path_report`); the JSON file's path."""
+    from lucille.mock.jobstream.path_report import write_readable_path
+
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "path.json"
-    text = json.dumps(execution_path(jobs, folder), indent=2) + "\n"
-    path.write_text(text, encoding="utf-8")
+    steps = execution_path(jobs, folder)
+    path.write_text(json.dumps(steps, indent=2) + "\n", encoding="utf-8")
+    write_readable_path(folder, steps)
     return path
+
+
+def readable_path_of(execution_path: str) -> str:
+    """The readable page written beside the `path.json` a report names."""
+    return str(Path(execution_path).with_suffix(".md"))
 
 
 def run_job_stream(options: JobOptions) -> dict[str, Any]:
@@ -1891,5 +1901,6 @@ def format_job_console(report: dict[str, Any]) -> str:
     for generated in report.get("generated_inputs", []):
         lines.append(f"  generated input dataset: {generated}")
     if report.get("execution_path"):
-        lines.append(f"  execution path: {report['execution_path']}")
+        readable = readable_path_of(report["execution_path"])
+        lines.append(f"  execution path: {readable} (steps: path.json beside it)")
     return "\n".join(lines)

@@ -37,7 +37,3 @@ echo "3. CardDemo's sample data in place of generated inputs"
 echo "4. run every job and record what executed"
 lu mock app run "$WORK/app.toml" --record --json-report "$WORK/record.json" \
   --trace "$WORK/trace" -q | grep -E "^APP|^  job|execution path" || true
-
-echo "5. one readable path"
-"$PYTHON" "$HERE/path_summary.py" "$WORK/trace" > "$WORK/path.md"
-echo "wrote $WORK/path.md"

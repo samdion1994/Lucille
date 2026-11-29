@@ -2299,8 +2299,19 @@ again, as `expected/` does) and writes `DIR/path.json`
 (`runner.write_execution_path`, `PATH_VERSION = 1`): every step of every job
 in the order it ran (`job`, `step`, `program`, `kind`, `status`, `rc`) with
 `trace` and `coverage` relative to DIR for the COBOL steps; the report's
-`execution_path` is that file and the console names it. `job --trace DIR`
-writes the same file for its one job. Utilities and stubs have no trace. A
+`execution_path` is that file. `write_execution_path` also writes the page to
+read, `DIR/path.md` (`jobstream/path_report.py`), and the console names that
+one (`runner.readable_path_of`): a table of the steps, then for each traced
+program the paragraphs before its main loop, each distinct route of one pass
+with the number of passes that took it, and the paragraphs after. The loop is
+read from the trace alone: its head is the first paragraph entered more than
+once, the end is the tail of paragraphs entered once; a paragraph of a program
+called for real (an entry with a `file`) is prefixed `called program:`; a
+trace file that cannot be read gets a "No trace was written" section. A
+program whose outer paragraph repeats (CardDemo's CBSTM03A, driven by
+`0000-START` and GO TOs) gets long, uneven routes: the page shows them as
+they are. `job --trace DIR`
+writes the same files for its one job. Utilities and stubs have no trace. A
 `--work-dir` that does not exist is now created (it was a traceback).
 Walk-through on AWS CardDemo: `docs/mock/whole-app.md`,
 `examples/mock/carddemo-whole-app/`.
