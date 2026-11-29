@@ -79,7 +79,7 @@ The same agent on the same questions, without Lucille and after `lu init`, in ch
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/bench/scale-benchmark-dark.svg">
-    <img src="assets/bench/scale-benchmark-light.svg" alt="Three bar charts comparing the agent without Lucille and with Lucille at 6 to 50, about 530 and about 5,030 programs. Exact answers: 14 of 17, 15 of 19, 16 of 19 without; 17 of 17, 19 of 19, 18 of 19 with. Cost per question: $0.24, $0.30, $0.25 without; $0.06, $0.05, $0.05 with. Time per question: 72, 83, 72 seconds without; 19, 20, 30 seconds with." width="900">
+    <img src="assets/bench/scale-benchmark-light.svg" alt="Three bar charts comparing the agent without Lucille and with Lucille at 6 to 50, about 530 and about 5,030 programs. Exact answers: 14 of 17, 15 of 19, 16 of 19 without; 17 of 17, 19 of 19, 18 of 19 with. Cost per question: $0.24, $0.30, $0.25 without; $0.06, $0.05, $0.05 with. Time per question: 72, 83, 72 seconds without; 19, 20, 30 seconds with. Model: Claude Sonnet 5.5, in Claude Code." width="900">
   </picture>
 </p>
 
