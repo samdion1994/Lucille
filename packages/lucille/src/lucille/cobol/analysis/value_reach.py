@@ -136,6 +136,7 @@ from .input_dependence import (
     _Records,
     _region,
     _statement_tokens,
+    _tokens,
     _when_groups,
 )
 
@@ -799,6 +800,32 @@ def _ref_parts(text: str) -> tuple[str, list[str]]:
             if depth >= 1:
                 cur += ch
     return base.strip(), groups
+
+
+def start_names(ast: CobolProgram) -> frozenset[str]:
+    """Every name :meth:`ValueReachAnalyzer.analyze` can start from in
+    *ast*: the data names, condition names and file names it looks a start
+    up in. With :func:`may_start`, a caller that keeps the set (it is plain
+    strings) knows which programs a start cannot be found in without
+    parsing them."""
+    records = _Records(ast)
+    layout = _Storage(ast, records).layout
+    return (
+        frozenset(layout.by_name)
+        | frozenset(layout.conditions)
+        | frozenset(records.roots_of)
+    )
+
+
+def may_start(names: Iterable[str], start: str) -> bool:
+    """False only when a program whose :func:`start_names` are *names* has
+    no item *start* can mean: ``analyze(ast, start)`` then reports
+    ``start_found`` False. The words tested are the ones the lookups of
+    :meth:`_Storage.spans` use."""
+    base = _ref_parts(start.strip())[0]
+    words = set(_tokens(base or start))
+    words.add(_QUALIFIER_RE.split(base.strip())[0].strip().upper())
+    return not words.isdisjoint(names)
 
 
 # ---------------------------------------------------------------------------

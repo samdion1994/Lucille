@@ -882,7 +882,8 @@ def test_cli_reach_parses_only_the_programs_the_flow_reaches(
     assert by_program["datasets"] == lazy["datasets"]
 
     # With no start every program that declares the field is one: all are
-    # parsed, as before, and the second DUP is reported.
+    # parsed the first time (each file's row is then kept, see
+    # test_value_reach_lazy.py), and the second DUP is reported.
     parsed.clear()
     _reach_cli(["I-ONE", *flags])
     every = json.loads(capsys.readouterr().out)

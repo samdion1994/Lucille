@@ -731,6 +731,7 @@ def _build_reach_parser(subparsers: Subparsers) -> None:
     _add_error_recovery_arg(p)
     _add_source_format_args(p)
     _add_define_args(p)
+    _add_cache_args(p)
     p.set_defaults(func=_cmd_reach)
 
 
@@ -932,6 +933,49 @@ def _related_jcl_problems(problems: list[str], report: Any) -> list[str]:
     return kept
 
 
+class _KeptPrograms:
+    """The programs of the files given to ``reach`` when no program or
+    dataset names where the flow starts: every program FIELD can be found
+    in is a start. Which ones those are, each file's PROGRAM-ID and what
+    its parse lost come from the rows kept per file
+    (:class:`~._reach_files.ReachFiles`), so only the programs the flow
+    gets to are parsed, and the answer says about the others what it says
+    when every file is parsed."""
+
+    def __init__(self, args: argparse.Namespace, files: list[str]) -> None:
+        from ...analysis.value_reach import may_start
+        from ...analysis.value_reach_jobs import LazyPrograms
+        from ._reach_files import ReachFiles
+
+        self._reader = ReachFiles(args)
+        self._path_of: dict[str, str] = {}
+        self.origins: dict[str, Any] = {}
+        self.declaring: set[str] = set()
+        self.problems: list[str] = []
+        self.lost: list[str] = []
+        for path in files:
+            row = self._reader.read(path)
+            if row is None:
+                self.problems.append(f"{path}: not parsed")
+                continue
+            self.lost += row["lost"]
+            name = row["name"]
+            if name in self._path_of:
+                self.problems.append(f"{path}: PROGRAM-ID {name} already read; skipped")
+                continue
+            self._path_of[name] = path
+            if may_start(row["names"], args.field):
+                self.declaring.add(name)
+        self.programs = LazyPrograms(self._path_of, self._load)
+
+    def _load(self, name: str) -> Any:
+        found = self._reader.tree(self._path_of[name])
+        if found is None:
+            return None
+        self.origins[name] = found[1]
+        return found[0]
+
+
 def _cmd_reach(args: argparse.Namespace) -> None:
     from ...analysis.lineage_graph import DatasetBinding, Passthrough
     from ...analysis.value_reach_jobs import reach_across_jobs
@@ -942,7 +986,10 @@ def _cmd_reach(args: argparse.Namespace) -> None:
     # With a start (a program or a dataset) the flow names the programs it
     # needs; without one every program declaring FIELD is a start.
     lazy = bool(args.program or args.dataset)
-    asts = _ReachPrograms(args, files, lazy=lazy)
+    source: Any = (
+        _ReachPrograms(args, files, lazy=True) if lazy else _KeptPrograms(args, files)
+    )
+    asts = source if lazy else source.programs
     bindings, passthroughs, jcl_problems, jcl_caveats = _load_bindings(args)
     # A --bindings file gives rows; the flow reads bindings.
     bindings = [
@@ -958,13 +1005,14 @@ def _cmd_reach(args: argparse.Namespace) -> None:
         bindings=bindings,
         passthroughs=passthroughs,
         join_caveats=jcl_caveats,
-        origins=asts.origins,
+        origins=source.origins,
         dataset=args.dataset,
+        declaring=None if lazy else source.declaring,
     )
-    report.caveats[:0] = asts.lost
+    report.caveats[:0] = source.lost
     if lazy:
         jcl_problems = _related_jcl_problems(jcl_problems, report)
-    all_problems = asts.problems + jcl_problems
+    all_problems = source.problems + jcl_problems
     if args.output_format == "text":
         _text_out(report.to_text(all_problems), getattr(args, "output", None))
     else:
