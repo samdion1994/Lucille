@@ -18,8 +18,10 @@ from lucille.mock.jobstream.app_diff import (
 )
 from lucille.mock.jobstream.app_reach import (
     dataset_closure,
+    directly_reached,
     reached_jobs,
     reached_members,
+    sharing_jobs,
 )
 
 
@@ -264,3 +266,63 @@ def test_both_runs_read_the_inputs_the_recording_generated(tmp_path: Path):
     _share_generated_inputs(base, new)
     assert (wanted / "EXT.GEN").read_text() == "generated\n"
     assert (wanted / "EXT.KEPT").read_text() == "as the change has it\n"
+
+
+def test_a_light_map_parses_no_program(shop: Path, monkeypatch):
+    import lucille.mock.jobstream.datasets as datasets_module
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("a light map parsed a program")
+
+    monkeypatch.setattr(datasets_module, "dd_open_modes", never)
+    monkeypatch.setattr(app_module, "_db2_tables", never)
+    light = map_application(shop, light=True)
+    assert sorted(job.name for job in light.jobs) == ["LOADA", "OTHER", "POSTA", "RPTA"]
+    assert light.programs == [] and light.inputs == []
+    by_name = {job.name: job for job in light.jobs}
+    # Roles by DISP alone: enough to see which jobs share a dataset.
+    assert by_name["POSTA"].reads == ["PROD.A"] and by_name["POSTA"].writes == [
+        "PROD.B"
+    ]
+    assert directly_reached(light, [shop / "src" / "PB.cbl"]) == {"POSTA"}
+
+
+def test_sharing_jobs_is_wider_than_the_closure_whatever_the_roles():
+    jobs = [
+        AppJob("A", Path("A"), reads=["REF"], writes=["D"]),
+        AppJob("B", Path("B"), reads=["D"], writes=["E"]),
+        AppJob("C", Path("C"), reads=["REF"], writes=["F"]),  # shares an input only
+        AppJob("X", Path("X"), reads=["OWN"], writes=["G"]),
+    ]
+    assert dataset_closure(jobs, {"A"}) == {"A", "B"}
+    assert sharing_jobs(jobs, {"A"}) == {"A", "B", "C"}
+    assert sharing_jobs(jobs, {"X"}) == {"X"} and sharing_jobs(jobs, set()) == set()
+
+
+def test_app_diff_parses_only_the_programs_of_jobs_near_the_change(
+    shop: Path, tmp_path, monkeypatch
+):
+    """The point of the light map: OTHER's program is never parsed for a
+    change to PB."""
+    import lucille.mock.jobstream.datasets as datasets_module
+
+    _stub_runs(monkeypatch)
+    parsed: list[str] = []
+    real = datasets_module.dd_open_modes
+
+    def counting(source, copybooks):
+        parsed.append(Path(source).stem)
+        return real(source, copybooks)
+
+    monkeypatch.setattr(datasets_module, "dd_open_modes", counting)
+    (shop / "src" / "PB.cbl").write_text(_program("PB", copy="RECB") + "      *> x\n")
+    diff = app_diff(shop, work_dir=tmp_path)
+    assert diff.order == ["LOADA", "POSTA", "RPTA"] and diff.jobs_total == 4
+    assert "PX" not in parsed and {"PA", "PB", "PC"} <= set(parsed)
+
+
+def test_app_diff_refuses_an_order_naming_no_job(shop: Path, tmp_path, monkeypatch):
+    _stub_runs(monkeypatch)
+    (shop / "src" / "PB.cbl").write_text(_program("PB", copy="RECB") + "      *> x\n")
+    with pytest.raises(ValueError, match="--order names jobs that are not here: NOPE"):
+        app_diff(shop, work_dir=tmp_path, order=["POSTA", "NOPE"])

@@ -361,6 +361,7 @@ def map_application(
     probes: bool = True,
     order: list[str] | None = None,
     only_jobs: list[Path] | None = None,
+    light: bool = False,
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `command` is the lu mock CLI, run in-process to generate each
@@ -372,8 +373,13 @@ def map_application(
     inside the module gets probe records for it (`write_probes`).
     `only_jobs` keeps only these JCL members of the jobs found (`app diff`
     maps the jobs a change reaches; `app_reach`): the folders are still
-    the whole checkout's."""
-    from lucille.cobol.api import parse_jcl
+    the whole checkout's. `light` stops after the jobs and the datasets
+    their DDs name, parsing no program: a DD's role is then read off its
+    DISP alone (a program that writes through DISP=SHR reads, here), and
+    the map has no inputs, programs or stubs. It is for finding which jobs
+    share a dataset in a checkout of thousands of programs
+    (`app_reach.sharing_jobs`), not for running."""
+    from lucille.cobol.api import JclParser, library_members
 
     root = root.resolve()
     app_inputs = inputs_dir if inputs_dir.is_absolute() else root / inputs_dir
@@ -407,6 +413,8 @@ def map_application(
         seed=seed,
     )
     index = index_sources(src_dirs)
+    # Light: no program is parsed, so a DD's role is its DISP's.
+    parsed_for: dict[str, Path] = {} if light else index
     modes_by_program: dict[str, dict[str, set[str]]] = {}
 
     def open_modes(program: str) -> dict[str, set[str]]:
@@ -416,17 +424,18 @@ def map_application(
             modes_by_program[program] = dd_open_modes(index[program], copy_dirs)
         return modes_by_program[program]
 
+    # The PROC libraries are listed once, not once a job (a library of a
+    # thousand members, listed for each of a thousand jobs, was a third of
+    # the mapping time).
+    proc_paths = [str(p) for p in proc_dirs]
+    jcl_parser = JclParser(proc_paths, library=library_members(proc_paths))
     uses: list[_Use] = []
     jobs: dict[str, AppJob] = {}
     step_programs: dict[str, list[str]] = {}
     stub_steps: dict[str, list[tuple[str, Any]]] = {}
     utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]] = {}
     for path in job_files:
-        parsed = parse_jcl(
-            read_source(path),
-            filename=path.name,
-            proc_paths=[str(p) for p in proc_dirs] or None,
-        )
+        parsed = jcl_parser.parse(read_source(path), filename=path.name)
         rel = _rel(path, root)
         for error in parsed.errors:
             message = error.get("message") if isinstance(error, dict) else error
@@ -480,7 +489,9 @@ def map_application(
                         card,
                         program=program,
                         ddname=(dd.name or "").upper(),
-                        open_modes=(open_modes(program) if program in index else None),
+                        open_modes=(
+                            open_modes(program) if program in parsed_for else None
+                        ),
                     )
                     if role is None:
                         continue
@@ -499,6 +510,8 @@ def map_application(
                     )
     uses = _without_own_listings(uses)
     _order(app, jobs, uses)
+    if light:
+        return app
     _inputs_and_outputs(app, jobs, uses, index)
     _member_inputs(app, app_inputs)
     if order:
@@ -513,6 +526,21 @@ def map_application(
         app.programs.append(
             _program(app, program, index[program], steps, index, command)
         )
+    _stubs(app, stub_steps, utility_steps)
+    if command is not None and scenario_inputs:
+        write_scenario_inputs(app, index, command)
+    if command is not None and probes:
+        write_probes(app, index, command)
+    return app
+
+
+def _stubs(
+    app: AppMap,
+    stub_steps: dict[str, list[tuple[str, Any]]],
+    utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]],
+) -> None:
+    """The stubs of the programs with no source and of the utility steps
+    the run cannot emulate."""
     for program, entries in sorted(stub_steps.items()):
         app.stubs.append(_stub(program, entries))
     for program, (reasons, entries) in sorted(utility_steps.items()):
@@ -525,11 +553,6 @@ def map_application(
         if program in stub_steps:
             app.notes.append(f"program {program}: also stubbed with no source")
         app.stubs.append(stub)
-    if command is not None and scenario_inputs:
-        write_scenario_inputs(app, index, command)
-    if command is not None and probes:
-        write_probes(app, index, command)
-    return app
 
 
 def _idcams_commands(step: Any, root: Path) -> list[str]:

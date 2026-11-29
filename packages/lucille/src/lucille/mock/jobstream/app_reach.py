@@ -138,10 +138,27 @@ def dataset_closure(jobs: list[AppJob], start: set[str]) -> set[str]:
     return kept
 
 
-def reached_jobs(app: AppMap, changed: list[Path]) -> Reach | None:
-    """The jobs of *app* that *changed* (absolute paths) can reach, or None
-    when the change is to the run itself (``app.toml``, a file of the
-    inputs folder), which every job may read."""
+def sharing_jobs(jobs: list[AppJob], start: set[str]) -> set[str]:
+    """*start* (job names) with every job that shares a dataset with one of
+    them, whatever each does with it, through any number of jobs. Wider
+    than :func:`dataset_closure` whatever the DDs' real roles are, so it
+    can be taken from a light map (`map_application(light=True)`): the
+    jobs outside it need no closer look."""
+    touched = {job.name: _touched(job) for job in jobs}
+    kept = {name for name in start if name in touched}
+    datasets: set[str] = set()
+    grew = True
+    while grew:
+        datasets = set().union(*(touched[name] for name in kept)) if kept else set()
+        more = {name for name, used in touched.items() if used & datasets} - kept
+        kept |= more
+        grew = bool(more)
+    return kept
+
+
+def directly_reached(app: AppMap, changed: list[Path]) -> set[str] | None:
+    """The jobs whose JCL member the *changed* files reach by name, or None
+    when the change is to the run itself (see :func:`reached_jobs`)."""
     root = app.root.resolve()
     inputs = app.resolve(app.inputs_dir).resolve()
     for path in changed:
@@ -149,7 +166,16 @@ def reached_jobs(app: AppMap, changed: list[Path]) -> Reach | None:
         if resolved == root / "app.toml" or resolved.is_relative_to(inputs):
             return None
     members = reached_members(_member_texts(app), [p.resolve() for p in changed])
-    direct = {job.name for job in app.jobs if app.resolve(job.jcl).resolve() in members}
+    return {job.name for job in app.jobs if app.resolve(job.jcl).resolve() in members}
+
+
+def reached_jobs(app: AppMap, changed: list[Path]) -> Reach | None:
+    """The jobs of *app* that *changed* (absolute paths) can reach, or None
+    when the change is to the run itself (``app.toml``, a file of the
+    inputs folder), which every job may read."""
+    direct = directly_reached(app, changed)
+    if direct is None:
+        return None
     kept = dataset_closure(app.jobs, direct)
     return Reach(
         jobs=[job.name for job in app.jobs if job.name in kept],

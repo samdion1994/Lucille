@@ -17,7 +17,8 @@ Two-tier split under `tests/mock/`:
 `tests/mock/unit/test_app_reach.py` (no compiler): which jobs a change
 reaches (a program, a copybook, a job, a change no job names, a change
 to the run itself, whole-word names, PROGRAM-ID as a name, every writer
-of a shared dataset, a library read whole), `map_application(only_jobs=)`,
+of a shared dataset, a library read whole), `map_application(only_jobs=)`
+and `light=True` (no program parsed), `sharing_jobs`,
 and `app diff` running only those jobs with `run_application` stubbed
 (with and without an `app.toml`, `--all-jobs`, a given order kept, a
 change nothing reaches running nothing), the answer-first text and the
