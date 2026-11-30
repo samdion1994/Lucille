@@ -12,23 +12,17 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-AWS_CardDemo_Floorplan-3d7a52)](https://samdion1994.github.io/Lucille/demo/)
 
-Need to parse a COBOL program, trace a variable, or check what a change breaks? **Lucille is always willing to help.**
+**100% local CLI for COBOL, JCL, PL/I, and Assembler.** Parse, lint, map checkouts (`lu floorplan`), generate EBCDIC test data, and run COBOL tests (`lu mock`) under GnuCOBOL. No external servers, no AI inside.
 
-Lucille is a **100% local** CLI for **COBOL, JCL, PL/I, and Assembler (HLASM)**. It parses, lints, maps checkouts (`lu floorplan`), generates EBCDIC test data, and runs off-mainframe COBOL tests (`lu mock`) under GnuCOBOL. Nothing ever leaves your machine.
+**See it run without a mainframe, CICS, or DB2:** [Interactive E2E Batch Trace](https://samdion1994.github.io/Lucille/#e2e-demo) · [Live AWS CardDemo Floorplan](https://samdion1994.github.io/Lucille/demo/)
 
-**No AI inside.** Deterministic parsers always give the same answer. AI agents can use its output (raising exact answers from **45/55 → 54/55** while running **4× faster** and **80% cheaper** in [50–5,000 program benchmarks](#benchmark)), and `lu floorplan serve` includes an optional Ask bar for local Claude Code or Copilot CLI.
-
-Mostly, **it is a passion project**.
-
-### Try it in 60 seconds (on AWS CardDemo)
+**AI agents:** `lu init` raises exact answers from **45/55 → 54/55** while running **4× faster** and **80% cheaper** ([50–5,000 program benchmarks](#benchmark)).
 
 ```bash
 uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo && cd aws-mainframe-modernization-carddemo
 lu floorplan serve
 ```
-
-Or explore the pre-built [**Live AWS CardDemo Floorplan**](https://samdion1994.github.io/Lucille/demo/) in your browser.
 
 ## Use cases
 

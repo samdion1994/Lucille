@@ -506,14 +506,13 @@
       <div><span class="pill">No AI inside &middot; 100% local &middot; Air-gap friendly</span></div>
       <h1 class="hero-title">Analyze, map, and unit-test mainframe apps off the mainframe.</h1>
       <p class="tagline">
-        Deterministic parsers, interactive architecture maps, and an off-mainframe GnuCOBOL
-        test runner for <strong>COBOL, JCL, PL/I, and HLASM</strong>, built for humans and AI agents.
+        Static analysis, interactive maps, and off-mainframe GnuCOBOL tests for <strong>COBOL, JCL, PL/I, and HLASM</strong>.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="./demo/">Explore Live AWS CardDemo Floorplan &rarr;</a>
-        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille">GitHub Repository</a>
-        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Command Docs</a>
-        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/discussions">Discussions</a>
+        <a class="btn btn-primary" href="./demo/">Live AWS CardDemo Floorplan &rarr;</a>
+        <a class="btn btn-secondary" href="#e2e-demo">See it run without CICS or DB2 &darr;</a>
+        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille">GitHub</a>
+        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Docs</a>
       </div>
       <div class="proof-strip" aria-label="Benchmark highlights">
         <div class="proof-item">
@@ -548,9 +547,9 @@ lu --help</code></pre>
     </header>
 
     <section id="e2e-demo" style="margin-top: 1.5rem;">
-      <h2>See it run: a full batch app off the mainframe</h2>
+      <h2>See it run without a mainframe, CICS, or DB2</h2>
       <p style="color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem;">
-        Two JCL batch jobs (<code>NITEXT</code> &rarr; <code>DAYRPT</code>) compiled and run locally with GnuCOBOL 3.2. Lucille mocks the DB2 query, the external <code>RISKCHK</code> call, and <code>VENDLOAD</code>, then records the outputs and exact execution trace.
+        Two JCL batch jobs (<code>NITEXT</code> &rarr; <code>DAYRPT</code>) compiled and run locally with GnuCOBOL 3.2. DB2, <code>RISKCHK</code>, and <code>VENDLOAD</code> are mocked.
       </p>
 
       <!-- 3-Box Visual Pipeline -->
