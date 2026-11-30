@@ -228,6 +228,47 @@ def test_read_with_at_end_keeps_the_old_record_and_reads_into() -> None:
     ]
 
 
+def test_start_named_in_the_record_a_file_is_read_into() -> None:
+    """The field named as the program names it (the working-storage copy the
+    READ fills) is the file's bytes at that place: the READ loads the start,
+    it does not only overwrite it. CardDemo's CBTRN02C reads its daily
+    transactions this way, and DALYTRAN-AMT used to reach no WRITE."""
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-REC.\n"
+        "          05 WS-A PIC X(4).\n"
+        "          05 WS-B PIC 9(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE INTO WS-REC\n"
+        "           MOVE WS-B TO OUT-B\n"
+        "           MOVE WS-A TO OUT-A\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    for start, reached in (("WS-B", ["OUT-B"]), ("WS-A", ["OUT-A"])):
+        report = _analyze(source, start)
+        assert [f.name for w in report.writes for f in w.fields] == reached
+    by_fd_name = _analyze(source, "IN-B")
+    assert [f.name for w in by_fd_name.writes for f in w.fields] == ["OUT-B"]
+
+
+def test_read_into_another_record_does_not_start_the_flow() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-REC.\n"
+        "          05 WS-A PIC X(4).\n"
+        "          05 WS-B PIC 9(4).\n"
+        "       01 WS-OTHER PIC 9(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE INTO WS-REC\n"
+        "           MOVE WS-B TO OUT-B\n"
+        "           MOVE 'ABCD' TO OUT-A\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    assert _analyze(source, "WS-OTHER").writes == []
+
+
 def test_working_storage_start_is_seeded_at_entry() -> None:
     source = _program(
         "       WORKING-STORAGE SECTION.\n"

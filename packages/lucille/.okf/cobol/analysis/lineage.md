@@ -303,6 +303,11 @@ of one FD (and of one SAME RECORD AREA) share the root `FD:<file>`.
   DELIMITED BY SIZE INTO` an exactly placed text item without POINTER
   fills byte by byte (`_string`); other STRING / UNSTRING / INSPECT add,
   never clear.
+- A start named in working storage that a file is `READ ... INTO`
+  (`_Pass._seed_read_into`) also starts at the file's bytes at the same
+  place of the record, at each such READ: the field as the program names it
+  is the input's field. Without it the READ only overwrote the start, and
+  the field reached no WRITE (CardDemo `CBTRN02C`, `DALYTRAN-AMT`).
 - `EXEC SQL SELECT ... INTO` (`_select_into`): INTO host variables depend on
   the other host variables of the statement, old bits kept (no row leaves
   them unchanged), named in the coarse caveat when dependent.
