@@ -33,6 +33,10 @@ def _clean_env(monkeypatch):
     # Neither a tree this machine downloaded nor a cobc on its PATH.
     monkeypatch.setattr(gnucobol_download, "installed_home", lambda: None)
     monkeypatch.setattr(native_toolchain, "_path_home", lambda: None)
+    # Nor one the Windows installer left in its folder, and a docker program
+    # on PATH whatever this machine has.
+    monkeypatch.setattr(native_toolchain, "_installer_home", lambda: None)
+    monkeypatch.setattr(toolchain, "_docker_on_path", lambda: True)
     monkeypatch.setattr(gnucobol_download, "asset", lambda: None)
     # An installed GnuCOBOL sets these for the whole machine (the Windows
     # installers do), and `_env` lets a variable already set win.

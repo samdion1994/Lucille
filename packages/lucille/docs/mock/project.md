@@ -31,7 +31,7 @@ lu mock doctor: ready.
 
 ## `lu mock setup`
 
-Installs or checks the GnuCOBOL that the other commands compile with. Safe to run again.
+Checks the GnuCOBOL that the other commands compile with and, when there is none, says what to install ([Install GnuCOBOL](install-gnucobol.md)). With Docker selected it builds the container. Safe to run again.
 
 ```bash
 lu mock setup

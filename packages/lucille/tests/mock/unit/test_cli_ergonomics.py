@@ -192,8 +192,10 @@ def test_setup_help_documents_rebuild_flag(capsys):
     setup_parser = parser._subparsers._group_actions[0].choices["setup"]
     help_text = " ".join(setup_parser.format_help().split())
     assert "--rebuild" in help_text
-    assert "Download GnuCOBOL again" in help_text
     assert "force a fresh image build" in help_text
+    # Nothing is downloaded: the help names what to install instead.
+    assert "download GnuCOBOL" not in help_text
+    assert "superbol.eu/en/resources/windows-aio-40" in help_text
 
 
 def test_top_level_help_groups_commands(capsys):

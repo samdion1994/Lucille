@@ -488,7 +488,7 @@ as `docker_toolchain.py` (`ensure_toolchain`, `compile_source`, `run_binary`,
 
 | `LUCILLE_MOCK_TOOLCHAIN` | Backend |
 |-----------------------|---------|
-| unset / `auto` | native whenever a GnuCOBOL is found or this lucille can download one for the platform, else Docker (since 2026-11-20; before, Docker unless a home was set). A `cobc` on PATH counts only if it is GnuCOBOL 3.2 or later |
+| unset / `auto` | native whenever a GnuCOBOL is found or this lucille can download one for the platform (it can for none), else Docker when a `docker` program is on PATH, else native so the error says what to install (2026-11-30; before, Docker). A `cobc` on PATH counts only if it is GnuCOBOL 3.2 or later |
 | `docker` | Docker, even with a GnuCOBOL home set |
 | `native` | native; a `cobc` on PATH older than 3.2 is refused with an error naming its version (unless a home or downloaded tree is there) |
 
@@ -518,12 +518,31 @@ to run, `_missing_message()` names the cobc and its version and says to
 upgrade it, set `LUCILLE_MOCK_GNUCOBOL_HOME`, or set
 `LUCILLE_MOCK_TOOLCHAIN=docker`. `toolchain.decision()` returns the backend
 with a one-line reason (`auto: cobc (GnuCOBOL) 3.2.0 at /usr/bin/cobc`,
-`auto: no usable GnuCOBOL and none to download; ignored cobc (GnuCOBOL)
+`auto: no usable GnuCOBOL found; ignored cobc (GnuCOBOL)
 3.1.2 at /usr/bin/cobc, older than GnuCOBOL 3.2`, `LUCILLE_MOCK_TOOLCHAIN=docker`);
 `selected()` is its backend. `status.probe()` appends it to either
 backend's checks as an always-`ok` `selection` check ("Toolchain"), which
 is how `doctor` and the dashboard show the decision. The `HOME_ENV` tree is
 not gated (it is an explicit choice), nor the downloaded tree (pinned 3.2).
+
+**No GnuCOBOL: say what to install (2026-11-30).** No pinned tree was ever
+published, so lucille downloads nothing. `runtime/install_guide.py` holds the
+one instruction per platform (`install_hint()`): Windows, SuperBOL's
+"GnuCOBOL 4.0 All-in-One for Windows" (`WINDOWS_AIO_URL`, one .msi with
+GnuCOBOL 4.0, MinGW gcc and gdb, no gcov; `cobc --version` says `4.0+svn`,
+which the gate accepts as it has no `-` suffix); macOS, `brew install
+gnucobol`; Linux, the distribution's 3.2 package or a build from source
+(`docs/mock/install-gnucobol.md`). `_missing_message()`,
+`gnucobol_download.unsupported_reason()`, `docker_toolchain._DAEMON_HINT`
+and doctor's `Docker daemon` fix line all use it. Under `auto` with no
+GnuCOBOL, `decision()` picks Docker only when a `docker` program is on
+PATH; otherwise native, so the error is the install instruction and not
+"Docker is required". On Windows `native_toolchain._installer_home()`
+looks in the installer's folders (`%LOCALAPPDATA%\Programs\GnuCOBOL*`,
+then `GnuCOBOL*` under Program Files; highest name first) when no cobc is
+on PATH, because a terminal open during the install keeps its old PATH;
+`home_source` then says `installed, not on PATH in this terminal`. The
+Program Files location is a guess: only the per-user folder was seen.
 
 "Can download" means `gnucobol_download.asset()` is not None: a tree with a
 pinned hash exists for this platform. So a lucille whose `ASSETS` hashes are

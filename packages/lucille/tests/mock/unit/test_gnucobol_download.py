@@ -349,6 +349,7 @@ def test_native_install_turns_a_filesystem_error_into_a_toolchain_error(
     release()
     monkeypatch.delenv(native_toolchain.HOME_ENV, raising=False)
     monkeypatch.setattr(native_toolchain, "_path_home", lambda: None)
+    monkeypatch.setattr(native_toolchain, "_installer_home", lambda: None)
     monkeypatch.setattr(
         dl, "_swap_in", lambda *a: (_ for _ in ()).throw(OSError(39, "not empty"))
     )
@@ -854,6 +855,7 @@ def _no_home_but_the_download(monkeypatch) -> None:
 
     monkeypatch.delenv(native_toolchain.HOME_ENV, raising=False)
     monkeypatch.setattr(native_toolchain, "_path_home", lambda: None)
+    monkeypatch.setattr(native_toolchain, "_installer_home", lambda: None)
 
 
 def test_setup_with_a_tree_in_place_drops_a_stale_sentinel(release, monkeypatch):
