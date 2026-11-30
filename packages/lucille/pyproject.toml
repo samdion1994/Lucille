@@ -29,7 +29,7 @@ dependencies = []
 
 [project.optional-dependencies]
 # The MCP server (cobol and mock tools).
-mcp = ["mcp>=1.10,<2"]
+mcp = ["mcp>=2.3.0,<3"]
 # Timing and memory metrics for `--profile`.
 profiling = ["psutil>=5.9"]
 
@@ -45,7 +45,7 @@ Issues = "https://github.com/samdion1994/Lucille/issues"
 
 [dependency-groups]
 dev = [
-    "mcp>=1.10,<2",
+    "mcp>=2.3.0,<3",
     "psutil>=5.9",
     "pytest>=8.0",
     "pytest-cov>=5.0",
