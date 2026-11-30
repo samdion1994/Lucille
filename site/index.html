@@ -319,6 +319,93 @@
       color: var(--muted);
     }
     .sc-bar input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .sc-pipeline {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    @media (max-width: 760px) {
+      .sc-pipeline { grid-template-columns: 1fr; }
+    }
+    .sc-pipe-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.9rem 1rem;
+      font-size: 0.85rem;
+    }
+    .sc-pipe-card h4 {
+      margin: 0 0 0.35rem;
+      font-size: 0.85rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .sc-pipe-card ul {
+      margin: 0;
+      padding-left: 1.1rem;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.76rem;
+      line-height: 1.5;
+    }
+    .sc-caption {
+      padding: 0.85rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--accent-soft);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .sc-caption-text {
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .sc-caption-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.15rem;
+    }
+    .sc-beats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      padding: 0.65rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .sc-beat-btn {
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 0.25rem 0.6rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .sc-beat-btn.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    @media (prefers-color-scheme: dark) {
+      .sc-beat-btn.active { color: #0c140e; }
+    }
+    .sc-watch {
+      padding: 0.5rem 0.6rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin-bottom: 0.45rem;
+      font-size: 0.76rem;
+    }
+    .sc-watch-k { color: var(--muted); }
+    .sc-watch-v { color: var(--text); font-weight: 600; }
   </style>
 </head>
 <body>
@@ -346,18 +433,58 @@ lu --help</code></pre>
     <section id="e2e-demo" style="margin-top: 1.5rem;">
       <h2>See it run: a full batch app off the mainframe</h2>
       <p style="color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem;">
-        Real GnuCOBOL 3.2 execution of <code>examples/mock/appflow</code> (<code>NITEXT</code> &rarr; <code>DAYRPT</code>) with DB2, <code>CALL</code>, and stub mocks &mdash; captured with <code>lu mock app run --record --trace</code>.
+        Two JCL batch jobs (<code>NITEXT</code> &rarr; <code>DAYRPT</code>) compiled and run locally with GnuCOBOL 3.2. Lucille mocks the DB2 query, the external <code>RISKCHK</code> call, and <code>VENDLOAD</code>, then records the outputs and exact execution trace.
       </p>
+
+      <!-- 3-Box Visual Pipeline -->
+      <div class="sc-pipeline">
+        <div class="sc-pipe-card">
+          <h4>1. Input (PROD.CUST.MASTER)</h4>
+          <ul>
+            <li>00001 ALICE &nbsp; bal=00050</li>
+            <li>00002 ZOE &nbsp;&nbsp;&nbsp; bal=00250</li>
+            <li>00003 BOB &nbsp;&nbsp;&nbsp; bal=00120</li>
+            <li>00004 CAROL &nbsp; bal=00099</li>
+            <li>00005 MIKE &nbsp;&nbsp; bal=00500</li>
+            <li>00006 ANNA &nbsp;&nbsp; bal=00101</li>
+          </ul>
+        </div>
+        <div class="sc-pipe-card">
+          <h4>2. Mocks &amp; Jobs (lu mock app run)</h4>
+          <ul>
+            <li>DB2 mock: WS-LIMIT = 100</li>
+            <li>CALL "RISKCHK": holds 00003 BOB</li>
+            <li>NITEXT: CUSTEXT.cbl + VENDLOAD stub</li>
+            <li>DAYRPT: SORT (by name) + CUSTRPT.cbl</li>
+          </ul>
+        </div>
+        <div class="sc-pipe-card">
+          <h4>3. Recorded Output (PROD.CUST.REPORT)</h4>
+          <ul>
+            <li>00006 ANNA &nbsp;&nbsp; 101</li>
+            <li>00005 MIKE &nbsp;&nbsp; 500</li>
+            <li>00002 ZOE &nbsp;&nbsp;&nbsp; 250</li>
+            <li><strong>TOTAL &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; 851</strong></li>
+          </ul>
+        </div>
+      </div>
+
       <div class="showcase">
         <div class="showcase-head">
           <div class="showcase-tabs">
-            <button id="sc-tab-stack" class="sc-tab active" type="button">Live Stack Trace</button>
+            <button id="sc-tab-stack" class="sc-tab active" type="button">Key Moments (Walkthrough)</button>
+            <button id="sc-tab-raw" class="sc-tab" type="button">Raw Trace (100 steps)</button>
             <button id="sc-tab-term" class="sc-tab" type="button">Recorded Terminal</button>
           </div>
-          <div id="sc-stack-controls" class="sc-controls">
+          <div id="sc-story-controls" class="sc-controls">
+            <button id="sc-story-prev" class="sc-btn" type="button">&lsaquo; Prev</button>
+            <button id="sc-story-play" class="sc-btn primary" type="button">Auto-play</button>
+            <button id="sc-story-next" class="sc-btn primary" type="button">Next &rsaquo;</button>
+          </div>
+          <div id="sc-stack-controls" class="sc-controls sc-hidden">
             <button id="sc-prog-custext" class="sc-btn primary" type="button">CUSTEXT</button>
             <button id="sc-prog-custrpt" class="sc-btn" type="button">CUSTRPT</button>
-            <button id="sc-stack-play" class="sc-btn primary" type="button">Pause</button>
+            <button id="sc-stack-play" class="sc-btn primary" type="button">Play</button>
             <button id="sc-stack-prev" class="sc-btn" type="button">&lsaquo; Step</button>
             <button id="sc-stack-next" class="sc-btn" type="button">Step &rsaquo;</button>
           </div>
@@ -370,20 +497,27 @@ lu --help</code></pre>
           </div>
         </div>
 
-        <!-- Panel 1: Live Stack Trace -->
+        <!-- Panel 1 & 2: Walkthrough / Raw Trace -->
         <div id="sc-panel-stack">
+          <div id="sc-beats" class="sc-beats"></div>
+          <div id="sc-caption" class="sc-caption">
+            <div>
+              <div id="sc-cap-title" class="sc-caption-text"></div>
+              <div id="sc-cap-sub" class="sc-caption-sub"></div>
+            </div>
+          </div>
           <div id="sc-frames" class="sc-meta"></div>
           <div class="sc-split">
             <div id="sc-source" class="sc-pane"></div>
             <div id="sc-log" class="sc-pane"></div>
           </div>
-          <div class="sc-bar">
+          <div id="sc-raw-bar" class="sc-bar sc-hidden">
             <input id="sc-stack-scrub" type="range" min="0" max="61" value="0" />
             <span id="sc-stack-readout" style="font-family: ui-monospace, monospace;">Step 1 / 62</span>
           </div>
         </div>
 
-        <!-- Panel 2: Recorded Terminal -->
+        <!-- Panel 3: Recorded Terminal -->
         <div id="sc-panel-term" class="sc-hidden">
           <div id="sc-term" class="sc-term"></div>
           <div class="sc-bar">
@@ -456,32 +590,127 @@ lu --help</code></pre>
       const TERM_EVENTS = [[0.0, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 1: Discover batch jobs and entry points\u001b[0m\r\n"], [0.35, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu entry-points --repo .\r\n"], [1.5, "o", "batch_job         DAYRPT     CUSTRPT  (jcl/DAYRPT.jcl)\r\nbatch_job         NITEXT     CUSTEXT, VENDLOAD  (jcl/NITEXT.jcl)\r\n2 entry points: batch_job 2\r\n"], [2.2, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 2: Compile COBOL, inject DB2/CALL mocks & stubs, record outputs & trace\u001b[0m\r\n"], [2.6, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu mock app run app.toml --record --trace trace\r\n"], [4.8, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: recorded (2 jobs: 2 recorded)\r\n  job NITEXT    recorded   2/2 steps ran, 1 stubbed\r\n  job DAYRPT    recorded   4/4 steps ran\r\n  execution path: trace/path.md (2 COBOL steps traced; steps: path.json beside it)\r\n  lines that ran, on the source: trace/index.html\r\n"], [5.8, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 3: Inspect the recorded output dataset (PROD.CUST.REPORT)\u001b[0m\r\n"], [6.2, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ fold -w 40 app/expected/DAYRPT/PROD.CUST.REPORT\r\n"], [6.4, "o", "00006 ANNA          101                 \r\n00005 MIKE          500                 \r\n00002 ZOE           250                 \r\nTOTAL       851                         \r\n"], [7.4, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 4: Replay without --record to verify deterministic match\u001b[0m\r\n"], [7.8, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu mock app run app.toml\r\n"], [9.6, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: passed (2 jobs: 2 passed)\r\n  job NITEXT    passed     2/2 steps ran, 1 stubbed\r\n  job DAYRPT    passed     4/4 steps ran\r\n"], [10.6, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Simulate DB2 returning limit=200 instead of 100: Lucille pinpoints the diff\u001b[0m\r\n"], [11.0, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ sed -i 's/MOVE 100 TO WS-LIMIT/MOVE 200 TO WS-LIMIT/' app.toml && lu mock app run app.toml\r\n"], [13.0, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: failed (2 jobs: 2 failed)\r\n  job NITEXT    failed     2/2 steps ran, 1 stubbed\r\n      dataset PROD.CUST.HIGH: differs -- expected 3 record(s), got 2\r\n  job DAYRPT    failed     4/4 steps ran\r\n      dataset PROD.CUST.REPORT: differs -- record 1 differs: expected \"00006 ANNA          101                 \", got \"00005 MIKE          500                 \"\r\n  first job that did not pass: NITEXT\r\n\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ "]];
       const TERM_DUR = 13.0;
 
-      // Tab switching
-      const tabStack = document.getElementById("sc-tab-stack");
-      const tabTerm = document.getElementById("sc-tab-term");
-      const panelStack = document.getElementById("sc-panel-stack");
-      const panelTerm = document.getElementById("sc-panel-term");
-      const ctrlStack = document.getElementById("sc-stack-controls");
-      const ctrlTerm = document.getElementById("sc-term-controls");
+      // 8 Curated Key Moments
+      const BEATS = [
+        {
+          pill: "1. Start NITEXT",
+          prog: "CUSTEXT", idx: 1,
+          title: "Step 1 of 8 — DB2 Mock returns WS-LIMIT = 100",
+          sub: "CUSTEXT.cbl runs EXEC SQL SELECT LIMIT_AMT. Lucille splices the DB2 mock from app.toml instead of hitting a mainframe database.",
+          watch: [
+            ["Job / Program", "NITEXT.EXTRACT → CUSTEXT.cbl"],
+            ["Mock Fired", 'SQL "SELECT" (CUST_LIMITS)'],
+            ["WS-LIMIT", "00100 (SQLCODE = 0)"],
+            ["PROD.CUST.HIGH", "(empty so far)"]
+          ]
+        },
+        {
+          pill: "2. ALICE (50)",
+          prog: "CUSTEXT", idx: 11,
+          title: "Step 2 of 8 — 00001 ALICE (balance 50) is below limit",
+          sub: "READ-PARA reads record 1 from PROD.CUST.MASTER. Since 50 <= 100, the IF branch is false and ALICE is skipped.",
+          watch: [
+            ["Current Record", "00001 ALICE (bal=00050)"],
+            ["Condition", "CI-BALANCE (50) > WS-LIMIT (100) → False"],
+            ["Action", "Skipped — not written"],
+            ["PROD.CUST.HIGH", "(0 records)"]
+          ]
+        },
+        {
+          pill: "3. ZOE (250) ✓",
+          prog: "CUSTEXT", idx: 20,
+          title: "Step 3 of 8 — 00002 ZOE (250) passes RISKCHK mock → written",
+          sub: "250 > 100, so CUSTEXT calls RISKCHK (a program with no source). Lucille's CALL mock returns WS-HOLD = \"N\", so ZOE is written to PROD.CUST.HIGH.",
+          watch: [
+            ["Current Record", "00002 ZOE (bal=00250)"],
+            ["Mock Fired", 'CALL "RISKCHK" → WS-HOLD = "N"'],
+            ["Action", "WRITE CUST-OUT-REC"],
+            ["PROD.CUST.HIGH", "1 record: ZOE (250)"]
+          ]
+        },
+        {
+          pill: "4. BOB (120) ✕",
+          prog: "CUSTEXT", idx: 27,
+          title: "Step 4 of 8 — 00003 BOB (120) is HELD by RISKCHK mock",
+          sub: "120 > 100, so CALL \"RISKCHK\" fires again. The mock sees CI-ID = 3 and sets WS-HOLD = \"Y\", blocking BOB from PROD.CUST.HIGH.",
+          watch: [
+            ["Current Record", "00003 BOB (bal=00120)"],
+            ["Mock Fired", 'CALL "RISKCHK" → WS-HOLD = "Y" (held)'],
+            ["Action", "Skipped because WS-HOLD = \"Y\""],
+            ["PROD.CUST.HIGH", "1 record: ZOE (250)"]
+          ]
+        },
+        {
+          pill: "5. CAROL (99)",
+          prog: "CUSTEXT", idx: 33,
+          title: "Step 5 of 8 — 00004 CAROL (99) is just under the limit",
+          sub: "Boundary check: 99 <= 100, so CAROL is skipped without calling RISKCHK.",
+          watch: [
+            ["Current Record", "00004 CAROL (bal=00099)"],
+            ["Condition", "99 > 100 → False"],
+            ["Action", "Skipped"],
+            ["PROD.CUST.HIGH", "1 record: ZOE (250)"]
+          ]
+        },
+        {
+          pill: "6. MIKE & ANNA ✓",
+          prog: "CUSTEXT", idx: 61,
+          title: "Step 6 of 8 — MIKE (500) & ANNA (101) written; CUSTEXT ends (RC=0)",
+          sub: "Both pass RISKCHK (WS-HOLD = \"N\"). CUSTEXT closes files with 3 records kept (ZOE, MIKE, ANNA). VENDLOAD stub then copies VENDIN.",
+          watch: [
+            ["Records Kept", "WS-KEPT = 3 (ZOE, MIKE, ANNA)"],
+            ["Next Step", "VENDLD stubbed → RC = 0"],
+            ["PROD.CUST.HIGH", "ZOE (250), MIKE (500), ANNA (101)"],
+            ["CUSTEXT Exit", "GOBACK (RC = 0)"]
+          ]
+        },
+        {
+          pill: "7. DAYRPT SORT",
+          prog: "CUSTRPT", idx: 6,
+          title: "Step 7 of 8 — DAYRPT emulates SORT & starts CUSTRPT.cbl",
+          sub: "Lucille emulates IEFBR14 and the SORTHI SORT PROC (sorting PROD.CUST.HIGH by name: ANNA, MIKE, ZOE), then runs CUSTRPT.cbl.",
+          watch: [
+            ["Job / Program", "DAYRPT.REPORT → CUSTRPT.cbl"],
+            ["SORT Output", "1. ANNA (101), 2. MIKE (500), 3. ZOE (250)"],
+            ["Paragraph", "MAIN-PARA → DETAIL-PARA"],
+            ["WS-TOTAL", "0000101 (running sum)"]
+          ]
+        },
+        {
+          pill: "8. Report (851)",
+          prog: "CUSTRPT", idx: 37,
+          title: "Step 8 of 8 — CUSTRPT writes TOTAL 851 & Lucille records expected/",
+          sub: "After 3 passes of DETAIL-PARA, CUSTRPT writes TOTAL 851 to PROD.CUST.REPORT. Future `lu mock app run` runs compare against this baseline.",
+          watch: [
+            ["PROD.CUST.REPORT", "ANNA 101 · MIKE 500 · ZOE 250"],
+            ["Total Line", "TOTAL       851"],
+            ["Coverage", "CUSTEXT 79% · CUSTRPT 100% stmts"],
+            ["Status", "APP appflow: recorded (2/2 jobs)"]
+          ]
+        }
+      ];
 
-      tabStack.addEventListener("click", () => {
-        tabStack.classList.add("active"); tabTerm.classList.remove("active");
-        panelStack.classList.remove("sc-hidden"); panelTerm.classList.add("sc-hidden");
-        ctrlStack.classList.remove("sc-hidden"); ctrlTerm.classList.add("sc-hidden");
-        pauseTerm();
-      });
-      tabTerm.addEventListener("click", () => {
-        tabTerm.classList.add("active"); tabStack.classList.remove("active");
-        panelTerm.classList.remove("sc-hidden"); panelStack.classList.add("sc-hidden");
-        ctrlTerm.classList.remove("sc-hidden"); ctrlStack.classList.add("sc-hidden");
-        stopStack();
-        if (termTime === 0) playTerm();
-      });
-
-      // Stack Trace Player
+      let viewMode = "story"; // "story" | "raw" | "term"
+      let beatIdx = 0;
+      let storyTimer = null;
       let activeProg = "CUSTEXT";
       let stackIdx = 0;
       let stackTimer = null;
+
+      const tabStack = document.getElementById("sc-tab-stack");
+      const tabRaw = document.getElementById("sc-tab-raw");
+      const tabTerm = document.getElementById("sc-tab-term");
+      const panelStack = document.getElementById("sc-panel-stack");
+      const panelTerm = document.getElementById("sc-panel-term");
+      const ctrlStory = document.getElementById("sc-story-controls");
+      const ctrlStack = document.getElementById("sc-stack-controls");
+      const ctrlTerm = document.getElementById("sc-term-controls");
+      const beatsEl = document.getElementById("sc-beats");
+      const captionEl = document.getElementById("sc-caption");
+      const capTitleEl = document.getElementById("sc-cap-title");
+      const capSubEl = document.getElementById("sc-cap-sub");
+      const rawBarEl = document.getElementById("sc-raw-bar");
+
       const framesEl = document.getElementById("sc-frames");
       const sourceEl = document.getElementById("sc-source");
       const logEl = document.getElementById("sc-log");
@@ -490,6 +719,32 @@ lu --help</code></pre>
       const stackPlayBtn = document.getElementById("sc-stack-play");
       const btnCustext = document.getElementById("sc-prog-custext");
       const btnCustrpt = document.getElementById("sc-prog-custrpt");
+      const storyPlayBtn = document.getElementById("sc-story-play");
+
+      function setMode(mode) {
+        viewMode = mode;
+        tabStack.classList.toggle("active", mode === "story");
+        tabRaw.classList.toggle("active", mode === "raw");
+        tabTerm.classList.toggle("active", mode === "term");
+        panelStack.classList.toggle("sc-hidden", mode === "term");
+        panelTerm.classList.toggle("sc-hidden", mode !== "term");
+        ctrlStory.classList.toggle("sc-hidden", mode !== "story");
+        ctrlStack.classList.toggle("sc-hidden", mode !== "raw");
+        ctrlTerm.classList.toggle("sc-hidden", mode !== "term");
+        beatsEl.classList.toggle("sc-hidden", mode !== "story");
+        captionEl.classList.toggle("sc-hidden", mode !== "story");
+        rawBarEl.classList.toggle("sc-hidden", mode !== "raw");
+        if (mode !== "story") stopStory();
+        if (mode !== "raw") stopStack();
+        if (mode !== "term") pauseTerm();
+        if (mode === "story") renderBeat(beatIdx);
+        if (mode === "raw") renderStack(stackIdx);
+        if (mode === "term" && termTime === 0) playTerm();
+      }
+
+      tabStack.addEventListener("click", () => setMode("story"));
+      tabRaw.addEventListener("click", () => setMode("raw"));
+      tabTerm.addEventListener("click", () => setMode("term"));
 
       function computeFrames(progKey, idx) {
         const data = TRACE_BUNDLE[progKey];
@@ -518,24 +773,19 @@ lu --help</code></pre>
         return frames;
       }
 
-      function renderStack(idx) {
-        const data = TRACE_BUNDLE[activeProg];
+      function renderCodeAndFrames(progKey, idx, watchItems) {
+        const data = TRACE_BUNDLE[progKey];
         const trace = data.trace;
-        stackIdx = Math.max(0, Math.min(idx, trace.length - 1));
-        stackScrub.max = trace.length - 1;
-        stackScrub.value = stackIdx;
-        stackReadout.textContent = "Step " + (stackIdx + 1) + " / " + trace.length;
-
-        const frames = computeFrames(activeProg, stackIdx);
+        const frames = computeFrames(progKey, idx);
         framesEl.innerHTML = frames.map((f, i) => {
           const cls = f.startsWith("MOCK:") ? "sc-frame mock" : (i === frames.length - 1 ? "sc-frame cur" : "sc-frame");
           return (i > 0 ? '<span style="color:var(--muted)">&rsaquo;</span>' : '') + '<span class="' + cls + '">' + f + '</span>';
         }).join("");
 
         const hits = {};
-        for (let i = 0; i <= stackIdx; i++) hits[trace[i].line] = (hits[trace[i].line] || 0) + 1;
-        const activeLine = trace[stackIdx].line;
-        const isMock = Boolean(trace[stackIdx].spliced);
+        for (let i = 0; i <= idx; i++) hits[trace[i].line] = (hits[trace[i].line] || 0) + 1;
+        const activeLine = trace[idx].line;
+        const isMock = Boolean(trace[idx].spliced);
 
         let activeEl = null;
         sourceEl.innerHTML = "";
@@ -552,17 +802,68 @@ lu --help</code></pre>
         if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
 
         logEl.innerHTML = "";
-        for (let i = 0; i <= stackIdx; i++) {
-          const ev = trace[i];
-          const item = document.createElement("div");
-          item.className = "sc-log-item" + (i === stackIdx ? " cur" : (ev.spliced ? " mock" : ""));
-          const label = ev.paragraph ? "ENTER " + ev.paragraph : (ev.spliced ? ev.statement + " [SPLICED MOCK]" : ev.statement);
-          item.textContent = "#" + String(i + 1).padStart(2, "0") + " L" + String(ev.line).padStart(2, "0") + " " + label;
-          logEl.appendChild(item);
+        if (watchItems) {
+          watchItems.forEach((pair) => {
+            const box = document.createElement("div");
+            box.className = "sc-watch";
+            box.innerHTML = '<div class="sc-watch-k">' + pair[0] + '</div><div class="sc-watch-v">' + pair[1] + '</div>';
+            logEl.appendChild(box);
+          });
+        } else {
+          for (let i = 0; i <= idx; i++) {
+            const ev = trace[i];
+            const item = document.createElement("div");
+            item.className = "sc-log-item" + (i === idx ? " cur" : (ev.spliced ? " mock" : ""));
+            const label = ev.paragraph ? "ENTER " + ev.paragraph : (ev.spliced ? ev.statement + " [SPLICED MOCK]" : ev.statement);
+            item.textContent = "#" + String(i + 1).padStart(2, "0") + " L" + String(ev.line).padStart(2, "0") + " " + label;
+            logEl.appendChild(item);
+          }
+          logEl.scrollTop = logEl.scrollHeight;
         }
-        logEl.scrollTop = logEl.scrollHeight;
       }
 
+      // Key Moments rendering
+      BEATS.forEach((b, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sc-beat-btn" + (i === 0 ? " active" : "");
+        btn.textContent = b.pill;
+        btn.addEventListener("click", () => { stopStory(); renderBeat(i); });
+        beatsEl.appendChild(btn);
+      });
+
+      function renderBeat(i) {
+        beatIdx = (i + BEATS.length) % BEATS.length;
+        const b = BEATS[beatIdx];
+        capTitleEl.textContent = b.title;
+        capSubEl.textContent = b.sub;
+        Array.from(beatsEl.children).forEach((el, k) => el.classList.toggle("active", k === beatIdx));
+        renderCodeAndFrames(b.prog, b.idx, b.watch);
+      }
+
+      function stopStory() {
+        if (storyTimer) { clearInterval(storyTimer); storyTimer = null; }
+        storyPlayBtn.textContent = "Auto-play";
+      }
+      function playStory() {
+        stopStory();
+        storyPlayBtn.textContent = "Pause";
+        storyTimer = setInterval(() => renderBeat(beatIdx + 1), 2400);
+      }
+
+      storyPlayBtn.addEventListener("click", () => (storyTimer ? stopStory() : playStory()));
+      document.getElementById("sc-story-prev").addEventListener("click", () => { stopStory(); renderBeat(beatIdx - 1); });
+      document.getElementById("sc-story-next").addEventListener("click", () => { stopStory(); renderBeat(beatIdx + 1); });
+
+      // Raw Trace rendering
+      function renderStack(idx) {
+        const trace = TRACE_BUNDLE[activeProg].trace;
+        stackIdx = Math.max(0, Math.min(idx, trace.length - 1));
+        stackScrub.max = trace.length - 1;
+        stackScrub.value = stackIdx;
+        stackReadout.textContent = "Step " + (stackIdx + 1) + " / " + trace.length;
+        renderCodeAndFrames(activeProg, stackIdx, null);
+      }
       function stopStack() {
         if (stackTimer) { clearInterval(stackTimer); stackTimer = null; }
         stackPlayBtn.textContent = "Play";
@@ -571,12 +872,8 @@ lu --help</code></pre>
         stopStack();
         stackPlayBtn.textContent = "Pause";
         stackTimer = setInterval(() => {
-          if (stackIdx >= TRACE_BUNDLE[activeProg].trace.length - 1) {
-            stackIdx = 0;
-            renderStack(0);
-          } else {
-            renderStack(stackIdx + 1);
-          }
+          if (stackIdx >= TRACE_BUNDLE[activeProg].trace.length - 1) renderStack(0);
+          else renderStack(stackIdx + 1);
         }, 380);
       }
 
@@ -663,8 +960,7 @@ lu --help</code></pre>
         });
       });
 
-      renderStack(0);
-      playStack();
+      renderBeat(0);
       renderTerm(0);
     })();
   </script>
