@@ -45,6 +45,7 @@ Each one has its own page: the question, the command, and the output of a real r
 | [Which paragraphs can never run?](packages/lucille/docs/use-cases/dead-paragraphs.md) | The paragraphs nothing reaches in a program |
 | [Where does each field sit in the record?](packages/lucille/docs/use-cases/record-offsets.md) | The byte offset and length of every field |
 | [Did the agent's edit break something?](packages/lucille/docs/use-cases/edit-check.md) | After each agent edit: every reference it broke, here and in the programs that reach it |
+| [Which programs are low-hanging fruit to migrate first?](packages/lucille/docs/use-cases/migration-candidates.md) | Programs ranked by risk, blast radius, and mocks needed—so you migrate isolated leaves first and retire dead code |
 
 ## Install
 

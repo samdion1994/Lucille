@@ -494,6 +494,66 @@
     }
     .sc-watch-k { color: var(--muted); }
     .sc-watch-v { color: var(--text); font-weight: 600; }
+
+    /* Migration Candidate Demo */
+    .mig-table-wrap { overflow-x: auto; }
+    .mig-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    .mig-table th, .mig-table td {
+      text-align: left;
+      padding: 0.65rem 0.9rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .mig-table th {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: var(--bg);
+    }
+    .mig-table tbody tr {
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .mig-table tbody tr:hover { background: var(--bg); }
+    .mig-table tbody tr.selected { background: var(--accent-soft); }
+    .mig-prog {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .mig-badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+    }
+    .mig-badge.low { background: rgba(61, 122, 82, 0.16); color: var(--accent); }
+    .mig-badge.retire { background: rgba(59, 130, 246, 0.15); color: #2563eb; }
+    .mig-badge.med { background: rgba(217, 119, 6, 0.15); color: #b45309; }
+    .mig-badge.high { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
+    @media (prefers-color-scheme: dark) {
+      .mig-badge.retire { color: #60a5fa; }
+      .mig-badge.med { color: #fbbf24; }
+      .mig-badge.high { color: #f87171; }
+    }
+    .mig-detail {
+      background: #0d1117;
+      color: #e6edf3;
+      padding: 1rem 1.15rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.79rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-top: 1px solid var(--border);
+      margin: 0;
+    }
   </style>
 </head>
 <body>
@@ -635,6 +695,48 @@ lu --help</code></pre>
             <span id="sc-term-readout" style="font-family: ui-monospace, monospace;">00:00 / 00:26</span>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="migration-demo">
+      <h2>Identify low-hanging fruit for migration</h2>
+      <p style="color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem;">
+        Real <code>lu metrics</code> + <code>lu cobol analyze unused</code> output on <a href="https://github.com/aws-samples/aws-mainframe-modernization-carddemo" style="color: var(--accent);">AWS CardDemo</a> (213 files, 46 programs). Rank by blast radius and complexity to migrate isolated leaves first, retire dead code, and defer high-coupling CICS screens.
+        <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/migration-candidates.md" style="color: var(--accent);">Read the full use case &rarr;</a>
+      </p>
+
+      <div class="showcase">
+        <div class="showcase-head">
+          <div class="showcase-tabs" id="mig-filters">
+            <button class="sc-tab active" data-filter="all" type="button">All Highlights</button>
+            <button class="sc-tab" data-filter="low" type="button">Migrate First</button>
+            <button class="sc-tab" data-filter="retire" type="button">Retire (Unused)</button>
+            <button class="sc-tab" data-filter="defer" type="button">Defer (Core)</button>
+          </div>
+          <div style="font-size: 0.78rem; color: var(--muted); font-family: ui-monospace, monospace;">
+            $ lu metrics --by blast --top 50
+          </div>
+        </div>
+
+        <div class="mig-table-wrap">
+          <table class="mig-table">
+            <thead>
+              <tr>
+                <th>Program</th>
+                <th>Role</th>
+                <th>Lines</th>
+                <th>Max Complexity</th>
+                <th>Reach</th>
+                <th>Writes</th>
+                <th>Risk</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody id="mig-tbody"></tbody>
+          </table>
+        </div>
+
+        <pre id="mig-detail" class="mig-detail"></pre>
       </div>
     </section>
 
@@ -1080,6 +1182,202 @@ lu --help</code></pre>
           setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
         }
       });
+    })();
+
+    (function () {
+      const CANDIDATES = [
+        {
+          name: "COBSWAIT",
+          tier: "low",
+          role: "Batch utility (WAITSTEP)",
+          lines: 41,
+          complexity: "1 (0 GO TO)",
+          reach: "1 job, 0 progs",
+          writes: "0 datasets",
+          risk: "31 low",
+          badgeCls: "low",
+          verdict: "Migrate First",
+          output: [
+            "$ lu metrics COBSWAIT",
+            "COBSWAIT  app/cbl/COBSWAIT.cbl  (cobol program)",
+            "COBSWAIT: COBOL batch program, 41 lines, 1 paragraphs, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.",
+            "size       41 lines (13 code), ~522 tokens to read whole; summary ~38",
+            "complexity max 1 (PROCEDURE DIVISION), total 1, 1 paragraphs, 4 statements, nesting 0, 0 GO TO, 0 ALTER",
+            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
+            "to mock    call MVSWAIT",
+            "tests      none",
+            "risk       31 low: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "CBACT02C",
+          tier: "low",
+          role: "Batch reader (READCARD)",
+          lines: 178,
+          complexity: "5 (0 GO TO)",
+          reach: "1 job, 0 progs",
+          writes: "0 datasets",
+          risk: "35 medium",
+          badgeCls: "low",
+          verdict: "Migrate Early",
+          output: [
+            "$ lu metrics CBACT02C",
+            "CBACT02C  app/cbl/CBACT02C.cbl  (cobol program)",
+            "CBACT02C: COBOL batch program, 178 lines, 6 paragraphs, complexity up to 5. Started by job READCARD. Reads AWS.M2.CARDDEMO.CARDDATA.VSAM.KSDS. 1 validation, 0 calculations. Uses 1 copybook.",
+            "size       178 lines (129 code), ~1,792 tokens to read whole; summary ~64, business rules ~20",
+            "complexity max 5 (1000-CARDFILE-GET-NEXT), total 18, 6 paragraphs, 63 statements, nesting 3, 0 GO TO, 0 ALTER",
+            "dead code  0 paragraphs nothing reaches",
+            "unused     2 fields of its own nothing names: FD-CARD-DATA (40), TWO-BYTES-LEFT (55); 0 more in its copybooks",
+            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
+            "to mock    call CEE3ABD; file CARDFILE-FILE",
+            "tests      none",
+            "risk       35 medium: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "CBCUS01C",
+          tier: "low",
+          role: "Batch reader (READCUST)",
+          lines: 178,
+          complexity: "5 (0 GO TO)",
+          reach: "1 job, 0 progs",
+          writes: "0 datasets",
+          risk: "35 medium",
+          badgeCls: "low",
+          verdict: "Migrate Early",
+          output: [
+            "$ lu metrics CBCUS01C",
+            "CBCUS01C  app/cbl/CBCUS01C.cbl  (cobol program)",
+            "CBCUS01C: COBOL batch program, 178 lines, 6 paragraphs, complexity up to 5. Started by job READCUST. Reads AWS.M2.CARDDEMO.CUSTDATA.VSAM.KSDS. 1 validation, 0 calculations. Uses 1 copybook.",
+            "size       178 lines (130 code), ~1,797 tokens to read whole; summary ~64, business rules ~20",
+            "complexity max 5 (1000-CUSTFILE-GET-NEXT), total 18, 6 paragraphs, 64 statements, nesting 3, 0 GO TO, 0 ALTER",
+            "dead code  0 paragraphs nothing reaches",
+            "unused     2 fields of its own nothing names: FD-CUST-DATA (40), TWO-BYTES-LEFT (55); 0 more in its copybooks",
+            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
+            "to mock    call CEE3ABD; file CUSTFILE-FILE",
+            "tests      none",
+            "risk       35 medium: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "CBTRN01C",
+          tier: "retire",
+          role: "Orphan program",
+          lines: 494,
+          complexity: "6 (0 GO TO)",
+          reach: "0 callers, 0 jobs",
+          writes: "0 datasets",
+          risk: "31 low",
+          badgeCls: "retire",
+          verdict: "Retire (Unused)",
+          output: [
+            "$ lu metrics CBTRN01C",
+            "CBTRN01C  app/cbl/CBTRN01C.cbl  (cobol program)",
+            "CBTRN01C: COBOL program, 494 lines, 18 paragraphs, complexity up to 6. 2 validations, 0 calculations. Uses 6 copybooks.",
+            "reach      fan-in 0, fan-out 6; a change reaches 0 programs and 0 jobs (0 files), 0 entry points, 0 datasets written",
+            "risk       31 low: no tests",
+            "",
+            "$ lu cobol analyze unused app/cbl --copybook-path app/cpy --jcl app/jcl --format text",
+            "1 of 30 copybook(s) are COPYed by no program:",
+            "  UNUSED1Y     app/cpy/UNUSED1Y.cpy",
+            "1 of 31 program(s) have no caller among these files and no step in 38 JCL file(s) runs them:",
+            "  CBTRN01C     app/cbl/CBTRN01C.cbl"
+          ].join("\n")
+        },
+        {
+          name: "CBTRN02C",
+          tier: "defer",
+          role: "Batch posting (POSTTRAN)",
+          lines: 731,
+          complexity: "6 (0 GO TO)",
+          reach: "1 job, 0 progs",
+          writes: "4 datasets",
+          risk: "38 medium",
+          badgeCls: "med",
+          verdict: "Batch Core",
+          output: [
+            "$ lu metrics CBTRN02C",
+            "CBTRN02C  src/CBTRN02C.cbl  (cobol program)",
+            "CBTRN02C: COBOL batch program, 731 lines, 27 paragraphs, complexity up to 6. Started by job POSTTRAN. Reads ...; writes ACCTDATA, DALYREJS(+1), TCATBALF, TRANSACT. 3 validations, 3 calculations. Uses 5 copybooks.",
+            "size       731 lines (619 code), ~6,908 tokens to read whole; summary ~161, business rules ~114",
+            "complexity max 6 (PROCEDURE DIVISION), total 80, 27 paragraphs, 339 statements, nesting 4, 0 GO TO, 0 ALTER",
+            "reach      fan-in 1, fan-out 5; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 4 datasets written",
+            "to mock    call CEE3ABD; file ACCOUNT-FILE, DALYREJS-FILE, DALYTRAN-FILE, TCATBAL-FILE, TRANSACT-FILE (+1 more)",
+            "risk       38 medium: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "COACTUPC",
+          tier: "defer",
+          role: "CICS online (CAUP)",
+          lines: 4236,
+          complexity: "167 (66 GO TO)",
+          reach: "20 progs, 21 entry pts",
+          writes: "5 datasets",
+          risk: "96 high",
+          badgeCls: "high",
+          verdict: "Defer — Core CICS",
+          output: [
+            "$ lu metrics COACTUPC",
+            "COACTUPC  app/cbl/COACTUPC.cbl  (cobol program)",
+            "NOT READ WHOLE (partial): COPY DFHBMSCA was not expanded; its content is omitted from the parsed program (and 3 more)",
+            "COACTUPC: COBOL CICS online program, 4,236 lines, 101 paragraphs, complexity up to 167. Started by transaction CAUP. Calls COMEN01C, CSUTLDTC. Reads ACCTDAT, CUSTDAT, CXACAIX; writes ACCTDAT, CUSTDAT. 42 validations, 2 calculations. Uses 16 copybooks.",
+            "size       4,236 lines (3,368 code), ~45,415 tokens to read whole; summary ~114, business rules ~501",
+            "complexity max 167 (3300-SETUP-SCREEN-ATTRS), total 521, 101 paragraphs, 1,415 statements, nesting 3, 66 GO TO, 0 ALTER",
+            "dead code  5 paragraphs nothing reaches: 0000-MAIN-EXIT (1021), 1230-EDIT-ALPHANUM-REQD (1955), ...",
+            "reach      fan-in 2, fan-out 18; a change reaches 20 programs and 0 jobs (23 files), 21 entry points, 5 datasets written",
+            "to mock    call CSUTLDTC; cics COACTUPC, COMEN01C; cics_command ABEND, HANDLE, READ, RECEIVE, RETURN (+4 more); cics_file ACCTDAT, CUSTDAT, CXACAIX",
+            "risk       96 high: complexity 167 in 3300-SETUP-SCREEN-ATTRS; 66 GO TO; 20 programs depend on it; reached by 21 entry points; no tests"
+          ].join("\n")
+        }
+      ];
+
+      const tbody = document.getElementById("mig-tbody");
+      const detail = document.getElementById("mig-detail");
+      let activeFilter = "all";
+      let selectedName = "COBSWAIT";
+
+      function renderMig() {
+        const rows = CANDIDATES.filter((c) => activeFilter === "all" || c.tier === activeFilter);
+        if (!rows.some((r) => r.name === selectedName) && rows.length) {
+          selectedName = rows[0].name;
+        }
+        tbody.innerHTML = rows.map((c) => {
+          const sel = c.name === selectedName ? ' class="selected"' : "";
+          return (
+            "<tr" + sel + ' data-name="' + c.name + '">' +
+              '<td class="mig-prog">' + c.name + "</td>" +
+              "<td>" + c.role + "</td>" +
+              "<td>" + c.lines.toLocaleString() + "</td>" +
+              "<td>" + c.complexity + "</td>" +
+              "<td>" + c.reach + "</td>" +
+              "<td>" + c.writes + "</td>" +
+              "<td>" + c.risk + "</td>" +
+              '<td><span class="mig-badge ' + c.badgeCls + '">' + c.verdict + "</span></td>" +
+            "</tr>"
+          );
+        }).join("");
+
+        tbody.querySelectorAll("tr").forEach((tr) => {
+          tr.addEventListener("click", () => {
+            selectedName = tr.dataset.name;
+            renderMig();
+          });
+        });
+
+        const cur = CANDIDATES.find((c) => c.name === selectedName);
+        detail.textContent = cur ? cur.output : "";
+      }
+
+      document.querySelectorAll("#mig-filters .sc-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeFilter = btn.dataset.filter;
+          document.querySelectorAll("#mig-filters .sc-tab").forEach((b) => b.classList.toggle("active", b === btn));
+          renderMig();
+        });
+      });
+
+      renderMig();
     })();
   </script>
 </body>
