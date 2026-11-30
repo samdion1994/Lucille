@@ -229,6 +229,20 @@ def plan(
         return [["dead-code", checkout.rel(p), "--format", "text"] for p in programs]
     fields = [n for n in names if n in checkout.fields]
     starts = [n for n in names if n in checkout.read_datasets]
+    copybooks = sorted(
+        {
+            Path(n).stem.upper()
+            for d in checkout.layout.copybook_dirs
+            if os.path.isdir(d)
+            for n in os.listdir(d)
+            if os.path.isfile(os.path.join(d, n))
+            and (
+                Path(n).stem.upper() in words
+                or checkout.rel(os.path.join(d, n)) in question
+            )
+        }
+    )
+    copybook_flag = ["--copybook", copybooks[0]] if len(copybooks) == 1 else []
     src, jcl = checkout.program_dirs(), checkout.jcl_dirs()
     copy = checkout.copybook_argv(config) if fields else []
     cmds: list[list[str]] = []
@@ -241,7 +255,16 @@ def plan(
                 )
         else:
             cmds.append(
-                ["change-scope", name, "--root", ".", *copy, "--format", "text"]
+                [
+                    "change-scope",
+                    name,
+                    "--root",
+                    ".",
+                    *copy,
+                    *copybook_flag,
+                    "--format",
+                    "text",
+                ]
             )
     return cmds
 
@@ -497,13 +520,14 @@ def config_flags(config: ProjectConfig | None) -> list[str]:
 
 
 HOOK_PREAMBLE = (
-    "lu cobol ran the command that answers this question before you "
-    "started. It is exact parser output: COPY REPLACING applied, values "
-    "followed through every job step and SQL key, file:line evidence under "
-    "'because'; for JCL, every PROC, nested PROC, symbol, SET and INCLUDE "
-    "resolved. A field marked * changes in some of its bytes, and counts. An "
-    "empty result is an answer: no path exists. Check the evidence against the "
-    "source if you need to; do not redo the analysis by hand.\n\n"
+    "lu cobol already completed the full-checkout check for this question "
+    "before you started. It is exact parser output: COPY REPLACING applied, "
+    "values followed through every job step and SQL key, file:line evidence "
+    "under 'because'; for JCL, every PROC, nested PROC, symbol, SET and "
+    "INCLUDE resolved. A field marked * changes in some of its bytes, and "
+    "counts. An empty result is an answer: no path exists. Do NOT re-run "
+    "`change-scope`, `copybook-impact`, `reach`, or `mock app diff` to "
+    "verify this output, and do not redo the analysis by hand.\n\n"
 )
 
 

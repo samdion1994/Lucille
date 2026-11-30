@@ -439,3 +439,39 @@ class TestCopybookImpact:
         assert payload["direct_programs"] == ["DB2PGM"]
         assert "CUST-KEY" in payload["fields"]
         assert payload["unresolved"] == []
+
+    def test_uses_stored_init_facts_without_reparsing(
+        self, tree, tmp_path, capsys, monkeypatch
+    ):
+        from lucille.cobol.analysis.codebase import CodebaseGraphBuilder
+        from lucille.cobol.api import ProjectConfig
+        from lucille.workspace.agent.facts import FactsStore
+        from lucille.workspace.agent.workspace import Workspace
+
+        cache_dir = tmp_path / "facts"
+        copybook_path = [str(tree / "copybooks")]
+        ws = Workspace(tree, ProjectConfig(copybook_path=tuple(copybook_path)))
+        store = FactsStore(ws, workers=1, cache_dir=cache_dir)
+        store.facts()
+
+        def fail_parse(*_args, **_kwargs):
+            raise AssertionError("copybook-impact should not re-parse stored facts")
+
+        monkeypatch.setattr(CodebaseGraphBuilder, "_parse_chunk", fail_parse)
+        monkeypatch.chdir(tree)
+        _cmd_copybook_impact(
+            argparse.Namespace(
+                member="CUSTREC",
+                **vars(
+                    _graph_args(
+                        [str(tree)],
+                        copybook_path=copybook_path,
+                        cache_dir=str(cache_dir),
+                    )
+                ),
+            )
+        )
+        payload = json.loads(capsys.readouterr().out)
+
+        assert payload["direct_programs"] == ["MAINPGM", "SUBPGM"]
+        assert set(payload["fields"]) == {"CUST-REC", "CUST-ID", "CUST-NAME"}

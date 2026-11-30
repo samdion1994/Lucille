@@ -164,6 +164,48 @@ def test_ask_hook_never_raises(
     assert captured.out == "" and "broken" in captured.err
 
 
+def test_hook_preamble_forbids_rerunning_checks() -> None:
+    assert "already completed the full-checkout check" in agent.HOOK_PREAMBLE
+    for cmd in ("change-scope", "copybook-impact", "reach", "mock app diff"):
+        assert cmd in agent.HOOK_PREAMBLE
+
+
+def test_plan_passes_copybook_filter_when_question_names_one_copybook(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "src"
+    copy = tmp_path / "copy"
+    src.mkdir()
+    copy.mkdir()
+    (copy / "CVCUS01Y.cpy").write_text(
+        "       01  CUSTOMER-RECORD.\n           05  CUST-SCORE PIC 9(3).\n",
+        encoding="utf-8",
+    )
+    (copy / "CUSTREC.cpy").write_text(
+        "       01  CUSTOMER-RECORD.\n           05  CUST-SCORE PIC 9(3).\n",
+        encoding="utf-8",
+    )
+    checkout = agent.Checkout.scan(discover_layout(str(tmp_path)))
+    planned = agent.plan(
+        "If CUST-SCORE in copy/CVCUS01Y.cpy changes, which programs are affected?",
+        checkout,
+    )
+    assert planned == [
+        [
+            "change-scope",
+            "CUST-SCORE",
+            "--root",
+            ".",
+            "--copybook-path",
+            "copy",
+            "--copybook",
+            "CVCUS01Y",
+            "--format",
+            "text",
+        ]
+    ]
+
+
 def test_clip_keeps_the_head() -> None:
     assert agent._clip("a\nb\nc", 2) == "a\nb\n... (1 more lines; run it yourself)"
     assert agent._clip("a\nb", 0) == "a\nb"

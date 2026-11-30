@@ -640,6 +640,90 @@ def _keep_graph_parts(
         )
 
 
+def stored_graph_parts(
+    root: Path,
+    copybook_paths: Iterable[str],
+    *,
+    cache_dir: Path | None = None,
+    config: Any | None = None,
+    config_explicit: bool = False,
+) -> dict[str, Any]:
+    """Current ``GraphPart``s already stored in the ``lu init`` facts cache
+    or scan database for *root*, keyed by resolved path, without parsing.
+
+    Returns ``{}`` when no facts database exists for *root*, when the config
+    parses differently from ``codebase-graph`` / ``copybook-impact``, or when
+    no stored facts match the current config key.
+    """
+    import hashlib
+    from dataclasses import replace
+
+    from lucille.cobol.api import ProjectConfig, load_project_config
+
+    from .facts import FactsStore, default_cache_dir
+    from .workspace import ToolError, Workspace, _root_config_file
+
+    resolved_root = root.resolve()
+    if not resolved_root.is_dir():
+        return {}
+    try:
+        facts_dir = cache_dir if cache_dir is not None else default_cache_dir()
+        root_hash = hashlib.sha256(str(resolved_root).encode()).hexdigest()[:16]
+        has_facts = (facts_dir / f"facts-{root_hash}.sqlite").is_file()
+    except OSError:
+        facts_dir = None
+        has_facts = False
+    has_scan = (resolved_root / DEFAULT_DB).is_file()
+    if not has_facts and not has_scan:
+        return {}
+
+    ws_config = config if isinstance(config, ProjectConfig) else ProjectConfig()
+    if not config_explicit and ws_config.source is None:
+        found = _root_config_file(resolved_root)
+        if found is not None:
+            try:
+                ws_config = load_project_config(path=found)
+            except Exception:  # noqa: BLE001 -- invalid config falls back to build
+                return {}
+    toml_copybook_path = ws_config.copybook_path
+    given_copybook_paths = tuple(copybook_paths)
+    if given_copybook_paths:
+        ws_config = replace(ws_config, copybook_path=given_copybook_paths)
+    if not _parses_as_graph_command(ws_config):
+        return {}
+
+    def _load_for(cfg: ProjectConfig) -> dict[str, Any]:
+        try:
+            workspace = Workspace(resolved_root, cfg)
+        except (ToolError, ValueError):
+            return {}
+        store = FactsStore(workspace, workers=1, cache_dir=facts_dir)
+        key = store._config_key()
+        store._key = key
+        store._loaded = True
+        store._load(key)
+        return dict(store._facts)
+
+    loaded = _load_for(ws_config)
+    if not loaded and given_copybook_paths and toml_copybook_path:
+        if [Path(p).resolve() for p in given_copybook_paths] == [
+            Path(p).resolve() for p in toml_copybook_path
+        ]:
+            loaded = _load_for(replace(ws_config, copybook_path=toml_copybook_path))
+    if not loaded:
+        return {}
+
+    stamp_of = functools.cache(_stamp)
+    parts: dict[str, Any] = {}
+    for path_str, facts in loaded.items():
+        if facts.graph_part is None or facts.failed is not None:
+            continue
+        if any(stamp_of(name) != held for name, held in facts.stamps.items()):
+            continue
+        parts[path_str] = facts.graph_part
+    return parts
+
+
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
     """The scope tables of *workspace*'s scan database, or None when it has
     no scan database or one from before the tables as they are now."""

@@ -305,11 +305,16 @@ def _app_diff_hook(args: argparse.Namespace) -> int:
 
 #: What the hook tells the agent about its output.
 HOOK_PREAMBLE = (
-    "lu mock ran this checkout's batch with GnuCOBOL before you started: "
-    "every job the uncommitted change can reach, in order, on the module's "
-    "own input data, once at HEAD and once with the change, comparing every "
-    "dataset the jobs write. Its list is what the change does to the run. "
-    "Answer with it; read the source only for a step it says did not run.\n\n"
+    "lu mock already completed the full-checkout check with GnuCOBOL before "
+    "you started: every job the uncommitted change can reach, in order, on "
+    "the module's own input data, once at HEAD and once with the change, "
+    "comparing every dataset the jobs write. Its list is what the change "
+    "does to the run; any dataset noted as 'Not in that list, because a "
+    "later job writes them back as they were without the change' is NOT "
+    "changed in the final output and must NOT be reported as changed. Answer "
+    "directly from this output; do NOT re-run `change-scope`, "
+    "`copybook-impact`, `reach`, or `mock app diff` to verify it, and read "
+    "the source only for a step it says did not run.\n\n"
 )
 
 
