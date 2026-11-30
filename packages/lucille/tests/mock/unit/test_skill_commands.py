@@ -83,3 +83,34 @@ def test_every_bash_command_and_flag_exists(skill, verbs, flags):
         assert re.search(rf"{flag}\b", text), (
             f"{skill}: `lu {' '.join(command)}` has no {flag}"
         )
+
+
+# -- the five skills share one shape -----------------------------------------
+
+_SKILLS = sorted(p.parent.name for p in SKILLS_ROOT.glob("*/SKILL.md"))
+
+
+@pytest.mark.parametrize("skill", _SKILLS)
+def test_every_skill_has_the_same_shape(skill):
+    text = (SKILLS_ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+    front = text.split("---\n")[1]
+    assert front.startswith(f"name: {skill}\ndescription: ")
+    # What it does first, then when to use it.
+    description = front.split("description: ", 1)[1]
+    assert not description.startswith("Use when")
+    assert ". Use when " in description
+    assert f"Maintainer note: this file is the one source of the `{skill}`" in text
+    related = text.split("\n## Related skills\n", 1)
+    assert len(related) == 2, "no '## Related skills' section"
+    assert not related[1].count("\n## "), "'Related skills' is not the last section"
+    for other in _SKILLS:
+        if other != skill:
+            assert f"- `{other}` -- " in related[1], other
+
+
+@pytest.mark.parametrize("path", sorted(SKILLS_ROOT.rglob("*.md")), ids=str)
+def test_skills_use_the_current_names(path):
+    text = path.read_text(encoding="utf-8")
+    # The command is `lu`, and a skill is named by its folder.
+    for old in ("lucille cobol", "lucille jcl", "lucille mock", "`lu mock` skill"):
+        assert old not in " ".join(text.split()), old

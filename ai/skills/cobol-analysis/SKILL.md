@@ -1,14 +1,15 @@
 ---
 name: cobol-analysis
-description: Answer questions about COBOL, JCL or copybook source by running the lu cobol CLI instead of reading the source by eye. Use when a task involves a .cbl/.cob/.cpy/.jcl file or a mainframe checkout — "what does this program do", "is this paragraph used", "what breaks if I change this field", "decode this record image", "grade this codebase", "what are the byte offsets", or any edit to COBOL source that needs checking afterwards.
+description: Answer questions about COBOL, JCL or copybook source by running the lu cobol CLI instead of reading the source by eye. Use when a task involves a .cbl/.cob/.cpy/.jcl file or a mainframe checkout -- "what does this program do", "is this paragraph used", "what breaks if I change this field", "decode this record image", "grade this codebase", "what are the byte offsets", or any edit to COBOL source that needs checking afterwards.
 ---
 
 <!--
 Maintainer note: this file is the one source of the `cobol-analysis`
-skill. lucille ships it in the cobol-testing plugin and through `lu mock
-skills install`, so keep it free of anything true only inside this repo.
-tests/cobol/unit/test_cobol_analysis_skill.py checks every command and flag
-it names against the real `lucille` CLI.
+skill. lucille ships it in the `cobol` and `cobol-testing` plugins and
+through `lu mock skills install`, so keep it free of anything true only
+inside this repo. tests/cobol/unit/test_cobol_analysis_skill.py checks every
+command and flag of the question table against the real `lu` CLI, and
+tests/mock/unit/test_skill_commands.py every `lu` line of a bash block.
 -->
 
 # Analyzing COBOL with lu cobol
@@ -30,7 +31,7 @@ subcommand over reading source whenever one covers the question.
 
 ## Setup
 
-When a `cobol` MCP server is connected (`lu mcp`), prefer its
+When the `lucille` MCP server is connected (`lu mcp`), prefer its
 tools for those questions (`program_brief` first, then `explain_symbol`,
 `callers_of`, `record_layout`, `lint` and `read_source`; across programs,
 `codebase_overview`, `callers_of` with a program name, `impact_of_change`,
@@ -38,7 +39,7 @@ tools for those questions (`program_brief` first, then `explain_symbol`,
 `value_reach` and `where_from`): they answer from cached parses, cite every fact as
 `file:line` on disk, and list what they could not check under `caveats`.
 
-The CLI is `lucille` (`pip install 'lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille'`; from a checkout, `uv sync
+The CLI is `lu` (`uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"`; from a checkout, `uv sync
 --all-packages`). Check with `lu --version`. Every subcommand below is a
 `lu cobol` subcommand, and the same install also gives `lu mock`.
 
@@ -94,7 +95,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | What is in this CSD / BMS map / DDL / DBD / PSB? | `lu defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
 | What does `CALL "CEEDAYS"` need? | `lu cobol analyze language-env --lookup CEEDAYS` |
 
-`lint` runs 34 rules over **one** parse — prefer it to running the rules
+`lint` runs 34 rules over **one** parse -- prefer it to running the rules
 `dead-code`, `unused-variables`, `move-type-check`, `io-sequence`,
 `linkage-check`, `recursion-check`, `complexity`, `dclgen-check` and
 `sql-cics-check` as separate `analyze` and `check` commands. Its seven bug-pattern rules have no subcommand of their own:
@@ -138,7 +139,7 @@ this," and that distinction is the point. Before asserting anything:
   `evidence`, the chain of statements that carries the value there, start
   first, as `file:line`; check those lines instead of re-deriving the flow.
   An empty answer comes with an `explanation` (where the value went, where
-  it was overwritten): it is a result. `analyze field-impact` lists every
+  it was overwritten): it is a result. `analyze reach --all-paths` lists every
   place a value could ever flow, so it will name fields `analyze reach`
   correctly leaves out; do not use it to overrule `analyze reach`.
 * **Cite `file:line`** for every claim. Every finding carries a location, and
@@ -165,18 +166,25 @@ PERFORMed, a CALL whose arguments no longer match the callee, a renamed
 PROGRAM-ID a JCL step still runs, a new SELECT whose DD the job does not
 code. It reports only what is new since the baseline, so an old codebase's
 existing problems do not bury yours; `--all` shows them too. Exit 1 means it
-found something: fix it or say why it is intended. (The lu cobol Claude
-Code plugin runs it after every edit as a hook.)
+found something: fix it or say why it is intended. (The `cobol` plugin, and
+a checkout where `lu init` ran, run it after every edit as a hook.)
 
 Then re-run `lint` on the file you changed, and use `analyze diff OLD NEW` to confirm
-the change is the one intended — it compares structure, so it will not drown
+the change is the one intended -- it compares structure, so it will not drown
 you in reformatting noise the way `git diff` does on column-sensitive source.
 
 ## Do not
 
 * Do not compute PICTURE arithmetic, byte offsets, COMP-3 sizes or EBCDIC
   encodings by hand. Use `analyze data-items` and `generate decode`.
-* Do not answer "is this used" by grepping the name — a reference can arrive
+* Do not answer "is this used" by grepping the name -- a reference can arrive
   through a copybook, a qualified `OF` name, a level-88 condition or a
-  `THRU` range. Use `analyze xref` or `analyze unused-variables`.
+  `THRU` range. Use `analyze xref` or `analyze unused --inside`.
 * Do not summarize a program you have only partly read. Ask a subcommand.
+
+## Related skills
+
+- `lucille-floorplan` -- an interactive map of the whole checkout.
+- `cobol-test` -- test a program end to end, with a report.
+- `lucille-mock` -- write and run `.cut` test files.
+- `lucille-mock-setup` -- set a repository up for COBOL unit tests.
