@@ -46,7 +46,7 @@ lu mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
    console ACCEPT statement: what it touches, its paragraph and line, and
    the tests that MOCK it ("reached but not mocked" and "no test reaches
    it" are the rows to act on).
-6. **Program analysis** -- lucille cobol's view of the program itself: health
+6. **Program analysis** -- lu cobol's view of the program itself: health
    score (A-F), a call graph coloured by which paragraphs a test reaches,
    per-paragraph complexity, every lint rule's findings, data flow (where
    each field is written and read), the interface (calling signature,

@@ -24,7 +24,7 @@ read; `lu config migrate` moves them into `lucille.toml`.
 
 ### `[cobol.project]` (shared with lu cobol and the COBOL Analyzer extension)
 
-lu mock reads two of these keys; the others are lucille cobol's and are
+lu mock reads two of these keys; the others are lu cobol's and are
 safe to keep.
 
 | Key | Shape | lu mock uses it for |
@@ -32,7 +32,7 @@ safe to keep.
 | `copybook_path` | list of folders (or one string) | Where `COPY` and `EXEC SQL INCLUDE` members are searched, in order. Fills `--copybook-path`. |
 | `seed` | integer | Seed for generated test data, so `generate`/`fixtures` give the same values on every machine. Fills `--seed`. |
 
-lucille cobol-only keys you may meet: `callee_path`, `proc_path`,
+lu cobol-only keys you may meet: `callee_path`, `proc_path`,
 `source_format` (`auto`/`fixed`/`free`), `debug_lines`, `dialect`,
 `error_recovery`, `extensions`, `define`. The tables `[cobol.data]`,
 `[cobol.lint]`, `[cobol.limits]`, `[cobol.analyzer]` and `[jcl.lint]`

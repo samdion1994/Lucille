@@ -20,13 +20,13 @@ Most subcommands can work out their own arguments:
   wins: the suite's own `PROGRAM "<path>"` line (right after
   `TESTSUITE`, relative to the `.cut`); a sibling with the same stem or
   the same base name (`PROG.errors.cut` -> `PROG.cbl`; `.cbl`, `.cob`,
-  `.cobol` and upper-case variants); for a suite under `tests/mock/`, the
+  `.cobol` and upper-case variants); for a suite under `tests/`, the
   same relative folder under the source root (`tests/pay/PROG.cut` ->
   `src/pay/PROG.cbl`); or the only `PROG.cbl` under the source root.
   Pass only `PROG.cbl` and its suite is inferred the same way; a program
   with several suites needs `--cut`, except `run`/`lint`, which then
-  process every one. Either explicit path always wins. `lucille
-  mock suites` shows the pairing.
+  process every one. Either explicit path always wins. `lu mock
+  suites` shows the pairing.
 - `run` and `lint` with **neither** argument discover and process every
   `.cut` file under the current directory (or the config file's
   `test_root`), skipping `.git`, `node_modules`, `.venv`, `dist`,
@@ -34,7 +34,7 @@ Most subcommands can work out their own arguments:
 - A `lucille.toml`, or a `[tool.lucille.mock]` table in `pyproject.toml`,
   found by walking up from the source file, supplies defaults for
   `copybook_path`, `seed`, `test_root` (also where new suites go;
-  default `tests/mock/`), and `source_root` (what `tests/mock/` mirrors; default
+  default `tests/`), and `source_root` (what `tests/` mirrors; default
   `src/` when it exists, else the project root). Precedence is always
   explicit flag > config file > built-in default, and an unrecognized
   key is an error rather than silently ignored. `lu mock setup --check`
@@ -251,7 +251,7 @@ lu mock debug <program.cbl> --cut <program.cut> --case <name> --dap-stdio [optio
 
 Starts an interactive Debug Adapter Protocol (DAP) session for one test
 case -- breakpoints, stepping, read-only variable inspection against your
-*original* `.cbl` source. Meant to be launched by an editor (the mocky-mock
+*original* `.cbl` source. Meant to be launched by an editor (the lu mock
 VS Code extension does this automatically), not typed by hand -- there is
 no useful plain-terminal mode; the command refuses without `--dap-stdio`.
 
@@ -310,7 +310,7 @@ Warnings never change the exit code. The main ones:
 With `--json`, `lint`, `generate` and `run` print exactly one JSON
 document on stdout, on success and on failure, and nothing else: the text
 they would have printed goes into `messages`. Read it instead of the text
-when a program (or an assistant) drives mockymock.
+when a program (or an assistant) drives lu mock.
 
 ```json
 {
@@ -797,9 +797,9 @@ A whole batch application module, not one job. `app init` finds every job,
 PROC/INCLUDE library, COBOL source and copybook folder under ROOT, reads
 each job with lu jcl (PROCs, INCLUDEs, symbols, GDG generations), orders
 the jobs so a job runs after every job that writes a dataset it reads (and a
-job that deletes one after every job that uses it: lucille jcl's lineage
+job that deletes one after every job that uses it: lu jcl's lineage
 rules), lists the datasets that come from outside the module (and writes each one
-that has no file in the inputs folder yet from lucille cobol's fixture
+that has no file in the inputs folder yet from lu cobol's fixture
 scenarios for the program that reads it first: both arms of each IF it
 tests on its input, the values either side of each comparison, the
 smallest and largest values, plus random records; `generate = "scenarios"`
@@ -826,7 +826,7 @@ did not pass. Exit 0 passed / recorded, 1 failed, 3 incomplete (a gap).
 | `init --expected DIR` | `app/expected` | Where `run --record` writes. |
 | `init --rows N` / `--seed N` | 10 / 0 | Generated input records; seed for generated values and mocks. |
 | `init --no-mocks` | off | Skip generating each program's mock bodies (the run then uses the generated placeholders) and the scenario inputs. |
-| `init --random-inputs` | off | Do not write the outside datasets from lucille cobol's scenarios; `run --record` then generates random records from the layout. Run `init` with a change in place so the scenarios cover the changed program's branches. |
+| `init --random-inputs` | off | Do not write the outside datasets from lu cobol's scenarios; `run --record` then generates random records from the layout. Run `init` with a change in place so the scenarios cover the changed program's branches. |
 | `init --no-probes` | off | Do not write probe records for programs that read a dataset made inside the module (lu cobol scenarios for the program, in `app/probes/`, appended to what it reads in every run so later-stage guards are exercised). |
 | `init --order JOB,JOB,...` | job dependency order | Run these jobs in this order (repeatable; a job named twice runs twice, its second run's outputs under `expected/<JOB>.2/`). Written to `[app] order`. |
 | `init --data DIR` | none | Folder of real data files, one per dataset name (repeatable). Each outside dataset with a file of its name there is copied into the inputs folder (`generate = "file"`) instead of being generated. A file in EBCDIC is converted to ASCII text and named in a note; a record with packed or binary fields does not convert. |
@@ -901,7 +901,7 @@ DSN, from the record layout of the COBOL program that reads it first
 (PROCs, INCLUDEs, IMS `DFSRRC00` and TSO launchers followed); numbered
 lines when a utility or a program with no source reads it first. For a
 program: every sequential file it reads, named by the DD its ASSIGN names.
-Records come from lucille cobol's fixture scenarios (`generate --scenarios
+Records come from lu cobol's fixture scenarios (`generate --scenarios
 all --real-files`: both arms of each IF on the input, boundary values, and
 random happy-path records). Exit 0 written, 1 nothing written, 2 bad
 arguments.
@@ -918,8 +918,8 @@ arguments.
 ## `lu mcp`
 
 ```bash
-lu mcp --root .            # stdio MCP server: lucille cobol's tools + the runners
-lu mcp --root . --no-mock  # lucille cobol's tools only
+lu mcp --root .            # stdio MCP server: lu cobol's tools + the runners
+lu mcp --root . --no-mock  # lu cobol's tools only
 ```
 
 One server for every language. With the mock runners on (the default) it

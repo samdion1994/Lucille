@@ -96,8 +96,8 @@ The plugins add the skills and the MCP server. Their hooks are the same four
 The `cobol` plugin brings the `cobol-analysis` skill (which command
 answers which question, how to read evidence and caveats), the lu cobol
 MCP server, and two hooks. The `cobol-testing` plugin brings the lucille
-mock skills (`cobol-test`, `lucille-mock`, `cobol-analysis`, `lucille-mock-setup`) and
-two more hooks. The four hooks:
+mock skills (`cobol-test`, `lucille-mock`, `lucille-mock-setup`), `cobol-analysis`,
+`lucille-floorplan` and two more hooks. The four hooks:
 
 | Hook | Runs when | What the agent gets | Turn off with |
 |---|---|---|---|
