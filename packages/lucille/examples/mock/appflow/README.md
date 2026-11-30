@@ -14,7 +14,7 @@ DAYRPT sorts first by file name, but it reads what NITEXT writes, so it runs
 second.
 
 ```bash
-pip install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 cd examples/appflow
 mockymock app init --force      # rewrites app.toml (drops the two edits below)
 mockymock app run --record      # records app/expected/<JOB>/<dataset>

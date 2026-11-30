@@ -16,7 +16,7 @@ workspace: generated test data and decoded records come back in the answer.
 ## Install and connect
 
 ```bash
-pip install "lucille[mcp] @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+pip install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 ```
 
 The JCL tools (`jobs_running`, `dataset_users`, `jcl_job`) and the PL/I and
@@ -34,7 +34,7 @@ Or install the plugin, which adds this server (run through `uvx`, with the
 `[mcp]` extra) and the `cobol-analysis` skill in one step:
 
 ```text
-/plugin marketplace add Landparty/lucille
+/plugin marketplace add samdion1994/Lucille
 /plugin install cobol@lucille
 ```
 
@@ -45,7 +45,7 @@ copilot mcp add cobol -- lu mcp --root /path/to/checkout
 ```
 
 Or install the Copilot plugin, which adds this server and the skills
-(`copilot plugin marketplace add Landparty/lucille`, then
+(`copilot plugin marketplace add samdion1994/Lucille`, then
 `copilot plugin install lucille@lucille`); see
 [ai-agents.md](ai-agents.md#set-up-github-copilot).
 

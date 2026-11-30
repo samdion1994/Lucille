@@ -3,7 +3,7 @@ type: Module
 title: AST Models
 description: ASTNode hierarchy (src/lucille/cobol/models/) — CobolProgram and its program units, data items and byte sizing (_storage.py), SQL and statement nodes, to_dict()/to_json() serialisation.
 tags: [ast, models, cobol-program, data-items, statements]
-timestamp: 2026-11-15T00:00:00Z
+timestamp: 2026-11-30T17:40:00Z
 ---
 
 # AST Models

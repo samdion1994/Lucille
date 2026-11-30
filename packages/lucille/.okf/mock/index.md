@@ -9,7 +9,7 @@ Knowledge bundle for **lu mock** — mocks a COBOL program's external boundaries
 `ACCEPT`), compiles the instrumented copy with GnuCOBOL (natively on the host by
 default, or in the `lucille-cobc-<tag>` container with `LUCILLE_MOCK_TOOLCHAIN=docker`), runs
 it, and reports pass/fail. It ships inside the one `lucille` distribution, with its
-one version (`src/lucille/__init__.py`, re-exported here); lucille is not on PyPI.
+one version (`src/lucille/__init__.py`, re-exported here); releases publish to PyPI via `.github/workflows/release-please.yml`.
 Author: Samuel Dion.
 
 ## Layering

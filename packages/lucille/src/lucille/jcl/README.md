@@ -9,7 +9,7 @@ Python library for parsing IBM z/OS JCL (Job Control Language) into structured `
 ## Install
 
 ```bash
-pip install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 uv sync --all-packages        # from a checkout, with the dev tools
 ```
 
@@ -70,7 +70,7 @@ fail-on = "warning"
 pre-commit (`.pre-commit-config.yaml`):
 
 ```yaml
-- repo: https://github.com/Landparty/lucille
+- repo: https://github.com/samdion1994/Lucille
   rev: v1.0.0
   hooks:
     - id: jcl-lint
@@ -83,7 +83,7 @@ permissions:
   security-events: write
 steps:
   - uses: actions/checkout@v4
-  - uses: Landparty/lucille/actions/jcl-lint@main
+  - uses: samdion1994/Lucille/actions/jcl-lint@main
     with:
       paths: jcl
       glob: "**/*.jcl"
@@ -113,7 +113,7 @@ Full reference: [`.okf/jcl/index.md`](../../../.okf/jcl/index.md). Contributors:
 Changes are listed in `packages/lucille/CHANGELOG.md` (release-please), [`design/jcl/CHANGELOG.md`](../../../design/jcl/CHANGELOG.md) (the old jcl-parser releases) and, until 2026-11-25, [`.okf/jcl/log.md`](../../../.okf/jcl/log.md).
 
 Using an AI coding agent on a COBOL and JCL checkout: the guide [Using AI coding agents with
-lu cobol, lu jcl and mocky-mock](https://github.com/Landparty/lucille/blob/main/docs/ai-agents.md)
+lu cobol, lu jcl and mocky-mock](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/design/cobol/ai-agents.md)
 covers setup (Claude Code plugins and hooks, MCP for Cursor, Copilot and Codex), when an agent should
 run `lu jcl analyze lineage DIR` and the other commands, and what the benchmarks show.
 

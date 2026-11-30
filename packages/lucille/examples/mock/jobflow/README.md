@@ -8,7 +8,7 @@
 4. `REPORT` (`src/CUSTRPT.cbl`) writes `PROD.CUST.REPORT` with a total line.
 
 ```bash
-pip install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 cd examples/jobflow
 mockymock job jcl/CUSTJOB.jcl --src src --data data --expected expected
 ```

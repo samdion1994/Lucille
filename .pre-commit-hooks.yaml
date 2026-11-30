@@ -1,7 +1,7 @@
 # pre-commit hooks: lint and check COBOL and JCL with lucille.
 # Use them from another repository's .pre-commit-config.yaml:
 #
-#   - repo: https://github.com/Landparty/lucille
+#   - repo: https://github.com/samdion1994/Lucille
 #     rev: v1.0.0              # a lucille release tag
 #     hooks:
 #       - id: cobol-lint       # the staged programs

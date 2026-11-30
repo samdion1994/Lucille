@@ -37,7 +37,11 @@ profiling = ["psutil>=5.9"]
 lu = "lucille.cli:run"
 
 [project.urls]
-Repository = "https://github.com/Landparty/lucille"
+Homepage = "https://github.com/samdion1994/Lucille"
+Repository = "https://github.com/samdion1994/Lucille"
+Documentation = "https://github.com/samdion1994/Lucille/tree/main/packages/lucille/docs"
+Changelog = "https://github.com/samdion1994/Lucille/blob/main/packages/lucille/CHANGELOG.md"
+Issues = "https://github.com/samdion1994/Lucille/issues"
 
 [dependency-groups]
 dev = [

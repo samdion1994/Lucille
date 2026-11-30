@@ -158,7 +158,7 @@ PLUGIN_MANIFEST: dict[str, Any] = {
         "step and what each test proves."
     ),
     "author": {"name": "Samuel Dion"},
-    "homepage": "https://github.com/Landparty/lucille",
+    "homepage": "https://github.com/samdion1994/Lucille",
     "license": "AGPL-3.0-or-later",
     "keywords": ["cobol", "mainframe", "testing", "gnucobol", "mocking"],
 }

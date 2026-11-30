@@ -3,7 +3,7 @@ type: Reference
 title: Tests
 description: Test suite layout (tests/ directories, corpora, conftest fixtures), pytest markers and their per-directory enforcement, the 90% coverage floor and why it is measured on pure Python, the CI jobs in .github/workflows/ci.yml (manual dispatch only), and the conventions a new test must follow.
 tags: [tests, pytest, coverage, fixtures, markers]
-timestamp: 2026-11-27T00:00:00Z
+timestamp: 2026-11-30T17:45:00Z
 ---
 
 # Tests

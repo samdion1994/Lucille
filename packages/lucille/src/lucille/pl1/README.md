@@ -8,7 +8,7 @@ Python library for parsing IBM PL/1 mainframe source into an AST. Extracts CALL,
 ## Install
 
 ```bash
-pip install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"   # the import name is lucille.pl1
+pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"   # the import name is lucille.pl1
 uv sync --all-packages          # from a checkout, for development
 ```
 

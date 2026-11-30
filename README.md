@@ -42,7 +42,7 @@ Each one has its own page: the question, the command, and the output of a real r
 Install the latest version of Lucille and run it:
 
 ```bash
-uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 lu --help
 ```
 
@@ -118,8 +118,8 @@ Setup was one `lu init` per checkout, run before the clock started: about 4 minu
 
 Optional. The plugins add five skills and the MCP server.
 
-- Claude Code: `/plugin marketplace add Landparty/lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
-- GitHub Copilot: `copilot plugin marketplace add Landparty/lucille`, then `copilot plugin install lucille@lucille`. More in the [Copilot setup](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
+- Claude Code: `/plugin marketplace add samdion1994/Lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
+- GitHub Copilot: `copilot plugin marketplace add samdion1994/Lucille`, then `copilot plugin install lucille@lucille`. More in the [Copilot setup](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
 - No plugin: `lu mock skills install --project --target claude` copies the skills into the checkout.
 
 ### Skills
@@ -134,10 +134,21 @@ Optional. The plugins add five skills and the MCP server.
 
 ## Contributing
 
-- [Design notes](packages/lucille/design/): why things work the way they do, audits, plans, changelogs and guides (MCP server, GitHub Action, CI lint, project config).
-- [Repository layout and checks](CLAUDE.md): how the code is organised and which checks to run.
+Contributions, bug reports and parser edge cases are welcome!
 
-Licensed under the GNU AGPL v3.0 or later ([LICENSE](LICENSE)).
+- [Contributing guide](CONTRIBUTING.md): local setup, checks and pull request workflow.
+- [Repository layout and checks](CLAUDE.md): how the code is organised and which gates CI runs.
+- [Design notes](packages/lucille/design/): why things work the way they do, audits, plans, changelogs and guides (MCP server, GitHub Action, CI lint, project config).
+- [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md).
+
+## License
+
+Lucille is dual-licensed:
+
+- **Open source:** Licensed under the **GNU Affero General Public License v3.0 or later** ([LICENSE](LICENSE)). Running `lu` locally or in CI to analyze, lint, document or test your own COBOL, JCL, PL/I or Assembler codebase does **not** relicense your source code or its outputs.
+- **Commercial licensing:** If your organization cannot adopt AGPL-3.0 or wants to embed Lucille in a proprietary or hosted service without AGPL obligations, a commercial license is available. Contact [`@samdion1994`](https://github.com/samdion1994) or open a GitHub issue/discussion to inquire.
+
+Third-party test corpora and optional toolchain notices are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## See Lucille!
 

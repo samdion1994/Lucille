@@ -3,7 +3,7 @@ type: Pipeline
 title: JCL Parsing Pipeline
 description: Seven-stage pipeline that transforms raw JCL text into a structured Job object; stages 1, 3, 4, and 5 always run.
 tags: [parsing, pipeline, core]
-timestamp: 2026-11-26T00:00:00Z
+timestamp: 2026-11-30T17:45:00Z
 ---
 
 # Overview
