@@ -21,6 +21,14 @@ updates:
     groups:
       python-dev:
         dependency-type: "development"
+    ignore:
+      # lucille.mcp targets the MCP Python SDK v1 API (`mcp>=1.10,<2`); ignore
+      # breaking v2 major bumps until lucille.mcp is intentionally migrated.
+      - dependency-name: "mcp"
+        update-types: ["version-update:semver-major"]
+      # Root pyproject.toml only pins `setuptools>=61` as an empty shim for
+      # pre-commit; raising its minimum version adds no value.
+      - dependency-name: "setuptools"
 
   - package-ecosystem: "docker"
     directory: "/packages/lucille/src/lucille/mock/runtime/docker"
