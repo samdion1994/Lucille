@@ -223,3 +223,45 @@ def test_installed_snapshot_qualifies_and_is_used(real_installer_home, tmp_path)
     assert found is not None and found.qualifies
     assert native_toolchain.gnucobol_home() == home
     assert toolchain.decision().backend == "native"
+
+
+def test_folder_version_sorting_is_numeric(real_installer_home, tmp_path):
+    real_installer_home.setenv("LOCALAPPDATA", str(tmp_path))
+    programs = tmp_path / "Programs"
+    _installed(programs, "GnuCOBOL 9.0")
+    newest = _installed(programs, "GnuCOBOL 10.0")
+    assert native_toolchain._installer_home() == newest
+
+
+def test_qualifying_installer_wins_over_old_cobc_on_path(real_installer_home, tmp_path):
+    real_installer_home.setenv("LOCALAPPDATA", str(tmp_path))
+    installer = _installed(tmp_path / "Programs", "GnuCOBOL 4.0")
+    old_on_path = _installed(tmp_path, "old-cobc")
+    real_installer_home.setattr(native_toolchain, "_path_home", lambda: old_on_path)
+    real_installer_home.setattr(
+        native_toolchain,
+        "_path_cobc_version",
+        lambda h: (
+            "cobc (GnuCOBOL) 4.0+svn.0" if h == installer else "cobc (GnuCOBOL) 3.1.2"
+        ),
+    )
+    found = native_toolchain.path_cobc()
+    assert found is not None and found.qualifies and found.home == installer
+    assert native_toolchain.gnucobol_home() == installer
+    assert (
+        native_toolchain.home_source(installer)
+        == "installed, not on PATH in this terminal"
+    )
+
+
+def test_rejected_cobc_message_does_not_repeat_env_vars(monkeypatch, tmp_path):
+    exe = ".exe" if sys.platform == "win32" else ""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / f"cobc{exe}").write_text("")
+    monkeypatch.setattr(native_toolchain, "_path_home", lambda: tmp_path)
+    monkeypatch.setattr(
+        native_toolchain, "_path_cobc_version", lambda _h: "cobc (GnuCOBOL) 3.1.2"
+    )
+    message = native_toolchain._missing_message()
+    assert message.count("LUCILLE_MOCK_TOOLCHAIN=docker") == 1
+    assert message.count(native_toolchain.HOME_ENV) == 1

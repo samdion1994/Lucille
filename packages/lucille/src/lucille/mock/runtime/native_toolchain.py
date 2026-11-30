@@ -187,6 +187,13 @@ def _on_windows() -> bool:
     return sys.platform == "win32"
 
 
+def _folder_version_key(path: Path) -> tuple[tuple[int, ...], str]:
+    """Sort `GnuCOBOL 10.0` ahead of `GnuCOBOL 9.0` (numbers numerically,
+    then folder name as a tie-breaker)."""
+    nums = tuple(int(part) for part in re.findall(r"\d+", path.name))
+    return (nums, path.name)
+
+
 def _installer_home() -> Path | None:
     """A GnuCOBOL the Windows installer put in its usual folder, the highest
     version first, or None (always None outside Windows). The installer
@@ -200,7 +207,11 @@ def _installer_home() -> Path | None:
         if not value:
             continue
         try:
-            homes = sorted(Path(value, child).glob("GnuCOBOL*"), reverse=True)
+            homes = sorted(
+                Path(value, child).glob("GnuCOBOL*"),
+                key=_folder_version_key,
+                reverse=True,
+            )
         except OSError:
             continue
         for home in homes:
@@ -359,12 +370,7 @@ class PathCobc:
         )
 
 
-def path_cobc() -> PathCobc | None:
-    """The `cobc` on PATH with its version, or None when there is none.
-    Runs `cobc --version` at most once per process; never downloads."""
-    home = _found_home()
-    if home is None:
-        return None
+def _probe_home(home: Path) -> PathCobc:
     line = _path_cobc_version(home)
     return PathCobc(
         home=home,
@@ -372,6 +378,24 @@ def path_cobc() -> PathCobc | None:
         parsed=_parse_version(line),
         prerelease=_is_prerelease(line),
     )
+
+
+def path_cobc() -> PathCobc | None:
+    """The `cobc` on PATH (or in the Windows installer's folder) with its
+    version, or None when there is none. If PATH has an older or unreadable
+    cobc and the Windows installer has a qualifying one, the installer wins.
+    Runs `cobc --version` at most once per process; never downloads."""
+    on_path = _path_home()
+    installer = _installer_home()
+    if on_path is not None:
+        probed = _probe_home(on_path)
+        if probed.qualifies or installer is None or installer == on_path:
+            return probed
+        alt = _probe_home(installer)
+        return alt if alt.qualifies else probed
+    if installer is None:
+        return None
+    return _probe_home(installer)
 
 
 def gnucobol_home() -> Path | None:
@@ -399,7 +423,7 @@ def home_source(home: Path) -> str:
         return HOME_ENV
     if home == gnucobol_download.installed_home():
         return "downloaded by lu mock setup"
-    if _path_home() is None and home == _installer_home():
+    if home == _installer_home() and home != _path_home():
         return "installed, not on PATH in this terminal"
     return "cobc on PATH"
 
@@ -435,9 +459,11 @@ def _missing_message() -> str:
     )
     rejected = _rejected_path_cobc()
     if rejected is not None:
+        where = home_source(rejected.home)
         return (
-            f"GnuCOBOL toolchain missing: {rejected.rejection()}. To fix: "
-            f"{how}. {docker}"
+            f"GnuCOBOL toolchain missing: {where} is {rejected.describe()}, "
+            f"but lu mock needs GnuCOBOL {MIN_PATH_VERSION_TEXT} or later. "
+            f"To fix: {how}. {docker}"
         )
     return (
         f"GnuCOBOL toolchain missing: no cobc on PATH and no {HOME_ENV}. To "

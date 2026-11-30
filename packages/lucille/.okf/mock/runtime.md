@@ -539,19 +539,21 @@ GnuCOBOL, `decision()` picks Docker only when a `docker` program is on
 PATH; otherwise native, so the error is the install instruction and not
 "Docker is required". On Windows `native_toolchain._installer_home()`
 looks in the installer's folders (`%LOCALAPPDATA%\Programs\GnuCOBOL*`,
-then `GnuCOBOL*` under Program Files; highest name first) when no cobc is
-on PATH, because a terminal open during the install keeps its old PATH;
-`home_source` then says `installed, not on PATH in this terminal`. The
-Program Files location is a guess: only the per-user folder was seen.
+then `GnuCOBOL*` under Program Files; highest numeric version first) when no
+qualifying cobc is on PATH, because a terminal open during the install keeps
+its old PATH (or may still point at an older cobc); `home_source` then says
+`installed, not on PATH in this terminal`. The Program Files location is a
+guess: only the per-user folder was seen.
 
 "Can download" means `gnucobol_download.asset()` is not None: a tree with a
 pinned hash exists for this platform. So a lucille whose `ASSETS` hashes are
-still empty (before the release is cut) keeps the old Docker default
-everywhere instead of pointing at a download that cannot succeed, and
-macOS without Homebrew's `cobc` stays on Docker. With `native` forced and no
-GnuCOBOL, the backend fails loudly and says to run `lu mock setup` (or to
-set `LUCILLE_MOCK_TOOLCHAIN=docker`). `RELEASE_PUBLISHED = True`, set in the
-commit that pins a release's hashes, makes a test fail on any empty hash.
+still empty (before the release is cut) never points at a download that cannot
+succeed: under `auto` it uses Docker when a `docker` program is on PATH and
+otherwise picks native so the error carries `install_guide`'s instruction.
+With `native` forced and no GnuCOBOL, the backend fails loudly with that
+install instruction (and notes Docker / `LUCILLE_MOCK_GNUCOBOL_HOME` as
+alternatives). `RELEASE_PUBLISHED = True`, set in the commit that pins a
+release's hashes, makes a test fail on any empty hash.
 Downloading needs Python 3.11.4+ (tarfile's `data` filter); on older 3.11
 `install` refuses with a `DownloadError` instead of unpacking unchecked. Any other value raises `ToolchainNotAvailableError`. Both backends raise
 that one class (`DockerNotAvailableError` is the same object), so every
