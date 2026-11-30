@@ -152,6 +152,173 @@
     }
     footer a { color: var(--accent); text-decoration: none; }
     footer a:hover { text-decoration: underline; }
+
+    /* Interactive E2E Eye-Catcher */
+    .showcase {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
+    }
+    .showcase-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.85rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .showcase-tabs {
+      display: flex;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+    .sc-tab {
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 0.4rem 0.85rem;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .sc-tab.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    @media (prefers-color-scheme: dark) {
+      .sc-tab.active { color: #0c140e; }
+    }
+    .sc-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+      font-size: 0.8rem;
+    }
+    .sc-btn {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.3rem 0.65rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .sc-btn:hover { border-color: var(--accent); }
+    .sc-btn.primary {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    @media (prefers-color-scheme: dark) {
+      .sc-btn.primary { color: #0c140e; }
+    }
+    .sc-meta {
+      padding: 0.65rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+    }
+    .sc-frame {
+      padding: 0.18rem 0.5rem;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+    }
+    .sc-frame.cur {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+    .sc-frame.mock {
+      background: rgba(217, 119, 6, 0.15);
+      color: #b45309;
+      border-color: rgba(217, 119, 6, 0.45);
+      font-weight: 700;
+    }
+    @media (prefers-color-scheme: dark) {
+      .sc-frame.mock { color: #fbbf24; }
+    }
+    .sc-split {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+    }
+    @media (max-width: 760px) {
+      .sc-split { grid-template-columns: 1fr; }
+    }
+    .sc-pane {
+      height: 330px;
+      overflow-y: auto;
+      padding: 0.65rem 0.85rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.45;
+    }
+    .sc-pane + .sc-pane {
+      border-left: 1px solid var(--border);
+    }
+    @media (max-width: 760px) {
+      .sc-pane + .sc-pane { border-left: none; border-top: 1px solid var(--border); }
+    }
+    .sc-line {
+      display: flex;
+      padding: 1px 6px;
+      border-radius: 4px;
+      white-space: pre;
+    }
+    .sc-line.hit { background: rgba(61, 122, 82, 0.1); }
+    .sc-line.active { background: rgba(61, 122, 82, 0.22); border-left: 3px solid var(--accent); }
+    .sc-line.mock-active { background: rgba(217, 119, 6, 0.22); border-left: 3px solid #d97706; }
+    .sc-ln { width: 2.1rem; text-align: right; padding-right: 0.5rem; color: var(--muted); user-select: none; flex-shrink: 0; }
+    .sc-cnt { width: 2.3rem; text-align: right; padding-right: 0.5rem; color: var(--accent); user-select: none; flex-shrink: 0; }
+    .sc-log-item { padding: 3px 6px; border-radius: 4px; color: var(--muted); }
+    .sc-log-item.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .sc-log-item.mock { color: #b45309; }
+    @media (prefers-color-scheme: dark) {
+      .sc-log-item.mock { color: #fbbf24; }
+    }
+    .sc-term {
+      background: #0d1117;
+      color: #e6edf3;
+      height: 360px;
+      overflow-y: auto;
+      padding: 1rem 1.15rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .ansi-bold { font-weight: 700; }
+    .ansi-dim { opacity: 0.68; }
+    .ansi-fg-32 { color: #3fb950; }
+    .ansi-fg-34 { color: #58a6ff; }
+    .ansi-fg-37 { color: #c9d1d9; }
+    .sc-hidden { display: none; }
+    .sc-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.6rem 1.15rem;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .sc-bar input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
   </style>
 </head>
 <body>
@@ -175,6 +342,57 @@
       <pre class="install-box"><code>uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 lu --help</code></pre>
     </header>
+
+    <section id="e2e-demo" style="margin-top: 1.5rem;">
+      <h2>See it run: a full batch app off the mainframe</h2>
+      <p style="color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem;">
+        Real GnuCOBOL 3.2 execution of <code>examples/mock/appflow</code> (<code>NITEXT</code> &rarr; <code>DAYRPT</code>) with DB2, <code>CALL</code>, and stub mocks &mdash; captured with <code>lu mock app run --record --trace</code>.
+      </p>
+      <div class="showcase">
+        <div class="showcase-head">
+          <div class="showcase-tabs">
+            <button id="sc-tab-stack" class="sc-tab active" type="button">Live Stack Trace</button>
+            <button id="sc-tab-term" class="sc-tab" type="button">Recorded Terminal</button>
+          </div>
+          <div id="sc-stack-controls" class="sc-controls">
+            <button id="sc-prog-custext" class="sc-btn primary" type="button">CUSTEXT</button>
+            <button id="sc-prog-custrpt" class="sc-btn" type="button">CUSTRPT</button>
+            <button id="sc-stack-play" class="sc-btn primary" type="button">Pause</button>
+            <button id="sc-stack-prev" class="sc-btn" type="button">&lsaquo; Step</button>
+            <button id="sc-stack-next" class="sc-btn" type="button">Step &rsaquo;</button>
+          </div>
+          <div id="sc-term-controls" class="sc-controls sc-hidden">
+            <button id="sc-term-play" class="sc-btn primary" type="button">Play</button>
+            <button id="sc-term-restart" class="sc-btn" type="button">Restart</button>
+            <button data-speed="1" class="sc-btn primary sc-speed" type="button">1x</button>
+            <button data-speed="2" class="sc-btn sc-speed" type="button">2x</button>
+            <button data-speed="4" class="sc-btn sc-speed" type="button">4x</button>
+          </div>
+        </div>
+
+        <!-- Panel 1: Live Stack Trace -->
+        <div id="sc-panel-stack">
+          <div id="sc-frames" class="sc-meta"></div>
+          <div class="sc-split">
+            <div id="sc-source" class="sc-pane"></div>
+            <div id="sc-log" class="sc-pane"></div>
+          </div>
+          <div class="sc-bar">
+            <input id="sc-stack-scrub" type="range" min="0" max="61" value="0" />
+            <span id="sc-stack-readout" style="font-family: ui-monospace, monospace;">Step 1 / 62</span>
+          </div>
+        </div>
+
+        <!-- Panel 2: Recorded Terminal -->
+        <div id="sc-panel-term" class="sc-hidden">
+          <div id="sc-term" class="sc-term"></div>
+          <div class="sc-bar">
+            <input id="sc-term-scrub" type="range" min="0" max="1000" value="0" />
+            <span id="sc-term-readout" style="font-family: ui-monospace, monospace;">00:00 / 00:26</span>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section>
       <h2>What Lucille does</h2>
@@ -232,5 +450,223 @@ lu --help</code></pre>
       </div>
     </footer>
   </div>
+  <script>
+    (function () {
+      const TRACE_BUNDLE = {"CUSTEXT": {"job": "NITEXT", "step": "EXTRACT", "src": ["       IDENTIFICATION DIVISION.", "       PROGRAM-ID. CUSTEXT.", "      * NITEXT step EXTRACT: copies the customers whose balance is over", "      * the limit kept in DB2 to CUSTOUT, after asking RISKCHK (a", "      * program with no source here) whether to hold each one.", "       ENVIRONMENT DIVISION.", "       INPUT-OUTPUT SECTION.", "       FILE-CONTROL.", "           SELECT CUST-IN ASSIGN TO CUSTIN", "               ORGANIZATION IS SEQUENTIAL", "               FILE STATUS IS WS-IN-STATUS.", "           SELECT CUST-OUT ASSIGN TO UT-S-CUSTOUT", "               ORGANIZATION IS SEQUENTIAL.", "       DATA DIVISION.", "       FILE SECTION.", "       FD  CUST-IN", "           RECORDING MODE IS F.", "       01  CUST-IN-REC.", "           05  CI-ID              PIC 9(5).", "           05  CI-NAME            PIC X(10).", "           05  CI-BALANCE         PIC 9(5).", "       FD  CUST-OUT", "           RECORDING MODE IS F.", "       01  CUST-OUT-REC           PIC X(20).", "       WORKING-STORAGE SECTION.", "           EXEC SQL INCLUDE SQLCA END-EXEC.", "       01  WS-IN-STATUS           PIC XX VALUE \"00\".", "       01  WS-EOF                 PIC X VALUE \"N\".", "       01  WS-LIMIT               PIC 9(5) VALUE 0.", "       01  WS-HOLD                PIC X VALUE \"N\".", "       01  WS-KEPT                PIC 9(5) VALUE 0.", "       PROCEDURE DIVISION.", "       MAIN-PARA.", "           EXEC SQL", "               SELECT LIMIT_AMT", "                 INTO :WS-LIMIT", "                 FROM CUST_LIMITS", "                WHERE REGION = 'ALL'", "           END-EXEC", "           IF SQLCODE NOT = 0", "               MOVE 16 TO RETURN-CODE", "               GOBACK", "           END-IF", "           OPEN INPUT CUST-IN", "           IF WS-IN-STATUS NOT = \"00\"", "               MOVE 12 TO RETURN-CODE", "               GOBACK", "           END-IF", "           OPEN OUTPUT CUST-OUT", "           PERFORM READ-PARA", "           PERFORM UNTIL WS-EOF = \"Y\"", "               IF CI-BALANCE > WS-LIMIT", "                   CALL \"RISKCHK\" USING BY CONTENT CI-ID", "                                         BY REFERENCE WS-HOLD", "                   IF WS-HOLD NOT = \"Y\"", "                       MOVE CUST-IN-REC TO CUST-OUT-REC", "                       WRITE CUST-OUT-REC", "                       ADD 1 TO WS-KEPT", "                   END-IF", "               END-IF", "               PERFORM READ-PARA", "           END-PERFORM", "           CLOSE CUST-IN CUST-OUT", "           IF WS-KEPT = 0", "               MOVE 4 TO RETURN-CODE", "           END-IF", "           GOBACK.", "       READ-PARA.", "           READ CUST-IN", "               AT END MOVE \"Y\" TO WS-EOF", "           END-READ."], "trace": [{"line": 33, "paragraph": "MAIN-PARA"}, {"line": 34, "statement": "EXEC", "spliced": true}, {"line": 40, "statement": "IF"}, {"line": 44, "statement": "OPEN"}, {"line": 45, "statement": "IF"}, {"line": 49, "statement": "OPEN"}, {"line": 50, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "PERFORM"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 56, "statement": "MOVE"}, {"line": 57, "statement": "WRITE"}, {"line": 58, "statement": "ADD"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 56, "statement": "MOVE"}, {"line": 57, "statement": "WRITE"}, {"line": 58, "statement": "ADD"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 56, "statement": "MOVE"}, {"line": 57, "statement": "WRITE"}, {"line": 58, "statement": "ADD"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 70, "statement": "MOVE"}, {"line": 51, "statement": "UNTIL"}, {"line": 63, "statement": "CLOSE"}, {"line": 64, "statement": "IF"}, {"line": 67, "statement": "GOBACK", "spliced": true}]}, "CUSTRPT": {"job": "DAYRPT", "step": "REPORT", "src": ["       IDENTIFICATION DIVISION.", "       PROGRAM-ID. CUSTRPT.", "      * DAYRPT step REPORT: one report line per customer, then a total.", "       ENVIRONMENT DIVISION.", "       INPUT-OUTPUT SECTION.", "       FILE-CONTROL.", "           SELECT RPT-IN ASSIGN TO RPTIN.", "           SELECT RPT-OUT ASSIGN TO RPTOUT.", "       DATA DIVISION.", "       FILE SECTION.", "       FD  RPT-IN.", "       01  RPT-IN-REC.", "           05  RI-ID              PIC 9(5).", "           05  RI-NAME            PIC X(10).", "           05  RI-BALANCE         PIC 9(5).", "       FD  RPT-OUT.", "       01  RPT-LINE               PIC X(40).", "       WORKING-STORAGE SECTION.", "       01  WS-EOF                 PIC X VALUE \"N\".", "       01  WS-TOTAL               PIC 9(7) VALUE 0.", "       01  WS-DETAIL.", "           05  WD-ID              PIC 9(5).", "           05  FILLER             PIC X VALUE SPACE.", "           05  WD-NAME            PIC X(10).", "           05  FILLER             PIC X VALUE SPACE.", "           05  WD-BALANCE         PIC ZZ,ZZ9.", "           05  FILLER             PIC X(17) VALUE SPACES.", "       01  WS-TOTAL-LINE.", "           05  FILLER             PIC X(6) VALUE \"TOTAL \".", "           05  WT-TOTAL           PIC Z,ZZZ,ZZ9.", "           05  FILLER             PIC X(25) VALUE SPACES.", "       PROCEDURE DIVISION.", "       MAIN-PARA.", "           OPEN INPUT RPT-IN OUTPUT RPT-OUT", "           PERFORM UNTIL WS-EOF = \"Y\"", "               READ RPT-IN", "                   AT END MOVE \"Y\" TO WS-EOF", "                   NOT AT END PERFORM DETAIL-PARA", "               END-READ", "           END-PERFORM", "           MOVE WS-TOTAL TO WT-TOTAL", "           WRITE RPT-LINE FROM WS-TOTAL-LINE", "           CLOSE RPT-IN RPT-OUT", "           GOBACK.", "       DETAIL-PARA.", "           MOVE RI-ID TO WD-ID", "           MOVE RI-NAME TO WD-NAME", "           MOVE RI-BALANCE TO WD-BALANCE", "           ADD RI-BALANCE TO WS-TOTAL", "           WRITE RPT-LINE FROM WS-DETAIL."], "trace": [{"line": 33, "paragraph": "MAIN-PARA"}, {"line": 34, "statement": "OPEN"}, {"line": 35, "statement": "PERFORM"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 38, "statement": "PERFORM"}, {"line": 45, "paragraph": "DETAIL-PARA"}, {"line": 46, "statement": "MOVE"}, {"line": 47, "statement": "MOVE"}, {"line": 48, "statement": "MOVE"}, {"line": 49, "statement": "ADD"}, {"line": 50, "statement": "WRITE"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 38, "statement": "PERFORM"}, {"line": 45, "paragraph": "DETAIL-PARA"}, {"line": 46, "statement": "MOVE"}, {"line": 47, "statement": "MOVE"}, {"line": 48, "statement": "MOVE"}, {"line": 49, "statement": "ADD"}, {"line": 50, "statement": "WRITE"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 38, "statement": "PERFORM"}, {"line": 45, "paragraph": "DETAIL-PARA"}, {"line": 46, "statement": "MOVE"}, {"line": 47, "statement": "MOVE"}, {"line": 48, "statement": "MOVE"}, {"line": 49, "statement": "ADD"}, {"line": 50, "statement": "WRITE"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 37, "statement": "MOVE"}, {"line": 35, "statement": "UNTIL"}, {"line": 41, "statement": "MOVE"}, {"line": 42, "statement": "WRITE"}, {"line": 43, "statement": "CLOSE"}, {"line": 44, "statement": "GOBACK", "spliced": true}]}};
+      const TERM_EVENTS = [[0.0, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 1: Discover batch jobs and entry points\u001b[0m\r\n"], [0.35, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu entry-points --repo .\r\n"], [1.5, "o", "batch_job         DAYRPT     CUSTRPT  (jcl/DAYRPT.jcl)\r\nbatch_job         NITEXT     CUSTEXT, VENDLOAD  (jcl/NITEXT.jcl)\r\n2 entry points: batch_job 2\r\n"], [2.2, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 2: Compile COBOL, inject DB2/CALL mocks & stubs, record outputs & trace\u001b[0m\r\n"], [2.6, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu mock app run app.toml --record --trace trace\r\n"], [4.8, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: recorded (2 jobs: 2 recorded)\r\n  job NITEXT    recorded   2/2 steps ran, 1 stubbed\r\n  job DAYRPT    recorded   4/4 steps ran\r\n  execution path: trace/path.md (2 COBOL steps traced; steps: path.json beside it)\r\n  lines that ran, on the source: trace/index.html\r\n"], [5.8, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 3: Inspect the recorded output dataset (PROD.CUST.REPORT)\u001b[0m\r\n"], [6.2, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ fold -w 40 app/expected/DAYRPT/PROD.CUST.REPORT\r\n"], [6.4, "o", "00006 ANNA          101                 \r\n00005 MIKE          500                 \r\n00002 ZOE           250                 \r\nTOTAL       851                         \r\n"], [7.4, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 4: Replay without --record to verify deterministic match\u001b[0m\r\n"], [7.8, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu mock app run app.toml\r\n"], [9.6, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: passed (2 jobs: 2 passed)\r\n  job NITEXT    passed     2/2 steps ran, 1 stubbed\r\n  job DAYRPT    passed     4/4 steps ran\r\n"], [10.6, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Simulate DB2 returning limit=200 instead of 100: Lucille pinpoints the diff\u001b[0m\r\n"], [11.0, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ sed -i 's/MOVE 100 TO WS-LIMIT/MOVE 200 TO WS-LIMIT/' app.toml && lu mock app run app.toml\r\n"], [13.0, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: failed (2 jobs: 2 failed)\r\n  job NITEXT    failed     2/2 steps ran, 1 stubbed\r\n      dataset PROD.CUST.HIGH: differs -- expected 3 record(s), got 2\r\n  job DAYRPT    failed     4/4 steps ran\r\n      dataset PROD.CUST.REPORT: differs -- record 1 differs: expected \"00006 ANNA          101                 \", got \"00005 MIKE          500                 \"\r\n  first job that did not pass: NITEXT\r\n\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ "]];
+      const TERM_DUR = 13.0;
+
+      // Tab switching
+      const tabStack = document.getElementById("sc-tab-stack");
+      const tabTerm = document.getElementById("sc-tab-term");
+      const panelStack = document.getElementById("sc-panel-stack");
+      const panelTerm = document.getElementById("sc-panel-term");
+      const ctrlStack = document.getElementById("sc-stack-controls");
+      const ctrlTerm = document.getElementById("sc-term-controls");
+
+      tabStack.addEventListener("click", () => {
+        tabStack.classList.add("active"); tabTerm.classList.remove("active");
+        panelStack.classList.remove("sc-hidden"); panelTerm.classList.add("sc-hidden");
+        ctrlStack.classList.remove("sc-hidden"); ctrlTerm.classList.add("sc-hidden");
+        pauseTerm();
+      });
+      tabTerm.addEventListener("click", () => {
+        tabTerm.classList.add("active"); tabStack.classList.remove("active");
+        panelTerm.classList.remove("sc-hidden"); panelStack.classList.add("sc-hidden");
+        ctrlTerm.classList.remove("sc-hidden"); ctrlStack.classList.add("sc-hidden");
+        stopStack();
+        if (termTime === 0) playTerm();
+      });
+
+      // Stack Trace Player
+      let activeProg = "CUSTEXT";
+      let stackIdx = 0;
+      let stackTimer = null;
+      const framesEl = document.getElementById("sc-frames");
+      const sourceEl = document.getElementById("sc-source");
+      const logEl = document.getElementById("sc-log");
+      const stackScrub = document.getElementById("sc-stack-scrub");
+      const stackReadout = document.getElementById("sc-stack-readout");
+      const stackPlayBtn = document.getElementById("sc-stack-play");
+      const btnCustext = document.getElementById("sc-prog-custext");
+      const btnCustrpt = document.getElementById("sc-prog-custrpt");
+
+      function computeFrames(progKey, idx) {
+        const data = TRACE_BUNDLE[progKey];
+        const trace = data.trace;
+        const frames = ["APP: appflow", "JOB: " + data.job, "STEP: " + data.step + " (" + progKey + ")"];
+        let curPara = null, caller = null;
+        for (let i = 0; i <= idx; i++) {
+          const ev = trace[i];
+          if (ev.paragraph) {
+            if (ev.paragraph === "MAIN-PARA") { curPara = "MAIN-PARA"; caller = null; }
+            else { caller = "MAIN-PARA"; curPara = ev.paragraph; }
+          } else if (curPara && curPara !== "MAIN-PARA" && ((progKey === "CUSTEXT" && ev.line < 65) || (progKey === "CUSTRPT" && ev.line < 45))) {
+            curPara = "MAIN-PARA"; caller = null;
+          }
+        }
+        if (caller) frames.push("PARA: " + caller);
+        if (curPara) frames.push("PARA: " + curPara);
+        const cur = trace[idx];
+        if (cur.spliced) {
+          if (cur.statement === "EXEC") frames.push('MOCK: SQL "SELECT" (CUST_LIMITS)');
+          else if (cur.statement === "CALL") frames.push('MOCK: CALL "RISKCHK"');
+          else if (cur.statement === "GOBACK") frames.push("RETURN: GOBACK (RC=0)");
+        } else if (cur.statement) {
+          frames.push("STMT: " + cur.statement + " (L" + cur.line + ")");
+        }
+        return frames;
+      }
+
+      function renderStack(idx) {
+        const data = TRACE_BUNDLE[activeProg];
+        const trace = data.trace;
+        stackIdx = Math.max(0, Math.min(idx, trace.length - 1));
+        stackScrub.max = trace.length - 1;
+        stackScrub.value = stackIdx;
+        stackReadout.textContent = "Step " + (stackIdx + 1) + " / " + trace.length;
+
+        const frames = computeFrames(activeProg, stackIdx);
+        framesEl.innerHTML = frames.map((f, i) => {
+          const cls = f.startsWith("MOCK:") ? "sc-frame mock" : (i === frames.length - 1 ? "sc-frame cur" : "sc-frame");
+          return (i > 0 ? '<span style="color:var(--muted)">&rsaquo;</span>' : '') + '<span class="' + cls + '">' + f + '</span>';
+        }).join("");
+
+        const hits = {};
+        for (let i = 0; i <= stackIdx; i++) hits[trace[i].line] = (hits[trace[i].line] || 0) + 1;
+        const activeLine = trace[stackIdx].line;
+        const isMock = Boolean(trace[stackIdx].spliced);
+
+        let activeEl = null;
+        sourceEl.innerHTML = "";
+        data.src.forEach((txt, i) => {
+          const ln = i + 1;
+          const cnt = hits[ln] || 0;
+          const row = document.createElement("div");
+          row.className = "sc-line" + (ln === activeLine ? (isMock ? " mock-active" : " active") : (cnt ? " hit" : ""));
+          const esc = txt.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          row.innerHTML = '<span class="sc-ln">' + ln + '</span><span class="sc-cnt">' + (cnt ? cnt + "x" : "") + '</span><span>' + esc + '</span>';
+          sourceEl.appendChild(row);
+          if (ln === activeLine) activeEl = row;
+        });
+        if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+
+        logEl.innerHTML = "";
+        for (let i = 0; i <= stackIdx; i++) {
+          const ev = trace[i];
+          const item = document.createElement("div");
+          item.className = "sc-log-item" + (i === stackIdx ? " cur" : (ev.spliced ? " mock" : ""));
+          const label = ev.paragraph ? "ENTER " + ev.paragraph : (ev.spliced ? ev.statement + " [SPLICED MOCK]" : ev.statement);
+          item.textContent = "#" + String(i + 1).padStart(2, "0") + " L" + String(ev.line).padStart(2, "0") + " " + label;
+          logEl.appendChild(item);
+        }
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function stopStack() {
+        if (stackTimer) { clearInterval(stackTimer); stackTimer = null; }
+        stackPlayBtn.textContent = "Play";
+      }
+      function playStack() {
+        stopStack();
+        stackPlayBtn.textContent = "Pause";
+        stackTimer = setInterval(() => {
+          if (stackIdx >= TRACE_BUNDLE[activeProg].trace.length - 1) {
+            stackIdx = 0;
+            renderStack(0);
+          } else {
+            renderStack(stackIdx + 1);
+          }
+        }, 380);
+      }
+
+      stackPlayBtn.addEventListener("click", () => (stackTimer ? stopStack() : playStack()));
+      document.getElementById("sc-stack-prev").addEventListener("click", () => { stopStack(); renderStack(stackIdx - 1); });
+      document.getElementById("sc-stack-next").addEventListener("click", () => { stopStack(); renderStack(stackIdx + 1); });
+      stackScrub.addEventListener("input", () => { stopStack(); renderStack(Number(stackScrub.value)); });
+      btnCustext.addEventListener("click", () => {
+        activeProg = "CUSTEXT"; btnCustext.classList.add("primary"); btnCustrpt.classList.remove("primary");
+        renderStack(0);
+      });
+      btnCustrpt.addEventListener("click", () => {
+        activeProg = "CUSTRPT"; btnCustrpt.classList.add("primary"); btnCustext.classList.remove("primary");
+        renderStack(0);
+      });
+
+      // Recorded Terminal Player
+      const termEl = document.getElementById("sc-term");
+      const termScrub = document.getElementById("sc-term-scrub");
+      const termReadout = document.getElementById("sc-term-readout");
+      const termPlayBtn = document.getElementById("sc-term-play");
+      let termTime = 0, termPlaying = false, termSpeed = 1, termRaf = null, termLast = null;
+
+      function ansiHtml(text) {
+        const clean = text.replace(/\r\n/g, "\n").replace(/\r/g, "");
+        let out = "", i = 0, bold = false, dim = false, fg = "", open = false;
+        while (i < clean.length) {
+          if (clean[i] === "\x1b" && clean[i + 1] === "[") {
+            const m = clean.slice(i + 2).match(/^([0-9;]*)m/);
+            if (m) {
+              if (open) { out += "</span>"; open = false; }
+              const codes = m[1].split(";").filter(Boolean);
+              if (!codes.length || codes.includes("0")) { bold = false; dim = false; fg = ""; }
+              else codes.forEach((c) => { if (c === "1") bold = true; else if (c === "2") dim = true; else if (c === "32" || c === "34" || c === "37") fg = c; });
+              const cls = []; if (bold) cls.push("ansi-bold"); if (dim) cls.push("ansi-dim"); if (fg) cls.push("ansi-fg-" + fg);
+              if (cls.length) { out += '<span class="' + cls.join(" ") + '">'; open = true; }
+              i += 2 + m[0].length; continue;
+            }
+          }
+          const ch = clean[i++];
+          out += ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch;
+        }
+        if (open) out += "</span>";
+        return out;
+      }
+
+      function renderTerm(t) {
+        termTime = Math.max(0, Math.min(t, TERM_DUR));
+        let raw = "";
+        for (const ev of TERM_EVENTS) { if (ev[0] <= termTime) raw += ev[2]; else break; }
+        termEl.innerHTML = ansiHtml(raw);
+        termEl.scrollTop = termEl.scrollHeight;
+        termScrub.value = Math.round((termTime / TERM_DUR) * 1000);
+        termReadout.textContent = "00:" + String(Math.floor(termTime)).padStart(2, "0") + " / 00:" + String(Math.floor(TERM_DUR)).padStart(2, "0");
+      }
+
+      function tickTerm(now) {
+        if (!termPlaying) return;
+        if (termLast !== null) {
+          termTime += ((now - termLast) / 1000) * termSpeed;
+          if (termTime >= TERM_DUR) { termTime = TERM_DUR; termPlaying = false; termPlayBtn.textContent = "Play"; }
+          renderTerm(termTime);
+        }
+        termLast = now;
+        if (termPlaying) termRaf = requestAnimationFrame(tickTerm);
+      }
+      function playTerm() {
+        if (termTime >= TERM_DUR) termTime = 0;
+        termPlaying = true; termLast = null; termPlayBtn.textContent = "Pause";
+        termRaf = requestAnimationFrame(tickTerm);
+      }
+      function pauseTerm() {
+        termPlaying = false; if (termRaf) cancelAnimationFrame(termRaf);
+        termPlayBtn.textContent = "Play";
+      }
+
+      termPlayBtn.addEventListener("click", () => (termPlaying ? pauseTerm() : playTerm()));
+      document.getElementById("sc-term-restart").addEventListener("click", () => { renderTerm(0); playTerm(); });
+      termScrub.addEventListener("input", () => { pauseTerm(); renderTerm((termScrub.value / 1000) * TERM_DUR); });
+      document.querySelectorAll(".sc-speed").forEach((b) => {
+        b.addEventListener("click", () => {
+          termSpeed = Number(b.dataset.speed);
+          document.querySelectorAll(".sc-speed").forEach((x) => x.classList.toggle("primary", x === b));
+        });
+      });
+
+      renderStack(0);
+      playStack();
+      renderTerm(0);
+    })();
+  </script>
 </body>
 </html>
