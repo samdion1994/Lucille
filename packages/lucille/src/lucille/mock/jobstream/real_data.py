@@ -11,8 +11,11 @@ ASCII text, byte for byte through code page 037, the way a file transfer
 does: its fixed-length records stay fixed-length, and a signed DISPLAY
 field then ends in `{`, A to I, `}` or J to R (run with `signs =
 "mainframe"`, `jobstream.signs`). Only characters convert that way: a
-record with packed or binary fields comes out wrong, and the map says so
-in a note for every converted file so it is not taken on trust.
+record with packed or binary fields would come out wrong. A file that
+holds bytes no character has (`holds_binary`) is therefore not used: the
+dataset keeps its generated records and the map names the file in a note.
+A packed or binary field whose bytes all happen to be characters cannot
+be told from text, so the map still names every converted file.
 """
 
 from __future__ import annotations
@@ -26,9 +29,30 @@ FROM_FILE = "file"
 _EBCDIC = "cp037"
 
 
+#: What `copy_real_input` did with a file.
+COPIED = "copied"
+CONVERTED = "converted"
+REFUSED = "refused"
+
+
+def is_ebcdic(data: bytes) -> bool:
+    return bool(data) and is_ebcdic_codec(detect_encoding(data))
+
+
+def holds_binary(data: bytes) -> bool:
+    """Whether EBCDIC `data` holds a byte that is no character: a control
+    code other than X'00' (LOW-VALUES padding is common in text records).
+    Packed and binary fields are made of such bytes (`X'012C'`, a
+    halfword count), and converting them as characters changes them."""
+    return any(
+        0 < ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F
+        for char in set(data.decode(_EBCDIC))
+    )
+
+
 def as_ascii(data: bytes) -> tuple[bytes, bool]:
     """(`data` as the run reads it, whether it was converted from EBCDIC)."""
-    if not data or not is_ebcdic_codec(detect_encoding(data)):
+    if not is_ebcdic(data):
         return data, False
     return data.decode(_EBCDIC).encode("latin-1", errors="replace"), True
 
@@ -46,10 +70,14 @@ def find_data_file(folders: list[Path], dataset: str) -> Path | None:
     return None
 
 
-def copy_real_input(source: Path, inputs: Path, dataset: str) -> bool:
-    """Write `source` into the inputs folder as `dataset`; whether it was
-    converted from EBCDIC."""
-    data, converted = as_ascii(source.read_bytes())
+def copy_real_input(source: Path, inputs: Path, dataset: str) -> str:
+    """Write `source` into the inputs folder as `dataset`: `COPIED` as it
+    is, `CONVERTED` from EBCDIC, or `REFUSED` (nothing written) when it is
+    EBCDIC with packed or binary fields (`holds_binary`)."""
+    raw = source.read_bytes()
+    if is_ebcdic(raw) and holds_binary(raw):
+        return REFUSED
+    data, converted = as_ascii(raw)
     inputs.mkdir(parents=True, exist_ok=True)
     (inputs / dataset).write_bytes(data)
-    return converted
+    return CONVERTED if converted else COPIED

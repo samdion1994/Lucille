@@ -114,6 +114,12 @@ def _program_section(step: dict[str, Any], trace: dict[str, Any]) -> list[str]:
             "",
             f"The source with the lines that ran marked: [{step['source']}]({step['source']}).",
         ]
+    for called in step.get("called") or []:
+        out += [
+            "",
+            f"It calls {called.get('program')} for real:"
+            f" [{called.get('source')}]({called.get('source')}).",
+        ]
     if start:
         out += ["", "Start: " + " > ".join(squash(start))]
     if loop:

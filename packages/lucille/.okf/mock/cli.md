@@ -3,7 +3,7 @@ type: Module
 title: CLI
 description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
-timestamp: 2026-11-29T20:00:00Z
+timestamp: 2026-11-30T09:00:00Z
 ---
 
 # Overview
@@ -2314,13 +2314,24 @@ they are. It also writes the source pages (`jobstream/source_view.py`):
 `DIR/<JOB>/<STEP>.<PROGRAM>.html` is the program's source (`trace.programFile`,
 split with `split_source_lines`) with each line marked from the step's two
 files, the way a coverage report shows it: `ran` with its count (trace entries
-on that line; entries with a `file` belong to a called program and are left
-out, their lines are not that program's own), `miss` (the coverage file's
+on that line; an entry with a `program` ran on that line of a program called
+for real and counts on that program's page; one with a `file` only is a
+copybook's and is left out), `miss` (the coverage file's
 `statements.uncovered`), `part` (a line that ran holding a decision with an
 outcome not covered; each outcome's count is printed after the line), and
-unmarked otherwise. A multi-line statement is marked on its first line; the
-harness's `UT-ORIGINAL-ENTRY` paragraph is not listed; a called program gets a
-totals line, no page; a step whose source cannot be read gets no page. Each
+unmarked otherwise. The lines that continue a marked statement take its mark
+(`_continued`: fixed format, up to the next marked line, a line starting with
+a verb or a phrase word of `_STARTERS` or `END-`, area A, or a period); the
+harness's `UT-ORIGINAL-ENTRY` paragraph is not listed; a program called for
+real gets a page of its own, `DIR/<JOB>/<STEP>.<PROGRAM>.<CALLED>.html`, from
+its entry in the coverage file (`programs[1:]`, `programFile`) and its trace
+entries, named in `path.json` as the step's `called` list and linked from the
+step's page, the index and `path.md`; a step whose source cannot be read gets
+no page. The trace places a called program's statements itself:
+`format_trace_json(called=)` (`run._called_line_maps`: PROGRAM-ID to its
+source file name and its instrumented-to-source line map) writes such an entry
+with `file`, `line` and `program`; before, those entries were read against the
+program under test's own line map and named a copybook and a wrong line. Each
 step with a page names it in `path.json` as `source`, `path.md` links it, and
 `DIR/index.html` lists every step with the links (the console names it:
 `runner.source_view_of`). The pages are self-contained (inline CSS, light and
@@ -2451,7 +2462,12 @@ DELETE / DEFINE a KSDS and REPRO a sequential file into it): an `IDCAMS`
 step runs `jobstream/idcams.py` (`Idcams` over `runner._StepCatalog`):
 DELETE (8 when not cataloged; AIX / PATH / GDG names hold no records), DEFINE
 CLUSTER (KSDS / ESDS / RRDS, KEYS, RECORDSIZE; 12 when cataloged), DEFINE
-GDG / AIX / PATH / NONVSAM and BLDINDEX as no-ops, REPRO INFILE / INDATASET to
+GDG / NONVSAM and BLDINDEX as no-ops, DEFINE ALTERNATEINDEX (NAME, RELATE)
+and DEFINE PATH (NAME, PATHENTRY) recorded as names for the base cluster
+(`Idcams._relate` -> `_StepCatalog.relate` -> `JobRun.paths`, carried job to
+job as `path_of` in the layouts file; `JobRun.base_of` follows them when a
+COBOL step reads or writes through the name, unless a file of that very name
+exists; no index is built, the program's own keys order the records), REPRO INFILE / INDATASET to
 OUTFILE / OUTDATASET (into an empty KSDS loaded in input order, a key not
 above the last one rejected with 8 and ERRORLIMIT reached a gap; into a
 non-empty KSDS merged in key order, a duplicate key dropped with 8 unless
@@ -2490,8 +2506,17 @@ records are staged as fixed records of the program's record length
 (dsl.md, `USE REAL FILE` of an INDEXED file), and the whole file written
 back (`holds_existing`). A utility's SYSIN may be a dataset (a PDS member
 such as `X.CNTL(REPROCT)`, `_control_lines`); SORT replaces SYMNAMES symbols
-(`apply_symnames`) and does `OUTREC FIELDS=` / `BUILD=` (`outrec_plan`;
-`sort_data(out_length=)` fits the built records to SORTOUT's LRECL). A CH
+(`apply_symnames`: a field `NAME,p,l[,f]` and a character constant
+`NAME,C'text'`) and does `OUTREC FIELDS=` / `BUILD=` (`outrec_plan`;
+`sort_data(out_length=)` fits the built records to SORTOUT's LRECL; a field
+may carry its format, `p,l,ZD`, as a symbol gives it, and a ZD field an
+`EDIT=(pattern)` of `T`, `I` and literal characters, `_edited`; a sign `S` is
+a gap). `INCLUDE COND=(...)` and `OMIT COND=(...)` (`include_plan`) select the
+records before the sort: comparisons `p,l,f,OP,operand` (CH, ZD, BI; EQ NE GT
+GE LT LE; a `C'...'` constant, a number or another field) joined by AND and
+OR, AND first; a nested group, another format, COND=ALL, or a record limit
+(SKIPREC, STOPAFT) beside it is a gap. `check_sort` is what `app init` asks
+before it decides to stub a SORT step. A CH
 key (SORT or MERGE) is compared by each byte's EBCDIC value (code page 037,
 `_EBCDIC_ORDER`), as DFSORT on z/OS compares it: blank and specials, lower
 case, upper case, then digits (#535); the records themselves are not
@@ -2553,12 +2578,20 @@ IFILE / IDS / DS included, a FILE or INFILE through its DD; each name in
 LISTCAT ENTRIES (ENT, `LISTC`) a read, so the job that makes the entry runs
 first, a generic name skipped, and so is a name the same job writes
 (`_without_own_listings`: the create-if-missing idiom LISTCAT, IF LASTCC NE
-0 THEN DEFINE, REPRO makes the entry itself); DEFINE CLUSTER a write, DELETE a deleting read,
+0 THEN DEFINE, REPRO makes the entry itself); DEFINE CLUSTER a write, DEFINE
+ALTERNATEINDEX / PATH a write of its NAME (so it is no outside input),
+BLDINDEX INDATASET a read, DELETE a deleting read (not of an alternate index
+or a path),
 a SYSIN dataset a read), not its DDs, and it is never stubbed; a SORT whose SYSIN or SYMNAMES
 is a control-library member is not stubbed when the member is under the root.
-An outside input `X(MEMBER)` with exactly one file named MEMBER under the
-root that is not a program, copybook or JCL (`ctl/REPROCT.ctl`) is copied
-into the inputs folder (`_member_inputs`, `generate = "member"`).
+An outside input `X(MEMBER)` with a file named MEMBER under the root that is
+not a program, copybook or JCL (`ctl/REPROCT.ctl`) is copied into the inputs
+folder (`_member_inputs`, `generate = "member"`); of several such files the
+one nearest the root, when it is alone at that depth (CardDemo keeps a second
+`REPROCT.ctl` in a sub-application). A folder given to `app init` (`--jcl`,
+`--src`, `--copybook-path`, `--proclib`, `--data`) is taken from the current
+folder when it exists there, else from under ROOT (`commands/app._given`;
+`app init app --jcl app/jcl` used to map `app/app/jcl`).
 `--order JOB,JOB,...` (repeatable) writes `[app] order`: `app run` runs those
 jobs in that order, a job named twice running twice, its second run's
 outputs under `expected/<JOB>.2/` and reported as `<JOB>.2` (the README
@@ -2583,9 +2616,9 @@ DISPLAY fields are read and written with the mainframe's sign characters.
 hands it to every job. `jobstream/signs.py` holds the two forms: an input the
 runner generates from a layout (`_generate_input`) is rewritten to the
 mainframe's form (`to_mainframe`, the overpunched sign bytes of
-`RealFilePlan.specs`: zoned, signed, not SIGN SEPARATE). Not rewritten: the
-scenario inputs and probes `app init` writes, which stay in GnuCOBOL's form (a
-negative generated amount then reads as positive). A SORT's ZD key
+`RealFilePlan.specs`: zoned, signed, not SIGN SEPARATE), and so are the
+scenario inputs and probes `app init` writes (`datasets.program_files(signs=)`,
+with the plans `plan_real_files` gives for the program). A SORT's ZD key
 (`utilities._zoned`) reads both forms in either mode.
 
 `app init --data DIR` (repeatable; `jobstream/real_data.py`, `app._real_inputs`):
@@ -2593,16 +2626,30 @@ each outside dataset with no file in the inputs folder and a file of its name
 (without case) in a DIR is copied into the inputs folder, `generate = "file"`;
 it runs before the scenario inputs, which skip a dataset that has a file. A
 file `detect_encoding` calls EBCDIC is decoded through cp037 to ASCII bytes,
-and one note names every converted file: only text converts, so a record with
-packed or binary fields comes out wrong. Such a file has no newlines and no
-LRECL. `JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that
+and one note names every converted file: only text converts. An EBCDIC file
+holding a byte that is no character (`real_data.holds_binary`: a control code
+other than X'00') has packed or binary fields, is not copied (`REFUSED`), and
+a second note names it; its dataset keeps generated records. A converted file
+has no newlines and no LRECL. `JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that
 is a whole number of the reader's records, in the reader's record length and
 keeps that length for later readers: the reader is the program's INDEXED file
 (`_keyed_input`) or the cluster a REPRO loads (`Idcams._target_lrecl` sets
 `Catalog.input_lrecl` while the input is read). Anything else stays a gap
 ("record length unknown"); a fixed sequential program file already took the
-bytes as they are. Not done: an alternate-index path is not resolved to its
-base cluster (CardDemo's `CARDXREF.VSAM.AIX.PATH` is given a file of its own).
+bytes as they are.
+
+### The step's PARM and its return code (2026-11-30)
+
+A COBOL step's program gets the step's `PARM=` (`JobRun._parm`,
+`runner.parm_moves`): when its PROCEDURE DIVISION USING names one record
+whose first field is a halfword binary length (`entry_parameters.
+entry_parameter_fields`), `step_suite(parm=)` drops the generated MOVEs to
+that record's fields and sets the length to the text's length and the fields
+after it to the text, in order; a step with no PARM passes length 0. A record
+of any other shape keeps its generated values. The suite still reads the
+return code through `EXPECT RETURN-CODE TO BE 0`, and the step's log no longer
+shows a nonzero one as a failed case (`_log_with_return_code`: `[RC 4] step
+NAME`).
 
 ## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 

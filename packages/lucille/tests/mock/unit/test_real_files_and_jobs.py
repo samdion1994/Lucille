@@ -368,9 +368,7 @@ def test_unsupported_sort_statements_are_gaps():
     with pytest.raises(UtilityGap):
         sort_data(
             b"AAAA",
-            control_statements(
-                ["  SORT FIELDS=(1,2,CH,A)", "  INCLUDE COND=(1,1,CH,EQ,C'A')"]
-            ),
+            control_statements(["  SORT FIELDS=(1,2,CH,A)", "  SUM FIELDS=(3,2,ZD)"]),
             4,
         )
 

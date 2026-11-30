@@ -24,6 +24,7 @@ that z/OS would terminate raises `SortTerminated`.
 
 from __future__ import annotations
 
+import operator
 import re
 from collections.abc import Callable
 from typing import Any
@@ -355,8 +356,8 @@ def sort_plan(
     limits: dict[str, int] = {}
     for verb, rest in statements:
         operands = _operand_field(rest)
-        if verb in ("END", "OUTREC"):
-            continue  # OUTREC: `outrec_plan`
+        if verb in ("END", "OUTREC", "INCLUDE", "OMIT"):
+            continue  # `outrec_plan`, `include_plan`
         if verb == "OPTION":
             for word in _split_top_level(operands):
                 if word == "COPY":
@@ -471,25 +472,155 @@ def _ch_value(raw: bytes, position: int, length: int) -> bytes:
     return raw.translate(_EBCDIC_ORDER)
 
 
+def _field_value(record: bytes, position: int, length: int, form: str) -> Any:
+    """What a CH, ZD or BI field of `record` compares as."""
+    # A field past the end of a short (blank-stripped) line reads blanks.
+    raw = record[position - 1 : position - 1 + length].ljust(length, b" ")
+    if form == "ZD":
+        return _zoned(raw)
+    if form == "BI":
+        return int.from_bytes(raw, "big")
+    return _ch_value(raw, position, length)
+
+
 def _record_key(
     fields: list[tuple[int, int, str, str]],
 ) -> Callable[[bytes], tuple[Any, ...]]:
     def key(record: bytes) -> tuple[Any, ...]:
         parts: list[object] = []
         for position, length, form, order in fields:
-            # A key past the end of a short (blank-stripped) line reads blanks.
-            raw = record[position - 1 : position - 1 + length].ljust(length, b" ")
-            value: object
-            if form == "ZD":
-                value = _zoned(raw)
-            elif form == "BI":
-                value = int.from_bytes(raw, "big")
-            else:
-                value = _ch_value(raw, position, length)
+            value = _field_value(record, position, length, form)
             parts.append(_Descending(value) if order == "D" else value)
         return tuple(parts)
 
     return key
+
+
+# -- INCLUDE / OMIT ---------------------------------------------------------
+
+_COMPARE: dict[str, Callable[[Any, Any], bool]] = {
+    "EQ": operator.eq,
+    "NE": operator.ne,
+    "GT": operator.gt,
+    "GE": operator.ge,
+    "LT": operator.lt,
+    "LE": operator.le,
+}
+_FORMATS = ("CH", "ZD", "BI")
+_CONSTANT_RE = re.compile(r"C'((?:[^']|'')*)'", re.IGNORECASE)
+_Test = Callable[[bytes], bool]
+
+
+def _is_field(items: list[str], i: int) -> bool:
+    return (
+        i + 2 < len(items)
+        and items[i].isdigit()
+        and items[i + 1].isdigit()
+        and items[i + 2].upper() in _FORMATS
+    )
+
+
+def _comparison(items: list[str], i: int) -> tuple[_Test, int]:
+    """One ``p,l,f,OP,operand`` of a COND starting at `items[i]`, and the
+    index after it. The operand is a ``C'...'`` constant (a CH field), a
+    number (a ZD or BI field) or another field of the same format."""
+    shown = ",".join(items[i : i + 5])
+    if not _is_field(items, i) or i + 4 >= len(items):
+        raise UtilityGap(f"COND {shown} is not emulated")
+    position, length, form = int(items[i]), int(items[i + 1]), items[i + 2].upper()
+    compare = _COMPARE.get(items[i + 3].upper())
+    if compare is None:
+        raise UtilityGap(f"COND {shown} is not emulated")
+    other = items[i + 4]
+    constant = _CONSTANT_RE.fullmatch(other)
+    value: Any
+    if _is_field(items, i + 4) and items[i + 6].upper() == form:
+        at, size = int(other), int(items[i + 5])
+        return (
+            lambda record: compare(
+                _field_value(record, position, length, form),
+                _field_value(record, at, size, form),
+            ),
+            i + 7,
+        )
+    if constant is not None and form == "CH":
+        text = constant.group(1).replace("''", "'").encode("latin-1")
+        if len(text) > length:
+            raise UtilityGap(f"COND {shown}: the constant is longer than the field")
+        value = _ch_value(text.ljust(length, b" "), position, length)
+    elif re.fullmatch(r"[+-]?\d+", other) and form != "CH":
+        value = int(other)
+    else:
+        raise UtilityGap(f"COND {shown} is not emulated")
+    return (
+        lambda record: compare(_field_value(record, position, length, form), value),
+        i + 5,
+    )
+
+
+def _condition(items: list[str]) -> _Test:
+    """Comparisons joined by AND and OR (AND first), with no nesting."""
+    groups: list[list[_Test]] = [[]]
+    i = 0
+    while i < len(items):
+        test, i = _comparison(items, i)
+        groups[-1].append(test)
+        if i == len(items):
+            break
+        joiner = items[i].upper()
+        if joiner in ("OR", "|"):
+            groups.append([])
+        elif joiner not in ("AND", "&"):
+            raise UtilityGap(f"COND ...,{items[i]},... is not emulated")
+        i += 1
+        if i == len(items):
+            raise UtilityGap(f"COND ends with {joiner}")
+    return lambda record: any(all(test(record) for test in group) for group in groups)
+
+
+def include_plan(statements: list[tuple[str, str]]) -> _Test | None:
+    """Whether a record is kept by the ``INCLUDE COND=(...)`` or ``OMIT
+    COND=(...)`` statement, None without one.
+
+    Raises:
+        UtilityGap: A condition the emulation does not do (a nested group,
+            a format other than CH, ZD or BI, COND=ALL, FORMAT=).
+    """
+    found = [(verb, rest) for verb, rest in statements if verb in ("INCLUDE", "OMIT")]
+    if not found:
+        return None
+    if len(found) > 1:
+        raise UtilityGap("more than one INCLUDE or OMIT statement")
+    verb, rest = found[0]
+    operand = _operand_field(rest)
+    match = re.match(r"^COND=\((?P<items>.*)\)$", operand, re.IGNORECASE | re.DOTALL)
+    if match is None:
+        raise UtilityGap(f"{verb} {operand}".strip() + " is not emulated")
+    items = [item.strip() for item in _split_top_level(match.group("items"), ",")]
+    if any(item.startswith("(") for item in items):
+        raise UtilityGap(f"{verb} {operand}: a nested condition is not emulated")
+    test = _condition(items)
+    if verb == "OMIT":
+        return lambda record: not test(record)
+    return test
+
+
+def _selected(data: bytes, keep: _Test, record_length: int | None) -> bytes:
+    """The records of `data` an INCLUDE or OMIT keeps."""
+    return b"".join(
+        record
+        for record in split_records(data, record_length)
+        if keep(record[:-1] if record.endswith(b"\n") else record)
+    )
+
+
+def check_sort(statements: list[tuple[str, str]]) -> None:
+    """Raise `UtilityGap` for SORT control statements `sort_data` would not
+    do, without any data."""
+    _, skip, stop, _ = sort_plan(statements)
+    outrec_plan(statements)
+    if include_plan(statements) is not None and (skip or stop is not None):
+        raise UtilityGap("INCLUDE or OMIT with SKIPREC= or STOPAFT= is not emulated")
 
 
 def line_framed(data: bytes, record_length: int | None) -> bool:
@@ -602,8 +733,9 @@ def _replace_in_card(line: str, replace: Callable[[str], str], marked: bool) -> 
 
 def apply_symnames(lines: list[str], symnames: list[str]) -> list[str]:
     """*lines* with each DFSORT symbol a SYMNAMES DD defines (``NAME,p,l,f``,
-    ``NAME,p,l``) replaced by its position, length and format; comment lines
-    (``*``) and blank ones skipped. A symbol for a constant is a gap."""
+    ``NAME,p,l``) replaced by its position, length and format, and each one
+    for a character constant (``NAME,C'text'``) by the constant; comment
+    lines (``*``) and blank ones skipped. Any other symbol is a gap."""
     symbols: dict[str, str] = {}
     for raw in symnames:
         line = raw[:80].rstrip()
@@ -612,7 +744,12 @@ def apply_symnames(lines: list[str], symnames: list[str]) -> list[str]:
         match = _SYMBOL_RE.match(line)
         if match is None:
             raise UtilityGap(f"cannot read SYMNAMES statement {line.strip()!r}")
-        name, value = match.group(1).upper(), match.group(2).split()[0]
+        name = match.group(1).upper()
+        constant = _CONSTANT_RE.match(match.group(2))
+        if constant is not None:
+            symbols[name] = "C" + constant.group(0)[1:]
+            continue
+        value = match.group(2).split()[0]
         if not re.fullmatch(r"\d+,\d+(,[A-Z]{2})?", value.upper()):
             raise UtilityGap(f"SYMNAMES {name}={value} is not emulated")
         symbols[name] = value.upper()
@@ -648,6 +785,50 @@ def _field(start: int, length: int) -> Callable[[bytes], bytes]:
         return record[start - 1 : start - 1 + length].ljust(length, b" ")
 
     return piece
+
+
+_EDIT_RE = re.compile(r"EDIT=\((.*)\)", re.IGNORECASE | re.DOTALL)
+
+
+def _edited(start: int, length: int, pattern: str) -> Callable[[bytes], bytes]:
+    """A ZD field shown through ``EDIT=(pattern)``: ``T`` a digit, ``I`` a
+    digit blank while it is a leading zero, any other character itself
+    (blank before the first digit shown). A sign (``S``) is a gap."""
+    if "S" in pattern.upper() or not re.search("[IT]", pattern, re.IGNORECASE):
+        raise UtilityGap(f"OUTREC EDIT=({pattern}) is not emulated")
+    places = sum(1 for c in pattern.upper() if c in "IT")
+
+    def piece(record: bytes) -> bytes:
+        number = abs(_zoned(_field(start, length)(record)))
+        digits = iter(str(number).rjust(places, "0")[-places:])
+        out, shown = "", False
+        for char in pattern:
+            if char.upper() in "IT":
+                digit = next(digits)
+                shown = shown or char.upper() == "T" or digit != "0"
+                out += digit if shown else " "
+            else:
+                out += char if shown else " "
+        return out.encode("latin-1")
+
+    return piece
+
+
+def _outrec_field(
+    start: int, length: int, following: list[str]
+) -> tuple[Callable[[bytes], bytes], int]:
+    """The piece for OUTREC's ``p,l`` and how many of the items after it
+    belong to it: a format (``p,l,ZD``, as a DFSORT symbol gives it) and,
+    for ZD, an ``EDIT=(...)``."""
+    form = following[0].strip().upper() if following else ""
+    if form not in _FORMATS:
+        return _field(start, length), 0
+    edit = _EDIT_RE.fullmatch(following[1].strip()) if len(following) > 1 else None
+    if edit is None:
+        return _field(start, length), 1
+    if form != "ZD":
+        raise UtilityGap(f"OUTREC {start},{length},{form},EDIT= is not emulated")
+    return _edited(start, length, edit.group(1)), 2
 
 
 def outrec_plan(
@@ -694,8 +875,9 @@ def outrec_plan(
             continue
         if item.isdigit() and i + 1 < len(items) and items[i + 1].strip().isdigit():
             start, length = int(item), int(items[i + 1])
-            pieces.append((column, _field(start, length)))
-            i += 2
+            piece, used = _outrec_field(start, length, items[i + 2 : i + 4])
+            pieces.append((column, piece))
+            i += 2 + used
             continue
         raise UtilityGap(f"OUTREC item {items[i]!r} is not emulated")
 
@@ -720,6 +902,11 @@ def sort_data(
 ) -> bytes:
     """The sorted (or copied) records; with an OUTREC, rebuilt and fitted to
     *out_length* (SORTOUT's LRECL) when known."""
+    keep = include_plan(statements)
+    if keep is not None:
+        check_sort(statements)
+        data = _selected(data, keep, record_length)
+        statements = [st for st in statements if st[0] not in ("INCLUDE", "OMIT")]
     key, skip, stop, exact = sort_plan(statements)
     build = outrec_plan(statements)
     if build is not None:

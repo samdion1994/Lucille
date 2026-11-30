@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-11-29T00:00:00Z
+timestamp: 2026-11-30T09:00:00Z
 ---
 # Overview
 
@@ -80,6 +80,18 @@ reader's record length (`records_of`) and REPRO asking for the target
 cluster's length through a noting catalog. On a real compiler,
 `integration/test_real_files_and_jobs.py` runs a job with `--signs mainframe`
 over amounts written the mainframe's way and reads the output bytes back.
+
+Whole-app fixes (2026-11-30): `test_app_run_fixes.py` covers, with no
+compiler, the folders given to `app init`, the control member nearest the
+root, the return code in a step's log, the PARM MOVEs and their place in the
+step suite, alternate-index paths (IDCAMS, `base_of`, the carry file, the app
+map's uses), INCLUDE / OMIT, symbol constants and edited OUTREC fields,
+scenario records in mainframe signs (a fake `generate`), an EBCDIC file with
+binary fields, whole statements and called-program pages in the source view,
+and a called program's trace entries. On a real compiler,
+`integration/test_real_files_and_jobs.py` runs a job whose program takes the
+step's PARM, reads a KSDS through an alternate-index path and ends with
+return code 4.
 
 **Where a regression test goes.** A regression test lives in the test file
 of the feature it exercises (`test_runner.py`, `test_dsl_parser.py`,

@@ -441,3 +441,108 @@ def test_mainframe_signs_are_read_and_written_as_the_mainframe_does(tmp_path: Pa
     assert document["steps"][0]["status"] == "ran"
     # Total +6.33 and lowest -5.00, in the mainframe's form.
     assert (expected / "PROD.TOTAL").read_bytes() == b"000063C0050}   "
+
+
+PARMRD = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PARMRD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IX-FILE ASSIGN TO IXDD
+               ORGANIZATION IS INDEXED
+               ACCESS MODE IS SEQUENTIAL
+               RECORD KEY IS IX-ALT.
+           SELECT OUT-FILE ASSIGN TO OUTDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IX-FILE.
+       01  IX-REC.
+           05  IX-KEY  PIC 9(4).
+           05  IX-ALT  PIC X(4).
+           05  IX-DATA PIC X(2).
+       FD  OUT-FILE.
+       01  OUT-REC PIC X(20).
+       WORKING-STORAGE SECTION.
+       01  WS-EOF PIC X VALUE 'N'.
+       01  WS-LEN PIC 99.
+       LINKAGE SECTION.
+       01  LK-PARM.
+           05  LK-LEN  PIC S9(4) COMP.
+           05  LK-TEXT PIC X(8).
+       PROCEDURE DIVISION USING LK-PARM.
+       MAIN-PARA.
+           OPEN INPUT IX-FILE OUTPUT OUT-FILE
+           MOVE SPACES TO OUT-REC
+           MOVE LK-LEN TO WS-LEN
+           STRING LK-TEXT WS-LEN DELIMITED BY SIZE INTO OUT-REC
+           WRITE OUT-REC
+           PERFORM UNTIL WS-EOF = 'Y'
+               READ IX-FILE
+                   AT END MOVE 'Y' TO WS-EOF
+                   NOT AT END
+                       MOVE IX-REC TO OUT-REC
+                       WRITE OUT-REC
+               END-READ
+           END-PERFORM
+           CLOSE IX-FILE OUT-FILE
+           MOVE 4 TO RETURN-CODE
+           GOBACK.
+"""
+
+PATHJOB = """\
+//PATHJOB  JOB 1
+//DEFINE   EXEC PGM=IDCAMS
+//SYSPRINT DD SYSOUT=*
+//INDD     DD DSN=PROD.FLAT,DISP=SHR
+//SYSIN    DD *
+  DEFINE CLUSTER (NAME(PROD.KSDS) KEYS(4 0) RECORDSIZE(10 10) INDEXED)
+  REPRO INFILE(INDD) OUTDATASET(PROD.KSDS)
+  DEFINE ALTERNATEINDEX (NAME(PROD.KSDS.AIX) -
+    RELATE(PROD.KSDS) KEYS(4 4))
+  DEFINE PATH (NAME(PROD.KSDS.PATH) PATHENTRY(PROD.KSDS.AIX))
+  BLDINDEX INDATASET(PROD.KSDS) OUTDATASET(PROD.KSDS.AIX)
+/*
+//READ     EXEC PGM=PARMRD,PARM='HELLO'
+//IXDD     DD DSN=PROD.KSDS.PATH,DISP=SHR
+//OUTDD    DD DSN=PROD.OUT,DISP=(NEW,CATLG),DCB=(RECFM=FB,LRECL=20)
+"""
+
+
+@requires_docker
+def test_a_step_gets_its_parm_and_reads_a_path_as_its_base_cluster(tmp_path: Path):
+    """The program receives the step's `PARM=` (length, then text), reads
+    the base cluster's records through the alternate-index path in its own
+    key's order, and its return code 4 is the step's, not a failure."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "PARMRD.cbl").write_text(PARMRD)
+    (tmp_path / "PATHJOB.jcl").write_text(PATHJOB)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "PROD.FLAT").write_bytes(b"0001ZZZZaa0002AAAAbb")
+    expected = tmp_path / "expected"
+    report = tmp_path / "job.json"
+    main(
+        [
+            "job",
+            str(tmp_path / "PATHJOB.jcl"),
+            "--src",
+            str(tmp_path / "src"),
+            "--data",
+            str(data),
+            "--expected",
+            str(expected),
+            "--record",
+            "--json-report",
+            str(report),
+        ]
+    )
+    document = json.loads(report.read_text())
+    steps = {s["name"]: s for s in document["steps"]}
+    assert (steps["DEFINE"]["status"], steps["DEFINE"]["rc"]) == ("ran", 0), document
+    assert (steps["READ"]["status"], steps["READ"]["rc"]) == ("ran", 4), document
+    assert "[RC 4] step READ" in steps["READ"]["log"]
+    assert "[FAIL]" not in steps["READ"]["log"]
+    assert (expected / "PROD.OUT").read_bytes() == (
+        b"HELLO   05".ljust(20) + b"0002AAAAbb".ljust(20) + b"0001ZZZZaa".ljust(20)
+    )

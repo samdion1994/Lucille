@@ -10,8 +10,9 @@ module's load and backup jobs use, exactly or not at all.
   RECORDSIZE(avg max) ...) [DATA (...)] [INDEX (...)]``: an empty VSAM
   cluster (12 when the name is already cataloged). KEYS, RECORDSIZE and
   REUSE on DATA win over CLUSTER's; space and placement operands are
-  accepted, any other operand is a gap. ``DEFINE GDG|ALTERNATEINDEX|PATH|NONVSAM`` and
-  ``BLDINDEX`` change no records and give 0.
+  accepted, any other operand is a gap. ``DEFINE GDG|NONVSAM`` and
+  ``BLDINDEX`` change no records and give 0. ``DEFINE ALTERNATEINDEX|PATH``
+  make the name stand for the base cluster's records (`Idcams._relate`).
 * ``REPRO INFILE(dd)|INDATASET(dsn) OUTFILE(dd)|OUTDATASET(dsn) [REPLACE]
   [REUSE] [ERRORLIMIT(n)]``: copies the records. Into an empty KSDS they
   load in input order: a key not higher than the last one loaded is
@@ -586,6 +587,7 @@ class Idcams:
             raise UtilityGap("IDCAMS DEFINE names nothing")
         what, values = ops[0]
         if what in ("GDG", "GENERATIONDATAGROUP", "ALTERNATEINDEX", "PATH", "NONVSAM"):
+            self._relate(what, values)
             return 0
         if what != "CLUSTER" or values is None:
             raise UtilityGap(f"IDCAMS DEFINE {what} is not emulated")
@@ -623,6 +625,21 @@ class Idcams:
             name, [], VsamCluster(kind, lrecl, key_offset, key_length, reuse)
         )
         return 0
+
+    def _relate(self, what: str, values: list[Any] | None) -> None:
+        """``DEFINE ALTERNATEINDEX (NAME(X) RELATE(BASE))`` and ``DEFINE PATH
+        (NAME(P) PATHENTRY(X))``: X and P then name BASE's records, for a
+        catalog that keeps such names (`relate`). No index is built: a
+        program reading through the path gets the base cluster's records,
+        which its own keys order."""
+        relate = getattr(self.catalog, "relate", None)
+        if relate is None or values is None or what not in ("ALTERNATEINDEX", "PATH"):
+            return
+        fields = dict(operands(_tokens_of(values)))
+        name = fields.get("NAME")
+        target = fields.get("RELATE" if what == "ALTERNATEINDEX" else "PATHENTRY")
+        if name and target:
+            relate(_flat(name)[0].strip("'"), _flat(target)[0].strip("'"))
 
     def _repro(self, ops: list[tuple[str, list[Any] | None]]) -> int:
         fields: dict[str, list[Any] | None] = {}
