@@ -4,7 +4,7 @@
 Writes under ``--out`` (default ``./lucille-testdata``):
 
 - one file per dataset a COBOL program of the checkout reads through a job's
-  DD: EBCDIC, fixed-length records, no separators. It is named after the
+  DD: EBCDIC code page 037, fixed-length records, no separators. It is named after the
   flat dataset a job loads it from (``REPRO``) when there is one, else after
   the dataset itself;
 - ``readable/<same name>.csv``: the same records as text, a column per field;
@@ -41,7 +41,8 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         description=(
             "Generate input files for the batch programs of a checkout, ready "
             "to upload to z/OS: one file per dataset a COBOL program reads, "
-            "from the record the program reads it into (EBCDIC, fixed-length "
+            "from the record the program reads it into (EBCDIC code page 037, "
+            "the only code page written; fixed-length "
             "records, packed and binary fields as z/OS holds them). A field a "
             "program uses as the key of another file takes its values from "
             "that file, and an indexed file is in key order with one record "
@@ -108,6 +109,7 @@ def _entry(table: build_module.Table) -> dict[str, Any]:
         "load_job": layout.load_job,
         "read_by": layout.readers,
         "written_by": layout.writers,
+        "variant_characters": table.variant_characters(),
     }
 
 
@@ -119,6 +121,7 @@ def report(
         "readme": str(out / "README.md"),
         "rows": args.rows,
         "seed": args.seed,
+        "code_page": build_module.CODE_PAGE,
         "files": [_entry(t) for t in result.tables],
         "linked": [
             {
@@ -175,6 +178,30 @@ def _ftp(files: list[dict[str, Any]]) -> list[str]:
     return [*lines, "```"]
 
 
+def _code_page(files: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "Text is in EBCDIC code page 037 (IBM-037, US and Canada), the only "
+        "code page `lu testdata` writes. Digits, signs, packed and binary "
+        "fields are the same bytes under every EBCDIC code page, and so are "
+        "letters, spaces and `+ < = > % & * \" ' ( ) , _ - . / : ; ?`."
+    ]
+    odd = [
+        (e["file"], e["variant_characters"]) for e in files if e["variant_characters"]
+    ]
+    if not odd:
+        lines.append(
+            "These files hold no other character, so they read the same on a "
+            "system that uses another Latin EBCDIC code page (500, 1047, 1140)."
+        )
+        return [" ".join(lines)]
+    lines.append(
+        "These files also hold characters whose byte depends on the code page, "
+        "right for 037 and to be checked on a system that uses another:"
+    )
+    listed = [f"- `{name}`: `{' '.join(chars)}`" for name, chars in odd]
+    return [" ".join(lines), "", *listed]
+
+
 def readme(rep: dict[str, Any]) -> str:
     files = rep["files"]
     lines = [
@@ -183,9 +210,11 @@ def readme(rep: dict[str, Any]) -> str:
         "# Test data",
         "",
         f"`lu testdata --rows {rep['rows']} --seed {rep['seed']}` wrote these files "
-        "from the record layouts of the programs that read them. Each is EBCDIC "
-        "(code page 037) with fixed-length records and no separators: transfer "
-        "it in binary, never as text. `readable/` holds the same records as CSV.",
+        "from the record layouts of the programs that read them. Each has "
+        "fixed-length records and no separators: transfer it in binary, never "
+        "as text. `readable/` holds the same records as CSV.",
+        "",
+        *_code_page(files),
         "",
         "The values are made up. They fit each field's PICTURE and USAGE and "
         "its level 88 values; nothing else about them is checked, so a program "
@@ -264,6 +293,15 @@ def _text(rep: dict[str, Any]) -> str:
     for s in rep["not_generated"]:
         lines.append(f"not generated: {s['dataset']}: {s['why']}")
     lines += rep["notes"]
+    odd = [e["file"] for e in rep["files"] if e["variant_characters"]]
+    lines.append(
+        f"code page: {rep['code_page']}"
+        + (
+            f"; characters that differ on other code pages in: {', '.join(odd)}"
+            if odd
+            else ""
+        )
+    )
     lines.append(f"where each file goes and how to upload it: {rep['readme']}")
     return "\n".join(lines)
 
