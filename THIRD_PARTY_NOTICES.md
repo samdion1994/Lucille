@@ -4,7 +4,12 @@ Lucille's core Python package (`packages/lucille/src/lucille`) has zero third-pa
 
 This file documents third-party test corpora, optional runtime dependencies, and optional external toolchains referenced or distributed alongside the repository.
 
-## Bundled Test Corpora
+## Bundled Third-Party Components & Test Corpora
+
+### Floorplan Viewer
+- **Location:** `packages/lucille/src/lucille/workspace/floorplan/`
+- **Upstream:** [`haydenschmitty/floorplan`](https://github.com/haydenschmitty/floorplan)
+- **License:** MIT License — interactive architecture map viewer used by `lu floorplan`.
 
 ### NIST COBOL-85 Validation Suite (CCVS85)
 - **Location:** `packages/lucille/examples/cobol/cobol/` and `packages/lucille/examples/mock/nist-cobol85/`

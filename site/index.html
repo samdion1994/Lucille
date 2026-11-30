@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lucille — Deterministic Mainframe Analysis &amp; COBOL Unit Testing</title>
+  <meta name="description" content="Command-line parsers, static analyzers, interactive architecture maps, and GnuCOBOL unit-test runner for COBOL, JCL, PL/I, and HLASM. Runs 100% locally.">
+  <link rel="icon" href="assets/logo/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/logo/favicon-32.png">
+  <link rel="apple-touch-icon" href="assets/logo/apple-touch-icon.png">
+  <style>
+    :root {
+      --bg: #f8faf8;
+      --surface: #ffffff;
+      --border: #dfe7df;
+      --text: #162018;
+      --muted: #4b5c4f;
+      --accent: #3d7a52;
+      --accent-hover: #2f6140;
+      --accent-soft: #eaf3ec;
+      --code-bg: #162018;
+      --code-fg: #eef5ef;
+      --radius: 12px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1511;
+        --surface: #161f19;
+        --border: #26352b;
+        --text: #edf3ee;
+        --muted: #9eb1a3;
+        --accent: #68b482;
+        --accent-hover: #82ca9a;
+        --accent-soft: #1d2e23;
+        --code-bg: #0a0f0c;
+        --code-fg: #e5efe7;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 3rem 1.5rem 4rem; }
+    header { text-align: center; padding-bottom: 2.5rem; }
+    .logo { max-width: 380px; width: 100%; height: auto; margin-bottom: 1rem; }
+    .tagline {
+      font-size: 1.25rem;
+      color: var(--muted);
+      max-width: 680px;
+      margin: 0 auto 1.75rem;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.75rem;
+      margin-bottom: 2rem;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.75rem 1.35rem;
+      border-radius: 8px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    @media (prefers-color-scheme: dark) {
+      .btn-primary { color: #0c140e; }
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-secondary { background: var(--surface); color: var(--text); }
+    .btn-secondary:hover { border-color: var(--accent); }
+    .install-box {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: var(--radius);
+      padding: 1rem 1.25rem;
+      text-align: left;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9rem;
+    }
+    .pill {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 0.8rem;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      margin-bottom: 0.75rem;
+    }
+    section { margin-top: 3rem; }
+    h2 { font-size: 1.5rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem;
+    }
+    .card h3 { margin: 0 0 0.4rem; font-size: 1.05rem; }
+    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .bench {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      text-align: center;
+    }
+    .bench img { max-width: 100%; height: auto; }
+    .bench p { color: var(--muted); font-size: 0.92rem; margin: 0.75rem 0 0; }
+    footer {
+      margin-top: 4rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lucille-banner-dark.svg">
+        <img class="logo" src="assets/logo/lucille-banner.svg" alt="Lucille logo">
+      </picture>
+      <div><span class="pill">No AI inside · 100% local · Zero runtime dependencies</span></div>
+      <p class="tagline">
+        Deterministic parsers, static analyzers, interactive architecture maps, and an off-mainframe
+        GnuCOBOL unit-test runner for <strong>COBOL, JCL, PL/I, and HLASM</strong>.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="./demo/">Explore Live AWS CardDemo Floorplan &rarr;</a>
+        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille">GitHub Repository</a>
+        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Command Docs</a>
+        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/discussions">Discussions</a>
+      </div>
+      <pre class="install-box"><code>uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+lu --help</code></pre>
+    </header>
+
+    <section>
+      <h2>What Lucille does</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>COBOL, JCL, PL/I &amp; HLASM</h3>
+          <p>Exact parsers, linters, copybook record offsets, dead-paragraph checks, job run-order analysis, and field-widening impact reports.</p>
+        </div>
+        <div class="card">
+          <h3>Interactive Floorplans</h3>
+          <p><code>lu floorplan build</code> scans an entire checkout into a single click-through map of programs, jobs, datasets, DB2 tables, and CICS screens.</p>
+        </div>
+        <div class="card">
+          <h3>Off-Mainframe COBOL Unit Tests</h3>
+          <p><code>lu mock</code> replaces CALLs, files, SQL, CICS, and IMS with test data and compiles/runs tests under GnuCOBOL with line coverage and mutation testing.</p>
+        </div>
+        <div class="card">
+          <h3>EBCDIC Test Data Generation</h3>
+          <p><code>lu testdata</code> generates upload-ready EBCDIC input files from copybooks with matching cross-file keys and IBM-037 code page notes.</p>
+        </div>
+        <div class="card">
+          <h3>Built for AI Coding Agents</h3>
+          <p>One <code>lu init</code> wires up CLI hooks, skills, and the optional MCP server so Claude Code, Copilot, Cursor, and Codex query parsers instead of guessing.</p>
+        </div>
+        <div class="card">
+          <h3>Purely Local &amp; Auditable</h3>
+          <p>Python 3.11+ with zero core runtime dependencies. No external servers, no telemetry, and no proprietary mainframe code ever leaves your machine.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Agent benchmark (50 to 5,000 programs)</h2>
+      <div class="bench">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/bench/scale-benchmark-dark.svg">
+          <img src="assets/bench/scale-benchmark-light.svg" alt="Agent accuracy, cost, and latency comparison with and without Lucille across 50, 500, and 5,000 COBOL programs">
+        </picture>
+        <p>
+          Same agent, same questions, with and without <code>lu init</code>.
+          <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show">Read the full benchmark method &amp; results</a>.
+        </p>
+      </div>
+    </section>
+
+    <footer>
+      <div>
+        Dual-licensed under <a href="https://github.com/samdion1994/Lucille/blob/main/LICENSE">GNU AGPL v3.0 or later</a> &middot;
+        Commercial licensing available.
+      </div>
+      <div>
+        <a href="https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md">Contributing</a> &middot;
+        <a href="https://github.com/samdion1994/Lucille/blob/main/SECURITY.md">Security</a> &middot;
+        <a href="https://github.com/samdion1994/Lucille/blob/main/THIRD_PARTY_NOTICES.md">Third-Party Notices</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>
