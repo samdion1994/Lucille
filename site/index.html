@@ -53,21 +53,28 @@
       color: var(--text);
       line-height: 1.6;
     }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 3rem 1.5rem 4rem; }
-    header { text-align: center; padding-bottom: 2.5rem; }
-    .logo { max-width: 380px; width: 100%; height: auto; margin-bottom: 1rem; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+    header { text-align: center; padding-bottom: 2.25rem; }
+    .logo { max-width: 340px; width: 100%; height: auto; margin-bottom: 0.75rem; }
+    .hero-title {
+      font-size: clamp(1.85rem, 4vw, 2.65rem);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      margin: 0.5rem auto 0.85rem;
+      max-width: 780px;
+    }
     .tagline {
-      font-size: 1.25rem;
+      font-size: 1.15rem;
       color: var(--muted);
       max-width: 680px;
-      margin: 0 auto 1.75rem;
+      margin: 0 auto 1.6rem;
     }
     .cta-row {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
       gap: 0.75rem;
-      margin-bottom: 2rem;
+      margin-bottom: 1.75rem;
     }
     .btn {
       display: inline-flex;
@@ -78,7 +85,7 @@
       font-weight: 600;
       text-decoration: none;
       border: 1px solid var(--border);
-      transition: background 0.15s ease, border-color 0.15s ease;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
     }
     .btn-primary {
       background: var(--accent);
@@ -88,20 +95,92 @@
     @media (prefers-color-scheme: dark) {
       .btn-primary { color: #0c140e; }
     }
-    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); transform: translateY(-1px); }
     .btn-secondary { background: var(--surface); color: var(--text); }
-    .btn-secondary:hover { border-color: var(--accent); }
-    .install-box {
-      max-width: 760px;
+    .btn-secondary:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .proof-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.75rem;
+      max-width: 780px;
+      margin: 0 auto 1.75rem;
+    }
+    @media (max-width: 680px) {
+      .proof-strip { grid-template-columns: repeat(2, 1fr); }
+    }
+    .proof-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.75rem 0.6rem;
+    }
+    .proof-val {
+      display: block;
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: var(--accent);
+      line-height: 1.2;
+    }
+    .proof-lbl {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 0.2rem;
+    }
+    .install-wrap {
+      max-width: 780px;
       margin: 0 auto;
       background: var(--code-bg);
       color: var(--code-fg);
       border-radius: var(--radius);
-      padding: 1rem 1.25rem;
+      border: 1px solid var(--border);
+      overflow: hidden;
       text-align: left;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    }
+    .install-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.5rem 0.85rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .install-tabs { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+    .install-tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #9eb1a3;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.25rem 0.65rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .install-tab.active {
+      background: rgba(104, 180, 130, 0.18);
+      color: #82ca9a;
+      border-color: rgba(104, 180, 130, 0.35);
+    }
+    .copy-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--code-fg);
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.25rem 0.6rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.15); }
+    .install-box {
+      margin: 0;
+      padding: 1rem 1.25rem;
       overflow-x: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
+      line-height: 1.55;
     }
     .pill {
       display: inline-block;
@@ -113,7 +192,7 @@
       text-transform: uppercase;
       padding: 0.25rem 0.65rem;
       border-radius: 999px;
-      margin-bottom: 0.75rem;
+      margin-bottom: 0.5rem;
     }
     section { margin-top: 3rem; }
     h2 { font-size: 1.5rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
@@ -127,6 +206,11 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 1.25rem;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .card:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
     }
     .card h3 { margin: 0 0 0.4rem; font-size: 1.05rem; }
     .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
@@ -419,10 +503,11 @@
         <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lucille-banner-dark.svg">
         <img class="logo" src="assets/logo/lucille-banner.svg" alt="Lucille logo">
       </picture>
-      <div><span class="pill">No AI inside · 100% local · Zero runtime dependencies</span></div>
+      <div><span class="pill">No AI inside &middot; 100% local &middot; Air-gap friendly</span></div>
+      <h1 class="hero-title">Analyze, map, and unit-test mainframe apps off the mainframe.</h1>
       <p class="tagline">
-        Deterministic parsers, static analyzers, interactive architecture maps, and an off-mainframe
-        GnuCOBOL unit-test runner for <strong>COBOL, JCL, PL/I, and HLASM</strong>.
+        Deterministic parsers, interactive architecture maps, and an off-mainframe GnuCOBOL
+        test runner for <strong>COBOL, JCL, PL/I, and HLASM</strong>, built for humans and AI agents.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="./demo/">Explore Live AWS CardDemo Floorplan &rarr;</a>
@@ -430,8 +515,36 @@
         <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Command Docs</a>
         <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/discussions">Discussions</a>
       </div>
-      <pre class="install-box"><code>uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+      <div class="proof-strip" aria-label="Benchmark highlights">
+        <div class="proof-item">
+          <span class="proof-val">4&times; faster</span>
+          <span class="proof-lbl">Agent queries at 50&ndash;5k programs</span>
+        </div>
+        <div class="proof-item">
+          <span class="proof-val">80% lower</span>
+          <span class="proof-lbl">Token cost per question</span>
+        </div>
+        <div class="proof-item">
+          <span class="proof-val">54 / 55</span>
+          <span class="proof-lbl">Exact answers vs 45 / 55 baseline</span>
+        </div>
+        <div class="proof-item">
+          <span class="proof-val">0 bytes</span>
+          <span class="proof-lbl">Source sent to external servers</span>
+        </div>
+      </div>
+      <div class="install-wrap">
+        <div class="install-bar">
+          <div class="install-tabs">
+            <button class="install-tab active" type="button" data-cmd="install">Install CLI</button>
+            <button class="install-tab" type="button" data-cmd="carddemo">Try on AWS CardDemo (60s)</button>
+            <button class="install-tab" type="button" data-cmd="agent">Wire up AI Agent</button>
+          </div>
+          <button id="copy-install-btn" class="copy-btn" type="button">Copy</button>
+        </div>
+        <pre class="install-box"><code id="install-code">uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 lu --help</code></pre>
+      </div>
     </header>
 
     <section id="e2e-demo" style="margin-top: 1.5rem;">
@@ -944,6 +1057,30 @@ lu --help</code></pre>
 
       renderStack(0);
       renderTerm(0);
+
+      const INSTALL_CMDS = {
+        install: 'uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"\nlu --help',
+        carddemo: 'git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo\ncd aws-mainframe-modernization-carddemo\nlu floorplan serve',
+        agent: 'cd your-mainframe-repo\nlu init\n# Writes AGENTS.md / CLAUDE.md + deterministic hooks'
+      };
+      const installCode = document.getElementById("install-code");
+      const copyBtn = document.getElementById("copy-install-btn");
+      document.querySelectorAll(".install-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          document.querySelectorAll(".install-tab").forEach((t) => t.classList.toggle("active", t === tab));
+          installCode.textContent = INSTALL_CMDS[tab.dataset.cmd] || INSTALL_CMDS.install;
+        });
+      });
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(installCode.textContent);
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+        } catch {
+          copyBtn.textContent = "Select & Ctrl+C";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+        }
+      });
     })();
   </script>
 </body>
