@@ -964,6 +964,7 @@ class _Pass:
                 self.entry_seed[span.root] = (
                     self.entry_seed.get(span.root, 0) | span.mask
                 )
+                self._seed_read_into(span)
             if span.field is not None:
                 self.place = {
                     "record": self.records.label(span.field.root),
@@ -973,6 +974,29 @@ class _Pass:
                     "length": span.field.length,
                 }
         return True
+
+    def _seed_read_into(self, span: _Span) -> None:
+        """A start in working storage that a file is ``READ ... INTO``: the
+        value it holds after the READ is the file's bytes at the same place
+        of the record, so the flow starts at those bytes of each READ too.
+        Without this the READ only overwrites the start, and a field of an
+        input record named as the program names it reaches nothing."""
+        st = self.storage
+        for node in self.ast.traverse_depth_first():
+            if not isinstance(node, IOReadStatement) or not node.into_target:
+                continue
+            root = st.root_of_file.get((node.file_name or "").upper())
+            if root is None:
+                continue
+            targets, exact = st.spans(node.into_target)
+            target = targets[0].field if exact and len(targets) == 1 else None
+            if target is None or targets[0].root != span.root:
+                continue
+            inside = span.mask & targets[0].mask
+            if not inside:
+                continue
+            bits = 1 if root in st.untracked else (inside >> target.offset)
+            self.read_seed[root] = self.read_seed.get(root, 0) | (bits & st.full(root))
 
     # -- driver -------------------------------------------------------------
 

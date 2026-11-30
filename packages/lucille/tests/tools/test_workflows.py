@@ -52,7 +52,12 @@ def test_release_please_is_wired() -> None:
     # A release-as pin would propose the same version after every release.
     assert "release-as" not in package
     manifest = json.loads((REPO / ".release-please-manifest.json").read_text())
-    assert manifest["packages/lucille"] == "1.0.0"
+    # release-please bumps the manifest and the package together: a fixed
+    # number here failed after every release (it said 1.0.0 at 2.0.0).
+    init = REPO / "packages" / "lucille" / "src" / "lucille" / "__init__.py"
+    released = re.search(r'__version__ = "([^"]+)"', init.read_text(encoding="utf-8"))
+    assert released is not None
+    assert manifest["packages/lucille"] == released.group(1)
     changelog = REPO / "packages" / "lucille" / package["changelog-path"]
     assert changelog.is_file()
 
