@@ -21,3 +21,4 @@ Each page is one question, the command that answers it, and the output of a real
 | [Which paragraphs can never run?](dead-paragraphs.md) | The paragraphs nothing reaches in a program |
 | [Where does each field sit in the record?](record-offsets.md) | The byte offset and length of every field |
 | [Did the agent's edit break something?](edit-check.md) | After each agent edit: every reference it broke, here and in the programs that reach it |
+| [Which programs are low-hanging fruit to migrate first?](migration-candidates.md) | Programs ranked by risk, blast radius, and mocks needed—so you migrate isolated leaves first and retire dead code |
