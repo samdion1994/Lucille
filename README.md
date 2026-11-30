@@ -15,28 +15,17 @@ Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse,
 
 But mostly, **it is a passion project**.
 
-## What you can ask it
-
-| You are wondering | Run | You get |
-| --- | --- | --- |
-| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Before any edit: the programs to change and recompile, the records and files that change size, and the jobs and tests to rerun |
-| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
-| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
-| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
-| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
-| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
-| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
-
-The [use cases](#use-cases) below show several of these on a real application, with the output.
-
 ## Use cases
 
-Each one is a real run on AWS CardDemo (31 programs, 46 jobs), shortened where you see `...`. Some you type yourself; some you ask your AI agent, and Lucille answers for it.
+Each one is a real run on AWS CardDemo (31 programs, 38 jobs), shortened where you see `...`. Some you type yourself; some you ask your AI agent, and Lucille answers for it.
 
 | Use case | Who asks |
 | --- | --- |
 | [If I change a shared routine, what do I impact?](#if-i-change-a-shared-routine-what-do-i-impact) | you |
 | [What does this job touch?](#what-does-this-job-touch) | you |
+| [Nobody remembers how this app works](#nobody-remembers-how-this-app-works) | you |
+| [What actually runs when the whole batch runs?](#what-actually-runs-when-the-whole-batch-runs) | you |
+| [How big and risky is this program?](#how-big-and-risky-is-this-program) | you |
 | [What breaks if I widen this field?](#what-breaks-if-i-widen-this-field) | your agent |
 | [Who writes and reads this dataset?](#who-writes-and-reads-this-dataset) | your agent |
 | [If this input value changes, which outputs change?](#if-this-input-value-changes-which-outputs-change) | your agent |
@@ -92,6 +81,122 @@ batch_job INTCALC  (jcl/INTCALC.jcl)
   programs (1): CBACT04C
   system (1): CEE3ABD
 ```
+
+### Nobody remembers how this app works
+
+Two commands write the documentation, straight from the scan and without AI: a page for every program and job, with diagrams, saying what each one is for, what starts it, what it calls, the data it reads and writes, and its business rules.
+
+```console
+$ lu scan . && lu docs
+...
+entry points: 60 (batch_job 38, cics_transaction 5, cics_program 17)
+metrics: 31 programs scored, 69 summaries (`lu metrics`)
+results: 11201 data items, 18679 field flows
+...
+wrote 31 program pages and 38 job pages to lucille-docs (72 pages: 72 written, 0 unchanged, 0 removed)
+start at lucille-docs/index.md
+...
+```
+
+The page of `CBACT04C`, the interest program, opens like this:
+
+```markdown
+# CBACT04C
+
+*COBOL program · `src/CBACT04C.cbl`*
+
+> This is a interest calculator program
+
+COBOL batch program, 652 lines, 23 paragraphs, complexity up to 7. Started by job INTCALC. Reads AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS, AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS, AWS.M2.CARDDEMO.DISCGRP.VSAM.KSDS, AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS; writes AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS, AWS.M2.CARDDEMO.SYSTRAN(+1). 1 validation, 3 calculations. Uses 5 copybooks.
+```
+
+and this is the diagram on the page of its `INTCALC` job:
+
+```mermaid
+flowchart LR
+    n0["STEP15<br/>CBACT04C"]
+    n1[("AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS")]
+    n2[("AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS")]
+    n3[("AWS.M2.CARDDEMO.CARDXREF.VSAM.AIX.PATH")]
+    n4[("AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS")]
+    n5[("AWS.M2.CARDDEMO.DISCGRP.VSAM.KSDS")]
+    n6[("AWS.M2.CARDDEMO.SYSTRAN(+1)")]
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 <--> n4
+    n5 --> n0
+    n0 --> n6
+```
+
+See [every page it writes for CardDemo](packages/lucille/examples/docs/carddemo/README.md), add-on applications included. For a picture of the whole checkout to click through, build the map:
+
+```console
+$ lu floorplan build .
+...
+parts: 14 (Accounts, Customers, Cards, Users, Reports, Sign-on and menus, Posts, Batch jobs, Programs, Copybooks, Datasets, CICS files, IBM and vendor programs, Not in the repository), 83 smaller
+files: 118, links: 539, transactions: 5, flows: 7
+...
+map: floorplan/index.html
+```
+
+### What actually runs when the whole batch runs?
+
+Run CardDemo's whole daily cycle off the mainframe, on its own sample data, and keep the path it took. This one needs GnuCOBOL; the output is from the [full walk-through](packages/lucille/docs/mock/whole-app.md), which has every step.
+
+```console
+$ lu mock app run out/app.toml --record --json-report out/record.json --trace out/trace
+APP app: recorded (20 jobs: 20 recorded)
+  job CLOSEFIL  recorded   1/1 steps ran, 1 stubbed
+  job ACCTFILE  recorded   3/3 steps ran
+...
+  job POSTTRAN  recorded   1/1 steps ran
+  job INTCALC   recorded   1/1 steps ran
+...
+  execution path: out/trace/path.md (4 COBOL steps traced; steps: path.json beside it)
+  lines that ran, on the source: out/trace/index.html
+```
+
+20 jobs and 67 steps in about 9 seconds. From 300 daily transactions the run posted 262 and rejected 38 as over the credit limit. The path file says which way each pass of the posting program went:
+
+```text
+| Passes | Route of one pass |
+| 212 | 1000-DALYTRAN-GET-NEXT > 1500-VALIDATE-TRAN > 1500-A-LOOKUP-XREF > 1500-B-LOOKUP-ACCT > 2000-POST-TRANSACTION > Z-GET-DB2-FORMAT-TIMESTAMP > 2700-UPDATE-TCATBAL > 2700-B-UPDATE-TCATBAL-REC > 2800-UPDATE-ACCOUNT-REC > 2900-WRITE-TRANSACTION-FILE |
+| 50 | 1000-DALYTRAN-GET-NEXT > ... > 2700-UPDATE-TCATBAL > 2700-A-CREATE-TCATBAL-REC > 2800-UPDATE-ACCOUNT-REC > 2900-WRITE-TRANSACTION-FILE |
+| 38 | 1000-DALYTRAN-GET-NEXT > 1500-VALIDATE-TRAN > 1500-A-LOOKUP-XREF > 1500-B-LOOKUP-ACCT > 2500-WRITE-REJECT-REC |
+| 1 | 1000-DALYTRAN-GET-NEXT |
+```
+
+and the source page shows the same run line by line, with how many times each line ran:
+
+```text
+ 210  300x                PERFORM 1500-VALIDATE-TRAN
+ 211  300x                IF WS-VALIDATION-FAIL-REASON = 0   [IF: true 262, false 38]
+ 212  262x                  PERFORM 2000-POST-TRANSACTION
+ 213                      ELSE
+ 214   38x                  ADD 1 TO WS-REJECT-COUNT
+ 215   38x                  PERFORM 2500-WRITE-REJECT-REC
+```
+
+### How big and risky is this program?
+
+A few lines from the scan database, to read before the source:
+
+```console
+$ lu metrics CBTRN02C
+CBTRN02C  src/CBTRN02C.cbl  (cobol program)
+CBTRN02C: COBOL batch program, 731 lines, 27 paragraphs, complexity up to 6. Started by job POSTTRAN. Reads AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS, AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS, AWS.M2.CARDDEMO.DALYTRAN.PS, AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS; writes AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS, AWS.M2.CARDDEMO.DALYREJS(+1), AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS, AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS. 3 validations, 3 calculations. Uses 5 copybooks.
+size       731 lines (619 code), ~6,908 tokens to read whole; summary ~161, business rules ~114
+complexity max 6 (PROCEDURE DIVISION), total 80, 27 paragraphs, 339 statements, nesting 4, 0 GO TO, 0 ALTER
+dead code  0 paragraphs nothing reaches
+unused     5 fields of its own nothing names: FD-TRAN-RECORD (67), FD-TRAN-ID (68), FD-CUST-DATA (69), FD-XREF-DATA (79), TWO-BYTES-LEFT (136); 0 more in its copybooks
+reach      fan-in 1, fan-out 5; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 4 datasets written
+to mock    call CEE3ABD; file ACCOUNT-FILE, DALYREJS-FILE, DALYTRAN-FILE, TCATBAL-FILE, TRANSACT-FILE (+1 more)
+tests      none
+risk       38 medium: reached by 1 entry point; no tests
+```
+
+`lu metrics` alone ranks every program by risk.
 
 ### What breaks if I widen this field?
 
@@ -212,6 +317,20 @@ src/CBACT04C.cbl:210: error [undefined-name] ACCT-GROUP-ID is not declared as a 
 6 broken reference(s): 6 error, 0 warning, 0 info; 11 program(s) and 0 JCL member(s) checked; only what is new since HEAD counts (3 older finding(s) left out)
 ```
 
+## What you can ask it
+
+| You are wondering | Run | You get |
+| --- | --- | --- |
+| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Before any edit: the programs to change and recompile, the records and files that change size, and the jobs and tests to rerun |
+| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
+| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
+| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
+| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
+| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
+| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
+
+The [use cases](#use-cases) above show several of these on a real application, with the output.
+
 ## Install
 
 Install the latest version of Lucille and run it:
@@ -246,33 +365,6 @@ Each page has every command with a short example, a sample input and its real ou
 | Utilities | `init`, `config`, `defs`, `ask`, `mcp` | [docs/general](packages/lucille/docs/general/README.md) |
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).
-
-## Documentation
-
-`lu docs` writes a page for every program and job of a checkout, with diagrams, straight from the scan and without AI: what each one is for, what starts it, what it calls, the data it reads and writes, and its business rules.
-
-```bash
-lu scan . && lu docs
-```
-
-See [what it writes for AWS CardDemo](packages/lucille/examples/docs/carddemo/README.md), 46 programs and 46 jobs. This is the diagram on the page of its `INTCALC` job, which computes interest:
-
-```mermaid
-flowchart LR
-    n0["STEP15<br/>CBACT04C"]
-    n1[("AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS")]
-    n2[("AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS")]
-    n3[("AWS.M2.CARDDEMO.CARDXREF.VSAM.AIX.PATH")]
-    n4[("AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS")]
-    n5[("AWS.M2.CARDDEMO.DISCGRP.VSAM.KSDS")]
-    n6[("AWS.M2.CARDDEMO.SYSTRAN(+1)")]
-    n1 --> n0
-    n2 --> n0
-    n3 --> n0
-    n0 <--> n4
-    n5 --> n0
-    n0 --> n6
-```
 
 ## Mocks
 
