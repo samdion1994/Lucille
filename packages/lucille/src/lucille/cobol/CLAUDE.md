@@ -155,7 +155,7 @@ Layout, markers, fixtures and the per-directory breakdown: `.okf/cobol/tests.md`
 
 ## Release & Distribution
 
-lucille.cobol ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI runs only lint on push and PR (tests on manual dispatch, see CI/CD above); run the commands above before pushing.
+lucille.cobol ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI runs lint, tests and coverage on push and PR (see CI/CD above); run the commands above locally before pushing.
 
 ## Code Style and Conventions
 

@@ -52,7 +52,7 @@ Coverage is measured over the whole `lucille` package (branch coverage, from `ad
 
 ## CI
 
-`.github/workflows/ci.yml` runs its lint job and the tests on every push to `main` and pull request (and by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). To check before pushing, from `packages/lucille`, run `ruff check . && ruff format --check .`, `python tools/mypy_ratchet.py` and `pytest tests/pl1 --no-cov` (or the full suite) before pushing.
+`.github/workflows/ci.yml` runs its lint job and the tests on every push to `main` and pull request (and by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). To check locally before pushing, from `packages/lucille`, run `ruff check . && ruff format --check .`, `python tools/mypy_ratchet.py` and `pytest tests/pl1 --no-cov` (or the full suite).
 
 ## Pytest Markers
 
