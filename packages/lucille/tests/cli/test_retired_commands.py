@@ -106,11 +106,6 @@ def test_a_command_that_is_not_retired_says_nothing() -> None:
             ["cobol", "analyze", "where-from", "WS-FEE", str(WRITER), "--statements"]
             + ["--root", str(SAMPLES), "--no-disk-cache", "--json"],
         ),
-        (
-            ["cobol", "check", "widen", "WS-FEE", str(SAMPLES), "--to", "9(7)V99"],
-            ["cobol", "analyze", "change-scope", "WS-FEE", "--root", str(SAMPLES)]
-            + ["--to", "9(7)V99", "--json", "--no-disk-cache"],
-        ),
         (["mock", "doctor"], ["mock", "setup", "--check"]),
         (["mock", "doctor", "--json"], ["mock", "setup", "--check", "--json"]),
         (
@@ -132,6 +127,29 @@ def test_the_new_spelling_prints_what_the_old_one_prints(
     new_code, new_out, new_err = _run(*new)
     assert (new_code, new_out) == (old_code, old_out)
     assert old_out
+    assert "is now" not in new_err
+
+
+def test_change_scope_to_prints_the_widen_check_with_jobs_and_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`change-scope --to` is `check widen` over the same files, with the
+    job folders found under --root and the tests to rerun added."""
+    import json
+
+    monkeypatch.chdir(Path(__file__).parents[2])
+    old_code, old_out, _ = _run(
+        *["cobol", "check", "widen", "WS-FEE", str(SAMPLES), "--to", "9(7)V99"],
+        *["--jcl", str(SAMPLES)],
+    )
+    new_code, new_out, new_err = _run(
+        *["cobol", "analyze", "change-scope", "WS-FEE", "--root", str(SAMPLES)],
+        *["--to", "9(7)V99", "--json", "--no-disk-cache"],
+    )
+    old, new = json.loads(old_out), json.loads(new_out)
+    assert new["impact"].pop("tests") == []
+    assert (new_code, new) == (old_code, old)
+    assert old["impact"]["jobs"]
     assert "is now" not in new_err
 
 

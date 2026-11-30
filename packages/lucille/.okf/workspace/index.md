@@ -64,7 +64,12 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   with "never run"/"dead"/"unreachable" -> `dead-code`; else each declared
   field -> `reach FIELD <program dirs> --jcl <jcl dirs> --dataset DSN` per
   read dataset the question names, or `change-scope FIELD --root .` when it
-  names none. Both field commands get `--copybook-path D` for each
+  names none, with `--to PIC` when the question gives the new size
+  (`new_picture`: a PICTURE spelled after "to", `to 9(12)` / `to PIC 999V99`,
+  or a count, `to 12 digits|characters|positions`, applied by `resized` to
+  the field's own PICTURE when every declaration agrees on it
+  (`Checkout.pictures`), keeping its sign and decimal places; an edited
+  PICTURE or declarations that differ give no `--to`, never a guess). Both field commands get `--copybook-path D` for each
   copybook folder the scan found (`Checkout.copybook_argv()`), unless
   `lucille.toml` sets `copybook_path`. `answer()` runs each through `python -P -m lucille.cobol` in the
   root (`-P`: Python files in the root are never imported, #150), keeps the ones with output (a non-0/2 exit is shown as "the command
@@ -153,9 +158,16 @@ raw arm's cost.
 
 `where-from FIELD FILE --statements [--aliases]` gives the backward `slice`
 answer (the same `CobolTools.slice` call), and `change-scope FIELD --to PIC`
-runs `lu cobol check widen FIELD ROOT --to PIC` through
-`lucille.cobol.api.main` (`_widen_argv`; `--usage`, `--jcl`, `--proc-path`
-pass through). `lu cobol analyze slice` and `lu cobol check widen` still run
+runs `lu cobol check widen FIELD ROOT --to PIC --json` through
+`lucille.cobol.api.main` into a scratch file (`_widen`, `_widen_argv`;
+`--usage`, `--jcl`, `--proc-path` pass through). Without a flag it passes
+the copybook folders the plain form discovers (`_widen_copybook_dirs`;
+none when a config names its own) and the job folders and PROC library
+under `--root` (`_widen_jcl`, `ask.Checkout.job_dirs()` / `proc_base()`).
+It adds `impact.tests`, the `.cut` suites under `--root` named after a
+program to recompile (`_tests_for`, `lucille.scan.api.find_suites`), and
+prints the JSON or `lucille.cobol.api.widening_text`; the exit status is
+the check's. `lu cobol analyze slice` and `lu cobol check widen` still run
 but no help lists them.
 
 `slice`, `brief`, `callers-of`, `where-from`, `find-statements`,

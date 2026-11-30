@@ -43,7 +43,8 @@ through `lucille.scan` or `lucille.scan.api` (`scan_repository`, `main`, `Progre
 `Connection`, `ScannedFile`, `ScanSummary`, `CONNECTION_TYPES`,
 `RESOLUTIONS`, and for entry points `load_graph`, `ScanGraph`,
 `find_entry_points`, `EntryPoint`, `build_tree`, `CallTree`, `Node`,
-`entry_points_main`, `call_tree_main`); the `scan-public` contract keeps the rest private.
+`entry_points_main`, `call_tree_main`, and `find_suites`, the `.cut` suites
+under a folder, which `change-scope --to` names as the tests to rerun); the `scan-public` contract keeps the rest private.
 
 ## Modules
 

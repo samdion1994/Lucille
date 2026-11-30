@@ -85,7 +85,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | Test fixtures for a whole program | `lu cobol generate fixtures FILE --scenarios all` |
 | What interface does this callee expose? | `lu cobol analyze signature FILE` |
 | Do the CALLs match their callees' USING lists? | `lu cobol check calls PATH... [--format text]` |
-| What breaks if this field gets a bigger PICTURE? | `lu cobol analyze change-scope FIELD --to '9(9)' --root DIR` |
+| What breaks if this field gets a bigger PICTURE, before editing anything? | `lu cobol analyze change-scope FIELD --to '9(9)' --root DIR` (starts with a summary: programs to change and recompile, records and files that resize, jobs and tests to rerun) |
 | Do host variables match the DCLGEN, or the real tables? | `lu cobol check dclgen FILE [--ddl TABLES.ddl]` |
 | Which IMS database does each DL/I call use, and will the PSB allow it? | `lu cobol analyze ims-dli FILE --psb PROG.psb` |
 | SQLCODE/RESP unchecked, dynamic SQL | `lu cobol lint --rule sql-cics-check FILE` |

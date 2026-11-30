@@ -326,6 +326,7 @@ lu cobol check widen WS-FEE tests/cobol/samples/lineage --to 9(7)V99
   ],
   "programs": ["READER", "SUBPGM", "WRITER"],
   "summary": {"findings": 6, "error": 2, "warning": 2, "info": 2},
+  "impact": {"change": ["SUBPGM", "WRITER"], "recompile": ["READER", "SUBPGM", "WRITER"], ...},
   "findings": [
     {
       "kind": "truncation",

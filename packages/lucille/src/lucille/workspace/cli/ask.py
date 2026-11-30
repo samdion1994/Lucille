@@ -71,6 +71,21 @@ _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
 # A dataset name: two or more qualifiers joined by dots
 _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
 
+# The PICTURE of a declaration, and a new size a question gives for a field:
+# a PICTURE spelled out ("to 9(12)", "to PIC S9(9)V99") or a count ("to 12
+# digits").
+_PICTURE = re.compile(r"\bPIC(?:TURE)?\s+(?:IS\s+)?(\S+)", re.IGNORECASE)
+_SIMPLE_PICTURE = re.compile(r"(S?)([9XA])(?:\((\d+)\)|(\2*))(?:V(?:9\((\d+)\)|(9+)))?")
+_SPELLED = r"S?[9XA]\(\d+\)(?:V9(?:\(\d+\)|9*))?"
+_TO_PICTURE = re.compile(
+    rf"\bto\s+(?:PIC(?:TURE)?\s+(S?[9XA]+(?:V9+)?|{_SPELLED})|({_SPELLED}))(?![\w(-])",
+    re.IGNORECASE,
+)
+_TO_COUNT = re.compile(
+    r"\bto\s+(\d{1,4})\s*(?:digits?|characters?|chars?|positions?)\b",
+    re.IGNORECASE,
+)
+
 MARK_START = "<!-- lu init: start -->"
 MARK_END = "<!-- lu init: end -->"
 #: Markers an earlier tool's ``init`` wrote (cobol-parser, zlens): their block
@@ -127,6 +142,9 @@ class Checkout:
     layout: Layout
     #: Data names declared with a PICTURE (elementary items).
     fields: set[str] = field(default_factory=set)
+    #: Each such name's PICTURE strings, as declared (one, unless two
+    #: declarations of the name differ).
+    pictures: dict[str, set[str]] = field(default_factory=dict)
     #: Every dataset name a JCL member codes, and those a step reads.
     datasets: set[str] = field(default_factory=set)
     read_datasets: set[str] = field(default_factory=set)
@@ -138,7 +156,13 @@ class Checkout:
             for text in _code_lines(_read(path)):
                 m = _DECL.match(text)
                 if m and _PIC.search(m.group(3)):
-                    out.fields.add(m.group(2).upper())
+                    name = m.group(2).upper()
+                    out.fields.add(name)
+                    pic = _PICTURE.search(m.group(3))
+                    if pic:
+                        out.pictures.setdefault(name, set()).add(
+                            pic.group(1).rstrip(".").upper()
+                        )
         for path in [*layout.jcl, *layout.procs]:
             for line in _read(path).splitlines():
                 if line.startswith("//*"):
@@ -210,6 +234,48 @@ class Checkout:
 # -- routing ----------------------------------------------------------------
 
 
+def resized(picture: str, count: int) -> str | None:
+    """*picture* (``9(11)``, ``S9(7)V99``, ``X(10)``) holding *count* digits
+    or characters instead: the sign and the decimal places are kept, so
+    *count* is every digit of a number. ``None`` for a PICTURE that is not a
+    plain run of 9, X or A, or a count the decimals leave nothing of."""
+    m = _SIMPLE_PICTURE.fullmatch(picture)
+    if m is None:
+        return None
+    sign, symbol = m.group(1), m.group(2)
+    decimals = int(m.group(5)) if m.group(5) else len(m.group(6) or "")
+    if count <= decimals:
+        return None
+    scale = f"V9({decimals})" if decimals else ""
+    return f"{sign}{symbol}({count - decimals}){scale}"
+
+
+def new_picture(question: str, pictures: set[str]) -> str | None:
+    """The PICTURE *question* gives a field declared with *pictures*: one it
+    spells ("to 9(12)"), or a count ("to 12 digits") applied to the field's
+    own PICTURE when every declaration agrees on it. ``None`` otherwise: the
+    question is then answered without a new size, never with a guessed one."""
+    spelled = _TO_PICTURE.search(question)
+    if spelled:
+        return (spelled.group(1) or spelled.group(2)).upper()
+    counted = _TO_COUNT.search(question)
+    if counted is None or len(pictures) != 1:
+        return None
+    return resized(next(iter(pictures)), int(counted.group(1)))
+
+
+def _change_scope(
+    name: str, question: str, checkout: Checkout, copy: list[str]
+) -> list[str]:
+    """``change-scope NAME``, with ``--to PIC`` when the question gives the
+    new size: what breaks at that size, not only what refers to the field."""
+    argv = ["change-scope", name, "--root", ".", *copy]
+    picture = new_picture(question, checkout.pictures.get(name, set()))
+    if picture:
+        argv += ["--to", picture]
+    return [*argv, "--format", "text"]
+
+
 def plan(
     question: str, checkout: Checkout, config: ProjectConfig | None = None
 ) -> list[list[str]]:
@@ -240,9 +306,7 @@ def plan(
                     + [*copy, "--format", "text"]
                 )
         else:
-            cmds.append(
-                ["change-scope", name, "--root", ".", *copy, "--format", "text"]
-            )
+            cmds.append(_change_scope(name, question, checkout, copy))
     return cmds
 
 
