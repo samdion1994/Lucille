@@ -15,20 +15,6 @@ Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse,
 
 But mostly, **it is a passion project**.
 
-## What you can ask it
-
-| You are wondering | Run | You get |
-| --- | --- | --- |
-| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Before any edit: the programs to change and recompile, the records and files that change size, and the jobs and tests to rerun |
-| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
-| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
-| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
-| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
-| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
-| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
-
-The [use cases](#use-cases) below show several of these on a real application, with the output.
-
 ## Use cases
 
 Each one is a real run on AWS CardDemo (31 programs, 46 jobs), shortened where you see `...`. Some you type yourself; some you ask your AI agent, and Lucille answers for it.
@@ -211,6 +197,20 @@ src/CBACT04C.cbl:210: error [undefined-name] ACCT-GROUP-ID is not declared as a 
 ...
 6 broken reference(s): 6 error, 0 warning, 0 info; 11 program(s) and 0 JCL member(s) checked; only what is new since HEAD counts (3 older finding(s) left out)
 ```
+
+## What you can ask it
+
+| You are wondering | Run | You get |
+| --- | --- | --- |
+| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Before any edit: the programs to change and recompile, the records and files that change size, and the jobs and tests to rerun |
+| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
+| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
+| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
+| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
+| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
+| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
+
+The [use cases](#use-cases) above show several of these on a real application, with the output.
 
 ## Install
 
