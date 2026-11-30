@@ -1,0 +1,115 @@
+name: Build standalone binaries
+
+# Compiles standalone single-file `lu` executables with Nuitka for Linux x64,
+# macOS arm64, and Windows x64, smoke-tests each binary, and (when a release
+# tag is supplied) attaches them + SHA256SUMS-binaries.txt to the GitHub Release.
+#
+# Called automatically by release-please.yml on every new release, and can also
+# be run manually (Actions > Build standalone binaries > Run workflow) to test
+# builds or retroactively attach binaries to an existing release tag.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "GitHub Release tag to build from and upload binaries to (e.g. v2.2.0)"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag to attach built binaries to (leave empty for dry-run artifact build)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: binaries-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-latest
+            asset: lu-linux-x64
+          - target: macos-arm64
+            os: macos-latest
+            asset: lu-macos-arm64
+          - target: windows-x64
+            os: windows-latest
+            asset: lu-windows-x64.exe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Linux Nuitka build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf ccache
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Sync build group and install non-editable lucille wheel
+        shell: bash
+        run: |
+          uv build --package lucille --wheel --out-dir dist-wheel
+          uv sync --all-packages --locked --no-dev --group build
+          uv pip install --no-deps --force-reinstall dist-wheel/lucille-*.whl
+
+      - name: Compile and smoke-test one-file binary
+        shell: bash
+        run: |
+          uv run --no-sync python packages/lucille/scripts/build_executable.py \
+            --out dist-bin \
+            --name "${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist-bin/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  upload-release:
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: binary-*
+          path: binaries
+          merge-multiple: true
+
+      - name: Compute checksums and attach to GitHub release
+        working-directory: binaries
+        run: |
+          chmod +x lu-linux-x64 lu-macos-arm64
+          sha256sum lu-linux-x64 lu-macos-arm64 lu-windows-x64.exe > SHA256SUMS-binaries.txt
+          cat SHA256SUMS-binaries.txt
+          gh release upload "$TAG" \
+            lu-linux-x64 \
+            lu-macos-arm64 \
+            lu-windows-x64.exe \
+            SHA256SUMS-binaries.txt \
+            --clobber

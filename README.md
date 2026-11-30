@@ -51,6 +51,8 @@ uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirecto
 lu --help
 ```
 
+Standalone single-file binaries for Linux, macOS, and Windows (no Python required) are also attached to [GitHub Releases](https://github.com/samdion1994/Lucille/releases).
+
 Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later, which Lucille does not download:
 
 - Windows: install the [GnuCOBOL 4.0 All-in-One for Windows](https://superbol.eu/en/resources/windows-aio-40/) (one `.msi`, C compiler included).
