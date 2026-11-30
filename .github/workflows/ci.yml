@@ -1,9 +1,8 @@
 name: CI
 
-# The lint job runs on every push to main and pull request. The test shards
-# and the coverage job cost far more runner time, so they run only when the
-# workflow is started by hand: Actions > CI > Run workflow, or
-# `gh workflow run ci.yml --ref <branch>`.
+# Every push to main and every pull request runs the lint job, the test
+# shards and the coverage job. The workflow can also be started by hand:
+# Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`.
 on:
   push:
     branches: [main]
@@ -66,8 +65,6 @@ jobs:
     # One job per test area; the large areas are split with --shard
     # (tests/conftest.py). Each job keeps its coverage data and test list;
     # the coverage job checks the floors and that no test was left out.
-    # Manual dispatch only (see the comment at the top).
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -138,9 +135,7 @@ jobs:
 
   coverage:
     needs: tests
-    # Skipped with the tests (a skipped `needs` skips it anyway; this says so).
     # No always(): coverage must not run on partial test artifacts.
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
