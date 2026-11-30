@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-11-24T16:00:00Z
+timestamp: 2026-11-30T09:00:00Z
 ---
 
 # Overview
@@ -1916,6 +1916,15 @@ translator, so an unexpanded one in spliced mock code was a raw cobc error
 naming no .cut line). Calls inside a string literal or after an inline `*>`
 stay text. A condition name not in `DFHRESP_VALUES` is a `CutParseError`,
 so `lint` reports it.
+
+## `entry_parameters.entry_parameter_fields` (2026-11-30)
+
+`entry_parameter_fields(program_path, copybook_paths)` gives the elementary
+fields of the program's PROCEDURE DIVISION USING items, in order, or none
+when it takes no parameter or its layout cannot be read (the reason is logged
+at debug). It is the public face of `_entry_parameter_layout` for the job
+runner, which uses it to pass a step's `PARM=` (`jobstream/runner.parm_moves`,
+cli.md, "The step's PARM and its return code").
 
 ## `real_branches.py` -- lookup cases for real subprograms (2026-11-02)
 

@@ -94,7 +94,8 @@ def test_program_run_counts_lines_and_reads_the_coverage(tmp_path: Path):
     assert run.state(7) == ""  # ELSE is not a statement
     assert run.outcomes[5] == "IF: true 2, false 0"
     assert run.paragraphs == [("MAIN", 4, 1)]  # not the harness's entry
-    assert run.called == [("SUB", 9, 10)]
+    (called,) = run.called
+    assert (called.program, called.statements) == ("SUB", (9, 10))
     assert run.statements == (3, 4)
 
 
@@ -132,7 +133,7 @@ def test_a_step_whose_source_is_gone_gets_no_page(tmp_path: Path):
     write_source_views(tmp_path / "trace", path)
     assert "source" not in path["steps"][1]
     assert not (tmp_path / "trace" / "J" / "S.P.html").exists()
-    assert "<td>P</td>" in (tmp_path / "trace" / "index.html").read_text()
+    assert "<td>P (calls SUB)</td>" in (tmp_path / "trace" / "index.html").read_text()
 
 
 def test_a_cut_trace_is_said_on_the_page(tmp_path: Path):

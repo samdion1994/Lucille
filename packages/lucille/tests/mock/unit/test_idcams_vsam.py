@@ -149,8 +149,12 @@ def test_what_is_not_emulated_is_a_gap():
 def test_symnames_are_replaced_in_the_control_statements():
     lines = apply_symnames([" SORT FIELDS=(TRAN-ID,A)"], ["TRAN-ID,1,16,CH"])
     assert lines == [" SORT FIELDS=(1,16,CH,A)"]
+    # A character constant is replaced too; any other kind is a gap.
+    assert apply_symnames([" INCLUDE COND=(1,3,CH,EQ,K)"], ["K,C'A C'  remark"]) == [
+        " INCLUDE COND=(1,3,CH,EQ,C'A C')"
+    ]
     with pytest.raises(UtilityGap):
-        apply_symnames([" SORT FIELDS=(K,A)"], ["K,C'ABC'"])
+        apply_symnames([" SORT FIELDS=(K,A)"], ["K,X'01'"])
 
 
 def test_outrec_rebuilds_each_record_and_fits_sortout():
