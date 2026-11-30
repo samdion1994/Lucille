@@ -91,15 +91,17 @@ def register_setup(
     """Add `lu mock setup` to the top-level parser."""
     setup_parser = subparsers.add_parser(
         "setup",
-        help="Check for GnuCOBOL and download it where this lucille can (or, with Docker selected, build its container); --check only reports",
+        help="Check that GnuCOBOL is installed and say what to install when it is not (or, with Docker selected, build its container); --check only reports",
         description=(
             "Make sure the GnuCOBOL every other command compiles and runs "
             "with is ready. By default that is GnuCOBOL on this machine: the "
             "tree in LUCILLE_MOCK_GNUCOBOL_HOME if set, else a GnuCOBOL 3.2 or "
-            "later cobc already on PATH (macOS: brew install gnucobol; nothing "
-            "is downloaded then), else a pinned GnuCOBOL 3.2 that setup "
-            "downloads into the lucille toolchains folder (`lu cache info`; Linux x64 and Windows; the Windows "
-            "one carries its own C compiler). With "
+            "later cobc already on PATH. Nothing is downloaded: when there is "
+            "none, setup says what to install (Windows: the GnuCOBOL 4.0 "
+            "All-in-One installer from "
+            "https://superbol.eu/en/resources/windows-aio-40/, which carries "
+            "its own C compiler; macOS: brew install gnucobol; Linux: your "
+            "distribution's GnuCOBOL 3.2 package or a build from source). With "
             "LUCILLE_MOCK_TOOLCHAIN=docker it builds the GnuCOBOL image instead "
             "and starts the long-lived lucille-cobc-<tag> container (one per "
             "lucille version), naming any other versions' containers it finds. "
@@ -114,9 +116,8 @@ def register_setup(
         "--rebuild",
         action="store_true",
         help=(
-            "Download GnuCOBOL again (Docker: force a fresh image build) even "
-            "if a current one is in place; a GnuCOBOL 3.2+ cobc on PATH is "
-            "used as it is"
+            "Docker: force a fresh image build even if a current one is in "
+            "place; a GnuCOBOL on this machine is used as it is"
         ),
     )
     setup_parser.add_argument(

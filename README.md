@@ -46,6 +46,14 @@ uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirecto
 lu --help
 ```
 
+Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later, which Lucille does not download:
+
+- Windows: install the [GnuCOBOL 4.0 All-in-One for Windows](https://superbol.eu/en/resources/windows-aio-40/) (one `.msi`, C compiler included).
+- macOS: `brew install gnucobol`.
+- Linux: `sudo apt install gnucobol3 gcc` (Debian 13 or later) or `sudo dnf install gnucobol gcc` (Fedora). Ubuntu 24.04's package is too old; [build 3.2 from source](packages/lucille/docs/mock/install-gnucobol.md#linux).
+
+`lu mock setup --check` says whether it was found. More in [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md).
+
 ## Getting started
 
 Lucille has a command-line interface, a Python API and can assist your favorite AI agent through MCP. Add a `lucille.toml` if your copybooks live elsewhere, or let your AI set it up via included skills.
@@ -78,6 +86,7 @@ Lucille's most involved feature: write and run COBOL unit tests with calls, file
 
 - [Write and inspect tests](packages/lucille/docs/mock/author-tests.md)
 - [Run, debug and report](packages/lucille/docs/mock/run-and-debug.md)
+- [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md)
 - [Project setup and housekeeping](packages/lucille/docs/mock/project.md)
 - [Jobs and applications](packages/lucille/docs/mock/jobs-and-apps.md)
 - [Use case: run a whole application and record what executed](packages/lucille/docs/mock/whole-app.md)

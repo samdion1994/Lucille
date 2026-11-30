@@ -166,9 +166,10 @@ says so.
    with the extension on Linux and Windows (needs `gcc` on Linux) and Docker
    elsewhere (macOS). `docker` runs every test in a locked-down container.
    In a terminal the CLI prefers native too: it needs a GnuCOBOL 3.2 or
-   later `cobc` on PATH (macOS: `brew install gnucobol`). `lu mock setup`
-   cannot download one yet (this lucille pins no GnuCOBOL build); it says so
-   and names what to install. `LUCILLE_MOCK_TOOLCHAIN=docker`
+   later `cobc` on PATH. `lu mock setup` downloads nothing; with no
+   GnuCOBOL it names what to install (Windows: the GnuCOBOL 4.0 All-in-One
+   installer; macOS: `brew install gnucobol`; Linux: a 3.2 package or a
+   build from source). `LUCILLE_MOCK_TOOLCHAIN=docker`
    (worth it in CI) and `LUCILLE_MOCK_GNUCOBOL_HOME` change that; tell them,
    do not set them.
 5. **AI assistant mode** -> `ai_mode` in `[mock]`: `hands-on`, `guided`
@@ -249,15 +250,20 @@ ai_mode = "guided"
 A terminal `lu mock setup --check` checks the GnuCOBOL the CLI would use: the
 one in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2 or later `cobc`
 on PATH (an older or pre-release `-dev`/`-rc` one is ignored), else a
-tree `lu mock setup` downloaded, where it can (Docker with `LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto`
-when none of those is usable or downloadable). Its `GnuCOBOL` line says
+GnuCOBOL in the Windows installer's own folder (Docker with
+`LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto` when none of those is
+there and a `docker` program is). Its `GnuCOBOL` line says
 which, and its `Toolchain` line says why that backend was chosen.
 
-- **No GnuCOBOL yet** (terminal): say they need GnuCOBOL 3.2 or later with
-  `cobc` on PATH (`brew install gnucobol` on macOS; on Linux a 3.2 package
-  or a build from source, since Ubuntu 24.04's 3.1 is refused), or Docker
-  with `LUCILLE_MOCK_TOOLCHAIN=docker`. `lu mock setup` does not download
-  one yet; it checks what is there.
+- **No GnuCOBOL yet** (terminal): pass on the instruction `lu mock setup`
+  prints for their platform. Windows: install the GnuCOBOL 4.0 All-in-One
+  for Windows from https://superbol.eu/en/resources/windows-aio-40/ (one
+  `.msi`, C compiler included; no `gcov`, so no line coverage). macOS:
+  `brew install gnucobol`. Linux: `sudo apt install gnucobol3 gcc` (Debian
+  13 or later) or `sudo dnf install gnucobol gcc` (Fedora), or a build from
+  source, since Ubuntu 24.04's 3.1 is refused. Or Docker with
+  `LUCILLE_MOCK_TOOLCHAIN=docker`. Do not install it for them unasked:
+  `lu mock setup` downloads nothing; it checks what is there.
 - **GnuCOBOL, no `gcc`** (Linux, macOS): say they need a C compiler
   (`sudo apt install gcc` or their distribution's equivalent;
   `xcode-select --install` on macOS).

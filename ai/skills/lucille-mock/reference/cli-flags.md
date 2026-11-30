@@ -6,8 +6,8 @@
 `skills`. Running `lu mock` with no subcommand prints help and exits 1.
 
 Only `setup`, `run`, `init`, `debug`, and `mutate` need a GnuCOBOL
-toolchain: GnuCOBOL on this machine by default (`lu mock setup`
-downloads it on Linux x64 and Windows; macOS uses Homebrew's `cobc`), or
+toolchain: GnuCOBOL 3.2 or later on this machine by default (nothing is
+downloaded; `lu mock setup` says what to install when there is none), or
 the `lucille-cobc-<tag>` Docker container with `LUCILLE_MOCK_TOOLCHAIN=docker`.
 Everything else is pure parse-and-analyze -- which is what makes `lint`
 the fast inner loop while writing a `.cut` file.
@@ -69,17 +69,17 @@ lu mock setup [--rebuild]
 
 Makes sure GnuCOBOL is ready, then prints where it is and its version.
 By default that is GnuCOBOL on this machine: `LUCILLE_MOCK_GNUCOBOL_HOME`
-if set, else a GnuCOBOL 3.2 or later `cobc` on PATH (macOS: `brew install
-gnucobol`; nothing is downloaded then; an older or pre-release (`-dev`,
-`-rc`) `cobc` is ignored),
-else a pinned GnuCOBOL 3.2 it downloads into the lucille toolchains folder (`lu cache info`; Linux x64,
-Windows). With `LUCILLE_MOCK_TOOLCHAIN=docker` it builds the GnuCOBOL
+if set, else a GnuCOBOL 3.2 or later `cobc` on PATH (an older or
+pre-release (`-dev`, `-rc`) `cobc` is ignored). Nothing is downloaded: with
+no GnuCOBOL it says what to install (Windows: the GnuCOBOL 4.0 All-in-One
+installer, https://superbol.eu/en/resources/windows-aio-40/; macOS: `brew
+install gnucobol`; Linux: the distribution's 3.2 package or a build from
+source). With `LUCILLE_MOCK_TOOLCHAIN=docker` it builds the GnuCOBOL
 image (if needed) and starts the `lucille-cobc-<tag>` container instead.
-`--rebuild` downloads GnuCOBOL again (Docker: forces a fresh image
-build); with a qualifying `cobc` on PATH there is nothing to download, and
-it says so. Optional in normal use -- `lu mock run` does this
+`--rebuild` forces a fresh Docker image build; a GnuCOBOL on this machine
+is used as it is. Optional in normal use -- `lu mock run` does this
 automatically -- but useful as an up-front check or CI warm-up so the
-first real `run` isn't the one paying for the download or build.
+first real `run` isn't the one paying for the build.
 
 ## `lu mock init`
 

@@ -19,7 +19,7 @@ usage: lu mock <verb> [options]
 
 COBOL unit tests with mocked boundaries
 
-  setup      Check for GnuCOBOL and download it where this lucille can (or, with Docker selected, build its container)
+  setup      Check that GnuCOBOL is installed and say what to install when it is not (or, with Docker selected, bui...
   init       One command from a COBOL program to a .cut file with real, golden-recorded assertions
   suites     List which program each .cut suite tests (no Docker)
   affected   Run the suites a change to programs or copybooks can break

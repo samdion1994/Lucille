@@ -2,7 +2,7 @@
 
 [All use cases](README.md) · [All commands](../README.md)
 
-Yes: Lucille writes a unit test for a program, replaces its calls, files and SQL with test data, and runs it under GnuCOBOL on your machine. The output is a real run on a sample program of this repository, [`RATERTE.cbl`](../../examples/mock/raterte/RATERTE.cbl), which picks a rate program by account tier and calls it.
+Yes: Lucille writes a unit test for a program, replaces its calls, files and SQL with test data, and runs it under GnuCOBOL on your machine ([install it once](../mock/install-gnucobol.md)). The output is a real run on a sample program of this repository, [`RATERTE.cbl`](../../examples/mock/raterte/RATERTE.cbl), which picks a rate program by account tier and calls it.
 
 ```console
 $ lu mock init RATERTE.cbl -o NEW.cut --seed 1

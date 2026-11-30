@@ -15,12 +15,14 @@ Two backends share one module-level interface (`ensure_toolchain`,
 `LUCILLE_MOCK_TOOLCHAIN` picks one: `native`, `docker`, or `auto` (the
 default). `auto` is native whenever the native backend can work here: a
 GnuCOBOL is found (`LUCILLE_MOCK_GNUCOBOL_HOME`, a GnuCOBOL 3.2+ `cobc` on
-PATH, or the downloaded tree) or this lucille pins a tree it can download for
-this platform (`gnucobol_download.asset()`). A cobc on PATH older than 3.2
+PATH or in the Windows installer's folder, or the downloaded tree) or this
+lucille pins a tree it can download for this platform
+(`gnucobol_download.asset()`; none is pinned). A cobc on PATH older than 3.2
 does not count. `decision()` also says why, for `lu mock setup --check`.
-Only otherwise is it Docker, as it was for everyone before 2026-11-20; so
-a lucille with no pinned hashes behaves exactly like the old default instead
-of pointing at a download that cannot succeed. Commands call `active()` at run time
+Otherwise it is Docker when a `docker` program is on PATH, as it was for
+everyone before 2026-11-20. With neither GnuCOBOL nor Docker it is native,
+whose error says what to install on this platform (`install_guide`) instead
+of asking for Docker. Commands call `active()` at run time
 and use the module it returns, so a test that monkeypatches
 `docker_toolchain.compile_source` still reaches the patched function.
 """
@@ -86,9 +88,16 @@ def decision() -> Selection:
             f"auto: GnuCOBOL {gnucobol_download.GNUCOBOL_VERSION} can be "
             f"downloaded{ignored}",
         )
-    return Selection(
-        "docker", f"auto: no usable GnuCOBOL and none to download{ignored}"
-    )
+    if not _docker_on_path():
+        return Selection("native", f"auto: no GnuCOBOL found and no Docker{ignored}")
+    return Selection("docker", f"auto: no usable GnuCOBOL found{ignored}")
+
+
+def _docker_on_path() -> bool:
+    """Whether a `docker` program is on PATH (it is not run)."""
+    from lucille.core.paths import find_executable
+
+    return find_executable("docker") is not None
 
 
 def selected() -> str:

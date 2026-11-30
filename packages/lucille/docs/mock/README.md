@@ -8,6 +8,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 
 - [Write and inspect tests](author-tests.md)
 - [Run, debug and report](run-and-debug.md)
+- [Install GnuCOBOL](install-gnucobol.md)
 - [Project setup and housekeeping](project.md)
 - [Jobs and applications](jobs-and-apps.md)
 - [Use case: run a whole application and record what executed](whole-app.md)
@@ -26,14 +27,14 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | [`lu mock affected`](author-tests.md#lucille-mock-affected) | Lists which suites to re-run after a source change: the suites whose program or copybooks changed. |
 | [`lu mock fixtures`](author-tests.md#lucille-mock-fixtures) | Prints the generated fixture bundle (test inputs) for a program as JSON. |
 | [`lu mock export`](author-tests.md#lucille-mock-export) | Writes a copy of the program that compiles on the mainframe, with the test harness taken out. |
-| [`lu mock run`](run-and-debug.md#lucille-mock-run) | Compiles a program with its mocks and runs every test case. Needs GnuCOBOL (see `mock setup`). |
+| [`lu mock run`](run-and-debug.md#lucille-mock-run) | Compiles a program with its mocks and runs every test case. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)). |
 | [`lu mock debug`](run-and-debug.md#lucille-mock-debug) | Starts a debugger session (Debug Adapter Protocol) on one test case, for an editor such as VS Code. |
 | [`lu mock report`](run-and-debug.md#lucille-mock-report) | Builds an HTML report (results, coverage, mutation score) for a suite. |
 | [`lu mock mutate`](run-and-debug.md#lucille-mock-mutate) | Mutation testing: changes the program in small ways and checks that the tests notice. `--list` shows the planned mutants. |
 | [`lu mock explain`](run-and-debug.md#lucille-mock-explain) | Explains a refusal code in plain words, with the fix. `--list` shows every code. |
 | [`lu mock dashboard`](run-and-debug.md#lucille-mock-dashboard) | Starts a local web page that shows the suites of the project and their latest results. |
 | [`lu mock doctor`](project.md#lucille-mock-doctor) | Checks that everything `lu mock` needs is in place (toolchain, config, optional Docker) and says what is missing. Retired: use `lu mock setup --check`. |
-| [`lu mock setup`](project.md#lucille-mock-setup) | Installs or checks the GnuCOBOL that the other commands compile with. Safe to run again. |
+| [`lu mock setup`](project.md#lucille-mock-setup) | Checks the GnuCOBOL that the other commands compile with and, when there is none, says what to install. With Docker selected it builds the container. Safe to run again. |
 | [`lu mock journal`](project.md#lucille-mock-journal) | Appends a note about a step to the project's journal (a log that an AI assistant or a person keeps). |
 | [`lu mock clean`](project.md#lucille-mock-clean) | Removes the files `lu mock` wrote (journals, reports, build output). `--dry-run` only lists them. |
 | [`lu mock skills`](project.md#lucille-mock-skills) | Installs the lucille AI skills (instructions for Claude Code, Codex and others) into a project or your home folder. |
