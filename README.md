@@ -25,6 +25,7 @@ Each one has its own page: the question, the command, and the output of a real r
 | [What does this job touch?](packages/lucille/docs/use-cases/job-reach.md) | The programs a job runs and calls, the copybooks, and every dataset read or written |
 | [Nobody remembers how this app works](packages/lucille/docs/use-cases/documentation.md) | A page per program and job with diagrams, and a map of the checkout to click through |
 | [What actually runs when the whole batch runs?](packages/lucille/docs/use-cases/whole-app-run.md) | Every job run off the mainframe, with the path each program took and the lines that ran |
+| [Can you generate some data so I can test this app on the mainframe?](packages/lucille/docs/use-cases/test-data.md) | A file per input dataset, ready to upload: EBCDIC, keys in order, and fields that match across files |
 | [How big and risky is this program?](packages/lucille/docs/use-cases/metrics.md) | Size, complexity, dead code, what a change reaches, tests and a risk score, in a few lines |
 | [Is this code still used?](packages/lucille/docs/use-cases/unused-code.md) | The copybooks nothing copies and the programs nothing calls or runs, with what could not be checked |
 | [Can I test this without a mainframe?](packages/lucille/docs/use-cases/unit-test.md) | A unit test with calls, files and SQL replaced by test data, run under GnuCOBOL |

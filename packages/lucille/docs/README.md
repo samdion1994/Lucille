@@ -24,7 +24,7 @@ Looking for a worked example of a whole question, such as what a change breaks o
 | PL/I | 4 | [docs/pl1/](./pl1/README.md) |
 | Assembler (HLASM) | 5 | [docs/asm/](./asm/README.md) |
 | COBOL unit tests (`lu mock`) | 25 | [docs/mock/](./mock/README.md) |
-| Top-level commands | 8 | [docs/general/](./general/README.md) |
+| Top-level commands | 9 | [docs/general/](./general/README.md) |
 
 Design notes, audits, plans and guides (MCP server, GitHub Action, CI lint, project config) are in [../design/](../design/).
 
@@ -142,5 +142,6 @@ Every command path the `lu` controller routes (`tests/cli/golden_commands.tsv`) 
 - [x] [`lu call-tree`](general/commands.md#lucille-call-tree)
 - [x] [`lu metrics`](general/commands.md#lucille-metrics)
 - [x] [`lu docs`](general/commands.md#lucille-docs)
+- [x] [`lu testdata`](general/commands.md#lucille-testdata)
 - [x] [`lu bench`](general/commands.md#lucille-bench)
 

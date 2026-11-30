@@ -109,7 +109,8 @@ spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol check widen`,
 `lu jcl analyze`, `lu ask`), never cobol's own command names, since agents
 copy the line (`lu init` puts the same table in AGENTS.md); it names `lu
 metrics NAME` (the scan's stored summary, size, risk and reach) as the
-thing to read before the source;
+thing to read before the source, and `lu testdata` (input files for the
+batch programs, to upload to z/OS; `.okf/workspace/index.md`);
 `test_question_command_tables.py` runs every one under `lu`. `cli/entry.py`
 also prints `_help.ANALYZE_COMMON_QUESTIONS` (a compact 6-line "Most common
 questions" routing header highlighting `reach --dataset`, `change-scope`,

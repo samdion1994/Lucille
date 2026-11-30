@@ -45,6 +45,7 @@ TOP: dict[str, str] = {
     "call-tree": "Map every program, copybook and file a job or transaction reaches",
     "metrics": "Risk, blast radius, size and test status of a checkout or one item",
     "docs": "Write Markdown pages for every program and job of a checkout",
+    "testdata": "Generate input files for a checkout's batch programs, for z/OS",
     "bench": "Benchmark lucille on a checkout (speed, coverage, resolution)",
     "cache": "Per-user caches, toolchains and plugins",
     "cache info": "Where lucille keeps per-user state, and its size",
@@ -237,6 +238,10 @@ def _run_top(head: str, rest: list[str]) -> int:
         from lucille.workspace import api as workspace_api
 
         return workspace_api.docs_main(rest, prog="lu docs")
+    if head == "testdata":
+        from lucille.workspace import api as workspace_api
+
+        return workspace_api.testdata_main(rest, prog="lu testdata")
     if head == "bench":
         from lucille.workspace import api as workspace_api
 

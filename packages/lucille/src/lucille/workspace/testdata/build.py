@@ -1,0 +1,234 @@
+"""Generate the files of a :class:`~.plan.Plan`.
+
+Each dataset's rows come from ``lu cobol``'s generator (the values honour
+each field's PICTURE, USAGE and level 88 values), as record images: EBCDIC,
+fixed length, packed and binary fields as z/OS holds them. Then:
+
+1. fields a program uses as the key of another file take their values from
+   that file (:func:`link`): the linked columns form groups; in a group, a
+   column that is the whole key of its file gives the values, a second such
+   column holds the same set, and every other column draws from it. Only
+   columns of the same PICTURE and USAGE are linked, so a shared value is
+   the same bytes in both files;
+2. an indexed file's records are put in key order with one record per key
+   (:func:`finish`), as ``REPRO`` into a KSDS needs.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.cobol import api as cobol_api
+from lucille.workspace.floorplan import datasets as layouts
+from lucille.workspace.testdata.plan import Column, Layout, Link, Plan
+
+_Node = tuple[str, int]
+
+
+@dataclass
+class Table:
+    """One dataset's generated rows."""
+
+    layout: Layout
+    data: Any
+    #: Per field, its ``(offset, length)`` in the record.
+    spans: list[tuple[int, int]]
+    raw: bytes = b""
+
+    @property
+    def length(self) -> int:
+        return sum(self.spans[-1]) if self.spans else 0
+
+    def field_at(self, column: Column) -> int | None:
+        try:
+            return self.spans.index((column.offset, column.length))
+        except ValueError:
+            return None
+
+    def kind(self, index: int) -> tuple[Any, ...]:
+        spec = self.data.fields[index]
+        return (spec.picture, spec.usage, spec.category, spec.size)
+
+    def is_key(self, index: int) -> bool:
+        return self.layout.key == self.spans[index]
+
+    def values(self, index: int) -> list[str]:
+        return [row[index] for row in self.data.rows]
+
+
+@dataclass
+class Result:
+    tables: list[Table] = field(default_factory=list)
+    #: The links applied, and what could not be done.
+    links: list[Link] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def _spans(specs: list[Any]) -> list[tuple[int, int]]:
+    out, offset = [], 0
+    for spec in specs:
+        length = cobol_api.record_length([spec])
+        out.append((offset, length))
+        offset += length
+    return out
+
+
+def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
+    """*rows* records of *layout*'s record; raises
+    :class:`~lucille.workspace.floorplan.datasets.MockDataError` when the
+    record cannot be read or is not fixed length."""
+    dirs = [str(root / d) for d in layout.dirs]
+    records = layouts.program_records(root / layout.path, dirs)
+    record = next((r for r in records if str(r.name).upper() == layout.record), None)
+    if record is None:
+        raise layouts.MockDataError(f"{layout.program} has no record {layout.record}")
+    options = cobol_api.DataGeneratorOptions(rows=rows, seed=seed).for_record_image()
+    try:
+        data = cobol_api.CopybookDataGenerator(options).generate_from_record(record)
+    except cobol_api.CopybookLayoutError as exc:
+        raise layouts.MockDataError(str(exc)) from exc
+    if data.is_variable_length:
+        raise layouts.MockDataError(
+            f"{layout.record} is variable length (OCCURS DEPENDING ON or RECORD "
+            "VARYING); only fixed-length records are written"
+        )
+    return Table(layout, data, _spans(data.fields))
+
+
+def _encode(table: Table) -> list[bytes]:
+    options = cobol_api.EncodingOptions(charset=cobol_api.Charset.EBCDIC)
+    raw = table.data.to_records(options)
+    size = table.length
+    return [raw[i : i + size] for i in range(0, len(raw), size)] if size else []
+
+
+def finish(table: Table) -> None:
+    """Encode *table*; an indexed file's records in key order, one per key."""
+    images = _encode(table)
+    order = list(range(len(images)))
+    if table.layout.key is not None:
+        start, size = table.layout.key
+        seen: set[bytes] = set()
+        kept = []
+        for i in sorted(order, key=lambda i: images[i][start : start + size]):
+            key = images[i][start : start + size]
+            if key not in seen:
+                seen.add(key)
+                kept.append(i)
+        order = kept
+    table.data.rows = [table.data.rows[i] for i in order]
+    table.raw = b"".join(images[i] for i in order)
+
+
+def _groups(pairs: list[tuple[_Node, _Node]]) -> list[list[_Node]]:
+    """The connected groups of *pairs*' nodes, each sorted."""
+    parent: dict[_Node, _Node] = {}
+
+    def find(node: _Node) -> _Node:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for one, other in pairs:
+        parent[find(one)] = find(other)
+    groups: dict[_Node, list[_Node]] = {}
+    for node in sorted(parent):
+        groups.setdefault(find(node), []).append(node)
+    return sorted(groups.values())
+
+
+def _resolve(
+    tables: dict[str, Table], links: list[Link], result: Result
+) -> list[tuple[_Node, _Node]]:
+    """Each link as a pair of ``(dataset, field index)``; one whose columns
+    are not single fields of the same kind is noted and left out."""
+    pairs = []
+    for link in links:
+        ends = []
+        for column in (link.source, link.target):
+            table = tables.get(column.dataset)
+            index = table.field_at(column) if table else None
+            if table is not None and index is not None:
+                ends.append((table, index))
+        if len(ends) < 2:
+            result.notes.append(
+                f"not linked (not one field in both records): {link.why}"
+            )
+        elif ends[0][0].kind(ends[0][1]) != ends[1][0].kind(ends[1][1]):
+            result.notes.append(f"not linked (PICTURE or USAGE differ): {link.why}")
+        else:
+            pairs.append(tuple((t.layout.dataset, i) for t, i in ends))
+            result.links.append(link)
+    return pairs  # type: ignore[return-value]
+
+
+def _unique(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(values))
+
+
+def _share(
+    tables: dict[str, Table],
+    group: list[_Node],
+    targets: set[_Node],
+    rng: random.Random,
+) -> None:
+    """Give every column of *group* values of one of them (module doc)."""
+    owners = [n for n in group if tables[n[0]].is_key(n[1])]
+    giver = (owners or [n for n in group if n in targets] or group)[0]
+    pool = _unique(tables[giver[0]].values(giver[1]))
+    if not pool:
+        return
+    for dataset, index in group:
+        table = tables[dataset]
+        if (dataset, index) == giver:
+            continue
+        if (dataset, index) in owners:
+            del table.data.rows[len(pool) :]
+            values = rng.sample(pool, len(table.data.rows))
+        else:
+            values = [rng.choice(pool) for _ in table.data.rows]
+        for row, value in zip(table.data.rows, values, strict=True):
+            row[index] = value
+
+
+def link(
+    tables: dict[str, Table], links: list[Link], seed: int, result: Result
+) -> None:
+    """Make linked columns agree (module doc)."""
+    pairs = _resolve(tables, links, result)
+    targets = {target for _, target in pairs}
+    rng = random.Random(seed)
+    for group in _groups(pairs):
+        _share(tables, group, targets, rng)
+
+
+def build(plan: Plan, rows: int, seed: int) -> Result:
+    """Generate every dataset of *plan*: *rows* records each before one per
+    key is kept; the same *seed* gives the same files."""
+    result = Result()
+    tables: dict[str, Table] = {}
+    for number, layout in enumerate(plan.layouts):
+        try:
+            table = generate(layout, plan.root, rows, seed + number)
+        except layouts.MockDataError as exc:
+            plan.skipped.append((layout.dataset, str(exc)))
+            continue
+        if table.length != layout.length:
+            result.notes.append(
+                f"{layout.dataset}: {layout.record} generates {table.length} bytes, "
+                f"the scan says {layout.length}"
+            )
+        # One record per key before values are shared, so a key column gives
+        # as many values as it has records.
+        finish(table)
+        tables[layout.dataset] = table
+    link(tables, plan.links, seed, result)
+    for table in tables.values():
+        finish(table)
+    result.tables = list(tables.values())
+    return result
