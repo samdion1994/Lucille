@@ -7,6 +7,11 @@
 
 # Lucille
 
+[![CI](https://github.com/samdion1994/Lucille/actions/workflows/ci.yml/badge.svg)](https://github.com/samdion1994/Lucille/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/samdion1994/Lucille/badge)](https://scorecard.dev/viewer/?uri=github.com/samdion1994/Lucille)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-AWS_CardDemo_Floorplan-3d7a52)](https://samdion1994.github.io/Lucille/demo/)
+
 Need to parse a COBOL program, maybe check if a variable is used, or need to see if your changes might break something? **Lucille will always be willing to help.**
 
 Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse, lint, analyze and check programs, generate test data from copybooks, mock dependencies and run tests. Everything runs purely on your own system—no external servers, cloud services, or data leaving your machine.
