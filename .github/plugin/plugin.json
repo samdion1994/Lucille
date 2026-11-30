@@ -1,7 +1,7 @@
 {
   "name": "lucille",
   "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye, and test COBOL programs under GnuCOBOL: the lucille MCP server (run through uvx from this plugin's own copy of lucille, nothing to install but uv) and the cobol-analysis, cobol-test, lucille-mock, lucille-mock-setup and lucille-floorplan skills.",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "author": {
     "name": "Samuel Dion"
   },
