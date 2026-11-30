@@ -80,7 +80,10 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   [--proc-path BASE] --json` for each folder holding a named JOB card
   (`lucille.jcl.api.has_job_card`; `Checkout.job_dirs()`; `proc_base()` is the parent of a JOB-less
   library folder named like `SYS1.PROCLIB`, else that folder) and prints
-  each named dataset's writer and reader steps (every PROC, nested PROC,
+  each named dataset's writer and reader steps (`_use_line()`: `DD x DISP=y`,
+  with `, by IDCAMS REPRO OUTFILE` when a command uses the DD; `IDCAMS DEFINE
+  CLUSTER (named in SYSIN)` for a command with no DD; `delete` instead of
+  `reader` for a deleting use; every PROC, nested PROC,
   symbol, SET and INCLUDE resolved by lu jcl) and the job dependencies,
   under `$ lu jcl analyze lineage <dir> ...`. A name no job uses gives nothing.
 * `ask --hook` reads `{prompt, cwd}` and prints `HOOK_PREAMBLE` + the answer

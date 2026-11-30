@@ -813,7 +813,10 @@ def test_two_unnamed_steps_keep_their_own_dds_and_order_issue_218() -> None:
         (3, 0),
         (11, 2),
     ]
-    assert [(u.disp, u.step_order) for u in lineage.writers] == [("IDCAMS", 1)]
+    # The write is REPRO's; DISP stays what the DD codes, never "IDCAMS".
+    assert [(u.disp, u.command, u.step_order) for u in lineage.writers] == [
+        ("SHR", "REPRO OUTFILE", 1)
+    ]
 
 
 def _scratch(text: str) -> list[tuple[str | None, str | None]]:
@@ -901,3 +904,39 @@ def test_scratch_dds_judge_an_override_by_the_disp_it_codes_issue_442() -> None:
     loader = InlineProcedureLoader(job.procedures)
     exploded = scratch_dds(explode_job(job, proc_loader=loader))
     assert [dd.dataset_name for dd in exploded] == ["WORK.F2"]
+
+
+def test_idcams_uses_never_report_a_made_up_disp() -> None:
+    # DISP takes NEW / OLD / SHR / MOD: a use an IDCAMS command makes keeps
+    # the DD's own status, or none when the command names the dataset.
+    job = parse_jcl(
+        "//J JOB\n"
+        "//S1 EXEC PGM=IDCAMS\n"
+        "//IN DD DSN=SEQ.IN,DISP=OLD\n"
+        "//OUT DD DSN=V.KSDS,DISP=SHR\n"
+        "//SYSIN DD *\n"
+        "  DELETE V.OLD CLUSTER\n"
+        "  DEF CL (NAME(V.KSDS))\n"
+        "  REPRO IFILE(IN) OFILE(OUT)\n"
+        "  REPRO IDS(V.KSDS) ODS(V.COPY)\n"
+        "/*\n"
+    )
+    report = build_lineage({"j": job})
+    uses = [
+        (u.dataset, u.dd, u.disp, u.command)
+        for lineage in report.datasets.values()
+        for u in (*lineage.writers, *lineage.readers)
+        if u.command
+    ]
+    assert sorted(uses) == [
+        ("V.COPY", "SYSIN", "", "REPRO OUTDATASET"),
+        ("V.KSDS", "OUT", "SHR", "REPRO OUTFILE"),
+        ("V.KSDS", "SYSIN", "", "DEFINE CLUSTER"),
+        ("V.KSDS", "SYSIN", "", "REPRO INDATASET"),
+        ("V.OLD", "SYSIN", "", "DELETE"),
+    ]
+    every = [
+        u for d in report.to_dict()["datasets"] for u in d["writers"] + d["readers"]
+    ]
+    assert {u["disp"] for u in every} <= {"", "NEW", "OLD", "SHR", "MOD"}
+    assert {u["command"] for u in every if u["dd"] != "IN"} >= {"IDCAMS DELETE"}

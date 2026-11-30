@@ -176,3 +176,32 @@ def test_init_warns_when_the_stored_facts_near_their_limit(
     assert "warning" not in ask._warm(str(shop), checkout)
     monkeypatch.setattr(ask.state, "nearly_full", lambda: "nearly full")
     assert ask._warm(str(shop), checkout).endswith("\nwarning: nearly full")
+
+
+def test_lineage_text_says_what_an_idcams_command_does() -> None:
+    def use(**more: object) -> dict[str, object]:
+        return {"job": "jcl/LOAD.jcl", "step": "S1", "dd": "SYSIN", "disp": "", **more}
+
+    data = {
+        "datasets": [
+            {
+                "dataset": "PROD.A",
+                "writers": [
+                    use(command="IDCAMS DEFINE CLUSTER"),
+                    use(dd="OUT", disp="SHR", command="IDCAMS REPRO OUTFILE"),
+                ],
+                "readers": [
+                    use(command="IDCAMS DELETE", deletes=True),
+                    use(dd="D", disp="OLD", deletes=True),
+                ],
+            }
+        ],
+        "dependencies": [],
+    }
+    text = ask._lineage_text(data, ["PROD.A"])
+    assert "  writer job LOAD step S1 IDCAMS DEFINE CLUSTER (named in SYSIN)" in text
+    assert "  writer job LOAD step S1 DD OUT DISP=SHR, by IDCAMS REPRO OUTFILE" in text
+    assert "  delete job LOAD step S1 IDCAMS DELETE (named in SYSIN)" in text
+    assert "  delete job LOAD step S1 DD D DISP=OLD" in text
+    assert "DISP=IDCAMS" not in text
+    assert "DISP= " not in text

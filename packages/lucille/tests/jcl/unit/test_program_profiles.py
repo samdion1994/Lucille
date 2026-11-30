@@ -168,7 +168,10 @@ def test_idcams_delete_cleanup_runs_last_issue_210() -> None:
     ]
     readers = report.datasets["PROD.DAILY.EXTRACT"].readers
     (use,) = [u for u in readers if u.job == "clean.jcl"]
-    assert (use.dd, use.disp, use.deletes) == ("SYSIN", "IDCAMS", True)
+    # Named in SYSIN: no DD, so no DISP; the command says what happens.
+    assert (use.dd, use.disp, use.deletes) == ("SYSIN", "", True)
+    assert use.command == "DELETE"
+    assert use.to_dict()["command"] == "IDCAMS DELETE"
 
 
 def _job(name: str, step: str) -> object:
