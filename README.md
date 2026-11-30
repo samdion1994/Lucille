@@ -17,7 +17,7 @@ But mostly, **it is a passion project**.
 
 ## Use cases
 
-Each one has its own page: the question, the command, and the output of a real run on AWS CardDemo (31 programs, 38 jobs).
+Each one has its own page: the question, the command, and the output of a real run, on AWS CardDemo (31 programs, 38 jobs) unless the page says otherwise.
 
 | Use case | You get |
 | --- | --- |
@@ -26,26 +26,15 @@ Each one has its own page: the question, the command, and the output of a real r
 | [Nobody remembers how this app works](packages/lucille/docs/use-cases/documentation.md) | A page per program and job with diagrams, and a map of the checkout to click through |
 | [What actually runs when the whole batch runs?](packages/lucille/docs/use-cases/whole-app-run.md) | Every job run off the mainframe, with the path each program took and the lines that ran |
 | [How big and risky is this program?](packages/lucille/docs/use-cases/metrics.md) | Size, complexity, dead code, what a change reaches, tests and a risk score, in a few lines |
+| [Is this code still used?](packages/lucille/docs/use-cases/unused-code.md) | The copybooks nothing copies and the programs nothing calls or runs, with what could not be checked |
+| [Can I test this without a mainframe?](packages/lucille/docs/use-cases/unit-test.md) | A unit test with calls, files and SQL replaced by test data, run under GnuCOBOL |
+| [My AI agent keeps guessing](packages/lucille/docs/use-cases/agent-setup.md) | One command, and the agent runs Lucille for the facts instead of reading code by eye |
 | [What breaks if I widen this field?](packages/lucille/docs/use-cases/widen-field.md) | Before any edit: programs to change and recompile, records and files that change size, jobs to rerun |
 | [Who writes and reads this dataset?](packages/lucille/docs/use-cases/dataset-users.md) | Every job step that writes or reads a dataset, and which jobs must run first |
 | [If this input value changes, which outputs change?](packages/lucille/docs/use-cases/value-reach.md) | A value followed through every job that reads the dataset, with the line of each step |
 | [Which paragraphs can never run?](packages/lucille/docs/use-cases/dead-paragraphs.md) | The paragraphs nothing reaches in a program |
 | [Where does each field sit in the record?](packages/lucille/docs/use-cases/record-offsets.md) | The byte offset and length of every field |
 | [Did the agent's edit break something?](packages/lucille/docs/use-cases/edit-check.md) | After each agent edit: every reference it broke, here and in the programs that reach it |
-
-## What you can ask it
-
-| You are wondering | Run | You get |
-| --- | --- | --- |
-| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Before any edit: the programs to change and recompile, the records and files that change size, and the jobs and tests to rerun |
-| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
-| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
-| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
-| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
-| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
-| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
-
-The [use cases](#use-cases) above show several of these on a real application, with the output.
 
 ## Install
 
