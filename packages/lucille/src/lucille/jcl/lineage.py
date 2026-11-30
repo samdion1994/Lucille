@@ -103,12 +103,21 @@ def _feeds(written: str, read: str) -> bool:
 
 @dataclass(frozen=True)
 class DatasetUse:
-    """One DD of one job that reads or writes a dataset."""
+    """One use of a dataset by one job: a DD, or an IDCAMS command.
+
+    For an IDCAMS command (``command`` is set) that names a DD (``REPRO
+    INFILE(dd)`` / ``OUTFILE(dd)``), ``dd`` is that DD and ``disp`` the
+    status the DD codes.  One that names the dataset itself (``DEFINE ...
+    NAME(X)``, ``DELETE X``, ``REPRO INDATASET(X)``) has no DD and no DISP:
+    ``dd`` is ``"SYSIN"``, where the command is, and ``disp`` is ``""``.
+    """
 
     job: str
     step: str
     dd: str
     dataset: str
+    #: The DISP status the DD codes (``NEW`` when omitted); ``""`` for an
+    #: IDCAMS command that names the dataset in SYSIN, which has none.
     disp: str
     line_number: int = 0
     #: The DD deletes the dataset (normal disposition ``DELETE``, any status
@@ -122,6 +131,10 @@ class DatasetUse:
     #: DD: a step's DDs are allocated before its commands run, and its
     #: commands run in order (#210).
     command_order: int = 0
+    #: The IDCAMS command that makes the use and the operand naming the
+    #: dataset (``DEFINE CLUSTER``, ``DELETE``, ``REPRO OUTFILE``); ``""``
+    #: for a DD, whose DISP alone says what the use is.
+    command: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,6 +143,7 @@ class DatasetUse:
             "dd": self.dd,
             "dataset": self.dataset,
             "disp": self.disp,
+            "command": f"IDCAMS {self.command}" if self.command else "",
             "line_number": self.line_number,
             "deletes": self.deletes,
         }
@@ -341,13 +355,13 @@ def _record_idcams_uses(
     command's position (``command_order``), so ``DELETE X`` then ``DEFINE
     ... NAME(X)`` in one step ends with the write (#183).
     """
-    from .program_profiles.idcams import idcams_dataset_uses
+    from .program_profiles.idcams import idcams_command_uses
 
     for index, step in enumerate(iter_execution_steps(job.steps)):
         if (step.program or "").upper() != "IDCAMS":
             continue
-        uses = idcams_dataset_uses(step)
-        for position, (role, dsn, dd_name) in enumerate(uses, start=1):
+        uses = idcams_command_uses(step)
+        for position, (role, dsn, dd_name, command) in enumerate(uses, start=1):
             if dsn.startswith("&&") or "&" in dsn:
                 continue
             key = dataset_key(dsn)
@@ -357,11 +371,12 @@ def _record_idcams_uses(
                 step=step.name or _UNNAMED_STEP,
                 dd=dd_name,
                 dataset=dsn,
-                disp="IDCAMS",
+                disp=_coded_status(step.get_dd(dd_name), dd_name),
                 line_number=step.line_number,
                 deletes=role == "delete",
                 step_order=index,
                 command_order=position,
+                command=command,
             )
             # The step's own DISP use of the DD, found by position: several
             # unnamed steps share one name (#218).
@@ -376,6 +391,14 @@ def _record_idcams_uses(
                 lineage.writers.append(use)
             elif role == "delete" or not same_dd:
                 lineage.readers.append(use)
+
+
+def _coded_status(dd: DDStatement | None, dd_name: str) -> str:
+    """The DISP status of the *dd* an IDCAMS command names (``NEW`` when the
+    DD codes none); ``""`` for a dataset the command names in SYSIN."""
+    if dd is None or dd_name == "SYSIN":
+        return ""
+    return dd._disp_status() or "NEW"
 
 
 def _kept_later(events: Sequence[DatasetEvent], index: int) -> bool:

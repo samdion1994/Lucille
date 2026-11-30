@@ -32,7 +32,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -415,6 +415,22 @@ def _related_dependencies(
     return [dep for dep in deps if ends(dep) & linked]
 
 
+def _use_line(role: str, use: Mapping[str, object]) -> str:
+    """One use of a dataset: the DD and its DISP, or the IDCAMS command that
+    names the dataset in SYSIN (no DD, no DISP), and ``delete`` rather than
+    ``reader`` for a use that deletes it."""
+    head = (
+        f"  {'delete' if use.get('deletes') else role:<6} "
+        f"job {Path(str(use.get('job'))).stem} step {use.get('step')}"
+    )
+    command = str(use.get("command") or "")
+    if not command:
+        return f"{head} DD {use.get('dd')} DISP={use.get('disp')}"
+    if not use.get("disp"):
+        return f"{head} {command} (named in SYSIN)"
+    return f"{head} DD {use.get('dd')} DISP={use.get('disp')}, by {command}"
+
+
 def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
     """The writer and reader steps of *datasets* and the job dependencies
     that lead to or from their jobs, from ``lu jcl analyze lineage DIR
@@ -434,10 +450,7 @@ def _lineage_text(data: dict[str, object], datasets: list[str]) -> str:
         for role in ("writers", "readers"):
             for use in d.get(role, []) or []:
                 jobs.add(Path(str(use.get("job"))).stem)
-                lines.append(
-                    f"  {role[:-1]:<6} job {Path(str(use.get('job'))).stem} "
-                    f"step {use.get('step')} DD {use.get('dd')} DISP={use.get('disp')}"
-                )
+                lines.append(_use_line(role[:-1], use))
     every = [d for d in data.get("dependencies", []) or [] if isinstance(d, dict)]  # type: ignore[attr-defined]
     related = _related_dependencies(every, jobs)
     lines.append("Job dependencies (producer -> consumer: datasets):")
