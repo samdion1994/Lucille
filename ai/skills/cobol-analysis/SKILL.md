@@ -39,7 +39,7 @@ tools for those questions (`program_brief` first, then `explain_symbol`,
 `value_reach` and `where_from`): they answer from cached parses, cite every fact as
 `file:line` on disk, and list what they could not check under `caveats`.
 
-The CLI is `lu` (`uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"`; from a checkout, `uv sync
+The CLI is `lu` (`uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"`; from a checkout, `uv sync
 --all-packages`). Check with `lu --version`. Every subcommand below is a
 `lu cobol` subcommand, and the same install also gives `lu mock`.
 

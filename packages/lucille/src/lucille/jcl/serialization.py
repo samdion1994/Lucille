@@ -291,7 +291,7 @@ def _array_of(ref: str) -> dict[str, Any]:
 #: JSON Schema (draft 2020-12) for the document :func:`job_to_dict` returns.
 JOB_JSON_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": f"https://github.com/Landparty/lucille/schema/job-{SCHEMA_VERSION}.json",
+    "$id": f"https://github.com/samdion1994/Lucille/schema/job-{SCHEMA_VERSION}.json",
     "title": "lu jcl Job",
     **_obj(
         {

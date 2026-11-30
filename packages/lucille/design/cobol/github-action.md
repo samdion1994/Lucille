@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0              # history back to the base branch
-      - uses: Landparty/lucille/actions/cobol-lint@main
+      - uses: samdion1994/Lucille/actions/cobol-lint@main
         with:
           copybook-path: copybooks
           fail-on: error
@@ -51,7 +51,7 @@ allow access from repositories owned by the same account or organization.
 ## Choosing rules and scopes
 
 ```yaml
-      - uses: Landparty/lucille/actions/cobol-lint@main
+      - uses: samdion1994/Lucille/actions/cobol-lint@main
         with:
           rules: dead-code, truncation, call-check, unused-variables
           scope: new                         # the default for every rule
@@ -151,7 +151,7 @@ step instead of quietly linting everything.
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: Landparty/lucille/actions/cobol-lint@main
+      - uses: samdion1994/Lucille/actions/cobol-lint@main
         with:
           sarif-file: cobol-lint.sarif
       - uses: github/codeql-action/upload-sarif@v3

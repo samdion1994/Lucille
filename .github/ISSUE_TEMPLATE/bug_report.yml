@@ -1,0 +1,69 @@
+name: Bug report
+description: Report a parser edge case, incorrect analysis result, or CLI/mock failure
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please make sure any mainframe snippets are **anonymized**—never paste proprietary or confidential customer code.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - COBOL (`lu cobol`)
+        - JCL (`lu jcl`)
+        - PL/I (`lu pl1`)
+        - Assembler / HLASM (`lu asm`)
+        - COBOL unit tests (`lu mock`)
+        - Workspace / scan / floorplan (`lu scan`, `lu floorplan`, `lu ask`, `lu init`)
+        - MCP server / AI plugins (`lu mcp`)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lucille version
+      description: Output of `lu --version`
+      placeholder: e.g. 2.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Command run
+      placeholder: e.g. lu cobol analyze PROGRAM.cbl
+    validations:
+      required: true
+
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Minimal anonymized input snippet
+      description: 10–30 lines that reproduce the issue
+      render: cobol
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual output / traceback
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Python & GnuCOBOL versions (if relevant)
+      placeholder: e.g. Ubuntu 24.04, Python 3.12, GnuCOBOL 3.2

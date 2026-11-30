@@ -3,7 +3,7 @@ type: API Reference
 title: lucille.jcl Public API
 description: All exports of lucille.jcl.api (re-exported by lucille.jcl), organized by stability tier; only Tier 1 should be used in new external integrations.
 tags: [api, stability, exports]
-timestamp: 2026-10-29T00:00:00Z
+timestamp: 2026-11-30T17:40:00Z
 ---
 
 # Overview

@@ -527,7 +527,7 @@ an invalid fixed-format file.
 lu cobol analyze [cobol-parser-args...]
 ```
 
-A pass-through to the underlying [cobol-parser](https://github.com/Landparty/lucille)
+A pass-through to the underlying [cobol-parser](https://github.com/samdion1994/Lucille)
 CLI's own analysis subcommands (`dead-code`, `program-flow`, `io-sequence`,
 `move-type-check`, `linkage-check`, `language-env`, `ims-dli`, `analyze`
 itself). Everything after `lu cobol analyze` is forwarded verbatim.

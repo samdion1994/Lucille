@@ -53,7 +53,7 @@ GNUCOBOL_VERSION = "3.2"
 
 #: The release the pinned trees come from (gnucobol-<version>-<build>).
 RELEASE_TAG = "gnucobol-3.2-1"
-RELEASE_URL = f"https://github.com/Landparty/lucille/releases/download/{RELEASE_TAG}"
+RELEASE_URL = f"https://github.com/samdion1994/Lucille/releases/download/{RELEASE_TAG}"
 
 #: Set to True in the commit that pins the hashes of a published release:
 #: from then on tests/mock/unit/test_gnucobol_download.py fails if any entry

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability (private report)
+    url: https://github.com/samdion1994/Lucille/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
+  - name: Documentation & use cases
+    url: https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md
+    about: Browse CLI command references and AWS CardDemo walkthroughs.

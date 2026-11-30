@@ -189,7 +189,7 @@ class TestCopybookCommentDriftIssue123:
     one per full-line comment anywhere earlier in the file, but only when a
     `COPY` statement preceded it.
 
-    https://github.com/Landparty/lucille/issues/123
+    https://github.com/samdion1994/Lucille/issues/123
     """
 
     COPYBOOK = (

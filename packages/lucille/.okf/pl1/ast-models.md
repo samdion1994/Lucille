@@ -3,7 +3,7 @@ type: concept
 title: PL/1 AST Models
 description: ASTNode hierarchy, PL1Program/PL1Procedure/PL1Block structure, dependency extraction, and to_dict() contract for the lucille.pl1 library
 tags: [ast, models, pl1program, pl1procedure, dependency, to-dict, json]
-timestamp: 2026-10-04T00:00:00Z
+timestamp: 2026-11-30T17:40:00Z
 ---
 # AST Models
 

@@ -8,7 +8,7 @@ Python library for parsing IBM High Level Assembler (HLASM) source code. Primary
 ## Install
 
 ```bash
-pip install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"   # the import name is lucille.asm
+pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"   # the import name is lucille.asm
 uv sync --all-packages          # from a checkout, for development
 ```
 

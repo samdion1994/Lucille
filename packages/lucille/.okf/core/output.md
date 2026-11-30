@@ -3,7 +3,7 @@ type: concept
 title: lucille.core.output
 description: One way to print or write a command's document, and a language-neutral SARIF 2.1.0 writer
 tags: [core, output, sarif, json]
-timestamp: 2026-11-21
+timestamp: 2026-11-30
 ---
 # lucille.core.output
 

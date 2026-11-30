@@ -3,7 +3,7 @@ type: concept
 title: HLASM Parser
 description: HlasmParser consumes a List[Token] and produces a ParseResult containing an HlasmProgram AST with CSECT/DSECT detection
 tags: [parser, ast, hlasmprogram, parseresult, csect, dsect, error-recovery]
-timestamp: 2026-10-13
+timestamp: 2026-11-30
 ---
 # Parser
 

@@ -169,5 +169,5 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
   `tests/cli/test_e2e_commands.py` runs every one of those paths for real
   through `lucille`; a new command needs a case there too.
 - **No runtime dependencies** in the core. Optional extras: `mcp`, `profiling`.
-- License AGPL-3.0-or-later. Not published to PyPI.
+- License AGPL-3.0-or-later (commercial licensing available; see `README.md`). Published to PyPI via Trusted Publishing on release (`.github/workflows/release-please.yml`).
 - Commits follow Conventional Commits (release-please reads them).

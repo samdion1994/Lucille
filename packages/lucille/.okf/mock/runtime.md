@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
 tags: [runtime, docker, gnucobol, native]
-timestamp: 2026-11-29T20:00:00Z
+timestamp: 2026-11-30T17:40:00Z
 ---
 
 # Overview

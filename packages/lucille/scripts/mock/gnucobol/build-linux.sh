@@ -111,7 +111,7 @@ LGPL-3.0-or-later / GPL-2.0-or-later; Berkeley DB 5.3 is under the Sleepycat
 license. Their texts are in licenses/.
 
 Corresponding source: gnucobol-${VERSION}.tar.xz, attached to the same GitHub
-release as this tree (https://github.com/Landparty/lucille/releases),
+release as this tree (https://github.com/samdion1994/Lucille/releases),
 and upstream at ${URL}
 GMP and Berkeley DB are unmodified Debian packages (libgmp10, libdb5.3);
 their source is at https://sources.debian.org/src/gmp/ and
