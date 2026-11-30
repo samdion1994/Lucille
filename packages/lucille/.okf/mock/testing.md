@@ -472,11 +472,10 @@ a stand-in "unsupported verb" line for a lu mock fixture:**
 
 # CI
 
-`.github/workflows/ci.yml` runs only its lint job on push to `main` and on
-pull requests. The test shards (the `mock` job sets
-`LUCILLE_MOCK_TOOLCHAIN=docker`) and the coverage job run only on manual
-dispatch: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref
-<branch>`. Before pushing, run from `packages/lucille`: `ruff check . && ruff format --check .`,
+`.github/workflows/ci.yml` runs its lint job, the test shards (the `mock`
+job sets `LUCILLE_MOCK_TOOLCHAIN=docker`) and the coverage job on every push
+to `main` and pull request; it can also be started by hand: Actions > CI >
+Run workflow, or `gh workflow run ci.yml --ref <branch>`. Before pushing, run from `packages/lucille`: `ruff check . && ruff format --check .`,
 `python tools/mypy_ratchet.py` and `pytest -n auto` (which includes
 `tests/mock/integration`, the Docker or native GnuCOBOL tier; it skips
 without a toolchain, so run it where one exists before merging splicer,

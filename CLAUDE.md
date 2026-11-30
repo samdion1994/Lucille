@@ -53,9 +53,9 @@ an agent calls live beside what they read (`lucille.workspace.agent`,
 pyproject.toml             uv workspace root (no package of its own)
 uv.lock
 release-please-config.json one version for the whole distribution
-.github/workflows/ci.yml   CI: a lint job on push to main and on PRs. On manual dispatch
-                           only (Actions > CI > Run workflow, or `gh workflow run ci.yml
-                           --ref <branch>`): pytest split per area, the rest in "root"
+.github/workflows/ci.yml   CI, on push to main, on PRs and on manual dispatch (Actions > CI >
+                           Run workflow, or `gh workflow run ci.yml --ref <branch>`):
+                           a lint job, pytest split per area, the rest in "root"
                            (--shard=K/N, tests/conftest.py), and a job combining coverage,
                            checking the floors and that every test ran (tools/ci_test_count.py)
 .github/workflows/portability.yml   on manual dispatch only: pytest on Windows and

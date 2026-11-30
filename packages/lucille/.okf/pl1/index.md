@@ -12,7 +12,7 @@ Knowledge bundle for the **lucille.pl1** Python library — PL/1 → AST with de
 * [Lexer](lexer.md) — `Lexer`, `TokenType` (34 members); no fixed/free-format detection, no EXEC SQL support (see [gotchas.md](gotchas.md))
 * [Parser](parser.md) — `PL1Parser`, `ParseResult`, `PL1Program` AST, nesting, error recovery (FAIL_FAST, or COLLECT_ALL with a partial AST), statement dispatch, `parse_files` batch API
 * [AST Models](ast-models.md) — `ASTNode` hierarchy, `PL1Program`/`PL1Procedure`/`PL1Block`, dependency extraction, `to_dict()` contract
-* [Testing](testing.md) — 259 tests in 9 files (lexer / parser / nesting / edge / enterprise / include regression / CLI), coverage (no floor, 74% branch), CI (lint on push/PR, tests on manual dispatch), TDD workflow
+* [Testing](testing.md) — 259 tests in 9 files (lexer / parser / nesting / edge / enterprise / include regression / CLI), coverage (no floor, 74% branch), CI (lint and tests on push/PR), TDD workflow
 * [Integration Contract](integration.md) — Dict shape returned by `lucille.pl1` and consumed by `backend/src/parsers/pl1/parser.py`; Call/Fetch/Include sub-object contracts
 * [Gotchas](gotchas.md) — Non-obvious parsing behaviors, discrepancies between OKF docs and actual code, nesting edge cases, EXEC SQL / ON condition gaps
 * [CLI Reference](cli.md) — `lu pl1` command: subcommands (`parse`, `deps`, `batch`, `tokenize`), global flags, JSON output shape, exit codes, and example invocations
@@ -26,7 +26,7 @@ Knowledge bundle for the **lucille.pl1** Python library — PL/1 → AST with de
 | Python | ≥3.11 |
 | Runtime deps | **None** |
 | License | AGPL-3.0-or-later (`LICENSE` at the repository root) |
-| CI | `.github/workflows/ci.yml`: lint on push/PR; tests and coverage on manual dispatch only (`gh workflow run ci.yml --ref <branch>`). Run `pytest tests/pl1 --no-cov` before pushing |
+| CI | `.github/workflows/ci.yml`: lint, tests and coverage on push/PR. To check locally, run `pytest tests/pl1 --no-cov` before pushing |
 | Release | Ships inside the one `lucille` distribution (release-please at the repository root); not published to PyPI |
 | Backend | Still installs the old `pl1-parser` repository until the backend phase moves it onto lucille |
 

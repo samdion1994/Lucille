@@ -2,8 +2,9 @@ name: Portability
 
 # The test suite on the platforms and Pythons pyproject.toml declares beyond
 # CI's Linux / 3.11 (#64): Windows and macOS on 3.11, Linux on 3.14. Manual
-# dispatch only, like CI's test jobs (#27): Actions > Portability > Run
-# workflow, or `gh workflow run portability.yml --ref <branch>`. The global
+# dispatch only (CI's own test jobs run on every push and pull request):
+# Actions > Portability > Run workflow, or
+# `gh workflow run portability.yml --ref <branch>`. The global
 # coverage floor is CI's job; here every test only has to pass. Tests that
 # need GnuCOBOL or Docker skip where neither is installed.
 on:

@@ -125,7 +125,7 @@ Markers (enforced via `pyproject.toml`): `unit`, `integration`, `contract`, `per
 
 ## Release & Distribution
 
-lucille.jcl ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI (`.github/workflows/ci.yml`) runs only lint on push and PR; the tests and coverage run only on manual dispatch (Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). Run the commands above before pushing.
+lucille.jcl ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI (`.github/workflows/ci.yml`) runs lint, tests and coverage on every push to `main` and pull request (and by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). Run the commands above locally before pushing.
 
 - A few modules keep small Cython-compatibility idioms from the retired closed-source build (`utils.py` calls `builtins.open(...)`, `rc_analysis.py` avoids a mixed-size tuple ternary, `dataset_lifecycle.py` avoids a key-view union). They are harmless in pure Python; leave them unless you are rewriting that code anyway.
 

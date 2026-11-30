@@ -21,8 +21,7 @@ native backend had been proven since 2026-10-25 by the VS Code extension.
 mostly describes: `cobc` and every compiled test binary live and execute
 inside a single long-lived container, `lucille-cobc-<tag>` (one per image
 tag, so per lucille version: #523). If the daemon is
-unreachable, the CLI fails loudly and exits 1. CI's test jobs (manual
-dispatch only) run the suite this way (exact gcov counts are pinned
+unreachable, the CLI fails loudly and exits 1. CI's test jobs run the suite this way (exact gcov counts are pinned
 against the image's gcc). Commands never import a backend directly: they
 call `runtime/toolchain.py`'s `active()` and use the module it returns.
 

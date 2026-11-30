@@ -15,8 +15,8 @@ release-please runs at the repository root (`release-please-config.json`,
 Conventional Commits) and bumps `pyproject.toml`, `src/lucille/__init__.py`
 (`lucille.mock.__version__` re-exports it) and the two plugin versions in
 `.claude-plugin/marketplace.json`. lucille is not published to PyPI; install
-it from the repository. CI (`.github/workflows/ci.yml`) lints on push and
-PR and runs the tests only on manual dispatch; nothing in it publishes.
+it from the repository. CI (`.github/workflows/ci.yml`) lints and runs
+the tests on push and PR; nothing in it publishes.
 
 The old mocky-mock repository published its own sdist and wheel to PyPI as
 `mockymock` (releases through 0.17.x). That pipeline, its Trusted Publisher

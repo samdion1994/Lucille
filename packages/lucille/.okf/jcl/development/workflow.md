@@ -59,7 +59,7 @@ When touching a file, add type annotations where missing. Do not widen the mypy 
 
 # CI
 
-`.github/workflows/ci.yml` runs its `lint` job (ruff, the mypy ratchet, import contracts, OKF content) on every push to `main` and pull request. The `tests` matrix (one job per area, large areas split with `--shard`) and the `coverage` job run only on manual dispatch: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`. Run the commands above before pushing.
+`.github/workflows/ci.yml` runs its `lint` job (ruff, the mypy ratchet, import contracts, OKF content) on every push to `main` and pull request, and with it the `tests` matrix (one job per area, large areas split with `--shard`) and the `coverage` job. It can also be started by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`.
 
 The pre-commit hook (`.githooks/pre-commit` → `tools/okf_staleness_check.py`, map in `tools/okf_maps/jcl.py`) maps source paths to their `.okf/jcl/` pages; a change is covered when any mapped page is staged (`.okf/jcl/log.md` no longer counts; `tests/jcl/unit/proc_loader/test_loaders.py::TestOkfStalenessHook` checks that every mapped page exists and that no archive is mapped).
 
