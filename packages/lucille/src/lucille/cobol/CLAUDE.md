@@ -151,7 +151,7 @@ Layout, markers, fixtures and the per-directory breakdown: `.okf/cobol/tests.md`
 
 ## CI/CD
 
-`.github/workflows/ci.yml` runs its lint job (ruff, the mypy ratchet, import contracts, OKF content) on every push to `main` and pull request. The test shards and the coverage job (global and per-language floors, every test ran) run only on manual dispatch: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`. Run the full suite locally before pushing, or dispatch CI on your branch.
+`.github/workflows/ci.yml` runs its lint job (ruff, the mypy ratchet, import contracts, OKF content) on every push to `main` and pull request, and with it the test shards and the coverage job (global and per-language floors, every test ran). It can also be started by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`.
 
 ## Release & Distribution
 

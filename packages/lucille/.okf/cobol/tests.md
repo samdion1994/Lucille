@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Tests
-description: Test suite layout (tests/ directories, corpora, conftest fixtures), pytest markers and their per-directory enforcement, the 90% coverage floor and why it is measured on pure Python, the CI jobs in .github/workflows/ci.yml (manual dispatch only), and the conventions a new test must follow.
+description: Test suite layout (tests/ directories, corpora, conftest fixtures), pytest markers and their per-directory enforcement, the 90% coverage floor and why it is measured on pure Python, the CI jobs in .github/workflows/ci.yml (every push to main and pull request), and the conventions a new test must follow.
 tags: [tests, pytest, coverage, fixtures, markers]
 timestamp: 2026-11-27T00:00:00Z
 ---
@@ -507,13 +507,12 @@ found the dead-code worklist quadratic (see
 import contracts, OKF content) on every push to `main` and pull request.
 The `tests` matrix (one job per area, `cobol-unit` and
 `cobol-integration` split with `--shard`) and the `coverage` job (combined
-coverage, the floors, `tools/ci_test_count.py`) run only on manual
-dispatch: Actions > CI > Run workflow, or
-`gh workflow run ci.yml --ref <branch>`. Run the
+coverage, the floors, `tools/ci_test_count.py`) run with it; the workflow
+can also be started by hand: Actions > CI > Run workflow, or
+`gh workflow run ci.yml --ref <branch>`. To check before pushing, run the
 lint, the mypy ratchet and the full suite (`pytest -n auto` from
 `packages/lucille`, which enforces the global coverage floor; then
-`python tools/coverage_floors.py` for the cobol floor of 90%) locally before
-pushing. The old cobol-parser CI ran only on manual dispatch, and its
+`python tools/coverage_floors.py` for the cobol floor of 90%) locally. The old cobol-parser CI ran only on manual dispatch, and its
 release workflow published to PyPI; both are history (`log.md`).
 release-please runs at the repository root for the one `lucille`
 distribution, which is not published to PyPI.
