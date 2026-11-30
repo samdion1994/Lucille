@@ -256,8 +256,12 @@
       display: grid;
       grid-template-columns: 1.55fr 1fr;
     }
-    @media (max-width: 760px) {
-      .sc-split { grid-template-columns: 1fr; }
+    .sc-split-3 {
+      display: grid;
+      grid-template-columns: 1.45fr 1.05fr 0.9fr;
+    }
+    @media (max-width: 860px) {
+      .sc-split, .sc-split-3 { grid-template-columns: 1fr; }
     }
     .sc-pane {
       height: 330px;
@@ -495,8 +499,9 @@ lu --help</code></pre>
         <!-- Panel 1: Live Stack Trace -->
         <div id="sc-panel-stack">
           <div id="sc-frames" class="sc-meta"></div>
-          <div class="sc-split">
+          <div class="sc-split-3">
             <div id="sc-source" class="sc-pane"></div>
+            <div id="sc-dataset" class="sc-pane"></div>
             <div id="sc-log" class="sc-pane"></div>
           </div>
           <div class="sc-bar">
@@ -757,6 +762,88 @@ lu --help</code></pre>
           logEl.appendChild(item);
         }
         logEl.scrollTop = logEl.scrollHeight;
+        renderDatasetState(activeProg, stackIdx);
+      }
+
+      const DATASET_TIMELINE = {
+        CUSTEXT: {
+          inName: "PROD.CUST.MASTER (CUSTIN)",
+          outName: "PROD.CUST.HIGH (CUSTOUT)",
+          inRows: [
+            "00001 ALICE  00050",
+            "00002 ZOE    00250",
+            "00003 BOB    00120",
+            "00004 CAROL  00099",
+            "00005 MIKE   00500",
+            "00006 ANNA   00101"
+          ],
+          readSteps: [8, 14, 24, 31, 36, 46, 56],
+          writes: [
+            { at: 20, row: "00002 ZOE    00250" },
+            { at: 42, row: "00005 MIKE   00500" },
+            { at: 52, row: "00006 ANNA   00101" }
+          ],
+          openAt: 3, closeAt: 59, limitAt: 1
+        },
+        CUSTRPT: {
+          inName: "&&SORTED (RPTIN)",
+          outName: "PROD.CUST.REPORT (RPTOUT)",
+          inRows: [
+            "00006 ANNA   00101",
+            "00005 MIKE   00500",
+            "00002 ZOE    00250"
+          ],
+          readSteps: [4, 13, 22, 31],
+          writes: [
+            { at: 11, row: "00006 ANNA          101" },
+            { at: 20, row: "00005 MIKE          500" },
+            { at: 29, row: "00002 ZOE           250" },
+            { at: 35, row: "TOTAL       851" }
+          ],
+          openAt: 1, closeAt: 36, limitAt: -1
+        }
+      };
+
+      function renderDatasetState(progKey, idx) {
+        const dsEl = document.getElementById("sc-dataset");
+        const cfg = DATASET_TIMELINE[progKey];
+        let reads = 0;
+        for (const s of cfg.readSteps) if (idx >= s) reads++;
+        const eof = reads > cfg.inRows.length;
+        const curRow = reads === 0 ? -1 : (eof ? cfg.inRows.length : reads - 1);
+        const status = idx < cfg.openAt ? "CLOSED" : (idx >= cfg.closeAt ? "CLOSED" : (eof ? "AT END (EOF)" : "OPEN"));
+
+        let html = '<div class="sc-watch"><div class="sc-watch-k">' + cfg.inName + ' · <strong>' + status + '</strong></div>';
+        cfg.inRows.forEach((r, i) => {
+          const isCur = i === curRow;
+          const done = i < curRow;
+          const marker = isCur ? "&rsaquo; " : (done ? "&check; " : "&nbsp; ");
+          const style = isCur
+            ? "color:var(--accent);font-weight:700;background:var(--accent-soft);border-radius:4px;padding:1px 4px;"
+            : (done ? "opacity:0.6;padding:1px 4px;" : "padding:1px 4px;");
+          html += '<div style="' + style + '">' + marker + r + "</div>";
+        });
+        if (eof) html += '<div style="color:var(--accent);font-weight:700;padding:1px 4px;">&rsaquo; [EOF]</div>';
+        html += "</div>";
+
+        if (cfg.limitAt >= 0) {
+          const lim = idx >= cfg.limitAt ? "00100 (from DB2 mock)" : "00000 (unread)";
+          html += '<div class="sc-watch"><div class="sc-watch-k">WS-LIMIT</div><div class="sc-watch-v">' + lim + "</div></div>";
+        }
+
+        const outRows = cfg.writes.filter((w) => idx >= w.at);
+        html += '<div class="sc-watch"><div class="sc-watch-k">' + cfg.outName + " (" + outRows.length + " written)</div>";
+        if (!outRows.length) {
+          html += '<div style="color:var(--muted);padding:2px 4px;">(empty)</div>';
+        } else {
+          outRows.forEach((w, i) => {
+            const fresh = idx === w.at;
+            const style = fresh ? "color:var(--accent);font-weight:700;background:var(--accent-soft);border-radius:4px;padding:1px 4px;" : "padding:1px 4px;";
+            html += '<div style="' + style + '">' + (fresh ? "+ " : "  ") + w.row + "</div>";
+          });
+        }
+        html += "</div>";
+        dsEl.innerHTML = html;
       }
 
       function stopStack() {
