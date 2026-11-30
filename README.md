@@ -27,9 +27,28 @@ But mostly, **it is a passion project**.
 | **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
 | **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
 
+The [use cases](#use-cases) below show several of these on a real application, with the output.
+
+## Use cases
+
+Each one is a real run on AWS CardDemo (31 programs, 46 jobs), shortened where you see `...`. Some you type yourself; some you ask your AI agent, and Lucille answers for it.
+
+| Use case | Who asks |
+| --- | --- |
+| [If I change a shared routine, what do I impact?](#if-i-change-a-shared-routine-what-do-i-impact) | you |
+| [What does this job touch?](#what-does-this-job-touch) | you |
+| [What breaks if I widen this field?](#what-breaks-if-i-widen-this-field) | your agent |
+| [Who writes and reads this dataset?](#who-writes-and-reads-this-dataset) | your agent |
+| [If this input value changes, which outputs change?](#if-this-input-value-changes-which-outputs-change) | your agent |
+| [Which paragraphs can never run?](#which-paragraphs-can-never-run) | your agent |
+| [Where does each field sit in the record?](#where-does-each-field-sit-in-the-record) | your agent |
+| [Did the agent's edit break something?](#did-the-agents-edit-break-something) | nobody: it runs after every edit |
+
+For the agent ones, run `lu init` once ([AI agents](#ai-agents)), then type the question to the agent in plain words. When it names a field, dataset or program of the checkout, Lucille runs the right command before the agent starts and hands it the answer. `lu ask "..." --format text` prints what the agent receives, which is what the examples show.
+
 ### If I change a shared routine, what do I impact?
 
-`CSUTLDTC` is the date check that AWS CardDemo's screens share. Ask who calls it:
+`CSUTLDTC` is the date check that CardDemo's screens share. Ask who calls it:
 
 ```console
 $ lu cobol analyze callers-of CSUTLDTC --root . --format text
@@ -48,7 +67,150 @@ callers:
   ...
 ```
 
-Three programs and five call sites to retest, all online (output shortened). Searching the programs for `CSUTLDTC` finds only two of them: `COACTUPC` never names it, because its call sits in a copybook it copies. Lucille follows the `COPY` and gives you both lines.
+Three programs and five call sites to retest, all online. Searching the programs for `CSUTLDTC` finds only two of them: `COACTUPC` never names it, because its call sits in a copybook it copies. Lucille follows the `COPY` and gives you both lines.
+
+### What does this job touch?
+
+`INTCALC` computes interest. One command lists the program it runs, what that program calls and copies, and every dataset read or written:
+
+```console
+$ lu call-tree INTCALC
+batch_job INTCALC  (jcl/INTCALC.jcl)
+|-- executes CBACT04C [program]  src/CBACT04C.cbl
+|   |-- calls CEE3ABD [program] system
+|   |-- reads_file TCATBAL-FILE [file] internal
+|   ...
+|   |-- includes CVACT01Y [copybook]  copy/CVACT01Y.cpy
+|   ...
+|   |-- COBOL_DATASET_WRITES AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS [dataset] external
+|   ...
+|   `-- COBOL_DATASET_WRITES AWS.M2.CARDDEMO.SYSTRAN(+1) [dataset] external
+...
+`-- creates_dataset AWS.M2.CARDDEMO.SYSTRAN(+1) [dataset] external
+  copybooks (5): CVACT01Y, CVACT03Y, CVTRA01Y, CVTRA02Y, CVTRA05Y
+  ...
+  programs (1): CBACT04C
+  system (1): CEE3ABD
+```
+
+### What breaks if I widen this field?
+
+Ask the agent: *"What breaks if I widen ACCT-ID to 12 digits?"* Lucille reads the new size from the question and answers before any edit:
+
+```console
+$ lu ask "What breaks if I widen ACCT-ID to 12 digits?" --format text
+$ lu cobol analyze change-scope ACCT-ID --root . --to 9(12) --format text
+ACCT-ID -> PIC 9(12)
+  ACCOUNT-RECORD.ACCT-ID  PIC 9(11) (11 bytes) -> PIC 9(12) (12 bytes) in 11 programs
+Summary:
+  programs to change (8): CBACT01C, CBACT04C, CBEXPORT, CBIMPORT, CBSTM03A, CBTRN01C, CBTRN02C, COACTUPC
+  programs to recompile (11): CBACT01C, CBACT04C, CBEXPORT, CBIMPORT, CBSTM03A, CBTRN01C, CBTRN02C, COACTUPC, COACTVWC, COBIL00C, COTRN02C
+  record ACCOUNT-RECORD: 300 -> 301 bytes in 11 program(s)
+  file CBEXPORT DD ACCTFILE: record length changes (AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS)
+  file CBIMPORT DD ACCTOUT: record length changes (AWS.M2.CARDDEMO.ACCTDATA.IMPORT)
+  jobs to rerun (6): CBEXPORT, CBIMPORT, CREASTMT, INTCALC, POSTTRAN, READACCT
+  tests to rerun: none
+...
+ERROR   truncation   CBACT01C:OUT-ACCT-REC.OUT-ACCT-ID (line 216)
+        the value reaches a field holding 11 digits; the new PICTURE carries 12 digits: loses high-order digits
+...
+```
+
+### Who writes and reads this dataset?
+
+Ask the agent: *"Who writes and reads AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS?"*
+
+```console
+$ lu ask "Who writes and reads AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS?" --format text
+$ lu jcl analyze lineage jcl --proc-path proc
+Dataset AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS:
+  writer job COMBTRAN step STEP10 DD TRANVSAM DISP=IDCAMS
+  ...
+  writer job TRANFILE step STEP15 DD TRANVSAM DISP=IDCAMS
+  reader job CBEXPORT step STEP02 DD TRANSACT DISP=SHR
+  reader job CREASTMT step STEP010 DD SORTIN DISP=SHR
+  reader job POSTTRAN step STEP15 DD TRANFILE DISP=SHR
+  ...
+Job dependencies (producer -> consumer: datasets):
+  ...
+  COMBTRAN -> POSTTRAN: AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS
+  ...
+```
+
+### If this input value changes, which outputs change?
+
+Ask the agent: *"If ACCT-CURR-BAL of AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS changes, which output fields change?"* Lucille follows the value through every job that reads the dataset, with the line of each step:
+
+```console
+$ lu ask "If ACCT-CURR-BAL of AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS changes, which output fields change?" --format text
+$ lu cobol analyze reach ACCT-CURR-BAL src --jcl jcl --dataset AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS --format text
+Value reach of ACCT-CURR-BAL of AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS
+  Datasets reached:
+    ...
+    AWS.M2.CARDDEMO.ACCTDATA.PSCOMP  (final): OUT-ACCT-REC.OUT-ACCT-CURR-BAL  [CBACT01C (READACCT/STEP05)]
+    ...
+  How, program by program:
+  ...
+  CBACT01C (READACCT/STEP05) <- ACCTFILE (AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS)
+    src/CBACT01C.cbl:243: WRITE OUT-ACCT-REC -> OUTFILE: OUT-ACCT-CURR-BAL
+      because:
+        src/CBACT01C.cbl:166: READ ACCTFILE bytes 12-23 -> FD-ACCT-DATA, ACCT-CURR-BAL
+        src/CBACT01C.cbl:218: MOVE ACCT-CURR-BAL -> OUT-ACCT-CURR-BAL
+    ...
+```
+
+### Which paragraphs can never run?
+
+Ask the agent: *"Which paragraphs of COCRDUPC can never run?"*
+
+```console
+$ lu ask "Which paragraphs of COCRDUPC can never run?" --format text
+$ lu cobol analyze dead-code src/COCRDUPC.cbl --format text
+dead-code -- COCRDUPC (src/COCRDUPC.cbl)
+========================================
+dead_code:
+  - src/COCRDUPC.cbl:1190  0000-MAIN-EXIT
+    type: PARAGRAPH
+    origin: src/COCRDUPC.cbl:560
+    location_basis: expanded
+summary:
+  total_procedures: 47
+  referenced_procedures: 46
+  dead_procedures: 1
+```
+
+### Where does each field sit in the record?
+
+Ask the agent: *"Byte offsets of the records in COBSWAIT"*
+
+```console
+$ lu ask "Byte offsets of the records in COBSWAIT" --format text
+$ lu cobol analyze data-items src/COBSWAIT.cbl --format text
+data-items -- COBSWAIT (src/COBSWAIT.cbl)
+=========================================
+items:
+  - MVSWAIT-TIME
+    qualified_name: MVSWAIT-TIME
+    level: 1
+    is_group: no
+    picture: 9(8)
+    usage: COMP
+    byte_offset: 0
+    byte_length: 4
+    ...
+```
+
+### Did the agent's edit break something?
+
+Nobody has to ask. Say the agent renames `ACCT-GROUP-ID` to `ACCT-GRP-ID` in the copybook `CVACT01Y` and stops there. After the edit, the hook runs this and hands the agent the six programs it just broke:
+
+```console
+$ lu cobol check edits --format text
+src/CBACT01C.cbl:211: error [undefined-name] ACCT-GROUP-ID is not declared as a data item anywhere in the program (and 1 more use(s)); the compiler rejects the statement
+src/CBACT04C.cbl:210: error [undefined-name] ACCT-GROUP-ID is not declared as a data item anywhere in the program; the compiler rejects the statement
+...
+6 broken reference(s): 6 error, 0 warning, 0 info; 11 program(s) and 0 JCL member(s) checked; only what is new since HEAD counts (3 older finding(s) left out)
+```
 
 ## Install
 
@@ -135,6 +297,8 @@ The agent then uses Lucille on its own:
 - `AGENTS.md` and `CLAUDE.md` get a short table of which `lu` command answers which question.
 - Claude Code gets hooks in `.claude/settings.json` that run Lucille before a prompt and after an edit.
 
+Examples of what to ask, with what the agent gets back, are in the [use cases](#use-cases).
+
 `lu init --dry-run` shows what it would write, and `--no-hooks` leaves the hooks out. For Copilot, Cursor and Codex, see [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
 
 ### Benchmark
@@ -162,13 +326,13 @@ Optional. The plugins add five skills and the MCP server.
 
 ### Skills
 
-| Skill | Ask the agent to | Plugin |
-| --- | --- | --- |
-| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks | `cobol`, `cobol-testing` |
-| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | draw an interactive map of the codebase | `cobol`, `cobol-testing` |
-| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | `cobol-testing` |
-| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | `cobol-testing` |
-| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | `cobol-testing` |
+| Skill | Ask the agent to | For example | Plugin |
+| --- | --- | --- | --- |
+| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks | "What does widening ACCT-ID touch?" | `cobol`, `cobol-testing` |
+| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | draw an interactive map of the codebase | "Draw a map of this codebase" | `cobol`, `cobol-testing` |
+| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | "Test CBACT04C.cbl" | `cobol-testing` |
+| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | "Why does this test case fail?" | `cobol-testing` |
+| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | "Set up this repository for COBOL unit tests" | `cobol-testing` |
 
 ## Contributing
 
