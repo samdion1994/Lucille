@@ -418,6 +418,12 @@ CASES: dict[str, Case] = {
         "wrote 2 program pages and 1 job pages",
         before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
     ),
+    "testdata": Case(
+        ("--db", "{ws}/jobs.db", "--out", "{ws}/testdata", "--rows", "5"),
+        0,
+        "PROD.CUST.MASTER: 5 records of 20 bytes, from CUST-IN-REC in CUSTEXT",
+        before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
+    ),
     "bench": Case(
         (LIN, "--quick", "--no-progress", "--jobs", "1"),
         0,

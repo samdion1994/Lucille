@@ -1,6 +1,6 @@
 # Top-level commands
 
-Commands that are not tied to one language: `init`, `config`, `defs`, `ask`, `scan`, `floorplan`, `entry-points`, `call-tree`, `metrics`, `bench` and `mcp`.
+Commands that are not tied to one language: `init`, `config`, `defs`, `ask`, `scan`, `floorplan`, `entry-points`, `call-tree`, `metrics`, `docs`, `testdata`, `bench` and `mcp`.
 
 Run every example from `packages/lucille/` (the `mock` examples change into a sample folder first, as shown).
 
@@ -18,6 +18,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | [`lu entry-points`](commands.md#lucille-entry-points) | Lists the batch jobs and online transactions (CSD transactions, CICS programs, IMS message programs, MQ listeners) a `lu scan` database records. |
 | [`lu call-tree`](commands.md#lucille-call-tree) | Maps every program, copybook, dataset, table and file a job or transaction reaches, from a `lu scan` database. |
 | [`lu metrics`](commands.md#lucille-metrics) | The numbers the scan stores: programs ranked by risk, and for one program, job, copybook, dataset or field its summary, size in tokens, blast radius, dead code, what a test has to mock and test status. |
+| [`lu testdata`](commands.md#lucille-testdata) | Generates input files for the batch programs of a checkout, ready to upload to z/OS: one EBCDIC file per dataset a program reads, keys in order, and a field used as the key of another file taking its values from that file. |
 | [`lu bench`](commands.md#lucille-bench) | Runs a read-only, offline self-benchmark on a checkout (scan speed, incremental scaling, query latency, parse coverage, and missing dependencies). |
 | [`lu mcp`](commands.md#lucille-mcp) | Starts the MCP server (the COBOL questions and the mock runners) so an AI assistant can call lucille as tools. It speaks JSON-RPC on stdin/stdout. |
 
