@@ -12,15 +12,13 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-AWS_CardDemo_Floorplan-3d7a52)](https://samdion1994.github.io/Lucille/demo/)
 
-Need to parse a COBOL program, maybe check if a variable is used, or need to see if your changes might break something? **Lucille will always be willing to help.**
+Need to parse a COBOL program, trace a variable, or check what a change breaks? **Lucille is always willing to help.**
 
-Lucille is a CLI for **COBOL, JCL, PL/I, and Assembler (HLASM)**. It parses, lints, maps whole checkouts (`lu floorplan`), generates EBCDIC test data, and runs off-mainframe COBOL unit and batch tests (`lu mock`) under GnuCOBOL. Everything runs **100% locally**, with no external servers, cloud services, or source code leaving your machine.
+Lucille is a **100% local** CLI for **COBOL, JCL, PL/I, and Assembler (HLASM)**. It parses, lints, maps checkouts (`lu floorplan`), generates EBCDIC test data, and runs off-mainframe COBOL tests (`lu mock`) under GnuCOBOL. Nothing ever leaves your machine.
 
-**No AI inside.** Lucille reads your code with deterministic parsers, not a model, so the same code always gives the same answer. AI agents can use what it prints, but it never needs one. The only place a model can appear is the optional Ask bar of `lu floorplan serve`, which passes your question to the Claude Code or Copilot CLI if you have one.
+**No AI inside.** Deterministic parsers always give the same answer. AI agents can use its output (raising exact answers from **45/55 → 54/55** while running **4× faster** and **80% cheaper** in [50–5,000 program benchmarks](#benchmark)), and `lu floorplan serve` includes an optional Ask bar for local Claude Code or Copilot CLI.
 
-**4× faster, 80% cheaper for AI agents.** In benchmarks across 50 to 5,000 programs, `lu init` raised exact answers from **45/55 → 54/55** while cutting query time by ~70% (~75s → ~20s) and token cost by ~80% ([see results](#benchmark)).
-
-But mostly, **it is a passion project**.
+Mostly, **it is a passion project**.
 
 ### Try it in 60 seconds (on AWS CardDemo)
 
