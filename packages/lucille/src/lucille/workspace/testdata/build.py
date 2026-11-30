@@ -1,8 +1,8 @@
 """Generate the files of a :class:`~.plan.Plan`.
 
 Each dataset's rows come from ``lu cobol``'s generator (the values honour
-each field's PICTURE, USAGE and level 88 values), as record images: EBCDIC,
-fixed length, packed and binary fields as z/OS holds them. Then:
+each field's PICTURE, USAGE and level 88 values), as record images: EBCDIC
+code page 037 (``CODE_PAGE``; the only one the generator writes), fixed length, packed and binary fields as z/OS holds them. Then:
 
 1. fields a program uses as the key of another file take their values from
    that file (:func:`link`): the linked columns form groups; in a group, a
@@ -26,6 +26,18 @@ from lucille.workspace.floorplan import datasets as layouts
 from lucille.workspace.testdata.plan import Column, Layout, Link, Plan
 
 _Node = tuple[str, int]
+
+#: The code page of every file: the one ``lucille.cobol``'s record encoder
+#: and decoder use for EBCDIC (``EBCDIC_CODEC``, ``cp037``), with no other
+#: to choose.
+CODE_PAGE = "IBM-037"
+#: The characters at the same byte in every Latin EBCDIC code page (IBM's
+#: invariant set). Any other character (``! | [ ] ^ @ # $`` and the rest)
+#: is a different byte under code page 500, 1047 or a national page.
+INVARIANT = frozenset(
+    " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    "+<=>%&*\"'(),_-./:;?"
+)
 
 
 @dataclass
@@ -57,6 +69,12 @@ class Table:
 
     def values(self, index: int) -> list[str]:
         return [row[index] for row in self.data.rows]
+
+    def variant_characters(self) -> str:
+        """The characters of the rows whose byte depends on the code page
+        (those outside ``INVARIANT``), sorted."""
+        used = {ch for row in self.data.rows for cell in row for ch in cell}
+        return "".join(sorted(used - INVARIANT))
 
 
 @dataclass

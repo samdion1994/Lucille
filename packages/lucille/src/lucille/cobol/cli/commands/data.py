@@ -149,7 +149,10 @@ def _build_gen_data_parser(
         "--charset",
         choices=["ascii", "ebcdic"],
         default="ascii",
-        help="Encoding of DISPLAY bytes for --format record/hex (default: ascii)",
+        help=(
+            "Encoding of DISPLAY bytes for --format record/hex (default: ascii). "
+            "ebcdic is code page 037 (IBM-037), the only EBCDIC code page"
+        ),
     )
     p.add_argument(
         "--endian",
@@ -449,7 +452,10 @@ def _add_record_file_args(p: argparse.ArgumentParser) -> None:
         "--charset",
         choices=["ascii", "ebcdic"],
         default="ascii",
-        help="Encoding of the file's DISPLAY bytes (default: ascii)",
+        help=(
+            "Encoding of the file's DISPLAY bytes (default: ascii). ebcdic is "
+            "code page 037 (IBM-037), the only EBCDIC code page"
+        ),
     )
     p.add_argument(
         "--endian",

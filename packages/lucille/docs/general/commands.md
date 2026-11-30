@@ -430,7 +430,7 @@ Without `--out` the pages go to `./lucille-docs`; without `--db` the command use
 
 ## `lu testdata`
 
-Generates input files for the batch programs of a checkout, ready to upload to z/OS. It writes one file per dataset a COBOL program reads through a job's DD, from the record the program holds it in (the record it is `READ ... INTO` when that is as long as the file's own, else the file's own record): EBCDIC, fixed-length records with no separators, packed and binary fields as z/OS holds them. Where a program moves a field of one file into the `RECORD KEY` of another, that field takes its values from the other file, so the lookup finds a record. An indexed file's records are in key order, one per key. Everything comes from the database `lu scan` wrote; run `lu init` first so the scan finds the copybooks.
+Generates input files for the batch programs of a checkout, ready to upload to z/OS. It writes one file per dataset a COBOL program reads through a job's DD, from the record the program holds it in (the record it is `READ ... INTO` when that is as long as the file's own, else the file's own record): EBCDIC code page 037 (IBM-037, the only code page written), fixed-length records with no separators, packed and binary fields as z/OS holds them. Where a program moves a field of one file into the `RECORD KEY` of another, that field takes its values from the other file, so the lookup finds a record. An indexed file's records are in key order, one per key. Everything comes from the database `lu scan` wrote; run `lu init` first so the scan finds the copybooks.
 
 ```bash
 lu scan examples/mock/jobflow --db jobflow.db --no-progress
@@ -440,6 +440,7 @@ lu testdata --db jobflow.db --out jobflow-testdata --rows 5
 ```text
 wrote 1 file to jobflow-testdata
   PROD.CUST.MASTER: 5 records of 20 bytes, from CUST-IN-REC in CUSTEXT
+code page: IBM-037
 where each file goes and how to upload it: jobflow-testdata/README.md
 ```
 
@@ -456,7 +457,7 @@ CI-ID,CI-NAME,CI-BALANCE
 
 `jobflow-testdata/README.md` lists each file with its record length, record count, key, the record and program it came from and where it goes: the dataset to upload it as, and the job to run after when a job of the checkout loads the dataset from a flat file with `REPRO`. It then lists the fields made to agree across files, each with the MOVE that says they should, what was left out and why, and the FTP commands to upload. `--rows N` sets the records per file (100), `--seed N` gives other values (the same seed writes the same files), `--format json` prints the report as data. Without `--out` the files go to `./lucille-testdata`; the database is found as `lu docs` finds it. A folder holding a `README.md` this command did not write is left alone.
 
-The values fit each field's PICTURE, USAGE and level 88 values and nothing more: a program may still reject a record on a rule of its own. Not generated, and named in the output: a file whose record is one block with no fields in the program reading it, a file holding several layouts under `REDEFINES`, and variable-length records. Files only CICS programs read are not generated, and a key passed to a called program is not followed. The files have not been loaded on z/OS by Lucille. [The use case](../use-cases/test-data.md) shows a whole application. Delete `jobflow.db` and `jobflow-testdata` afterwards.
+Letters, digits, spaces and the common punctuation are the same bytes under every EBCDIC code page; the output and the README name any file holding a character that is not (`!`, `[`, `]`, `^`, `|`, `@`, `#`, `$` and others), which is right for 037 and to be checked on a system using another. The values fit each field's PICTURE, USAGE and level 88 values and nothing more: a program may still reject a record on a rule of its own. Not generated, and named in the output: a file whose record is one block with no fields in the program reading it, a file holding several layouts under `REDEFINES`, and variable-length records. Files only CICS programs read are not generated, and a key passed to a called program is not followed. The files have not been loaded on z/OS by Lucille. [The use case](../use-cases/test-data.md) shows a whole application. Delete `jobflow.db` and `jobflow-testdata` afterwards.
 
 ## `lu bench`
 

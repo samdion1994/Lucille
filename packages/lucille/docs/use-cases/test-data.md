@@ -23,10 +23,11 @@ fields that take their values from another file: 13
 ...
 not generated: AWS.M2.CARDDEMO.DATEPARM: FD-DATEPARM-REC in CBTRN03C is mostly one field (FD-DATEPARM-REC, 80 of 80 bytes) of the file's own record
 ...
+code page: IBM-037
 where each file goes and how to upload it: lucille-testdata/README.md
 ```
 
-One file per dataset a COBOL program reads through a job's DD, built from the record the program reads it into. Each file is what z/OS holds: EBCDIC, fixed-length records with no separators, packed and binary fields in their own form. Three things make the files usable together and not only one by one:
+One file per dataset a COBOL program reads through a job's DD, built from the record the program reads it into. Each file is what z/OS holds: EBCDIC code page 037, fixed-length records with no separators, packed and binary fields in their own form. Three things make the files usable together and not only one by one:
 
 - **The lookups find a record.** The posting program moves the daily transaction's card number into the key of the cross-reference file, and the account id it finds there into the key of the account file. So every generated transaction carries a card number that is in the cross-reference file, and every cross-reference record an account id that is in the account file. Lucille reads those MOVEs from the scan database and names each one.
 - **An indexed file loads.** Its records are in key order with one record per key, as `REPRO` into a KSDS needs.
@@ -59,6 +60,14 @@ AFICVWWMFZCLW4GZ,42857,103116,
 AGT7Y94GKFHMZ4HR,785782,751131,
 AI9B7QXO8U0S0W7K,507784,974664,
 ```
+
+## Which code page
+
+The text is in EBCDIC code page 037 (IBM-037, US and Canada). It is the only code page Lucille writes or reads: `lu testdata`, `lu cobol generate data --charset ebcdic` and `lu cobol generate decode --charset ebcdic` all use it, with no option for another.
+
+That matters only for some characters. Digits, signs, packed and binary fields are the same bytes under every EBCDIC code page, and so are letters, spaces and `+ < = > % & * " ' ( ) , _ - . / : ; ?`. Other characters move: `!` is byte 5A in code page 037 and 4F in code page 500, `[`, `]`, `^`, `|` and the not sign also move between code pages 037, 500 and 1047, and `@`, `#` and `$` move on the national code pages. Lucille writes them as 037 has them. The output says when a file holds any, and the README names the file and the characters, so you know what to check on a system that uses another code page.
+
+The CardDemo files above hold none, and every one of them reads as the same text under code page 500 as under 037.
 
 `--rows N` sets the records per file and `--seed N` gives another set of values; the same seed always writes the same files.
 

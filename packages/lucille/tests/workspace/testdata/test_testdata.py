@@ -314,3 +314,60 @@ def test_a_second_key_column_holds_the_same_set(plan: plan_module.Plan) -> None:
     assert result.links == [link]
     # Cut to the six keys there are, each once.
     assert sorted(two.values(0)) == sorted(one.values(0))
+
+
+MARKS = """\
+       01  MARKS.
+           05  MARK-TEXT           PIC X(9) VALUE '!|^[]@#¬¢'.
+           05  MARK-AMOUNT         PIC S9(3) VALUE -12.
+"""
+
+
+def test_ebcdic_is_code_page_037() -> None:
+    """The characters whose byte differs between EBCDIC code pages are
+    written as IBM-037 has them (500 and 1047 put `!`, `|`, `^`, `[`, `]`,
+    the not sign and the cent sign elsewhere), and read back the same."""
+    from lucille.cobol import api as cobol_api
+
+    options = cobol_api.DataGeneratorOptions(rows=1, seed=1).for_record_image()
+    data = cobol_api.CopybookDataGenerator(options).generate_from_source(MARKS)
+    ebcdic = cobol_api.EncodingOptions(charset=cobol_api.Charset.EBCDIC)
+    raw = data.to_records(ebcdic)
+    #                     !  |  ^  [  ]  @  #  ¬  ¢   0  1  -2
+    assert raw.hex() == "5a4fb0babb7c7b5f4a" + "f0f1d2"
+    assert raw.decode("cp037")[:9] == "!|^[]@#¬¢"
+    assert raw.decode("cp500")[:9] != "!|^[]@#¬¢"
+    record = cobol_api.parse_copybook_records(MARKS)[0]
+    views = cobol_api.build_record_views(record)
+    decoded = cobol_api.RecordDecoder(views, ebcdic).decode_bytes(raw)
+    assert decoded.error_count == 0
+    assert decoded.to_csv().splitlines()[1] == "!|^[]@#¬¢,-12"
+
+
+def test_code_page_is_stated_and_other_characters_named(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    assert _run(repo, out, "--rows", "20", "--format", "json") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["code_page"] == "IBM-037" == build_module.CODE_PAGE
+    assert [f["variant_characters"] for f in report["files"]] == ["", ""]
+    page = (out / "README.md").read_text("utf-8")
+    assert "EBCDIC code page 037 (IBM-037" in page
+    assert "These files hold no other character" in page
+    # Nothing but invariant characters: the same text under code page 500.
+    raw = (out / "APP.TRAN.DAILY").read_bytes()
+    assert raw.decode("cp037") == raw.decode("cp500")
+    report["files"][0]["variant_characters"] = "![|"
+    page = cli_module.readme(report)
+    assert "- `APP.ACCT.PS`: `! [ |`" in page and "to be checked" in page
+    assert "characters that differ on other code pages in: APP.ACCT.PS" in (
+        cli_module._text(report)
+    )
+
+
+def test_variant_characters(plan: plan_module.Plan) -> None:
+    table = _table(plan, "APP.TRAN.DAILY", 2)
+    assert table.variant_characters() == ""
+    table.data.rows[0][0] = "A[1]#b ."
+    assert table.variant_characters() == "#[]"

@@ -721,7 +721,8 @@ through the `csv` module so quoted cells round-trip.
   `--include-filler`/`--max-occurs` never look silently ignored. Anything not
   modelled (SYNC alignment, IEEE-vs-hex float, ODO at maximum under `fixed`)
   goes to stderr for `record` and the header for `hex` — never swallowed.
-* `--charset ebcdic` = cp037 DISPLAY bytes and EBCDIC sign zones (the sign
+* `--charset ebcdic` = cp037 DISPLAY bytes (IBM-037, the only EBCDIC code
+  page; the flag's help says so) and EBCDIC sign zones (the sign
   convention follows the charset). `--endian` (`auto`: big for `ebcdic`, host
   order otherwise) applies to COMP-5 and COMP-1/2 only. `--record-separator
   newline` appends `\n` per record; `none` is a true RECFM=F image.
