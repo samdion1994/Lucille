@@ -4,6 +4,20 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.2.0](https://github.com/samdion1994/Lucille/compare/v2.1.0...v2.2.0) (2026-11-30)
+
+
+### Features
+
+* **release:** add 1280x640 social preview image and Nuitka standalone binary release workflow ([#64](https://github.com/samdion1994/Lucille/issues/64)) ([fb08501](https://github.com/samdion1994/Lucille/commit/fb085010e86a907b31ca6472babb647490cb37a3))
+* **workspace:** lu testdata generates upload-ready input files, with the use case ([#54](https://github.com/samdion1994/Lucille/issues/54)) ([41c8ddf](https://github.com/samdion1994/Lucille/commit/41c8ddfb10f8fe00db153c6232cd724099a198c4))
+* **workspace:** lu testdata states its code page (IBM-037) and names characters that differ on others ([#56](https://github.com/samdion1994/Lucille/issues/56)) ([c85ce23](https://github.com/samdion1994/Lucille/commit/c85ce23e8154c9b469be2e75ab5ad2a3cc29e7a3))
+
+
+### Bug Fixes
+
+* **mock:** say what to install when there is no GnuCOBOL, and find the Windows all-in-one install ([#58](https://github.com/samdion1994/Lucille/issues/58)) ([42fe326](https://github.com/samdion1994/Lucille/commit/42fe32673ae37384183a4efd4de13b59d1f9d883))
+
 ## [2.1.0](https://github.com/samdion1994/Lucille/compare/v2.0.0...v2.1.0) (2026-11-30)
 
 
