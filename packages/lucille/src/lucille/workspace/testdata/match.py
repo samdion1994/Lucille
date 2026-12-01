@@ -109,22 +109,26 @@ def _tuples(table: Table, columns: list[int]) -> list[tuple[str, ...]]:
     )
 
 
-def _cut(table: Table, feed: _Feed, limit: int, rng: random.Random) -> bool:
+def _can_cut(table: Table, feed: _Feed, limit: int) -> bool:
+    """True when *feed*'s columns already have at most *limit* distinct
+    combinations or are not the file's whole key."""
+    if len(_tuples(table, feed.columns)) <= limit:
+        return True
+    return not any(table.is_key(column) for column in feed.columns)
+
+
+def _cut(table: Table, feed: _Feed, limit: int, rng: random.Random) -> None:
     """Leave at most *limit* distinct combinations in *feed*'s columns of
-    its file; False when one of them is the file's whole key (its records
-    would collapse) and there are more than *limit*."""
+    its file."""
     kept = _tuples(table, feed.columns)
     if len(kept) <= limit:
-        return True
-    if any(table.is_key(column) for column in feed.columns):
-        return False
+        return
     kept = kept[:limit]
     allowed = set(kept)
     for row in table.data.rows:
         if tuple(row[c] for c in feed.columns) not in allowed:
             for column, value in zip(feed.columns, rng.choice(kept), strict=True):
                 row[column] = value
-    return True
 
 
 def _rebuild(
@@ -137,14 +141,15 @@ def _rebuild(
     """Give *target* a record for every combination of what the *cover*
     files hold in its key parts (module doc); False when it was left as it
     was."""
-    limit = max(2, int((PRODUCT_ROWS * max(rows, 1)) ** (1 / len(cover))))
-    for feed in cover:
-        if not _cut(tables[feed.source], feed, limit, rng):
-            return False
     table = tables[target]
     base = [list(row) for row in table.data.rows]
     if not base:
         return False
+    limit = max(2, int((PRODUCT_ROWS * max(rows, 1)) ** (1 / len(cover))))
+    if not all(_can_cut(tables[feed.source], feed, limit) for feed in cover):
+        return False
+    for feed in cover:
+        _cut(tables[feed.source], feed, limit, rng)
     choices = [_tuples(tables[feed.source], feed.columns) for feed in cover]
     made = []
     for number, combination in enumerate(itertools.product(*choices)):
@@ -212,11 +217,12 @@ def match_keys(
         if len(cover) == 1:
             _copy(tables, target, cover[0], rng)
         elif not _rebuild(tables, target, cover, rows, rng):
-            result.notes.append(
-                f"{target}: its key is fed by {', '.join(f.source for f in cover)} "
-                "with too many values to hold every combination; the key's "
-                "fields agree one by one only"
-            )
+            if tables[target].data.rows:
+                result.notes.append(
+                    f"{target}: its key is fed by {', '.join(f.source for f in cover)} "
+                    "with too many values to hold every combination; the key's "
+                    "fields agree one by one only"
+                )
             continue
         for feed in feeds[target]:
             if len(feed.parts) > 1 and feed.source not in {f.source for f in cover}:

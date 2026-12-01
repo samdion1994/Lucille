@@ -124,3 +124,19 @@ def test_a_key_of_one_field_is_left_to_the_column_links() -> None:
     result = Result()
     match_keys({"ACCT": acct, "TRAN": tran}, [(("TRAN", 0), ("ACCT", 0))], 2, 1, result)
     assert tran.data.rows == [["000009"]] and result.notes == []
+
+
+def test_aborting_a_rebuild_leaves_other_feeding_files_untouched() -> None:
+    """When a later feed in the cover is an uncuttable whole key, earlier
+    feeding files must not be cut."""
+    group = _table("GROUP", [4, 6, 1], (0, 10), [["0000", "000000", "x"]])
+    bal = _table("BAL", [6, 4], None, [[f"{i:06d}", f"{i:04d}"] for i in range(50)])
+    zzz = _table("ZZZ", [6, 3], (0, 6), [[f"{i:06d}", "abc"] for i in range(50)])
+    tables = {"GROUP": group, "BAL": bal, "ZZZ": zzz}
+    pairs = [(("BAL", 1), ("GROUP", 0)), (("ZZZ", 0), ("GROUP", 1))]
+    result = Result()
+    match_keys(tables, pairs, 10, 1, result)
+    assert len(group.data.rows) == 1
+    assert len(_tuples(bal, [1])) == 50
+    assert len(_tuples(zzz, [0])) == 50
+    assert any("too many values" in note for note in result.notes)
