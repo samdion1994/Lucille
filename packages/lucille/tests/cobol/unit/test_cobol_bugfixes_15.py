@@ -815,3 +815,44 @@ class TestReviewFix06BlankBreaksAfterResumedLiteralCloses:
         assert all(len(part) <= 72 for part in fitted), fitted
         normalized = normalize_fixed_format("\n".join(fitted))
         assert ("'" + ("A" * body_len) + inner_after) in normalized
+
+
+class TestReviewFix07PerPathRangeEndsAndCopyAbandon:
+    def test_completed_nested_perform_range_does_not_block_later_goto_fallthrough(
+        self,
+    ) -> None:
+        source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. NESTFALL.
+       PROCEDURE DIVISION.
+       LOOP-P.
+           PERFORM HELPER-P.
+           GO TO LOOP-P.
+       HELPER-P.
+           PERFORM SHORT-P.
+           GO TO BRANCH-P.
+       SHORT-P.
+           CONTINUE.
+       DONE-P.
+           STOP RUN.
+       BRANCH-P.
+           GO TO SHORT-P.
+"""
+        res = parse_cobol(source)
+        report = RecursionRiskAnalyzer().analyze(res.ast)
+        loop_risks = [r for r in report.risks if r.mechanism == "GOTO"]
+        assert loop_risks
+        assert all(r.severity == "MEDIUM" and r.has_escape for r in loop_risks)
+
+    def test_unterminated_pseudo_text_literal_followed_by_standalone_period_drops_bad_copy(
+        self,
+    ) -> None:
+        src = (
+            "       COPY BAD REPLACING ==A== BY =='oops==.\n"
+            "       .\n"
+            "       COPY GOOD.\n"
+        )
+        lexer = CopyStatementLexer(src)
+        stmts = lexer.tokenize_copy_statements()
+        assert [s.member_name for s in stmts] == ["GOOD"]
+        assert any("unterminated literal" in w for w in lexer.warnings)

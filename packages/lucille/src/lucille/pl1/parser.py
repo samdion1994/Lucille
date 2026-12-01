@@ -11,7 +11,7 @@ every extracted CALL and FETCH carries the context it appears in.
 import bisect
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -963,6 +963,8 @@ class _Frame:
     procedure: bool = False
     #: The parameter names of a procedure (upper-cased).
     params: frozenset[str] = frozenset()
+    #: True when a single-statement IF's THEN unit finished and only awaits ELSE.
+    then_done: bool = False
 
 
 @dataclass
@@ -1441,11 +1443,12 @@ class _TokenWalk:
         nxt = self.parser._skip_preprocessor_statement(self.tokens, i)
         if directive == "%IF":
             if _ended_at_then(self.tokens, i, nxt):
-                self.pp_stack.append(_PPFrame("IF", list(self.stack)))
+                self.pp_stack.append(_PPFrame("IF", [replace(f) for f in self.stack]))
             return nxt
         if directive == "%ELSE":
             if self.pp_stack and self.pp_stack[-1].kind == "IF":
                 self.stack[:] = self.pp_stack.pop().saved_stack
+                self._drop_completed_ifs(nxt)
                 self.checkpoint_depth = -1
             return nxt
         if directive == "%DO":
@@ -1457,6 +1460,17 @@ class _TokenWalk:
         if directive != "%THEN":
             self._pop_finished_pp_ifs(nxt)
         return nxt
+
+    def _drop_completed_ifs(self, next_pos: int) -> None:
+        """Pop any restored IF frames whose THEN unit already finished when
+        the ``%ELSE`` branch does not begin with a runtime ``ELSE``."""
+        nxt = self.parser._peek_next_meaningful(self.tokens, next_pos)
+        if nxt == TokenType.ELSE:
+            return
+        while (
+            self.stack and self.stack[-1].ctx.type == "IF" and self.stack[-1].then_done
+        ):
+            self.stack.pop()
 
     def _close_pp_do(self, nxt: int) -> None:
         if any(f.kind == "DO" for f in self.pp_stack):
@@ -1612,10 +1626,13 @@ class _TokenWalk:
         # -- Semicolon can close a single-statement IF/ELSE --
         stack = self.stack
         if stack and stack[-1].ctx.type in ("IF", "ELSE"):
-            if not (stack[-1].ctx.type == "IF" and self._else_follows(i)):
+            if stack[-1].ctx.type == "IF" and self._else_follows(i):
+                stack[-1].then_done = True
+            else:
                 stack.pop()
                 while stack and stack[-1].ctx.type in ("IF", "ELSE"):
                     if stack[-1].ctx.type == "IF" and self._else_follows(i):
+                        stack[-1].then_done = True
                         break
                     stack.pop()
         self._pop_finished_pp_ifs(i + 1)

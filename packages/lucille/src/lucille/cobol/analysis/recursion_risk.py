@@ -247,8 +247,7 @@ class _FlowIndex:
     def _enqueue_performed_ranges(
         self,
         source: str,
-        work: list[tuple[str, bool]],
-        range_ends: set[str],
+        work: list[tuple[str, bool, str | None]],
     ) -> None:
         for edge in self.perform_edges.get(source, ()):
             members = (
@@ -257,35 +256,35 @@ class _FlowIndex:
                 else self.perform_range(edge.target)
             )
             if members:
-                range_ends.add(members[-1])
-                work.extend((member, False) for member in members)
+                end = members[-1]
+                work.extend((member, False, end) for member in members)
 
     def _performed_can_terminate(self, source: str) -> bool:
         """True if any PERFORM target/range invoked from *source* can reach a
-        program-terminating statement without relying on falling past a
+        program-terminating statement without relying on falling past an active
         PERFORM range's end."""
         cached = self._perform_terminates.get(source)
         if cached is not None:
             return cached
-        work: list[tuple[str, bool]] = []
-        range_ends: set[str] = set()
-        self._enqueue_performed_ranges(source, work, range_ends)
-        visited: set[tuple[str, bool]] = set()
+        work: list[tuple[str, bool, str | None]] = []
+        self._enqueue_performed_ranges(source, work)
+        visited: set[tuple[str, bool, str | None]] = set()
         terminates = False
         while work:
-            curr, can_fall = work.pop()
-            if (curr, can_fall) in visited:
+            curr, can_fall, range_end = work.pop()
+            state = (curr, can_fall, range_end)
+            if state in visited:
                 continue
-            visited.add((curr, can_fall))
+            visited.add(state)
             if self._is_terminating(curr):
                 terminates = True
                 break
-            self._enqueue_performed_ranges(curr, work, range_ends)
+            self._enqueue_performed_ranges(curr, work)
             for target in self.goto_targets.get(curr, ()):
-                work.append((target, target not in range_ends))
-            if can_fall and curr not in range_ends:
+                work.append((target, target != range_end, range_end))
+            if can_fall and curr != range_end:
                 for target in self.fallthrough_targets.get(curr, ()):
-                    work.append((target, True))
+                    work.append((target, True, range_end))
         self._perform_terminates[source] = terminates
         return terminates
 

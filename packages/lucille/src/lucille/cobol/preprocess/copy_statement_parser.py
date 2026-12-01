@@ -521,6 +521,7 @@ class CopyStatementLexer:
         #: ParseResult.warnings so the drop is not silent (audit 2026-07-07
         #: H6a/H6c).
         self.warnings: list[str] = []
+        self._abandoned_pseudo: bool = False
         #: Per line of *source*, the 1-based line of the caller's original
         #: text it came from -- set when *source* had continuation records
         #: merged (``normalize_continuation_lines(line_origins=...)``), so
@@ -583,6 +584,7 @@ class CopyStatementLexer:
                         continue
                     open_quote = None
                 elif ch in ("\n", "\r"):
+                    self._abandoned_pseudo = True
                     self.warnings.append(
                         f"{self.source_file}: unterminated literal inside "
                         "==pseudo-text== operand — the REPLACING clause was "
@@ -601,6 +603,7 @@ class CopyStatementLexer:
             if ch in ('"', "'"):
                 open_quote = ch
             self._advance()
+        self._abandoned_pseudo = True
         self.warnings.append(
             f"{self.source_file}: unterminated ==pseudo-text== operand "
             "(missing closing '==') — the REPLACING clause was abandoned "
@@ -879,48 +882,8 @@ class CopyStatementLexer:
 
                 # REPLACING
                 if self._match_keyword("REPLACING"):
-                    while True:
-                        self._skip_separators()
-                        if self._is_at_end() or self._peek() == ".":
-                            break
-
-                        # Peek for next major clause
-                        curr_before_peek = self.pos
-                        if (
-                            self._match_keyword("IN")
-                            or self._match_keyword("OF")
-                            or self._match_keyword("SUPPRESS")
-                        ):
-                            self.pos = curr_before_peek
-                            break
-
-                        mode = "ALL"
-                        if self._match_keyword("LEADING"):
-                            mode = "LEADING"
-                        elif self._match_keyword("TRAILING"):
-                            mode = "TRAILING"
-
-                        search = self._read_replacing_operand()
-                        if not search:
-                            # If no operand, break REPLACING loop
-                            break
-
-                        if not self._match_keyword("BY"):
-                            # This word was not part of a replacement pair,
-                            # back up to before this search operand if possible or just break
-                            # In most cases, it means the REPLACING clause ended early or is malformed
-                            # We break and let the outer loop handle the next token
-                            break
-
-                        replace = self._read_replacing_operand()
-                        if replace is None:
-                            break
-
-                        replacing_clauses.append(
-                            ReplacingClause(
-                                find_text=search, replace_text=replace, mode=mode
-                            )
-                        )
+                    if not self._parse_replacing_clauses(replacing_clauses):
+                        break
                     continue
 
                 # Next COPY or unexpected token
@@ -935,7 +898,7 @@ class CopyStatementLexer:
             # period is never appended — and therefore never expanded. That
             # used to be completely silent (audit 2026-07-07 H6a): the
             # copybook's data items simply did not exist in the AST.
-            if len(statements) == stmt_count_before:
+            if len(statements) == stmt_count_before and not self._abandoned_pseudo:
                 self.warnings.append(
                     f"{self.source_file}: COPY {member_name.strip()} at line "
                     f"{self._report_line(match_start, newline_positions)} has no "
@@ -943,8 +906,50 @@ class CopyStatementLexer:
                     "and was NOT expanded — its content is missing from the "
                     "parsed program"
                 )
+            self._abandoned_pseudo = False
 
         return statements
+
+    def _parse_replacing_clauses(
+        self, replacing_clauses: list[ReplacingClause]
+    ) -> bool:
+        """Parse one or more REPLACING pairs; return False if the COPY must be abandoned."""
+        self._abandoned_pseudo = False
+        while True:
+            self._skip_separators()
+            if self._is_at_end() or self._peek() == ".":
+                return True
+
+            # Peek for next major clause
+            curr_before_peek = self.pos
+            if (
+                self._match_keyword("IN")
+                or self._match_keyword("OF")
+                or self._match_keyword("SUPPRESS")
+            ):
+                self.pos = curr_before_peek
+                return True
+
+            mode = "ALL"
+            if self._match_keyword("LEADING"):
+                mode = "LEADING"
+            elif self._match_keyword("TRAILING"):
+                mode = "TRAILING"
+
+            search = self._read_replacing_operand()
+            if not search:
+                return not self._abandoned_pseudo
+
+            if not self._match_keyword("BY"):
+                return True
+
+            replace = self._read_replacing_operand()
+            if replace is None:
+                return not self._abandoned_pseudo
+
+            replacing_clauses.append(
+                ReplacingClause(find_text=search, replace_text=replace, mode=mode)
+            )
 
     @staticmethod
     def _line_col_of(index: int, newline_positions: list[int]) -> tuple[int, int]:
