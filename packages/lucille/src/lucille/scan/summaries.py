@@ -156,12 +156,14 @@ class _Uses:
         self.steps: set[str] = set()
 
     def add(self, row: tuple[Any, ...]) -> None:
-        source_name, kind, target, target_kind, resolution, derived = row
+        source_name, kind, target, target_kind, resolution, derived, step = row
         if kind == CALLS and resolution != SYSTEM and target != source_name:
             self.calls.add(target)
         elif kind == INCLUDES and target_kind == "copybook" and resolution != SYSTEM:
             self.copybooks.add(target)
         elif kind == EXECUTES:
+            if step:
+                self.steps.add(step)
             names = self.utilities if resolution == SYSTEM else self.runs
             if target not in names:
                 names.append(target)
@@ -179,17 +181,22 @@ class _Uses:
 
 def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
     found: dict[int, _Uses] = defaultdict(_Uses)
-    for file_id, *row in con.execute(
-        "SELECT source_file_id, source_name, type, target_name, target_kind,"
-        " resolution, derived FROM connections ORDER BY source_file_id, line, id"
+    for file_id, detail, *row in con.execute(
+        "SELECT source_file_id, detail_json, source_name, type, target_name,"
+        " target_kind, resolution, derived FROM connections"
+        " ORDER BY source_file_id, line, id"
     ):
-        found[file_id].add(tuple(row))
+        step = str(json.loads(detail).get("step", "")) if row[1] == EXECUTES else ""
+        found[file_id].add((*row, step))
     for file_id, step, dataset, mode in con.execute(
         "SELECT file_id, step, dataset, mode FROM dataset_touches ORDER BY id"
     ):
         uses = found[file_id]
         uses.steps.add(step)
-        (uses.writes if mode == "write" else uses.reads).add(dataset)
+        if mode != "write":
+            uses.reads.add(dataset)
+        if mode != "read":
+            uses.writes.add(dataset)
     return found
 
 

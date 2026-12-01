@@ -366,6 +366,38 @@ def test_job_dataset_use_follows_the_program_not_only_the_disp(
         in pages["jobs/JOB1.md"]
     )
     assert "    n0 <--> n2" in _chart(pages["jobs/JOB1.md"])
+    # the data page and the summary say the same as the table
+    assert (
+        "| `PROD.CUST.IN` | [MAINPGM](programs/MAINPGM.md), [JOB1](jobs/JOB1.md)"
+        " (job) | [MAINPGM](programs/MAINPGM.md), [JOB1](jobs/JOB1.md) (job) |"
+        in pages["data.md"]
+    )
+    summary = pages["jobs/JOB1.md"].split("Batch job, ")[1].splitlines()[0]
+    assert "PROD.CUST.IN" in summary.split("writes ")[1]
+
+
+def test_a_utility_output_dd_is_written_whatever_its_disp(
+    repo: Path, tmp_path: Path
+) -> None:
+    job = JOB + (
+        "//LOAD     EXEC PGM=IDCAMS\n"
+        "//FLAT     DD DSN=PROD.CUST.BKUP,DISP=SHR\n"
+        "//VSAM     DD DSN=PROD.CUST.KSDS,DISP=SHR\n"
+        "//SYSIN    DD *\n"
+        "  REPRO INFILE(FLAT) OUTFILE(VSAM)\n"
+        "/*\n"
+    )
+    _write(repo, "jcl/JOB1.jcl", job)
+    path = tmp_path / "load.db"
+    scan_repository(repo, path)
+    pages = _pages(path)
+    assert (
+        "| `LOAD` | VSAM | `PROD.CUST.KSDS` | writes | `SHR` |" in pages["jobs/JOB1.md"]
+    )
+    assert (
+        "| `LOAD` | FLAT | `PROD.CUST.BKUP` | reads | `SHR` |" in pages["jobs/JOB1.md"]
+    )
+    assert "| `PROD.CUST.KSDS` |  | [JOB1](jobs/JOB1.md) (job) |" in pages["data.md"]
 
 
 # -- cross-references -------------------------------------------------------

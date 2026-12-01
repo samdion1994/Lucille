@@ -43,6 +43,8 @@ python tools/coverage_floors.py                            # the jcl floor (90%)
 
 Coverage: the jcl floor is 90% (`[tool.lucille.coverage-floors]`), branch coverage enabled. Benchmarks excluded via `norecursedirs`.
 
+A name added to `lucille.jcl.api.__all__` is added to `EXPECTED` in `tests/jcl/unit/test_public_api.py` too: `test_api_surface_is_pinned` compares the two.
+
 Layout: `tests/jcl/unit/` (124 `test_*.py` files), `tests/jcl/integration/` (16), `tests/jcl/benchmarks/` (pytest-benchmark, not collected by default), `tests/jcl/fixtures/`. Markers (strict): `unit`, `integration`, `contract`, `performance`, `slow`, `benchmark`.
 
 # Lint / Format / Type-check

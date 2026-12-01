@@ -172,6 +172,7 @@ from .program_profiles._launched import (
     launched_programs,
     step_launched_programs,
 )
+from .program_profiles.idcams import idcams_dataset_uses
 from .rc_analysis import (
     DEFAULT_RC_DOMAIN,
     FeasibilityReport,
@@ -349,6 +350,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "extract_invoked_programs",
     "LaunchedProgram",
     "launched_programs",
+    "idcams_dataset_uses",
     "step_launched_programs",
     "TSO_LAUNCHERS",
     "IMS_LAUNCHERS",

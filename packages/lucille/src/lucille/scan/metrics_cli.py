@@ -394,7 +394,7 @@ def _dataset_text(item: dict[str, Any]) -> str:
     ]
     for t in item["touches"]:
         lines.append(
-            f"  {t['job']:<8} step {t['seq']:>2} {t['step']:<16} {t['mode']:<5} "
+            f"  {t['job']:<8} step {t['seq']:>2} {t['step']:<16} {t['mode']:<6} "
             f"{t['program'] or '-':<8} DD {t['ddname']}  ({t['path']}:{t['line']})"
         )
     return "\n".join(lines)

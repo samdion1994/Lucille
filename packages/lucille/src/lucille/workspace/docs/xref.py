@@ -46,17 +46,23 @@ _SECTIONS = {
 }
 
 
-def _use(link: Link) -> tuple[str, str] | None:
-    """What a connection uses and how, when it belongs on the data page."""
+def _uses(
+    link: Link, dd_uses: dict[tuple[str, str], set[str]]
+) -> list[tuple[str, str]]:
+    """What a connection uses and how, when it belongs on the data page. A
+    job step's use is what its program does with the DD where the scan knows
+    it (*dd_uses*, ``Book.dd_uses`` of the job), else what the DISP says."""
     if link.type in STEP_DATA:
         detail = link.detail
         if detail.get("temporary") or detail.get("ddname") in LIBRARY_DDS:
-            return None
-        return "dataset", STEP_DATA[link.type]
+            return []
+        key = (str(detail.get("step", "")), str(detail.get("ddname", "")))
+        hows = dd_uses.get(key)
+        return [("dataset", how) for how in sorted(hows or {STEP_DATA[link.type]})]
     use = data_use(link)
     if use is None or use[0] == "file":
-        return None
-    return use
+        return []
+    return [use]
 
 
 def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
@@ -65,12 +71,13 @@ def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
         lambda: {"reads": {}, "writes": {}}
     )
     for source, links in book.out.items():
+        member = book.members.get(source)
+        steps = any(link.type in STEP_DATA for link in links)
+        dd_uses = book.dd_uses(member) if member and steps else {}
         for link in links:
-            use = _use(link)
-            if use is None:
-                continue
-            side = "writes" if use[1] == "writes" else "reads"
-            found[use[0], link.target][side][source] = None
+            for kind, how in _uses(link, dd_uses):
+                side = "writes" if how == "writes" else "reads"
+                found[kind, link.target][side][source] = None
     return found
 
 
