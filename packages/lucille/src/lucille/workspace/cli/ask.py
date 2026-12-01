@@ -367,6 +367,9 @@ def run_command(
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             timeout=timeout,
             check=False,
         )
@@ -492,6 +495,9 @@ def _jcl_lineage(
                 cwd=root,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 timeout=COMMAND_TIMEOUT if left is None else left,
                 check=False,
             )

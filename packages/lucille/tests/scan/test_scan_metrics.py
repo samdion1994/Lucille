@@ -536,3 +536,28 @@ def test_a_database_from_before_the_metrics(
     assert metrics_main(["--db", str(tmp_path / "missing.db"), "--repo", "nope"]) == 2
     assert "is not a directory" in capsys.readouterr().err
     assert metrics_main(["--by", "nonsense"]) == 2
+
+
+def test_corrupt_database_closes_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"not a sqlite database")
+    closed: list[bool] = []
+    real_connect = sqlite3.connect
+
+    class _TrackedConnection(sqlite3.Connection):
+        def close(self) -> None:
+            closed.append(True)
+            super().close()
+
+    monkeypatch.setattr(
+        sqlite3,
+        "connect",
+        lambda *args, **kwargs: real_connect(
+            *args, factory=_TrackedConnection, **kwargs
+        ),
+    )
+    result = metrics_cli.open_database(str(corrupt), ".")
+    assert isinstance(result, str) and "cannot read" in result
+    assert closed == [True]

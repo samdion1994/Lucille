@@ -147,6 +147,8 @@ class MaintenanceTools(BaseTools):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 **_new_process_group(),
             )
@@ -243,9 +245,9 @@ class MaintenanceTools(BaseTools):
         XCTLs or runs from a JCL step, across *path* (a folder under the
         root; default the whole root). Dead paragraphs inside one program
         are lint's / program_brief's job."""
-        folder = self._rooted(path) if path else "."
-        if not (self.workspace.root / folder).is_dir():
-            raise ToolError(f"{path} is not a folder under the root")
+        folder = (
+            self.workspace.display(self.workspace.resolve_dir(path)) if path else "."
+        )
         argv = ["unused", folder, "--format", "json", *self._copybook_args()]
         jobs, procs = self._jcl_folders(folder)
         for directory in jobs:

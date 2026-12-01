@@ -265,8 +265,11 @@ _UNDECLARED_SECTIONS = frozenset({"SCREEN", "REPORT", "COMMUNICATION"})
 _NUMERIC_LITERAL_RE = re.compile(r"^([+-]?)(\d*)(?:[.,](\d*))?$")
 _QUOTED_RE = re.compile(r"""^(['"])(.*)\1$""", re.DOTALL)
 _HEX_RE = re.compile(r"""^[Xx](['"])([0-9A-Fa-f]*)\1$""")
-_ZERO_LITERAL_RE = re.compile(r"^[+]?0*(?:[.,]0*)?$")
-_COMPUTE_DIVIDE_ZERO_RE = re.compile(r"/\s*\(?\s*[+]?0+(?:[.,]0*)?(?![\w.,])")
+_ZERO_LITERAL_RE = re.compile(r"^[+-]?0*(?:[.,]0*)?$")
+_BARE_ZERO_DENOM_RE = re.compile(
+    r"^(?:[+-]?0+(?:[.,]0*)?(?![\w.,])|(?:ZERO|ZEROS|ZEROES)(?![A-Za-z0-9-]))",
+    re.IGNORECASE,
+)
 _NAME = r"[A-Za-z0-9][A-Za-z0-9-]*"
 _WORD_RE = re.compile(rf"(?<![A-Za-z0-9-]){_NAME}(?![A-Za-z0-9-])")
 _QUALIFIER_RE = re.compile(rf"\s+(?:OF|IN)\s+{_NAME}", re.IGNORECASE)
@@ -1080,7 +1083,7 @@ class CompilerChecks:
                     divisor = None
             elif isinstance(stmt, ComputeStatement):
                 expression = QUOTED_LITERAL_RE.sub('""', str(stmt.expression or ""))
-                if _COMPUTE_DIVIDE_ZERO_RE.search(expression):
+                if _has_compute_divide_by_zero(expression):
                     divisor = "0"
             if divisor is None:
                 continue
@@ -1214,6 +1217,12 @@ class CompilerChecks:
             if _usage(item) != "DISPLAY" or clause.is_national:
                 return None
             size = int(clause.size)
+            if (
+                size
+                and clause.is_signed
+                and "SEPARATE" in (item.sign_clause or "").upper()
+            ):
+                size += 1
         if not size:
             return None
         start = int(start_text)
@@ -1428,6 +1437,41 @@ def _is_zero(text: str) -> bool:
     return text in ZERO_WORDS or bool(
         _ZERO_LITERAL_RE.match(text) and any(c.isdigit() for c in text)
     )
+
+
+def _unwrap_outer_parens(text: str) -> str:
+    """Strip balanced outer parentheses that enclose the entire *text*."""
+    text = text.strip()
+    while text.startswith("(") and text.endswith(")"):
+        depth = 0
+        encloses_all = True
+        for index, ch in enumerate(text):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and index < len(text) - 1:
+                    encloses_all = False
+                    break
+        if not encloses_all or depth != 0:
+            break
+        text = text[1:-1].strip()
+    return text
+
+
+def _has_compute_divide_by_zero(expression: str) -> bool:
+    """True when *expression* divides by a literal zero (bare or parenthesized)."""
+    pos = expression.find("/")
+    while pos != -1:
+        after = expression[pos + 1 :].lstrip()
+        if after.startswith("("):
+            groups = _paren_groups(after)
+            if groups and _is_zero(_unwrap_outer_parens(groups[0])):
+                return True
+        elif _BARE_ZERO_DENOM_RE.match(after):
+            return True
+        pos = expression.find("/", pos + 1)
+    return False
 
 
 def _paren_groups(text: str) -> list[str]:

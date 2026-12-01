@@ -57,6 +57,21 @@ class TestDatasetUsers:
         assert {u["access"] for u in good} == {"create", "exclusive"}
         percent = tools_for(root).dataset_users("PROD.INV.REPORT.%")["answer"]
         assert percent["use_count"] == 1
+        # Consecutive '**' qualifiers must compile cleanly without re.PatternError.
+        all_ds = tools.dataset_users("**.**")["answer"]
+        assert all_ds["use_count"] > 0
+        assert {
+            u["dataset"] for u in tools.dataset_users("**.**.MASTER")["answer"]["uses"]
+        } == {"PROD.INV.MASTER", "PROD.ACCT.MASTER"}
+        assert {
+            u["dataset"]
+            for u in tools.dataset_users("PROD.INV.**.**")["answer"]["uses"]
+        } == {
+            "PROD.INV.TRANS(0)",
+            "PROD.INV.TRANS.GOOD",
+            "PROD.INV.MASTER",
+            "PROD.INV.REPORT.D",
+        }
 
     def test_job_level_dd(self, root: Path) -> None:
         answer = tools_for(root).dataset_users("SYS1.COB2LIB")["answer"]

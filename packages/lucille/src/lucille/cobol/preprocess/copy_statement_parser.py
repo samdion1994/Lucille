@@ -569,6 +569,40 @@ class CopyStatementLexer:
         self.pos = start_pos
         return False
 
+    def _read_pseudo_text(self) -> str | None:
+        """Read a ``==...==`` pseudo-text operand, ignoring ``==`` inside literals."""
+        content_start = self.pos + 2
+        self._advance(2)
+        open_quote: str | None = None
+        while not self._is_at_end():
+            ch = self._peek()
+            if open_quote is not None:
+                if ch == open_quote:
+                    if self._peek(1) == open_quote:
+                        self._advance(2)
+                        continue
+                    open_quote = None
+                elif ch in ("\n", "\r"):
+                    open_quote = None
+                self._advance()
+                continue
+            if ch == "=" and self._peek(1) == "=":
+                # Leading/trailing blanks of pseudo-text are not part of
+                # it (``== A ==`` finds the word A), as in
+                # parse_replacing_clause.
+                text = self.source[content_start : self.pos].strip()
+                self._advance(2)
+                return text
+            if ch in ('"', "'"):
+                open_quote = ch
+            self._advance()
+        self.warnings.append(
+            f"{self.source_file}: unterminated ==pseudo-text== operand "
+            "(missing closing '==') — the REPLACING clause was abandoned "
+            "and its COPY statement will not be expanded"
+        )
+        return None
+
     def _read_operand(self, *, keep_literal_quotes: bool = False) -> str | None:
         """Read a pseudo-text, literal, or identifier operand.
 
@@ -592,22 +626,7 @@ class CopyStatementLexer:
 
         # 1. Pseudo-text ==...==
         if char == "=" and self._peek(1) == "=":
-            self._advance(2)
-            while not self._is_at_end():
-                if self._peek() == "=" and self._peek(1) == "=":
-                    # Leading/trailing blanks of pseudo-text are not part of
-                    # it (``== A ==`` finds the word A), as in
-                    # parse_replacing_clause.
-                    text = self.source[start_pos + 2 : self.pos].strip()
-                    self._advance(2)
-                    return text
-                self._advance()
-            self.warnings.append(
-                f"{self.source_file}: unterminated ==pseudo-text== operand "
-                "(missing closing '==') — the REPLACING clause was abandoned "
-                "and its COPY statement will not be expanded"
-            )
-            return None
+            return self._read_pseudo_text()
 
         # 1b. Alternate pseudo-text :text: (COPY REPLACING colon delimiters).
         # The colons are delimiters, not part of the operand text:
@@ -1238,9 +1257,9 @@ def _build_clause_pattern(clause: ReplacingClause) -> str | None:
     if clause.mode == "ALL":
         return start_boundary + body + end_boundary
     if clause.mode == "LEADING":
-        return start_boundary + body + (r"(?=[A-Za-z0-9_-])" if is_end_word else r"")
+        return start_boundary + body + (r"(?!\.[0-9])" if is_end_word else r"")
     if clause.mode == "TRAILING":
-        return (r"(?<=[A-Za-z0-9_-])" if is_start_word else r"") + body + end_boundary
+        return (r"(?<![0-9]\.)" if is_start_word else r"") + body + end_boundary
     return None
 
 

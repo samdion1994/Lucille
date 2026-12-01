@@ -613,18 +613,34 @@ def _split_open_literal(line: str, content_start: int) -> tuple[str, str] | None
     literal with its opening quote. ``None`` when no literal is open at
     column 72.
 
-    The split point moves one column left when column 72 holds the first
-    quote of a doubled-quote escape: cutting there would read as the
-    literal's close. Splitting *between* the two quotes is fine -- the
-    continuation's leading quote is dropped when the lines are merged, so
-    the second quote of the pair survives.
+    When column 72 holds the first quote of a doubled-quote escape (its twin
+    sits at column 73), cutting at column 71 would leave *head* one column
+    short of column 72 and fixed-format normalization would pad a spurious
+    space into the literal. Instead, keep the first quote in column 72 and
+    start the continuation with the resumption quote followed by the second
+    quote (IBM's column-72 doubled-quote continuation rule, matching
+    ``normalize_fixed_format``).
     """
-    for cut in (_CODE_AREA_WIDTH, _CODE_AREA_WIDTH - 1):
-        if cut <= content_start:
-            return None
-        quote = _open_literal_quote(line[_CONTENT_START_IDX:cut])
-        if quote is not None:
-            return line[:cut], _LITERAL_CONTINUATION_PREFIX + quote + line[cut:]
+    if _CODE_AREA_WIDTH <= content_start:
+        return None
+    quote = _open_literal_quote(line[_CONTENT_START_IDX:_CODE_AREA_WIDTH])
+    if quote is not None:
+        return (
+            line[:_CODE_AREA_WIDTH],
+            _LITERAL_CONTINUATION_PREFIX + quote + line[_CODE_AREA_WIDTH:],
+        )
+    if _CODE_AREA_WIDTH - 1 > content_start:
+        quote = _open_literal_quote(line[_CONTENT_START_IDX : _CODE_AREA_WIDTH - 1])
+        if (
+            quote is not None
+            and line[_CODE_AREA_WIDTH - 1] == quote
+            and len(line) > _CODE_AREA_WIDTH
+            and line[_CODE_AREA_WIDTH] == quote
+        ):
+            return (
+                line[:_CODE_AREA_WIDTH],
+                _LITERAL_CONTINUATION_PREFIX + quote + line[_CODE_AREA_WIDTH:],
+            )
     return None
 
 

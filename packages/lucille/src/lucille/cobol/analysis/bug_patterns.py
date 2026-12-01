@@ -784,12 +784,36 @@ class _Context:
         return findings
 
     @staticmethod
-    def _compute_sum_operands(stmt: ComputeStatement) -> list[str]:
+    def _strip_subscript_tokens(tokens: list[str]) -> list[str]:
+        """Drop parenthesized subscript/refmod groups attached to identifiers."""
+        out: list[str] = []
+        prev_was_name = False
+        sub_depth = 0
+        for token in tokens:
+            if sub_depth > 0:
+                if token == "(":
+                    sub_depth += 1
+                elif token == ")":
+                    sub_depth -= 1
+                    prev_was_name = sub_depth == 0
+                continue
+            if token == "(" and prev_was_name:
+                sub_depth = 1
+                prev_was_name = False
+                continue
+            out.append(token)
+            prev_was_name = bool(
+                _NAME_RE.match(token) and token.upper() not in _FIGURATIVE
+            )
+        return out
+
+    @classmethod
+    def _compute_sum_operands(cls, stmt: ComputeStatement) -> list[str]:
         """The operands of a COMPUTE built only of + and -, else []."""
         expression = stmt.expression
         if not isinstance(expression, str):
             return []
-        tokens = _COMPUTE_TOKEN_RE.findall(expression)
+        tokens = cls._strip_subscript_tokens(_COMPUTE_TOKEN_RE.findall(expression))
         operands: list[str] = []
         for token in tokens:
             if token in "+-()":
@@ -801,7 +825,7 @@ class _Context:
             elif _NUMERIC_LITERAL_RE.match(token):
                 operands.append(token)
             else:
-                return []  # *, /, **, a subscript, ...: not a plain sum
+                return []  # *, /, **, ...: not a plain sum
         return operands
 
     # -- subscript-range -----------------------------------------------------

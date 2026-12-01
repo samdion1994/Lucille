@@ -37,6 +37,7 @@ from ..dialects.ibm_hlasm import (
     IBM_SQL_PRECOMPILER_INCLUDES,
     IBM_SYSTEM_MACROS,
 )
+from ..lexer import is_symbol_start
 from .expressions import (
     Environment,
     ExpressionError,
@@ -869,7 +870,7 @@ class MacroExpander:
                         )
                     idx += 1
                     continue
-                defn = self._lookup(op) if op and op[0:1].isalpha() else None
+                defn = self._lookup(op) if is_symbol_start(op) else None
                 if defn is not None:
                     self._invoke(defn, stmt, line, depth, via, here)
                 else:

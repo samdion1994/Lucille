@@ -427,7 +427,13 @@ def _attribute_name(keyword: str) -> str:
         for name in _ATTRIBUTE_NAMES
         if len(keyword) >= 4 and name.startswith(keyword)
     }
-    return matches.pop() if len(matches) == 1 else keyword
+    if len(matches) == 1:
+        return matches.pop()
+    if matches:
+        shortest = min(matches, key=len)
+        if all(m.startswith(shortest) for m in matches):
+            return shortest
+    return keyword
 
 
 def _clean_value(value: str) -> str:

@@ -30,6 +30,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from lucille.cobol import api as cobol_api
+from lucille.core.paths import is_within_directory
 from lucille.scan.discover import decode
 
 logger = logging.getLogger(__name__)
@@ -99,10 +100,15 @@ class CopybookFiles:
             return set(self._index.get(member.casefold(), ()))
         found: set[str] = set()
         for directory in self.dirs:
-            target = Path(directory, member)
+            anchor = Path(directory)
+            target = anchor / member
+            if not is_within_directory(target, anchor) or not is_within_directory(
+                target.parent, anchor
+            ):
+                continue
             want = target.name.casefold()
             for path in _files_in(target.parent):
-                if want in _names(path):
+                if want in _names(path) and is_within_directory(Path(path), anchor):
                     found.add(file_key(path))
         return found
 

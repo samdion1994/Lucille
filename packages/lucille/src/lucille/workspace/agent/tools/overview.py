@@ -172,20 +172,7 @@ class OverviewTools(BaseTools):
         graded_units = [
             u for u in health.units if not scoped or u["file"] in scope_files
         ]
-        clones = [
-            {
-                **group,
-                "member_count": len(group["members"]),
-                "members": [
-                    m
-                    for m in group["members"]
-                    if not scoped
-                    or (m.get("location") or {}).get("file") in scope_files
-                ],
-            }
-            for group in health.clones
-        ]
-        clones = [g for g in clones if g["members"]]
+        clones = _scoped_clones(health.clones, scoped, scope_files)
         cycles = [c for c in graph.cycles() if any(in_scope(p) for p in c)]
         gaps = [self._relative(note) for note in graph.unresolved]
         if scoped:
@@ -338,6 +325,22 @@ class OverviewTools(BaseTools):
             )
         _other_language_caveats(index, response)
         return response.build(answer)
+
+
+def _scoped_clones(
+    clones: list[dict[str, Any]], scoped: bool, scope_files: set[str]
+) -> list[dict[str, Any]]:
+    """Filter duplicated-code groups to *scope_files* and count only kept members."""
+    out: list[dict[str, Any]] = []
+    for group in clones:
+        members = [
+            m
+            for m in group["members"]
+            if not scoped or (m.get("location") or {}).get("file") in scope_files
+        ]
+        if members:
+            out.append({**group, "member_count": len(members), "members": members})
+    return out
 
 
 def _other_language_caveats(index: Any, response: Response) -> None:

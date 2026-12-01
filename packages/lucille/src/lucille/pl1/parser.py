@@ -730,20 +730,49 @@ class PL1Parser:
         length = len(tokens)
         while pos < length:
             kind = tokens[pos].type
-            if kind not in (TokenType.PERCENT, TokenType.INCLUDE, TokenType.COPY):
-                return kind
-            while pos < length and tokens[pos].type != TokenType.SEMICOLON:
+            if kind == TokenType.PERCENT:
+                pos = PL1Parser._skip_preprocessor_statement(tokens, pos)
+                continue
+            if kind in (TokenType.INCLUDE, TokenType.COPY):
+                while pos < length and tokens[pos].type != TokenType.SEMICOLON:
+                    pos += 1
                 pos += 1
-            pos += 1
+                continue
+            return kind
         return TokenType.EOF
+
+    @staticmethod
+    def _skip_preprocessor_if(tokens: list[Token], pos: int) -> int:
+        """Advance past a ``%IF <cond> %THEN`` header, stopping before its body."""
+        length = len(tokens)
+        while pos < length:
+            tok = tokens[pos]
+            if tok.type in (TokenType.INCLUDE, TokenType.COPY):
+                return pos
+            if tok.type == TokenType.THEN or (
+                tok.type == TokenType.PERCENT and tok.value.upper() == "%THEN"
+            ):
+                return pos + 1
+            if tok.type == TokenType.SEMICOLON:
+                return pos + 1
+            pos += 1
+        return pos
 
     @staticmethod
     def _skip_preprocessor_statement(tokens: list[Token], pos: int) -> int:
         """Return the position after the preprocessor statement at *pos*.
 
-        Stops early at a ``%INCLUDE`` / ``%COPY`` (``%IF D %THEN %INCLUDE M;``)
-        so the include is still recorded.
+        For ``%IF cond %THEN <stmt>;`` and ``%ELSE <stmt>;``, stops right
+        after ``%THEN`` / ``%ELSE`` so the controlled PL/I statement (``CALL``,
+        ``FETCH``, ``DCL``, ``%INCLUDE``, ``%DO``, etc.) is still parsed.
+        Also stops early at a ``%INCLUDE`` / ``%COPY`` so the include is
+        still recorded.
         """
+        directive = tokens[pos].value.upper()
+        if directive in ("%ELSE", "%THEN"):
+            return pos + 1
+        if directive == "%IF":
+            return PL1Parser._skip_preprocessor_if(tokens, pos + 1)
         pos += 1
         length = len(tokens)
         while pos < length:
@@ -778,7 +807,13 @@ class PL1Parser:
         """
         if pos == 0 or pos in self._unit_starts:
             return True
-        if tokens[pos - 1].type in self._STATEMENT_OPENERS:
+        prev_tok = tokens[pos - 1]
+        if prev_tok.type in self._STATEMENT_OPENERS:
+            return True
+        if prev_tok.type == TokenType.PERCENT and prev_tok.value.upper() in (
+            "%THEN",
+            "%ELSE",
+        ):
             return True
         # Stray characters between statements (a ``?`` on a line of its own)
         # belong to neither, and must not hide the statement after them (#539).
@@ -1341,6 +1376,10 @@ class _TokenWalk:
                 tokens, i, self.source
             )
             self.program.includes.extend(incs)
+            # Consume the directive's trailing ';' so it does not close an
+            # enclosing single-statement IF/ELSE.
+            if i < self.length and tokens[i].type == TokenType.SEMICOLON:
+                i += 1
             return i
         if starts:
             nxt = self._statement(tok, i)

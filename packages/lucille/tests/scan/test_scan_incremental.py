@@ -551,3 +551,33 @@ def test_library_fingerprint_is_empty_when_unset(
         context.library_fingerprint("HLASM_MACLIB_PATH", several=True, recursive=False)
         == ""
     )
+
+
+def test_copybook_files_reject_path_traversal_and_escaping_symlinks(
+    tmp_path: Path,
+) -> None:
+    from lucille.scan import context
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET\n", encoding="utf-8")
+    copy_dir = tmp_path / "repo" / "copy"
+    copy_dir.mkdir(parents=True)
+    _write(tmp_path, "repo/copy/sub/OK.cpy", "       01  A PIC X.\n")
+    link = copy_dir / "sub" / "ESCAPE.cpy"
+    try:
+        link.symlink_to(secret)
+    except OSError:
+        link = None  # pragma: no cover - Windows without symlink privilege
+
+    files = context.CopybookFiles([str(copy_dir)], {})
+    empty = files.fingerprint([])
+    assert files._candidates("../../secret.txt") == set()
+    assert files._candidates(str(secret)) == set()
+    assert files._candidates(".") == set()
+    assert files._candidates("..") == set()
+    if link is not None:
+        assert files._candidates("sub/ESCAPE.cpy") == set()
+    assert files.fingerprint(['"../../secret.txt"', f'"{secret}"', '"."']) == empty
+    assert files._candidates("sub/OK.cpy") == {
+        context.file_key(copy_dir / "sub/OK.cpy")
+    }

@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol.api import is_fixed_comment_line, without_identification_area
+from lucille.core.paths import is_within_directory
 from lucille.mock.model import FileCheck, MockTestSuite
 
 logger = logging.getLogger(__name__)
@@ -271,6 +272,51 @@ class FileCheckOutcome:
     recorded: bool = False
 
 
+def _check_one_file(
+    check: FileCheck,
+    data: bytes | None,
+    cut_dir: Path,
+    anchor: Path,
+    layout: FileLayout | None,
+    record: bool,
+    outcome: FileCheckOutcome,
+) -> None:
+    candidate = cut_dir / check.path
+    if not is_within_directory(candidate, anchor):
+        outcome.failure = (
+            f'{check.kind} FILE {check.file} "{check.path}": '
+            f"path escapes test directory {anchor}"
+        )
+        return
+    if data is None:
+        outcome.failure = (
+            f"{check.kind} FILE {check.file}: the case left no file "
+            f"{check.file} (never opened for output, or not closed)"
+        )
+        return
+    target = candidate.resolve()
+    if check.kind == "SAVE":
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return
+    if not target.is_file():
+        if record:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            outcome.recorded = True
+        else:
+            outcome.failure = (
+                f'EXPECT FILE {check.file} MATCHES "{check.path}": no such '
+                "golden file (run with --record-expectations to record it)"
+            )
+        return
+    difference = compare_file(data, target.read_bytes(), layout)
+    if difference is not None:
+        outcome.failure = (
+            f'EXPECT FILE {check.file} MATCHES "{check.path}": {difference}'
+        )
+
+
 def check_files(
     suite: MockTestSuite,
     snapshots: dict[str, bytes],
@@ -282,8 +328,9 @@ def check_files(
     """Compare every EXPECT FILE of a case that ran (1-based indexes in
     `ran`) with its golden file, and write every SAVE FILE. Under `record`
     (`--record-expectations`) a missing golden file is written from what the
-    case produced."""
+    case produced. Paths resolving outside *cut_dir* are rejected."""
     outcomes: list[FileCheckOutcome] = []
+    anchor = cut_dir.resolve()
     for index, case in enumerate(suite.test_cases, start=1):
         if index not in ran:
             continue
@@ -291,36 +338,15 @@ def check_files(
         for n, check in enumerate(case.file_checks):
             outcome = FileCheckOutcome(case_index=index, check=check)
             outcomes.append(outcome)
-            data = snapshots.get(snapshot_name(case_id, n))
-            target = (cut_dir / check.path).resolve()
-            if data is None:
-                outcome.failure = (
-                    f"{check.kind} FILE {check.file}: the case left no file "
-                    f"{check.file} (never opened for output, or not closed)"
-                )
-                continue
-            if check.kind == "SAVE":
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-                continue
-            if not target.is_file():
-                if record:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
-                    outcome.recorded = True
-                else:
-                    outcome.failure = (
-                        f'EXPECT FILE {check.file} MATCHES "{check.path}": no such '
-                        "golden file (run with --record-expectations to record it)"
-                    )
-                continue
-            difference = compare_file(
-                data, target.read_bytes(), layouts.get(check.file)
+            _check_one_file(
+                check,
+                snapshots.get(snapshot_name(case_id, n)),
+                cut_dir,
+                anchor,
+                layouts.get(check.file),
+                record,
+                outcome,
             )
-            if difference is not None:
-                outcome.failure = (
-                    f'EXPECT FILE {check.file} MATCHES "{check.path}": {difference}'
-                )
     return outcomes
 
 

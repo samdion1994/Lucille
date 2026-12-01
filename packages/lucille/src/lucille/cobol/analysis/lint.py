@@ -554,7 +554,8 @@ def parse_suppressions(text: str) -> _FileDirectives:
             pending_next |= rules
         elif action == "disable":
             if _is_comment_line(line):
-                directives.blocks.append((number, None, rules))
+                for rule in rules:
+                    directives.blocks.append((number, None, {rule}))
             else:
                 directives.lines.setdefault(number, set()).update(rules)
         else:  # enable: close the open blocks it names

@@ -65,6 +65,16 @@ _STOP_KEYWORDS: frozenset[str] = STATEMENT_KEYWORDS | frozenset(
 )
 
 
+def _is_stop_token(token: Any) -> bool:
+    """True when *token* starts another statement or closes an enclosing clause/scope."""
+    if token.type in _STOP_TOKEN_TYPES:
+        return True
+    if token.type == TokenType.IDENTIFIER and token.value:
+        val_upper = token.value.upper()
+        return val_upper in _STOP_KEYWORDS or val_upper in SCOPE_TERMINATORS
+    return False
+
+
 class MoveStatementParser(IStatementParser):
     """Parser for MOVE statements using IStatementParser interface.
 
@@ -223,6 +233,19 @@ class MoveStatementParser(IStatementParser):
 
         return stmt
 
+    @staticmethod
+    def _is_source_terminator(token: Any) -> bool:
+        """True when *token* ends a MOVE source operand at paren depth 0."""
+        if token.type in (TokenType.TO, TokenType.PERIOD):
+            return True
+        if (
+            token.type == TokenType.IDENTIFIER
+            and token.value
+            and token.value.upper() == "TO"
+        ):
+            return True
+        return _is_stop_token(token)
+
     def _parse_source(self, token_stream: ITokenStream) -> str:
         """Parse source operand until TO keyword is found."""
         source_parts = []
@@ -235,24 +258,14 @@ class MoveStatementParser(IStatementParser):
             if not token:
                 break
 
-            # Check for TO keyword (only if not in parens)
-            if paren_depth == 0:
-                if token.type == TokenType.TO or (
-                    token.type == TokenType.IDENTIFIER
-                    and token.value
-                    and token.value.upper() == "TO"
-                ):
-                    break
+            if paren_depth == 0 and self._is_source_terminator(token):
+                break
 
             # Handle parentheses
             if token.type == TokenType.LEFT_PAREN:
                 paren_depth += 1
             elif token.type == TokenType.RIGHT_PAREN:
                 paren_depth = max(0, paren_depth - 1)
-
-            # Stop at period if not in parens
-            if paren_depth == 0 and token.type == TokenType.PERIOD:
-                break
 
             # ``MOVE 'ABC', TO X``: a separator comma / semicolon outside
             # parentheses is a space, not part of the source (#569). Inside

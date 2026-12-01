@@ -53,10 +53,17 @@ def binary_run_env() -> dict[str, str]:
     (`fixed_clock_env`), and GnuCOBOL's debugging switch off
     (`COB_SET_DEBUG`, IBM's object-time DEBUG option) unless the user set
     it: a USE FOR DEBUGGING procedure then never runs, as in a production
-    run, whatever the shell running the tests has set (2026-11-03)."""
+    run, whatever the shell running the tests has set (2026-11-03).
+
+    User-set `COB_CURRENT_DATE` and `COB_SET_DEBUG` are included explicitly
+    so toolchains that do not inherit the host environment (Docker) receive
+    them too."""
     env = fixed_clock_env()
-    if not os.environ.get("COB_SET_DEBUG"):
-        env["COB_SET_DEBUG"] = "N"
+    if "COB_CURRENT_DATE" not in env:
+        user_date = os.environ.get("COB_CURRENT_DATE")
+        if user_date:
+            env["COB_CURRENT_DATE"] = user_date
+    env["COB_SET_DEBUG"] = os.environ.get("COB_SET_DEBUG") or "N"
     return env
 
 

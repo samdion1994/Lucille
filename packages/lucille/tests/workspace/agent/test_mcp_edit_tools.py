@@ -147,6 +147,32 @@ class TestUnusedCode:
         with pytest.raises(ToolError, match="not a folder"):
             _tools(repo).unused_code("src/PROG1.cbl")
 
+    def test_a_subfolder_under_root_succeeds(self, repo: Path) -> None:
+        assert (
+            _tools(repo, repo / "copybooks").unused_code("src")["answer"]["summary"][
+                "programs"
+            ]
+            == 1
+        )
+        assert (
+            _tools(repo, repo / "copybooks").unused_code(".")["answer"]["summary"][
+                "programs"
+            ]
+            == 1
+        )
+        assert (
+            _tools(repo, repo / "copybooks").unused_code(str(repo / "src"))["answer"][
+                "summary"
+            ]["programs"]
+            == 1
+        )
+
+    def test_a_folder_outside_root_or_missing_is_refused(self, repo: Path) -> None:
+        with pytest.raises(ToolError, match="outside the workspace"):
+            _tools(repo).unused_code("..")
+        with pytest.raises(ToolError, match="not a folder"):
+            _tools(repo).unused_code("does_not_exist")
+
 
 class TestAsk:
     def test_routes_a_widening_question_to_change_scope(self) -> None:
@@ -192,3 +218,29 @@ class TestChildProcess:
         with patch.object(type(tools), "_run_cli", return_value=(1, "", "bad")):
             with pytest.raises(ToolError, match="ask failed"):
                 tools.ask("CUST-ID")
+
+    def test_run_child_uses_utf8_encoding_with_replace(self, repo: Path) -> None:
+        seen: dict[str, object] = {}
+
+        class _FakeProc:
+            returncode = 0
+
+            def __enter__(self) -> _FakeProc:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+                return "{}", ""
+
+        def fake_popen(*args: object, **kwargs: object) -> _FakeProc:
+            seen.update(kwargs)
+            return _FakeProc()
+
+        with patch("subprocess.Popen", side_effect=fake_popen):
+            _tools(repo)._run_child(["unused"], [])
+        assert seen["encoding"] == "utf-8"
+        assert seen["errors"] == "replace"
+        assert isinstance(seen["env"], dict)
+        assert seen["env"]["PYTHONIOENCODING"] == "utf-8"

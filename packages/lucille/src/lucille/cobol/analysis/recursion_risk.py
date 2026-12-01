@@ -39,16 +39,20 @@ from .program_flow.edges import INTERNAL_EDGE_TYPES, PERFORM_EDGE_TYPES
 from .program_flow.models import FlowEdgeType
 from .value_tracker import DynamicCallAnalyzer
 
-#: Edges that carry control to another paragraph: what a cycle escapes
-#: through. ``INTERNAL_EDGE_TYPES`` also holds the synthetic IF_BRANCH /
-#: EVALUATE_BRANCH edges, whose target is a branch node (``L1__IF_1``) that
-#: is never a cycle member -- so any GO TO loop whose body held an IF read
-#: as having "a way out" and was graded MEDIUM, and HIGH was unreachable for
-#: every real loop (2026-10-08).
-_ESCAPE_EDGE_TYPES: frozenset[FlowEdgeType] = INTERNAL_EDGE_TYPES - {
-    FlowEdgeType.IF_BRANCH,
-    FlowEdgeType.EVALUATE_BRANCH,
-}
+#: Edges that carry control to another paragraph without returning: what a
+#: cycle escapes through. ``INTERNAL_EDGE_TYPES`` also holds the synthetic
+#: IF_BRANCH / EVALUATE_BRANCH edges (whose target is a branch node that is
+#: never a cycle member) and ``PERFORM_EDGE_TYPES`` (a PERFORM returns to its
+#: caller, so PERFORMing a helper paragraph inside an unconditional GO TO loop
+#: does not escape the loop).
+_ESCAPE_EDGE_TYPES: frozenset[FlowEdgeType] = (
+    INTERNAL_EDGE_TYPES
+    - PERFORM_EDGE_TYPES
+    - {
+        FlowEdgeType.IF_BRANCH,
+        FlowEdgeType.EVALUATE_BRANCH,
+    }
+)
 
 _LOOP_CYCLE_KINDS = frozenset({"PERFORM_RECURSION", "GOTO_LOOP", "MIXED"})
 
@@ -337,7 +341,7 @@ class RecursionRiskAnalyzer:
 
             mechanism = "GOTO" if kind == "GOTO_LOOP" else "MIXED"
             verb = "GO TO" if kind == "GOTO_LOOP" else "PERFORM/GO TO"
-            component = component_of.get(nodes[0], frozenset(nodes))
+            component = component_of.get(nodes[0], frozenset(nodes)) | frozenset(nodes)
             has_escape = self._has_escape(component, index)
             if has_escape:
                 explanation = (

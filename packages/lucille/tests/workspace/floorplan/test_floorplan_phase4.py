@@ -426,7 +426,8 @@ def test_find_external_kind_is_only_outside_parts(built: Path) -> None:
     modules = q.find("ord", kind="module")
     outside = q.find("ord", kind="External")
     assert outside and {b["type"] for b in outside} == {"external"}
-    assert {b["id"] for b in outside} < {b["id"] for b in modules}
+    assert modules and {b["type"] for b in modules} == {"module"}
+    assert {b["id"] for b in outside}.isdisjoint({b["id"] for b in modules})
 
 
 def test_query_command_kind(built: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -527,3 +528,23 @@ def test_saved_symbol_steps_and_unique_flow_ids(repo: Path, built: Path) -> None
     q = GraphQuery(graph)
     assert len(q.find("ord", limit=0)) == 1
     assert len(q.find("ord", limit=-5)) == 1
+
+
+def test_find_module_excludes_external_nodes() -> None:
+    graph = {
+        "project": {"name": "demo"},
+        "nodes": [
+            {"id": "billing", "label": "Billing Core", "kind": "module"},
+            {"id": "ext-billing", "label": "Billing External", "kind": "external"},
+        ],
+        "files": [],
+    }
+    q = GraphQuery(graph)
+    modules = q.find("billing", kind="module")
+    assert [m["id"] for m in modules] == ["n:billing"]
+    assert all(m["type"] == "module" for m in modules)
+    externals = q.find("billing", kind="external")
+    assert [m["id"] for m in externals] == ["n:ext-billing"]
+    assert all(m["type"] == "external" for m in externals)
+    both = q.find("billing")
+    assert {m["id"] for m in both} == {"n:billing", "n:ext-billing"}

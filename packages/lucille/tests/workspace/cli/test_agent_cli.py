@@ -463,3 +463,25 @@ def test_change_scope_to_finds_the_copybook_folder(
     assert data["impact"]["recompile"] == ["STAGE1"]
     assert data["impact"]["jobs"] == ["NIGHT"]
     assert data["impact"]["tests"] == []
+
+
+def test_ask_subprocesses_use_utf8_encoding_with_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(dict(kwargs))
+        return subprocess.CompletedProcess(args[0], 0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(agent.subprocess, "run", fake_run)
+    agent.run_command(["unused", "."], str(tmp_path))
+    _stream(tmp_path)
+    checkout = agent.Checkout.scan(discover_layout(str(tmp_path)))
+    agent._jcl_lineage("Who writes PROD.ACCT.EXTRACT?", checkout, str(tmp_path), 80)
+    assert len(calls) == 2
+    for kwargs in calls:
+        assert kwargs["encoding"] == "utf-8"
+        assert kwargs["errors"] == "replace"
+        assert isinstance(kwargs["env"], dict)
+        assert kwargs["env"]["PYTHONIOENCODING"] == "utf-8"

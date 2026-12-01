@@ -1178,10 +1178,11 @@ def build_unmocked_trap(label: str, line: int) -> list[str]:
 def build_exec_trap(kind: str, line: int) -> list[str]:
     """Replacement for an EXEC site no test case mocks. It still has to be
     commented out for the program to compile at all; this trap makes an
-    unexpected execution a loud failure instead of a silent no-op."""
+    unexpected execution a loud failure attributed to the running case
+    instead of a silent no-op."""
     return [
-        f'           DISPLAY "__LUCILLE__ ERROR: unmocked EXEC {kind} '
-        f'reached (line {line})"',
+        '           DISPLAY "__LUCILLE__ CASE " FUNCTION TRIM(UT-CURRENT-CASE)',
+        f'               " FAIL: unmocked EXEC {kind} reached (line {line})"',
         "           ADD 1 TO UT-FAIL-COUNT",
     ]
 

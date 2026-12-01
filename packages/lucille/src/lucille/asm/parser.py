@@ -11,7 +11,13 @@ from collections.abc import Callable, Sequence
 
 from .analysis.dependency_extractor import DependencyExtractor
 from .dialects.ibm_hlasm import HLASM_ASSEMBLER_DIRECTIVES
-from .lexer import HlasmLexer, Token, TokenType, split_source_lines
+from .lexer import (
+    HlasmLexer,
+    Token,
+    TokenType,
+    is_symbol_start,
+    split_source_lines,
+)
 from .macros.expander import (
     ExpandedStatement,
     ExpansionResult,
@@ -423,7 +429,7 @@ class HlasmParser:
             )
             macro.invocation = invocation
             stmt = macro
-        elif op_upper[0:1].isalpha():
+        elif is_symbol_start(op_upper):
             # Machine instruction or a macro that is not available
             stmt = MachineInstruction(
                 mnemonic=opcode,

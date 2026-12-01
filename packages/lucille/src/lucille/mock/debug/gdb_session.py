@@ -531,13 +531,13 @@ class GdbSession:
     # -- Breakpoints and run control -------------------------------------
 
     def set_breakpoint(self, file: str, line: int) -> dict[str, Any]:
-        """`-break-insert <file>:<line>`. Returns the `bkpt` dict from the
-        `^done` result (has `number`, `file`, `line`, ...); raises
-        GdbCommandError if gdb refuses the location."""
-        records = self.send(f"-break-insert {file}:{line}")
-        bkpt: dict[str, Any] = _require_payload_key(
-            records, "bkpt", f"-break-insert {file}:{line}"
-        )
+        """`-break-insert --source "<file>" --line <line>`. Returns the
+        `bkpt` dict from the `^done` result (has `number`, `file`, `line`,
+        ...); raises GdbCommandError if gdb refuses the location."""
+        escaped = file.replace("\\", "\\\\").replace('"', '\\"')
+        command = f'-break-insert --source "{escaped}" --line {line}'
+        records = self.send(command)
+        bkpt: dict[str, Any] = _require_payload_key(records, "bkpt", command)
         return bkpt
 
     def delete_breakpoint(self, number: int) -> None:

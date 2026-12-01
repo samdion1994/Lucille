@@ -247,3 +247,20 @@ def test_unterminated_string_and_odd_input_do_not_fail() -> None:
     names = {r.target_name for r in found.connections}
     assert "NEXT" in names
     assert "A" not in names  # the environment is not known after ADDRESS VALUE
+
+
+def test_comment_opener_directly_after_operator() -> None:
+    tokens = [t for t in rexx._tokens("a=/*comment*/1; b=a+/*c*/2") if t is not None]
+    assert [(t.kind, t.text) for t in tokens] == [
+        ("sym", "a"),
+        ("op", "="),
+        ("sym", "1"),
+        ("sym", "b"),
+        ("op", "="),
+        ("sym", "a"),
+        ("op", "+"),
+        ("sym", "2"),
+    ]
+    text = "/* REXX */\nADDRESS DSNREXX\nsql=/*inline*/'SELECT * FROM APP.ORDERS'\n"
+    found = rexx.extract_exec(text, "rexx/SQLOP.rexx", "SQLOP")
+    assert any(r.target_name == "APP.ORDERS" for r in found.connections)

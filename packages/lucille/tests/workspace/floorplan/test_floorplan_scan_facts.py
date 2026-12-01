@@ -413,3 +413,28 @@ def test_progress_for_a_quoted_db(shop: Path) -> None:
     assert agents.describe_tool("Bash", {"command": command}, shop.parent) == (
         "Looking up CUSTF in the scan"
     )
+
+
+def test_corrupt_db_closes_sqlite_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"not a sqlite database")
+    closed: list[bool] = []
+    real_connect = sqlite3.connect
+
+    class _TrackedConnection(sqlite3.Connection):
+        def close(self) -> None:
+            closed.append(True)
+            super().close()
+
+    monkeypatch.setattr(
+        sqlite3,
+        "connect",
+        lambda *args, **kwargs: real_connect(
+            *args, factory=_TrackedConnection, **kwargs
+        ),
+    )
+    with pytest.raises(ScanError, match="cannot read the scan database"):
+        ScanFacts(corrupt)
+    assert closed == [True]

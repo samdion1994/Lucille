@@ -749,13 +749,15 @@ class _DdlBuilder:
             if not cursor.accept("ADD"):
                 cursor.next()
                 continue
-            cursor.accept("COLUMN")
+            explicit_column = cursor.accept("COLUMN")
             remainder = []
             while cursor.peek() is not None and cursor.peek_upper() != "ADD":
                 tok = cursor.next()
                 if tok is not None:
                     remainder.append(tok)
             if remainder:
+                if not explicit_column and _is_non_column_alter_add(remainder):
+                    continue
                 self.table_element(table, remainder)
 
     def comment(self, cursor: _Cursor, attr: str) -> None:
@@ -792,6 +794,49 @@ class _DdlBuilder:
         column = table.column(column_name) if table else None
         if column is not None:
             setattr(column, attr, text)
+
+
+#: DB2 ``ALTER TABLE ... ADD`` table-option keywords that are not column names.
+_NON_COLUMN_ALTER_ADD = frozenset(
+    {
+        "RESTRICT",
+        "PARTITION",
+        "PARTITIONING",
+        "VERSIONING",
+        "PERIOD",
+        "MATERIALIZED",
+        "ORGANIZE",
+        "CLONE",
+        "VALIDPROC",
+        "EDITPROC",
+        "FIELDPROC",
+        "AUDIT",
+        "VOLATILE",
+        "APPEND",
+        "SECURITY",
+        "ROTATE",
+    }
+)
+
+_NON_COLUMN_ALTER_ADD_PAIRS = frozenset(
+    {
+        ("DATA", "CAPTURE"),
+        ("KEY", "LABEL"),
+        ("NOT", "VOLATILE"),
+    }
+)
+
+
+def _is_non_column_alter_add(tokens: list[_Tok]) -> bool:
+    """Return True when an ``ALTER TABLE ... ADD`` clause is a table option, not a column."""
+    first = tokens[0]
+    if first.kind != "word":
+        return False
+    if first.upper in _NON_COLUMN_ALTER_ADD:
+        return True
+    if len(tokens) >= 2 and tokens[1].kind == "word":
+        return (first.upper, tokens[1].upper) in _NON_COLUMN_ALTER_ADD_PAIRS
+    return False
 
 
 _FROM_STOP = frozenset(
