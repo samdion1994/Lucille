@@ -277,7 +277,7 @@ def _app_diff_hook(args: argparse.Namespace) -> int:
     key = change_fingerprint(top, args.base, order)
     text = cached_answer(top, key) if key else None
     if text:
-        _print_hook_context(HOOK_PREAMBLE + text)
+        _print_hook_context(_hook_preamble(text) + text)
         return OK
     scratch = Path(
         tempfile.mkdtemp(prefix="lucille-mock-app-diff-hook-", dir=args.work_dir)
@@ -309,7 +309,7 @@ def _app_diff_hook(args: argparse.Namespace) -> int:
         text = format_app_diff(diff, list_lines=HOOK_LIST_LINES)
         if key:
             store_answer(top, key, text)
-        _print_hook_context(HOOK_PREAMBLE + text)
+        _print_hook_context(_hook_preamble(text) + text)
     return OK
 
 
@@ -326,6 +326,32 @@ HOOK_PREAMBLE = (
     "`copybook-impact`, `reach`, or `mock app diff` to verify it, and read "
     "the source only for a step it says did not run.\n\n"
 )
+
+#: Variant used when placeholder inputs were generated for missing datasets.
+HOOK_GENERATED_INPUTS_PREAMBLE = (
+    "lu mock already completed the full-checkout check with GnuCOBOL before "
+    "you started: every job the uncommitted change can reach, in order, using "
+    "generated placeholder data where no input file existed, once at HEAD and "
+    "once with the change, comparing every dataset the jobs write. Its list "
+    "is what the change does to the run (note that datasets driven by "
+    "generated placeholders reflect synthetic data); any dataset noted as "
+    "'Not in that list, because a later job writes them back as they were "
+    "without the change' is NOT changed in the final output and must NOT be "
+    "reported as changed. Answer directly from this output; do NOT re-run "
+    "`change-scope`, `copybook-impact`, `reach`, or `mock app diff` to "
+    "verify it, and read the source only for a step it says did not run.\n\n"
+)
+
+
+def _hook_preamble(text: str) -> str:
+    """Preamble for *text*, withholding the no-rerun instruction on incomplete
+    or no-op runs and avoiding the 'own input data' claim when placeholder
+    inputs were generated."""
+    if "Steps that did not run" in text or "so no job was run" in text:
+        return ""
+    if "Generated placeholder input data" in text:
+        return HOOK_GENERATED_INPUTS_PREAMBLE
+    return HOOK_PREAMBLE
 
 
 def _out_of_time(seconds: float | None, order: list[str]) -> str:

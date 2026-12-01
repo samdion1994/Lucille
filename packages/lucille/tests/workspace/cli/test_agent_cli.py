@@ -648,3 +648,47 @@ def test_ask_hook_omits_completion_preamble_on_failure(
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
     assert "already completed" not in ctx
     assert "the command failed with exit status 1" in ctx
+
+
+def test_plan_omits_copybook_when_two_copybooks_share_stem(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "lucille.toml").write_text('copybook_path = ["a", "b"]\n')
+    (tmp_path / "a" / "REC.cpy").write_text("       01  REC-A PIC X(4).\n")
+    (tmp_path / "b" / "REC.cpy").write_text("       01  REC-A PIC X(4).\n")
+    (tmp_path / "src" / "P1.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. P1.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       COPY REC.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           STOP RUN.\n"
+    )
+    from lucille.cobol.api import load_project_config
+
+    cfg = load_project_config(path=tmp_path / "lucille.toml")
+    checkout = agent.Checkout.scan(
+        discover_layout(str(tmp_path), copybook_paths=list(cfg.copybook_path))
+    )
+    cmds = agent.plan("What does REC-A in a/REC.cpy affect?", checkout, cfg)
+    assert cmds
+    assert all("--copybook" not in cmd for cmd in cmds)
+
+
+def test_ask_hook_records_empty_output_failure(
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    monkeypatch.setattr(agent, "run_command", lambda *_a, **_kw: (-9, ""))
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"prompt": "What does OUT-B touch?"}))
+    )
+    out = _run(["ask", "--hook"], capsys, shop)
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "already completed" not in ctx
+    assert "the command failed with exit status -9" in ctx

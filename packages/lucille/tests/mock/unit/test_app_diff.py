@@ -395,3 +395,38 @@ def test_hook_preamble_says_which_jobs_ran():
     assert "must NOT be reported as changed" in HOOK_PREAMBLE
     for cmd in ("change-scope", "copybook-impact", "reach", "mock app diff"):
         assert cmd in HOOK_PREAMBLE
+
+
+def test_hook_preamble_withholds_rerun_ban_on_gaps_and_warns_on_generated_inputs():
+    from lucille.mock.cli.commands.app import (
+        HOOK_GENERATED_INPUTS_PREAMBLE,
+        HOOK_PREAMBLE,
+        _hook_preamble,
+    )
+
+    assert _hook_preamble("lu mock app diff: ok\nSteps that did not run:\n  x") == ""
+    assert _hook_preamble("lu mock app diff: ..., so no job was run.") == ""
+    gen_preamble = _hook_preamble(
+        "lu mock app diff: ok\nGenerated placeholder input data (no input file existed): A.IN"
+    )
+    assert gen_preamble == HOOK_GENERATED_INPUTS_PREAMBLE
+    assert "own input data" not in gen_preamble
+    assert (
+        _hook_preamble("lu mock app diff: No catalogued dataset comes out different.")
+        == HOOK_PREAMBLE
+    )
+
+
+def test_copytree_linked_copies_configured_subtrees(tmp_path: Path):
+    from lucille.mock.jobstream.app_diff import _copytree_linked
+
+    src = tmp_path / "src"
+    fixtures = src / "fixtures"
+    fixtures.mkdir(parents=True)
+    acct = fixtures / "ACCT.IN"
+    acct.write_text("1234\n")
+    dst = tmp_path / "dst"
+    _copytree_linked(src, dst, copy_subtrees=(fixtures,))
+    copied = dst / "fixtures" / "ACCT.IN"
+    assert copied.read_text() == "1234\n"
+    assert acct.stat().st_ino != copied.stat().st_ino

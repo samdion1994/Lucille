@@ -374,20 +374,22 @@ def plan(
         return [["dead-code", checkout.rel(p), "--format", "text"] for p in programs]
     fields = [n for n in names if n in checkout.fields]
     starts = [n for n in names if n in checkout.read_datasets]
-    copybooks = sorted(
-        {
-            Path(n).stem.upper()
-            for d in checkout.layout.copybook_dirs
-            if os.path.isdir(d)
-            for n in os.listdir(d)
-            if os.path.isfile(os.path.join(d, n))
-            and (
-                Path(n).stem.upper() in words
-                or checkout.rel(os.path.join(d, n)) in question
-            )
-        }
+    matches = {
+        os.path.join(d, n)
+        for d in checkout.layout.copybook_dirs
+        if os.path.isdir(d)
+        for n in os.listdir(d)
+        if os.path.isfile(os.path.join(d, n))
+        and (
+            Path(n).stem.upper() in words
+            or checkout.rel(os.path.join(d, n)) in question
+        )
+    }
+    copybook_flag = (
+        ["--copybook", Path(next(iter(matches))).stem.upper()]
+        if len(matches) == 1
+        else []
     )
-    copybook_flag = ["--copybook", copybooks[0]] if len(copybooks) == 1 else []
     src, jcl = checkout.program_dirs(), checkout.jcl_dirs()
     copy = checkout.copybook_argv(config) if fields else []
     cmds: list[list[str]] = []
@@ -714,16 +716,21 @@ def answer(
                     "run it yourself)"
                 )
             continue
-        if not out.strip():
-            continue
         if status not in (0, 2):
             # The question did name something this checkout declares: say
             # the command failed rather than that nothing matched (#955).
-            parts.append(
-                f"$ {shown(argv)}\n"
-                f"(the command failed with exit status {status}; its output "
-                f"follows)\n{_clip(out, max_lines)}"
-            )
+            if out.strip():
+                parts.append(
+                    f"$ {shown(argv)}\n"
+                    f"(the command failed with exit status {status}; its output "
+                    f"follows)\n{_clip(out, max_lines)}"
+                )
+            else:
+                parts.append(
+                    f"$ {shown(argv)}\n(the command failed with exit status {status})"
+                )
+            continue
+        if not out.strip():
             continue
         parts.append(f"$ {shown(argv)}\n{_clip(out, max_lines)}")
     return "\n\n".join(parts)
