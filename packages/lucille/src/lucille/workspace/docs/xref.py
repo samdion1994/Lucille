@@ -26,9 +26,12 @@ from lucille.workspace.docs.markdown import (
     MARKER,
     STEP_DATA,
     code,
+    command_use,
     count,
     data_use,
+    dataset_label,
     href,
+    is_step_data,
     listed,
     ref,
     table,
@@ -52,10 +55,15 @@ def _uses(
     """What a connection uses and how, when it belongs on the data page. A
     job step's use is what its program does with the DD where the scan knows
     it (*dd_uses*, ``Book.dd_uses`` of the job), else what the DISP says."""
-    if link.type in STEP_DATA:
+    if is_step_data(link):
         detail = link.detail
         if detail.get("temporary") or detail.get("ddname") in LIBRARY_DDS:
             return []
+        by_command = command_use(link)
+        if by_command:
+            # a DEFINE makes the dataset; a DELETE neither reads nor writes it
+            how = "writes" if by_command == "defines" else by_command
+            return [("dataset", how)] if how != "deletes" else []
         key = (str(detail.get("step", "")), str(detail.get("ddname", "")))
         hows = dd_uses.get(key)
         return [("dataset", how) for how in sorted(hows or {STEP_DATA[link.type]})]
@@ -72,12 +80,13 @@ def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
     )
     for source, links in book.out.items():
         member = book.members.get(source)
-        steps = any(link.type in STEP_DATA for link in links)
+        steps = any(is_step_data(link) for link in links)
         dd_uses = book.dd_uses(member) if member and steps else {}
         for link in links:
             for kind, how in _uses(link, dd_uses):
                 side = "writes" if how == "writes" else "reads"
-                found[kind, link.target][side][source] = None
+                name = dataset_label(link.target) if kind == "dataset" else link.target
+                found[kind, name][side][source] = None
     return found
 
 

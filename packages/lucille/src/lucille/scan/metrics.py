@@ -27,10 +27,12 @@ the graph or parsing a program again:
 - ``dataset_metrics`` and ``dataset_touches``: per dataset, the programs
   reading and writing it and the jobs touching it; and each touch of a job
   step in order (``seq`` within the job), with the program the step runs
-  and its ``mode``: ``read``, ``write`` or ``update`` (both), from what the
-  step's program does with the DD where the scan knows it (a COBOL
-  program's OPEN modes, a sort's SORTOUT, IEBGENER's SYSUT2, an IDCAMS
-  ``REPRO OUTFILE``), else from the DISP.
+  and its ``mode``: ``read``, ``write``, ``update`` (both) or ``delete``,
+  from what the step's program does with the DD where the scan knows it (a
+  COBOL program's OPEN modes, a sort's SORTOUT, IEBGENER's SYSUT2, an
+  IDCAMS command), else from the DISP. A dataset is named without its
+  relative GDG generation (``X(+1)`` and ``X(0)`` are ``X``), so the step
+  that writes a generation and the one that reads it meet.
 - ``mock_needs``: what a test of a program has to stand in for: its CALLs,
   files, SQL tables, CICS commands and files, IMS segments (``kind``,
   ``name``, ``uses``).
@@ -51,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan import mock_results, summaries
 from lucille.scan.model import (
     CALLS,
@@ -60,6 +63,7 @@ from lucille.scan.model import (
     DEPENDS_ON_DATASET,
     EXECUTES,
     INCLUDES,
+    NAMES_DATASET,
     READS_FILE,
     SYSTEM,
     USES_IMS_SEGMENT,
@@ -456,7 +460,8 @@ def _step_programs(
 
 
 def _touch_mode(kind: str, facts: dict[str, Any], opens: set[str]) -> str:
-    """``read``, ``write`` or ``update`` (both) for one DD of a step. What
+    """``read``, ``write``, ``update`` (both) or ``delete`` (an IDCAMS
+    ``DELETE``) for one use of a dataset by a step. What
     the step's program does with the DD decides when the scan knows it (its
     OPEN modes, *opens*; a utility's output DD, ``written_by``): a DISP of
     SHR or OLD does not say a dataset is only read, and a VSAM file a
@@ -465,6 +470,9 @@ def _touch_mode(kind: str, facts: dict[str, Any], opens: set[str]) -> str:
         if opens >= {"read", "write"}:
             return "update"
         return "write" if "write" in opens else "read"
+    if kind == NAMES_DATASET:
+        use = str(facts.get("use", ""))
+        return "write" if use == "define" else use or "read"
     if kind == CREATES_DATASET or facts.get("written_by"):
         return "write"
     return "write" if str(facts.get("disp", "")).upper().startswith("MOD") else "read"
@@ -503,12 +511,13 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
         "SELECT c.source_file_id, c.source_name, c.type, c.target_name, c.line,"
         " c.detail_json, f.path FROM connections c"
         " JOIN files f ON f.id = c.source_file_id"
-        " WHERE c.type IN (?, ?) AND c.target_kind = 'dataset'"
+        " WHERE c.type IN (?, ?, ?) AND c.target_kind = 'dataset'"
         " AND c.source_kind = 'job' ORDER BY c.source_file_id, c.line, c.id",
-        (DEPENDS_ON_DATASET, CREATES_DATASET),
+        (DEPENDS_ON_DATASET, CREATES_DATASET, NAMES_DATASET),
     ):
         if not _is_dataset(dataset):
             continue
+        dataset = jcl_api.dataset_key(dataset)
         facts = json.loads(detail)
         step = str(facts.get("step", ""))
         seq = order[file_id].setdefault(step, len(order[file_id]) + 1)
@@ -529,7 +538,8 @@ def _dataset_rows(
         " WHERE type IN (?, ?)",
         (COBOL_DATASET_READS, COBOL_DATASET_WRITES),
     ):
-        (readers if kind == COBOL_DATASET_READS else writers)[dataset].add(file_id)
+        name = jcl_api.dataset_key(dataset)
+        (readers if kind == COBOL_DATASET_READS else writers)[name].add(file_id)
     jobs: dict[str, set[int]] = defaultdict(set)
     steps: dict[tuple[str, str], set[tuple[int, str]]] = defaultdict(set)
     for dataset, file_id, _, step, _, _, mode, _, _ in touches:

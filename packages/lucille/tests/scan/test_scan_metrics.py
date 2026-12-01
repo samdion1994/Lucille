@@ -657,3 +657,95 @@ def test_metrics_shows_an_update(shr_db: Path, capsys: pytest.CaptureFixture) ->
     out = capsys.readouterr().out
     assert "1 steps read, 1 write" in out
     assert "update UPDPGM   DD UPDDD" in out
+
+
+# -- datasets a control card names, and GDG generations ------------------------
+
+GDG_JOB = """\
+//GDGJOB   JOB (ACCT),'GDG'
+//DEFINE   EXEC PGM=IDCAMS
+//SYSIN    DD *
+  DELETE APP.NEW.KSDS CLUSTER
+  DEFINE CLUSTER (NAME(APP.NEW.KSDS) -
+         KEYS(6 0) RECORDSIZE(40 40))
+  REPRO INDATASET(APP.FLAT) OUTDATASET(APP.NEW.KSDS)
+/*
+//WRITE    EXEC PGM=IEBGENER
+//SYSUT1   DD DSN=APP.FLAT,DISP=SHR
+//SYSUT2   DD DSN=APP.HIST(+1),DISP=(NEW,CATLG,DELETE)
+//SYSIN    DD DUMMY
+//READ     EXEC PGM=SORT
+//SORTIN   DD DSN=APP.HIST(0),DISP=SHR
+//SORTOUT  DD DSN=APP.LIB(MEMBER),DISP=OLD
+//SYSIN    DD *
+  SORT FIELDS=COPY
+/*
+"""
+
+
+@pytest.fixture(scope="module")
+def gdg_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("gdg")
+    (root / "jcl").mkdir()
+    (root / "jcl" / "GDGJOB.jcl").write_text(GDG_JOB, encoding="utf-8")
+    path = root / "scan.db"
+    scan_repository(root, path)
+    return path
+
+
+def test_a_dataset_a_control_card_names_is_in_the_scan(gdg_db: Path) -> None:
+    """IDCAMS names the datasets it defines, deletes and copies in SYSIN,
+    on no DD: they were missing from the database."""
+    rows = _all(
+        gdg_db,
+        "SELECT target_name, detail_json FROM connections"
+        " WHERE type = 'names_dataset' ORDER BY id",
+    )
+    assert [
+        (name, json.loads(d)["command"], json.loads(d)["use"]) for name, d in rows
+    ] == [
+        ("APP.NEW.KSDS", "IDCAMS DELETE", "delete"),
+        ("APP.NEW.KSDS", "IDCAMS DEFINE CLUSTER", "define"),
+        ("APP.FLAT", "IDCAMS REPRO INDATASET", "read"),
+        ("APP.NEW.KSDS", "IDCAMS REPRO OUTDATASET", "write"),
+    ]
+    assert {json.loads(d)["step"] for _, d in rows} == {"DEFINE"}
+    touches = _all(
+        gdg_db,
+        "SELECT step, seq, ddname, mode FROM dataset_touches"
+        " WHERE dataset = 'APP.NEW.KSDS' ORDER BY id",
+    )
+    assert touches == [
+        ("DEFINE", 1, "", "delete"),
+        ("DEFINE", 1, "", "write"),
+        ("DEFINE", 1, "", "write"),
+    ]
+    by_name = {row[0]: row[1:] for row in _all(gdg_db, "SELECT * FROM dataset_metrics")}
+    # a delete is neither a read step nor a write step
+    assert by_name["APP.NEW.KSDS"] == (0, 0, 1, 0, 1)
+
+
+def test_gdg_generations_are_one_dataset(gdg_db: Path) -> None:
+    """The step writing `X(+1)` and the one reading `X(0)` use one dataset;
+    a library member keeps its name."""
+    touches = _all(
+        gdg_db,
+        "SELECT dataset, step, mode FROM dataset_touches"
+        " WHERE dataset LIKE 'APP.HIST%' OR dataset LIKE 'APP.LIB%' ORDER BY id",
+    )
+    assert touches == [
+        ("APP.HIST", "WRITE", "write"),
+        ("APP.HIST", "READ", "read"),
+        ("APP.LIB(MEMBER)", "READ", "write"),
+    ]
+    by_name = {row[0]: row[1:] for row in _all(gdg_db, "SELECT * FROM dataset_metrics")}
+    assert by_name["APP.HIST"] == (0, 0, 1, 1, 1)
+    assert "APP.HIST(+1)" not in by_name
+
+
+def test_metrics_names_a_control_card_touch(
+    gdg_db: Path, capsys: pytest.CaptureFixture
+) -> None:
+    assert metrics_main(["APP.NEW.KSDS", "--db", str(gdg_db)]) in (0, None)
+    out = capsys.readouterr().out
+    assert "delete IDCAMS   in its control cards" in out

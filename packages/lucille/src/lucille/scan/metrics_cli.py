@@ -385,6 +385,12 @@ def _file_text(item: dict[str, Any], every: bool) -> str:
     return "\n".join(lines)
 
 
+def _where(touch: dict[str, Any]) -> str:
+    """The DD a touch is made through; an IDCAMS command that names the
+    dataset itself has none."""
+    return f"DD {touch['ddname']}" if touch["ddname"] else "in its control cards"
+
+
 def _dataset_text(item: dict[str, Any]) -> str:
     lines = [
         f"{item['name']}  (dataset)",
@@ -395,7 +401,7 @@ def _dataset_text(item: dict[str, Any]) -> str:
     for t in item["touches"]:
         lines.append(
             f"  {t['job']:<8} step {t['seq']:>2} {t['step']:<16} {t['mode']:<6} "
-            f"{t['program'] or '-':<8} DD {t['ddname']}  ({t['path']}:{t['line']})"
+            f"{t['program'] or '-':<8} {_where(t)}  ({t['path']}:{t['line']})"
         )
     return "\n".join(lines)
 

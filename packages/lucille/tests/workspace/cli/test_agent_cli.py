@@ -328,9 +328,12 @@ def _stream(root: Path) -> None:
     )
 
 
-def test_ask_answers_a_dataset_question_with_jcl_lineage(
+def test_ask_answers_a_dataset_question_from_the_jobs_and_programs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """A dataset question runs `dataset-users`, which reads the programs as
+    well as the JCL: lineage alone calls a step that writes a DISP=SHR file
+    a reader."""
     _stream(tmp_path)
     checkout = agent.Checkout.scan(discover_layout(str(tmp_path)))
     assert checkout.job_dirs() == ["jcl"] and checkout.proc_base() == "proclib"
@@ -339,13 +342,58 @@ def test_ask_answers_a_dataset_question_with_jcl_lineage(
         capsys,
         tmp_path,
     )
-    assert out.startswith("$ lu jcl analyze lineage jcl --proc-path proclib")
-    assert "writer job JOBA step STEP010.EXTRACT DD OUT" in out
-    assert "reader job JOBB step STEP010 DD IN" in out
-    assert "JOBA -> JOBB: PROD.ACCT.EXTRACT" in out
+    assert out.startswith(
+        "$ lu cobol analyze dataset-users PROD.ACCT.EXTRACT --root . --format text"
+    )
+    assert "create: EXTPGM" in out and "read: USEPGM" in out
+    assert "jobs: JOBA, JOBB" in out
     # a dataset the stream does not use: nothing is run
     assert "no command was run" in _run(
         ["ask", "Who writes QA.ACCT.EXTRACT?"], capsys, tmp_path
+    )
+
+
+def test_lineage_says_what_it_cannot_see(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stream(tmp_path)
+    argv = ["jcl", "analyze", "lineage", "jcl", "--proc-path", "proclib"]
+    out = _run(argv, capsys, tmp_path)
+    assert "Note: A step counts as writing a dataset from its DISP" in out
+    assert "lu cobol analyze dataset-users DSN" in out
+    data = json.loads(_run([*argv, "--json"], capsys, tmp_path))
+    assert data["note"].startswith("A step counts as writing")
+
+
+def test_plan_routes_a_program_a_copybook_and_a_dataset(shop: Path) -> None:
+    """A question naming a program, a copybook or a dataset and no field
+    used to get "names no ... program this checkout declares"."""
+    checkout = agent.Checkout.scan(discover_layout(str(shop)))
+    text = ["--format", "text"]
+    assert agent.plan("What calls STAGE1?", checkout) == [
+        ["callers-of", "STAGE1", "--root", ".", *text]
+    ]
+    assert agent.plan("where is STAGE1 called from", checkout) == [
+        ["callers-of", "STAGE1", "--root", ".", *text]
+    ]
+    assert agent.plan("Which jobs run STAGE1?", checkout) == [
+        ["jobs-running", "STAGE1", "--root", ".", *text]
+    ]
+    # the program is the one calling: a brief of it lists what it calls
+    for question in ("What does STAGE1 call?", "What does STAGE1 do?"):
+        assert agent.plan(question, checkout) == [["brief", "src/STAGE1.cbl", *text]]
+    assert agent.plan("Which programs copy INREC?", checkout) == [
+        ["copybook-impact", "INREC", "src", *text]
+    ]
+    assert agent.plan("Who reads P.MASTER(0)?", checkout) == [
+        ["dataset-users", "P.MASTER", "--root", ".", *text]
+    ]
+    # a field still decides: the program named beside it adds nothing
+    assert agent.plan("What does widening OUT-B touch in STAGE1?", checkout) == [
+        ["change-scope", "OUT-B", "--root", ".", *text]
+    ]
+    assert agent.shown(["jobs-running", "STAGE1", "--root", "."]).startswith(
+        "lu cobol analyze jobs-running STAGE1"
     )
 
 

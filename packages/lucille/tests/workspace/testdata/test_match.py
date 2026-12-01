@@ -1,0 +1,126 @@
+"""Keys of several fields agree as a whole (``lucille.workspace.testdata.match``)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+from lucille.workspace.testdata.build import Result, Table
+from lucille.workspace.testdata.match import PRODUCT_ROWS, match_keys
+
+
+def _table(
+    name: str, widths: list[int], key: tuple[int, int] | None, rows: list[list[str]]
+) -> Table:
+    spans, offset = [], 0
+    for width in widths:
+        spans.append((offset, width))
+        offset += width
+    layout: Any = SimpleNamespace(dataset=name, key=key)
+    return Table(layout, SimpleNamespace(rows=[list(r) for r in rows]), spans)
+
+
+def _tuples(table: Table, columns: list[int]) -> set[tuple[str, ...]]:
+    return {tuple(row[c] for c in columns) for row in table.data.rows}
+
+
+def test_one_file_feeding_a_key_takes_its_fields_together() -> None:
+    """TRAN's type and category are looked up together in CATG, keyed by
+    both. Each column alone holding CATG values pairs a type with a category
+    no record has; after matching every pair exists."""
+    catg = _table(
+        "CATG",
+        [2, 4, 10],
+        (0, 6),
+        [[f"T{i}", f"{i:04d}", "x"] for i in range(10)],
+    )
+    # every column holds CATG values, but shifted: no pair exists
+    tran = _table(
+        "TRAN",
+        [8, 2, 4],
+        None,
+        [[f"ID{i:06d}", f"T{i % 10}", f"{(i + 1) % 10:04d}"] for i in range(40)],
+    )
+    tables = {"CATG": catg, "TRAN": tran}
+    assert not _tuples(tran, [1, 2]) & _tuples(catg, [0, 1])
+    result = Result()
+    pairs = [(("TRAN", 1), ("CATG", 0)), (("TRAN", 2), ("CATG", 1))]
+    match_keys(tables, pairs, 40, 1, result)
+    assert _tuples(tran, [1, 2]) <= _tuples(catg, [0, 1])
+    assert len(tran.data.rows) == 40 and len(catg.data.rows) == 10
+    assert tran.data.rows[0][0] == "ID000000"  # other fields untouched
+    assert result.notes == []
+
+
+def test_a_key_fed_by_several_files_holds_every_combination() -> None:
+    """GROUP is read with the account's group and the balance's type and
+    category: it gets a record for every combination of the two."""
+    group = _table(
+        "GROUP",
+        [3, 2, 4, 5],
+        (0, 9),
+        [[f"G{i:02d}", "ZZ", "9999", "rate"] for i in range(5)],
+    )
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i % 4:02d}"] for i in range(20)]
+    )
+    bal = _table(
+        "BAL",
+        [6, 2, 4],
+        (0, 12),
+        [[f"{i:06d}", f"T{i % 3}", f"{i % 5:04d}"] for i in range(20)],
+    )
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal}
+    pairs = [
+        (("ACCT", 1), ("GROUP", 0)),
+        (("BAL", 1), ("GROUP", 1)),
+        (("BAL", 2), ("GROUP", 2)),
+    ]
+    result = Result()
+    match_keys(tables, pairs, 20, 1, result)
+    held = _tuples(group, [0, 1, 2])
+    wanted = {(g, t, c) for (g,) in _tuples(acct, [1]) for t, c in _tuples(bal, [1, 2])}
+    assert wanted <= held and len(group.data.rows) == len(wanted)
+    assert len(group.data.rows) <= PRODUCT_ROWS * 20
+    assert {row[3] for row in group.data.rows} == {"rate"}
+    assert result.notes == []
+
+
+def test_feeding_files_are_cut_to_keep_the_product_small() -> None:
+    group = _table("GROUP", [3, 4, 1], (0, 7), [["G00", "0000", "x"]])
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i:02d}"] for i in range(50)]
+    )
+    bal = _table("BAL", [6, 4], None, [[f"{i:06d}", f"{i:04d}"] for i in range(50)])
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal}
+    pairs = [(("ACCT", 1), ("GROUP", 0)), (("BAL", 1), ("GROUP", 1))]
+    result = Result()
+    match_keys(tables, pairs, 10, 1, result)
+    assert len(group.data.rows) <= PRODUCT_ROWS * 10
+    assert len(_tuples(acct, [1])) == 10 and len(_tuples(bal, [1])) == 10
+    assert len(acct.data.rows) == 50  # no record lost, values redrawn
+    assert {
+        (g, c) for (g,) in _tuples(acct, [1]) for (c,) in _tuples(bal, [1])
+    } == _tuples(group, [0, 1])
+
+
+def test_a_whole_key_is_never_rewritten_to_fit() -> None:
+    """ACCT's own key feeds GROUP: cutting it would drop accounts, so GROUP
+    is left alone and the note says the key agrees field by field only."""
+    group = _table("GROUP", [6, 4, 1], (0, 10), [["000000", "0000", "x"]])
+    acct = _table("ACCT", [6, 3], (0, 6), [[f"{i:06d}", "abc"] for i in range(50)])
+    bal = _table("BAL", [6, 4], None, [[f"{i:06d}", f"{i:04d}"] for i in range(50)])
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal}
+    pairs = [(("ACCT", 0), ("GROUP", 0)), (("BAL", 1), ("GROUP", 1))]
+    result = Result()
+    match_keys(tables, pairs, 10, 1, result)
+    assert len(group.data.rows) == 1 and len(_tuples(acct, [0])) == 50
+    assert any("too many values" in note for note in result.notes)
+
+
+def test_a_key_of_one_field_is_left_to_the_column_links() -> None:
+    acct = _table("ACCT", [6, 3], (0, 6), [["000001", "a"], ["000002", "b"]])
+    tran = _table("TRAN", [6], None, [["000009"]])
+    result = Result()
+    match_keys({"ACCT": acct, "TRAN": tran}, [(("TRAN", 0), ("ACCT", 0))], 2, 1, result)
+    assert tran.data.rows == [["000009"]] and result.notes == []

@@ -400,6 +400,39 @@ def test_a_utility_output_dd_is_written_whatever_its_disp(
     assert "| `PROD.CUST.KSDS` |  | [JOB1](jobs/JOB1.md) (job) |" in pages["data.md"]
 
 
+def test_control_card_datasets_and_gdg_generations(repo: Path, tmp_path: Path) -> None:
+    """A dataset IDCAMS names in SYSIN is on the job page with what the
+    command does; the data page joins the generations of a GDG."""
+    job = JOB.replace("PROD.CUST.OUT,DISP=(NEW", "PROD.CUST.OUT(+1),DISP=(NEW").replace(
+        "PROD.CUST.OUT,DISP=SHR", "PROD.CUST.OUT(0),DISP=SHR"
+    ) + (
+        "//CLEAN    EXEC PGM=IDCAMS\n"
+        "//SYSIN    DD *\n"
+        "  DELETE PROD.CUST.OLD\n"
+        "  DEFINE CLUSTER (NAME(PROD.CUST.KSDS))\n"
+        "/*\n"
+    )
+    _write(repo, "jcl/JOB1.jcl", job)
+    path = tmp_path / "gdg.db"
+    scan_repository(repo, path)
+    pages = _pages(path)
+    page = pages["jobs/JOB1.md"]
+    assert "| `CLEAN` | IDCAMS DELETE | `PROD.CUST.OLD` | deletes |  |" in page
+    assert "| `CLEAN` | IDCAMS DEFINE CLUSTER | `PROD.CUST.KSDS` | defines |  |" in page
+    data = pages["data.md"]
+    assert (
+        "| `PROD.CUST.OUT` | [JOB1](jobs/JOB1.md) (job) | "
+        "[MAINPGM](programs/MAINPGM.md), [JOB1](jobs/JOB1.md) (job) |" in data
+    )
+    assert "PROD.CUST.OUT(+1)" not in data and "PROD.CUST.OUT(0)" not in data
+    assert "| `PROD.CUST.KSDS` |  | [JOB1](jobs/JOB1.md) (job) |" in data
+    # a delete is neither a read nor a write
+    assert "PROD.CUST.OLD" not in data
+    # one node for the GDG: STEP1 writes it, STEP2 reads it
+    chart = "\n".join(_chart(page))
+    assert chart.count("PROD.CUST.OUT") == 1
+
+
 # -- cross-references -------------------------------------------------------
 
 

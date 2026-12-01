@@ -68,6 +68,13 @@ _DISP = re.compile(r"\bDISP=\(?([A-Z]+)", re.IGNORECASE)
 _NAME = re.compile(r"[A-Z][A-Z0-9]*(?:[-.][A-Z0-9]+)+", re.IGNORECASE)
 _OFFSETS = re.compile(r"\boffsets?\b|\bbytes?\b|\blength of\b|record length", re.I)
 _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
+#: A question about who calls a program, and one about the jobs that run it.
+_CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
+_CALLED = re.compile(r"\bcallers?\b|\bcalled\b(?!\s+by\b)", re.I)
+_JOBS = re.compile(
+    r"\bjobs?\b|\bjcl\b|\bsteps?\b|\bruns?\b|\bran\b|\bexecut\w+|\bschedul\w+",
+    re.I,
+)
 # A dataset name: two or more qualifiers joined by dots
 _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
 
@@ -148,11 +155,16 @@ class Checkout:
     #: Every dataset name a JCL member codes, and those a step reads.
     datasets: set[str] = field(default_factory=set)
     read_datasets: set[str] = field(default_factory=set)
+    #: Copybook member name -> its path.
+    copybooks: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def scan(cls, layout: Layout) -> Checkout:
         out = cls(layout)
+        programs = set(layout.programs)
         for path in _members(layout):
+            if path not in programs:
+                out.copybooks.setdefault(Path(path).stem.upper(), path)
             for text in _code_lines(_read(path)):
                 m = _DECL.match(text)
                 if m and _PIC.search(m.group(3)):
@@ -307,7 +319,71 @@ def plan(
                 )
         else:
             cmds.append(_change_scope(name, question, checkout, copy))
+    if cmds:
+        return cmds
+    return [
+        *_dataset_plan(question, checkout),
+        *_program_plan(question, programs, checkout),
+        *_copybook_plan(words, programs, checkout, config),
+    ]
+
+
+def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
+    """``dataset-users DSN`` for each dataset of the job stream *question*
+    names (a generation or member in brackets left off): every job, step
+    and program using it, with what each does to it. It reads the programs,
+    so a file a program writes under DISP=SHR is a write."""
+    known = {d.split("(")[0] for d in checkout.datasets}
+    names = dict.fromkeys(_DATASET.findall(question.upper()))
+    return [
+        ["dataset-users", name, "--root", ".", "--format", "text"]
+        for name in names
+        if name in known
+    ]
+
+
+def _program_plan(
+    question: str, programs: list[str], checkout: Checkout
+) -> list[list[str]]:
+    """What answers a question naming *programs* and no field: who calls
+    each (the question asks for callers: a call word before the name, or
+    "called" / "callers"), the job steps running it (it speaks of jobs), or
+    a one-screen brief of it."""
+    cmds = []
+    for path in programs:
+        name = Path(path).stem.upper()
+        at = question.upper().find(name)
+        call = _CALL.search(question)
+        asks_callers = _CALLED.search(question) or (
+            call is not None and 0 <= call.start() < at
+        )
+        if asks_callers:
+            argv = ["callers-of", name, "--root", "."]
+        elif _JOBS.search(question) and checkout.layout.jcl:
+            argv = ["jobs-running", name, "--root", "."]
+        else:
+            argv = ["brief", checkout.rel(path)]
+        cmds.append([*argv, "--format", "text"])
     return cmds
+
+
+def _copybook_plan(
+    words: set[str],
+    programs: list[str],
+    checkout: Checkout,
+    config: ProjectConfig | None,
+) -> list[list[str]]:
+    """``copybook-impact MEMBER`` for each copybook the question names (and
+    no program of that name): every program that COPYs it."""
+    taken = {Path(p).stem.upper() for p in programs}
+    dirs = checkout.program_dirs()
+    if not dirs:
+        return []
+    return [
+        ["copybook-impact", name, *dirs, *checkout.copybook_argv(config)]
+        + ["--format", "text"]
+        for name in sorted(words & set(checkout.copybooks) - taken)
+    ]
 
 
 #: How each planned command is spelled on the ``lucille`` command line.
@@ -316,6 +392,11 @@ _SHOWN = {
     "dead-code": "analyze dead-code",
     "reach": "analyze reach",
     "change-scope": "analyze change-scope",
+    "dataset-users": "analyze dataset-users",
+    "callers-of": "analyze callers-of",
+    "jobs-running": "analyze jobs-running",
+    "brief": "analyze brief",
+    "copybook-impact": "analyze copybook-impact",
 }
 
 
@@ -638,10 +719,9 @@ def _cmd_ask(args: argparse.Namespace) -> None:
     found = answer(question, root, args.max_lines, _explicit_config(args))
     if not found:
         print(
-            "lu ask: the question names no data item, dataset or program "
-            "this checkout declares, so no command was run. Name the field (as "
-            "the program spells it) and the dataset, or pick a command from "
-            "`lu cobol --help`."
+            "lu ask: the question names no data item, dataset, program or "
+            "copybook this checkout declares, so no command was run. Name it "
+            "as the source spells it, or pick a command from `lu cobol --help`."
         )
         return
     print(found)

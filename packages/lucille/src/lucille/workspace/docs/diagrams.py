@@ -18,7 +18,14 @@ the same in full).
 from __future__ import annotations
 
 from lucille.workspace.docs.book import Book, Link, Member
-from lucille.workspace.docs.markdown import LIBRARY_DDS, STEP_DATA, data_use
+from lucille.workspace.docs.markdown import (
+    LIBRARY_DDS,
+    STEP_DATA,
+    command_use,
+    data_use,
+    dataset_label,
+    is_step_data,
+)
 
 #: Steps and datasets a job chart holds at most.
 MAX_STEPS = 25
@@ -115,11 +122,11 @@ def job_chart(book: Book, member: Member) -> list[str]:
     data = [
         link
         for link in book.out[member.id]
-        if link.type in STEP_DATA and link.detail.get("ddname") not in LIBRARY_DDS
+        if is_step_data(link) and link.detail.get("ddname") not in LIBRARY_DDS
     ]
     if not runs or len(runs) > MAX_STEPS:
         return []
-    if len({link.target for link in data}) > MAX_DATASETS:
+    if len({dataset_label(link.target) for link in data}) > MAX_DATASETS:
         return []
     chart = Chart()
     steps = _step_nodes(member, runs, chart)
@@ -129,9 +136,13 @@ def job_chart(book: Book, member: Member) -> list[str]:
         step = steps.get(name)
         if step is None:
             continue
-        dataset = chart.node(("data", link.target), link.target, "data")
+        by_command = command_use(link)
+        if by_command == "deletes":
+            continue
+        label = dataset_label(link.target)
+        dataset = chart.node(("data", label), label, "data")
         hows = uses.get((name, str(link.detail.get("ddname", ""))))
-        hows = hows or {STEP_DATA[link.type]}
+        hows = {by_command} if by_command else hows or {STEP_DATA[link.type]}
         if hows >= {"reads", "writes"}:
             chart.edge(step, dataset, "<-->")
         elif "reads" in hows:

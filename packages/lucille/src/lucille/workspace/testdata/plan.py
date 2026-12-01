@@ -359,7 +359,7 @@ def _writing_steps(con: sqlite3.Connection) -> dict[str, list[str]]:
     for name, job, program in _rows(
         con,
         "SELECT DISTINCT dataset, job, program FROM dataset_touches "
-        "WHERE mode != 'read' AND program NOT IN "
+        "WHERE mode IN ('write', 'update') AND program NOT IN "
         "(SELECT source_name FROM connections WHERE type = ?) ORDER BY job, program",
         (_WRITES,),
     ):
@@ -520,7 +520,8 @@ def _loads(con: sqlite3.Connection, plan: Plan) -> None:
     made = {
         dataset_name(name or "")
         for (name,) in _rows(
-            con, "SELECT DISTINCT dataset FROM dataset_touches WHERE mode != 'read'"
+            con,
+            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode IN ('write', 'update')",
         )
     }
     for job, source, target in _repro_pairs(con, plan.root):

@@ -16,6 +16,9 @@ SUBROUTINE = "subroutine"
 EXECUTES = "executes"
 DEPENDS_ON_DATASET = "depends_on_dataset"
 CREATES_DATASET = "creates_dataset"
+#: A dataset a step's control cards name and no DD does (IDCAMS DEFINE,
+#: DELETE, REPRO INDATASET / OUTDATASET); ``use`` in the detail says which.
+NAMES_DATASET = "names_dataset"
 READS_TABLE = "reads_table"
 WRITES_TABLE = "writes_table"
 CREATES_TABLE = "creates_table"
@@ -49,6 +52,7 @@ CONNECTION_TYPES = (
     EXECUTES,
     DEPENDS_ON_DATASET,
     CREATES_DATASET,
+    NAMES_DATASET,
     READS_TABLE,
     WRITES_TABLE,
     CREATES_TABLE,

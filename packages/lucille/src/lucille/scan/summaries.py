@@ -193,9 +193,9 @@ def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
     ):
         uses = found[file_id]
         uses.steps.add(step)
-        if mode != "write":
+        if mode in ("read", "update"):
             uses.reads.add(dataset)
-        if mode != "read":
+        if mode in ("write", "update"):
             uses.writes.add(dataset)
     return found
 

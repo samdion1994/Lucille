@@ -679,7 +679,7 @@ def _cmd_lineage(path: Path, args: argparse.Namespace, fmt: str) -> int:
         for job_id, message in stream.errors.items():
             print(f"{args.prog}: not parsed: {job_id}: {message}", file=sys.stderr)
     elif args.out.json:
-        args.out.emit({**stream.to_dict(), **report.to_dict()})
+        args.out.emit({**stream.to_dict(), **report.to_dict(), "note": LINEAGE_NOTE})
     else:
         _print_lineage(stream, report)
     # Some files did not parse: the lineage of the rest is printed, but it is
@@ -740,6 +740,15 @@ def _lint_config(args: argparse.Namespace, start: Path | None) -> LintConfig | N
         return None
 
 
+#: What lineage cannot see: it reads the JCL, never the programs.
+LINEAGE_NOTE = (
+    "A step counts as writing a dataset from its DISP (NEW, MOD) or an IDCAMS "
+    "command. A program that opens a DISP=SHR or OLD dataset for output is "
+    "listed as reading it: `lu cobol analyze dataset-users DSN` reads the "
+    "programs too."
+)
+
+
 def _print_lineage(stream: JobStream, report: LineageReport) -> None:
     print(f"Jobs: {len(stream.jobs)}  (directory {stream.root})")
     for job_id, job in stream.jobs.items():
@@ -771,6 +780,8 @@ def _print_lineage(stream: JobStream, report: LineageReport) -> None:
         print("Final outputs (written, read by no job):")
         for dsn in report.final_outputs:
             print(f"  {dsn}")
+    print()
+    print(f"Note: {LINEAGE_NOTE}")
 
 
 # ---------------------------------------------------------------------------

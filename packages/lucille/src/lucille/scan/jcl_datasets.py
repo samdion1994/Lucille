@@ -1,6 +1,7 @@
 """The dataset rows of JCL steps: what each DD statement's dataset is to the
 step (``creates_dataset`` / ``depends_on_dataset`` by DISP, with
 ``written_by`` in the detail of a DD a utility writes whatever its DISP,
+rows for the datasets an IDCAMS step names only in its control cards,
 ``reads_file`` for a control-card DD), and the LandParty backend's DD dataset-name
 heuristic (``creates_file`` / ``accesses_file``)."""
 
@@ -17,6 +18,7 @@ from lucille.scan.model import (
     CREATES_FILE,
     DEPENDS_ON_DATASET,
     EXTERNAL,
+    NAMES_DATASET,
     READS_FILE,
     WRITES_FILE,
     Connection,
@@ -66,7 +68,7 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     by its own rules: a sort's ``SORTOUT`` / ``SORTOFnn``, IEBGENER's
     ``SYSUT2``, the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a
     program that is none of these."""
-    program = (step.program or "").strip().upper()
+    program = (getattr(step, "program", None) or "").strip().upper()
     names = [(dd.name or "").upper() for dd in step.dd_statements]
     if program in _SORTS:
         return {n: program for n in names if n.startswith(("SORTOUT", "SORTOF"))}
@@ -75,10 +77,48 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     if program == "IDCAMS":
         return {
             dd.upper(): "IDCAMS REPRO OUTFILE"
-            for role, _, dd in jcl_api.idcams_dataset_uses(step)
+            for role, _, dd, _ in jcl_api.idcams_command_uses(step)
             if role == "write" and dd.upper() != "SYSIN"
         }
     return {}
+
+
+def idcams_named_rows(
+    step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
+) -> list[Connection]:
+    """``names_dataset`` for each dataset an IDCAMS *step* names in its
+    control cards and on no DD: ``DEFINE ... NAME(X)``, ``DELETE X``,
+    ``REPRO INDATASET(X)`` / ``OUTDATASET(X)``. The detail carries the
+    ``command`` (``IDCAMS DELETE``) and the ``use`` (``define``, ``delete``,
+    ``read``, ``write``). A name with a symbol left in is skipped. A type
+    of its own: the DD rows keep meaning a DD."""
+    if (getattr(step, "program", None) or "").strip().upper() != "IDCAMS":
+        return []
+    rows = []
+    seen: set[tuple[str, str]] = set()
+    for role, dsn, dd, verb in jcl_api.idcams_command_uses(step):
+        name, command = dsn.strip().upper(), f"IDCAMS {verb}"
+        if dd.upper() != "SYSIN" or not name or "&" in name:
+            continue
+        if (name, command) in seen:
+            continue
+        seen.add((name, command))
+        use = "define" if " DEFINE" in command else role
+        detail = {**base, "command": command, "use": use}
+        rows.append(
+            Connection(
+                source,
+                source_kind,
+                NAMES_DATASET,
+                name,
+                "dataset",
+                0.8,
+                line if line is not None else step.line_number or None,
+                detail,
+                resolution=EXTERNAL,
+            )
+        )
+    return rows
 
 
 def _names_no_dataset(dd: Any, dsn: str) -> bool:
@@ -147,6 +187,8 @@ def dataset_connections(
                     resolution=EXTERNAL,
                 )
             )
+    named = {**base, "step": base.get("step", getattr(step, "name", None))}
+    rows.extend(idcams_named_rows(step, source, source_kind, line, named))
     return rows
 
 
