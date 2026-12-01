@@ -622,3 +622,10 @@ def test_change_scope_to_finds_the_copybook_folder(
     assert data["impact"]["recompile"] == ["STAGE1"]
     assert data["impact"]["jobs"] == ["NIGHT"]
     assert data["impact"]["tests"] == []
+
+
+def test_plan_omits_copybook_when_to_is_present(shop: Path) -> None:
+    checkout = agent.Checkout.scan(discover_layout(str(shop)))
+    assert agent.plan("Widen OUT-B in copy/INREC.cpy to PIC 9(6)", checkout) == [
+        ["change-scope", "OUT-B", "--root", ".", "--to", "9(6)", "--format", "text"]
+    ]

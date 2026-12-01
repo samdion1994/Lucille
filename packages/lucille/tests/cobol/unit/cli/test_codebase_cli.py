@@ -440,24 +440,29 @@ class TestCopybookImpact:
         assert "CUST-KEY" in payload["fields"]
         assert payload["unresolved"] == []
 
-    def test_uses_stored_init_facts_without_reparsing(
-        self, tree, tmp_path, capsys, monkeypatch
-    ):
+    def test_uses_stored_init_facts_without_reparsing(self, tree, capsys, monkeypatch):
         from lucille.cobol.analysis.codebase import CodebaseGraphBuilder
-        from lucille.cobol.api import ProjectConfig
-        from lucille.workspace.agent.facts import FactsStore
-        from lucille.workspace.agent.workspace import Workspace
 
-        cache_dir = tmp_path / "facts"
         copybook_path = [str(tree / "copybooks")]
-        ws = Workspace(tree, ProjectConfig(copybook_path=tuple(copybook_path)))
-        store = FactsStore(ws, workers=1, cache_dir=cache_dir)
-        store.facts()
+        builder = CodebaseGraphBuilder(copybook_paths=copybook_path)
+        builder.begin_build()
+        files = builder._normalize_paths(
+            [str(tree / "MAINPGM.cbl"), str(tree / "SUBPGM.cbl")]
+        )
+        stored = {}
+        for chunk in builder._chunks(files):
+            for res in builder._parse_chunk(chunk):
+                part = builder.absorb(res)
+                stored[str(Path(part.path).resolve())] = part
 
         def fail_parse(*_args, **_kwargs):
             raise AssertionError("copybook-impact should not re-parse stored facts")
 
         monkeypatch.setattr(CodebaseGraphBuilder, "_parse_chunk", fail_parse)
+        monkeypatch.setattr(
+            "lucille.cobol.cli.commands.codebase._STORED_GRAPH_PARTS_LOADER",
+            lambda *_a, **_kw: stored,
+        )
         monkeypatch.chdir(tree)
         _cmd_copybook_impact(
             argparse.Namespace(
@@ -466,7 +471,6 @@ class TestCopybookImpact:
                     _graph_args(
                         [str(tree)],
                         copybook_path=copybook_path,
-                        cache_dir=str(cache_dir),
                     )
                 ),
             )

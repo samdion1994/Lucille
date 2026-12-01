@@ -678,6 +678,7 @@ def _resolve_graph_config(
             try:
                 ws_config = load_project_config(path=found)
             except Exception:  # noqa: BLE001 -- invalid config falls back to build
+                log.debug("ignoring unreadable project config %s", found, exc_info=True)
                 return None
     toml_copybook_path = ws_config.copybook_path
     if copybook_paths:
@@ -704,6 +705,8 @@ def _load_stored_facts(
         try:
             workspace = Workspace(resolved_root, cfg)
         except (ToolError, ValueError):
+            return {}
+        if workspace.refused_copybook_dirs:
             return {}
         return FactsStore(workspace, workers=1, cache_dir=facts_dir).load_cached()
 

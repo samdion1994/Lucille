@@ -12,6 +12,10 @@ reads ``lucille.toml``, the shared flags and the output formats for them: the
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
 from lucille.cobol.api import CommandBuilder
 from lucille.workspace.cli.questions import QUESTION_COMMANDS
 
@@ -62,11 +66,33 @@ def testdata_main(argv: list[str], prog: str = "lu testdata") -> int:
     return main(argv, prog=prog)
 
 
+def stored_graph_parts(
+    root: Path,
+    copybook_paths: Iterable[str],
+    *,
+    cache_dir: Path | None = None,
+    config: Any | None = None,
+    config_explicit: bool = False,
+) -> dict[str, Any]:
+    """Current ``GraphPart``s already stored in the ``lu init`` facts cache
+    or scan database for *root*, keyed by resolved path, without parsing."""
+    from lucille.workspace.agent.scope_store import stored_graph_parts as _impl
+
+    return _impl(
+        root,
+        copybook_paths,
+        cache_dir=cache_dir,
+        config=config,
+        config_explicit=config_explicit,
+    )
+
+
 __all__ = [
     "QUESTION_COMMANDS",
     "bench_main",
     "cobol_commands",
     "docs_main",
     "floorplan_main",
+    "stored_graph_parts",
     "testdata_main",
 ]

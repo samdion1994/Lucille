@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -436,9 +437,7 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
 
 def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
     """Every COBOL source file under *root* matching *extensions*."""
-    wanted = {
-        (ext if ext.startswith(".") else f".{ext}").lower() for ext in extensions
-    }
+    wanted = {(ext if ext.startswith(".") else f".{ext}").lower() for ext in extensions}
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(Path(root)):
         dirnames.sort()
@@ -446,6 +445,17 @@ def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
             if Path(filename).suffix.lower() in wanted:
                 found.append(str(Path(dirpath) / filename))
     return found
+
+
+_STORED_GRAPH_PARTS_LOADER: Callable[..., dict[str, Any]] | None = None
+
+
+def set_stored_graph_parts_loader(
+    loader: Callable[..., dict[str, Any]] | None,
+) -> None:
+    """Register a higher-layer provider of stored graph parts (e.g. ``lu init``)."""
+    global _STORED_GRAPH_PARTS_LOADER
+    _STORED_GRAPH_PARTS_LOADER = loader
 
 
 def _stored_graph_parts(
@@ -457,16 +467,15 @@ def _stored_graph_parts(
     explicit_cache = getattr(args, "cache_dir", None)
     if explicit_cache is not None and not os.path.isdir(explicit_cache):
         return {}
-    try:
-        from lucille.workspace.agent.scope_store import stored_graph_parts
-    except ImportError:
+    loader = _STORED_GRAPH_PARTS_LOADER
+    if loader is None:
         return {}
     cache_dir = Path(explicit_cache) if explicit_cache else None
     copybook_paths = list(args.copybook_path or [])
     config = getattr(args, "_project_config", None)
     config_explicit = bool(getattr(args, "_config_explicit", False))
     cwd_root = Path.cwd().resolve()
-    parts = stored_graph_parts(
+    parts: dict[str, Any] = loader(
         cwd_root,
         copybook_paths,
         cache_dir=cache_dir,
@@ -476,17 +485,19 @@ def _stored_graph_parts(
     if not parts and directory is not None:
         dir_root = Path(directory).resolve()
         if dir_root != cwd_root:
-            parts = stored_graph_parts(
+            parts = loader(
                 dir_root,
                 copybook_paths,
                 cache_dir=cache_dir,
                 config=config,
                 config_explicit=config_explicit,
             )
-    return parts
+    return dict(parts)
 
 
-def _build_from_stored(builder: Any, files: list[str], stored: dict[str, Any]) -> Any | None:
+def _build_from_stored(
+    builder: Any, files: list[str], stored: dict[str, Any]
+) -> Any | None:
     """Assemble a graph from *stored* parts, parsing only stale/missing files."""
     from lucille.cobol.analysis.codebase import (
         _file_stamp,

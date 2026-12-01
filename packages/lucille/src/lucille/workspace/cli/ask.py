@@ -338,7 +338,11 @@ def new_picture(question: str, pictures: set[str]) -> str | None:
 
 
 def _change_scope(
-    name: str, question: str, checkout: Checkout, copy: list[str]
+    name: str,
+    question: str,
+    checkout: Checkout,
+    copy: list[str],
+    copybook_flag: list[str] | None = None,
 ) -> list[str]:
     """``change-scope NAME``, with ``--to PIC`` when the question gives the
     new size: what breaks at that size, not only what refers to the field."""
@@ -346,6 +350,8 @@ def _change_scope(
     picture = new_picture(question, checkout.pictures.get(name, set()))
     if picture:
         argv += ["--to", picture]
+    elif copybook_flag:
+        argv += copybook_flag
     return [*argv, "--format", "text"]
 
 
@@ -393,7 +399,7 @@ def plan(
                     + [*copy, "--format", "text"]
                 )
         else:
-            cmds.append(_change_scope(name, question, checkout, [*copy, *copybook_flag]))
+            cmds.append(_change_scope(name, question, checkout, copy, copybook_flag))
     if cmds:
         return cmds
     return [
