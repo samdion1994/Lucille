@@ -30,6 +30,7 @@ from __future__ import annotations
 import itertools
 import math
 import random
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -110,12 +111,19 @@ def _tuples(table: Table, columns: list[int]) -> list[tuple[str, ...]]:
     )
 
 
-def _can_cut(table: Table, feed: _Feed, limit: int) -> bool:
+def _can_cut(
+    table: Table, feed: _Feed, limit: int, bound: Collection[tuple[str, int]] = ()
+) -> bool:
     """True when *feed*'s columns already have at most *limit* distinct
-    combinations or are not the file's whole key."""
+    combinations, or may be redrawn: not the file's whole key, and not
+    matched as part of a whole key elsewhere (*bound*), which redrawing
+    them alone would break."""
     if len(_tuples(table, feed.columns)) <= limit:
         return True
-    return not any(table.is_key(column) for column in feed.columns)
+    return not any(
+        table.is_key(column) or (feed.source, column) in bound
+        for column in feed.columns
+    )
 
 
 def _cut(table: Table, feed: _Feed, limit: int, rng: random.Random) -> None:
@@ -138,6 +146,7 @@ def _rebuild(
     cover: list[_Feed],
     rows: int,
     rng: random.Random,
+    bound: Collection[tuple[str, int]] = (),
 ) -> bool:
     """Give *target* a record for every combination of what the *cover*
     files hold in its key parts (module doc); False when it was left as it
@@ -148,7 +157,7 @@ def _rebuild(
         return False
     budget = PRODUCT_ROWS * max(rows, 1)
     limit = max(2, int(budget ** (1 / len(cover))))
-    if not all(_can_cut(tables[feed.source], feed, limit) for feed in cover):
+    if not all(_can_cut(tables[feed.source], feed, limit, bound) for feed in cover):
         return False
     # With many feeds the floor of two values each is itself too many.
     sizes = [
@@ -221,9 +230,10 @@ def match_keys(
     rng = random.Random(seed)
     feeds = _feeds(tables, pairs)
     rebuilt: set[str] = set()
-    #: Columns matched together with others, as a whole key, somewhere.
-    bound = {
-        (feed.source, column)
+    #: Columns matched together with others, as a whole key: (file, column,
+    #: the keyed file they are matched in).
+    pairs_of = {
+        (feed.source, column, target)
         for target in feeds
         for feed in feeds[target]
         if len(feed.parts) > 1
@@ -231,9 +241,11 @@ def match_keys(
     }
     for target in _order(feeds):
         cover = _cover(feeds[target])
+        # what redrawing a column for this file would break in another
+        bound = {(source, column) for source, column, to in pairs_of if to != target}
         if len(cover) == 1:
             _copy(tables, target, cover[0], rng)
-        elif _rebuild(tables, target, cover, rows, rng):
+        elif _rebuild(tables, target, cover, rows, rng, bound):
             rebuilt.add(target)
         else:
             if tables[target].data.rows:

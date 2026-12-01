@@ -245,3 +245,36 @@ def test_a_column_matched_in_a_whole_key_is_not_redrawn_alone() -> None:
     assert result.notes == [
         "12 of 12 records of RATE hold a key no record of GROUP has"
     ]
+
+
+def test_a_rebuild_does_not_cut_a_column_matched_in_a_whole_key() -> None:
+    """RATE's type and category are looked up together in CATG. GROUP's key
+    is fed by RATE's type and ACCT's group, with more types than the rebuild
+    allows: cutting the types alone would break the CATG pairs, so GROUP is
+    left as it was and a note says so."""
+    catg = _table(
+        "CATG", [3, 4, 1], (0, 7), [[f"X{i:02d}", f"{i:04d}", "c"] for i in range(30)]
+    )
+    rate = _table(
+        "RATE",
+        [4, 3, 4],
+        None,
+        [[f"{i:04d}", f"X{i:02d}", f"{i:04d}"] for i in range(30)],
+    )
+    group = _table("GROUP", [3, 3, 1], (0, 6), [["X00", "G00", "r"]])
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i % 2:02d}"] for i in range(4)]
+    )
+    tables = {"CATG": catg, "RATE": rate, "GROUP": group, "ACCT": acct}
+    pairs = [
+        (("RATE", 1), ("CATG", 0)),
+        (("RATE", 2), ("CATG", 1)),
+        (("RATE", 1), ("GROUP", 0)),
+        (("ACCT", 1), ("GROUP", 1)),
+    ]
+    result = Result()
+    match_keys(tables, pairs, 4, 1, result)
+    assert len(_tuples(rate, [1])) > 6  # more than a rebuild at 4 rows allows
+    assert _tuples(rate, [1, 2]) <= _tuples(catg, [0, 1])
+    assert len(group.data.rows) == 1
+    assert any("GROUP: its key is fed by" in note for note in result.notes)
