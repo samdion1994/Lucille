@@ -71,6 +71,7 @@ _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
 #: A question about who calls a program, and one about the jobs that run it.
 _CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
 _CALLED = re.compile(r"\bcallers?\b|\bcalled\b(?!\s+by\b)", re.I)
+_WHO_CALLS = re.compile(r"\bwho\s+(?:calls?|invok\w+|links?|xctls?)\b", re.I)
 _JOBS = re.compile(
     r"\bjobs?\b|\bjcl\b|\bsteps?\b|\bruns?\b|\bran\b|\bexecut\w+|\bschedul\w+",
     re.I,
@@ -378,8 +379,10 @@ def _program_plan(
         name = Path(path).stem.upper()
         at = question.upper().find(name)
         call = _CALL.search(question)
-        asks_callers = _CALLED.search(question) or (
-            call is not None and 0 <= call.start() < at
+        asks_callers = (
+            _CALLED.search(question)
+            or _WHO_CALLS.search(question)
+            or (call is not None and 0 <= call.start() < at)
         )
         if asks_callers:
             argv = ["callers-of", name, "--root", "."]
@@ -621,10 +624,9 @@ def answer(
     budget: HookBudget | None = None,
 ) -> str:
     """Each planned command with its output; ``''`` when none applies or
-    none found its start. A question that names no data item but names a
-    dataset of the job stream gets lucille jcl's lineage for it. With a
-    *budget* (the hook), a command the time left does not cover is named
-    as not finished, with what to do, instead of being waited for."""
+    none found its start. With a *budget* (the hook), a command the time
+    left does not cover is named as not finished, with what to do, instead
+    of being waited for."""
     checkout = Checkout.scan(discover_layout(root))
     parts = []
     planned = plan(question, checkout, config)
@@ -660,10 +662,6 @@ def answer(
             )
             continue
         parts.append(f"$ {shown(argv)}\n{_clip(out, max_lines)}")
-    if not planned and checkout.layout.jcl:
-        lineage = _jcl_lineage(question, checkout, root, max_lines, budget)
-        if lineage:
-            parts.append(lineage)
     return "\n\n".join(parts)
 
 

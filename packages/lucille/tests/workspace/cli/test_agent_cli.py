@@ -376,6 +376,9 @@ def test_plan_routes_a_program_a_copybook_and_a_dataset(shop: Path) -> None:
     assert agent.plan("where is STAGE1 called from", checkout) == [
         ["callers-of", "STAGE1", "--root", ".", *text]
     ]
+    assert agent.plan("STAGE1: who calls it?", checkout) == [
+        ["callers-of", "STAGE1", "--root", ".", *text]
+    ]
     assert agent.plan("Which jobs run STAGE1?", checkout) == [
         ["jobs-running", "STAGE1", "--root", ".", *text]
     ]
