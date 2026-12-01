@@ -640,6 +640,85 @@ def _keep_graph_parts(
         )
 
 
+def _has_facts_db(
+    resolved_root: Path, cache_dir: Path | None
+) -> tuple[bool, Path | None]:
+    import hashlib
+
+    from .facts import default_cache_dir
+
+    facts_dir: Path | None = None
+    has_facts = False
+    try:
+        facts_dir = cache_dir if cache_dir is not None else default_cache_dir()
+        root_hash = hashlib.sha256(str(resolved_root).encode()).hexdigest()[:16]
+        has_facts = (facts_dir / f"facts-{root_hash}.sqlite").is_file()
+    except OSError:
+        facts_dir = None
+    has_scan = (resolved_root / DEFAULT_DB).is_file()
+    return (has_facts or has_scan), facts_dir
+
+
+def _resolve_graph_config(
+    resolved_root: Path,
+    copybook_paths: tuple[str, ...],
+    config: Any | None,
+    config_explicit: bool,
+) -> tuple[Any, tuple[str, ...]] | None:
+    from dataclasses import replace
+
+    from lucille.cobol.api import ProjectConfig, load_project_config
+
+    from .workspace import _root_config_file
+
+    ws_config = config if isinstance(config, ProjectConfig) else ProjectConfig()
+    if not config_explicit and ws_config.source is None:
+        found = _root_config_file(resolved_root)
+        if found is not None:
+            try:
+                ws_config = load_project_config(path=found)
+            except Exception:  # noqa: BLE001 -- invalid config falls back to build
+                return None
+    toml_copybook_path = ws_config.copybook_path
+    if copybook_paths:
+        ws_config = replace(ws_config, copybook_path=copybook_paths)
+    if not _parses_as_graph_command(ws_config):
+        return None
+    return ws_config, toml_copybook_path
+
+
+def _load_stored_facts(
+    resolved_root: Path,
+    ws_config: Any,
+    toml_copybook_path: tuple[str, ...],
+    given_copybook_paths: tuple[str, ...],
+    facts_dir: Path | None,
+) -> dict[str, Any]:
+    from dataclasses import replace
+
+    from .envelope import ToolError
+    from .facts import FactsStore
+    from .workspace import Workspace
+
+    def _load_for(cfg: Any) -> dict[str, Any]:
+        try:
+            workspace = Workspace(resolved_root, cfg)
+        except (ToolError, ValueError):
+            return {}
+        return FactsStore(workspace, workers=1, cache_dir=facts_dir).load_cached()
+
+    loaded = _load_for(ws_config)
+    if (
+        not loaded
+        and given_copybook_paths
+        and toml_copybook_path
+        and [Path(p).resolve() for p in given_copybook_paths]
+        == [Path(p).resolve() for p in toml_copybook_path]
+    ):
+        loaded = _load_for(replace(ws_config, copybook_path=toml_copybook_path))
+    return loaded
+
+
 def stored_graph_parts(
     root: Path,
     copybook_paths: Iterable[str],
@@ -655,73 +734,32 @@ def stored_graph_parts(
     parses differently from ``codebase-graph`` / ``copybook-impact``, or when
     no stored facts match the current config key.
     """
-    import hashlib
-    from dataclasses import replace
-
-    from lucille.cobol.api import ProjectConfig, load_project_config
-
-    from .facts import FactsStore, default_cache_dir
-    from .workspace import ToolError, Workspace, _root_config_file
-
     resolved_root = root.resolve()
     if not resolved_root.is_dir():
         return {}
-    try:
-        facts_dir = cache_dir if cache_dir is not None else default_cache_dir()
-        root_hash = hashlib.sha256(str(resolved_root).encode()).hexdigest()[:16]
-        has_facts = (facts_dir / f"facts-{root_hash}.sqlite").is_file()
-    except OSError:
-        facts_dir = None
-        has_facts = False
-    has_scan = (resolved_root / DEFAULT_DB).is_file()
-    if not has_facts and not has_scan:
+    exists, facts_dir = _has_facts_db(resolved_root, cache_dir)
+    if not exists:
         return {}
-
-    ws_config = config if isinstance(config, ProjectConfig) else ProjectConfig()
-    if not config_explicit and ws_config.source is None:
-        found = _root_config_file(resolved_root)
-        if found is not None:
-            try:
-                ws_config = load_project_config(path=found)
-            except Exception:  # noqa: BLE001 -- invalid config falls back to build
-                return {}
-    toml_copybook_path = ws_config.copybook_path
     given_copybook_paths = tuple(copybook_paths)
-    if given_copybook_paths:
-        ws_config = replace(ws_config, copybook_path=given_copybook_paths)
-    if not _parses_as_graph_command(ws_config):
+    resolved_cfg = _resolve_graph_config(
+        resolved_root, given_copybook_paths, config, config_explicit
+    )
+    if resolved_cfg is None:
         return {}
-
-    def _load_for(cfg: ProjectConfig) -> dict[str, Any]:
-        try:
-            workspace = Workspace(resolved_root, cfg)
-        except (ToolError, ValueError):
-            return {}
-        store = FactsStore(workspace, workers=1, cache_dir=facts_dir)
-        key = store._config_key()
-        store._key = key
-        store._loaded = True
-        store._load(key)
-        return dict(store._facts)
-
-    loaded = _load_for(ws_config)
-    if not loaded and given_copybook_paths and toml_copybook_path:
-        if [Path(p).resolve() for p in given_copybook_paths] == [
-            Path(p).resolve() for p in toml_copybook_path
-        ]:
-            loaded = _load_for(replace(ws_config, copybook_path=toml_copybook_path))
+    ws_config, toml_copybook_path = resolved_cfg
+    loaded = _load_stored_facts(
+        resolved_root, ws_config, toml_copybook_path, given_copybook_paths, facts_dir
+    )
     if not loaded:
         return {}
-
     stamp_of = functools.cache(_stamp)
-    parts: dict[str, Any] = {}
-    for path_str, facts in loaded.items():
-        if facts.graph_part is None or facts.failed is not None:
-            continue
-        if any(stamp_of(name) != held for name, held in facts.stamps.items()):
-            continue
-        parts[path_str] = facts.graph_part
-    return parts
+    return {
+        path_str: facts.graph_part
+        for path_str, facts in loaded.items()
+        if facts.graph_part is not None
+        and facts.failed is None
+        and not any(stamp_of(name) != held for name, held in facts.stamps.items())
+    }
 
 
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:

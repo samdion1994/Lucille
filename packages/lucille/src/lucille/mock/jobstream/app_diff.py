@@ -31,6 +31,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -328,14 +329,17 @@ def _rmtree_safe(path: Path) -> None:
     if not path.exists():
         return
 
-    def _onexc(func: Any, target: str, exc: BaseException) -> None:
+    def _handle_err(func: Any, target: str, _exc: Any) -> None:
         try:
             os.chmod(target, stat.S_IWRITE)
             func(target)
         except OSError:
             pass
 
-    shutil.rmtree(path, onexc=_onexc)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_handle_err)
+    else:  # pragma: no cover - Python 3.11 fallback
+        shutil.rmtree(path, onerror=_handle_err)
 
 
 @dataclass
@@ -367,7 +371,9 @@ def _copytree_linked(
     src_root: Path,
     dst_root: Path,
     *,
-    copy_names: frozenset[str] = frozenset({".git", "app", "inputs", "data", "expected"}),
+    copy_names: frozenset[str] = frozenset(
+        {".git", "app", "inputs", "data", "expected", "probes"}
+    ),
     copy_paths: frozenset[Path] = frozenset(),
 ) -> None:
     """Copy *src_root* to *dst_root*, hardlinking immutable source files."""

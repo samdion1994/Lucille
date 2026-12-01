@@ -486,6 +486,43 @@ def _stored_graph_parts(
     return parts
 
 
+def _build_from_stored(builder: Any, files: list[str], stored: dict[str, Any]) -> Any | None:
+    """Assemble a graph from *stored* parts, parsing only stale/missing files."""
+    from lucille.cobol.analysis.codebase import (
+        _file_stamp,
+        _part_from_cache,
+        _respelled,
+    )
+
+    cache = builder._cache(builder.cache_dir) if builder.cache_dir else None
+    parts: dict[str, Any] = {}
+    for path in files:
+        held = stored.get(str(Path(path).resolve()))
+        if held is not None:
+            parts[path] = _respelled(held, path)
+        elif cache is not None:
+            cached = _part_from_cache(cache.get(path), path)
+            if cached is not None:
+                parts[path] = cached
+    if not parts:
+        return None
+    builder.begin_build()
+    stale = [path for path in files if path not in parts]
+    for chunk in builder._chunks(stale):
+        own = {p: _file_stamp(p) for p in chunk} if cache is not None else {}
+        for result in builder._parse_chunk(chunk):
+            builder._reported_failures = set()
+            part = builder.absorb(result)
+            parts[part.path] = part
+            if cache is not None:
+                builder._store_part(cache, part, own.get(part.path))
+    for path in stale:
+        if path not in parts:
+            builder._reported_failures = set()
+            parts[path] = builder.absorb_missing(path)
+    return builder.assemble(parts[path] for path in files)
+
+
 def _build_graph(args: argparse.Namespace) -> Any:
     """Build a CodebaseGraph from the paths given on the command line.
 
@@ -497,7 +534,6 @@ def _build_graph(args: argparse.Namespace) -> Any:
     from ...analysis.codebase import (
         DEFAULT_PROGRAM_EXTENSIONS,
         CodebaseGraphBuilder,
-        _respelled,
     )
 
     # The same guard batch and scan apply: without it parse_files' own
@@ -535,24 +571,9 @@ def _build_graph(args: argparse.Namespace) -> Any:
     files = builder._normalize_paths(raw_files)
     stored = _stored_graph_parts(args, directories[0] if directories else None)
     if stored:
-        parts: dict[str, Any] = {}
-        for path in files:
-            held = stored.get(str(Path(path).resolve()))
-            if held is not None:
-                parts[path] = _respelled(held, path)
-        if parts:
-            builder.begin_build()
-            stale = [path for path in files if path not in parts]
-            for chunk in builder._chunks(stale):
-                for result in builder._parse_chunk(chunk):
-                    builder._reported_failures = set()
-                    part = builder.absorb(result)
-                    parts[part.path] = part
-            for path in stale:
-                if path not in parts:
-                    builder._reported_failures = set()
-                    parts[path] = builder.absorb_missing(path)
-            return builder.assemble(parts[path] for path in files)
+        graph = _build_from_stored(builder, files, stored)
+        if graph is not None:
+            return graph
 
     return builder.build(files)
 

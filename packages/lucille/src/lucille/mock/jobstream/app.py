@@ -328,37 +328,46 @@ def discover(
     )
 
 
+def _keep_dir(dp: Path, name: str, skip: list[Path]) -> bool:
+    if name in _SKIP_DIRS or name.startswith("."):
+        return False
+    if not skip:
+        return True
+    try:
+        sub = (dp / name).resolve()
+    except OSError:
+        return False
+    return not any(sub.is_relative_to(s) for s in skip)
+
+
+def _include_file(path: Path, skip: list[Path]) -> bool:
+    if not path.is_file():
+        return False
+    if not (skip and path.is_symlink()):
+        return True
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    return not any(resolved.is_relative_to(s) for s in skip)
+
+
 def _walk_files(start: Path, root: Path, skip: list[Path]) -> list[Path]:
     """Sorted regular files under *start*, pruning skipped/hidden dirs early."""
+    if _skipped(start, root, skip):
+        return []
     if start.is_file():
-        return [] if _skipped(start, root, skip) else [start]
+        return [start]
     if not start.is_dir():
         return []
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(start):
         dp = Path(dirpath)
-        kept: list[str] = []
-        for d in sorted(dirnames):
-            if d in _SKIP_DIRS or d.startswith("."):
-                continue
-            if skip:
-                try:
-                    sub = (dp / d).resolve()
-                    if any(sub.is_relative_to(s) for s in skip):
-                        continue
-                except OSError:
-                    continue
-            kept.append(d)
-        dirnames[:] = kept
+        dirnames[:] = [d for d in sorted(dirnames) if _keep_dir(dp, d, skip)]
         for name in sorted(filenames):
             p = dp / name
-            if skip and p.is_symlink():
-                try:
-                    if any(p.resolve().is_relative_to(s) for s in skip):
-                        continue
-                except OSError:
-                    continue
-            found.append(p)
+            if _include_file(p, skip):
+                found.append(p)
     return found
 
 
