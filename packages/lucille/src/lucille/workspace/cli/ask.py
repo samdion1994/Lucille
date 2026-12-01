@@ -773,7 +773,8 @@ def _explicit_config(args: argparse.Namespace) -> ProjectConfig | None:
 
 
 _INCOMPLETE_RE = re.compile(
-    r"^\((?:not finished: lu ask|the command failed with exit status|stopped after)\b",
+    r"^(?:\((?:not finished: lu ask|the command failed with exit status|stopped after)\b"
+    r"|\.\.\. \(\d+ more lines; run it yourself\)$)",
     re.M,
 )
 

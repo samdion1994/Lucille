@@ -331,8 +331,14 @@ def _rmtree_safe(path: Path) -> None:
 
     def _handle_err(func: Any, target: str, _exc: Any) -> None:
         try:
-            if os.lstat(target).st_nlink <= 1:
+            st = os.lstat(target)
+            if not stat.S_ISLNK(st.st_mode) and st.st_nlink <= 1:
                 os.chmod(target, stat.S_IWRITE)
+            parent = os.path.dirname(target)
+            if parent:
+                pst = os.lstat(parent)
+                if stat.S_ISDIR(pst.st_mode):
+                    os.chmod(parent, pst.st_mode | stat.S_IWUSR)
             func(target)
         except OSError:
             pass
