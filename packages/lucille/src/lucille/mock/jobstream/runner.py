@@ -183,6 +183,9 @@ class JobOptions:
     #: passes its own `main`; passing it in keeps this package from
     #: importing the CLI above it (tests/unit/test_layering.py).
     command: Callable[[list[str]], int] | None = None
+    #: Pre-built PROGRAM-ID -> source path index (avoids re-scanning
+    #: large source trees once per job in run_application).
+    source_index: dict[str, Path] | None = None
 
 
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
@@ -278,7 +281,11 @@ class JobRun:
         self.lrecls: dict[str, int] = {}
         #: VSAM clusters IDCAMS defined, by dataset (carried job to job).
         self.vsam: dict[str, VsamCluster] = {}
-        self._source_index = self._index_sources()
+        self._source_index = (
+            self.options.source_index
+            if self.options.source_index is not None
+            else self._index_sources()
+        )
         self.job_name = ""
 
     # -- sources ---------------------------------------------------------
