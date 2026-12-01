@@ -548,6 +548,9 @@ def test_assembler_call_through_a_v_literal() -> None:
         "         MVC   MSG,=C'=V(FAKE3) TEXT'\n"
         "         MNOTE 4,'=V(FAKE4)'\n"
         "         L     15,=VL4(SUBTWO)\n"
+        "         LG    15,=VD(_LONGSUBPROGRAM)\n"
+        "ADDR     DC    V(SUBPROGRAM9)\n"
+        "ADDR3    DC    VL3(SUBTHREE)\n"
         "         END\n"
     )
     found = scan_asm.extract_program(source, "v.asm", "ASMV")
@@ -562,6 +565,10 @@ def test_assembler_call_through_a_v_literal() -> None:
     assert ("calls", "FAKE3") not in rows  # a blank inside the constant
     assert ("calls", "FAKE4") not in rows  # message text
     assert rows[("calls", "SUBTWO")].detail["reference"] == "V-con"
+    # names over eight characters (GOFF) and a leading underscore
+    assert ("calls", "_LONGSUBPROGRAM") in rows
+    assert ("calls", "SUBPROGRAM9") in rows
+    assert ("calls", "SUBTHREE") in rows
 
 
 PL1_TEXT = """\

@@ -36,12 +36,16 @@ from lucille.scan.model import (
 )
 from lucille.scan.systems import STANDARD_ENTRIES
 
-_SYMBOL = r"[A-Z@#$][A-Z0-9@#$_]{0,7}"
+#: An external symbol: up to 63 characters (the GOFF limit; eight without
+#: GOFF), starting with a letter, a national character or an underscore.
+_SYMBOL = r"[A-Z@#$_][A-Z0-9@#$_]{0,62}"
 _STATEMENT = re.compile(r"^(\S*)\s+([A-Z]+)\s*(.*)$", re.IGNORECASE)
-_VCON = re.compile(rf"\bV\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)", re.IGNORECASE)
+_VCON = re.compile(
+    rf"\bVD?(?:L[348])?\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)", re.IGNORECASE
+)
 #: A V-type literal in an instruction's operands: ``L 15,=V(SUBPGM)``,
-#: with a length of 3 or 4 too (``=VL4(SUBPGM)``).
-_VLITERAL = re.compile(rf"=V(?:L[34])?\(({_SYMBOL})\)", re.IGNORECASE)
+#: with a length too (``=VL4(SUBPGM)``), and the 8-byte ``=VD(SUBPGM)``.
+_VLITERAL = re.compile(rf"=VD?(?:L[348])?\(({_SYMBOL})\)", re.IGNORECASE)
 #: A quoted constant (``C'...'``, ``=X'..'``, ``CL8'...'``): its text is data.
 _QUOTED = re.compile(r"(?<![A-Z0-9@#$_])[CXBG][A-Z]?(?:L\d+)?'(?:[^']|'')*'", re.I)
 _SYSTEM_DEPS = {"cics": "CICS", "ims": "IMS", "mq": "MQ"}
