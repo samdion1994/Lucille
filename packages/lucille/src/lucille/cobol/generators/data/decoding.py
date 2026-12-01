@@ -636,7 +636,7 @@ def _decode_float(
 
 
 def _decode_fixed_size(
-    raw: bytes, usage: str, opts: EncodingOptions
+    raw: bytes, spec: FieldSpec, usage: str, opts: EncodingOptions
 ) -> tuple[str, str | None]:
     """COBOL 2002 fixed-size usages: BINARY-CHAR/SHORT/LONG/DOUBLE and FLOAT-EXTENDED."""
     expected = FIXED_SIZE_USAGES[usage]
@@ -647,7 +647,7 @@ def _decode_fixed_size(
     )
     if usage.startswith("BINARY-"):
         order: str = opts.resolved_endian.value
-        value = int.from_bytes(raw, order, signed=True)  # type: ignore[arg-type]
+        value = int.from_bytes(raw, order, signed=spec.is_signed)  # type: ignore[arg-type]
         return _render_number(abs(value), value < 0, 0), error
     # FLOAT-EXTENDED (16-byte quad float): Python struct has no binary128,
     # so render raw hex like INDEX/POINTER rather than misdecoding as text.
@@ -700,7 +700,7 @@ def decode_field(
     if usage == "INDEX" or usage in POINTER_USAGES:
         value = "0x" + raw.hex().upper() if raw else ""
     elif usage in FIXED_SIZE_USAGES:
-        value, error = _decode_fixed_size(raw, usage, opts)
+        value, error = _decode_fixed_size(raw, spec, usage, opts)
     elif usage in FLOAT_USAGES:
         value, error = _decode_float(raw, spec, opts)
     elif usage in PACKED_USAGES:

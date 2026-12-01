@@ -112,6 +112,7 @@ def propagate_group_usage_and_sign(
     items: list[Any],
     usage: str | None = None,
     sign_clause: str | None = None,
+    usage_unsigned: bool = False,
 ) -> None:
     """Push a group's USAGE and SIGN clauses down to its subordinates.
 
@@ -132,24 +133,32 @@ def propagate_group_usage_and_sign(
         if not isinstance(item, CobolDataItem):
             continue
         item_usage = usage
+        item_usage_unsigned = usage_unsigned
         if item.group_usage is not None:
             # ``GROUP-USAGE NATIONAL``: the group and everything below it
             # that states no USAGE of its own is national.
             item_usage = item.group_usage
+            item_usage_unsigned = False
             if not item.usage_explicit:
                 item.usage = item.group_usage
+                item.usage_unsigned = False
         elif item.usage_explicit:
             item_usage = item.usage
+            item_usage_unsigned = item.usage_unsigned
         elif usage is not None and (
             usage.upper() not in _NUMERIC_ONLY_USAGES
             or item.picture_clause is None
             or _is_numeric_picture(item)
         ):
             item.usage = usage
+            item.usage_unsigned = usage_unsigned
         children = [c for c in item.children if isinstance(c, CobolDataItem)]
         if children:
             propagate_group_usage_and_sign(
-                children, item_usage, item.sign_clause or sign_clause
+                children,
+                item_usage,
+                item.sign_clause or sign_clause,
+                item_usage_unsigned,
             )
         elif (
             item.sign_clause is None

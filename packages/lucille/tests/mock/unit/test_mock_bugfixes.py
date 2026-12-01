@@ -223,6 +223,87 @@ def test_capped_stdout_preserves_multiline_continuation_crossing_cap():
     assert parsed.results[0].recorded == [("WS-X", "first\nsecond\nthird")]
 
 
+def test_capped_stdout_classifies_first_marker_on_last_marker_line():
+    # A RECORD (or FAIL) value may contain an embedded `__LUCILLE__ ` literal.
+    # If the cap falls right after that line (or inside its continuation),
+    # `_enter_overflow` must classify the FIRST marker on that physical line
+    # to agree with `parse_stdout`, not the embedded one.
+    rec_prefix = (
+        b"__LUCILLE__ TESTSUITE: S\n"
+        b"__LUCILLE__ CASE 001 START: c1\n"
+        b"NO-ADVANCE__LUCILLE__ RECORD 001 WS-X: prefix __LUCILLE__ literal\n"
+    )
+    rec_rest = (
+        b"cont1\n"
+        b"cont2\n"
+        b"__LUCILLE__ VALUE-END\n"
+        b"__LUCILLE__ CASE 001 END\n"
+        b"__LUCILLE__ SUMMARY: RUN=1 FAILURES=0\n"
+    )
+    for offset in (0, 3):
+        cap = _CappedStdout(limit=len(rec_prefix) + offset, marker_limit=4096)
+        cap.feed(rec_prefix + rec_rest)
+        parsed = parse_stdout(cap.result().decode("utf-8"))
+        assert len(parsed.results) == 1
+        assert parsed.results[0].passed
+        assert parsed.results[0].recorded == [
+            ("WS-X", "prefix __LUCILLE__ literal\ncont1\ncont2")
+        ]
+
+    # Same for a multi-line FAIL marker whose value embeds `__LUCILLE__ `.
+    fail_prefix = (
+        b"__LUCILLE__ TESTSUITE: S\n"
+        b"__LUCILLE__ CASE 001 START: c1\n"
+        b"__LUCILLE__ CASE 001 FAIL: WS-X expected A got x __LUCILLE__ y\n"
+    )
+    fail_rest = (
+        b"line2\n"
+        b"__LUCILLE__ VALUE-END\n"
+        b"__LUCILLE__ CASE 001 END\n"
+        b"__LUCILLE__ SUMMARY: RUN=1 FAILURES=1\n"
+    )
+    cap = _CappedStdout(limit=len(fail_prefix), marker_limit=4096)
+    cap.feed(fail_prefix + fail_rest)
+    parsed = parse_stdout(cap.result().decode("utf-8"))
+    assert parsed.results[0].failure_reasons == [
+        "WS-X expected A got x __LUCILLE__ y\nline2"
+    ]
+
+
+def test_capped_stdout_continuation_does_not_exhaust_marker_budget():
+    prefix = (
+        b"__LUCILLE__ TESTSUITE: S\n"
+        b"__LUCILLE__ CASE 001 START: c1\n"
+        b"__LUCILLE__ RECORD 001 WS-BIG: head\n"
+    )
+    # 500 bytes of continuation data, far exceeding both marker_limit (256)
+    # and continuation_limit (60).
+    long_cont = (b"123456789\n") * 50
+    tail = (
+        b"__LUCILLE__ VALUE-END\n"
+        b"__LUCILLE__ CASE 001 END\n"
+        b"__LUCILLE__ CASE 002 START: c2\n"
+        b"__LUCILLE__ CASE 002 END\n"
+        b"__LUCILLE__ SUMMARY: RUN=2 FAILURES=0\n"
+    )
+    cap = _CappedStdout(limit=len(prefix), marker_limit=256, continuation_limit=60)
+    cap.feed(prefix + long_cont + tail)
+    out = cap.result().decode("utf-8")
+    parsed = parse_stdout(out)
+
+    assert cap.continuations_kept == 60
+    assert cap.markers_kept == len(tail)
+    assert cap.dropped == len(long_cont) - 60
+    assert parsed.tests_run == 2
+    assert parsed.failures == 0
+    assert parsed.all_passed
+    assert [r.case_id for r in parsed.results] == ["001", "002"]
+    assert all(r.ended and r.passed for r in parsed.results)
+    assert parsed.results[0].recorded == [
+        ("WS-BIG", "head\n" + "\n".join(["123456789"] * 6))
+    ]
+
+
 # -- Bug 5: IDCAMS trailing bare ELSE raises UtilityGap, not IndexError -----
 
 

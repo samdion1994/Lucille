@@ -583,7 +583,12 @@ class CopyStatementLexer:
                         continue
                     open_quote = None
                 elif ch in ("\n", "\r"):
-                    open_quote = None
+                    self.warnings.append(
+                        f"{self.source_file}: unterminated literal inside "
+                        "==pseudo-text== operand — the REPLACING clause was "
+                        "abandoned and its COPY statement will not be expanded"
+                    )
+                    return None
                 self._advance()
                 continue
             if ch == "=" and self._peek(1) == "=":
@@ -1243,8 +1248,12 @@ def _build_clause_pattern(clause: ReplacingClause) -> str | None:
     is_end_word = _is_word_char(find_text[-1])
 
     # A word boundary is "no identifier character beside it"; a numeric
-    # literal's decimal point also binds (``1`` is not a word of ``1.5``).
-    start_boundary = r"(?<![A-Za-z0-9_-])(?<![0-9]\.)" if is_start_word else r""
+    # literal's decimal point also binds (``1`` is not a word of ``1.5``,
+    # and ``5`` is not the start of ``.5``).
+    decimal_start_guard = _decimal_start_guard(find_text)
+    start_boundary = (
+        r"(?<![A-Za-z0-9_-])" + decimal_start_guard if is_start_word else r""
+    )
     end_boundary = r"(?![A-Za-z0-9_-])(?!\.[0-9])" if is_end_word else r""
     # A literal prefix and its quoted text are one text word (#253): a
     # search text ending in ``X`` does not reach into ``X'FF'``, and one
@@ -1259,8 +1268,22 @@ def _build_clause_pattern(clause: ReplacingClause) -> str | None:
     if clause.mode == "LEADING":
         return start_boundary + body + (r"(?!\.[0-9])" if is_end_word else r"")
     if clause.mode == "TRAILING":
-        return (r"(?<![0-9]\.)" if is_start_word else r"") + body + end_boundary
+        return decimal_start_guard + body + end_boundary
     return None
+
+
+def _decimal_start_guard(find_text: str) -> str:
+    """Negative lookbehind preventing a match right after a decimal point.
+
+    For digit-starting patterns (``==5==``), blocks both ``1.5`` and ``.5``
+    (where no digit precedes the decimal point). For non-digit words, keeps
+    blocking ``1.WORD`` while leaving ordinary punctuation alone.
+    """
+    if not _is_word_char(find_text[0]):
+        return ""
+    if find_text[0].isdigit():
+        return r"(?<!\.)"
+    return r"(?<![0-9]\.)"
 
 
 def _is_word_char(char: str) -> bool:

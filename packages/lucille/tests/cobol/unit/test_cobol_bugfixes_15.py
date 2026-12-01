@@ -7,20 +7,30 @@ from lucille.cobol._source_text.normalize import normalize_fixed_format
 from lucille.cobol.analysis.bug_patterns import BugPatternAnalyzer
 from lucille.cobol.analysis.compiler_checks import CompilerCheckAnalyzer
 from lucille.cobol.analysis.lint import LintFinding, parse_suppressions
+from lucille.cobol.analysis.program_flow.models import (
+    FlowEdge,
+    FlowEdgeType,
+    FlowNode,
+    ProgramFlowReport,
+)
 from lucille.cobol.analysis.recursion_risk import RecursionRiskAnalyzer
 from lucille.cobol.generators.data.decoding import decode_field
 from lucille.cobol.generators.data.encoding import Charset, EncodingOptions, Endian
 from lucille.cobol.generators.data.views import PlacedField
-from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+from lucille.cobol.layout.fields import FieldCategory, FieldSpec, flatten_record
 from lucille.cobol.layout.offsets import compute_record_layout
 from lucille.cobol.lexer import CobolLexer, TokenType
+from lucille.cobol.models.ast_base import SourceLocation
 from lucille.cobol.models.statements import ComputeStatement, MoveStatement
 from lucille.cobol.models.walk import own_statements
 from lucille.cobol.preprocess.copy_statement_parser import (
     CopyStatementLexer,
     apply_replacing_clauses,
 )
-from lucille.cobol.preprocess.copybook_expander import _split_open_literal
+from lucille.cobol.preprocess.copybook_expander import (
+    _fit_fixed_format_width,
+    _split_open_literal,
+)
 from lucille.cobol.preprocess.models import ReplacingClause
 
 
@@ -528,3 +538,280 @@ class TestBug15DecodeFieldFixedSizeUsages:
         decoded = decode_field(self._placed("FLOAT-EXTENDED", 16), raw, be)
         assert decoded.value == "0x000102030405060708090A0B0C0D0E0F"
         assert decoded.error is None
+
+
+class TestReviewFix01PerformedHelperTermination:
+    def test_performed_helper_with_stop_run_is_escape(self) -> None:
+        src = _prog(
+            proc=(
+                "       LOOP-A.\n"
+                "           PERFORM HELPER-P\n"
+                "           GO TO LOOP-A.\n"
+                "       HELPER-P.\n"
+                "           STOP RUN.\n"
+            )
+        )
+        res = parse_cobol(src)
+        report = RecursionRiskAnalyzer().analyze(res.ast)
+        goto_risks = [r for r in report.risks if r.mechanism == "GOTO"]
+        assert len(goto_risks) == 1
+        assert goto_risks[0].severity == "MEDIUM"
+        assert goto_risks[0].has_escape is True
+
+    def test_transitive_performed_helper_with_goback_is_escape(self) -> None:
+        src = _prog(
+            proc=(
+                "       LOOP-A.\n"
+                "           PERFORM HELPER-1\n"
+                "           GO TO LOOP-A.\n"
+                "       HELPER-1.\n"
+                "           PERFORM HELPER-2.\n"
+                "       HELPER-2.\n"
+                "           GOBACK.\n"
+            )
+        )
+        res = parse_cobol(src)
+        report = RecursionRiskAnalyzer().analyze(res.ast)
+        goto_risks = [r for r in report.risks if r.mechanism == "GOTO"]
+        assert len(goto_risks) == 1
+        assert goto_risks[0].severity == "MEDIUM"
+        assert goto_risks[0].has_escape is True
+
+    def test_returning_helper_followed_by_stop_run_does_not_escape(self) -> None:
+        src = _prog(
+            proc=(
+                "       LOOP-A.\n"
+                "           PERFORM HELPER-P\n"
+                "           GO TO LOOP-A.\n"
+                "       HELPER-P.\n"
+                "           DISPLAY 'TICK'.\n"
+                "       AFTER-HELPER.\n"
+                "           STOP RUN.\n"
+            )
+        )
+        res = parse_cobol(src)
+        report = RecursionRiskAnalyzer().analyze(res.ast)
+        goto_risks = [r for r in report.risks if r.mechanism == "GOTO"]
+        assert len(goto_risks) == 1
+        assert goto_risks[0].severity == "HIGH"
+        assert goto_risks[0].has_escape is False
+
+    def test_perform_thru_goto_exit_followed_by_stop_run_does_not_escape(self) -> None:
+        src = _prog(
+            ws="       01 WS-FLAG PIC 9 VALUE 0.\n",
+            proc=(
+                "       LOOP-A.\n"
+                "           PERFORM 100-START THRU 100-EXIT\n"
+                "           GO TO LOOP-A.\n"
+                "       100-START.\n"
+                "           IF WS-FLAG = 1\n"
+                "               GO TO 100-EXIT\n"
+                "           END-IF.\n"
+                "       100-EXIT.\n"
+                "           EXIT.\n"
+                "       200-DONE.\n"
+                "           STOP RUN.\n"
+            ),
+        )
+        res = parse_cobol(src)
+        report = RecursionRiskAnalyzer().analyze(res.ast)
+        goto_risks = [r for r in report.risks if r.mechanism == "GOTO"]
+        assert len(goto_risks) == 1
+        assert goto_risks[0].severity == "HIGH"
+        assert goto_risks[0].has_escape is False
+
+
+class TestReviewFix02CycleComponentUnionAllNodes:
+    def test_component_union_independent_of_cycle_rotation(self) -> None:
+        loc = SourceLocation(line=1, column=1)
+        nodes = [
+            FlowNode(name="A", procedure_type="PARAGRAPH", location=loc),
+            FlowNode(name="B", procedure_type="PARAGRAPH", location=loc),
+            FlowNode(name="C", procedure_type="PARAGRAPH", location=loc),
+        ]
+        edges = [
+            FlowEdge(
+                source="A", target="B", edge_type=FlowEdgeType.PERFORM, location=loc
+            ),
+            FlowEdge(source="B", target="A", edge_type=FlowEdgeType.GOTO, location=loc),
+            FlowEdge(source="B", target="C", edge_type=FlowEdgeType.GOTO, location=loc),
+            FlowEdge(source="C", target="B", edge_type=FlowEdgeType.GOTO, location=loc),
+        ]
+        for rotation in (["A", "B"], ["B", "A"]):
+            flow_report = ProgramFlowReport(
+                nodes=nodes,
+                edges=edges,
+                cycle_details=[{"kind": "MIXED", "nodes": rotation}],
+            )
+            risks = RecursionRiskAnalyzer()._perform_goto_risks(flow_report, None)
+            assert len(risks) == 1, rotation
+            assert risks[0].has_escape is False, rotation
+            assert risks[0].severity == "HIGH", rotation
+
+
+class TestReviewFix03UnsignedFixedSizeBinary:
+    def test_parse_layout_and_decode_signed_vs_unsigned_binary(self) -> None:
+        src = _prog(
+            ws=(
+                "       01 REC.\n"
+                "          05 F-LONG-U  USAGE BINARY-LONG UNSIGNED.\n"
+                "          05 F-LONG-S  USAGE BINARY-LONG SIGNED.\n"
+                "          05 F-LONG-D  USAGE BINARY-LONG.\n"
+                "          05 F-CHAR-U  BINARY-CHAR UNSIGNED.\n"
+                "          05 F-SHORT-U BINARY-SHORT UNSIGNED.\n"
+                "          05 F-DBL-U   BINARY-DOUBLE UNSIGNED.\n"
+                "       01 GRP-U USAGE BINARY-LONG UNSIGNED.\n"
+                "          05 F-INH-U.\n"
+            ),
+            proc="           STOP RUN.\n",
+        )
+        res = parse_cobol(src)
+        ws_items = (
+            res.ast.get_division("DATA")
+            .get_section_by_name("WORKING-STORAGE")
+            .data_items
+        )
+        specs = {s.name: s for s in flatten_record(ws_items[0])}
+        assert specs["F-LONG-U"].is_signed is False
+        assert specs["F-LONG-S"].is_signed is True
+        assert specs["F-LONG-D"].is_signed is True
+        assert specs["F-CHAR-U"].is_signed is False
+        assert specs["F-SHORT-U"].is_signed is False
+        assert specs["F-DBL-U"].is_signed is False
+
+        grp_specs = {s.name: s for s in flatten_record(ws_items[1])}
+        assert grp_specs["F-INH-U"].is_signed is False
+
+        be = EncodingOptions(charset=Charset.ASCII, endian=Endian.BIG)
+        assert (
+            decode_field(
+                PlacedField(spec=specs["F-LONG-U"], offset=0), b"\xff\xff\xff\xff", be
+            ).value
+            == "4294967295"
+        )
+        assert (
+            decode_field(
+                PlacedField(spec=specs["F-LONG-S"], offset=0), b"\xff\xff\xff\xff", be
+            ).value
+            == "-1"
+        )
+        assert (
+            decode_field(
+                PlacedField(spec=specs["F-LONG-D"], offset=0), b"\xff\xff\xff\xff", be
+            ).value
+            == "-1"
+        )
+        assert (
+            decode_field(
+                PlacedField(spec=specs["F-CHAR-U"], offset=0), b"\x80", be
+            ).value
+            == "128"
+        )
+        assert (
+            decode_field(
+                PlacedField(spec=specs["F-SHORT-U"], offset=0), b"\xff\xff", be
+            ).value
+            == "65535"
+        )
+        assert (
+            decode_field(
+                PlacedField(spec=specs["F-DBL-U"], offset=0), b"\xff" * 8, be
+            ).value
+            == "18446744073709551615"
+        )
+
+
+class TestReviewFix04UnterminatedLiteralInPseudoText:
+    def test_unterminated_literal_recovers_next_copy(self) -> None:
+        src = "       COPY BAD REPLACING =='oops== BY ==ok==.\n       COPY GOOD.\n"
+        lexer = CopyStatementLexer(src)
+        stmts = lexer.tokenize_copy_statements()
+        assert [s.member_name for s in stmts] == ["GOOD"]
+        assert any("unterminated literal" in w for w in lexer.warnings)
+
+    def test_unterminated_literal_in_replace_operand_recovers_next_copy(self) -> None:
+        src = "       COPY BAD REPLACING ==A== BY =='oops==.\n       COPY GOOD.\n"
+        lexer = CopyStatementLexer(src)
+        stmts = lexer.tokenize_copy_statements()
+        assert [s.member_name for s in stmts] == ["GOOD"]
+        assert any("unterminated literal" in w for w in lexer.warnings)
+
+    def test_multiline_pseudo_text_with_balanced_quotes_still_works(self) -> None:
+        src = (
+            "       COPY GOOD REPLACING ==LINE-1\n"
+            "           '== OK =='\n"
+            "           LINE-2== BY ==REPL==.\n"
+        )
+        lexer = CopyStatementLexer(src)
+        stmts = lexer.tokenize_copy_statements()
+        assert lexer.warnings == []
+        assert len(stmts) == 1
+        assert stmts[0].member_name == "GOOD"
+        assert stmts[0].replacing_clauses is not None
+        assert "'== OK =='" in stmts[0].replacing_clauses[0].find_text
+
+
+class TestReviewFix05LeadingNumericDecimalBoundary:
+    def test_leading_digit_does_not_match_after_leading_decimal(self) -> None:
+        clauses = [ReplacingClause(find_text="5", replace_text="6", mode="LEADING")]
+        content = "       MOVE .5 TO A. MOVE 1.5 TO B. MOVE 5. TO C. MOVE 55 TO D."
+        result = apply_replacing_clauses(content, clauses)
+        assert (
+            result == "       MOVE .5 TO A. MOVE 1.5 TO B. MOVE 6. TO C. MOVE 65 TO D."
+        )
+
+    def test_all_and_trailing_digit_do_not_match_after_leading_decimal(self) -> None:
+        all_clause = [ReplacingClause(find_text="5", replace_text="6", mode="ALL")]
+        assert (
+            apply_replacing_clauses(
+                "       MOVE .5 TO A. MOVE 1.5 TO B. MOVE 5.", all_clause
+            )
+            == "       MOVE .5 TO A. MOVE 1.5 TO B. MOVE 6."
+        )
+        trail_clause = [
+            ReplacingClause(find_text="5", replace_text="6", mode="TRAILING")
+        ]
+        assert (
+            apply_replacing_clauses(
+                "       MOVE .5 TO A. MOVE 1.5 TO B. MOVE 15 TO C.", trail_clause
+            )
+            == "       MOVE .5 TO A. MOVE 1.5 TO B. MOVE 16 TO C."
+        )
+
+
+class TestReviewFix06BlankBreaksAfterResumedLiteralCloses:
+    def test_resumed_pair_continuation_wraps_trailing_clauses_within_72_cols(
+        self,
+    ) -> None:
+        prefix = "       05 X PIC X(60) VALUE '"
+        body_len = 71 - len(prefix)
+        tail_clauses = (
+            "''B' OCCURS 10 TIMES INDEXED BY IDX-ONE IDX-TWO IDX-THREE IDX-FOUR."
+        )
+        line = prefix + ("A" * body_len) + tail_clauses
+        assert line[71] == "'" and line[72] == "'"
+
+        fitted = _fit_fixed_format_width(line)
+        assert all(len(part) <= 72 for part in fitted), fitted
+        assert len(fitted) >= 3
+        normalized = normalize_fixed_format("\n".join(fitted))
+        assert ("'" + ("A" * body_len) + "''B'") in normalized
+        assert (
+            "OCCURS 10 TIMES INDEXED BY IDX-ONE IDX-TWO IDX-THREE IDX-FOUR."
+            in " ".join(normalized.split())
+        )
+
+    def test_resumed_pair_still_open_at_col_72_splits_again_without_breaking_inside(
+        self,
+    ) -> None:
+        prefix = "       05 X PIC X(120) VALUE '"
+        body_len = 71 - len(prefix)
+        # Literal remains open past col 72 on the continuation line with spaces inside
+        inner_after = "''HELLO WORLD " + ("B" * 55) + "'."
+        line = prefix + ("A" * body_len) + inner_after
+        assert line[71] == "'" and line[72] == "'"
+
+        fitted = _fit_fixed_format_width(line)
+        assert all(len(part) <= 72 for part in fitted), fitted
+        normalized = normalize_fixed_format("\n".join(fitted))
+        assert ("'" + ("A" * body_len) + inner_after) in normalized

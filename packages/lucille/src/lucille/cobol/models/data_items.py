@@ -893,6 +893,9 @@ class CobolDataItem(ASTNode):
         #: ``set_object_reference``); False when ``usage`` is the DISPLAY
         #: default or was inherited from an enclosing group's USAGE.
         self.usage_explicit: bool = False
+        #: True when ``USAGE BINARY-CHAR/SHORT/LONG/DOUBLE UNSIGNED`` was
+        #: declared; COBOL 2002 fixed-size binary usages default to SIGNED.
+        self.usage_unsigned: bool = False
         self.value_clause: str | None = None
         self.occurs_clause: OccursClause | None = None
         self.redefines: str | None = None

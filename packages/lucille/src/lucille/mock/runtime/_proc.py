@@ -30,6 +30,11 @@ _TASKKILL_TIMEOUT = 10
 #: timeout, enough to take the runner down), 2026-11-05.
 STDOUT_CAPTURE_BYTES = 64 * 1024 * 1024
 MARKER_CAPTURE_BYTES = 16 * 1024 * 1024
+#: Bytes of multi-line FAIL/RECORD value continuations kept past the stdout
+#: cap, tracked separately from `MARKER_CAPTURE_BYTES` so a long continuation
+#: cannot exhaust the control-marker budget and drop `VALUE-END`, `CASE END`,
+#: or `SUMMARY`.
+CONTINUATION_CAPTURE_BYTES = 16 * 1024 * 1024
 #: Bytes of stderr kept (a DISPLAY UPON SYSERR loop); the rest is dropped.
 STDERR_CAPTURE_BYTES = 4 * 1024 * 1024
 _MARKER = b"__LUCILLE__ "
@@ -47,13 +52,23 @@ def _is_value_marker(marker_line: bytes) -> bool:
 class _CappedStdout:
     """A test binary's stdout as `parse_stdout` needs it, in bounded
     memory: everything up to `limit` bytes, then only the marker lines
-    (and multi-line FAIL/RECORD continuations up to VALUE-END)."""
+    (and multi-line FAIL/RECORD continuations up to VALUE-END, under a
+    separate `continuation_limit` budget)."""
 
-    def __init__(self, limit: int, marker_limit: int) -> None:
+    def __init__(
+        self,
+        limit: int,
+        marker_limit: int,
+        continuation_limit: int | None = None,
+    ) -> None:
         self.limit = limit
         self.marker_limit = marker_limit
+        self.continuation_limit = (
+            marker_limit if continuation_limit is None else continuation_limit
+        )
         self.kept = bytearray()
         self.markers_kept = 0
+        self.continuations_kept = 0
         self.dropped = 0
         self._partial = b""
         self._overflowing = False
@@ -74,11 +89,16 @@ class _CappedStdout:
             search_end = tail_start
         last_marker = self.kept.rfind(_MARKER, 0, search_end)
         if last_marker >= 0:
-            end_nl = self.kept.find(b"\n", last_marker, search_end)
+            # Classify the FIRST marker on that physical line to match
+            # `parse_stdout`: a RECORD/FAIL value may itself contain an
+            # embedded `__LUCILLE__ ` literal.
+            line_start = self.kept.rfind(b"\n", 0, last_marker) + 1
+            first_marker = self.kept.find(_MARKER, line_start, search_end)
+            end_nl = self.kept.find(b"\n", first_marker, search_end)
             marker_line = bytes(
-                self.kept[last_marker:end_nl]
+                self.kept[first_marker:end_nl]
                 if end_nl >= 0
-                else self.kept[last_marker:search_end]
+                else self.kept[first_marker:search_end]
             )
             self._in_value = _is_value_marker(marker_line)
 
@@ -116,12 +136,17 @@ class _CappedStdout:
                 if marker_part.startswith(b"__LUCILLE__ VALUE-END")
                 else _is_value_marker(marker_part)
             )
-            keep = True
-        else:
-            keep = self._in_value
-        if keep and self.markers_kept + len(line) <= self.marker_limit:
-            self.kept += line
-            self.markers_kept += len(line)
+            if self.markers_kept + len(line) <= self.marker_limit:
+                self.kept += line
+                self.markers_kept += len(line)
+            else:
+                self.dropped += len(line)
+        elif self._in_value:
+            if self.continuations_kept + len(line) <= self.continuation_limit:
+                self.kept += line
+                self.continuations_kept += len(line)
+            else:
+                self.dropped += len(line)
         else:
             self.dropped += len(line)
 
@@ -216,7 +241,9 @@ def _run_capped(
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
-    stdout = _CappedStdout(STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES)
+    stdout = _CappedStdout(
+        STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES, CONTINUATION_CAPTURE_BYTES
+    )
     stderr = bytearray()
 
     def keep_stderr(chunk: bytes) -> None:

@@ -664,6 +664,7 @@ class DataItemClauseParser:
                     "SIGNED",
                     "UNSIGNED",
                 ):
+                    data_item.usage_unsigned = (nxt.value or "").upper() == "UNSIGNED"
                     token_stream.consume()
             if not is_known_usage(usage):
                 self._warn_unknown_usage(token, usage)
@@ -722,7 +723,7 @@ class DataItemClauseParser:
         if self._at_object_reference(token_stream):
             self._parse_object_reference(token_stream, data_item)
         else:
-            usage = self.parse_usage_clause(token_stream)
+            usage = self.parse_usage_clause(token_stream, data_item=data_item)
             if usage:
                 data_item.set_usage(usage)
 
@@ -833,6 +834,7 @@ class DataItemClauseParser:
         # ``BINARY-LONG [SIGNED|UNSIGNED]`` written without the USAGE
         # keyword: the sign does not change the width (#524).
         if (data_item.usage or "").upper().startswith("BINARY-"):
+            data_item.usage_unsigned = (token.value or "").upper() == "UNSIGNED"
             token_stream.consume()
         else:
             self._clause_unknown(token_stream, token, data_item, location, report_group)
@@ -2173,7 +2175,24 @@ class DataItemClauseParser:
 
         return None
 
-    def parse_usage_clause(self, token_stream: ITokenStream) -> str | None:
+    def _consume_binary_sign(
+        self,
+        token_stream: ITokenStream,
+        data_item: CobolDataItem | None,
+    ) -> None:
+        """Consume optional ``SIGNED`` / ``UNSIGNED`` after ``BINARY-*``."""
+        self._skip_newlines(token_stream)
+        nxt = token_stream.peek()
+        if nxt is not None and (nxt.value or "").upper() in ("SIGNED", "UNSIGNED"):
+            if data_item is not None:
+                data_item.usage_unsigned = (nxt.value or "").upper() == "UNSIGNED"
+            token_stream.consume()
+
+    def parse_usage_clause(
+        self,
+        token_stream: ITokenStream,
+        data_item: CobolDataItem | None = None,
+    ) -> str | None:
         """Parse USAGE clause value.
 
         Returns the usage type (e.g., COMP-3, COMP-5, DISPLAY, DISPLAY-1).
@@ -2215,14 +2234,8 @@ class DataItemClauseParser:
             token_stream.consume()
             if usage in FIXED_SIZE_USAGES and usage.startswith("BINARY-"):
                 # ``BINARY-LONG [SIGNED|UNSIGNED]``: the sign does not
-                # change the width.
-                self._skip_newlines(token_stream)
-                nxt = token_stream.peek()
-                if nxt is not None and (nxt.value or "").upper() in (
-                    "SIGNED",
-                    "UNSIGNED",
-                ):
-                    token_stream.consume()
+                # change the width, but UNSIGNED flips signedness.
+                self._consume_binary_sign(token_stream, data_item)
             elif not is_known_usage(usage):
                 # A word nothing here can size (``USAGE IS COMPX``, a vendor
                 # extension): say so instead of storing it silently (#524).

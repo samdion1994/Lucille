@@ -457,7 +457,14 @@ def _blank_runs_outside_literals(line: str, start: int) -> list[tuple[int, int]]
     return runs
 
 
-def _rightmost_safe_blank(line: str, start: int, after: int, limit: int) -> int | None:
+def _rightmost_safe_blank(
+    line: str,
+    start: int,
+    after: int,
+    limit: int,
+    *,
+    resumed_pair: bool = False,
+) -> int | None:
     """Rightmost blank index in ``(after, limit]`` outside any quoted literal.
 
     Same quote-state tracking as :func:`_blank_runs_outside_literals`, but
@@ -467,10 +474,22 @@ def _rightmost_safe_blank(line: str, start: int, after: int, limit: int) -> int 
     :func:`_fit_fixed_format_width` linear -- each iteration scans at most
     ``limit`` characters of the (possibly much longer) remaining tail
     instead of all of it.
+
+    When *resumed_pair* is True, *line* is a ``-`` continuation record whose
+    Area-B resumption quote at ``len(_LITERAL_CONTINUATION_PREFIX)`` is
+    immediately followed by the twin quote of a doubled-quote escape split
+    across column 72. Scanning starts right after that consumed pair with
+    the literal still open, so blanks remain protected until the literal
+    closes and become eligible break points once it does.
     """
     best: int | None = None
-    quote: str | None = None
-    i = start
+    if resumed_pair:
+        prefix_end = len(_LITERAL_CONTINUATION_PREFIX)
+        quote: str | None = line[prefix_end]
+        i = prefix_end + 2
+    else:
+        quote = None
+        i = start
     n = min(len(line), limit + 1)
     while i < n:
         ch = line[i]
@@ -562,12 +581,12 @@ def _fit_fixed_format_width(line: str) -> list[str]:
         # left a token ending exactly at column 72 unsplittable, silently
         # dropping its tail past the slice -- the very defect this helper
         # exists to prevent.
-        break_at = (
-            None
-            if resumed_pair
-            else _rightmost_safe_blank(
-                stripped, _CONTENT_START_IDX, content_start, _CODE_AREA_WIDTH
-            )
+        break_at = _rightmost_safe_blank(
+            stripped,
+            _CONTENT_START_IDX,
+            content_start,
+            _CODE_AREA_WIDTH,
+            resumed_pair=resumed_pair,
         )
         literal_split = _split_open_literal(
             stripped, content_start, resumed_pair=resumed_pair

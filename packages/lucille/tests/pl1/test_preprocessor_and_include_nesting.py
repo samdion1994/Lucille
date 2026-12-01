@@ -100,3 +100,123 @@ END MAIN;
         assert [ctx.type for ctx in by_target["THEN_SUB"].nesting] == ["IF"]
         assert [ctx.type for ctx in by_target["ELSE_SUB"].nesting] == ["ELSE"]
         assert [ctx.type for ctx in by_target["AFTER_IF"].nesting] == []
+
+
+class TestRuntimeIfAcrossPreprocessorAlternatives:
+    """Runtime IF/ELSE state is preserved across %IF/%THEN/%ELSE branches."""
+
+    def test_runtime_if_else_with_percent_if_else_alternatives(self) -> None:
+        source = """\
+MAIN: PROC OPTIONS(MAIN);
+  IF X THEN
+    %IF DEBUG %THEN CALL A;
+    %ELSE CALL B;
+  ELSE CALL C;
+  CALL AFTER;
+END MAIN;
+"""
+        program = PL1Parser().parse(source).ast
+        assert program is not None
+        by_target = {c.target: c for c in program.calls}
+        assert [(ctx.type, ctx.condition) for ctx in by_target["A"].nesting] == [
+            ("IF", "X")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["B"].nesting] == [
+            ("IF", "X")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["C"].nesting] == [
+            ("ELSE", "NOT (X)")
+        ]
+        assert by_target["AFTER"].nesting == []
+
+    def test_sequential_statement_still_closes_single_statement_if(self) -> None:
+        source = """\
+MAIN: PROC OPTIONS(MAIN);
+  IF X THEN
+    %IF DEBUG %THEN CALL A;
+    %ELSE CALL B;
+  CALL AFTER;
+END MAIN;
+"""
+        program = PL1Parser().parse(source).ast
+        assert program is not None
+        by_target = {c.target: c for c in program.calls}
+        assert [(ctx.type, ctx.condition) for ctx in by_target["A"].nesting] == [
+            ("IF", "X")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["B"].nesting] == [
+            ("IF", "X")
+        ]
+        assert by_target["AFTER"].nesting == []
+
+    def test_runtime_if_else_with_percent_do_end_alternatives(self) -> None:
+        source = """\
+MAIN: PROC OPTIONS(MAIN);
+  IF X THEN
+    %IF DEBUG %THEN %DO;
+      CALL A;
+    %END;
+    %ELSE %DO;
+      CALL B;
+    %END;
+  ELSE CALL C;
+END MAIN;
+"""
+        program = PL1Parser().parse(source).ast
+        assert program is not None
+        by_target = {c.target: c for c in program.calls}
+        assert [(ctx.type, ctx.condition) for ctx in by_target["A"].nesting] == [
+            ("IF", "X")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["B"].nesting] == [
+            ("IF", "X")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["C"].nesting] == [
+            ("ELSE", "NOT (X)")
+        ]
+
+    def test_runtime_if_else_with_chained_percent_else_if(self) -> None:
+        source = """\
+MAIN: PROC OPTIONS(MAIN);
+  IF X THEN
+    %IF MODE = 1 %THEN CALL A;
+    %ELSE %IF MODE = 2 %THEN CALL B;
+    %ELSE CALL C;
+  ELSE CALL D;
+END MAIN;
+"""
+        program = PL1Parser().parse(source).ast
+        assert program is not None
+        by_target = {c.target: c for c in program.calls}
+        for name in ("A", "B", "C"):
+            assert [(ctx.type, ctx.condition) for ctx in by_target[name].nesting] == [
+                ("IF", "X")
+            ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["D"].nesting] == [
+            ("ELSE", "NOT (X)")
+        ]
+
+    def test_runtime_else_with_percent_if_else_alternatives(self) -> None:
+        source = """\
+MAIN: PROC OPTIONS(MAIN);
+  IF X THEN
+    CALL A;
+  ELSE
+    %IF DEBUG %THEN CALL B;
+    %ELSE CALL C;
+  CALL AFTER;
+END MAIN;
+"""
+        program = PL1Parser().parse(source).ast
+        assert program is not None
+        by_target = {c.target: c for c in program.calls}
+        assert [(ctx.type, ctx.condition) for ctx in by_target["A"].nesting] == [
+            ("IF", "X")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["B"].nesting] == [
+            ("ELSE", "NOT (X)")
+        ]
+        assert [(ctx.type, ctx.condition) for ctx in by_target["C"].nesting] == [
+            ("ELSE", "NOT (X)")
+        ]
+        assert by_target["AFTER"].nesting == []
