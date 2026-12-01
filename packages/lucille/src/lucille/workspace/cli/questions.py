@@ -38,6 +38,7 @@ from lucille.cobol.api import cli_fail as _fail
 from lucille.cobol.api import json_out as _json_out
 from lucille.cobol.api import main as cobol_main
 from lucille.cobol.api import text_out as _text_out
+from lucille.cobol.api import widening_text as _widening_text
 
 #: The subcommands this module adds, each with the MCP tool it runs. The
 #: ``lucille.toml`` merge treats them as whole-workspace commands: the
@@ -611,9 +612,13 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         "field, directly or through nested copybooks. A field a COPY ... "
         "REPLACING renames is found under its member spelling (:P:-AMT) or "
         "any program's (CURR-AMT). With --to PIC: what breaks at that new "
-        "size instead (every receiver that truncates the new value, and "
-        "every record, file, dataset, CALL and REDEFINES whose layout must "
-        "change with it), over the COBOL under --root.",
+        "size instead, before any edit: a summary first (programs to change, "
+        "programs to recompile, records and files that change size, jobs to "
+        "rerun, .cut test suites to rerun), then every receiver that "
+        "truncates the new value and every record, file, dataset, CALL and "
+        "REDEFINES whose layout must change with it, each told once, over "
+        "the COBOL under --root. The copybook folders, the job folders and "
+        "the PROC library under --root are found without a flag.",
         [
             "lu cobol analyze change-scope CUST-BAL --root .",
             "lu cobol analyze change-scope ':P:-AMT' --copybook-path copy",
@@ -659,7 +664,8 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         default=[],
         metavar="PATH",
         help="With --to: JCL file or folder whose DD statements bind programs "
-        "to datasets, so the change is followed through them (repeatable)",
+        "to datasets, so the change is followed through them (repeatable; "
+        "default: the folders of job members under --root)",
     )
     p.add_argument(
         "--proc-path",
@@ -667,42 +673,107 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         default=[],
         metavar="DIR",
         help="With --to: folder of cataloged PROCs, to expand EXEC PROC= "
-        "steps in --jcl (repeatable)",
+        "steps in --jcl (repeatable; default: the PROC library under --root)",
     )
     _add_workspace_args(p)
     p.set_defaults(func=_cmd_change_scope, limit=None)
 
 
-def _widen_argv(args: argparse.Namespace) -> list[str]:
-    """``lu cobol check widen``'s words for ``change-scope FIELD --to PIC``."""
+def _widen_copybook_dirs(args: argparse.Namespace, root: Path) -> list[str]:
+    """The copybook folders a ``--to`` run is given: the ones typed, else
+    (when no config names any) the ones found under ``--root``, as the plain
+    form finds them. A config's own folders reach the check by themselves."""
+    if args.copybook_path:
+        return list(args.copybook_path)
+    config: ProjectConfig = getattr(args, "_project_config", None) or ProjectConfig()
+    if getattr(args, "_config_explicit", False) or config.copybook_path:
+        return []
+    return list(_config_for(args, root).copybook_path)
+
+
+def _widen_jcl(args: argparse.Namespace, root: Path) -> tuple[list[str], list[str]]:
+    """``(--jcl, --proc-path)`` for a ``--to`` run: what was typed, else the
+    folders of job members and the PROC library found under ``--root``, so
+    the datasets and jobs are followed without a flag."""
+    if args.jcl or args.proc_path:
+        return list(args.jcl), list(args.proc_path)
+    from .ask import Checkout
+
+    checkout = Checkout(discover_layout(str(root)))
+    base = checkout.proc_base()
+    return (
+        [str(root / d) for d in checkout.job_dirs()],
+        [str(root / base)] if base else [],
+    )
+
+
+def _widen_argv(args: argparse.Namespace, result: str) -> list[str]:
+    """``lu cobol check widen``'s words for ``change-scope FIELD --to PIC``,
+    its JSON answer written to the file *result*."""
+    root = Path(args.root).resolve()
     argv = ["check", "widen", args.field, args.root, "--to", args.to]
     if args.program:
         argv += ["--program", args.program]
-    for directory in args.copybook_path:
+    for directory in _widen_copybook_dirs(args, root):
         argv += ["--copybook-path", directory]
     if args.workers is not None:
         argv += ["--workers", str(args.workers)]
     if args.usage:
         argv += ["--usage", args.usage]
-    for flag, values in (("--jcl", args.jcl), ("--proc-path", args.proc_path)):
+    jcl, procs = _widen_jcl(args, root) if root.is_dir() else ([], [])
+    for flag, values in (("--jcl", jcl), ("--proc-path", procs)):
         for value in values:
             argv += [flag, value]
+    return [*argv, "--json", "--output", result]
+
+
+def _tests_for(programs: list[str], root: Path) -> list[str]:
+    """The ``.cut`` suites under *root* that test one of *programs* (a suite
+    is named after its program: ``PAYROLL.cut``, ``PAYROLL.errors.cut``)."""
+    # Imported here: the scanner loads every language's parser.
+    from lucille.scan.api import find_suites
+
+    wanted = {name.upper() for name in programs}
+    return [
+        suite.relative_to(root).as_posix()
+        for suite in find_suites(root)
+        if suite.name.split(".", 1)[0].upper() in wanted
+    ]
+
+
+def _widen(args: argparse.Namespace) -> int:
+    """Run the ``--to`` check and print its answer with the tests to rerun
+    added to the summary; the check's exit status."""
+    import json
+    import tempfile
+
+    root = Path(args.root).resolve()
+    with tempfile.TemporaryDirectory(prefix="lucille-widen-") as scratch:
+        result = Path(scratch, "widen.json")
+        try:
+            status = cobol_main(_widen_argv(args, str(result)))
+        except SystemExit as exc:
+            status = exc.code if isinstance(exc.code, int) else 1
+        if not result.is_file():
+            return status
+        data = json.loads(result.read_text("utf-8"))
+    if data.get("impact"):
+        data["impact"]["tests"] = _tests_for(data["impact"]["recompile"], root)
     if getattr(args, "output_format", "text") == "json":
-        argv.append("--json")
+        _json_out(data, args.compact, args.output)
     else:
-        argv += ["--format", "text"]
-    if args.compact:
-        argv.append("--compact")
-    if args.output:
-        argv += ["--output", args.output]
-    return argv
+        text = _widening_text(data)
+        if data.get("problems"):
+            text += "Problems:\n" + "".join(f"  - {p}\n" for p in data["problems"])
+        _text_out(text, args.output)
+    return status
 
 
 def _cmd_change_scope(args: argparse.Namespace) -> None:
     if args.to is not None:
         if args.copybook:
             _fail("--copybook does not go with --to")
-        sys.exit(cobol_main(_widen_argv(args)))
+        sys.exit(_widen(args))
     if args.usage or args.jcl or args.proc_path:
         _fail("--usage, --jcl and --proc-path go with --to")
     _run(

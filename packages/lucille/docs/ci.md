@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # needed for new-code / changed-since diffing
-      - uses: Landparty/lucille/actions/cobol-lint@main
+      - uses: samdion1994/Lucille/actions/cobol-lint@main
         with:
           copybook-path: copybooks
           fail-on: error
@@ -72,7 +72,7 @@ jobs:
 By default (`scope: auto`), pull requests are gated on **new code only** (lines added or edited in the PR, plus programs that `COPY` a changed copybook). To gate specific rules or upload SARIF to GitHub code scanning:
 
 ```yaml
-      - uses: Landparty/lucille/actions/cobol-lint@main
+      - uses: samdion1994/Lucille/actions/cobol-lint@main
         with:
           rules: recursion-check, dead-code, move-type-check, call-check
           scope: new
@@ -103,7 +103,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Landparty/lucille/actions/jcl-lint@main
+      - uses: samdion1994/Lucille/actions/jcl-lint@main
         with:
           paths: jcl
           glob: "**/*.jcl"
@@ -185,7 +185,7 @@ Lucille provides pre-commit hooks in [`.pre-commit-hooks.yaml`](../../../.pre-co
 
 ```yaml
 repos:
-  - repo: https://github.com/Landparty/lucille
+  - repo: https://github.com/samdion1994/Lucille
     rev: v1.0.0 # replace with the release tag you want
     hooks:
       - id: cobol-lint          # lints staged COBOL programs

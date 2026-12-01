@@ -64,6 +64,7 @@ from .field_lineage import (
 )
 from .lineage_graph import (
     _DUP_SUFFIX_RE,
+    DatasetBinding,
     Hop,
     ImpactHit,
     LineageGraph,
@@ -320,6 +321,9 @@ class WideningReport:
     unchecked: list[str] = dataclasses.field(default_factory=list)
     caveats: list[str] = dataclasses.field(default_factory=list)
     start_found: bool = True
+    #: The short answer (:func:`impact_summary`): programs to change and to
+    #: recompile, records and files that resize, jobs to rerun.
+    impact: dict[str, Any] = dataclasses.field(default_factory=dict)
 
     def worst_severity(self) -> str | None:
         for severity in SEVERITIES:
@@ -342,37 +346,177 @@ class WideningReport:
             "starts": self.starts,
             "programs": self.programs,
             "summary": {"findings": len(self.findings), **counts},
+            "impact": dict(self.impact),
             "findings": [f.to_dict() for f in self.findings],
             "unchecked": list(self.unchecked),
             "caveats": list(self.caveats),
         }
 
     def to_text(self) -> str:
-        lines = [f"{self.field} -> PIC {self.new_picture}"]
-        for start in self.starts:
-            lines.append(
-                f"  {start['program']}:{start['qualified_name']}  "
-                f"PIC {start['old_picture']} ({start['old_bytes']} bytes) -> "
-                f"PIC {start['new_picture']} ({start['new_bytes']} bytes)"
-            )
-        if not self.start_found:
-            lines.append("  no such field in any report")
-        if not self.findings:
-            lines.append("No findings.")
-        for finding in self.findings:
-            where = f"{finding.program}:" if finding.program else ""
-            at = f" (line {finding.line})" if finding.line else ""
-            tag = " [pre-existing]" if finding.pre_existing else ""
-            lines.append(
-                f"{finding.severity.upper():7} {finding.kind:12} "
-                f"{where}{finding.field}{at}{tag}"
-            )
-            lines.append(f"        {finding.message}")
-        if self.unchecked:
-            lines.append("Unchecked:")
-            lines += [f"  - {u}" for u in self.unchecked]
-        lines.extend(caveats_text(self.caveats))
-        return "\n".join(lines) + "\n"
+        return widening_text(self.to_dict())
+
+
+def _named(names: Sequence[str], limit: int = 20) -> str:
+    """`` (n): A, B, ...`` for a list a summary line names."""
+    shown = ", ".join(names[:limit])
+    more = f", and {len(names) - limit} more" if len(names) > limit else ""
+    return f" ({len(names)}): {shown}{more}" if names else ": none"
+
+
+def _summary_lines(impact: dict[str, Any]) -> list[str]:
+    """The ``Summary:`` block of :func:`widening_text`."""
+    lines = [
+        "Summary:",
+        f"  programs to change{_named(impact.get('change') or [])}",
+        f"  programs to recompile{_named(impact.get('recompile') or [])}",
+    ]
+    for record in impact.get("records") or []:
+        lines.append(
+            f"  record {record['record']}: {record['old_bytes']} -> "
+            f"{record['new_bytes']} bytes in {len(record['programs'])} program(s)"
+        )
+    for file in impact.get("files") or []:
+        datasets = ", ".join(file["datasets"])
+        lines.append(
+            f"  file {file['program']} DD {file['ddname']}: record length changes"
+            + (f" ({datasets})" if datasets else "")
+        )
+    jobs = impact.get("jobs")
+    if jobs is None:
+        lines.append("  jobs to rerun: not checked (no JCL was given: --jcl)")
+    else:
+        lines.append(f"  jobs to rerun{_named(jobs)}")
+    if "tests" in impact:
+        lines.append(f"  tests to rerun{_named(impact['tests'])}")
+    return lines
+
+
+def _start_lines(starts: Sequence[dict[str, Any]]) -> list[str]:
+    """One line per changed declaration; the programs that share one (the
+    same copybook) are named on it."""
+    groups: dict[tuple[Any, ...], list[str]] = {}
+    for start in starts:
+        key = (
+            start["qualified_name"],
+            start["old_picture"],
+            start["old_bytes"],
+            start["new_picture"],
+            start["new_bytes"],
+        )
+        groups.setdefault(key, []).append(str(start["program"]))
+    lines = []
+    for (qname, old, old_bytes, new, new_bytes), programs in groups.items():
+        change = f"PIC {old} ({old_bytes} bytes) -> PIC {new} ({new_bytes} bytes)"
+        if len(programs) == 1:
+            lines.append(f"  {programs[0]}:{qname}  {change}")
+        else:
+            lines.append(f"  {qname}  {change} in {len(programs)} programs")
+    return lines
+
+
+def _finding_lines(findings: Sequence[dict[str, Any]]) -> list[str]:
+    """Two lines per finding; findings that differ only in the program are
+    told once, with the programs named."""
+    groups: dict[tuple[Any, ...], list[str]] = {}
+    for finding in findings:
+        key = (
+            finding["severity"],
+            finding["kind"],
+            finding["field"],
+            finding.get("line") or 0,
+            bool(finding.get("pre_existing")),
+            finding["message"],
+        )
+        groups.setdefault(key, []).append(str(finding.get("program") or ""))
+    lines = []
+    for (severity, kind, name, line, pre_existing, message), programs in groups.items():
+        at = f" (line {line})" if line else ""
+        tag = " [pre-existing]" if pre_existing else ""
+        if len(programs) > 1:
+            where = f"  in {len(programs)} programs: {', '.join(programs)}"
+            lines.append(f"{severity.upper():7} {kind:12} {name}{at}{tag}{where}")
+        else:
+            where = f"{programs[0]}:" if programs[0] else ""
+            lines.append(f"{severity.upper():7} {kind:12} {where}{name}{at}{tag}")
+        lines.append(f"        {message}")
+    return lines
+
+
+def widening_text(data: dict[str, Any]) -> str:
+    """The text form of a :meth:`WideningReport.to_dict`: the summary first,
+    then each finding once."""
+    lines = [f"{data['field']} -> PIC {data['new_picture']}"]
+    lines += _start_lines(data.get("starts") or [])
+    if not data.get("start_found", True):
+        lines.append("  no such field in any report")
+    if data.get("impact"):
+        lines += _summary_lines(data["impact"])
+    findings = data.get("findings") or []
+    if not findings:
+        lines.append("No findings.")
+    lines += _finding_lines(findings)
+    if data.get("unchecked"):
+        lines.append("Unchecked:")
+        lines += [f"  - {u}" for u in data["unchecked"]]
+    lines.extend(caveats_text(data.get("caveats") or []))
+    return "\n".join(lines) + "\n"
+
+
+def impact_summary(
+    report: WideningReport,
+    records: dict[tuple[str, int, int], set[str]],
+    bindings: Sequence[DatasetBinding],
+) -> dict[str, Any]:
+    """The short answer to "what does this change touch": the programs whose
+    code must change (a finding the change causes, above info), those to
+    recompile (they declare the field, or must change), each record that
+    changes size, each file whose record length changes, and the jobs
+    running a program to recompile (``None`` when no JCL bound any)."""
+    change = sorted(
+        {
+            f.program
+            for f in report.findings
+            if f.program and not f.pre_existing and f.severity != "info"
+        }
+    )
+    recompile = sorted({str(s["program"]) for s in report.starts} | set(change))
+    files = []
+    for finding in report.findings:
+        if not finding.field.startswith("file:") or not finding.program:
+            continue
+        ddname = finding.field[len("file:") :]
+        files.append(
+            {
+                "program": finding.program,
+                "ddname": ddname,
+                "datasets": sorted(
+                    {
+                        normalize_dataset(b.dataset, b.job)
+                        for b in bindings
+                        if b.program.upper() == finding.program
+                        and b.ddname.upper() == ddname
+                    }
+                ),
+            }
+        )
+    jobs = sorted(
+        {b.job.upper() for b in bindings if b.job and b.program.upper() in recompile}
+    )
+    return {
+        "change": change,
+        "recompile": recompile,
+        "records": [
+            {
+                "record": record,
+                "old_bytes": old,
+                "new_bytes": new,
+                "programs": sorted(programs),
+            }
+            for (record, old, new), programs in sorted(records.items())
+        ],
+        "files": files,
+        "jobs": jobs if bindings else None,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -485,6 +629,7 @@ class FieldWideningAnalyzer:
             report.caveats.append(f"{field_name.upper()}: no such field in any report")
             return report
         seen: set[tuple[str | None, str, str, int]] = set()
+        records: dict[tuple[str, int, int], set[str]] = {}
         for prog in sorted(matched):
             for qname in sorted(set(matched[prog])):
                 start = self._start(prog, qname, picture, new_usage, report)
@@ -504,6 +649,8 @@ class FieldWideningAnalyzer:
                         "new_bytes": start.new_bytes,
                     }
                 )
+                if start.delta:
+                    records.setdefault(self._record_size(start), set()).add(prog)
                 for finding in self._check(start, depth, report):
                     key = (
                         finding.program,
@@ -530,7 +677,15 @@ class FieldWideningAnalyzer:
             )
         )
         report.unchecked = sorted(set(report.unchecked))
+        report.impact = impact_summary(report, records, self.graph.bindings)
         return report
+
+    def _record_size(self, start: _Start) -> tuple[str, int, int]:
+        """The start's record, its length today and after the change."""
+        items = self._items[start.program]
+        record = str(start.item.get("record") or start.qname).upper()
+        old_len = int(items.get(record, {}).get("length") or 0)
+        return record, old_len, old_len + start.delta * self._occurrences(start, items)
 
     def _start(
         self,
@@ -843,10 +998,7 @@ class FieldWideningAnalyzer:
         found: list[WideningFinding] = []
         program, items = start.program, self._items[start.program]
         data = self.graph.reports[program]
-        record = str(start.item.get("record") or start.qname).upper()
-        record_item = items.get(record, {})
-        old_len = int(record_item.get("length") or 0)
-        new_len = old_len + start.delta * self._occurrences(start, items)
+        record, old_len, new_len = self._record_size(start)
         grow = "grows" if start.delta > 0 else "shrinks"
         size = f"{record} {grow} from {old_len} to {new_len} bytes"
         offset = start.item.get("offset")

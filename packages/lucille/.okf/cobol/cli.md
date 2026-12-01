@@ -109,7 +109,8 @@ spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol check widen`,
 `lu jcl analyze`, `lu ask`), never cobol's own command names, since agents
 copy the line (`lu init` puts the same table in AGENTS.md); it names `lu
 metrics NAME` (the scan's stored summary, size, risk and reach) as the
-thing to read before the source;
+thing to read before the source, and `lu testdata` (input files for the
+batch programs, to upload to z/OS; `.okf/workspace/index.md`);
 `test_question_command_tables.py` runs every one under `lu`. `cli/entry.py`
 also prints `_help.ANALYZE_COMMON_QUESTIONS` (a compact 6-line "Most common
 questions" routing header highlighting `reach --dataset`, `change-scope`,
@@ -720,7 +721,8 @@ through the `csv` module so quoted cells round-trip.
   `--include-filler`/`--max-occurs` never look silently ignored. Anything not
   modelled (SYNC alignment, IEEE-vs-hex float, ODO at maximum under `fixed`)
   goes to stderr for `record` and the header for `hex` — never swallowed.
-* `--charset ebcdic` = cp037 DISPLAY bytes and EBCDIC sign zones (the sign
+* `--charset ebcdic` = cp037 DISPLAY bytes (IBM-037, the only EBCDIC code
+  page; the flag's help says so) and EBCDIC sign zones (the sign
   convention follows the charset). `--endian` (`auto`: big for `ebcdic`, host
   order otherwise) applies to COMP-5 and COMP-1/2 only. `--record-separator
   newline` appends `\n` per record; `none` is a true RECFM=F image.

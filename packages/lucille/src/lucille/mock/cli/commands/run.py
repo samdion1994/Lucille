@@ -1174,6 +1174,7 @@ class _SuiteRun:
                 checked,
                 self.source_path,
                 self.cut_path,
+                self._built().extra_sources,
             )
         return self._exit_code(suite_result, coverage_gate_failed)
 
@@ -1687,6 +1688,32 @@ def _stage_real_files(
     return lines, real_fixtures
 
 
+def _called_line_maps(
+    real_programs: Any, real_sources: list[tuple[str, list[str]]]
+) -> dict[str, tuple[str, dict[int, int]]]:
+    """PROGRAM-ID -> (source file name, instrumented line -> source line)
+    of each program the run calls for real (`format_trace_json`'s
+    `called`). One whose source cannot be read is left out."""
+    from lucille.mock.report.coverage import build_original_line_map
+
+    instrumented = dict(real_sources)
+    called: dict[str, tuple[str, dict[int, int]]] = {}
+    for prepared in real_programs or ():
+        program_id = prepared.program_id.upper()
+        lines = instrumented.get(f"real_{program_id}.cbl")
+        if lines is None:
+            continue
+        try:
+            original = split_source_lines(read_utf8_source(prepared.spec.source))
+        except OSError:
+            continue
+        called[program_id] = (
+            Path(prepared.spec.source).name,
+            build_original_line_map(lines, list(prepared.lines), original),
+        )
+    return called
+
+
 def _print_trace(
     args: argparse.Namespace,
     trace: str | TraceFile | None,
@@ -1697,9 +1724,13 @@ def _print_trace(
     checked: StaticCheckResult,
     source_path: Path,
     cut_path: Path,
+    real_sources: list[tuple[str, list[str]]] | None = None,
 ) -> None:
     """`--trace`: print (and with `--trace-json`, write) the one selected
-    case's execution trace, mapped back onto the original source."""
+    case's execution trace, mapped back onto the original source.
+    `real_sources`: the instrumented lines of the programs called for
+    real, by file name, so their statements are placed in their own
+    source."""
     import json
 
     from lucille.mock.report.coverage import (
@@ -1749,6 +1780,7 @@ def _print_trace(
                 instrumented, normalized_lines, checked.source_location_map
             ),
             original_lines=split_source_lines(read_utf8_source(source_path)),
+            called=_called_line_maps(checked.real_programs, real_sources or []),
         )
         if args.trace_json:
             _write_report_file("run", "--trace-json", args.trace_json, trace_json)

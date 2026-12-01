@@ -74,7 +74,7 @@ Markers are strict (`--strict-markers` in `addopts`) — any unregistered marker
 
 ## CI
 
-`.github/workflows/ci.yml` runs only its lint job on push to `main` and on pull requests; the test shards and the coverage job (which checks the asm floor) run only on manual dispatch (Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). From `packages/lucille`, run `ruff check . && ruff format --check .`, `python tools/mypy_ratchet.py` and the full `pytest -n auto` (then `python tools/coverage_floors.py`, which checks the asm floor of 80%) before pushing.
+`.github/workflows/ci.yml` runs its lint job, the test shards and the coverage job (which checks the asm floor) on every push to `main` and pull request (and by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). To check before pushing, from `packages/lucille`, run `ruff check . && ruff format --check .`, `python tools/mypy_ratchet.py` and the full `pytest -n auto` (then `python tools/coverage_floors.py`, which checks the asm floor of 80%) before pushing.
 
 ## What Each Suite Covers
 

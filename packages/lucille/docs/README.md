@@ -4,6 +4,8 @@ One example for every `lu` command: what it does, the command to run, a sample i
 
 New here? Start with [Getting started](getting-started.md): the command line, the Python API, MCP and configuring your environment. For CI pipelines, GitHub Actions and pre-commit hooks, see [Using Lucille in CI](ci.md).
 
+Looking for a worked example of a whole question, such as what a change breaks or what a job touches? See the [use cases](use-cases/README.md).
+
 ## How to read the examples
 
 - Run every command from `packages/lucille/`. The paths in the examples are relative to it. `lu` is the installed command; from a source checkout use `uv run lu`.
@@ -22,7 +24,7 @@ New here? Start with [Getting started](getting-started.md): the command line, th
 | PL/I | 4 | [docs/pl1/](./pl1/README.md) |
 | Assembler (HLASM) | 5 | [docs/asm/](./asm/README.md) |
 | COBOL unit tests (`lu mock`) | 25 | [docs/mock/](./mock/README.md) |
-| Top-level commands | 8 | [docs/general/](./general/README.md) |
+| Top-level commands | 9 | [docs/general/](./general/README.md) |
 
 Design notes, audits, plans and guides (MCP server, GitHub Action, CI lint, project config) are in [../design/](../design/).
 
@@ -140,5 +142,6 @@ Every command path the `lu` controller routes (`tests/cli/golden_commands.tsv`) 
 - [x] [`lu call-tree`](general/commands.md#lucille-call-tree)
 - [x] [`lu metrics`](general/commands.md#lucille-metrics)
 - [x] [`lu docs`](general/commands.md#lucille-docs)
+- [x] [`lu testdata`](general/commands.md#lucille-testdata)
 - [x] [`lu bench`](general/commands.md#lucille-bench)
 

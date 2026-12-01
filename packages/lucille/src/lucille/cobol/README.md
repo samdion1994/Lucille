@@ -33,8 +33,8 @@ one that does not, SM101A, needs its copybooks expanded first).
 ## Install
 
 ```bash
-pip install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"       # the library and the lucille CLI
-pip install "lucille[mcp] @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"  # plus the MCP server
+pip install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"       # the library and the lucille CLI
+pip install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"  # plus the MCP server
 uv sync --all-packages     # from a checkout of the repository
 ```
 
@@ -70,7 +70,7 @@ programs and jobs it reaches. Both run through `uvx`, so nothing but
 [uv](https://docs.astral.sh/uv/) needs installing:
 
 ```text
-/plugin marketplace add Landparty/lucille
+/plugin marketplace add samdion1994/Lucille
 /plugin install cobol@lucille
 ```
 
@@ -292,7 +292,7 @@ chosen rules on the whole codebase instead. `lint`, `scan` and `call-check`
 write SARIF 2.1.0 with `--format sarif`, which GitHub code scanning and IDE
 problem panes read directly. CI recipe and pre-commit hooks:
 [design/cobol/ci-lint.md](../../../design/cobol/ci-lint.md). This repository is also a GitHub Action
-(`uses: Landparty/lucille/actions/cobol-lint@main`, or a release tag) that runs the gate in a few lines:
+(`uses: samdion1994/Lucille/actions/cobol-lint@main`, or a release tag) that runs the gate in a few lines:
 [design/cobol/github-action.md](../../../design/cobol/github-action.md).
 
 `scan` runs `health` and `redundancy` by default; `--analyzer` picks others

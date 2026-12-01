@@ -24,7 +24,7 @@ read; `lu config migrate` moves them into `lucille.toml`.
 
 ### `[cobol.project]` (shared with lu cobol and the COBOL Analyzer extension)
 
-lu mock reads two of these keys; the others are lucille cobol's and are
+lu mock reads two of these keys; the others are lu cobol's and are
 safe to keep.
 
 | Key | Shape | lu mock uses it for |
@@ -32,7 +32,7 @@ safe to keep.
 | `copybook_path` | list of folders (or one string) | Where `COPY` and `EXEC SQL INCLUDE` members are searched, in order. Fills `--copybook-path`. |
 | `seed` | integer | Seed for generated test data, so `generate`/`fixtures` give the same values on every machine. Fills `--seed`. |
 
-lucille cobol-only keys you may meet: `callee_path`, `proc_path`,
+lu cobol-only keys you may meet: `callee_path`, `proc_path`,
 `source_format` (`auto`/`fixed`/`free`), `debug_lines`, `dialect`,
 `error_recovery`, `extensions`, `define`. The tables `[cobol.data]`,
 `[cobol.lint]`, `[cobol.limits]`, `[cobol.analyzer]` and `[jcl.lint]`
@@ -112,7 +112,7 @@ are the developer's choice; tell them, do not set them.
 
 | Variable | Meaning |
 |---|---|
-| `LUCILLE_MOCK_TOOLCHAIN` | `auto` (default: native when a GnuCOBOL is found or `lu mock setup` can download one here (no download is pinned yet), else Docker) \| `native` \| `docker`. `native` compiles with GnuCOBOL on this machine; `docker` in the hardened `lucille-cobc` container. |
+| `LUCILLE_MOCK_TOOLCHAIN` | `auto` (default: native when a GnuCOBOL is found, else Docker when a `docker` program is on PATH, else native, whose error says what to install) \| `native` \| `docker`. `native` compiles with GnuCOBOL on this machine; `docker` in the hardened `lucille-cobc` container. |
 | `LUCILLE_MOCK_GNUCOBOL_HOME` | A GnuCOBOL tree (`bin/`, `lib/`, `include/`, `share/gnucobol/{config,copy}`), e.g. the extension's own `<extension dir>/gnucobol`. Unset: a GnuCOBOL 3.2+ `cobc` on PATH, else the tree `lu mock setup` downloaded. |
 | `LUCILLE_MOCK_GCOV` | The `gcov` to use for coverage with the native toolchain, when the one on PATH does not match the compiler. |
 | `LUCILLE_MOCK_CURRENT_DATE` | The clock test programs see (`FUNCTION CURRENT-DATE`, `ACCEPT ... FROM DATE/TIME`). Fixed at `2026/01/15 10:30:00.00` by default so recorded expectations stay stable; `real` uses the wall clock. |

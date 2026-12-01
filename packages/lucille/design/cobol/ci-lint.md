@@ -172,7 +172,7 @@ request adds or edits) or the whole codebase:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: Landparty/lucille/actions/cobol-lint@main
+      - uses: samdion1994/Lucille/actions/cobol-lint@main
         with:
           fail-on: error
           all-code-rules: call-check
@@ -198,7 +198,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "lucille @ git+https://github.com/Landparty/lucille@v1.0.0#subdirectory=packages/lucille"
+      - run: pip install "lucille @ git+https://github.com/samdion1994/Lucille@v1.0.0#subdirectory=packages/lucille"
       - name: Lint changed programs
         if: github.event_name == 'pull_request'
         run: lu cobol lint --changed-since "origin/${{ github.base_ref }}" --format github
@@ -217,7 +217,7 @@ needs GitHub Code Security).
 
 ```yaml
 repos:
-  - repo: https://github.com/Landparty/lucille
+  - repo: https://github.com/samdion1994/Lucille
     rev: v3.4.0
     hooks:
       - id: cobol-lint-changed   # changed programs + programs using a changed copybook

@@ -44,7 +44,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential libgmp-dev \
             libdb5.3-dev curl ca-certificates xz-utils
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the relocatable GnuCOBOL tree
         run: packages/lucille/scripts/mock/gnucobol/build-linux.sh build
       # A tarball, not the bare tree: upload-artifact drops the execute bit.
@@ -52,7 +52,7 @@ jobs:
         run: |
           tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
             --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-linux-x64.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gnucobol-linux-x64
           path: |
@@ -63,14 +63,14 @@ jobs:
   win32-x64:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the GnuCOBOL tree
         run: packages/lucille/scripts/mock/gnucobol/fetch-windows.sh build
       - name: Pack it
         run: |
           tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
             --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-win32-x64.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gnucobol-win32-x64
           path: gnucobol-3.2-win32-x64.tar.gz
@@ -86,7 +86,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: gnucobol-*
           path: assets

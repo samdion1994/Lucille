@@ -18,7 +18,7 @@ AST_SCHEMA_VERSION = "1"
 
 AST_JSON_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": f"https://github.com/Landparty/lucille/schema/pl1-ast-{AST_SCHEMA_VERSION}.json",
+    "$id": f"https://github.com/samdion1994/Lucille/schema/pl1-ast-{AST_SCHEMA_VERSION}.json",
     "title": "lu pl1 program (PL1Program.to_dict)",
     "type": "object",
     "required": [

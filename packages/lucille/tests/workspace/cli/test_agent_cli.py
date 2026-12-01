@@ -442,3 +442,66 @@ def test_ask_shows_the_config_its_commands_ran_with() -> None:
         "lu cobol --config c.toml analyze change-scope X"
     )
     assert shown(["dead-code", "P.cbl"]) == "lu cobol analyze dead-code P.cbl"
+
+
+@pytest.mark.parametrize(
+    ("question", "pictures", "expected"),
+    [
+        ("Widen OUT-B to 12 digits", {"9(4)"}, "9(12)"),
+        ("widen it to 9 digits", {"S9(7)V99"}, "S9(7)V9(2)"),
+        ("make it 20 characters, I mean to 20 characters", {"X(10)"}, "X(20)"),
+        ("change it to PIC 999V99", {"9(4)"}, "999V99"),
+        ("change it to s9(9)v99.", {"9(4)"}, "S9(9)V99"),
+        # Not a size: a count the decimals leave nothing of, an edited
+        # PICTURE, declarations that disagree, a word after "to".
+        ("widen it to 2 digits", {"S9(7)V99"}, None),
+        ("widen it to 5 digits", {"ZZ9"}, None),
+        ("widen it to 12 digits", {"9(3)", "X(3)"}, None),
+        ("move it to AAA", {"9(4)"}, None),
+        ("What does widening it touch?", {"9(4)"}, None),
+    ],
+)
+def test_new_picture_reads_the_size_a_question_gives(
+    question: str, pictures: set[str], expected: str | None
+) -> None:
+    assert agent.new_picture(question, pictures) == expected
+
+
+def test_plan_passes_the_new_size_to_change_scope(shop: Path) -> None:
+    checkout = agent.Checkout.scan(discover_layout(str(shop)))
+    assert checkout.pictures["OUT-B"] == {"9(4)"}
+    assert agent.plan("What breaks if I widen OUT-B to 6 digits?", checkout) == [
+        ["change-scope", "OUT-B", "--root", ".", "--to", "9(6)", "--format", "text"]
+    ]
+
+
+def test_ask_answers_what_breaks_at_the_new_size(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (shop / "tests").mkdir()
+    (shop / "tests" / "STAGE1.cut").write_text("TESTCASE one\n")
+    (shop / "tests" / "OTHER.cut").write_text("TESTCASE one\n")
+    out = _run(["ask", "What breaks if I widen OUT-B to 6 digits?"], capsys, shop)
+    assert out.startswith("$ lu cobol analyze change-scope OUT-B --root . --to 9(6)")
+    assert "OUT-B -> PIC 9(6)" in out
+    assert "  programs to recompile (1): STAGE1" in out
+    assert "  record OUT-REC: 8 -> 10 bytes in 1 program(s)" in out
+    # The job folder and the suites were found without a flag.
+    assert "  file STAGE1 DD OUTDD: record length changes (P.REPORT)" in out
+    assert "  jobs to rerun (1): NIGHT" in out
+    assert "  tests to rerun (1): tests/STAGE1.cut" in out
+
+
+def test_change_scope_to_finds_the_copybook_folder(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = _run(
+        ["cobol", "analyze", "change-scope", "IN-B", "--to", "9(6)", "--json"],
+        capsys,
+        shop,
+    )
+    data = json.loads(out)
+    assert data["start_found"] is True
+    assert data["impact"]["recompile"] == ["STAGE1"]
+    assert data["impact"]["jobs"] == ["NIGHT"]
+    assert data["impact"]["tests"] == []

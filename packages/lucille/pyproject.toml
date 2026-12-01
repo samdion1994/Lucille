@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lucille"
-version = "2.0.0"
+version = "2.2.0"
 description = "Parsers, analyzers and a COBOL unit-test runner for IBM mainframe code: COBOL, JCL, PL/I and HLASM"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,7 +37,11 @@ profiling = ["psutil>=5.9"]
 lu = "lucille.cli:run"
 
 [project.urls]
-Repository = "https://github.com/Landparty/lucille"
+Homepage = "https://github.com/samdion1994/Lucille"
+Repository = "https://github.com/samdion1994/Lucille"
+Documentation = "https://github.com/samdion1994/Lucille/tree/main/packages/lucille/docs"
+Changelog = "https://github.com/samdion1994/Lucille/blob/main/packages/lucille/CHANGELOG.md"
+Issues = "https://github.com/samdion1994/Lucille/issues"
 
 [dependency-groups]
 dev = [
@@ -47,10 +51,10 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-xdist>=3.0",
     "pytest-benchmark>=4.0",
-    "coverage[toml]>=7.0",
+    "coverage[toml]>=7.17.5",
     "jsonschema>=4.18",
     "hatchling>=1.27",
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "mypy==1.20.0",
     "import-linter==2.17",
     "grimp==3.20",  # tests/test_import_contracts.py imports it directly

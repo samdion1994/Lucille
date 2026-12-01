@@ -14,8 +14,18 @@ from lucille.mock.cli._args import add_copybook_path, add_format
 from lucille.mock.cli._common import INCOMPLETE, _write_report_file
 
 
-def _paths(values: list[str] | None) -> list[Path] | None:
-    return [Path(v) for v in values] if values else None
+def _given(value: str, root: Path) -> Path:
+    """A folder or file named on the command line: as typed when it exists
+    from the current folder (`lu mock app init app --jcl app/jcl`), else
+    under ROOT (`--jcl jcl`)."""
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return path.resolve() if path.exists() else root / path
+
+
+def _paths(values: list[str] | None, root: Path) -> list[Path] | None:
+    return [_given(v, root) for v in values] if values else None
 
 
 def _cmd_app_init(args: argparse.Namespace) -> int:
@@ -53,10 +63,10 @@ def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
 
     return map_application(
         root,
-        jcl=_paths(args.jcl),
-        src=_paths(args.src),
-        copybook_paths=_paths(args.copybook_path),
-        proclib=_paths(args.proclib),
+        jcl=_paths(args.jcl, root),
+        src=_paths(args.src, root),
+        copybook_paths=_paths(args.copybook_path, root),
+        proclib=_paths(args.proclib, root),
         inputs_dir=Path(args.inputs),
         expected_dir=Path(args.expected),
         rows=args.rows,
@@ -66,7 +76,7 @@ def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
         probes=not args.no_probes,
         order=order,
         signs=args.signs,
-        data=_paths(args.data),
+        data=_paths(args.data, root),
     )
 
 

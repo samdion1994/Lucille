@@ -1,11 +1,16 @@
 ---
 name: lucille-mock-setup
-description: Use when someone wants a COBOL repository or VS Code workspace set up for lu mock and its VS Code extension ("set up lu mock here", "configure the lu mock extension", "where do my copybooks go", "the extension can't find my copybooks", "get this repo ready for COBOL unit tests"). Inspects the repo, asks the developer for what it cannot work out (copybook folders, source and test folders, toolchain, AI mode), writes lucille.toml and .vscode/settings.json, and proves the setup by resolving every program's copybooks.
+description: Set up a COBOL repository or VS Code workspace for lu mock and its VS Code extension. Use when someone wants that setup done or fixed ("set up lu mock here", "configure the lu mock extension", "where do my copybooks go", "the extension can't find my copybooks", "get this repo ready for COBOL unit tests"). Inspects the repo, asks the developer for what it cannot work out (copybook folders, source and test folders, toolchain, AI mode), writes lucille.toml and .vscode/settings.json, and proves the setup by resolving every program's copybooks.
 ---
 
 <!--
-Maintainer note: reference/settings.md lists every setting this skill may
-write. Keep it in step with:
+Maintainer note: this file is the one source of the `lucille-mock-setup`
+skill. lucille ships it in the `cobol-testing` plugin and through `lu mock
+skills install`, so keep it free of anything true only inside this repo.
+tests/mock/unit/test_skill_commands.py checks every `lu` line of a bash
+block against the real `lu` CLI.
+
+reference/settings.md lists every setting this skill may write. Keep it in step with:
   - src/lucille/mock/project/config.py `_KNOWN_KEYS` (the `[mock]` keys of lucille.toml)
   - src/lucille/mock/project/ai_mode.py `MODES`
   - the LUCILLE_MOCK_* environment variables the CLI reads
@@ -147,27 +152,28 @@ says so.
    `shared/copy` to `[cobol.project]`'s `copybook_path`? Nothing else
    changes"), not "may I change lucille.toml". If the answer is still no,
    write the full list as `copybook_path` in its `[mock]` table (it
-   overrides `[cobol.project]` for lu mock only) and say that lucille
-   cobol will not see the extra folder. Do not fall back to editor-only settings (rule 6).
+   overrides `[cobol.project]` for lu mock only) and say that lu cobol
+   will not see the extra folder. Do not fall back to editor-only settings (rule 6).
 2. **Where the programs live** -> `source_root` in `[mock]`. Only needed
    when the programs are not under `src/` (or the repository root).
-3. **Where suites go** -> `test_root` in `[mock]`. Default `tests/mock/`,
+3. **Where suites go** -> `test_root` in `[mock]`. Default `tests/`,
    mirroring the source folders (`src/pay/PAY.cbl` -> `tests/pay/PAY.cut`).
    Existing suites beside their programs keep working either way; ask
-   only whether new ones should go to `tests/mock/` or somewhere else.
+   only whether new ones should go to `tests/` or somewhere else.
 4. **How tests run** -> `mockymock.toolchain` in `.vscode/settings.json`.
    Not a question when the machine answers it: check the OS, `gcc` and
    Docker yourself and propose. Leave `auto` unless they have a reason: `auto` uses the GnuCOBOL bundled
    with the extension on Linux and Windows (needs `gcc` on Linux) and Docker
    elsewhere (macOS). `docker` runs every test in a locked-down container.
    In a terminal the CLI prefers native too: it needs a GnuCOBOL 3.2 or
-   later `cobc` on PATH (macOS: `brew install gnucobol`). `lu mock setup`
-   cannot download one yet (this lucille pins no GnuCOBOL build); it says so
-   and names what to install. `LUCILLE_MOCK_TOOLCHAIN=docker`
+   later `cobc` on PATH. `lu mock setup` downloads nothing; with no
+   GnuCOBOL it names what to install (Windows: the GnuCOBOL 4.0 All-in-One
+   installer; macOS: `brew install gnucobol`; Linux: a 3.2 package or a
+   build from source). `LUCILLE_MOCK_TOOLCHAIN=docker`
    (worth it in CI) and `LUCILLE_MOCK_GNUCOBOL_HOME` change that; tell them,
    do not set them.
 5. **AI assistant mode** -> `ai_mode` in `[mock]`: `hands-on`, `guided`
-   (default) or `hands-off` (the `lu mock` skill's `reference/modes.md`).
+   (default) or `hands-off` (the `lucille-mock` skill's `reference/modes.md`).
    A default in the plan, unless the developer already said how hands-on
    they want an assistant to be.
 6. **Optional editor settings**, one line in the plan: lint `.cut` files on
@@ -244,15 +250,20 @@ ai_mode = "guided"
 A terminal `lu mock setup --check` checks the GnuCOBOL the CLI would use: the
 one in `LUCILLE_MOCK_GNUCOBOL_HOME`, else a GnuCOBOL 3.2 or later `cobc`
 on PATH (an older or pre-release `-dev`/`-rc` one is ignored), else a
-tree `lu mock setup` downloaded, where it can (Docker with `LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto`
-when none of those is usable or downloadable). Its `GnuCOBOL` line says
+GnuCOBOL in the Windows installer's own folder (Docker with
+`LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto` when none of those is
+there and a `docker` program is). Its `GnuCOBOL` line says
 which, and its `Toolchain` line says why that backend was chosen.
 
-- **No GnuCOBOL yet** (terminal): say they need GnuCOBOL 3.2 or later with
-  `cobc` on PATH (`brew install gnucobol` on macOS; on Linux a 3.2 package
-  or a build from source, since Ubuntu 24.04's 3.1 is refused), or Docker
-  with `LUCILLE_MOCK_TOOLCHAIN=docker`. `lu mock setup` does not download
-  one yet; it checks what is there.
+- **No GnuCOBOL yet** (terminal): pass on the instruction `lu mock setup`
+  prints for their platform. Windows: install the GnuCOBOL 4.0 All-in-One
+  for Windows from https://superbol.eu/en/resources/windows-aio-40/ (one
+  `.msi`, C compiler included; no `gcov`, so no line coverage). macOS:
+  `brew install gnucobol`. Linux: `sudo apt install gnucobol3 gcc` (Debian
+  13 or later) or `sudo dnf install gnucobol gcc` (Fedora), or a build from
+  source, since Ubuntu 24.04's 3.1 is refused. Or Docker with
+  `LUCILLE_MOCK_TOOLCHAIN=docker`. Do not install it for them unasked:
+  `lu mock setup` downloads nothing; it checks what is there.
 - **GnuCOBOL, no `gcc`** (Linux, macOS): say they need a C compiler
   (`sudo apt install gcc` or their distribution's equivalent;
   `xcode-select --install` on macOS).
@@ -303,3 +314,10 @@ me to test a program (cobol-test skill).
 
 If anything is left open (a missing member, Docker not installed), list
 it with the one thing the developer has to do about it.
+
+## Related skills
+
+- `cobol-test` -- test a program end to end, with a report.
+- `lucille-mock` -- write and run `.cut` test files.
+- `cobol-analysis` -- which lu cobol subcommand answers which question.
+- `lucille-floorplan` -- an interactive map of the whole checkout.

@@ -1,13 +1,19 @@
 ---
 name: cobol-test
-description: Use when someone wants a COBOL program tested end to end ("test this program", "add unit tests for ORDRPROC", "is this change safe", "build a regression suite", "how well is this program tested", "test PAYMAIN with the real PAYCALC"). Takes the program, then any subprograms to run for real instead of mocking their CALL (`/cobol-test PAYMAIN.cbl PAYCALC.cbl DATECHK.cbl`). Understands the program with lu cobol, builds and runs a lu mock suite under GnuCOBOL with assertions grounded in the program's business rules, and finishes with an HTML report of every step and what each test proves.
+description: Test a COBOL program end to end and report what the tests prove. Use when someone wants a program tested ("test this program", "add unit tests for ORDRPROC", "is this change safe", "build a regression suite", "how well is this program tested", "test PAYMAIN with the real PAYCALC"). Takes the program, then any subprograms to run for real instead of mocking their CALL (`/cobol-test PAYMAIN.cbl PAYCALC.cbl DATECHK.cbl`). Understands the program with lu cobol, builds and runs a lu mock suite under GnuCOBOL with assertions grounded in the program's business rules, and finishes with an HTML report of every step and what each test proves.
 ---
 
 <!--
-Maintainer note: this skill orchestrates; it does not re-teach. The .cut
-DSL, CLI flags and the paragraph-first loop live in the `lu mock` skill
-(same package, installed alongside), and lucille cobol's analyzers in the
-`cobol-analysis` skill. Change those there. What lives here: the order of
+Maintainer note: this file is the one source of the `cobol-test` skill.
+lucille ships it in the `cobol-testing` plugin and through `lu mock skills
+install`, so keep it free of anything true only inside this repo.
+tests/mock/unit/test_skill_commands.py checks every `lu` line of a bash
+block against the real `lu` CLI.
+
+This skill orchestrates; it does not re-teach. The .cut DSL, CLI flags and
+the paragraph-first loop live in the `lucille-mock` skill (same package,
+installed alongside), and lu cobol's analyzers in the `cobol-analysis`
+skill. Change those there. What lives here: the order of
 the whole job, the INTENT/CHARACTERIZATION labelling contract
 (src/lucille/mock/analysis/assertion_labels.py), the verification levels
 (src/lucille/mock/report/test_report.py) and the journal + report hand-off
@@ -22,7 +28,7 @@ strongly, and what looked wrong. Everything below serves those three.
 
 Two sibling skills do the detailed work, and you should lean on them:
 
-- **`lu mock`** -- the `.cut` DSL, every CLI flag, the paragraph-first
+- **`lucille-mock`** -- the `.cut` DSL, every CLI flag, the paragraph-first
   loop, modes, refusals. Follow it exactly for steps 4 to 6.
 - **`cobol-analysis`** -- which lu cobol subcommand answers which
   question. Use it in step 2 instead of reading thousands of lines by eye.
@@ -82,14 +88,15 @@ after it, in step 6.
    bug the suite exists to catch. `reference/intent-assertions.md` has the
    rules and examples.
 4. **Never claim more proof than you have.** Each test ends at a
-   verification level, L0 to L3 (`reference/verification-levels.md`).
-   Quote the level the report computed; do not round up.
+   verification level, L0 to L4 (`reference/verification-levels.md`); the
+   report computes L0 to L3, and L4 is a run on z/OS. Quote the level the
+   report computed; do not round up.
 5. **Record what you decide.** After each step, one `lu mock journal`
    line (below). The final report shows them as a timeline, and it is how
    a reviewer sees *why* the suite looks the way it does.
 
 Read the mode once before starting (`lu mock skills mode`); it changes
-how often you check in, never the contract. The `lu mock` skill's
+how often you check in, never the contract. The `lucille-mock` skill's
 `reference/modes.md` defines the three modes.
 
 ## Journal every step
@@ -106,7 +113,7 @@ append-only, one per suite: the load-module suite's steps go to
 `--cut PROGRAM.module.cut`, or its report shows an empty journal.
 
 `PROGRAM.cut` in this skill stands for the suite's real path. New suites
-usually go under `tests/mock/`, mirroring the program's folder; before the
+usually go under `tests/`, mirroring the program's folder; before the
 first one exists, `lu mock suites PROGRAM.cbl` says where it will be
 (and `--name module` where the load-module suite will be). Use that path
 in every `--cut`, from the first journal line on. Several steps at once take one call: write them as JSON lines
@@ -170,7 +177,7 @@ so cite a subprogram's rule with its program: `*> INTENT: PAYCALC:BR-001
 
 ### 4. Scaffold
 
-Follow the `lu mock` skill: `lu mock init PROGRAM.cbl` (data-first,
+Follow the `lucille-mock` skill: `lu mock init PROGRAM.cbl` (data-first,
 needs a toolchain for its recording half) or `lu mock generate PROGRAM.cbl`,
 then `generate --fill` from then on. For the paragraph pass, `generate`
 needs `--per-paragraph` (plain `generate` writes one data-driven case per
@@ -198,13 +205,13 @@ first, and if the program really computes something else, report it as a
 suspected bug (paragraph, rule, expected, actual) and leave the assertion
 as it is. In hands-off, park it and keep going. Once you are sure it is
 the program, move that case, assertion unchanged, into
-`PROGRAM.known-bugs.cut` (the `lu mock` skill's paragraph-first
+`PROGRAM.known-bugs.cut` (the `lucille-mock` skill's paragraph-first
 workflow, "Where a confirmed program bug lives"): the main suite has to be
 green for mutation testing in step 7, and the red suite is the finding.
 
 ### 6. Whole program
 
-The end-to-end pass from the `lu mock` skill: PERFORM the entry
+The end-to-end pass from the `lucille-mock` skill: PERFORM the entry
 paragraph with every boundary mocked; assert end state and total call
 counts.
 
@@ -312,7 +319,7 @@ and the real callee, and the second report's path.
 
 Attach or link the HTML report. Never paste raw JSON at the developer.
 
-## Reference
+## Full reference
 
 - `reference/intent-assertions.md` -- the label contract, examples, and
   how to derive expected values from each rule kind.
@@ -321,5 +328,10 @@ Attach or link the HTML report. Never paste raw JSON at the developer.
 - `reference/report.md` -- `lu mock report` and `lu mock journal`:
   flags, every section of the HTML page, every finding category and what
   to do about it.
-- `lu mock` skill -- `.cut` DSL, CLI flags, modes, paragraph-first loop.
-- `cobol-analysis` skill -- which lu cobol subcommand answers what.
+
+## Related skills
+
+- `lucille-mock` -- the `.cut` DSL, CLI flags, modes and the paragraph-first loop.
+- `cobol-analysis` -- which lu cobol subcommand answers which question.
+- `lucille-mock-setup` -- set a repository up for COBOL unit tests.
+- `lucille-floorplan` -- an interactive map of the whole checkout.

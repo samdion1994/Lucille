@@ -55,10 +55,18 @@ def docs_main(argv: list[str], prog: str = "lu docs") -> int:
     return main(argv, prog=prog)
 
 
+def testdata_main(argv: list[str], prog: str = "lu testdata") -> int:
+    """Run ``lu testdata`` (:mod:`lucille.workspace.testdata.cli`)."""
+    from lucille.workspace.testdata.cli import main
+
+    return main(argv, prog=prog)
+
+
 __all__ = [
     "QUESTION_COMMANDS",
     "bench_main",
     "cobol_commands",
     "docs_main",
     "floorplan_main",
+    "testdata_main",
 ]

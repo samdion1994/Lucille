@@ -53,9 +53,9 @@ an agent calls live beside what they read (`lucille.workspace.agent`,
 pyproject.toml             uv workspace root (no package of its own)
 uv.lock
 release-please-config.json one version for the whole distribution
-.github/workflows/ci.yml   CI: a lint job on push to main and on PRs. On manual dispatch
-                           only (Actions > CI > Run workflow, or `gh workflow run ci.yml
-                           --ref <branch>`): pytest split per area, the rest in "root"
+.github/workflows/ci.yml   CI, on push to main, on PRs and on manual dispatch (Actions > CI >
+                           Run workflow, or `gh workflow run ci.yml --ref <branch>`):
+                           a lint job, pytest split per area, the rest in "root"
                            (--shard=K/N, tests/conftest.py), and a job combining coverage,
                            checking the floors and that every test ran (tools/ci_test_count.py)
 .github/workflows/portability.yml   on manual dispatch only: pytest on Windows and
@@ -169,5 +169,5 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
   `tests/cli/test_e2e_commands.py` runs every one of those paths for real
   through `lucille`; a new command needs a case there too.
 - **No runtime dependencies** in the core. Optional extras: `mcp`, `profiling`.
-- License AGPL-3.0-or-later. Not published to PyPI.
+- License AGPL-3.0-or-later (commercial licensing available; see `README.md`). Published to PyPI via Trusted Publishing on release (`.github/workflows/release-please.yml`).
 - Commits follow Conventional Commits (release-please reads them).

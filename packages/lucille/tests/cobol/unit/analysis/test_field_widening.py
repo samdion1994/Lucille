@@ -653,3 +653,94 @@ def test_widening_judges_a_window_by_its_length_issue_223():
     assert "whole" in message
     # (1:) still covers the whole value.
     assert ("refmod", 16) not in found
+
+
+class TestImpactSummary:
+    """The short answer: who changes, who recompiles, what resizes, which jobs."""
+
+    @pytest.fixture
+    def bound(self, reports: list[dict]) -> LineageGraph:
+        return LineageGraph(
+            reports,
+            [
+                DatasetBinding("CUSTWRT", "CUSTOUT", "PROD.CUST", "CUSTJOB"),
+                DatasetBinding("CUSTRD", "CUSTIN", "PROD.CUST", "RPTJOB"),
+            ],
+        )
+
+    def test_summary_names_programs_records_files_and_jobs(self, bound) -> None:
+        report = FieldWideningAnalyzer(bound).analyze("CUST-ID", "9(9)", "CUSTWRT")
+        assert report.to_dict()["impact"] == {
+            "change": ["CUSTRD", "CUSTWRT"],
+            "recompile": ["CUSTRD", "CUSTWRT"],
+            "records": [
+                {
+                    "record": "CUST-REC",
+                    "old_bytes": 31,
+                    "new_bytes": 34,
+                    "programs": ["CUSTWRT"],
+                }
+            ],
+            "files": [
+                {"program": "CUSTWRT", "ddname": "CUSTOUT", "datasets": ["PROD.CUST"]}
+            ],
+            "jobs": ["CUSTJOB", "RPTJOB"],
+        }
+        lines = report.to_text().splitlines()
+        assert lines[2:8] == [
+            "Summary:",
+            "  programs to change (2): CUSTRD, CUSTWRT",
+            "  programs to recompile (2): CUSTRD, CUSTWRT",
+            "  record CUST-REC: 31 -> 34 bytes in 1 program(s)",
+            "  file CUSTWRT DD CUSTOUT: record length changes (PROD.CUST)",
+            "  jobs to rerun (2): CUSTJOB, RPTJOB",
+        ]
+
+    def test_without_jcl_the_jobs_are_not_checked(self, reports) -> None:
+        report = FieldWideningAnalyzer(LineageGraph(reports)).analyze("CUST-ID", "9(9)")
+        assert report.impact["jobs"] is None
+        text = report.to_text()
+        assert "  jobs to rerun: not checked (no JCL was given: --jcl)" in text
+        # Two programs declare the field the same way: one line, not two.
+        assert (
+            "  CUST-REC.CUST-ID  PIC 9(6) (6 bytes) -> PIC 9(9) (9 bytes) "
+            "in 2 programs" in text
+        )
+
+    def test_a_change_that_touches_nothing_else(self, reports) -> None:
+        report = FieldWideningAnalyzer(LineageGraph(reports)).analyze(
+            "WS-ID-TEXT", "X(6)", "CUSTWRT"
+        )
+        assert report.impact["change"] == []
+        assert report.impact["recompile"] == ["CUSTWRT"]
+        assert report.impact["records"] == []
+        assert "  programs to change: none" in report.to_text()
+
+    def test_findings_that_differ_only_in_the_program_are_told_once(self) -> None:
+        from lucille.cobol.analysis.field_widening import widening_text
+
+        finding = {
+            "kind": "same-layout",
+            "severity": "info",
+            "field": "REC.F",
+            "message": "declares the same field",
+            "line": 0,
+            "pre_existing": False,
+        }
+        text = widening_text(
+            {
+                "field": "F",
+                "new_picture": "9(9)",
+                "findings": [
+                    {**finding, "program": "A"},
+                    {**finding, "program": "B"},
+                    {**finding, "program": "C", "line": 7},
+                ],
+                "impact": {"tests": ["t/A.cut"], "jobs": []},
+            }
+        )
+        assert "INFO    same-layout  REC.F  in 2 programs: A, B\n" in text
+        assert "INFO    same-layout  C:REC.F (line 7)\n" in text
+        assert text.count("declares the same field") == 2
+        assert "  tests to rerun (1): t/A.cut" in text
+        assert "  jobs to rerun: none" in text

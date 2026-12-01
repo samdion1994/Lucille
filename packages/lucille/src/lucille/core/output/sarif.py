@@ -41,7 +41,7 @@ __all__ = [
 
 SARIF_VERSION = "2.1.0"
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
-INFORMATION_URI = "https://github.com/Landparty/lucille"
+INFORMATION_URI = "https://github.com/samdion1994/Lucille"
 
 #: Severities to SARIF ``level``s.
 LEVELS = {"error": "error", "warning": "warning", "info": "note"}

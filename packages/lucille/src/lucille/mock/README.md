@@ -38,7 +38,7 @@ repository is private, so installing from git needs GitHub access.
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 ```
 
 Upgrade by running the same command with `--force`; remove with
@@ -94,7 +94,7 @@ also packaged as the `cobol-testing` plugin:
 Install as a plugin (Claude Code), from GitHub:
 
 ```
-/plugin marketplace add Landparty/lucille
+/plugin marketplace add samdion1994/Lucille
 /plugin install cobol-testing@lucille
 ```
 
@@ -153,7 +153,7 @@ lucille cobol's own analysis tools (`value_reach`, `change_scope`,
 can both question the code and prove a change by running it:
 
 ```bash
-pip install "lucille[mcp] @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+pip install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 ```
 
 ```json
@@ -340,7 +340,7 @@ It's built on:
   rebuilt from scratch.
 - [GnuCOBOL](https://sourceforge.net/projects/gnucobol/) — the COBOL
   compiler and runtime every test actually executes on.
-- [lucille.cobol](https://github.com/Landparty/lucille) — the COBOL →
+- [lucille.cobol](https://github.com/samdion1994/Lucille) — the COBOL →
   AST library that lucille mock's analysis and splicer are built on.
 - [uv](https://docs.astral.sh/uv/) — packaging and installation.
 - The [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) —

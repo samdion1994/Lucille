@@ -4,6 +4,73 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.2.0](https://github.com/samdion1994/Lucille/compare/v2.1.0...v2.2.0) (2026-11-30)
+
+
+### Features
+
+* **release:** add 1280x640 social preview image and Nuitka standalone binary release workflow ([#64](https://github.com/samdion1994/Lucille/issues/64)) ([fb08501](https://github.com/samdion1994/Lucille/commit/fb085010e86a907b31ca6472babb647490cb37a3))
+* **workspace:** lu testdata generates upload-ready input files, with the use case ([#54](https://github.com/samdion1994/Lucille/issues/54)) ([41c8ddf](https://github.com/samdion1994/Lucille/commit/41c8ddfb10f8fe00db153c6232cd724099a198c4))
+* **workspace:** lu testdata states its code page (IBM-037) and names characters that differ on others ([#56](https://github.com/samdion1994/Lucille/issues/56)) ([c85ce23](https://github.com/samdion1994/Lucille/commit/c85ce23e8154c9b469be2e75ab5ad2a3cc29e7a3))
+
+
+### Bug Fixes
+
+* **mock:** say what to install when there is no GnuCOBOL, and find the Windows all-in-one install ([#58](https://github.com/samdion1994/Lucille/issues/58)) ([42fe326](https://github.com/samdion1994/Lucille/commit/42fe32673ae37384183a4efd4de13b59d1f9d883))
+
+## [2.1.0](https://github.com/samdion1994/Lucille/compare/v2.0.0...v2.1.0) (2026-11-30)
+
+
+### Features
+
+* **aibench:** add a raw-vs-lucille agent benchmark harness ([#14](https://github.com/samdion1994/Lucille/issues/14)) ([08f5400](https://github.com/samdion1994/Lucille/commit/08f5400a1b8f3b3e018c1e5ea145b5445d464508))
+* answer repeat questions from stored facts instead of re-parsing ([#24](https://github.com/samdion1994/Lucille/issues/24)) ([39d035b](https://github.com/samdion1994/Lucille/commit/39d035b87ecbe09fd95312ff5a19e049d2ac3744))
+* **cli:** retire the commands another command covers, keep them as hidden aliases ([#22](https://github.com/samdion1994/Lucille/issues/22)) ([00ea926](https://github.com/samdion1994/Lucille/commit/00ea9264e5d9cfd1f5fa1535cae47165bd310df2))
+* **init:** add the Claude Code hooks to .claude/settings.json by default ([#19](https://github.com/samdion1994/Lucille/issues/19)) ([eb201fb](https://github.com/samdion1994/Lucille/commit/eb201fb6e765e4a6a412d16cf24a72b4716f359d))
+* **mock:** trace a whole app run, show the lines that ran on the source, run on real mainframe data ([#44](https://github.com/samdion1994/Lucille/issues/44)) ([49c2708](https://github.com/samdion1994/Lucille/commit/49c2708a77fddd659bdc5f23f01fddc49478c195))
+* **scan:** keep each program's facts in the scan database as JSON ([#28](https://github.com/samdion1994/Lucille/issues/28)) ([8da579e](https://github.com/samdion1994/Lucille/commit/8da579e2691c7532329c9e61263ab4ed20958ecf))
+* **scan:** keep field-flow reports and statements in the scan database as JSON ([#29](https://github.com/samdion1994/Lucille/issues/29)) ([74d4c94](https://github.com/samdion1994/Lucille/commit/74d4c946b3ef7ff17bf29abdf15394b9e71a3b01))
+* **scan:** store each program's analysis results in the scan database ([#27](https://github.com/samdion1994/Lucille/issues/27)) ([cb94e7f](https://github.com/samdion1994/Lucille/commit/cb94e7f4bb097ed04a80046e76b09454c3bfed0b))
+* **scan:** store metrics in the scan database and add `lu metrics` ([#25](https://github.com/samdion1994/Lucille/issues/25)) ([0bf5acf](https://github.com/samdion1994/Lucille/commit/0bf5acf7214caa5151cf8ae13d8319f5d550fcb7))
+* **workspace:** change-scope --to answers the whole what-if, and lu ask passes the new size ([#46](https://github.com/samdion1994/Lucille/issues/46)) ([9fcf07c](https://github.com/samdion1994/Lucille/commit/9fcf07c57a53b33097e825f124d4de01ee82f98a))
+* **workspace:** lu docs draws diagrams, cross-references data and copybooks; CardDemo example in the README ([#40](https://github.com/samdion1994/Lucille/issues/40)) ([b120ad6](https://github.com/samdion1994/Lucille/commit/b120ad62a99d1ed04e0b5bb2d52eb76370649f72))
+* **workspace:** lu docs shows a launcher step as one row; JOBLIB names take the SET symbols ([#43](https://github.com/samdion1994/Lucille/issues/43)) ([8642531](https://github.com/samdion1994/Lucille/commit/8642531d1129dff14dbb0f635cc47826e60a7907))
+* **workspace:** lu docs writes a Markdown page per program and job from the scan database ([#38](https://github.com/samdion1994/Lucille/issues/38)) ([092d169](https://github.com/samdion1994/Lucille/commit/092d169e8b17f801c7a1f789a0cb667b983c1ef5))
+
+
+### Bug Fixes
+
+* agent-facing command names, legacy init blocks, JCL corpus paths ([#15](https://github.com/samdion1994/Lucille/issues/15)) ([7c68f14](https://github.com/samdion1994/Lucille/commit/7c68f142667795133567f2781db4a6de00333e7a))
+* **cobol:** reach follows a field named in the record a file is READ INTO ([#50](https://github.com/samdion1994/Lucille/issues/50)) ([b4ce8dc](https://github.com/samdion1994/Lucille/commit/b4ce8dc28eea2ea99cb4fac066fcca4237461059))
+* improve COBOL/JCL analysis accuracy and AI agent ergonomics ([#17](https://github.com/samdion1994/Lucille/issues/17)) ([d61540c](https://github.com/samdion1994/Lucille/commit/d61540c11beca7eb62ccf51950ece9b632a3c55a))
+* **jcl:** lineage names the IDCAMS command instead of a made-up DISP=IDCAMS ([#52](https://github.com/samdion1994/Lucille/issues/52)) ([4c62b28](https://github.com/samdion1994/Lucille/commit/4c62b284dd37bf3f85dd9b232fa09625a5ebc87c))
+* **mock:** app diff lists a dataset by how the run leaves it ([#18](https://github.com/samdion1994/Lucille/issues/18)) ([d8e26f7](https://github.com/samdion1994/Lucille/commit/d8e26f7767fd55256e08f4097629952a67acfe3b))
+* **mock:** find the C compiler when COB_CC is a path with a space ([#26](https://github.com/samdion1994/Lucille/issues/26)) ([9731ee1](https://github.com/samdion1994/Lucille/commit/9731ee119e49d5c715dacf3584f98446a3447dda))
+* **mock:** whole-app run passes the JCL PARM, reads alternate-index paths, does SORT INCLUDE, shows called programs ([#47](https://github.com/samdion1994/Lucille/issues/47)) ([a14f276](https://github.com/samdion1994/Lucille/commit/a14f2762ba1b9a9c2416d447af2ef9b09b331b29))
+* **skills:** cobol-test ran a command that does not exist ([#21](https://github.com/samdion1994/Lucille/issues/21)) ([8c4cb1c](https://github.com/samdion1994/Lucille/commit/8c4cb1c9441a3f991a97ae6a8eab3afd5e488439))
+* **workspace:** lu docs lists the steps of a PROC call where the job calls it ([#42](https://github.com/samdion1994/Lucille/issues/42)) ([ac81ed9](https://github.com/samdion1994/Lucille/commit/ac81ed9917759e8362d498b240c4b8055700c9aa))
+
+
+### Performance Improvements
+
+* answer at scale from what the question reaches ([#31](https://github.com/samdion1994/Lucille/issues/31)) ([04ca22d](https://github.com/samdion1994/Lucille/commit/04ca22db505cb46ee285b2cf7be12fad926c1bb8))
+* **cobol:** reach parses only the programs the flow gets to ([#32](https://github.com/samdion1994/Lucille/issues/32)) ([a1f85a9](https://github.com/samdion1994/Lucille/commit/a1f85a9b7fd48f42c9e0cecb88c304c504f5ab63))
+* **mcp:** value_reach parses only the programs the flow gets to ([#33](https://github.com/samdion1994/Lucille/issues/33)) ([521a09c](https://github.com/samdion1994/Lucille/commit/521a09c7ca8d88bddb972d37271fe318a1f1cf5a))
+* **scan:** the call-graph pass reads the parts the facts pass kept ([#30](https://github.com/samdion1994/Lucille/issues/30)) ([1865e49](https://github.com/samdion1994/Lucille/commit/1865e493ebd989171a3278ee5ff493e45d55f4f9))
+
+
+### Documentation
+
+* add CI usage guide and update command docs ([26e3efd](https://github.com/samdion1994/Lucille/commit/26e3efd78951dd1108133e0d12120feb5477f62c))
+* benchmark numbers measured on Lucille ([#16](https://github.com/samdion1994/Lucille/issues/16)) ([e520433](https://github.com/samdion1994/Lucille/commit/e520433636c727230e13c7716b3316f41662eb38))
+* **okf:** drop the links to the design notes removed on 2026-11-27 ([#23](https://github.com/samdion1994/Lucille/issues/23)) ([51b4cc5](https://github.com/samdion1994/Lucille/commit/51b4cc51f0ee73fa60d3800d8fd883b918aa7e27))
+* **readme:** drop "What you can ask it"; its three other questions become use cases ([#53](https://github.com/samdion1994/Lucille/issues/53)) ([4414668](https://github.com/samdion1994/Lucille/commit/4414668a9a12cbbfb3f522bd73f9d1fbe236b18f))
+* record the plain lu init screen, summarize the benchmark and the skills in the README ([#20](https://github.com/samdion1994/Lucille/issues/20)) ([d741e0e](https://github.com/samdion1994/Lucille/commit/d741e0e5b869ff5386d7657612f8cb3e35384f51))
+* replace trivial COBOL analyzer examples with inputs that show real findings ([8579787](https://github.com/samdion1994/Lucille/commit/85797874545ef2ac0e873ffe77b1ab82841d415c))
+* say what setup the benchmark's Lucille side had ([#37](https://github.com/samdion1994/Lucille/issues/37)) ([6015f03](https://github.com/samdion1994/Lucille/commit/6015f03c208eb35ba9ed833d0d9c007854b47a83))
+* **skills:** one shape and one set of names across the five skills ([#51](https://github.com/samdion1994/Lucille/issues/51)) ([bf4a5ca](https://github.com/samdion1994/Lucille/commit/bf4a5ca7689e0a3de9918a7c09046a259f6dfabc))
+* the README benchmark is the chart, and the chart names the model ([#36](https://github.com/samdion1994/Lucille/issues/36)) ([a3bf298](https://github.com/samdion1994/Lucille/commit/a3bf298f13991029a9ffdd830b4405d810344979))
+
 ## [2.0.0](https://github.com/samdion1994/Lucille/compare/v1.0.0...v2.0.0) (2026-11-27)
 
 

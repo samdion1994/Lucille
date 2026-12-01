@@ -281,6 +281,9 @@ class JobRun:
         self.lrecls: dict[str, int] = {}
         #: VSAM clusters IDCAMS defined, by dataset (carried job to job).
         self.vsam: dict[str, VsamCluster] = {}
+        #: Alternate index or path -> the dataset it stands for (its base
+        #: cluster, or the alternate index a path enters), carried job to job.
+        self.paths: dict[str, str] = {}
         self._source_index = (
             self.options.source_index
             if self.options.source_index is not None
@@ -328,6 +331,18 @@ class JobRun:
                 self.lrecls[key] = entry["lrecl"]
             if isinstance(entry.get("vsam"), dict):
                 self.vsam[key] = VsamCluster.from_dict(entry["vsam"])
+            if isinstance(entry.get("path_of"), str):
+                self.paths[key] = entry["path_of"]
+
+    def base_of(self, key: str) -> str:
+        """The dataset whose records `key` names: itself, or the base
+        cluster of the alternate index or path it is (`Idcams._relate`).
+        A file given under the path's own name is read as it is."""
+        seen = {key}
+        while not self.live(key) and self.paths.get(key) not in (None, *seen):
+            key = self.paths[key]
+            seen.add(key)
+        return key
 
     def _folder_file(self, folder: Path, key: str) -> Path | None:
         """`catalog_file`, reporting a refused name as a gap (once)."""
@@ -539,7 +554,7 @@ class JobRun:
                 return None, f"DD {ddname} is SYSOUT but the program reads it"
             if not dd.dataset:
                 return None, f"DD {ddname} names no dataset"
-            key = dataset_key(dd.dataset)
+            key = self.base_of(dataset_key(dd.dataset))
             path = self.datasets.get(key)
             if path is None or not path.exists() or key in self.deleted:
                 return None, f"input dataset {dd.dataset} (DD {ddname}) does not exist"
@@ -573,7 +588,7 @@ class JobRun:
             return None, f"DD {ddname} of an indexed file names no single dataset"
         if not record_length:
             return None, f"the record length of the file on DD {ddname} is unknown"
-        key = dataset_key(cards[0].dataset)
+        key = self.base_of(dataset_key(cards[0].dataset))
         path = self.datasets.get(key)
         if path is None or not path.exists() or key in self.deleted:
             return (
@@ -742,7 +757,7 @@ class JobRun:
         if dd.sysout is not None:
             key = f"SYSOUT.{step_name}.{ddname}"
         elif dd.dataset:
-            key = dataset_key(dd.dataset)
+            key = self.base_of(dataset_key(dd.dataset))
         else:
             return None
         path = self._dataset_path(key)
@@ -987,6 +1002,19 @@ class JobRun:
 
     # -- COBOL steps -------------------------------------------------------
 
+    def _parm(self, source: Path, step: Any) -> list[str] | None:
+        """The MOVEs passing the step's `PARM=` to `source`, when it takes
+        the one record z/OS passes a main program (`parm_moves`)."""
+        from lucille.mock.dsl.entry_parameters import entry_parameter_fields
+
+        fields = entry_parameter_fields(
+            str(source), [str(p) for p in self.options.copybook_paths]
+        )
+        if not fields:
+            return None
+        parm = getattr(step, "parm", None)
+        return parm_moves(fields, None if parm is None else str(parm))
+
     def _run_cobol(
         self,
         name: str,
@@ -1033,7 +1061,9 @@ class JobRun:
             return StepResult(
                 name, program, "cobol", "gap", detail=problem, log=log.getvalue()
             )
-        text = step_suite(cut.read_text(encoding="utf-8"), files, name)
+        text = step_suite(
+            cut.read_text(encoding="utf-8"), files, name, self._parm(source, step)
+        )
         overrides = self.options.mocks.get(program.upper())
         if overrides:
             text, unused = apply_mocks(text, overrides)
@@ -1097,6 +1127,7 @@ class JobRun:
             result.status = "failed"
             result.detail = "; ".join(str(m) for m in unexpected)[:500]
             return result
+        result.log = _log_with_return_code(result.log, name, result.rc)
         for spec in files:
             if not spec.writes:
                 continue
@@ -1348,7 +1379,20 @@ class JobRun:
                     layouts[key] = entry
                 else:
                     layouts.pop(key, None)
+        _carry_paths(layouts, self.paths)
         meta.write_text(json.dumps(layouts, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def _carry_paths(layouts: dict[str, Any], paths: dict[str, str]) -> None:
+    """`layouts` with the alternate indexes and paths the job leaves
+    (`JobRun.paths`): one it deleted goes."""
+    for key in [k for k, entry in layouts.items() if "path_of" in entry]:
+        if key not in paths:
+            del layouts[key]["path_of"]
+            if not layouts[key]:
+                del layouts[key]
+    for key, target in paths.items():
+        layouts.setdefault(key, {})["path_of"] = target
 
 
 #: The file in a carry folder that keeps, per dataset, how its records are
@@ -1371,7 +1415,9 @@ class _StepCatalog:
 
     def exists(self, dataset: str) -> bool:
         key = dataset_key(dataset)
-        return self.run.live(key) or bool(self.run.members(key))
+        return (
+            self.run.live(key) or bool(self.run.members(key)) or key in self.run.paths
+        )
 
     def names(self) -> list[str]:
         """Every live dataset, and each library with live members once."""
@@ -1383,6 +1429,11 @@ class _StepCatalog:
         key = dataset_key(dataset)
         self.run.delete_dataset(key)
         self.run.vsam.pop(key, None)
+        self.run.paths.pop(key, None)
+
+    def relate(self, name: str, target: str) -> None:
+        """See `Idcams._relate`."""
+        self.run.paths[dataset_key(name)] = dataset_key(target)
 
     def read_records(self, dataset: str) -> list[bytes]:
         key = dataset_key(dataset)
@@ -1602,10 +1653,71 @@ class StepFile:
         return self.opens_existing and not self.opens_output and self.source is not None
 
 
-def step_suite(cut_text: str, files: list[StepFile], step: str) -> str:
+_BINARY_USAGES = ("COMP", "COMP-4", "COMP-5", "BINARY", "COMPUTATIONAL")
+_MOVE_TO_RE = re.compile(r"MOVE\s+.+\s+TO\s+([A-Za-z0-9-]+)", re.IGNORECASE)
+
+
+def _literal(text: str) -> str | None:
+    """`text` as a suite literal, or None when it holds both quote marks."""
+    if '"' not in text:
+        return f'"{text}"'
+    return f"'{text}'" if "'" not in text else None
+
+
+def _parm_slice(spec: Any, text: str) -> str | None:
+    """The MOVE operand giving `spec` its part of the PARM text."""
+    if str(getattr(spec.category, "value", spec.category)) == "numeric":
+        return text.strip() if text.strip().isdigit() else "0"
+    return _literal(text.ljust(spec.size)[: spec.size])
+
+
+def parm_moves(fields: list[Any], parm: str | None) -> list[str] | None:
+    """The MOVEs that give a main program the step's `PARM=` the way z/OS
+    passes it: one USING record, a halfword binary length then the text
+    (`fields`: its elementary items in order). A step with no PARM passes
+    length 0. None when the record is not of that shape or the text cannot
+    be written as a literal: the generated values stay."""
+    if len(fields) < 2 or len({spec.path[0] for spec in fields}) != 1:
+        return None
+    length, rest = fields[0], fields[1:]
+    if (
+        str(length.usage).upper() not in _BINARY_USAGES
+        or (length.total_digits or 0) > 4
+        or any(spec.subscripts or spec.redefines for spec in fields)
+    ):
+        return None
+    text = parm or ""
+    moves = [f"    MOVE {len(text)} TO {length.name}"]
+    at = 0
+    for spec in rest:
+        value = _parm_slice(spec, text[at : at + spec.size])
+        if value is None:
+            return None
+        moves.append(f"    MOVE {value} TO {spec.name}")
+        at += spec.size
+    return moves
+
+
+def _left_out(line: str, parm: list[str] | None) -> bool:
+    """A line of the generated suite the step's suite drops: a check, or a
+    generated value of an item `parm` sets."""
+    stripped = line.strip()
+    if stripped.upper().startswith(("VERIFY", "EXPECT", "*> STUB", "*> VERIFY")):
+        return True
+    match = _MOVE_TO_RE.match(stripped)
+    if match is None or not parm:
+        return False
+    names = {move.rsplit(" ", 1)[1].upper() for move in parm}
+    return match.group(1).upper() in names
+
+
+def step_suite(
+    cut_text: str, files: list[StepFile], step: str, parm: list[str] | None = None
+) -> str:
     """The generated suite reduced to the step's run: its first case, the
     mocks of its non-file boundaries kept, every real file declared, the
-    outputs saved, and the RETURN-CODE read back through an EXPECT."""
+    outputs saved, and the RETURN-CODE read back through an EXPECT. `parm`
+    (`parm_moves`) replaces the generated values of the USING record."""
     from lucille.mock.dsl.real_file_suite import _END_MOCK_RE, _MOCK_RE, _TESTCASE_RE
 
     names = {name for f in files for name in (f.names or {f.file})}
@@ -1647,7 +1759,7 @@ def step_suite(cut_text: str, files: list[StepFile], step: str) -> str:
             in_mock = True
             out.append(line)
             continue
-        if stripped.upper().startswith(("VERIFY", "EXPECT", "*> STUB", "*> VERIFY")):
+        if _left_out(line, None if perform_seen or in_case != 1 else parm):
             continue
         if (
             stripped.upper().startswith("PERFORM ")
@@ -1655,6 +1767,7 @@ def step_suite(cut_text: str, files: list[StepFile], step: str) -> str:
             and not perform_seen
         ):
             perform_seen = True
+            out.extend(parm or [])
             for spec in files:
                 if spec.source is not None:
                     out.append(
@@ -1728,6 +1841,27 @@ def _return_code(case: dict[str, Any]) -> int:
             except ValueError:
                 return 0
     return 0
+
+
+def _log_with_return_code(log: str, step: str, rc: int | None) -> str:
+    """The step's log saying what return code the program ended with. The
+    suite reads it through `EXPECT RETURN-CODE TO BE 0` (`step_suite`), so
+    a program that ends with 4 shows there as a failed case, which it is
+    not: the job's COND and IF decide what a return code means."""
+    if not rc:
+        return log
+    out: list[str] = []
+    for line in log.split("\n"):
+        stripped = line.strip()
+        if stripped == f"[FAIL] step {step}":
+            out.append(f"  [RC {rc}] step {step}")
+        elif stripped.startswith("expected RETURN-CODE = 0, got"):
+            continue
+        elif stripped == "1 run, 1 failed":
+            out.append(f"1 run, return code {rc}")
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def _trace_flags(name: str, trace: Path | None, coverage: Path | None) -> list[str]:

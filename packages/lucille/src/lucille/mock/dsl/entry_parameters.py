@@ -162,6 +162,21 @@ def _written_through_redefines(
     return found
 
 
+def entry_parameter_fields(
+    program_path: str, copybook_paths: list[str] | None
+) -> list[Any]:
+    """The elementary fields of the program's PROCEDURE DIVISION USING
+    items, in order; none when it takes no parameter or cannot be read."""
+    try:
+        layout = _entry_parameter_layout(program_path, copybook_paths)
+    except Exception:  # noqa: BLE001 -- an unreadable layout: no parameters
+        logger.debug(
+            "cannot lay out the ENTRY parameters of %s", program_path, exc_info=True
+        )
+        return []
+    return list(layout[2]) if layout is not None else []
+
+
 def _entry_parameter_layout(
     program_path: str, copybook_paths: list[str] | None
 ) -> tuple[str, int | None, list[Any], list[str]] | None:

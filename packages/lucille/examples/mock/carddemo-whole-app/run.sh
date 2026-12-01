@@ -20,16 +20,17 @@ ORDER=$ORDER,COMBTRAN,CREASTMT,TRANREPT,TRANIDX,OPENFIL
 
 rm -rf "$WORK/inputs" "$WORK/expected" "$WORK/trace" "$WORK/data"
 
-# CardDemo ships its sample data in EBCDIC, one file per dataset name. Three
-# datasets the cycle reads have no file there; they go in a second folder:
-# an IDCAMS control card (kept in app/ctl), the date range the report reads,
-# and the card cross-reference again under the name of its alternate-index
-# path, which Lucille does not resolve to the base cluster.
+# The run's clock, inside the dates TRANREPT's SORT keeps (its SYMNAMES say
+# 2022-01-01 to 2022-07-06): the posting step stamps each transaction with
+# the current date, and the report selects on it.
+export LUCILLE_MOCK_CURRENT_DATE="2022/07/06 10:30:00.00"
+
+# CardDemo ships its sample data in EBCDIC, one file per dataset name. One
+# dataset the cycle reads has no file there and goes in a second folder: the
+# date range the report program reads.
 PREFIX=AWS.M2.CARDDEMO
 mkdir -p "$WORK/data"
-cp "$APP/ctl/REPROCT.ctl" "$WORK/data/$PREFIX.CNTL(REPROCT)"
 printf '%s\n' "2022-01-01 2099-12-31" > "$WORK/data/$PREFIX.DATEPARM"
-cp "$APP/data/EBCDIC/$PREFIX.CARDXREF.PS" "$WORK/data/$PREFIX.CARDXREF.VSAM.AIX.PATH"
 
 echo "1. entry points"
 (cd "$APP/.." && lu entry-points --db "$WORK/connections.db" --repo . | tail -1)

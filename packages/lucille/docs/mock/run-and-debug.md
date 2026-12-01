@@ -1,12 +1,12 @@
 # Run, debug and report
 
-Run suites and look at the results. These need GnuCOBOL: run `lu mock setup` once (or see `lu mock doctor`).
+Run suites and look at the results. These need GnuCOBOL 3.2 or later on your machine: [Install GnuCOBOL](install-gnucobol.md) says what to install on Windows, macOS and Linux, and `lu mock setup --check` says whether it was found.
 
 [Back to the COBOL unit tests (`lu mock`) index](README.md) · [All commands](../README.md)
 
 ## `lu mock run`
 
-Compiles a program with its mocks and runs every test case. Needs GnuCOBOL (see `mock setup`).
+Compiles a program with its mocks and runs every test case. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)).
 
 ```bash
 cd examples/mock/custprog

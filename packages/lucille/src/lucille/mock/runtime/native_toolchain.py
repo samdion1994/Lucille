@@ -6,14 +6,15 @@ imports it directly. The GnuCOBOL it runs is, in order:
 
 1. the tree named by `LUCILLE_MOCK_GNUCOBOL_HOME` (the lu mock VS Code
    extension points it at the tree it bundles);
-2. a `cobc` on PATH (Homebrew, a distribution package, a hand build), used
-   as installed -- but only a GnuCOBOL 3.2 or later release
-   (`MIN_PATH_VERSION`): an older one, a pre-release (`3.2-dev`), or one
-   whose `--version` cannot be read, is ignored;
-3. the tree `lu mock setup` downloaded (`gnucobol_download.py`: a pinned
-   GnuCOBOL 3.2 for Linux x64 and Windows), which `ensure_toolchain` also
-   fetches the first time a command needs a compiler -- never while a
-   qualifying cobc is on PATH.
+2. a `cobc` on PATH (the Windows all-in-one installer, Homebrew, a
+   distribution package, a hand build), used as installed -- but only a
+   GnuCOBOL 3.2 or later release (`MIN_PATH_VERSION`): an older one, a
+   pre-release (`3.2-dev`), or one whose `--version` cannot be read, is
+   ignored. On Windows, with no cobc on PATH, the installer's own folder is
+   looked in too (`_installer_home`);
+3. the tree `lu mock setup` downloaded (`gnucobol_download.py`). No tree is
+   published, so today nothing is downloaded: a machine with no GnuCOBOL
+   gets `install_guide`'s instruction for its platform instead.
 
 The user's own GnuCOBOL (2) wins over the downloaded one (3): installing
 it is a deliberate act, it is the compiler their own `cobc -x` uses, and
@@ -171,6 +172,59 @@ def _path_home() -> Path | None:
     return Path(found).resolve().parent.parent if found else None
 
 
+#: Where the Windows installers put GnuCOBOL (`install_guide`): the user
+#: install is `%LOCALAPPDATA%\Programs\GnuCOBOL 4.0`, the machine one a
+#: `GnuCOBOL*` folder under Program Files.
+_WINDOWS_INSTALL_PARENTS = (
+    ("LOCALAPPDATA", "Programs"),
+    ("ProgramW6432", ""),
+    ("ProgramFiles", ""),
+)
+
+
+def _on_windows() -> bool:
+    """A call, so mypy checks `_installer_home` on every platform."""
+    return sys.platform == "win32"
+
+
+def _folder_version_key(path: Path) -> tuple[tuple[int, ...], str]:
+    """Sort `GnuCOBOL 10.0` ahead of `GnuCOBOL 9.0` (numbers numerically,
+    then folder name as a tie-breaker)."""
+    nums = tuple(int(part) for part in re.findall(r"\d+", path.name))
+    return (nums, path.name)
+
+
+def _installer_home() -> Path | None:
+    """A GnuCOBOL the Windows installer put in its usual folder, the highest
+    version first, or None (always None outside Windows). The installer
+    adds cobc to PATH, but a terminal, an editor or an agent that was open
+    during the install keeps its old PATH; looking here means the install
+    is found without restarting them."""
+    if not _on_windows():
+        return None
+    for variable, child in _WINDOWS_INSTALL_PARENTS:
+        value = os.environ.get(variable, "").strip()
+        if not value:
+            continue
+        try:
+            homes = sorted(
+                Path(value, child).glob("GnuCOBOL*"),
+                key=_folder_version_key,
+                reverse=True,
+            )
+        except OSError:
+            continue
+        for home in homes:
+            if (home / "bin" / "cobc.exe").is_file():
+                return home
+    return None
+
+
+def _found_home() -> Path | None:
+    """The prefix of the cobc on PATH, else the Windows installer's."""
+    return _path_home() or _installer_home()
+
+
 #: The oldest GnuCOBOL accepted from PATH: the pinned trees are 3.2, and
 #: 3.1 / 2.2 (still what some distributions ship) differ in dialect support
 #: and coverage output.
@@ -316,12 +370,7 @@ class PathCobc:
         )
 
 
-def path_cobc() -> PathCobc | None:
-    """The `cobc` on PATH with its version, or None when there is none.
-    Runs `cobc --version` at most once per process; never downloads."""
-    home = _path_home()
-    if home is None:
-        return None
+def _probe_home(home: Path) -> PathCobc:
     line = _path_cobc_version(home)
     return PathCobc(
         home=home,
@@ -329,6 +378,24 @@ def path_cobc() -> PathCobc | None:
         parsed=_parse_version(line),
         prerelease=_is_prerelease(line),
     )
+
+
+def path_cobc() -> PathCobc | None:
+    """The `cobc` on PATH (or in the Windows installer's folder) with its
+    version, or None when there is none. If PATH has an older or unreadable
+    cobc and the Windows installer has a qualifying one, the installer wins.
+    Runs `cobc --version` at most once per process; never downloads."""
+    on_path = _path_home()
+    installer = _installer_home()
+    if on_path is not None:
+        probed = _probe_home(on_path)
+        if probed.qualifies or installer is None or installer == on_path:
+            return probed
+        alt = _probe_home(installer)
+        return alt if alt.qualifies else probed
+    if installer is None:
+        return None
+    return _probe_home(installer)
 
 
 def gnucobol_home() -> Path | None:
@@ -356,6 +423,8 @@ def home_source(home: Path) -> str:
         return HOME_ENV
     if home == gnucobol_download.installed_home():
         return "downloaded by lu mock setup"
+    if home == _installer_home() and home != _path_home():
+        return "installed, not on PATH in this terminal"
     return "cobc on PATH"
 
 
@@ -366,7 +435,7 @@ def _relocated(home: Path) -> bool:
 
     if sys.platform == "win32" or os.environ.get(HOME_ENV, "").strip():
         return True
-    return home != _path_home() or home == gnucobol_download.installed_home()
+    return home != _found_home() or home == gnucobol_download.installed_home()
 
 
 def _rejected_path_cobc() -> PathCobc | None:
@@ -376,22 +445,29 @@ def _rejected_path_cobc() -> PathCobc | None:
 
 
 def _missing_message() -> str:
-    from lucille.mock.runtime import gnucobol_download
+    """No GnuCOBOL: what was looked for, then the one thing to install on
+    this platform (`install_guide`)."""
+    from lucille.mock.runtime import gnucobol_download, install_guide
 
     if gnucobol_download.asset() is not None:
         how = "run `lu mock setup` to download GnuCOBOL"
     else:
-        how = gnucobol_download.unsupported_reason()
+        how = install_guide.missing_help()
+    docker = (
+        "Docker works too: start it and set LUCILLE_MOCK_TOOLCHAIN=docker; or "
+        f"point {HOME_ENV} at a GnuCOBOL you unpacked yourself"
+    )
     rejected = _rejected_path_cobc()
     if rejected is not None:
+        where = home_source(rejected.home)
         return (
-            f"GnuCOBOL toolchain missing: no {HOME_ENV}, no downloaded tree, and "
-            f"{rejected.rejection()} (or {how})"
+            f"GnuCOBOL toolchain missing: {where} is {rejected.describe()}, "
+            f"but lu mock needs GnuCOBOL {MIN_PATH_VERSION_TEXT} or later. "
+            f"To fix: {how}. {docker}"
         )
     return (
-        f"GnuCOBOL toolchain missing: no {HOME_ENV}, no downloaded tree and no "
-        f"cobc on PATH -- {how}, or set LUCILLE_MOCK_TOOLCHAIN=docker to use "
-        f"the Docker container"
+        f"GnuCOBOL toolchain missing: no cobc on PATH and no {HOME_ENV}. To "
+        f"fix: {how}. {docker}"
     )
 
 

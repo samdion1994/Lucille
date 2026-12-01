@@ -5,13 +5,13 @@ description: Draw an interactive map (a floorplan) of a mainframe checkout with 
 
 <!--
 Maintainer note: this file is the one source of the `lucille-floorplan`
-skill. lucille ships it in the cobol plugin and through `lu mock skills
-install`, so keep it free of anything true only inside this repo.
-tests/workspace/floorplan/test_floorplan_skill.py checks the commands and
-flags it names against the real `lucille` CLI.
+skill. lucille ships it in the `cobol` and `cobol-testing` plugins and
+through `lu mock skills install`, so keep it free of anything true only
+inside this repo. tests/workspace/floorplan/test_floorplan_skill.py checks
+the commands and flags it names against the real `lu` CLI.
 -->
 
-# lu floorplan
+# Mapping a checkout with lu floorplan
 
 `lu floorplan` turns a checkout into `floorplan/index.html`, a zoomable
 map you open in a browser. lucille does the parsing: it scans every program,
@@ -189,6 +189,7 @@ The file copy shows the commands instead. From a terminal,
 `lu mock dependencies <program>` prints the same list and ends with the
 matching `lu mock generate <program> --real <called>.cbl --real-file <FILE>`
 command (with the copybook flags you gave); drop the ones to mock.
+
 ## Flags
 
 - `--out DIR`: the map folder (default `floorplan/` in the checkout).
@@ -199,3 +200,10 @@ command (with the copybook flags you gave); drop the ones to mock.
 - `--lint` (build only): also run lu cobol lint on every COBOL program and
   list its errors and warnings in the map's Health panel. It reads each
   program on its own, so it takes a while on a large checkout.
+
+## Related skills
+
+- `cobol-analysis` -- exact answers about one program, field or dataset.
+- `cobol-test` -- test a program end to end, with a report.
+- `lucille-mock` -- write and run `.cut` test files.
+- `lucille-mock-setup` -- set a repository up for COBOL unit tests.

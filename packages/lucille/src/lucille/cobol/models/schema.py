@@ -20,7 +20,7 @@ AST_SCHEMA_VERSION = "1"
 
 AST_JSON_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": f"https://github.com/Landparty/lucille/schema/cobol-ast-{AST_SCHEMA_VERSION}.json",
+    "$id": f"https://github.com/samdion1994/Lucille/schema/cobol-ast-{AST_SCHEMA_VERSION}.json",
     "title": "lu cobol program (CobolProgram.to_dict)",
     "type": "object",
     "required": ["schema_version", "node_type", "program_name", "divisions"],

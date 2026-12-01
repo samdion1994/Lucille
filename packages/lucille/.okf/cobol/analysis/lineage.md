@@ -303,6 +303,11 @@ of one FD (and of one SAME RECORD AREA) share the root `FD:<file>`.
   DELIMITED BY SIZE INTO` an exactly placed text item without POINTER
   fills byte by byte (`_string`); other STRING / UNSTRING / INSPECT add,
   never clear.
+- A start named in working storage that a file is `READ ... INTO`
+  (`_Pass._seed_read_into`) also starts at the file's bytes at the same
+  place of the record, at each such READ: the field as the program names it
+  is the input's field. Without it the READ only overwrote the start, and
+  the field reached no WRITE (CardDemo `CBTRN02C`, `DALYTRAN-AMT`).
 - `EXEC SQL SELECT ... INTO` (`_select_into`): INTO host variables depend on
   the other host variables of the statement, old bits kept (no row leaves
   them unchanged), named in the coarse caveat when dependent.
@@ -408,8 +413,20 @@ OCCURS, REDEFINES, COPY REPLACING, EVALUATE on flags, EXEC SQL -- 180 of
 
 `FieldWideningAnalyzer(graph).analyze(field, new_picture, program=None,
 new_usage=None, depth=None)` -> `WideningReport` (`WIDENING_VERSION` "1";
-`starts`, `findings`, `unchecked`, `caveats`, `start_found`,
-`worst_severity()`, `to_dict()` / `to_text()`). Backs `widen-check`. One
+`starts`, `findings`, `unchecked`, `caveats`, `start_found`, `impact`,
+`worst_severity()`, `to_dict()` / `to_text()`). Backs `widen-check`.
+`impact` (`impact_summary`) is the short answer: `change` (programs with a
+finding the change causes, above `info`), `recompile` (those plus every
+program declaring the field), `records` (`record`, `old_bytes`,
+`new_bytes`, `programs`), `files` (`program`, `ddname`, `datasets`: each
+`file:` finding) and `jobs` (the jobs whose bindings run a program to
+recompile; `None` when the graph has no bindings). It is built before the
+CLI's `--min-severity` filter, so the filter does not change it.
+`widening_text(data)` (also `lucille.cobol.api.widening_text`) renders a
+`to_dict()`: the starts (declarations that agree share one line), a
+`Summary:` block from `impact` (a `tests` list is printed when a caller
+added one), then the findings, those that differ only in the program told
+once with the programs named. One
 start per field the name matches (`LineageGraph._start_groups`); a group, a
 PICTURE `PictureClause` cannot size, or an item with no `picture` in its
 report is a caveat and no start. Finding kinds:

@@ -142,17 +142,30 @@ def idcams_dataset_uses(step: Step) -> list[tuple[str, str, str]]:
     ``DISP=SHR`` DD that ``REPRO OUTFILE`` loads for a read; lineage uses
     this to see the write.
     """
+    return [use[:3] for use in idcams_command_uses(step)]
+
+
+def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
+    """:func:`idcams_dataset_uses` with the command that makes each use.
+
+    Returns ``(role, dataset, dd_name, command)``; *command* is the IDCAMS
+    command and the operand that names the dataset, spelled in full:
+    ``"DEFINE CLUSTER"``, ``"DELETE"``, ``"REPRO OUTFILE"``,
+    ``"REPRO INDATASET"``.
+    """
     text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
-    uses: list[tuple[str, str, str]] = []
+    uses: list[tuple[str, str, str, str]] = []
     for line in text.splitlines():
         define = _RE_DEFINE.match(line)
         delete = _RE_DELETE.match(line)
-        if define and _DEFINE_KINDS[define.group(1).upper()] in _DATASET_DEFINE_KINDS:
+        kind = _DEFINE_KINDS[define.group(1).upper()] if define else ""
+        if define and kind in _DATASET_DEFINE_KINDS:
             name = _RE_NAME_PARAM.search(line[define.end() :])
             if name:
-                uses.append(("write", _strip_quotes(name.group(1)), "SYSIN"))
+                dsn = _strip_quotes(name.group(1))
+                uses.append(("write", dsn, "SYSIN", f"DEFINE {kind}"))
         elif delete:
-            uses.extend(("delete", n, "SYSIN") for n in _delete_names(delete))
+            uses.extend(("delete", n, "SYSIN", "DELETE") for n in _delete_names(delete))
         elif _RE_REPRO.match(line):
             uses.extend(_repro_uses(step, line))
     return uses
@@ -167,18 +180,29 @@ def _delete_names(match: re.Match[str]) -> list[str]:
     return [_strip_quotes(n) for n in names]
 
 
-def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str]]:
-    """The ``(role, dataset, dd_name)`` uses of one ``REPRO`` *command*."""
-    uses: list[tuple[str, str, str]] = []
+#: REPRO operand abbreviations, spelled in full for the reader.
+_REPRO_FULL = {
+    "IFILE": "INFILE",
+    "OFILE": "OUTFILE",
+    "IDS": "INDATASET",
+    "ODS": "OUTDATASET",
+}
+
+
+def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str, str]]:
+    """The ``(role, dataset, dd_name, command)`` uses of one ``REPRO``."""
+    uses: list[tuple[str, str, str, str]] = []
     for match in _RE_REPRO_OPERAND.finditer(command):
-        role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+        keyword = match.group(1).upper()
+        role, kind = _REPRO_OPERANDS[keyword]
+        via = f"REPRO {_REPRO_FULL.get(keyword, keyword)}"
         operand = _strip_quotes(match.group(2))
         if kind == "dsn":
-            uses.append((role, operand, "SYSIN"))
+            uses.append((role, operand, "SYSIN", via))
             continue
         dd = step.get_dd(operand.upper())
         if dd is not None and isinstance(dd.dataset_name, str) and dd.dataset_name:
-            uses.append((role, dd.dataset_name, dd.name or operand.upper()))
+            uses.append((role, dd.dataset_name, dd.name or operand.upper(), via))
     return uses
 
 

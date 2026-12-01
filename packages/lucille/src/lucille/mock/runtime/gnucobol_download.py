@@ -1,5 +1,11 @@
 """Download the pinned GnuCOBOL tree the native toolchain runs.
 
+Not in use: no tree was ever published (`RELEASE_PUBLISHED` is False and
+every hash in `ASSETS` is empty), so `asset()` is None on every platform and
+nothing here downloads. A machine with no GnuCOBOL is told what to install
+(`install_guide`). What follows describes the mechanism as it would work
+with a published release.
+
 `lu mock setup` (and the first command that needs a compiler) fetches a
 relocatable GnuCOBOL tree for this platform from a lucille GitHub release,
 checks its SHA-256 against the value pinned here, and unpacks it into
@@ -53,7 +59,7 @@ GNUCOBOL_VERSION = "3.2"
 
 #: The release the pinned trees come from (gnucobol-<version>-<build>).
 RELEASE_TAG = "gnucobol-3.2-1"
-RELEASE_URL = f"https://github.com/Landparty/lucille/releases/download/{RELEASE_TAG}"
+RELEASE_URL = f"https://github.com/samdion1994/Lucille/releases/download/{RELEASE_TAG}"
 
 #: Set to True in the commit that pins the hashes of a published release:
 #: from then on tests/mock/unit/test_gnucobol_download.py fails if any entry
@@ -169,23 +175,22 @@ def installed_home() -> Path | None:
 
 
 def unsupported_reason() -> str:
-    """Why `install` cannot download a tree here, for an error message."""
+    """Why `install` cannot download a tree here, and what to install
+    instead (`install_guide`), for an error message."""
+    from lucille.mock.runtime.install_guide import install_hint
+
     key = platform_key()
     if key is not None and key in ASSETS:
-        return (
-            f"this lucille cannot download GnuCOBOL for {key} yet (no GnuCOBOL "
-            "tree pinned): install GnuCOBOL 3.2 or later so cobc is on PATH, "
-            "or point LUCILLE_MOCK_GNUCOBOL_HOME at a GnuCOBOL tree"
+        why = (
+            f"this lucille cannot download GnuCOBOL for {key} (no GnuCOBOL tree pinned)"
         )
-    if sys.platform == "darwin":
-        return (
-            "there is no downloadable GnuCOBOL for macOS: install it with "
-            "`brew install gnucobol` (lu mock finds cobc on PATH)"
+    elif sys.platform == "darwin":
+        why = "there is no downloadable GnuCOBOL for macOS"
+    else:
+        why = (
+            f"there is no downloadable GnuCOBOL for {sys.platform} {platform.machine()}"
         )
-    return (
-        f"there is no downloadable GnuCOBOL for {sys.platform} "
-        f"{platform.machine()}: install GnuCOBOL 3.2 so cobc is on PATH"
-    )
+    return f"{why}: {install_hint()}"
 
 
 def _sha256(path: Path) -> str:

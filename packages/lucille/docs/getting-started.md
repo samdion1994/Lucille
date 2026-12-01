@@ -105,7 +105,7 @@ Install the shipped skills, then ask your agent in plain words.
 
 ```bash
 # Claude Code: add the marketplace, then the plugins
-/plugin marketplace add Landparty/lucille
+/plugin marketplace add samdion1994/Lucille
 /plugin install cobol@lucille
 /plugin install cobol-testing@lucille
 

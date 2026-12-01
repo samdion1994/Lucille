@@ -3,7 +3,7 @@ type: Module
 title: Test Result Reporting
 description: TestResult/TestSuiteResult data model plus console and JUnit XML formatters for compiled COBOL test runs; record_rewrite.py turns recorded RECORD markers into rewritten .cut EXPECT lines; sweep.py snapshots and diffs corpus sweeps.
 tags: [report, results, cli-output]
-timestamp: 2026-11-24T16:30:00Z
+timestamp: 2026-11-30T09:00:00Z
 ---
 # Overview
 
@@ -363,6 +363,17 @@ an additive `file` key (the copybook's name) and their line in it, shown
 as `(CALCPERF.CPY)` on the console (issue #242: the shipped CPYPROC
 "direct" case reported 0 statements executed). An entry without `file`
 is a line of `programFile`.
+
+Statements of a program the run CALLs for real (USE REAL CALL) carry that
+program's name in the trace (`TraceEntry.program`). `format_trace_json`'s
+`called` (PROGRAM-ID -> its source file name and its instrumented-to-source
+line map, built by `run._called_line_maps` from the real programs'
+instrumented lines) places them: the entry carries that `file`, the line in
+it and an additive `program` key; a line of that program with no source
+counterpart (a copybook's, the splicer's) is left out (`trace._where`).
+Without `called` such an entry is read against the program under test's own
+maps, which named a copybook of the caller and a wrong line (CardDemo's
+CBSTM03B under CBSTM03A, 2026-11-30).
 
 ## Record-expectations rewrite (`report/record_rewrite.py`)
 

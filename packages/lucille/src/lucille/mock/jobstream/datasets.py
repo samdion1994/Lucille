@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.core.source_io import read_source
+from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
 
 logger = logging.getLogger(__name__)
 
@@ -58,19 +59,23 @@ def program_files(
     rows: int = 10,
     seed: int = 0,
     scenarios: str = "all",
+    signs: str = NATIVE,
 ) -> ProgramFiles:
     """Generate every sequential file `source` reads (see the module
-    docstring). `command` is the lu mock CLI, run in-process."""
+    docstring). `command` is the lu mock CLI, run in-process. `signs`:
+    how signed DISPLAY fields keep their sign in the records
+    (`jobstream.signs`); the generator writes GnuCOBOL's form."""
     from lucille.mock.analysis.dependencies import ddname_of_assign
     from lucille.mock.jobstream.runner import _quiet
 
     if scenarios not in SCENARIO_MODES:
         raise ValueError(f"scenarios must be one of {SCENARIO_MODES}")
     out = ProgramFiles(source.stem.upper())
-    assigns = _assigns_of(source, copybook_paths or [])
-    if assigns is None:
+    parsed = _assigns_of(source, copybook_paths or [])
+    if parsed is None:
         out.error = "the program does not parse"
         return out
+    assigns, plans = parsed
     out.ddnames = {name: ddname_of_assign(a) for name, a in assigns.items()}
     with tempfile.TemporaryDirectory(prefix="lucille-mock-data-") as tmp:
         cut = Path(tmp) / f"{source.stem}.cut"
@@ -107,22 +112,37 @@ def program_files(
                 found.setdefault(name, []).append((int(head), path))
         for name, paths in found.items():
             out.records[name] = b"".join(p.read_bytes() for _, p in sorted(paths))
+    if signs == MAINFRAME:
+        for name in out.records.keys() & plans.keys():
+            plan = plans[name]
+            out.records[name] = to_mainframe(
+                out.records[name], plan.specs, plan.line_sequential
+            )
     return out
 
 
-def _assigns_of(source: Path, copybook_paths: list[Path]) -> dict[str, Any] | None:
+def _assigns_of(
+    source: Path, copybook_paths: list[Path]
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """(FD name -> its ASSIGN, FD name -> its record layout plan) of
+    `source`, or None when it does not parse."""
     from lucille.cobol import parse_cobol
     from lucille.mock.analysis.dependencies import select_assigns
+    from lucille.mock.analysis.mock_surface import analyze
+    from lucille.mock.dsl.real_file_suite import plan_real_files
     from lucille.mock.jobstream.runner import _expanded
 
     try:
         text = read_source(source)
         expanded = _expanded(text, source, [str(p) for p in copybook_paths])
         ast = parse_cobol(expanded, filename=source.name).ast
+        if ast is None:
+            return None
+        plans, _ = plan_real_files(ast, analyze(ast), keyed=True)
     except Exception:  # noqa: BLE001 - reported as "does not parse"
         logger.debug("cannot parse %s", source, exc_info=True)
         return None
-    return None if ast is None else select_assigns(ast)
+    return select_assigns(ast), {plan.file.upper(): plan for plan in plans}
 
 
 def dd_open_modes(source: Path, copybook_paths: list[Path]) -> dict[str, set[str]]:

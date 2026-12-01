@@ -15,7 +15,8 @@ REPO = Path(__file__).resolve().parents[4]
 #: A lucille git URL (any scheme) and the ref after ``@``, if any.
 _GIT_URL = re.compile(
     r"git\+(?:https|ssh|http|file)://(?:[^\s\"'#@/]+@)?"
-    r"[^\s\"'#@]*lucille(?:\.git)?(?:@([^\s\"'#]+))?"
+    r"[^\s\"'#@]*lucille(?:\.git)?(?:@([^\s\"'#]+))?",
+    re.IGNORECASE,
 )
 #: A ref that names one commit: a release tag or a commit SHA.
 _PINNED_REF = re.compile(r"^(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})$")
@@ -48,14 +49,14 @@ def _plugin_files() -> list[Path]:
 
 
 def test_the_pattern_tells_pinned_from_unpinned() -> None:
-    url = "git+https://github.com/Landparty/lucille"
+    url = "git+https://github.com/samdion1994/Lucille"
     assert _UNPINNED.search(f"{url}#subdirectory=packages/lucille")
     assert _UNPINNED.search(f"'lucille @ {url}'")
     assert not _UNPINNED.search(f"{url}@v1.0.0#subdirectory=packages/lucille")
     assert not _UNPINNED.search(f"{url}.git@0123abc")
     # A branch moves: not a pin.
     assert _UNPINNED.search(f"{url}@main#subdirectory=packages/lucille")
-    assert _UNPINNED.search("git+ssh://git@github.com/Landparty/lucille")
+    assert _UNPINNED.search("git+ssh://git@github.com/samdion1994/Lucille")
 
 
 @pytest.mark.parametrize(

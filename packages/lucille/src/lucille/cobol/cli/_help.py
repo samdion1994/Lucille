@@ -153,6 +153,9 @@ Which command answers your question:
       lu metrics NAME          (lu metrics alone ranks the programs by risk)
   Who CALLs / PERFORMs it?
       lu cobol analyze callers-of NAME
+  Test data for the batch programs, to upload to z/OS (a file per input
+  dataset: EBCDIC, fixed-length records, keys that match across files)?
+      lu testdata              (its README.md says where each file goes)
   Which programs COPY a copybook?
       lu cobol analyze copybook-impact MEMBER src/
   Which steps does a job run, with which datasets?

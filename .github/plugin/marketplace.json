@@ -10,12 +10,12 @@
     {
       "name": "lucille",
       "description": "Answer questions about COBOL, JCL and copybooks with exact parsers instead of reading by eye, and test COBOL programs under GnuCOBOL: the lucille MCP server (program briefs, callers, record layouts, value reach across job steps, lint, check_changes, the lu mock runners) and the cobol-analysis, cobol-test, lucille-mock, lucille-mock-setup and lucille-floorplan skills.",
-      "version": "2.0.0",
+      "version": "2.2.0",
       "source": "./",
       "author": {
         "name": "Samuel Dion"
       },
-      "homepage": "https://github.com/Landparty/lucille",
+      "homepage": "https://github.com/samdion1994/Lucille",
       "license": "AGPL-3.0-or-later",
       "keywords": [
         "cobol",

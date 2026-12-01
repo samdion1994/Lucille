@@ -3,7 +3,7 @@ type: Module
 title: Workspace commands (cross-language)
 description: lucille.workspace -- the commands that compose COBOL with JCL, PL/I, HLASM and the definitions over a checkout: the question subcommands (`lu cobol analyze slice|brief|callers-of|where-from|find-statements|change-scope|dataset-users|jobs-running`), `lu ask`, `lu init`, `lu defs` and `lu jcl analyze programs`, built into lucille cobol's command line through its slots; and `lu floorplan build|describe`, an interactive map of a checkout drawn by floorplan's vendored viewer from a `lu scan` database, named by an agent through architecture.json and descriptions files.
 tags: [workspace, cross-language, ask, init, defs, questions, jcl, cli, layers, floorplan, map]
-timestamp: 2026-11-29T00:00:00Z
+timestamp: 2026-11-30T00:00:00Z
 ---
 
 # Workspace commands (cross-language)
@@ -64,7 +64,12 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   with "never run"/"dead"/"unreachable" -> `dead-code`; else each declared
   field -> `reach FIELD <program dirs> --jcl <jcl dirs> --dataset DSN` per
   read dataset the question names, or `change-scope FIELD --root .` when it
-  names none. Both field commands get `--copybook-path D` for each
+  names none, with `--to PIC` when the question gives the new size
+  (`new_picture`: a PICTURE spelled after "to", `to 9(12)` / `to PIC 999V99`,
+  or a count, `to 12 digits|characters|positions`, applied by `resized` to
+  the field's own PICTURE when every declaration agrees on it
+  (`Checkout.pictures`), keeping its sign and decimal places; an edited
+  PICTURE or declarations that differ give no `--to`, never a guess). Both field commands get `--copybook-path D` for each
   copybook folder the scan found (`Checkout.copybook_argv()`), unless
   `lucille.toml` sets `copybook_path`. `answer()` runs each through `python -P -m lucille.cobol` in the
   root (`-P`: Python files in the root are never imported, #150), keeps the ones with output (a non-0/2 exit is shown as "the command
@@ -75,7 +80,10 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   [--proc-path BASE] --json` for each folder holding a named JOB card
   (`lucille.jcl.api.has_job_card`; `Checkout.job_dirs()`; `proc_base()` is the parent of a JOB-less
   library folder named like `SYS1.PROCLIB`, else that folder) and prints
-  each named dataset's writer and reader steps (every PROC, nested PROC,
+  each named dataset's writer and reader steps (`_use_line()`: `DD x DISP=y`,
+  with `, by IDCAMS REPRO OUTFILE` when a command uses the DD; `IDCAMS DEFINE
+  CLUSTER (named in SYSIN)` for a command with no DD; `delete` instead of
+  `reader` for a deleting use; every PROC, nested PROC,
   symbol, SET and INCLUDE resolved by lu jcl) and the job dependencies,
   under `$ lu jcl analyze lineage <dir> ...`. A name no job uses gives nothing.
 * `ask --hook` reads `{prompt, cwd}` and prints `HOOK_PREAMBLE` + the answer
@@ -153,9 +161,16 @@ raw arm's cost.
 
 `where-from FIELD FILE --statements [--aliases]` gives the backward `slice`
 answer (the same `CobolTools.slice` call), and `change-scope FIELD --to PIC`
-runs `lu cobol check widen FIELD ROOT --to PIC` through
-`lucille.cobol.api.main` (`_widen_argv`; `--usage`, `--jcl`, `--proc-path`
-pass through). `lu cobol analyze slice` and `lu cobol check widen` still run
+runs `lu cobol check widen FIELD ROOT --to PIC --json` through
+`lucille.cobol.api.main` into a scratch file (`_widen`, `_widen_argv`;
+`--usage`, `--jcl`, `--proc-path` pass through). Without a flag it passes
+the copybook folders the plain form discovers (`_widen_copybook_dirs`;
+none when a config names its own) and the job folders and PROC library
+under `--root` (`_widen_jcl`, `ask.Checkout.job_dirs()` / `proc_base()`).
+It adds `impact.tests`, the `.cut` suites under `--root` named after a
+program to recompile (`_tests_for`, `lucille.scan.api.find_suites`), and
+prints the JSON or `lucille.cobol.api.widening_text`; the exit status is
+the check's. `lu cobol analyze slice` and `lu cobol check widen` still run
 but no help lists them.
 
 `slice`, `brief`, `callers-of`, `where-from`, `find-statements`,
@@ -289,6 +304,36 @@ Not there yet: a data dictionary (the fields of each copybook from
 `data_items` and `field_flows`), pages for PROCs, and text written by an agent.
 
 Tests: `tests/workspace/docs/test_docs.py`, and the `docs` case of
+`tests/cli/test_e2e_commands.py`.
+
+## testdata
+
+`src/lucille/workspace/testdata/` generates input files for a checkout's batch
+programs, ready to upload to z/OS, from the scan database and the programs'
+record layouts.
+
+```text
+lu testdata [--out DIR] [--rows N] [--seed N] [--db FILE] [--repo DIR] [--format text|json]
+```
+
+| Module | Role |
+|---|---|
+| `plan.py` | `load(con, root)` -> `Plan` (`layouts`, `links`, `skipped`), from stored rows only. A dataset is one a COBOL program reads through a job's DD (`COBOL_DATASET_READS`; GDG generation dropped, library members and symbolic names left out). Per program: `data_items` place the fields, `file_io_manifest` gives each file's organization and `RECORD KEY`, `field_flows` give the records under an FD (`READ` / `WRITE` rows naming the file by DD or external name), the record a file is `READ ... INTO`, the exact `MOVE`s and the redefined items. The record generated (`_Program.record_for`) is the INTO record when it is as long as the FD's own, else the FD's longest; of several reading programs the one whose record names the most fields. `key` is the `RECORD KEY`'s `(offset, length)` from any program declaring the file INDEXED. `_Program.block`: a record more than half one named field is skipped when it is the FD's own record or that field is redefined (said in `skipped`). `writers` are the programs writing the dataset plus `job J (PGM)` for utility steps (`dataset_touches`, mode `write`). `load_from` / `load_job`: an IDCAMS step's `REPRO INFILE(dd) OUTFILE(dd)` read from the JCL text (columns 1 to 72) with the DDs resolved through `dataset_touches`; a flat source some step of the checkout writes is not an input. A `Link` says a `Column` (dataset, offset, length) holds values of another: a MOVE, followed back through at most `MAX_HOPS` working-storage fields, from a field of a file's record (FD or INTO) into a field inside another file's key, same length; `why` names the program, the fields and the paragraph. A scan without `field_flows` gives no layouts. |
+| `build.py` | `build(plan, rows, seed)` -> `Result` (`tables`, `links` applied, `notes`). `generate`: the record parsed by `floorplan.datasets.program_records` (COPY from the layout's `dirs`), rows from `cobol_api.CopybookDataGenerator` with `for_record_image()` options, seed `seed + position`; variable-length records refused. `link`: columns must each be one field of the same PICTURE, USAGE, category and size (else a note); linked columns are grouped (union-find); the giver is the first column that is the whole key of its file, else the first link target; another whole-key column gets the same set (its rows cut to it), every other column draws from it. `CODE_PAGE` is `IBM-037`: the cobol encoder's `EBCDIC_CODEC` (`cp037`) is the only EBCDIC code page written or decoded, with no option. `INVARIANT` is the characters at the same byte in every Latin EBCDIC page; `Table.variant_characters` gives a table's other characters, reported per file (`variant_characters` in the JSON, a `code page:` line in the text, a paragraph in the README naming the files and characters, or saying there are none). `finish`: records encoded EBCDIC (`EncodingOptions(charset=EBCDIC)`), an indexed file sorted by key bytes with one record per key; run before linking (so a key gives as many values as records) and after. |
+| `cli.py` | The command; the database opened by `scan_api.open_metrics_database` as `lu docs` does. Writes each file under its `load_from` name when there is one, else the dataset's; `readable/<name>.csv`; `README.md` (opens with `MARKER`; the table of files with LRECL, key, record, where it goes; "Fields that agree across files"; "Left out"; the FTP `site recfm=fb lrecl=N` / `put` pairs). A folder whose `README.md` lacks the marker stops the run (exit 2); nothing to generate is exit 1 with nothing written. `--rows` 1 to 100,000 (default 100), `--seed` default 1 (same seed, same files), default `--out` `./lucille-testdata`. With the default database the programs are read under `--repo`, with `--db` under the root the scan recorded. |
+
+The stored fields come from `lu scan`'s results, which find copybooks through
+`lucille.toml` (`lu init` writes it): without it a record COPYed into working
+storage is not in `data_items` and the file falls back to its FD record.
+`lucille.cobol.cli._help.QUESTIONS` names the command, so `lu init` puts it in
+the agent's instructions.
+
+Not there: values aimed at a program's own rules (dates, limits), keys handed
+to a called program, files only CICS programs read, DB2 and IMS data,
+variable-length records, a file with several layouts, `lu ask` routing.
+Nothing here has been loaded on z/OS.
+
+Tests: `tests/workspace/testdata/test_testdata.py`, and the `testdata` case of
 `tests/cli/test_e2e_commands.py`.
 
 ## bench

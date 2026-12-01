@@ -37,7 +37,7 @@ lu mock and the MCP server), with one version. It is not on PyPI; install
 it from the repository:
 
 ```bash
-uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 ```
 
 ## Set up Claude Code
@@ -45,7 +45,7 @@ uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory
 ### 1. Install the command-line tools
 
 ```bash
-uv tool install "lucille[mcp] @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 lu mock setup     # download GnuCOBOL (Linux x64, Windows)
 lu mock doctor    # is GnuCOBOL ready?
 ```
@@ -88,7 +88,7 @@ The plugins add the skills and the MCP server. Their hooks are the same four
 `init` wrote, and stand down in a checkout that has init's.
 
 ```text
-/plugin marketplace add Landparty/lucille
+/plugin marketplace add samdion1994/Lucille
 /plugin install cobol@lucille
 /plugin install cobol-testing@lucille
 ```
@@ -96,8 +96,8 @@ The plugins add the skills and the MCP server. Their hooks are the same four
 The `cobol` plugin brings the `cobol-analysis` skill (which command
 answers which question, how to read evidence and caveats), the lu cobol
 MCP server, and two hooks. The `cobol-testing` plugin brings the lucille
-mock skills (`cobol-test`, `lucille-mock`, `cobol-analysis`, `lucille-mock-setup`) and
-two more hooks. The four hooks:
+mock skills (`cobol-test`, `lucille-mock`, `lucille-mock-setup`), `cobol-analysis`,
+`lucille-floorplan` and two more hooks. The four hooks:
 
 | Hook | Runs when | What the agent gets | Turn off with |
 |---|---|---|---|
@@ -140,7 +140,7 @@ ships none, and `AGENTS.md` asks the agent to run the check itself instead
 ### 1. Install the plugin (Copilot CLI)
 
 ```text
-copilot plugin marketplace add Landparty/lucille
+copilot plugin marketplace add samdion1994/Lucille
 copilot plugin install lucille@lucille
 ```
 

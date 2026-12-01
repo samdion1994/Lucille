@@ -165,6 +165,30 @@ def iter_case_entries(
             return
 
 
+def _where(
+    entry: TraceEntry,
+    line_map: dict[int, int],
+    copybook_lines: dict[int, tuple[str, int]] | None,
+    called: dict[str, tuple[str, dict[int, int]]] | None,
+) -> dict[str, object] | None:
+    """Where `entry` ran in the user's sources (see `format_trace_json`),
+    None for a line that is not theirs."""
+    unit = (called or {}).get((entry.program or "").upper())
+    if unit is not None:
+        file, lines = unit
+        line = lines.get(entry.line)
+        if line is None:
+            return None
+        return {"file": file, "line": line, "program": (entry.program or "").upper()}
+    original = line_map.get(entry.line)
+    if original is not None:
+        return {"line": original}
+    if copybook_lines and entry.line in copybook_lines:
+        copybook, copybook_line = copybook_lines[entry.line]
+        return {"file": copybook, "line": copybook_line}
+    return None
+
+
 def format_trace_json(
     entries: Iterable[TraceEntry],
     line_map: dict[int, int],
@@ -175,8 +199,16 @@ def format_trace_json(
     program_file: str,
     copybook_lines: dict[int, tuple[str, int]] | None = None,
     original_lines: list[str] | None = None,
+    called: dict[str, tuple[str, dict[int, int]]] | None = None,
 ) -> str:
     """The machine-readable contract consumed by the VS Code extension.
+
+    `called` places the statements of the programs the run CALLs for real
+    (USE REAL CALL): PROGRAM-ID -> (its source file's name, its instrumented
+    line -> its own source line). Such an entry carries that `file`, the
+    line there and the `program`; a line of a called program's copybook is
+    left out. Without `called` those entries are read against the program
+    under test's own lines, which names the wrong place.
 
     `copybook_lines` (`coverage.build_copybook_line_map`) places a
     statement a COPY brought in: its entry carries the copybook's `file`
@@ -196,14 +228,8 @@ def format_trace_json(
     block: tuple[int, int, int] | None = None
     path_inst: list[int] = []  # instrumented line of each `path` entry
     for entry in entries:
-        original = line_map.get(entry.line)
-        where: dict[str, object]
-        if original is not None:
-            where = {"line": original}
-        elif copybook_lines and entry.line in copybook_lines:
-            copybook, copybook_line = copybook_lines[entry.line]
-            where = {"file": copybook, "line": copybook_line}
-        else:
+        where = _where(entry, line_map, copybook_lines, called)
+        if where is None:
             continue  # splicer-inserted line: not the user's code
         if entry.paragraph is None and path:
             last = path[-1]

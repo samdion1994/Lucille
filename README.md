@@ -7,57 +7,64 @@
 
 # Lucille
 
-Need to parse a COBOL program, maybe check if a variable is used, or need to see if your changes might break something? **Lucille will always be willing to help.**
+[![CI](https://github.com/samdion1994/Lucille/actions/workflows/ci.yml/badge.svg)](https://github.com/samdion1994/Lucille/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/samdion1994/Lucille/badge)](https://scorecard.dev/viewer/?uri=github.com/samdion1994/Lucille)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-AWS_CardDemo_Floorplan-3d7a52)](https://samdion1994.github.io/Lucille/demo/)
 
-Lucille is a command-line tool for COBOL, JCL, PL/I and Assembler. It can parse, lint, analyze and check programs, generate test data from copybooks, mock dependencies and run tests. Everything runs purely on your own system—no external servers, cloud services, or data leaving your machine.
+**100% local CLI for COBOL, JCL, PL/I, and Assembler.** Parse, lint, map checkouts (`lu floorplan`), generate EBCDIC test data, and run COBOL tests (`lu mock`) under GnuCOBOL. No external servers, no AI inside.
 
-**No AI inside.** Lucille reads your code with parsers, not a model, so the same code always gives the same answer. AI agents can use what it prints, but it never needs one. The only place a model can appear is the optional Ask bar of `lu floorplan serve`, which passes your question to the Claude Code or Copilot CLI if you have one.
+**See it run without a mainframe, CICS, or DB2:** [Interactive E2E Batch Trace](https://samdion1994.github.io/Lucille/#e2e-demo) · [Live AWS CardDemo Floorplan](https://samdion1994.github.io/Lucille/demo/)
 
-But mostly, **it is a passion project**.
+**AI agents:** `lu init` raises exact answers from **45/55 → 54/55** while running **4× faster** and **80% cheaper** ([50–5,000 program benchmarks](#benchmark)).
 
-## What you can ask it
-
-| You are wondering | Run | You get |
-| --- | --- | --- |
-| **What breaks if I widen this field?** | `lu cobol analyze change-scope OUT-AMT --to "9(9)V99" --root .` | Every record, file and program that has to change with it |
-| **What does this job touch?** | `lu call-tree FEEJOB` | The programs it runs and calls, and the datasets, files and tables they use |
-| **Nobody remembers how this app works.** | `lu docs` and `lu floorplan build .` | A page per program and job, and an interactive map of the checkout |
-| **Is this code still used?** | `lu cobol analyze unused .` | Programs nothing calls and copybooks nothing copies |
-| **Can I test this without a mainframe?** | `lu mock init PROG.cbl`, then `lu mock run` | Unit tests with calls, files and SQL replaced by test data, run under GnuCOBOL |
-| **What actually runs when the whole batch runs?** | `lu mock app init`, then `lu mock app run --record --trace out` | Every job run off the mainframe, and the path it took: each step in order and each statement the COBOL programs executed ([CardDemo walk-through](packages/lucille/docs/mock/whole-app.md)) |
-| **My AI agent keeps guessing.** | `lu init` | The agent runs Lucille for the facts instead of reading code by eye |
-
-### If I change a shared routine, what do I impact?
-
-`CSUTLDTC` is the date check that AWS CardDemo's screens share. Ask who calls it:
-
-```console
-$ lu cobol analyze callers-of CSUTLDTC --root . --format text
-caller_count: 5
-calling_programs: COACTUPC, CORPT00C, COTRN02C
-callers:
-  - copy/CSUTLDPY.cpy:293  COACTUPC
-    via: CALL
-    copied_at: src/COACTUPC.cbl:4232
-    from: EDIT-DATE-LE
-    runs_as: online (CICS)
-  - src/CORPT00C.cbl:392  CORPT00C
-    via: CALL
-    from: PROCESS-ENTER-KEY
-    runs_as: online (CICS)
-  ...
+```bash
+uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
+git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo && cd aws-mainframe-modernization-carddemo
+lu floorplan serve
 ```
 
-Three programs and five call sites to retest, all online (output shortened). Searching the programs for `CSUTLDTC` finds only two of them: `COACTUPC` never names it, because its call sits in a copybook it copies. Lucille follows the `COPY` and gives you both lines.
+## Use cases
+
+Each one has its own page: the question, the command, and the output of a real run, on AWS CardDemo (31 programs, 38 jobs) unless the page says otherwise.
+
+| Use case | You get |
+| --- | --- |
+| [If I change a shared routine, what do I impact?](packages/lucille/docs/use-cases/shared-routine.md) | Who calls a routine, through copybooks too: the programs and call sites to retest |
+| [What does this job touch?](packages/lucille/docs/use-cases/job-reach.md) | The programs a job runs and calls, the copybooks, and every dataset read or written |
+| [Nobody remembers how this app works](packages/lucille/docs/use-cases/documentation.md) | A page per program and job with diagrams, and a map of the checkout to click through |
+| [What actually runs when the whole batch runs?](packages/lucille/docs/use-cases/whole-app-run.md) | Every job run off the mainframe, with the path each program took and the lines that ran |
+| [Can you generate some data so I can test this app on the mainframe?](packages/lucille/docs/use-cases/test-data.md) | A file per input dataset, ready to upload: EBCDIC, keys in order, and fields that match across files |
+| [How big and risky is this program?](packages/lucille/docs/use-cases/metrics.md) | Size, complexity, dead code, what a change reaches, tests and a risk score, in a few lines |
+| [Is this code still used?](packages/lucille/docs/use-cases/unused-code.md) | The copybooks nothing copies and the programs nothing calls or runs, with what could not be checked |
+| [Can I test this without a mainframe?](packages/lucille/docs/use-cases/unit-test.md) | A unit test with calls, files and SQL replaced by test data, run under GnuCOBOL |
+| [My AI agent keeps guessing](packages/lucille/docs/use-cases/agent-setup.md) | One command, and the agent runs Lucille for the facts instead of reading code by eye |
+| [What breaks if I widen this field?](packages/lucille/docs/use-cases/widen-field.md) | Before any edit: programs to change and recompile, records and files that change size, jobs to rerun |
+| [Who writes and reads this dataset?](packages/lucille/docs/use-cases/dataset-users.md) | Every job step that writes or reads a dataset, and which jobs must run first |
+| [If this input value changes, which outputs change?](packages/lucille/docs/use-cases/value-reach.md) | A value followed through every job that reads the dataset, with the line of each step |
+| [Which paragraphs can never run?](packages/lucille/docs/use-cases/dead-paragraphs.md) | The paragraphs nothing reaches in a program |
+| [Where does each field sit in the record?](packages/lucille/docs/use-cases/record-offsets.md) | The byte offset and length of every field |
+| [Did the agent's edit break something?](packages/lucille/docs/use-cases/edit-check.md) | After each agent edit: every reference it broke, here and in the programs that reach it |
+| [Which programs are low-hanging fruit to migrate first?](packages/lucille/docs/use-cases/migration-candidates.md) | Programs ranked by risk, blast radius, and mocks needed—so you migrate isolated leaves first and retire dead code |
 
 ## Install
 
 Install the latest version of Lucille and run it:
 
 ```bash
-uv tool install "lucille @ git+https://github.com/Landparty/lucille#subdirectory=packages/lucille"
+uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 lu --help
 ```
+
+Standalone single-file binaries for Linux, macOS, and Windows (no Python required) are also attached to [GitHub Releases](https://github.com/samdion1994/Lucille/releases).
+
+Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later, which Lucille does not download:
+
+- Windows: install the [GnuCOBOL 4.0 All-in-One for Windows](https://superbol.eu/en/resources/windows-aio-40/) (one `.msi`, C compiler included).
+- macOS: `brew install gnucobol`.
+- Linux: `sudo apt install gnucobol3 gcc` (Debian 13 or later) or `sudo dnf install gnucobol gcc` (Fedora). Ubuntu 24.04's package is too old; [build 3.2 from source](packages/lucille/docs/mock/install-gnucobol.md#linux).
+
+`lu mock setup --check` says whether it was found. More in [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md).
 
 ## Getting started
 
@@ -85,39 +92,13 @@ Each page has every command with a short example, a sample input and its real ou
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).
 
-## Documentation
-
-`lu docs` writes a page for every program and job of a checkout, with diagrams, straight from the scan and without AI: what each one is for, what starts it, what it calls, the data it reads and writes, and its business rules.
-
-```bash
-lu scan . && lu docs
-```
-
-See [what it writes for AWS CardDemo](packages/lucille/examples/docs/carddemo/README.md), 46 programs and 46 jobs. This is the diagram on the page of its `INTCALC` job, which computes interest:
-
-```mermaid
-flowchart LR
-    n0["STEP15<br/>CBACT04C"]
-    n1[("AWS.M2.CARDDEMO.TCATBALF.VSAM.KSDS")]
-    n2[("AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS")]
-    n3[("AWS.M2.CARDDEMO.CARDXREF.VSAM.AIX.PATH")]
-    n4[("AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS")]
-    n5[("AWS.M2.CARDDEMO.DISCGRP.VSAM.KSDS")]
-    n6[("AWS.M2.CARDDEMO.SYSTRAN(+1)")]
-    n1 --> n0
-    n2 --> n0
-    n3 --> n0
-    n0 <--> n4
-    n5 --> n0
-    n0 --> n6
-```
-
 ## Mocks
 
 Lucille's most involved feature: write and run COBOL unit tests with calls, files and SQL replaced by test data. It has its own docs, commands and examples.
 
 - [Write and inspect tests](packages/lucille/docs/mock/author-tests.md)
 - [Run, debug and report](packages/lucille/docs/mock/run-and-debug.md)
+- [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md)
 - [Project setup and housekeeping](packages/lucille/docs/mock/project.md)
 - [Jobs and applications](packages/lucille/docs/mock/jobs-and-apps.md)
 - [Use case: run a whole application and record what executed](packages/lucille/docs/mock/whole-app.md)
@@ -134,6 +115,8 @@ The agent then uses Lucille on its own:
 
 - `AGENTS.md` and `CLAUDE.md` get a short table of which `lu` command answers which question.
 - Claude Code gets hooks in `.claude/settings.json` that run Lucille before a prompt and after an edit.
+
+Examples of what to ask, with what the agent gets back, are in the [use cases](#use-cases).
 
 `lu init --dry-run` shows what it would write, and `--no-hooks` leaves the hooks out. For Copilot, Cursor and Codex, see [Using AI coding agents](packages/lucille/design/cobol/ai-agents.md).
 
@@ -163,26 +146,37 @@ Setup was one `lu init` per checkout, run before the clock started: about 4 minu
 
 Optional. The plugins add five skills and the MCP server.
 
-- Claude Code: `/plugin marketplace add Landparty/lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
-- GitHub Copilot: `copilot plugin marketplace add Landparty/lucille`, then `copilot plugin install lucille@lucille`. More in the [Copilot setup](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
+- Claude Code: `/plugin marketplace add samdion1994/Lucille`, then `/plugin install cobol@lucille` or `cobol-testing@lucille`.
+- GitHub Copilot: `copilot plugin marketplace add samdion1994/Lucille`, then `copilot plugin install lucille@lucille`. More in the [Copilot setup](packages/lucille/design/cobol/ai-agents.md#set-up-github-copilot).
 - No plugin: `lu mock skills install --project --target claude` copies the skills into the checkout.
 
 ### Skills
 
-| Skill | Ask the agent to | Plugin |
-| --- | --- | --- |
-| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks | `cobol`, `cobol-testing` |
-| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | draw an interactive map of the codebase | `cobol`, `cobol-testing` |
-| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | `cobol-testing` |
-| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | `cobol-testing` |
-| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | `cobol-testing` |
+| Skill | Ask the agent to | For example | Plugin |
+| --- | --- | --- | --- |
+| [`cobol-analysis`](ai/skills/cobol-analysis/SKILL.md) | explain a program, find what uses a field, see what a change breaks | "What does widening ACCT-ID touch?" | `cobol`, `cobol-testing` |
+| [`lucille-floorplan`](ai/skills/lucille-floorplan/SKILL.md) | draw an interactive map of the codebase | "Draw a map of this codebase" | `cobol`, `cobol-testing` |
+| [`cobol-test`](ai/skills/cobol-test/SKILL.md) | test a program end to end, or say whether a change is safe | "Test CBACT04C.cbl" | `cobol-testing` |
+| [`lucille-mock`](ai/skills/lucille-mock/SKILL.md) | write or fix a `.cut` test file, or explain a failed run | "Why does this test case fail?" | `cobol-testing` |
+| [`lucille-mock-setup`](ai/skills/lucille-mock-setup/SKILL.md) | set up a repository for COBOL unit tests | "Set up this repository for COBOL unit tests" | `cobol-testing` |
 
 ## Contributing
 
-- [Design notes](packages/lucille/design/): why things work the way they do, audits, plans, changelogs and guides (MCP server, GitHub Action, CI lint, project config).
-- [Repository layout and checks](CLAUDE.md): how the code is organised and which checks to run.
+Contributions, bug reports and parser edge cases are welcome!
 
-Licensed under the GNU AGPL v3.0 or later ([LICENSE](LICENSE)).
+- [Contributing guide](CONTRIBUTING.md): local setup, checks and pull request workflow.
+- [Repository layout and checks](CLAUDE.md): how the code is organised and which gates CI runs.
+- [Design notes](packages/lucille/design/): why things work the way they do, audits, plans, changelogs and guides (MCP server, GitHub Action, CI lint, project config).
+- [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md).
+
+## License
+
+Lucille is dual-licensed:
+
+- **Open source:** Licensed under the **GNU Affero General Public License v3.0 or later** ([LICENSE](LICENSE)). Running `lu` locally or in CI to analyze, lint, document or test your own COBOL, JCL, PL/I or Assembler codebase does **not** relicense your source code or its outputs.
+- **Commercial licensing:** If your organization cannot adopt AGPL-3.0 or wants to embed Lucille in a proprietary or hosted service without AGPL obligations, a commercial license is available. Contact [`@samdion1994`](https://github.com/samdion1994) or open a GitHub issue/discussion to inquire.
+
+Third-party test corpora and optional toolchain notices are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## See Lucille!
 

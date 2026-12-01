@@ -461,7 +461,7 @@ entry, so `gen-fixtures --strict` exits 2 rather than passing a coverage claim
 its own data contradicts. `absent`/`unknown` do not demote — they are "could
 not tell", which `unverified` already says.
 
-(`gen-data`, in the same file, takes `--view` too: see [record-data.md](record-data.md).) `cli/commands/data.py`'s `gen-fixtures` prints an unverified summary on **stderr**
+(`gen-data`, in the same file, takes `--view` too: see [record-data.md](record-data.md). The `--charset` help of `gen-data` and `decode` says `ebcdic` is code page 037 (IBM-037), the only EBCDIC code page.) `cli/commands/data.py`'s `gen-fixtures` prints an unverified summary on **stderr**
 (stdout stays JSON-only — lucille mock's `fixtures` contract), and lucille mock's
 `generate --with-data` renders the same reasons as a `*> UNVERIFIED:` comment
 above the affected TESTCASE.

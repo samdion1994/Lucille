@@ -49,7 +49,9 @@ from lucille.mock.jobstream.idcams import (
     tokens,
 )
 from lucille.mock.jobstream.real_data import (
+    CONVERTED,
     FROM_FILE,
+    REFUSED,
     copy_real_input,
     find_data_file,
 )
@@ -619,6 +621,9 @@ def _idcams_commands(step: Any, root: Path) -> list[str]:
     return join_commands(lines)
 
 
+#: What DEFINE makes that stands for another entry's records.
+_RELATED = ("ALTERNATEINDEX", "AIX", "PATH")
+
 #: The datasets IDCAMS commands open, by verb: (keyword, role, whether the
 #: keyword names a DD rather than the dataset). PRINT and VERIFY open the
 #: dataset they name (`Idcams._open_one`), so they read it.
@@ -634,6 +639,12 @@ _IDCAMS_OPENS: dict[str, tuple[tuple[str, str, bool], ...]] = {
         ("ODS", "write", False),
     ),
     "PRINT": (
+        ("INFILE", "read", True),
+        ("IFILE", "read", True),
+        ("INDATASET", "read", False),
+        ("IDS", "read", False),
+    ),
+    "BLDINDEX": (
         ("INFILE", "read", True),
         ("IFILE", "read", True),
         ("INDATASET", "read", False),
@@ -731,8 +742,22 @@ def _command_uses(words: list[str], dds: dict[str, Any], use: Any) -> None:
         name = dict(operands(_words_of(inner))).get("NAME")
         if name:
             use(str(name[0]), "write")
+    elif verb == "DEFINE" and words[1:2] and words[1] in _RELATED:
+        _related_uses(ops.get(words[1]) or [], use)
     elif verb == "DELETE" and len(words) > 1 and words[1] != "(":
-        use(words[1], "read", deletes=True)
+        # An alternate index or a path holds no records of its own and a
+        # missing one is not an error: deleting it waits on no other job.
+        if not set(words[2:]) & {"ALTERNATEINDEX", "AIX", "PATH"}:
+            use(words[1], "read", deletes=True)
+
+
+def _related_uses(inner: list[Any], use: Any) -> None:
+    """A DEFINE ALTERNATEINDEX or PATH makes its NAME: a write, so no file
+    from outside the module is asked for it and its readers run after the
+    job (`Idcams._relate` makes it stand for the base cluster's records)."""
+    name = dict(operands(_words_of(inner))).get("NAME")
+    if name:
+        use(str(name[0]), "write")
 
 
 def _open_uses(
@@ -770,7 +795,8 @@ _MEMBER_RE = re.compile(r"\(([A-Z0-9#@$]{1,8})\)$")
 def _member_file(root: Path, dataset: str) -> Path | None:
     """The file under *root* holding PDS member ``X(MEMBER)``: one named
     MEMBER with a suffix that is not a program's, a copybook's or JCL's
-    (``ctl/REPROCT.ctl``), when exactly one such file exists."""
+    (``ctl/REPROCT.ctl``). Of several, the one nearest the root when it is
+    alone at that depth (a sub-application's copy sits deeper)."""
     match = _MEMBER_RE.search(dataset.upper())
     if match is None:
         return None
@@ -784,7 +810,11 @@ def _member_file(root: Path, dataset: str) -> Path | None:
         not in _COBOL_SUFFIXES | _COPYBOOK_SUFFIXES | _JCL_SUFFIXES
         and not set(path.relative_to(root).parts) & _SKIP_DIRS
     ]
-    return found[0] if len(found) == 1 else None
+    if not found:
+        return None
+    depth = min(len(path.relative_to(root).parts) for path in found)
+    nearest = [path for path in found if len(path.relative_to(root).parts) == depth]
+    return nearest[0] if len(nearest) == 1 else None
 
 
 def _member_inputs(app: AppMap, inputs: Path) -> None:
@@ -806,22 +836,32 @@ def _member_inputs(app: AppMap, inputs: Path) -> None:
 def _real_inputs(app: AppMap, inputs: Path, folders: list[Path]) -> None:
     """Each outside input with no file in the inputs folder yet and a file
     of its name in a `--data` folder is copied there (`generate = "file"`;
-    `jobstream.real_data`). A file converted from EBCDIC is named in a note."""
-    converted = []
+    `jobstream.real_data`). A file converted from EBCDIC is named in a
+    note, and so is one left out because it holds packed or binary fields
+    (its dataset keeps generated records)."""
+    done: dict[str, list[str]] = {CONVERTED: [], REFUSED: []}
     for entry in app.inputs:
         if not folders or _input_file(inputs, entry.dataset):
             continue
         source = find_data_file(folders, entry.dataset)
         if source is None:
             continue
-        if copy_real_input(source, inputs, entry.dataset):
-            converted.append(entry.dataset)
-        entry.generate = FROM_FILE
-    if converted:
+        outcome = copy_real_input(source, inputs, entry.dataset)
+        done.setdefault(outcome, []).append(entry.dataset)
+        if outcome != REFUSED:
+            entry.generate = FROM_FILE
+    if done[CONVERTED]:
         app.notes.append(
-            f"{len(converted)} data files were converted from EBCDIC as text "
+            f"{len(done[CONVERTED])} data files were converted from EBCDIC as text "
             "(a record with packed or binary fields does not convert): "
-            + ", ".join(converted)
+            + ", ".join(done[CONVERTED])
+        )
+    if done[REFUSED]:
+        app.notes.append(
+            f"{len(done[REFUSED])} EBCDIC data files hold packed or binary fields"
+            " and were not used (converting them as text would change those"
+            " fields; convert them with their record layout and put the result"
+            " in the inputs folder): " + ", ".join(done[REFUSED])
         )
 
 
@@ -857,6 +897,7 @@ def write_probes(
             real_subprograms=real_subprograms(source, index),
             rows=app.rows,
             seed=app.seed,
+            signs=app.signs,
         )
         for name, data in sorted(files.records.items()):
             dd = files.ddnames.get(name)
@@ -897,6 +938,7 @@ def write_scenario_inputs(
             real_subprograms=real_subprograms(source, index),
             rows=app.rows,
             seed=app.seed,
+            signs=app.signs,
         )
         data = files.for_dd(reader[1])
         if not data:
@@ -914,9 +956,8 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
     from lucille.mock.jobstream.utilities import (
         UtilityGap,
         apply_symnames,
+        check_sort,
         control_statements,
-        outrec_plan,
-        sort_plan,
     )
 
     def lines_of(ddname: str) -> list[str] | None:
@@ -952,8 +993,7 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
                 return "SORT SYMNAMES in a dataset"
             lines = apply_symnames(lines, symnames)
         statements = control_statements(lines)
-        sort_plan(statements)
-        outrec_plan(statements)
+        check_sort(statements)
     except UtilityGap as exc:
         return f"SORT: {exc}"
     return None
