@@ -148,7 +148,14 @@ The same agent on the same questions, without Lucille and after `lu init`, in ch
   </picture>
 </p>
 
-Setup was one `lu init` per checkout, run before the clock started: about 4 minutes the first time at 5,000 programs, about 5 seconds after that. Without Lucille there is no setup.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/bench/scale-benchmark-hydrogen-dark.svg">
+    <img src="assets/bench/scale-benchmark-hydrogen-light.svg" alt="Two bar charts comparing Gemini 4 Hydrogen (Medium) without Lucille and with Lucille at 6 to 50, about 530 and about 5,030 programs on Windows. Exact answers: 15 of 17, 18 of 19, 18 of 19 without; 17 of 17, 19 of 19, 18 of 19 with. Time per question: 72, 99, 132 seconds without; 49, 71, 237 seconds with." width="640">
+  </picture>
+</p>
+
+Setup was one `lu init` per checkout, run before the clock started: about 4 minutes the first time at 5,000 programs on Linux (about 5 seconds after that), or ~9 minutes on Windows (`49c2708`, before the Windows/hook speedups). Without Lucille there is no setup. Antigravity subagent runs do not record token cost, so Hydrogen shows accuracy and time only.
 
 [Full results and method](packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show). Parser benchmarks: [COBOL](packages/lucille/tools/cobol/corpus/BENCH.md), [JCL](packages/lucille/tools/jcl/corpus/BENCH.md).
 
