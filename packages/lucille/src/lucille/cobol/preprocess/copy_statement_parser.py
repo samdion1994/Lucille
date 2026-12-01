@@ -603,6 +603,8 @@ class CopyStatementLexer:
             if ch == "*" and self._peek(1) == ">":
                 self._advance(2)
                 while not self._is_at_end() and self._peek() not in ("\n", "\r"):
+                    if self._peek() == "=" and self._peek(1) == "=":
+                        break
                     self._advance()
                 continue
             if ch in ('"', "'"):
