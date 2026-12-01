@@ -551,6 +551,7 @@ def test_assembler_call_through_a_v_literal() -> None:
         "         LG    15,=VD(_LONGSUBPROGRAM)\n"
         "ADDR     DC    V(SUBPROGRAM9)\n"
         "ADDR3    DC    VL3(SUBTHREE)\n"
+        "         LM    14,15,=V(SUBFOUR,SUBFIVE)\n"
         "         END\n"
     )
     found = scan_asm.extract_program(source, "v.asm", "ASMV")
@@ -569,6 +570,7 @@ def test_assembler_call_through_a_v_literal() -> None:
     assert ("calls", "_LONGSUBPROGRAM") in rows
     assert ("calls", "SUBPROGRAM9") in rows
     assert ("calls", "SUBTHREE") in rows
+    assert ("calls", "SUBFOUR") in rows and ("calls", "SUBFIVE") in rows
 
 
 PL1_TEXT = """\
