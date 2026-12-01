@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -318,7 +320,22 @@ def app_diff(
         if keep:
             result.details.setdefault("(work folder)", str(scratch))
         else:
-            shutil.rmtree(scratch, ignore_errors=True)
+            _rmtree_safe(scratch)
+
+
+def _rmtree_safe(path: Path) -> None:
+    """Remove *path*, clearing read-only bits (e.g. ``.git/objects`` on Windows)."""
+    if not path.exists():
+        return
+
+    def _onexc(func: Any, target: str, exc: BaseException) -> None:
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            func(target)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=_onexc)
 
 
 @dataclass
@@ -346,6 +363,35 @@ class _Run:
             self.progress(text)
 
 
+def _copytree_linked(
+    src_root: Path,
+    dst_root: Path,
+    *,
+    copy_names: frozenset[str] = frozenset({".git", "app", "inputs", "data", "expected"}),
+    copy_paths: frozenset[Path] = frozenset(),
+) -> None:
+    """Copy *src_root* to *dst_root*, hardlinking immutable source files."""
+
+    def _copy(src: str, dst: str) -> None:
+        src_path = Path(src)
+        if src_path in copy_paths or src_path.name == "app.toml":
+            shutil.copy2(src, dst)
+            return
+        try:
+            rel_parts = src_path.relative_to(src_root).parts
+        except ValueError:
+            rel_parts = src_path.parts
+        if any(part in copy_names for part in rel_parts):
+            shutil.copy2(src, dst)
+            return
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+    shutil.copytree(src_root, dst_root, symlinks=True, copy_function=_copy)
+
+
 def _map_new_tree(
     run: _Run, inputs: str | None, order: list[str], all_jobs: bool
 ) -> bool:
@@ -360,7 +406,7 @@ def _map_new_tree(
     from lucille.mock.jobstream.app_reach import reached_jobs
 
     result, new_root = run.result, run.new_root
-    shutil.copytree(run.top, run.new_top, symlinks=True)
+    _copytree_linked(run.top, run.new_top)
     changed = [run.new_top / name for name in result.changed_files]
     app_toml = new_root / "app.toml"
     if app_toml.is_file():
@@ -454,7 +500,13 @@ def _run_both(run: _Run) -> None:
     result, new_root, scratch = run.result, run.new_root, run.scratch
     base, base_top = result.base, scratch / "base"
     app_toml = new_root / "app.toml"
-    shutil.copytree(run.new_top, base_top, symlinks=True)
+    _copytree_linked(
+        run.new_top,
+        base_top,
+        copy_paths=frozenset(
+            {*(run.new_top / name for name in result.changed_files), app_toml}
+        ),
+    )
     base_root = base_top / result.root.relative_to(run.top)
     mapped = load_app_toml(app_toml)
     survivors = [app_toml, mapped.resolve(mapped.inputs_dir)]
