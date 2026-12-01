@@ -231,6 +231,7 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
             str(exc) if isinstance(exc, ToolError) else f"{type(exc).__name__}: {exc}"
         )
         facts.stamps[str(path)] = _stamp(str(path))
+        builder._reported_failures = set()
         facts.graph_part = builder.absorb(
             BatchResult(path=Path(str(path)), result=None, read_error=facts.failed)
         )
@@ -239,6 +240,7 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
     facts.expanded = bool(parsed.source_map)
     for caveat in parsed.caveats:
         facts.note(caveat)
+    builder._reported_failures = set()
     facts.graph_part = builder.absorb(
         BatchResult(path=Path(str(path)), result=parsed.result, read_error=None)
     )
@@ -1277,9 +1279,54 @@ def _pack(value: Any) -> bytes:
     return zlib.compress(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL), 1)
 
 
+_SAFE_PICKLE_BUILTINS = frozenset(
+    {
+        "bool",
+        "bytearray",
+        "bytes",
+        "complex",
+        "dict",
+        "float",
+        "frozenset",
+        "int",
+        "list",
+        "object",
+        "set",
+        "slice",
+        "str",
+        "tuple",
+    }
+)
+_SAFE_PICKLE_STDLIB: dict[str, frozenset[str]] = {
+    "collections": frozenset({"OrderedDict", "defaultdict"}),
+    "copyreg": frozenset({"_reconstructor"}),
+    "pathlib": frozenset(
+        {"PosixPath", "PurePosixPath", "PureWindowsPath", "WindowsPath"}
+    ),
+}
+
+
+class _RestrictedUnpickler(pickle.Unpickler):
+    """Unpickler restricted to data classes defined in ``lucille`` and safe
+    container types, so a tampered cache file cannot execute arbitrary code."""
+
+    def find_class(self, module: str, name: str) -> Any:
+        if module == "builtins" and name in _SAFE_PICKLE_BUILTINS:
+            return super().find_class(module, name)
+        if name in _SAFE_PICKLE_STDLIB.get(module, ()):
+            return super().find_class(module, name)
+        if module.startswith("lucille."):
+            obj = super().find_class(module, name)
+            if isinstance(obj, type) and getattr(obj, "__module__", "") == module:
+                return obj
+        raise pickle.UnpicklingError(f"Refused unsafe pickle global: {module}.{name}")
+
+
 def _unpack(blob: bytes) -> Any:
     """What :func:`_pack` kept; a row written before rows were compressed
     (a bare pickle) is read as it is."""
+    import io
+
     if blob[:1] == _ZLIB_LEAD:
         blob = zlib.decompress(blob)
-    return pickle.loads(blob)  # noqa: S301 -- our own cache dir
+    return _RestrictedUnpickler(io.BytesIO(blob)).load()

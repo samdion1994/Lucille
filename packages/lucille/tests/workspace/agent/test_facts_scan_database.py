@@ -442,3 +442,63 @@ def test_stored_graph_parts_uses_facts_and_skips_hidden_copybook_dirs(
         scope_store.stored_graph_parts(tmp_path, [str(hidden)], cache_dir=cache_dir)
         == {}
     )
+
+
+def test_stored_graph_parts_preserves_empty_copybook_paths_and_missing_notes(
+    tmp_path: Path,
+) -> None:
+    import pickle
+
+    from lucille.cobol.api import ProjectConfig
+    from lucille.workspace.agent import facts as facts_mod
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.facts import FactsStore
+    from lucille.workspace.agent.workspace import Workspace
+
+    src = tmp_path / "src"
+    copy = tmp_path / "copy"
+    src.mkdir()
+    copy.mkdir()
+    (tmp_path / "lucille.toml").write_text('copybook_path = ["copy"]\n')
+    (copy / "SHARED.cpy").write_text("       COPY LOST.\n")
+    for name in ("A.cbl", "B.cbl"):
+        (src / name).write_text(
+            f"       IDENTIFICATION DIVISION.\n"
+            f"       PROGRAM-ID. {name[:-4]}.\n"
+            f"       DATA DIVISION.\n"
+            f"       WORKING-STORAGE SECTION.\n"
+            f"       COPY SHARED.\n"
+            f"       PROCEDURE DIVISION.\n"
+            f"           STOP RUN.\n"
+        )
+    cache_dir = tmp_path / "facts"
+    ws = Workspace(tmp_path, ProjectConfig(copybook_path=(str(copy),)))
+    stored = FactsStore(ws, workers=1, cache_dir=cache_dir).facts()
+    assert len(stored) == 2
+    assert all(f.graph_part.unresolved for f in stored)
+
+    # Empty command copybook_paths must not silently inherit lucille.toml's copybook_path.
+    assert scope_store.stored_graph_parts(tmp_path, [], cache_dir=cache_dir) == {}
+
+    # Restricted unpickler must reject unsafe globals.
+    bad_blob = pickle.dumps((os.system, ("echo pwned",)))
+    with pytest.raises(pickle.UnpicklingError):
+        facts_mod._unpack(bad_blob)
+
+
+def test_workspace_display_invalidates_changed_symlink(tmp_path: Path) -> None:
+    from lucille.cobol.api import ProjectConfig
+    from lucille.workspace.agent.workspace import Workspace
+
+    old = tmp_path / "old.cpy"
+    new = tmp_path / "new.cpy"
+    link = tmp_path / "link.cpy"
+    old.write_text("       01 A PIC X.\n")
+    new.write_text("       01 A PIC X.\n")
+    link.symlink_to(old)
+
+    ws = Workspace(tmp_path, ProjectConfig())
+    assert ws.display(link) == "old.cpy"
+    link.unlink()
+    link.symlink_to(new)
+    assert ws.display(link) == "new.cpy"

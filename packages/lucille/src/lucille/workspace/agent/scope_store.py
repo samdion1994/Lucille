@@ -681,8 +681,7 @@ def _resolve_graph_config(
                 log.debug("ignoring unreadable project config %s", found, exc_info=True)
                 return None
     toml_copybook_path = ws_config.copybook_path
-    if copybook_paths:
-        ws_config = replace(ws_config, copybook_path=copybook_paths)
+    ws_config = replace(ws_config, copybook_path=copybook_paths)
     if not _parses_as_graph_command(ws_config):
         return None
     return ws_config, toml_copybook_path
