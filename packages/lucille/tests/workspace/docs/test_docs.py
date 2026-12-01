@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lucille.scan.api import scan_repository
+from lucille.scan.api import metrics_main, scan_repository
 from lucille.workspace.api import docs_main
 from lucille.workspace.docs import book as book_module
 from lucille.workspace.docs import diagrams, markdown
@@ -556,3 +556,80 @@ def test_command_usage_and_unreadable_database(
     bad = _write(tmp_path, "bad.db", "not a database")
     assert docs_main(["--db", str(bad), "--out", str(tmp_path / "o")]) == 2
     assert "lu docs:" in capsys.readouterr().err
+
+
+ONLINE = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ORDPGM.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-KEY       PIC X(6).
+       01  WS-REC       PIC X(80).
+       01  WS-TOT       PIC S9(9)V99 COMP-3.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC CICS READ FILE('ORDFILE') INTO(WS-REC)
+                RIDFLD(WS-KEY) UPDATE END-EXEC
+           EXEC CICS REWRITE FILE('ORDFILE') FROM(WS-REC) END-EXEC
+           EXEC SQL
+               SELECT TOTAL INTO :WS-TOT FROM APP.ORDER_V
+           END-EXEC
+           EXEC SQL DELETE FROM APP.HOLDS WHERE ORDER_ID = 1 END-EXEC
+           EXEC CICS RETURN END-EXEC.
+"""
+ONLINE_CSD = (
+    "DEFINE TRANSACTION(ORDR) GROUP(APP) PROGRAM(ORDPGM)\n"
+    "DEFINE FILE(ORDFILE) GROUP(APP) DSNAME(APP.PROD.ORDERS.KSDS)\n"
+)
+ONLINE_DDL = (
+    "CREATE TABLE APP.ORDERS (ORDER_ID INTEGER, TOTAL DECIMAL(9,2));\n"
+    "CREATE TABLE APP.HOLDS (ORDER_ID INTEGER);\n"
+    "CREATE VIEW APP.ORDER_V AS SELECT ORDER_ID, TOTAL FROM APP.ORDERS;\n"
+)
+
+
+@pytest.fixture
+def online_db(tmp_path: Path) -> Path:
+    root = tmp_path / "online"
+    _write(root, "src/ORDPGM.cbl", ONLINE)
+    _write(root, "csd/APP.csd", ONLINE_CSD)
+    _write(root, "ddl/APP.sql", ONLINE_DDL)
+    path = tmp_path / "online.db"
+    scan_repository(root, path)
+    return path
+
+
+def test_a_dataset_behind_a_cics_file_names_the_online_programs(
+    online_db: Path,
+) -> None:
+    """The dataset a CSD FILE is defined on is read and written by the
+    programs using that CICS file, not by the CSD member."""
+    data = _pages(online_db)["data.md"]
+    program = "[ORDPGM](programs/ORDPGM.md)"
+    assert f"| `APP.PROD.ORDERS.KSDS` | {program} | {program} |" in data
+    assert f"| `ORDFILE` | {program} | {program} |" in data
+
+
+def test_a_program_summary_counts_a_view_as_read(online_db: Path) -> None:
+    with closing(sqlite3.connect(online_db)) as con:
+        (text,) = con.execute(
+            "SELECT s.text FROM summaries s JOIN files f ON f.id = s.file_id"
+            " WHERE f.name = 'ORDPGM'"
+        ).fetchone()
+    assert "Reads APP.ORDER_V, ORDFILE; writes APP.HOLDS, ORDFILE." in text
+    assert ", 1 paragraph, " in text
+
+
+def test_metrics_knows_tables_views_cics_files_and_their_datasets(
+    online_db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    names = ["APP.PROD.ORDERS.KSDS", "ORDFILE", "APP.HOLDS", "APP.ORDER_V"]
+    assert metrics_main([*names, "--db", str(online_db)]) == 0
+    out = capsys.readouterr().out
+    assert "APP.PROD.ORDERS.KSDS  (dataset)" in out
+    assert "online     CICS file ORDFILE  (csd/APP.csd:2)" in out
+    assert "1 use it online, through CICS" in out
+    assert "ORDFILE  (CICS file)\nprograms   1 read it, 1 write it" in out
+    assert "APP.HOLDS  (table)\nprograms   0 read it, 1 write it" in out
+    assert "APP.ORDER_V  (view)\nprograms   1 read it, 0 write it" in out
+    assert metrics_main(["APP.NOPE", "--db", str(online_db)]) == 2

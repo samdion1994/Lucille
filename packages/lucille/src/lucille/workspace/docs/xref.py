@@ -4,7 +4,9 @@ A program page says which data a program uses; these say the reverse, for
 the whole checkout:
 
 - ``data.md``: every dataset, table, view, CICS file and IMS segment with
-  the jobs and programs that read it and the ones that write it. Temporary
+  the jobs and programs that read it and the ones that write it (for a
+  dataset a CSD defines as a CICS file, the online programs using that
+  file). Temporary
   datasets (``&&NAME``) and load libraries are left out, as are COBOL file
   names, which belong to one program.
 - ``copybooks.md``: every copybook with its file and the members that
@@ -78,15 +80,25 @@ def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
     found: dict[tuple[str, str], dict[str, dict[int, None]]] = defaultdict(
         lambda: {"reads": {}, "writes": {}}
     )
+    online: list[tuple[str, str]] = []
     for source, links in book.out.items():
         member = book.members.get(source)
         steps = any(is_step_data(link) for link in links)
         dd_uses = book.dd_uses(member) if member and steps else {}
         for link in links:
+            if link.source_kind == "cics_file" and link.target_kind == "dataset":
+                online.append((link.source_name, dataset_label(link.target)))
+                continue
             for kind, how in _uses(link, dd_uses):
                 side = "writes" if how == "writes" else "reads"
                 name = dataset_label(link.target) if kind == "dataset" else link.target
                 found[kind, name][side][source] = None
+    # A dataset a CSD defines as a CICS file is read and written by the
+    # online programs using that file, not by the CSD member.
+    for cics_file, dataset in online:
+        users = found.get(("CICS file", cics_file))
+        for side in ("reads", "writes"):
+            found["dataset", dataset][side].update(users[side] if users else {})
     return found
 
 

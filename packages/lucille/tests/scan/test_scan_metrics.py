@@ -263,7 +263,7 @@ def test_risk_and_summary_without_tests(db: Path) -> None:
     assert "reached by 1 entry point" in reasons
     assert risk["level"] in ("low", "medium")
     sub = _one(db, "risk", "SUBPGM")
-    assert "1 program depend on it" in json.loads(sub["reasons_json"])
+    assert "1 program depends on it" in json.loads(sub["reasons_json"])
     summary = _one(db, "summaries", "MAINPGM")
     assert summary["text"].startswith("MAINPGM: COBOL batch program, 34 lines")
     assert "Started by job JOB1." in summary["text"]

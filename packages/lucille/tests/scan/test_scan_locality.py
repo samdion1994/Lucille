@@ -533,3 +533,20 @@ def test_a_skipped_statement_does_not_unexpand_the_procs() -> None:
     assert [(c.target_name, c.detail["step"]) for c in datasets] == [
         ("PROD.OVERRIDE", "S1.R")
     ]
+
+
+def test_assembler_call_through_a_v_literal() -> None:
+    """``L 15,=V(SUB)`` then ``BALR 14,15`` is how assembler calls a program."""
+    source = (
+        "ASMV     CSECT\n"
+        "         L     15,=V(SUBONE)      CALL =V(REMARK)\n"
+        "         BALR  14,15\n"
+        "*        L     15,=V(GONE)\n"
+        "         END\n"
+    )
+    found = scan_asm.extract_program(source, "v.asm", "ASMV")
+    rows = {(c.type, c.target_name): c for c in found.connections}
+    assert rows[("calls", "SUBONE")].detail["reference"] == "V-con"
+    assert rows[("calls", "SUBONE")].line == 2
+    assert ("calls", "REMARK") not in rows
+    assert ("calls", "GONE") not in rows

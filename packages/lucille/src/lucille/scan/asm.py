@@ -6,6 +6,7 @@ dependencies: a CALL / LINK / LOAD / XCTL / ATTACH target is a ``calls`` row
 COPY and a library macro an ``includes`` row (0.95), EXEC SQL an
 ``accesses_database`` row (0.8). lucille also reads the external references a
 link-edit resolves: each EXTRN / WXTRN symbol and V-type address constant
+(a ``DC V(X)`` or the literal of ``L 15,=V(X)``)
 not already a CALL target is a ``calls`` row (0.6, ``reference``); each
 ENTRY name is a ``subroutine`` row; the EXEC SQL statements give the same
 table rows as COBOL's.
@@ -38,6 +39,8 @@ from lucille.scan.systems import STANDARD_ENTRIES
 _SYMBOL = r"[A-Z@#$][A-Z0-9@#$_]{0,7}"
 _STATEMENT = re.compile(r"^(\S*)\s+([A-Z]+)\s*(.*)$", re.IGNORECASE)
 _VCON = re.compile(rf"\bV\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)", re.IGNORECASE)
+#: A V-type literal in an instruction's operands: ``L 15,=V(SUBPGM)``.
+_VLITERAL = re.compile(rf"=V\(({_SYMBOL})\)", re.IGNORECASE)
 _SYSTEM_DEPS = {"cics": "CICS", "ims": "IMS", "mq": "MQ"}
 
 
@@ -150,6 +153,9 @@ def _external_refs(lines: list[tuple[str, int]]) -> list[tuple[str, str, int, st
             for vcon in _VCON.finditer(operand):
                 for symbol in vcon.group(1).split(","):
                     refs.append((symbol.strip().upper(), "V-con", line, label))
+        else:
+            for vcon in _VLITERAL.finditer(operand):
+                refs.append((vcon.group(1).upper(), "V-con", line, label))
     return refs
 
 

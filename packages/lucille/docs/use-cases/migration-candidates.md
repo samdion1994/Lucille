@@ -23,7 +23,7 @@ Drill into the candidates and compare one against the highest-risk program in th
 ```console
 $ lu metrics COBSWAIT CBACT02C COACTUPC
 COBSWAIT  app/cbl/COBSWAIT.cbl  (cobol program)
-COBSWAIT: COBOL batch program, 41 lines, 1 paragraphs, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.
+COBSWAIT: COBOL batch program, 41 lines, 1 paragraph, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.
 size       41 lines (13 code), ~522 tokens to read whole; summary ~38
 complexity max 1 (PROCEDURE DIVISION), total 1, 1 paragraphs, 4 statements, nesting 0, 0 GO TO, 0 ALTER
 reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written

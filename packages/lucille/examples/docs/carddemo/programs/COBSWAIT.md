@@ -6,7 +6,7 @@
 
 > Utility program to wait (parm in centiseconds)
 
-COBOL batch program, 41 lines, 1 paragraphs, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.
+COBOL batch program, 41 lines, 1 paragraph, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.
 
 ```mermaid
 flowchart LR

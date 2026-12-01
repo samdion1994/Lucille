@@ -38,6 +38,7 @@ from lucille.scan.model import (
     READS_FILE,
     READS_TABLE,
     SYSTEM,
+    USES_VIEW,
     WRITES_FILE,
     WRITES_TABLE,
 )
@@ -69,7 +70,11 @@ def _reach_part(row: sqlite3.Row) -> tuple[float, list[str]]:
     part = 35 * min(1, math.log2(1 + programs + entries) / math.log2(65))
     reasons = []
     if programs:
-        reasons.append(f"{programs} program{'s' if programs != 1 else ''} depend on it")
+        reasons.append(
+            f"{programs} programs depend on it"
+            if programs != 1
+            else "1 program depends on it"
+        )
     if entries:
         reasons.append(f"reached by {entries} entry point{'s' if entries != 1 else ''}")
     return part, reasons
@@ -175,7 +180,7 @@ class _Uses:
             derived or target_kind in ("cics_file", "table")
         ):
             self.writes.add(target)
-        elif kind == READS_TABLE:
+        elif kind in (READS_TABLE, USES_VIEW):
             self.reads.add(target)
 
 
@@ -239,7 +244,7 @@ def _program_text(row: sqlite3.Row, uses: _Uses, starters: list[str]) -> str:
     if row["lines"]:
         head += f", {row['lines']:,} lines"
     if row["paragraphs"]:
-        head += f", {row['paragraphs']} paragraphs, complexity up to "
+        head += f", {_count(row['paragraphs'], 'paragraph')}, complexity up to "
         head += f"{row['max_complexity']}"
     parts = [head + "."]
     if starters:

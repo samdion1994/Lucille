@@ -240,6 +240,59 @@ def _dataset_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any
     return {"type": "dataset", **row, "touches": touches}
 
 
+#: The kinds of data a program names that are no JCL dataset.
+_DATA_KINDS = {"table": "table", "view": "view", "cics_file": "CICS file"}
+_WRITES = ("writes_file", "writes_table")
+
+
+def _data_uses(con: sqlite3.Connection, name: str, kind: str) -> list[dict[str, Any]]:
+    """The programs naming the table, view or CICS file *name*, one row per
+    program and use (``read`` / ``write``) with its first line."""
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in _rows(
+        con,
+        "SELECT c.source_name AS program, c.type, c.line, c.detail_json, f.path"
+        " FROM connections c JOIN files f ON f.id = c.source_file_id"
+        " WHERE c.target_name = ? AND c.target_kind = ?"
+        " ORDER BY f.path, c.line, c.id",
+        name,
+        kind,
+    ):
+        if "definition" in json.loads(row["detail_json"] or "{}"):
+            continue  # a CSD or DDL definition, not a use
+        mode = "write" if row["type"] in _WRITES else "read"
+        use = {"program": row["program"], "mode": mode}
+        found.setdefault(
+            (row["path"], mode), {**use, "path": row["path"], "line": row["line"]}
+        )
+    return list(found.values())
+
+
+def _cics_files(con: sqlite3.Connection, dataset: str) -> list[dict[str, Any]]:
+    """The CICS files a CSD defines on *dataset*, each with the online
+    programs using it."""
+    files = _rows(
+        con,
+        "SELECT c.source_name AS name, f.path, c.line FROM connections c"
+        " JOIN files f ON f.id = c.source_file_id"
+        " WHERE c.target_name = ? AND c.target_kind = 'dataset'"
+        " AND c.source_kind = 'cics_file' ORDER BY f.path, c.line",
+        dataset,
+    )
+    return [{**row, "uses": _data_uses(con, row["name"], "cics_file")} for row in files]
+
+
+def _data_items(con: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
+    """*name* as a DB2 table or view, a CICS file, or a dataset only a CSD
+    names: what `dataset_metrics` (the datasets of the job stream) lacks."""
+    items: list[dict[str, Any]] = []
+    for kind, label in _DATA_KINDS.items():
+        uses = _data_uses(con, name, kind)
+        if uses:
+            items.append({"type": "data", "name": name, "kind": label, "uses": uses})
+    return items
+
+
 def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     """What *raw* names: files (by name or path), a dataset, copybook
     fields (``COPYBOOK.FIELD`` or the bare field name)."""
@@ -256,6 +309,23 @@ def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     items = [_file_item(con, row) for row in files]
     datasets = _rows(con, "SELECT * FROM dataset_metrics WHERE name = ?", upper)
     items += [_dataset_item(con, row) for row in datasets]
+    online = _cics_files(con, upper)
+    if online and not datasets:
+        blank = dict.fromkeys(
+            (
+                "reading_programs",
+                "writing_programs",
+                "jobs",
+                "read_steps",
+                "write_steps",
+            ),
+            0,
+        )
+        items.append({"type": "dataset", "name": upper, **blank, "touches": []})
+    for item in items:
+        if item["type"] == "dataset":
+            item["cics_files"] = online
+    items += _data_items(con, upper)
     member, _, field = upper.rpartition(".")
     fields = _rows(
         con,
@@ -403,7 +473,31 @@ def _dataset_text(item: dict[str, Any]) -> str:
             f"  {t['job']:<8} step {t['seq']:>2} {t['step']:<16} {t['mode']:<6} "
             f"{t['program'] or '-':<8} {_where(t)}  ({t['path']}:{t['line']})"
         )
+    online = {u["program"] for c in item.get("cics_files", ()) for u in c["uses"]}
+    if online:
+        lines[1] += f" in batch; {len(online)} use it online, through CICS"
+    for cics in item.get("cics_files", ()):
+        lines.append(
+            f"online     CICS file {cics['name']}  ({cics['path']}:{cics['line']})"
+        )
+        lines += _use_lines(cics["uses"])
     return "\n".join(lines)
+
+
+def _use_lines(uses: list[dict[str, Any]]) -> list[str]:
+    return [
+        f"  {u['program']:<8} {u['mode']:<6} ({u['path']}:{u['line']})" for u in uses
+    ]
+
+
+def _data_text(item: dict[str, Any]) -> str:
+    readers = {u["program"] for u in item["uses"] if u["mode"] == "read"}
+    writers = {u["program"] for u in item["uses"] if u["mode"] == "write"}
+    head = [
+        f"{item['name']}  ({item['kind']})",
+        f"programs   {len(readers)} read it, {len(writers)} write it",
+    ]
+    return "\n".join(head + _use_lines(item["uses"]))
 
 
 def _field_text(item: dict[str, Any]) -> str:
@@ -422,6 +516,8 @@ def item_text(item: dict[str, Any], every: bool = False) -> str:
         return _dataset_text(item)
     if item["type"] == "field":
         return _field_text(item)
+    if item["type"] == "data":
+        return _data_text(item)
     return _file_text(item, every)
 
 

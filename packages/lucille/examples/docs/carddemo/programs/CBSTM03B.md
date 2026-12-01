@@ -56,7 +56,7 @@ What else reads and writes these: [data.md](../data.md).
 - Unused: 4 fields nothing uses
 - Reach: a change here reaches 1 program, 1 job and 1 entry point
 - Tests: none
-- Risk: 38 of 100 (medium): 13 GO TO; 1 program depend on it; reached by 1 entry point; no tests
+- Risk: 38 of 100 (medium): 13 GO TO; 1 program depends on it; reached by 1 entry point; no tests
 
 ---
 
