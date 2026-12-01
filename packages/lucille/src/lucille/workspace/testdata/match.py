@@ -28,6 +28,7 @@ still do not all exist.
 from __future__ import annotations
 
 import itertools
+import math
 import random
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -145,8 +146,15 @@ def _rebuild(
     base = [list(row) for row in table.data.rows]
     if not base:
         return False
-    limit = max(2, int((PRODUCT_ROWS * max(rows, 1)) ** (1 / len(cover))))
+    budget = PRODUCT_ROWS * max(rows, 1)
+    limit = max(2, int(budget ** (1 / len(cover))))
     if not all(_can_cut(tables[feed.source], feed, limit) for feed in cover):
+        return False
+    # With many feeds the floor of two values each is itself too many.
+    sizes = [
+        min(limit, len(_tuples(tables[feed.source], feed.columns))) for feed in cover
+    ]
+    if math.prod(sizes) > budget:
         return False
     for feed in cover:
         _cut(tables[feed.source], feed, limit, rng)
@@ -212,11 +220,14 @@ def match_keys(
     nodes; *rows* is the number of records asked for."""
     rng = random.Random(seed)
     feeds = _feeds(tables, pairs)
+    rebuilt: set[str] = set()
     for target in _order(feeds):
         cover = _cover(feeds[target])
         if len(cover) == 1:
             _copy(tables, target, cover[0], rng)
-        elif not _rebuild(tables, target, cover, rows, rng):
+        elif _rebuild(tables, target, cover, rows, rng):
+            rebuilt.add(target)
+        else:
             if tables[target].data.rows:
                 result.notes.append(
                     f"{target}: its key is fed by {', '.join(f.source for f in cover)} "
@@ -224,13 +235,18 @@ def match_keys(
                     "fields agree one by one only"
                 )
             continue
+        covering = {f.source for f in cover}
         for feed in feeds[target]:
-            if len(feed.parts) > 1 and feed.source not in {f.source for f in cover}:
+            # A rebuilt file holds only what its cover files hold, so every
+            # other file feeding it, one of a single key part too, takes
+            # its values from it again.
+            whole = len(feed.parts) > 1 or target in rebuilt
+            if whole and feed.source not in covering:
                 _copy(tables, target, feed, rng)
     for target in sorted(feeds):
         for feed in feeds[target]:
             missing = _missing(tables, target, feed)
-            if len(feed.parts) > 1 and missing:
+            if (len(feed.parts) > 1 or target in rebuilt) and missing:
                 result.notes.append(
                     f"{missing} of {len(tables[feed.source].data.rows)} records of "
                     f"{feed.source} hold a key no record of {target} has"

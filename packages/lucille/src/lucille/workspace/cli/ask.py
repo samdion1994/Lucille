@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -77,6 +78,17 @@ _JOBS = re.compile(
     re.I,
 )
 # A dataset name: two or more qualifiers joined by dots
+#: "called by X" asks what X calls, not who calls X.
+_CALLED_BY = re.compile(r"\bcalled\s+by\b", re.I)
+#: A qualified SQL name (``APP.ORDER_V``, ``APP.CUSTOMERS``): its parts may be
+#: longer than a dataset qualifier's eight characters and hold underscores.
+_SQL_PART = r"[A-Z@#$][A-Z0-9@#$_]{0,127}"
+_SQL_NAME = re.compile(
+    rf"(?<![A-Z0-9@#$_.-]){_SQL_PART}(?:\.{_SQL_PART}){{1,2}}"
+    r"(?![A-Z0-9@#$_-])(?!\.[A-Z@#$])"
+)
+#: The most a CSD member is read for its DSNAME() operands.
+_CSD_LIMIT = 8_000_000
 _CSD_DSNAME = re.compile(r"\bDSNAME\(\s*([A-Z0-9@#$.-]+)\s*\)")
 _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
 
@@ -126,6 +138,22 @@ def _code_lines(text: str) -> Iterable[str]:
         yield code_area(line)
 
 
+def _dotted_names(text: str) -> list[str]:
+    """The dot-joined names *text* (upper case) spells: dataset names and
+    qualified SQL names."""
+    return [*_DATASET.findall(text), *_SQL_NAME.findall(text)]
+
+
+def _plain_file(path: str) -> bool:
+    """A regular file of a readable size, not a link: a walk of the whole
+    checkout must not follow a link out of it or read a device or a dump."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size <= _CSD_LIMIT
+
+
 def _read(path: str) -> str:
     try:
         return read_source(path)
@@ -173,7 +201,7 @@ class Checkout:
                 out.copybooks.setdefault(Path(path).stem.upper(), path)
             for text in _code_lines(_read(path)):
                 if "." in text and path in programs:
-                    out.dotted.update(_DATASET.findall(text.upper()))
+                    out.dotted.update(_dotted_names(text.upper()))
                 m = _DECL.match(text)
                 if m and _PIC.search(m.group(3)):
                     name = m.group(2).upper()
@@ -204,8 +232,9 @@ class Checkout:
             for folder, dirs, names in os.walk(self.layout.root):
                 dirs[:] = [d for d in dirs if not d.startswith(".")]
                 for name in names:
-                    if name.lower().endswith(".csd"):
-                        text = _read(os.path.join(folder, name)).upper()
+                    path = os.path.join(folder, name)
+                    if name.lower().endswith(".csd") and _plain_file(path):
+                        text = _read(path).upper()
                         self._csd.update(_CSD_DSNAME.findall(text))
         return self._csd
 
@@ -357,7 +386,7 @@ def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
     on: every job, step and program using it, with what each does to it. It reads the programs,
     so a file a program writes under DISP=SHR is a write."""
     known = {d.split("(")[0] for d in checkout.datasets} | checkout.dotted
-    names = dict.fromkeys(_DATASET.findall(question.upper()))
+    names = dict.fromkeys(_dotted_names(question.upper()))
     if any(name not in known for name in names):
         known |= checkout.csd_datasets()
     return [
@@ -372,7 +401,8 @@ def _program_plan(
 ) -> list[list[str]]:
     """What answers a question naming *programs* and no field: who calls
     each (the question asks for callers: a call word before the name, or
-    "called" / "callers"), the job steps running it (it speaks of jobs), or
+    "called" / "callers"; "called by X" asks what X calls, so it gets the
+    brief), the job steps running it (it speaks of jobs), or
     a one-screen brief of it."""
     cmds = []
     for path in programs:
@@ -382,7 +412,11 @@ def _program_plan(
         asks_callers = (
             _CALLED.search(question)
             or _WHO_CALLS.search(question)
-            or (call is not None and 0 <= call.start() < at)
+            or (
+                call is not None
+                and 0 <= call.start() < at
+                and not _CALLED_BY.search(question)
+            )
         )
         if asks_callers:
             argv = ["callers-of", name, "--root", "."]

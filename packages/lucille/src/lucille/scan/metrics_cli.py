@@ -28,6 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan import map_cli
 from lucille.scan.metrics import TABLES
 
@@ -307,6 +308,8 @@ def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
         name,
     )
     items = [_file_item(con, row) for row in files]
+    # a GDG generation is stored under its base: APP.HIST(+1) is APP.HIST
+    upper = jcl_api.dataset_key(upper) or upper
     datasets = _rows(con, "SELECT * FROM dataset_metrics WHERE name = ?", upper)
     items += [_dataset_item(con, row) for row in datasets]
     online = _cics_files(con, upper)

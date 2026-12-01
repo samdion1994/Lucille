@@ -47,6 +47,7 @@ from .lint import (
     known_codes,
     lint_job,
     load_lint_config,
+    parse_suppressions,
     to_sarif_files,
 )
 from .model import Job
@@ -128,15 +129,19 @@ def _parse_failure(exc: Exception) -> ValidationError:
 _MISSING_PROC = "' not found"
 
 
-def invalid_jcl_findings(source: str, config: LintConfig) -> list[ValidationError]:
+def invalid_jcl_findings(
+    source: str, config: LintConfig, proc_base_path: ProcBasePath = None
+) -> list[ValidationError]:
     """The errors (not the warnings) ``validate_jcl`` finds in *source* at
     its basic level, as ``JCL-VALID-000`` findings: JCL the system would
     reject. None when the config leaves that code out or the text cannot be
-    validated (the parse failure is reported on its own)."""
+    validated (the parse failure is reported on its own). *proc_base_path*
+    is the PROC and INCLUDE library the lint run itself reads; an inline
+    ``jcl-lint: disable`` comment silences a finding as it does a rule's."""
     if not config.should_run(INVALID_JCL_CODE):
         return []
     try:
-        errors = validate_jcl(source, level="basic")
+        errors = validate_jcl(source, level="basic", proc_base_path=proc_base_path)
     except _UNREADABLE:
         return []
     found = []
@@ -153,11 +158,16 @@ def invalid_jcl_findings(source: str, config: LintConfig) -> list[ValidationErro
                 error_code=INVALID_JCL_CODE,
             )
         )
-    return found
+    return parse_suppressions(source).filter(found)
 
 
 def _lint_one(
-    path: Path, job: Job, config: LintConfig, *, validate: bool = False
+    path: Path,
+    job: Job,
+    config: LintConfig,
+    *,
+    validate: bool = False,
+    proc_base_path: ProcBasePath = None,
 ) -> FileReport:
     try:
         source = read_source(path)
@@ -165,7 +175,10 @@ def _lint_one(
         source = None
     findings = lint_job(job, config, source=source)
     if validate and source is not None:
-        findings = [*invalid_jcl_findings(source, config), *findings]
+        findings = [
+            *invalid_jcl_findings(source, config, proc_base_path),
+            *findings,
+        ]
     return FileReport(_uri(path), findings)
 
 
@@ -185,7 +198,7 @@ def _lint_file(
         if bare is None:
             return FileReport(_uri(path), [_parse_failure(exc)])
         return _lint_one(path, bare, config)
-    return _lint_one(path, job, config, validate=True)
+    return _lint_one(path, job, config, validate=True, proc_base_path=proc_base_path)
 
 
 def _bare_member_job(path: Path) -> Job | None:
@@ -233,7 +246,13 @@ def _lint_directory(
         extensions=extensions,
     )
     reports = [
-        _lint_one(directory / job_id, job, config, validate=True)
+        _lint_one(
+            directory / job_id,
+            job,
+            config,
+            validate=True,
+            proc_base_path=proc_base_path,
+        )
         for job_id, job in stream.jobs.items()
     ]
     reports += [

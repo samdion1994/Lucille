@@ -749,3 +749,14 @@ def test_metrics_names_a_control_card_touch(
     assert metrics_main(["APP.NEW.KSDS", "--db", str(gdg_db)]) in (0, None)
     out = capsys.readouterr().out
     assert "delete IDCAMS   in its control cards" in out
+
+
+def test_metrics_finds_a_gdg_by_any_generation(
+    gdg_db: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """`lu metrics 'APP.HIST(+1)'` is the dataset the generations fold into."""
+    assert metrics_main(["APP.HIST", "--db", str(gdg_db)]) in (0, None)
+    base = capsys.readouterr().out
+    assert "APP.HIST" in base
+    assert metrics_main(["app.hist(+1)", "--db", str(gdg_db)]) in (0, None)
+    assert capsys.readouterr().out == base

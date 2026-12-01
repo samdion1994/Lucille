@@ -122,7 +122,10 @@ def job_chart(book: Book, member: Member) -> list[str]:
     data = [
         link
         for link in book.out[member.id]
-        if is_step_data(link) and link.detail.get("ddname") not in LIBRARY_DDS
+        if is_step_data(link)
+        and link.detail.get("ddname") not in LIBRARY_DDS
+        # a dataset a step only deletes is not drawn, so it is not counted
+        and command_use(link) != "deletes"
     ]
     if not runs or len(runs) > MAX_STEPS:
         return []
@@ -137,8 +140,6 @@ def job_chart(book: Book, member: Member) -> list[str]:
         if step is None:
             continue
         by_command = command_use(link)
-        if by_command == "deletes":
-            continue
         label = dataset_label(link.target)
         dataset = chart.node(("data", label), label, "data")
         hows = uses.get((name, str(link.detail.get("ddname", ""))))

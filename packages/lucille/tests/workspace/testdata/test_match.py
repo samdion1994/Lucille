@@ -140,3 +140,76 @@ def test_aborting_a_rebuild_leaves_other_feeding_files_untouched() -> None:
     assert len(_tuples(bal, [1])) == 50
     assert len(_tuples(zzz, [0])) == 50
     assert any("too many values" in note for note in result.notes)
+
+
+def test_a_file_feeding_one_part_of_a_rebuilt_key_is_matched_again() -> None:
+    """GROUP is rebuilt from ACCT and BAL. RATE reads it too, by a type BAL
+    already gives: its types must be ones the rebuilt GROUP holds."""
+    group = _table(
+        "GROUP",
+        [3, 2, 4, 5],
+        (0, 9),
+        [[f"G{i:02d}", "ZZ", "9999", "r"] for i in range(5)],
+    )
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i % 4:02d}"] for i in range(20)]
+    )
+    bal = _table(
+        "BAL",
+        [6, 2, 4],
+        (0, 12),
+        [[f"{i:06d}", f"T{i % 3}", f"{i % 5:04d}"] for i in range(20)],
+    )
+    rate = _table("RATE", [4, 2], None, [[f"{i:04d}", f"X{i % 7}"] for i in range(14)])
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal, "RATE": rate}
+    pairs = [
+        (("ACCT", 1), ("GROUP", 0)),
+        (("BAL", 1), ("GROUP", 1)),
+        (("BAL", 2), ("GROUP", 2)),
+        (("RATE", 1), ("GROUP", 1)),
+    ]
+    result = Result()
+    match_keys(tables, pairs, 20, 1, result)
+    assert _tuples(rate, [1]) <= _tuples(group, [1])
+    assert len(rate.data.rows) == 14 and rate.data.rows[0][0] == "0000"
+    assert result.notes == []
+
+
+def test_a_single_part_feed_that_cannot_be_matched_is_reported() -> None:
+    """The same, but RATE's type is RATE's own key: it is not rewritten, and
+    the records GROUP has no key for are counted."""
+    group = _table("GROUP", [3, 2, 1], (0, 5), [["G00", "ZZ", "r"]])
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i % 2:02d}"] for i in range(4)]
+    )
+    bal = _table("BAL", [6, 2], None, [[f"{i:06d}", f"T{i % 2}"] for i in range(4)])
+    rate = _table("RATE", [2, 4], (0, 2), [["X0", "a"], ["X1", "b"], ["T0", "c"]])
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal, "RATE": rate}
+    pairs = [
+        (("ACCT", 1), ("GROUP", 0)),
+        (("BAL", 1), ("GROUP", 1)),
+        (("RATE", 0), ("GROUP", 1)),
+    ]
+    result = Result()
+    match_keys(tables, pairs, 4, 1, result)
+    assert _tuples(rate, [0]) == {("X0",), ("X1",), ("T0",)}
+    assert result.notes == ["2 of 3 records of RATE hold a key no record of GROUP has"]
+
+
+def test_too_many_feeding_files_are_not_multiplied_out() -> None:
+    """Two values from each of four files is sixteen records: over the
+    budget of ten at one row asked for, so the key is left alone and said so."""
+    widths = [2, 2, 2, 2, 1]
+    group = _table("GROUP", widths, (0, 8), [["A0", "B0", "C0", "D0", "x"]])
+    tables = {"GROUP": group}
+    pairs = []
+    for part, name in enumerate(("A", "B", "C", "D")):
+        tables[name] = _table(
+            name, [4, 2], None, [[f"{i:04d}", f"{name}{i % 3}"] for i in range(6)]
+        )
+        pairs.append(((name, 1), ("GROUP", part)))
+    result = Result()
+    match_keys(tables, pairs, 1, 1, result)
+    assert len(group.data.rows) == 1
+    assert all(len(_tuples(tables[n], [1])) == 3 for n in "ABCD")
+    assert len(result.notes) == 1 and "too many values" in result.notes[0]

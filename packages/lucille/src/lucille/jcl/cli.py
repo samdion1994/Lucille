@@ -925,7 +925,7 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
         return USAGE
     text = source if isinstance(source, str) else read_source(source)
     findings = [
-        *invalid_jcl_findings(text, config),
+        *invalid_jcl_findings(text, config, args.proc_path),
         *lint_job(job, config, source=text),
     ]
     if args.min_severity is not None:

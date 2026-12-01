@@ -543,6 +543,8 @@ def test_assembler_call_through_a_v_literal() -> None:
         "         L     15,=V(SUBONE)      CALL =V(REMARK)\n"
         "         BALR  14,15\n"
         "*        L     15,=V(GONE)\n"
+        "         MVC   MSG,=C'=V(FAKE)'\n"
+        "         MVC   MSG,=CL8'=V(FAKE2)'\n"
         "         END\n"
     )
     found = scan_asm.extract_program(source, "v.asm", "ASMV")
@@ -551,6 +553,9 @@ def test_assembler_call_through_a_v_literal() -> None:
     assert rows[("calls", "SUBONE")].line == 2
     assert ("calls", "REMARK") not in rows
     assert ("calls", "GONE") not in rows
+    # a quoted constant's text is data, not a call
+    assert ("calls", "FAKE") not in rows
+    assert ("calls", "FAKE2") not in rows
 
 
 PL1_TEXT = """\
@@ -566,6 +571,8 @@ PL1_TEXT = """\
    EXEC CICS READ FILE('CUSTFIL') INTO(REC) RIDFLD(KEY);
    EXEC CICS REWRITE DATASET('CUSTFIL') FROM(REC);
    EXEC CICS READ FILE(FILEVAR) INTO(REC);
+   ON ENDFILE(EMPFILE) PUT FILE(ERRF) LIST(X);
+   ON ERROR SNAP GET FILE(PARMF) LIST(X);
  END PAYROLL;
 """
 
@@ -583,5 +590,8 @@ def test_pl1_cics_commands_and_file_io() -> None:
     assert rows[("reads_file", "EMPFILE")].detail["operations"] == ["READ"]
     assert rows[("writes_file", "OUTF")].detail["operations"] == ["REWRITE", "WRITE"]
     assert rows[("writes_file", "OUTF")].line == 5
+    # a one-statement ON-unit does file I/O too
+    assert rows[("writes_file", "ERRF")].detail["operations"] == ["PUT"]
+    assert rows[("reads_file", "PARMF")].line == 14
     names = {name for _, name in rows}
     assert not names & {"GONE", "GONEF", "FAKE", "NOPE", "SYSPRINT", "FILEVAR"}

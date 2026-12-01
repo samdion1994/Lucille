@@ -187,7 +187,9 @@ _CICS_CALLS = frozenset({"LINK", "XCTL", "LOAD"})
 _CICS_READS = frozenset({"READ", "READNEXT", "READPREV", "STARTBR", "RESETBR"})
 _CICS_WRITES = frozenset({"WRITE", "REWRITE", "DELETE"})
 _FILE_IO = re.compile(
-    r"(?:^|[;:]|\b(?:THEN|ELSE|DO)\b)\s*"
+    r"(?:^|[;:]|\b(?:THEN|ELSE|DO)\b"
+    # an ON-unit of one statement: ON ENDFILE(IN) PUT FILE(OUT) ...;
+    r"|\bON\s+[A-Z]+\s*(?:\([^)]*\))?(?:\s+SNAP\b)?)\s*"
     r"(READ|GET|WRITE|REWRITE|DELETE|LOCATE|PUT)\b[^;]*?"
     r"\bFILE\s*\(\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*\)",
     re.IGNORECASE,

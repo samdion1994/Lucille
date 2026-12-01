@@ -516,12 +516,14 @@ def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str
 
 def _loads(con: sqlite3.Connection, plan: Plan) -> None:
     by_name = {layout.dataset: layout for layout in plan.layouts}
-    # A flat dataset a step of the checkout writes is made there, not uploaded.
+    # A flat dataset a step of the checkout writes is made there, not
+    # uploaded. One a step only updates (read and written in place) must be
+    # there first, so it still is the file to generate and load from.
     made = {
         dataset_name(name or "")
         for (name,) in _rows(
             con,
-            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode IN ('write', 'update')",
+            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode = 'write'",
         )
     }
     for job, source, target in _repro_pairs(con, plan.root):

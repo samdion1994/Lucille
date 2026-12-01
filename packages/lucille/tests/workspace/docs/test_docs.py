@@ -633,3 +633,22 @@ def test_metrics_knows_tables_views_cics_files_and_their_datasets(
     assert "APP.HOLDS  (table)\nprograms   0 read it, 1 write it" in out
     assert "APP.ORDER_V  (view)\nprograms   1 read it, 0 write it" in out
     assert metrics_main(["APP.NOPE", "--db", str(online_db)]) == 2
+
+
+def test_deleted_datasets_do_not_count_against_the_chart(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A cleanup step deleting many datasets draws none of them, so they
+    cannot push the job over the chart's dataset limit."""
+    from lucille.workspace.docs import diagrams
+
+    deletes = "".join(
+        f"  DELETE PROD.OLD.D{n:03d}\n" for n in range(diagrams.MAX_DATASETS + 1)
+    )
+    job = JOB + "//CLEAN    EXEC PGM=IDCAMS\n//SYSIN    DD *\n" + deletes + "/*\n"
+    _write(repo, "jcl/JOB1.jcl", job)
+    path = tmp_path / "clean.db"
+    scan_repository(repo, path)
+    chart = "\n".join(_chart(_pages(path)["jobs/JOB1.md"]))
+    assert "PROD.CUST.OUT" in chart
+    assert "PROD.OLD" not in chart

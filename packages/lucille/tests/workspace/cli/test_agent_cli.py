@@ -385,6 +385,10 @@ def test_plan_routes_a_program_a_copybook_and_a_dataset(shop: Path) -> None:
     # the program is the one calling: a brief of it lists what it calls
     for question in ("What does STAGE1 call?", "What does STAGE1 do?"):
         assert agent.plan(question, checkout) == [["brief", "src/STAGE1.cbl", *text]]
+    # "called by STAGE1" is what STAGE1 calls, not who calls STAGE1
+    assert agent.plan("What is called by STAGE1?", checkout) == [
+        ["brief", "src/STAGE1.cbl", *text]
+    ]
     assert agent.plan("Which programs copy INREC?", checkout) == [
         ["copybook-impact", "INREC", "src", *text]
     ]
@@ -424,6 +428,37 @@ def test_plan_routes_a_db2_table_and_a_csd_dataset(tmp_path: Path) -> None:
         ["dataset-users", "APP.PROD.ORDERS.KSDS", *tail]
     ]
     assert agent.plan("what about SOME.OTHER.NAME", checkout) == []
+
+
+def test_plan_routes_sql_names_no_dataset_could_have(tmp_path: Path) -> None:
+    """A table or view name may hold underscores and parts over eight
+    characters; a link named like a CSD member is not followed."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "ORDPGM.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. ORDPGM.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           EXEC SQL SELECT COUNT(*) INTO :N FROM APP.ORDER_V END-EXEC\n"
+        "           EXEC SQL DELETE FROM APP.CUSTOMERS WHERE ID = 1 END-EXEC\n"
+        "           GOBACK.\n"
+    )
+    outside = tmp_path.parent / f"{tmp_path.name}-outside.csd"
+    outside.write_text("DEFINE FILE(F) GROUP(G) DSNAME(OUT.SIDE.KSDS)\n")
+    (tmp_path / "csd").mkdir()
+    try:
+        (tmp_path / "csd" / "LINK.csd").symlink_to(outside)
+    except OSError:
+        pass  # no links here (Windows without the right): nothing to follow
+    checkout = agent.Checkout.scan(discover_layout(str(tmp_path)))
+    tail = ["--root", ".", "--format", "text"]
+    assert agent.plan("who reads APP.ORDER_V?", checkout) == [
+        ["dataset-users", "APP.ORDER_V", *tail]
+    ]
+    assert agent.plan("who writes APP.CUSTOMERS", checkout) == [
+        ["dataset-users", "APP.CUSTOMERS", *tail]
+    ]
+    assert agent.plan("who uses OUT.SIDE.KSDS", checkout) == []
+    assert checkout.csd_datasets() == set()
 
 
 def test_lineage_text_skips_unknown_datasets() -> None:

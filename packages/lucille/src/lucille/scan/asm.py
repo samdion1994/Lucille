@@ -41,6 +41,8 @@ _STATEMENT = re.compile(r"^(\S*)\s+([A-Z]+)\s*(.*)$", re.IGNORECASE)
 _VCON = re.compile(rf"\bV\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)", re.IGNORECASE)
 #: A V-type literal in an instruction's operands: ``L 15,=V(SUBPGM)``.
 _VLITERAL = re.compile(rf"=V\(({_SYMBOL})\)", re.IGNORECASE)
+#: A quoted constant (``C'...'``, ``=X'..'``, ``CL8'...'``): its text is data.
+_QUOTED = re.compile(r"(?<![A-Z0-9@#$_])[CXBG][A-Z]?(?:L\d+)?'(?:[^']|'')*'", re.I)
 _SYSTEM_DEPS = {"cics": "CICS", "ims": "IMS", "mq": "MQ"}
 
 
@@ -154,7 +156,7 @@ def _external_refs(lines: list[tuple[str, int]]) -> list[tuple[str, str, int, st
                 for symbol in vcon.group(1).split(","):
                     refs.append((symbol.strip().upper(), "V-con", line, label))
         else:
-            for vcon in _VLITERAL.finditer(operand):
+            for vcon in _VLITERAL.finditer(_QUOTED.sub("''", operand)):
                 refs.append((vcon.group(1).upper(), "V-con", line, label))
     return refs
 
