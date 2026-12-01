@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 330" width="640" height="330" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title id="t">Gemini 4 Hydrogen with and without Lucille, by size of the checkout</title>
-<desc id="d">Exact answers: without Lucille 15 of 17, 18 of 19, 18 of 19; with Lucille 17 of 17, 19 of 19, 18 of 19. Time per question: 72, 99, 132 seconds without; 49, 71, 237 seconds with. Sizes: 6 to 50, about 530 and about 5,030 programs. Model: Gemini 4 Hydrogen (Medium), in Antigravity on Windows.</desc>
+<desc id="d">Exact answers: without Lucille 15 of 17, 18 of 19, 18 of 19; with Lucille 17 of 17, 19 of 19, 19 of 19. Time per question: 72, 99, 132 seconds without; 49, 71, 156 seconds with. Sizes: 6 to 50, about 530 and about 5,030 programs. Model: Gemini 4 Hydrogen (Medium), in Antigravity on Windows.</desc>
 <rect x="20" y="14" width="12" height="12" rx="3" fill="#e76624"/><text x="38" y="25" font-size="13" fill="#efefef">Without Lucille</text>
 <rect x="150" y="14" width="12" height="12" rx="3" fill="#338ced"/><text x="168" y="25" font-size="13" fill="#efefef">With Lucille (after lu init)</text>
 <text x="620" y="25" font-size="12" text-anchor="end" fill="#9c9c9c">Model: Gemini 4 Hydrogen (Medium), Windows</text>
@@ -23,8 +23,8 @@
 <text x="187.0" y="280" font-size="12" text-anchor="middle" fill="#9c9c9c">about 530</text>
 <path d="M244.0,262.0 V104.9 Q244.0,100.9 248.0,100.9 H264.0 Q268.0,100.9 268.0,104.9 V262.0 Z" fill="#e76624"><title>Without Lucille, about 5,030 programs: 18 of 19</title></path>
 <text x="247.0" y="94.9" font-size="11" text-anchor="middle" fill="#efefef">18 of 19</text>
-<path d="M270.0,262.0 V104.9 Q270.0,100.9 274.0,100.9 H290.0 Q294.0,100.9 294.0,104.9 V262.0 Z" fill="#338ced"><title>With Lucille, about 5,030 programs: 18 of 19</title></path>
-<text x="291.0" y="94.9" font-size="11" text-anchor="middle" fill="#efefef">18 of 19</text>
+<path d="M270.0,262.0 V96.0 Q270.0,92.0 274.0,92.0 H290.0 Q294.0,92.0 294.0,96.0 V262.0 Z" fill="#338ced"><title>With Lucille, about 5,030 programs: 19 of 19</title></path>
+<text x="291.0" y="86.0" font-size="11" text-anchor="middle" fill="#efefef">19 of 19</text>
 <text x="269.0" y="280" font-size="12" text-anchor="middle" fill="#9c9c9c">about 5,030</text>
 <text x="187.0" y="300" font-size="11" text-anchor="middle" fill="#9c9c9c">programs in the checkout</text>
 <text x="340" y="62" font-size="15" font-weight="600" fill="#efefef">Time per question</text>
@@ -48,8 +48,8 @@
 <text x="507.0" y="280" font-size="12" text-anchor="middle" fill="#9c9c9c">about 530</text>
 <path d="M564.0,262.0 V172.5 Q564.0,168.5 568.0,168.5 H584.0 Q588.0,168.5 588.0,172.5 V262.0 Z" fill="#e76624"><title>Without Lucille, about 5,030 programs: 132 s</title></path>
 <text x="576.0" y="162.5" font-size="11" text-anchor="middle" fill="#efefef">132 s</text>
-<path d="M590.0,262.0 V98.1 Q590.0,94.1 594.0,94.1 H610.0 Q614.0,94.1 614.0,98.1 V262.0 Z" fill="#338ced"><title>With Lucille, about 5,030 programs: 237 s</title></path>
-<text x="602.0" y="88.1" font-size="11" text-anchor="middle" fill="#efefef">237 s</text>
+<path d="M590.0,262.0 V155.5 Q590.0,151.5 594.0,151.5 H610.0 Q614.0,151.5 614.0,155.5 V262.0 Z" fill="#338ced"><title>With Lucille, about 5,030 programs: 156 s</title></path>
+<text x="602.0" y="145.5" font-size="11" text-anchor="middle" fill="#efefef">156 s</text>
 <text x="589.0" y="280" font-size="12" text-anchor="middle" fill="#9c9c9c">about 5,030</text>
 <text x="507.0" y="300" font-size="11" text-anchor="middle" fill="#9c9c9c">programs in the checkout</text>
 </svg>
