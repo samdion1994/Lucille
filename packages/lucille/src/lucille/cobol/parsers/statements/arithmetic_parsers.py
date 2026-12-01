@@ -711,6 +711,15 @@ def _split_top_level_commas(tokens: list[str]) -> list[list[str]]:
     return parts
 
 
+def _is_identifier_token(tok: str) -> bool:
+    """True for a COBOL word/identifier token, including digit-leading names (e.g. 100-AMT)."""
+    if not tok or not tok[0].isalnum():
+        return False
+    if "'" in tok or '"' in tok:
+        return False
+    return any(ch.isalpha() for ch in tok)
+
+
 class _ExpressionTreeParser:
     """Recursive-descent precedence parser over COMPUTE expression tokens.
 
@@ -838,7 +847,7 @@ class _ExpressionTreeParser:
         if tok in _EXPR_BINARY_OPS or tok in (")", ","):
             raise _ExpressionSyntaxError(f"unexpected token {tok!r}")
         self._advance()
-        if not tok[:1].isalpha():
+        if not _is_identifier_token(tok):
             return tok
         parts = [tok]
         # ``A OF G`` / ``LENGTH OF A``: fold an OF/IN qualifier chain into
@@ -848,7 +857,7 @@ class _ExpressionTreeParser:
             nxt = (
                 self._tokens[self._pos + 1] if self._pos + 1 < len(self._tokens) else ""
             )
-            if not nxt[:1].isalpha():
+            if not _is_identifier_token(nxt):
                 break
             parts.append(self._advance())
             parts.append(self._advance())

@@ -11,7 +11,7 @@ every extracted CALL and FETCH carries the context it appears in.
 import bisect
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -730,20 +730,49 @@ class PL1Parser:
         length = len(tokens)
         while pos < length:
             kind = tokens[pos].type
-            if kind not in (TokenType.PERCENT, TokenType.INCLUDE, TokenType.COPY):
-                return kind
-            while pos < length and tokens[pos].type != TokenType.SEMICOLON:
+            if kind == TokenType.PERCENT:
+                pos = PL1Parser._skip_preprocessor_statement(tokens, pos)
+                continue
+            if kind in (TokenType.INCLUDE, TokenType.COPY):
+                while pos < length and tokens[pos].type != TokenType.SEMICOLON:
+                    pos += 1
                 pos += 1
-            pos += 1
+                continue
+            return kind
         return TokenType.EOF
+
+    @staticmethod
+    def _skip_preprocessor_if(tokens: list[Token], pos: int) -> int:
+        """Advance past a ``%IF <cond> %THEN`` header, stopping before its body."""
+        length = len(tokens)
+        while pos < length:
+            tok = tokens[pos]
+            if tok.type in (TokenType.INCLUDE, TokenType.COPY):
+                return pos
+            if tok.type == TokenType.THEN or (
+                tok.type == TokenType.PERCENT and tok.value.upper() == "%THEN"
+            ):
+                return pos + 1
+            if tok.type == TokenType.SEMICOLON:
+                return pos + 1
+            pos += 1
+        return pos
 
     @staticmethod
     def _skip_preprocessor_statement(tokens: list[Token], pos: int) -> int:
         """Return the position after the preprocessor statement at *pos*.
 
-        Stops early at a ``%INCLUDE`` / ``%COPY`` (``%IF D %THEN %INCLUDE M;``)
-        so the include is still recorded.
+        For ``%IF cond %THEN <stmt>;`` and ``%ELSE <stmt>;``, stops right
+        after ``%THEN`` / ``%ELSE`` so the controlled PL/I statement (``CALL``,
+        ``FETCH``, ``DCL``, ``%INCLUDE``, ``%DO``, etc.) is still parsed.
+        Also stops early at a ``%INCLUDE`` / ``%COPY`` so the include is
+        still recorded.
         """
+        directive = tokens[pos].value.upper()
+        if directive in ("%ELSE", "%THEN"):
+            return pos + 1
+        if directive == "%IF":
+            return PL1Parser._skip_preprocessor_if(tokens, pos + 1)
         pos += 1
         length = len(tokens)
         while pos < length:
@@ -754,6 +783,26 @@ class PL1Parser:
             if kind == TokenType.SEMICOLON:
                 break
         return pos
+
+    @staticmethod
+    def _pp_else_follows(tokens: list[Token], pos: int) -> bool:
+        """Return True when ``%ELSE`` follows *pos* (skipping ``%PAGE;`` etc.)."""
+        length = len(tokens)
+        while pos < length:
+            tok = tokens[pos]
+            if tok.type == TokenType.PERCENT:
+                directive = tok.value.upper()
+                if directive == "%ELSE":
+                    return True
+                if directive in ("%IF", "%THEN", "%DO", "%END"):
+                    return False
+                pos = PL1Parser._skip_preprocessor_statement(tokens, pos)
+                continue
+            if tok.type in (TokenType.INCLUDE, TokenType.COPY):
+                pos = _statement_end(tokens, pos) + 1
+                continue
+            return False
+        return False
 
     #: Tokens after which a new statement may begin. The lexer drops comments
     #: and whitespace, so ``tokens[pos - 1]`` is the previous *significant*
@@ -778,7 +827,13 @@ class PL1Parser:
         """
         if pos == 0 or pos in self._unit_starts:
             return True
-        if tokens[pos - 1].type in self._STATEMENT_OPENERS:
+        prev_tok = tokens[pos - 1]
+        if prev_tok.type in self._STATEMENT_OPENERS:
+            return True
+        if prev_tok.type == TokenType.PERCENT and prev_tok.value.upper() in (
+            "%THEN",
+            "%ELSE",
+        ):
             return True
         # Stray characters between statements (a ``?`` on a line of its own)
         # belong to neither, and must not hide the statement after them (#539).
@@ -908,6 +963,28 @@ class _Frame:
     procedure: bool = False
     #: The parameter names of a procedure (upper-cased).
     params: frozenset[str] = frozenset()
+    #: True when a single-statement IF's THEN unit finished and only awaits ELSE.
+    then_done: bool = False
+
+
+@dataclass
+class _PPFrame:
+    """One entry of the walker's preprocessor conditional/group stack."""
+
+    #: ``"IF"`` for ``%IF ... %THEN``, or ``"DO"`` for ``%DO ... %END``.
+    kind: str
+    #: Snapshot of ``_TokenWalk.stack`` when ``%IF`` opened, restored on ``%ELSE``.
+    saved_stack: list[_Frame] = field(default_factory=list)
+
+
+def _ended_at_then(tokens: list[Token], start: int, end: int) -> bool:
+    """Return True when ``_skip_preprocessor_if`` stopped right after ``[%]THEN``."""
+    if end <= start + 1:
+        return False
+    prev = tokens[end - 1]
+    return prev.type == TokenType.THEN or (
+        prev.type == TokenType.PERCENT and prev.value.upper() == "%THEN"
+    )
 
 
 @dataclass
@@ -1187,6 +1264,10 @@ class _TokenWalk:
         self.length = len(tokens)
         self.program = PL1Program(file_name=file_name)
         self.stack: list[_Frame] = []
+        # Preprocessor %IF / %DO stack: preserves runtime control-flow frames
+        # across %IF ... %THEN ... %ELSE alternatives.
+        self.pp_stack: list[_PPFrame] = []
+        self.last_closed_ifs: list[_Frame] = []
         self.entry_aliases: dict[str, list[_Decl]] = {}
         self.generics: dict[str, list[_Decl]] = {}
         self.scopes: dict[int, tuple[int, ...]] = {}
@@ -1289,6 +1370,7 @@ class _TokenWalk:
         raise, so the state the step may change is saved first.
         """
         saved_stack = list(self.stack)
+        saved_pp_stack = list(self.pp_stack)
         saved_labels = self.pending_labels
         try:
             return self._step(stmt_start)
@@ -1300,6 +1382,7 @@ class _TokenWalk:
             # stand in for a group it opened, so its END closes the
             # stand-in and not the enclosing group.
             self.stack[:] = saved_stack
+            self.pp_stack[:] = saved_pp_stack
             self.pending_labels = saved_labels
             placeholder = (
                 _placeholder_frame(self.tokens, stmt_start, self.labels_at)
@@ -1328,11 +1411,13 @@ class _TokenWalk:
         self._note_stray(i)
         self._checkpoint(i)
 
-        # -- %PAGE; %SKIP; %DCL ...; %A = 1; -- preprocessor statements are
-        # not part of the program's control flow: their ';' must not close
-        # an enclosing single-statement IF/ELSE.
+        # -- %PAGE; %SKIP; %DCL ...; %A = 1; %IF/%ELSE/%DO/%END --
+        # Preprocessor statements are not part of the program's control flow:
+        # their ';' must not close an enclosing single-statement IF/ELSE, and
+        # %IF/%ELSE alternatives preserve the runtime control stack.
         if tok.type == TokenType.PERCENT:
-            return self.parser._skip_preprocessor_statement(tokens, i)
+            return self._preprocessor(tok, i)
+        self.last_closed_ifs.clear()
         if tok.type == TokenType.SEMICOLON:
             return self._semicolon(i)
         # -- %INCLUDE / %XINCLUDE / %COPY member | lib(member) --
@@ -1341,6 +1426,11 @@ class _TokenWalk:
                 tokens, i, self.source
             )
             self.program.includes.extend(incs)
+            # Consume the directive's trailing ';' so it does not close an
+            # enclosing single-statement IF/ELSE.
+            if i < self.length and tokens[i].type == TokenType.SEMICOLON:
+                i += 1
+            self._pop_finished_pp_ifs(i)
             return i
         if starts:
             nxt = self._statement(tok, i)
@@ -1348,6 +1438,69 @@ class _TokenWalk:
                 return nxt
         nxt = self._labelled(tok, i, starts)
         return i + 1 if nxt is None else nxt
+
+    def _preprocessor(self, tok: Token, i: int) -> int:
+        """Handle a preprocessor ``%`` directive and return the next index."""
+        directive = tok.value.upper()
+        nxt = self.parser._skip_preprocessor_statement(self.tokens, i)
+        if directive == "%IF":
+            closed = self.last_closed_ifs
+            self.last_closed_ifs = []
+            if _ended_at_then(self.tokens, i, nxt):
+                snapshot = [replace(f) for f in self.stack] + [
+                    replace(f, then_done=True) for f in closed
+                ]
+                self.pp_stack.append(_PPFrame("IF", snapshot))
+            return nxt
+        self.last_closed_ifs.clear()
+        if directive == "%ELSE":
+            if self.pp_stack and self.pp_stack[-1].kind == "IF":
+                self.stack[:] = self.pp_stack.pop().saved_stack
+                self._drop_completed_ifs(nxt)
+                self.checkpoint_depth = -1
+            return nxt
+        if directive == "%DO":
+            self.pp_stack.append(_PPFrame("DO"))
+            return nxt
+        if directive == "%END":
+            self._close_pp_do(nxt)
+            return nxt
+        if directive != "%THEN":
+            self._pop_finished_pp_ifs(nxt)
+        return nxt
+
+    def _drop_completed_ifs(self, next_pos: int) -> None:
+        """Pop any restored IF frames whose THEN unit already finished when
+        the ``%ELSE`` branch does not begin with a runtime ``ELSE``."""
+        nxt = self.parser._peek_next_meaningful(self.tokens, next_pos)
+        if nxt == TokenType.ELSE:
+            return
+        while (
+            self.stack and self.stack[-1].ctx.type == "IF" and self.stack[-1].then_done
+        ):
+            self.stack.pop()
+
+    def _close_pp_do(self, nxt: int) -> None:
+        if any(f.kind == "DO" for f in self.pp_stack):
+            while self.pp_stack:
+                if self.pp_stack.pop().kind == "DO":
+                    break
+        self._pop_finished_pp_ifs(nxt)
+
+    def _pop_finished_pp_ifs(self, next_pos: int) -> None:
+        """Drop ``%IF`` frames whose ``%THEN`` unit finished without ``%ELSE``."""
+        if (
+            not self.pp_stack
+            or self.pp_stack[-1].kind != "IF"
+            or self.parser._pp_else_follows(self.tokens, next_pos)
+        ):
+            return
+        while (
+            self.pp_stack
+            and self.pp_stack[-1].kind == "IF"
+            and len(self.stack) <= len(self.pp_stack[-1].saved_stack)
+        ):
+            self.pp_stack.pop()
 
     def _note_stray(self, i: int) -> None:
         """Warn about stray characters between statements that end their
@@ -1480,13 +1633,24 @@ class _TokenWalk:
     def _semicolon(self, i: int) -> int:
         # -- Semicolon can close a single-statement IF/ELSE --
         stack = self.stack
+        closed_ifs: list[_Frame] = []
         if stack and stack[-1].ctx.type in ("IF", "ELSE"):
-            if not (stack[-1].ctx.type == "IF" and self._else_follows(i)):
-                stack.pop()
+            if stack[-1].ctx.type == "IF" and self._else_follows(i):
+                stack[-1].then_done = True
+            else:
+                popped = stack.pop()
+                if popped.ctx.type == "IF":
+                    closed_ifs.append(popped)
                 while stack and stack[-1].ctx.type in ("IF", "ELSE"):
                     if stack[-1].ctx.type == "IF" and self._else_follows(i):
+                        stack[-1].then_done = True
                         break
-                    stack.pop()
+                    popped = stack.pop()
+                    if popped.ctx.type == "IF":
+                        closed_ifs.append(popped)
+        closed_ifs.reverse()
+        self.last_closed_ifs = closed_ifs
+        self._pop_finished_pp_ifs(i + 1)
         return i + 1
 
     # -- dependency statements -------------------------------------------

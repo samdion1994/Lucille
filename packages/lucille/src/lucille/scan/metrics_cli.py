@@ -68,10 +68,13 @@ def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
             return problem
     elif not named:
         map_cli._refresh(path)
+    con: sqlite3.Connection | None = None
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         found = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
     except sqlite3.Error as exc:
+        if con is not None:
+            con.close()
         return f"cannot read {path}: {exc}"
     if not set(TABLES) <= found:
         con.close()

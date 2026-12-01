@@ -150,7 +150,7 @@ def _size(value: Any) -> tuple[int, int] | None:
     items = as_list(value)
     if len(items) == 2:
         rows, cols = as_int(items[0]), as_int(items[1])
-        if rows and cols:
+        if rows is not None and cols is not None and rows > 0 and cols > 0:
             return rows, cols
     return None
 
@@ -162,7 +162,7 @@ def _position(stmt: AsmStatement, width: int) -> tuple[int | None, int | None]:
     if len(items) == 2:
         return as_int(items[0]), as_int(items[1])
     offset = as_int(value) if isinstance(value, str) else None
-    if offset is None:
+    if offset is None or width <= 0:
         return None, None
     return offset // width + 1, offset % width + 1
 
@@ -251,7 +251,9 @@ def _size_of_mapset(mapset: BmsMapset) -> tuple[int, int] | None:
         return None
     parts = size.split(",")
     if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-        return int(parts[0]), int(parts[1])
+        rows, cols = int(parts[0]), int(parts[1])
+        if rows > 0 and cols > 0:
+            return rows, cols
     return None
 
 

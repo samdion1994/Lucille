@@ -169,6 +169,24 @@ def _resolve_output_refs(job: Job) -> None:
                     )
 
 
+def _resolve_symbolic_proc_names(job: Job, strict: bool = False) -> None:
+    """Substitute active SET symbols in step PROC names before PROC loading."""
+    if not job.set_statements:
+        return
+    steps_with_sym_proc = [
+        step
+        for step in iter_execution_steps(job.steps)
+        if isinstance(step.procedure, str) and "&" in step.procedure
+    ]
+    if not steps_with_sym_proc:
+        return
+    set_scope = _scope_for_table(job.set_statements, job.warnings, strict)
+    step_scopes: dict[int, SymbolScope] = {}
+    for step in steps_with_sym_proc:
+        step_scope = _scope_for_step(step, job, set_scope, step_scopes, strict)
+        _substitute_step_names(step, step_scope)
+
+
 def load_external_procedures(
     job: Job,
     strict_mode: bool,
@@ -193,6 +211,8 @@ def load_external_procedures(
     place it is reported.  With external loading disabled, strict mode
     raises for any PROC that is not in-stream.
     """
+    _resolve_symbolic_proc_names(job, strict=strict_mode)
+
     if not enable_external_procs:
         if strict_mode:
             for step in _unresolved_proc_calls(job):

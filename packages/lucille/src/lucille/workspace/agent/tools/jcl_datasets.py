@@ -36,23 +36,25 @@ def _filter_regex(pattern: str) -> re.Pattern[str]:
     """A z/OS dataset name filter as a regex: ``%`` is one character, ``*``
     any characters within one qualifier, ``**`` any number of qualifiers
     (``A.**`` is ``A`` and everything under it)."""
+    qualifiers: list[str] = []
+    for qualifier in pattern.split("."):
+        if qualifier == "**" and qualifiers and qualifiers[-1] == "**":
+            continue
+        qualifiers.append(qualifier)
     out = ""
-    qualifiers = pattern.split(".")
     for n, qualifier in enumerate(qualifiers):
         if qualifier == "**":
             if n == 0:
                 out = r"(?:[^.]+\.)*" if len(qualifiers) > 1 else r".+"
             else:
-                out = out[:-2] + r"(?:\.[^.]+)*\."
+                out = out.removesuffix(r"\.") + r"(?:\.[^.]+)*\."
             continue
         out += "".join(
             "[^.]*" if c == "*" else "[^.]" if c == "%" else re.escape(c)
             for c in qualifier
         )
         out += r"\."
-    if out.endswith(r"\."):
-        out = out[:-2]
-    return re.compile(out)
+    return re.compile(out.removesuffix(r"\."))
 
 
 def _matcher(pattern: str) -> Callable[[str], bool]:

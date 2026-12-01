@@ -10,7 +10,12 @@ from enum import StrEnum
 from typing import Any
 
 from .._literals import typed_literal_content, unquote_literal
-from .._storage import FLOAT_USAGES, PICTURELESS_USAGES, storage_size
+from .._storage import (
+    FIXED_SIZE_USAGES,
+    FLOAT_USAGES,
+    PICTURELESS_USAGES,
+    storage_size,
+)
 from .._vocabulary import FIGURATIVE_CONSTANTS
 from ..models.data_items import (
     CobolDataItem,
@@ -1051,6 +1056,21 @@ def _sized_by_usage(usage: str | None) -> bool:
     return (usage or "DISPLAY").upper() in PICTURELESS_USAGES
 
 
+def _item_is_signed(item: CobolDataItem, picture: PictureClause | None) -> bool:
+    """True when *item* can hold a negative value.
+
+    Picture-bearing items follow :func:`_is_signed`. COBOL 2002 fixed-size
+    ``BINARY-CHAR/SHORT/LONG/DOUBLE`` items have no PICTURE and default to
+    ``SIGNED`` unless ``UNSIGNED`` was declared on the USAGE clause.
+    """
+    if picture is not None:
+        return _is_signed(picture)
+    usage = (item.usage or "DISPLAY").upper()
+    if usage in FIXED_SIZE_USAGES and usage.startswith("BINARY-"):
+        return not item.usage_unsigned
+    return False
+
+
 def _is_signed(picture: PictureClause | None) -> bool:
     """True when the picture can hold a negative value.
 
@@ -1404,7 +1424,7 @@ def _flatten_into(
                     picture is not None
                     and getattr(picture, "decimal_point_is_comma", False)
                 ),
-                is_signed=_is_signed(picture),
+                is_signed=_item_is_signed(item, picture),
                 value_clause=item.value_clause,
                 condition_values=_condition_values(item),
                 literal_bytes=_literal_bytes(item, size),

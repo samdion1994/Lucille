@@ -35,20 +35,28 @@ from ._procedures import ProcedureIndex
 from .caveats import call_caveats, input_caveats, merge_caveats
 from .context import ProgramContext
 from .program_flow import ProgramFlowReport
-from .program_flow.edges import INTERNAL_EDGE_TYPES, PERFORM_EDGE_TYPES
+from .program_flow.edges import (
+    GOTO_EDGE_TYPES,
+    INTERNAL_EDGE_TYPES,
+    PERFORM_EDGE_TYPES,
+)
 from .program_flow.models import FlowEdgeType
 from .value_tracker import DynamicCallAnalyzer
 
-#: Edges that carry control to another paragraph: what a cycle escapes
-#: through. ``INTERNAL_EDGE_TYPES`` also holds the synthetic IF_BRANCH /
-#: EVALUATE_BRANCH edges, whose target is a branch node (``L1__IF_1``) that
-#: is never a cycle member -- so any GO TO loop whose body held an IF read
-#: as having "a way out" and was graded MEDIUM, and HIGH was unreachable for
-#: every real loop (2026-10-08).
-_ESCAPE_EDGE_TYPES: frozenset[FlowEdgeType] = INTERNAL_EDGE_TYPES - {
-    FlowEdgeType.IF_BRANCH,
-    FlowEdgeType.EVALUATE_BRANCH,
-}
+#: Edges that carry control to another paragraph without returning: what a
+#: cycle escapes through. ``INTERNAL_EDGE_TYPES`` also holds the synthetic
+#: IF_BRANCH / EVALUATE_BRANCH edges (whose target is a branch node that is
+#: never a cycle member) and ``PERFORM_EDGE_TYPES`` (a PERFORM returns to its
+#: caller, so PERFORMing a helper paragraph inside an unconditional GO TO loop
+#: does not escape the loop).
+_ESCAPE_EDGE_TYPES: frozenset[FlowEdgeType] = (
+    INTERNAL_EDGE_TYPES
+    - PERFORM_EDGE_TYPES
+    - {
+        FlowEdgeType.IF_BRANCH,
+        FlowEdgeType.EVALUATE_BRANCH,
+    }
+)
 
 _LOOP_CYCLE_KINDS = frozenset({"PERFORM_RECURSION", "GOTO_LOOP", "MIXED"})
 
@@ -181,6 +189,9 @@ class _FlowIndex:
         self.pair_edges: dict[tuple[str, str], list[Any]] = {}
         pair_types: dict[tuple[str, str], set[FlowEdgeType]] = {}
         self.escape_targets: dict[str, set[str]] = {}
+        self.perform_edges: dict[str, list[Any]] = {}
+        self.goto_targets: dict[str, set[str]] = {}
+        self.fallthrough_targets: dict[str, set[str]] = {}
         for edge in flow_report.edges:
             if edge.edge_type not in INTERNAL_EDGE_TYPES:
                 continue
@@ -189,12 +200,19 @@ class _FlowIndex:
             pair_types.setdefault(pair, set()).add(edge.edge_type)
             if edge.edge_type in _ESCAPE_EDGE_TYPES:
                 self.escape_targets.setdefault(edge.source, set()).add(edge.target)
+            if edge.edge_type in PERFORM_EDGE_TYPES:
+                self.perform_edges.setdefault(edge.source, []).append(edge)
+            if edge.edge_type in GOTO_EDGE_TYPES:
+                self.goto_targets.setdefault(edge.source, set()).add(edge.target)
+            elif edge.edge_type == FlowEdgeType.FALL_THROUGH:
+                self.fallthrough_targets.setdefault(edge.source, set()).add(edge.target)
         self.pair_types: dict[tuple[str, str], frozenset[FlowEdgeType]] = {
             pair: frozenset(types) for pair, types in pair_types.items()
         }
         self.nodes_by_name = {node.key: node for node in flow_report.nodes}
         self._ranges: dict[str, list[str]] = {}
         self._escapes: dict[frozenset[str], bool] = {}
+        self._perform_terminates: dict[str, bool] = {}
 
     def types(self, hop: tuple[str, str]) -> frozenset[FlowEdgeType]:
         return self.pair_types.get(hop, frozenset())
@@ -216,18 +234,67 @@ class _FlowIndex:
             cached = self._escapes[component] = self._has_escape(component)
         return cached
 
+    def _is_terminating(self, name: str) -> bool:
+        node = self.nodes_by_name.get(name)
+        return node is not None and (
+            node.has_stop_run
+            or node.has_goback
+            or node.has_exit_program
+            or node.has_cics_exit
+            or node.has_abend_call
+        )
+
+    def _enqueue_performed_ranges(
+        self,
+        source: str,
+        work: list[tuple[str, bool, str | None]],
+    ) -> None:
+        for edge in self.perform_edges.get(source, ()):
+            members = (
+                list(edge.range_members)
+                if edge.range_members
+                else self.perform_range(edge.target)
+            )
+            if members:
+                end = members[-1]
+                work.append((members[0], members[0] != end, end))
+
+    def _performed_can_terminate(self, source: str) -> bool:
+        """True if any PERFORM target/range invoked from *source* can reach a
+        program-terminating statement without relying on falling past an active
+        PERFORM range's end."""
+        cached = self._perform_terminates.get(source)
+        if cached is not None:
+            return cached
+        work: list[tuple[str, bool, str | None]] = []
+        self._enqueue_performed_ranges(source, work)
+        visited: set[tuple[str, bool, str | None]] = set()
+        terminates = False
+        while work:
+            curr, can_fall, range_end = work.pop()
+            state = (curr, can_fall, range_end)
+            if state in visited:
+                continue
+            visited.add(state)
+            if self._is_terminating(curr):
+                terminates = True
+                break
+            self._enqueue_performed_ranges(curr, work)
+            for target in self.goto_targets.get(curr, ()):
+                work.append((target, target != range_end, range_end))
+            if can_fall and curr != range_end:
+                for target in self.fallthrough_targets.get(curr, ()):
+                    work.append((target, True, range_end))
+        self._perform_terminates[source] = terminates
+        return terminates
+
     def _has_escape(self, component: frozenset[str]) -> bool:
         for name in component:
-            node = self.nodes_by_name.get(name)
-            if node is not None and (
-                node.has_stop_run
-                or node.has_goback
-                or node.has_exit_program
-                or node.has_cics_exit
-                or node.has_abend_call
-            ):
+            if self._is_terminating(name):
                 return True
             if not self.escape_targets.get(name, set()) <= component:
+                return True
+            if self._performed_can_terminate(name):
                 return True
         return False
 
@@ -337,7 +404,9 @@ class RecursionRiskAnalyzer:
 
             mechanism = "GOTO" if kind == "GOTO_LOOP" else "MIXED"
             verb = "GO TO" if kind == "GOTO_LOOP" else "PERFORM/GO TO"
-            component = component_of.get(nodes[0], frozenset(nodes))
+            component = frozenset(nodes).union(
+                *(component_of.get(node, frozenset()) for node in nodes)
+            )
             has_escape = self._has_escape(component, index)
             if has_escape:
                 explanation = (

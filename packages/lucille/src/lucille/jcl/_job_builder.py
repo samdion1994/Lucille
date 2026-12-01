@@ -310,7 +310,7 @@ class JobBuilder:
         if not self.in_inline_data:
             return False
         # Only a delimiter in columns 1-2 ends the data (see merge_source_lines).
-        if line.startswith(self.current_delimiter):
+        if self.current_delimiter and line.startswith(self.current_delimiter):
             # End of inline data
             self._flush_inline_data()
             return True

@@ -34,7 +34,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -1061,8 +1061,12 @@ class JobRun:
             return StepResult(
                 name, program, "cobol", "gap", detail=problem, log=log.getvalue()
             )
+        staged_files = _stage_step_inputs(step_dir, files)
         text = step_suite(
-            cut.read_text(encoding="utf-8"), files, name, self._parm(source, step)
+            cut.read_text(encoding="utf-8"),
+            staged_files,
+            name,
+            self._parm(source, step),
         )
         overrides = self.options.mocks.get(program.upper())
         if overrides:
@@ -1709,6 +1713,25 @@ def _left_out(line: str, parm: list[str] | None) -> bool:
         return False
     names = {move.rsplit(" ", 1)[1].upper() for move in parm}
     return match.group(1).upper() in names
+
+
+def _stage_step_inputs(step_dir: Path, files: list[StepFile]) -> list[StepFile]:
+    """Copy step input fixtures into ``step_dir/in/`` so the generated suite
+    references only paths inside ``cut_path.parent``."""
+    in_dir = step_dir / "in"
+    staged: list[StepFile] = []
+    for spec in files:
+        if spec.source is None:
+            staged.append(spec)
+            continue
+        in_dir.mkdir(parents=True, exist_ok=True)
+        dest = in_dir / spec.file
+        if spec.source.is_dir():
+            shutil.copytree(spec.source, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(spec.source, dest)
+        staged.append(replace(spec, source=Path("in") / spec.file))
+    return staged
 
 
 def step_suite(

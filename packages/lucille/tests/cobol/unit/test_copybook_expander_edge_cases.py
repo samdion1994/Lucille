@@ -467,10 +467,12 @@ class TestContinuedLiteralSurvivesExpansion:
     def test_split_avoids_cutting_a_doubled_quote_escape(self):
         from lucille.cobol.preprocess.copybook_expander import _fit_fixed_format_width
 
-        # Column 72 holds the first quote of a '' escape: cutting there
-        # would read as the literal's close, so the cut moves left by one.
+        # Column 72 holds the first quote of a '' escape: keep it at col 72
+        # so fixed-format padding never injects a spurious space, and start
+        # the continuation with the resumption quote followed by the second
+        # quote of the pair (IBM COBOL continuation rule).
         line = "       01 X PIC X(90) VALUE '" + "A" * 42 + "''" + "B" * 30 + "'."
         assert line[71] == "'" and line[72] == "'"
         head, cont = _fit_fixed_format_width(line)
-        assert head == line[:71]
-        assert cont == "      -    '" + line[71:]
+        assert head == line[:72]
+        assert cont == "      -    '" + line[72:]

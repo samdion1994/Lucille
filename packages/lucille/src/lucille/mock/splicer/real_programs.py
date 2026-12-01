@@ -121,18 +121,24 @@ def instrument_real_program(
     from lucille.mock.splicer.orchestrator import splice_program
     from lucille.mock.splicer.sqlca import transform_data_division_exec
 
+    local_registry = registry.for_subprogram()
     lines = splice_program(
         list(prepared.lines),
         collect_boundaries(prepared.ast),
         prepared.surface,
         suite,
-        registry,
+        local_registry,
         file_status_fields=prepared.file_status_fields,
         trace=trace,
         behaviour=behaviour,
     )
     lines, _ = transform_data_division_exec(lines, copybook_paths=copybook_paths)
     declarations = list(shared_working_storage)
+    for site_line, site_tally in local_registry.site_tallies():
+        declarations.append(f"01  {site_tally}      PIC 9(9) VALUE 0.")
+        declarations.append(
+            f"01  {local_registry.site_case(site_line)}      PIC X(9) VALUE SPACES."
+        )
     if behaviour:
         from lucille.mock.splicer.behaviour import LENGTH_DECLARATION
 

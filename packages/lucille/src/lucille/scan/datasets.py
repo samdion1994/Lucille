@@ -189,14 +189,22 @@ def resolve_datasets(files: list[ScannedFile]) -> None:
     for f in files:
         if f.language != "cobol" or f.kind != "program":
             continue
-        seen: set[tuple[str, str, str]] = set()
+        seen: set[tuple[str, str, str, str, str, str, str]] = set()
         derived = []
         for row in f.connections:
             kind = _DIRECTIONS.get(row.type)
             if kind is None or row.target_kind != "file":
                 continue
             for new in _file_rows(f, row, kind, index, callers, names):
-                key = (new.source_name, new.type, new.target_name)
+                key = (
+                    new.source_name,
+                    new.type,
+                    new.target_name,
+                    str(new.detail.get("jcl_file") or ""),
+                    str(new.detail.get("job") or ""),
+                    str(new.detail.get("step") or ""),
+                    str(new.detail.get("dd_name") or ""),
+                )
                 if key not in seen:
                     seen.add(key)
                     derived.append(new)

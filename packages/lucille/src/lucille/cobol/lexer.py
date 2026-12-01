@@ -632,6 +632,66 @@ _LEVEL_NUMBER_2DIGIT_RE = re.compile(r"^\d{2}$")
 _LEVEL_NUMBER_1_2DIGIT_RE = re.compile(r"^\d{1,2}$")
 
 
+def _skip_scientific_exponent(text: str, pos: int, length: int) -> tuple[int, bool]:
+    """If *text[pos:]* starts with ``E[+-]?<digits>``, return ``(end, has_plus)``."""
+    if pos >= length or text[pos].upper() != "E":
+        return pos, False
+    probe = pos + 1
+    has_plus = probe < length and text[probe] == "+"
+    if probe < length and text[probe] in ("+", "-"):
+        probe += 1
+    digits_start = probe
+    while probe < length and text[probe].isdigit():
+        probe += 1
+    return (probe, has_plus) if probe > digits_start else (pos, False)
+
+
+def _looks_like_digit_leading_identifier(text: str, pos: int, length: int) -> bool:
+    """True when a digit-leading token at *pos* is a COBOL word, not a number.
+
+    Handles direct letter suffixes (``25COUNT``, ``45A``), multi-segment
+    hyphenated names (``42-DATANAMES``, ``22310-01-TRAITE``), and names whose
+    prefix looks like scientific notation followed by a letter, underscore, or
+    hyphenated segment (``43E00A``, ``43E00-01``, ``43E00-PROD``). Bare
+    scientific notation (``3E2``, ``1E+5``, ``43E00``) returns False.
+    """
+    digits_end = pos
+    while digits_end < length and text[digits_end].isdigit():
+        digits_end += 1
+
+    exponent_end, has_plus = _skip_scientific_exponent(text, digits_end, length)
+    if exponent_end > digits_end:
+        if has_plus or exponent_end >= length:
+            return False
+        nxt = text[exponent_end]
+        return (
+            nxt.isalpha()
+            or nxt == "_"
+            or (
+                nxt == "-"
+                and exponent_end + 1 < length
+                and text[exponent_end + 1].isalnum()
+            )
+        )
+
+    if digits_end < length and text[digits_end].isalpha():
+        return True
+
+    scan_pos = digits_end
+    while (
+        scan_pos < length
+        and text[scan_pos] == "-"
+        and scan_pos + 1 < length
+        and text[scan_pos + 1].isalnum()
+    ):
+        scan_pos += 1
+        while scan_pos < length and text[scan_pos].isalnum():
+            if text[scan_pos].isalpha():
+                return True
+            scan_pos += 1
+    return False
+
+
 class CobolLexer:
     """COBOL lexical analyzer with support for multiple dialects.
 
@@ -1367,80 +1427,7 @@ class CobolLexer:
 
             # Check for identifiers that start with digits (e.g., 42-DATANAMES)
             if char.isdigit():
-                # Advance past leading digits (position only — no string needed)
-                lookahead_pos = pos
-                while lookahead_pos < length and (text[lookahead_pos].isdigit()):
-                    lookahead_pos += 1
-
-                # If a scientific-notation-shaped exponent (E/e, optional
-                # sign, digits) follows immediately, skip past it too before
-                # deciding identifier vs number -- a bare `43E00` is a
-                # number, but `43E00-PROD` is a single hyphenated
-                # paragraph/data name whose first segment merely happens to
-                # look like an exponent. Checking only the character right
-                # after the leading digit run (as below) misread every such
-                # name as a numeric literal followed by a stray MINUS and
-                # identifier.
-                exponent_end = lookahead_pos
-                if exponent_end < length and text[exponent_end].upper() == "E":
-                    probe = exponent_end + 1
-                    if probe < length and text[probe] in ("+", "-"):
-                        probe += 1
-                    digits_start = probe
-                    while probe < length and text[probe].isdigit():
-                        probe += 1
-                    if probe > digits_start:
-                        exponent_end = probe
-
-                # Walk any further hyphen-joined segments (each a digit run
-                # or a letter run) looking for a letter anywhere in the rest
-                # of the word -- a single one-hop lookahead misses names
-                # like `22310-01-TRAITE`, where the first letter only
-                # appears two hyphens in. The first letter found settles the
-                # question, so both loops stop there -- read_word_from_text
-                # re-scans the whole word anyway.
-                has_alpha = False
-                scan_pos = exponent_end
-                while (
-                    not has_alpha
-                    and scan_pos < length
-                    and text[scan_pos] == "-"
-                    and scan_pos + 1 < length
-                    and text[scan_pos + 1].isalnum()
-                ):
-                    scan_pos += 1
-                    while scan_pos < length and text[scan_pos].isalnum():
-                        if text[scan_pos].isalpha():
-                            has_alpha = True
-                            break
-                        scan_pos += 1
-
-                # Check if after the digits (and any exponent-shaped suffix)
-                # we have a direct letter (identifier patterns like 25COUNT,
-                # 45A). The dash-then-letter case (42-DATANAMES) is already
-                # covered: the hyphen-segment scan above sets has_alpha for
-                # it, and when an exponent was consumed the character at
-                # lookahead_pos is E/e, never a dash.
-                # Scientific notation (3E2, 1E+5) is excluded: E/e followed by
-                # a digit or sign+digit stays on the read_number_from_text path.
-                if has_alpha or (
-                    lookahead_pos < length
-                    and text[lookahead_pos].isalpha()
-                    and not (
-                        text[lookahead_pos].upper() == "E"
-                        and (
-                            (
-                                lookahead_pos + 1 < length
-                                and text[lookahead_pos + 1].isdigit()
-                            )
-                            or (
-                                lookahead_pos + 2 < length
-                                and text[lookahead_pos + 1] in ("+", "-")
-                                and text[lookahead_pos + 2].isdigit()
-                            )
-                        )
-                    )
-                ):
+                if _looks_like_digit_leading_identifier(text, pos, length):
                     # This looks like an identifier starting with digits
                     token, new_pos = self.read_word_from_text(
                         text, pos, line_num, start_col

@@ -558,6 +558,28 @@ def test_command_usage_and_unreadable_database(
     assert "lu docs:" in capsys.readouterr().err
 
 
+def test_dd_uses_kept_for_multiple_jobs_sharing_program_and_dataset(
+    repo: Path, tmp_path: Path
+) -> None:
+    _write(
+        repo,
+        "jcl/JOB2.jcl",
+        "//JOB2     JOB (ACCT),'SECOND',CLASS=A\n"
+        "//STEP1    EXEC PGM=MAINPGM\n"
+        "//CUSTIN   DD DSN=PROD.CUST.IN,DISP=SHR\n"
+        "//CUSTOUT  DD DSN=PROD.CUST.OUT,DISP=SHR\n",
+    )
+    path = tmp_path / "two_jobs.db"
+    scan_repository(repo, path)
+    with closing(sqlite3.connect(path)) as con:
+        loaded = book_module.load(con)
+    for job_name in ("JOB1", "JOB2"):
+        member = next(m for m in loaded.members.values() if m.name == job_name)
+        uses = loaded.dd_uses(member)
+        assert uses[("STEP1", "CUSTIN")] == {"reads"}
+        assert uses[("STEP1", "CUSTOUT")] == {"writes"}
+
+
 ONLINE = """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. ORDPGM.

@@ -419,7 +419,7 @@ class _RecordClassifier:
         """Handle a record inside in-stream data; True if it was data."""
         # The delimiter only counts in columns 1-2: an indented ``/*`` is
         # data (a C, REXX or SQL comment in SYSIN).
-        if line.startswith(self.delimiter):
+        if self.delimiter and line.startswith(self.delimiter):
             # The delimiter record belongs to the in-stream data block (it
             # is not a JCL statement) — mark it and stop collecting.
             self.inline_data_indices.add(i)
@@ -557,7 +557,7 @@ def _xmit_data_delimiter(operands: str) -> tuple[str, bool]:
     except JCLSyntaxError:
         parameters = {}
     delimiter = xmit_delimiter(parameters)
-    return (delimiter if isinstance(delimiter, str) else "/*"), False
+    return (delimiter if isinstance(delimiter, str) and delimiter else "/*"), False
 
 
 def _instream_delimiter(operands: str) -> tuple[str, bool] | None:
@@ -579,9 +579,9 @@ def _instream_delimiter(operands: str) -> tuple[str, bool] | None:
     if instream is None:
         return None
     delimiter, ends_at_slash = instream
-    if not isinstance(delimiter, str):
-        # A malformed DLM= is rejected by the JobBuilder; keep the default
-        # delimiter here so the pre-scan stays in step until then.
+    if not isinstance(delimiter, str) or not delimiter:
+        # A malformed or empty DLM= is rejected/ignored by the JobBuilder; keep
+        # the default delimiter here so the pre-scan stays in step until then.
         delimiter = "/*"
     return delimiter, ends_at_slash
 

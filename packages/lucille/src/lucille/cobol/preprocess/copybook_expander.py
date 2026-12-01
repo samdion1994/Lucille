@@ -457,7 +457,14 @@ def _blank_runs_outside_literals(line: str, start: int) -> list[tuple[int, int]]
     return runs
 
 
-def _rightmost_safe_blank(line: str, start: int, after: int, limit: int) -> int | None:
+def _rightmost_safe_blank(
+    line: str,
+    start: int,
+    after: int,
+    limit: int,
+    *,
+    resumed_pair: bool = False,
+) -> int | None:
     """Rightmost blank index in ``(after, limit]`` outside any quoted literal.
 
     Same quote-state tracking as :func:`_blank_runs_outside_literals`, but
@@ -467,10 +474,22 @@ def _rightmost_safe_blank(line: str, start: int, after: int, limit: int) -> int 
     :func:`_fit_fixed_format_width` linear -- each iteration scans at most
     ``limit`` characters of the (possibly much longer) remaining tail
     instead of all of it.
+
+    When *resumed_pair* is True, *line* is a ``-`` continuation record whose
+    Area-B resumption quote at ``len(_LITERAL_CONTINUATION_PREFIX)`` is
+    immediately followed by the twin quote of a doubled-quote escape split
+    across column 72. Scanning starts right after that consumed pair with
+    the literal still open, so blanks remain protected until the literal
+    closes and become eligible break points once it does.
     """
     best: int | None = None
-    quote: str | None = None
-    i = start
+    if resumed_pair:
+        prefix_end = len(_LITERAL_CONTINUATION_PREFIX)
+        quote: str | None = line[prefix_end]
+        i = prefix_end + 2
+    else:
+        quote = None
+        i = start
     n = min(len(line), limit + 1)
     while i < n:
         ch = line[i]
@@ -548,6 +567,7 @@ def _fit_fixed_format_width(line: str) -> list[str]:
     # the code area, and continue on a fresh Area-B line. Loop for the
     # (pathological) case of a tail that is itself still too long.
     out: list[str] = []
+    resumed_pair = False
     while len(stripped) > _CODE_AREA_WIDTH:
         # The break point must fall *after* the line's first non-blank
         # character, so the head always carries real content -- a break
@@ -562,13 +582,20 @@ def _fit_fixed_format_width(line: str) -> list[str]:
         # dropping its tail past the slice -- the very defect this helper
         # exists to prevent.
         break_at = _rightmost_safe_blank(
-            stripped, _CONTENT_START_IDX, content_start, _CODE_AREA_WIDTH
+            stripped,
+            _CONTENT_START_IDX,
+            content_start,
+            _CODE_AREA_WIDTH,
+            resumed_pair=resumed_pair,
         )
-        literal_split = _split_open_literal(stripped, content_start)
+        literal_split = _split_open_literal(
+            stripped, content_start, resumed_pair=resumed_pair
+        )
         if break_at is None:
             if literal_split is not None:
                 out.append(literal_split[0])
                 stripped = literal_split[1]
+                resumed_pair = literal_split[2]
                 continue
             # No safe break point: emit as-is and let the final parse's
             # column-overflow warning report the drop.
@@ -586,6 +613,7 @@ def _fit_fixed_format_width(line: str) -> list[str]:
             # continue it here instead and spend one line fewer.
             out.append(literal_split[0])
             stripped = literal_split[1]
+            resumed_pair = literal_split[2]
             continue
         if len(next_line) >= len(stripped):
             # No forward progress possible (e.g. the tail is a single
@@ -595,6 +623,7 @@ def _fit_fixed_format_width(line: str) -> list[str]:
             return out
         out.append(head)
         stripped = next_line
+        resumed_pair = False
     out.append(stripped)
     return out
 
@@ -604,27 +633,49 @@ def _fit_fixed_format_width(line: str) -> list[str]:
 _LITERAL_CONTINUATION_PREFIX = " " * 6 + "-" + " " * 4
 
 
-def _split_open_literal(line: str, content_start: int) -> tuple[str, str] | None:
+def _open_quote_at_cut(line: str, cut: int, resumed_pair: bool) -> str | None:
+    """Return the open literal quote at *cut*, accounting for a split pair."""
+    if resumed_pair:
+        prefix_end = len(_LITERAL_CONTINUATION_PREFIX)
+        return _open_literal_quote(line[prefix_end] + line[prefix_end + 2 : cut])
+    return _open_literal_quote(line[_CONTENT_START_IDX:cut])
+
+
+def _split_open_literal(
+    line: str, content_start: int, *, resumed_pair: bool = False
+) -> tuple[str, str, bool] | None:
     """Split *line* inside the alphanumeric literal open at column 72.
 
-    Returns ``(head, continuation)``: *head* is the line through column 72
-    with the literal left open (its trailing blanks are literal content and
-    are kept), *continuation* a ``-`` continuation record resuming the
-    literal with its opening quote. ``None`` when no literal is open at
-    column 72.
-
-    The split point moves one column left when column 72 holds the first
-    quote of a doubled-quote escape: cutting there would read as the
-    literal's close. Splitting *between* the two quotes is fine -- the
-    continuation's leading quote is dropped when the lines are merged, so
-    the second quote of the pair survives.
+    Returns ``(head, continuation, split_at_pair)``: *head* is the line
+    through column 72 with the literal left open (its trailing blanks are
+    literal content and are kept), *continuation* a ``-`` continuation record
+    resuming the literal with its opening quote, and *split_at_pair* is True
+    when column 72 holds the first quote of a doubled-quote escape whose twin
+    starts *continuation* right after the resumption quote. ``None`` when no
+    literal is open at column 72.
     """
-    for cut in (_CODE_AREA_WIDTH, _CODE_AREA_WIDTH - 1):
-        if cut <= content_start:
-            return None
-        quote = _open_literal_quote(line[_CONTENT_START_IDX:cut])
-        if quote is not None:
-            return line[:cut], _LITERAL_CONTINUATION_PREFIX + quote + line[cut:]
+    if _CODE_AREA_WIDTH <= content_start:
+        return None
+    quote = _open_quote_at_cut(line, _CODE_AREA_WIDTH, resumed_pair)
+    if quote is not None:
+        return (
+            line[:_CODE_AREA_WIDTH],
+            _LITERAL_CONTINUATION_PREFIX + quote + line[_CODE_AREA_WIDTH:],
+            False,
+        )
+    if _CODE_AREA_WIDTH - 1 > content_start:
+        quote = _open_quote_at_cut(line, _CODE_AREA_WIDTH - 1, resumed_pair)
+        if (
+            quote is not None
+            and line[_CODE_AREA_WIDTH - 1] == quote
+            and len(line) > _CODE_AREA_WIDTH
+            and line[_CODE_AREA_WIDTH] == quote
+        ):
+            return (
+                line[:_CODE_AREA_WIDTH],
+                _LITERAL_CONTINUATION_PREFIX + quote + line[_CODE_AREA_WIDTH:],
+                True,
+            )
     return None
 
 

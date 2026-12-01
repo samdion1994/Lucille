@@ -66,7 +66,10 @@ def instream_delimiter(parameters: dict[str, Any]) -> tuple[Any, bool] | None:
     if not (is_star or "DATA" in parameters):
         return None
     has_dlm = "DLM" in parameters
-    return _unquote_delimiter(parameters.get("DLM", "/*")), is_star and not has_dlm
+    delimiter = _unquote_delimiter(parameters.get("DLM", "/*"))
+    if delimiter == "":
+        return "/*", is_star
+    return delimiter, is_star and not has_dlm
 
 
 def _unquote_delimiter(delimiter: Any) -> Any:
@@ -89,7 +92,8 @@ def xmit_delimiter(parameters: dict[str, Any]) -> Any:
     the value is returned as parsed (a list for a malformed ``DLM=(A,B)``) for
     the caller to validate.
     """
-    return _unquote_delimiter(parameters.get("DLM", "/*"))
+    delimiter = _unquote_delimiter(parameters.get("DLM", "/*"))
+    return "/*" if delimiter == "" else delimiter
 
 
 _RE_JES_XMIT = re.compile(r"/\*XMIT(?:\s|$)", re.IGNORECASE)

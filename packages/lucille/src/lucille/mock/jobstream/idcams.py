@@ -428,16 +428,20 @@ class Idcams:
         else:
             j = self._statement(commands, j, run and holds) if j < len(commands) else j
         if j < len(commands) and tokens(commands[j])[:1] == ["ELSE"]:
-            else_words = [_ABBREVIATIONS.get(w, w) for w in tokens(commands[j])[1:]]
-            if else_words == ["DO"]:
-                j = self._group(commands, j + 1, run and not holds)
-            elif else_words:
-                if run and not holds:
-                    self._words(else_words, commands, j)
-                j += 1
-            else:
-                j = self._statement(commands, j + 1, run and not holds)
+            j = self._else_branch(commands, j, run and not holds)
         return j
+
+    def _else_branch(self, commands: list[str], j: int, run: bool) -> int:
+        else_words = [_ABBREVIATIONS.get(w, w) for w in tokens(commands[j])[1:]]
+        if else_words == ["DO"]:
+            return self._group(commands, j + 1, run)
+        if else_words:
+            if run:
+                self._words(else_words, commands, j)
+            return j + 1
+        if j + 1 >= len(commands):
+            raise UtilityGap("IDCAMS: ELSE with no command after it")
+        return self._statement(commands, j + 1, run)
 
     def _words(self, words: list[str], commands: list[str], i: int) -> None:
         if words[0] in ("IF", "DO"):

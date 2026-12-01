@@ -20,7 +20,8 @@ _PIC_NATIONAL_RE = re.compile(r"N(\((\d+)\))?$")
 # character-length -- n UTF-8 characters, for which the compiler reserves
 # 4 x n bytes (the widest n characters can be).  ``PIC U BYTE-LENGTH n`` is
 # the fixed byte-length form and reserves n bytes.
-_PIC_UTF8_RE = re.compile(r"^U(?:\((\d+)\))?$")
+_PIC_UTF8_RE = re.compile(r"^(?:U(?:\(\d+\))?)+$")
+_PIC_UTF8_RUN_RE = re.compile(r"U(?:\((\d+)\))?")
 _PIC_DBCS_RE = re.compile(r"G(\((\d+)\))?$")
 _PIC_BASIC_NUMERIC_RE = re.compile(r"S?9(\((\d+)\))?$")
 _PIC_SIGNED_RE = re.compile(r"S(9+|\((\d+)\)|9\((\d+)\))$")
@@ -250,14 +251,14 @@ class PictureClause(ASTNode):
         # ``utf8_characters`` keeps n.  Sizing it n bytes put every later
         # offset 3n bytes short.  ``PIC U BYTE-LENGTH n`` is the fixed
         # byte-length form; ``CobolDataItem.set_byte_length`` sizes it n.
-        if first == "U":
-            utf8_match = _PIC_UTF8_RE.match(pattern)
-            if utf8_match:
-                count_str = utf8_match.group(1)
-                characters = int(count_str) if count_str else 1
-                self.utf8_characters = characters
-                self.size = 4 * characters
-                return
+        if first == "U" and _PIC_UTF8_RE.match(pattern):
+            characters = sum(
+                int(match.group(1)) if match.group(1) else 1
+                for match in _PIC_UTF8_RUN_RE.finditer(pattern)
+            )
+            self.utf8_characters = characters
+            self.size = 4 * characters
+            return
 
         # 2. Basic numeric patterns: 9, 9(n)
         basic_numeric = _PIC_BASIC_NUMERIC_RE.match(pattern)
@@ -892,6 +893,9 @@ class CobolDataItem(ASTNode):
         #: ``set_object_reference``); False when ``usage`` is the DISPLAY
         #: default or was inherited from an enclosing group's USAGE.
         self.usage_explicit: bool = False
+        #: True when ``USAGE BINARY-CHAR/SHORT/LONG/DOUBLE UNSIGNED`` was
+        #: declared; COBOL 2002 fixed-size binary usages default to SIGNED.
+        self.usage_unsigned: bool = False
         self.value_clause: str | None = None
         self.occurs_clause: OccursClause | None = None
         self.redefines: str | None = None
@@ -941,6 +945,9 @@ class CobolDataItem(ASTNode):
         """
         self.picture_clause = picture
         self.add_child(picture)
+        if self.byte_length is not None:
+            picture.size = self.byte_length
+            picture.utf8_characters = None
         if not self.usage_explicit:
             implied = _implied_picture_usage(picture)
             if implied is not None:

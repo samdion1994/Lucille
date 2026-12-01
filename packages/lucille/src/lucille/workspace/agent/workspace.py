@@ -744,6 +744,24 @@ class Workspace:
             raise ToolError(f"file not found: {file}")
         return resolved
 
+    def resolve_dir(self, directory: str) -> Path:
+        """*directory* (relative to the root, or absolute) as a guarded real
+        directory under the workspace root."""
+        if not directory or not directory.strip():
+            raise ToolError("no directory given")
+        candidate = Path(directory)
+        if not candidate.is_absolute():
+            candidate = self.root / candidate
+        try:
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise ToolError(f"cannot resolve {directory}: {exc}") from exc
+        if not _under(resolved, self.root):
+            raise ToolError(f"{directory} is outside the workspace ({self.root})")
+        if not resolved.is_dir():
+            raise ToolError(f"{directory} is not a folder under the root")
+        return resolved
+
     @staticmethod
     def _path_sig(
         path: str | Path,

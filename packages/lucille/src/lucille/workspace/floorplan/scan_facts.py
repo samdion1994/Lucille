@@ -188,24 +188,29 @@ class ScanFacts:
         question."""
         if not db.is_file():
             raise ScanError(f"no scan database at {db}")
+        con: sqlite3.Connection | None = None
         try:
-            self.con = sqlite3.connect(
+            con = sqlite3.connect(
                 f"{db.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False
             )
-            missing = _missing_columns(self.con)
-        except sqlite3.Error as exc:
-            raise ScanError(f"cannot read the scan database {db}: {exc}") from exc
-        if missing:
-            self.con.close()
-            raise ScanError(
-                f"{db} is not a lu scan this version reads (missing "
-                f"{', '.join(missing)}): scan again with lu floorplan build"
+            missing = _missing_columns(con)
+            if missing:
+                con.close()
+                raise ScanError(
+                    f"{db} is not a lu scan this version reads (missing "
+                    f"{', '.join(missing)}): scan again with lu floorplan build"
+                )
+            flows = bool(
+                con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'entry_point_members'"
+                ).fetchall()
             )
-        self.flows = bool(
-            self.con.execute(
-                "SELECT 1 FROM sqlite_master WHERE name = 'entry_point_members'"
-            ).fetchall()
-        )
+        except sqlite3.Error as exc:
+            if con is not None:
+                con.close()
+            raise ScanError(f"cannot read the scan database {db}: {exc}") from exc
+        self.con = con
+        self.flows = flows
         self._names = names
         self._pointing: dict[tuple[str, ...], list[Fact]] = {}
 

@@ -981,6 +981,56 @@ def _display_value(raw: str) -> str:
     return _literal_content(raw)
 
 
+def _substitute_path(
+    path: str, provider: DataProvider, row: list[str], case_name: str, line_no: int
+) -> str:
+    """Substitute `{ColumnName}` placeholders inside an unquoted file path
+    (`USE REAL FILE ... FROM`, `EXPECT FILE ... MATCHES`, `SAVE FILE ... TO`)."""
+
+    def replace(match: re.Match[str]) -> str:
+        column = match.group(1)
+        if column not in provider.header:
+            raise CutParseError(
+                f"line {line_no}: unknown placeholder {{{column}}} in "
+                f"TESTCASE {case_name!r} -- PROVIDER {provider.name!r} "
+                f"columns are {', '.join(provider.header)}"
+            )
+        return _literal_content(row[provider.header.index(column)])
+
+    return _PLACEHOLDER_RE.sub(replace, path)
+
+
+def _instantiate_real_files(
+    case: MockTestCase, provider: DataProvider, row: list[str]
+) -> list[RealFile]:
+    return [
+        RealFile(
+            file=real.file,
+            source=(
+                _substitute_path(real.source, provider, row, case.name, real.line)
+                if real.source is not None
+                else None
+            ),
+            line=real.line,
+        )
+        for real in case.real_files
+    ]
+
+
+def _instantiate_file_checks(
+    case: MockTestCase, provider: DataProvider, row: list[str]
+) -> list[FileCheck]:
+    return [
+        FileCheck(
+            file=check.file,
+            path=_substitute_path(check.path, provider, row, case.name, check.line),
+            kind=check.kind,
+            line=check.line,
+        )
+        for check in case.file_checks
+    ]
+
+
 def _instantiate_row(
     case: MockTestCase, provider: DataProvider, row: list[str], row_index: int
 ) -> MockTestCase:
@@ -1056,6 +1106,8 @@ def _instantiate_row(
         # directives as read-only -- never mutate a MockDirective in place
         # per-case; copy it first if you need a per-case change.
         mocks=list(case.mocks),
+        real_files=_instantiate_real_files(case, provider, row),
+        file_checks=_instantiate_file_checks(case, provider, row),
         setup_moves=setup_moves,
         setup_move_lines=list(case.setup_move_lines),
         perform_target=case.perform_target,

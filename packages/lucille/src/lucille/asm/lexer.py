@@ -122,6 +122,15 @@ CONDITIONAL_ASSEMBLY_OPCODES = frozenset(
 )
 
 
+#: Non-alphabetic characters valid at the start of an HLASM symbol/macro name.
+_SYMBOL_START_EXTRA = frozenset("$#@_")
+
+
+def is_symbol_start(text: str) -> bool:
+    """Return True when *text* starts with a valid HLASM symbol/macro character."""
+    return bool(text) and (text[0].isalpha() or text[0] in _SYMBOL_START_EXTRA)
+
+
 def _split_operand_field(
     text: str,
     start: int,
@@ -136,6 +145,10 @@ def _split_operand_field(
     ``MVC   MSG,=C'HELLO  WORLD'`` in one piece.  An apostrophe that is a data
     attribute reference (``L'AREA``) opens no literal.
 
+    When *in_quotes* is True (continuation of an open quoted literal starting
+    in column 16), leading spaces at *start* are part of the literal and are
+    preserved rather than skipped.
+
     *depth* is the parenthesis depth carried from earlier records of a
     conditional-assembly statement, whose expressions may hold blanks inside
     parentheses; ``None`` (every other statement) means blanks inside
@@ -146,8 +159,9 @@ def _split_operand_field(
     no operands.
     """
     i = start
-    while i < len(text) and text[i].isspace():
-        i += 1
+    if not in_quotes:
+        while i < len(text) and text[i].isspace():
+            i += 1
     operand_start = i
     while i < len(text):
         ch = text[i]
@@ -469,5 +483,6 @@ __all__ = [
     "tokenize_hlasm",
     "has_continuation",
     "is_attribute_reference",
+    "is_symbol_start",
     "split_source_lines",
 ]

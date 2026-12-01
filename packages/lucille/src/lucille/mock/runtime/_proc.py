@@ -30,34 +30,88 @@ _TASKKILL_TIMEOUT = 10
 #: timeout, enough to take the runner down), 2026-11-05.
 STDOUT_CAPTURE_BYTES = 64 * 1024 * 1024
 MARKER_CAPTURE_BYTES = 16 * 1024 * 1024
+#: Bytes of multi-line FAIL/RECORD value continuations kept past the stdout
+#: cap, tracked separately from `MARKER_CAPTURE_BYTES` so a long continuation
+#: cannot exhaust the control-marker budget and drop `VALUE-END`, `CASE END`,
+#: or `SUMMARY`.
+CONTINUATION_CAPTURE_BYTES = 16 * 1024 * 1024
 #: Bytes of stderr kept (a DISPLAY UPON SYSERR loop); the rest is dropped.
 STDERR_CAPTURE_BYTES = 4 * 1024 * 1024
 _MARKER = b"__LUCILLE__ "
 _CHUNK = 64 * 1024
 
 
+def _is_value_marker(marker_line: bytes) -> bool:
+    """True for a FAIL or RECORD marker that may be followed by raw-value
+    continuation lines up to `__LUCILLE__ VALUE-END`."""
+    if marker_line.startswith(b"__LUCILLE__ RECORD "):
+        return True
+    return marker_line.startswith(b"__LUCILLE__ CASE ") and b" FAIL: " in marker_line
+
+
 class _CappedStdout:
     """A test binary's stdout as `parse_stdout` needs it, in bounded
-    memory: everything up to `limit` bytes, then only the marker lines."""
+    memory: everything up to `limit` bytes, then only the marker lines
+    (and multi-line FAIL/RECORD continuations up to VALUE-END, under a
+    separate `continuation_limit` budget)."""
 
-    def __init__(self, limit: int, marker_limit: int) -> None:
+    def __init__(
+        self,
+        limit: int,
+        marker_limit: int,
+        continuation_limit: int | None = None,
+    ) -> None:
         self.limit = limit
         self.marker_limit = marker_limit
+        self.continuation_limit = (
+            marker_limit if continuation_limit is None else continuation_limit
+        )
         self.kept = bytearray()
         self.markers_kept = 0
+        self.continuations_kept = 0
         self.dropped = 0
         self._partial = b""
+        self._overflowing = False
+        self._in_value = False
+        self._boundary_prefix = b""
+
+    def _enter_overflow(self) -> None:
+        """Transition from verbatim capture to overflow mode, remembering any
+        incomplete line at the end of `self.kept` so a `__LUCILLE__ ` marker
+        split across the cap boundary is still recognized, and initializing
+        `_in_value` if the cap fell inside a multi-line FAIL/RECORD value."""
+        self._overflowing = True
+        search_end = len(self.kept)
+        if self.kept and not self.kept.endswith(b"\n"):
+            last_nl = self.kept.rfind(b"\n")
+            tail_start = max(last_nl + 1, len(self.kept) - _CHUNK)
+            self._boundary_prefix = bytes(self.kept[tail_start:])
+            search_end = tail_start
+        last_marker = self.kept.rfind(_MARKER, 0, search_end)
+        if last_marker >= 0:
+            # Classify the FIRST marker on that physical line to match
+            # `parse_stdout`: a RECORD/FAIL value may itself contain an
+            # embedded `__LUCILLE__ ` literal.
+            line_start = self.kept.rfind(b"\n", 0, last_marker) + 1
+            first_marker = self.kept.find(_MARKER, line_start, search_end)
+            end_nl = self.kept.find(b"\n", first_marker, search_end)
+            marker_line = bytes(
+                self.kept[first_marker:end_nl]
+                if end_nl >= 0
+                else self.kept[first_marker:search_end]
+            )
+            self._in_value = _is_value_marker(marker_line)
 
     def feed(self, chunk: bytes) -> None:
-        if not self._partial and len(self.kept) + len(chunk) <= self.limit:
-            self.kept += chunk
-            return
-        if not self._partial and len(self.kept) < self.limit:
+        if not self._overflowing:
+            if len(self.kept) + len(chunk) <= self.limit:
+                self.kept += chunk
+                return
             room = self.limit - len(self.kept)
-            self.kept += chunk[:room]
-            chunk = chunk[room:]
-            # The cut may fall inside a line: the rest of it is a partial
-            # line like any other, kept if it holds a marker.
+            if room > 0:
+                self.kept += chunk[:room]
+                chunk = chunk[room:]
+            self._enter_overflow()
         data = self._partial + chunk
         lines = data.split(b"\n")
         self._partial = lines.pop()
@@ -70,9 +124,29 @@ class _CappedStdout:
             self.dropped -= len(self._partial)
 
     def _overflow_line(self, line: bytes) -> None:
-        if _MARKER in line and self.markers_kept + len(line) <= self.marker_limit:
-            self.kept += line
-            self.markers_kept += len(line)
+        full_line = line
+        if self._boundary_prefix:
+            full_line = self._boundary_prefix + line
+            self._boundary_prefix = b""
+        marker_at = full_line.find(_MARKER)
+        if marker_at >= 0:
+            marker_part = full_line[marker_at:]
+            self._in_value = (
+                False
+                if marker_part.startswith(b"__LUCILLE__ VALUE-END")
+                else _is_value_marker(marker_part)
+            )
+            if self.markers_kept + len(line) <= self.marker_limit:
+                self.kept += line
+                self.markers_kept += len(line)
+            else:
+                self.dropped += len(line)
+        elif self._in_value:
+            if self.continuations_kept + len(line) <= self.continuation_limit:
+                self.kept += line
+                self.continuations_kept += len(line)
+            else:
+                self.dropped += len(line)
         else:
             self.dropped += len(line)
 
@@ -167,7 +241,9 @@ def _run_capped(
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
-    stdout = _CappedStdout(STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES)
+    stdout = _CappedStdout(
+        STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES, CONTINUATION_CAPTURE_BYTES
+    )
     stderr = bytearray()
 
     def keep_stderr(chunk: bytes) -> None:

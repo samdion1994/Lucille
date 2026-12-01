@@ -256,6 +256,7 @@ def _layout_siblings(
     slot_start = offset
     slot_footprint = 0  # replaces slot_max_length -- now OCCURS-aware per member
     is_ambiguous = ambiguous
+    slot_ambiguous = ambiguous
 
     def close_slot() -> None:
         nonlocal offset, total, slot_footprint
@@ -268,8 +269,9 @@ def _layout_siblings(
         if not child.redefines:
             close_slot()
             slot_start = offset
+            slot_ambiguous = is_ambiguous
 
-        child_ambiguous = is_ambiguous or slot_start is None
+        child_ambiguous = slot_ambiguous or slot_start is None
         redefines_chain = (
             _walk_redefines_chain(child, siblings_by_name) if child.redefines else []
         )

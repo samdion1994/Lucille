@@ -768,6 +768,43 @@ def test_job_datasets_stay_with_their_own_member(tmp_path: Path) -> None:
         assert bound == {f"{env.upper()}.CUST.IN"}
 
 
+def test_multiple_jobs_sharing_program_and_dataset_keep_all_bindings(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    for job in ("JOB1", "JOB2"):
+        (root / f"{job}.jcl").write_text(
+            f"//{job:<8} JOB (ACCT),'C',CLASS=A\n"
+            "//STEP1    EXEC PGM=CUSTEXT\n"
+            "//CUSTIN   DD  DSN=PROD.CUST.IN,DISP=SHR\n"
+        )
+    (root / "CUSTEXT.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. CUSTEXT.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT CUST-IN ASSIGN TO CUSTIN.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD  CUST-IN.\n"
+        "       01  CUST-REC PIC X(80).\n"
+        "       PROCEDURE DIVISION.\n"
+        "           OPEN INPUT CUST-IN.\n"
+        "           CLOSE CUST-IN.\n"
+        "           GOBACK.\n"
+    )
+    db = tmp_path / "scan.db"
+    runner.scan_repository(root, db, jobs=1)
+    graph = _graph(db)
+    by_name = {e.name: e for e in api.find_entry_points(graph) if e.kind == BATCH_JOB}
+    for job in ("JOB1", "JOB2"):
+        tree = api.build_tree(graph, by_name[job])
+        bound = {n.name for n in tree.root.walk() if n.via == "COBOL_DATASET_READS"}
+        assert bound == {"PROD.CUST.IN"}
+
+
 def test_a_repeated_transaction_definition_is_one_entry(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()

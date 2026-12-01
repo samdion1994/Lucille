@@ -257,12 +257,14 @@ class TestScopedOverview:
         ]
 
     def test_a_path_glob_keeps_the_members_it_matches(self, shop_3: Path) -> None:
-        answer = tools_for_3(shop_3).codebase_overview(path="cards/cbl/CLONE[AB]*")[
-            "answer"
-        ]
+        result = tools_for_3(shop_3).codebase_overview(path="cards/cbl/CLONE[AB]*")
+        answer = result["answer"]
         (group,) = answer["duplicated_code"]["groups"]
-        assert group["member_count"] == 4
+        assert group["member_count"] == 2
         assert {m["program"] for m in group["members"]} == {"CLONEA", "CLONEB"}
+        assert not [
+            t for t in result["truncated"] if t["field"].startswith("duplicated_code")
+        ]
 
 
 class TestBriefFollowCalls:

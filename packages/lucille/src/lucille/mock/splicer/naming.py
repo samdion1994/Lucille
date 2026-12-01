@@ -243,6 +243,19 @@ class TallyRegistry:
     def site_seen_fields(self) -> list[str]:
         return [self._site_seen[line] for line in sorted(self._site_seen)]
 
+    def for_subprogram(self) -> TallyRegistry:
+        """A view for splicing a `USE REAL CALL` subprogram: shares the
+        suite's key/order/rewind names, but tracks its own per-site tallies
+        and seen flags so the subprogram declares them locally without
+        colliding with the entry program's line numbers."""
+        sub = TallyRegistry.__new__(TallyRegistry)
+        sub._names = self._names
+        sub._ordered = self._ordered
+        sub._rewound = self._rewound
+        sub._site_tallies = {}
+        sub._site_seen = {}
+        return sub
+
 
 def truth_set(value: str, target: str) -> str | None:
     """`SET <target> TO TRUE|FALSE` for a `.cut` MOVE / ROWS / TERMINAL

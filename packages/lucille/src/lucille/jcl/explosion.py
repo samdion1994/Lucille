@@ -660,6 +660,9 @@ def expand_proc_invocation(
                         warnings=warnings,
                     )
 
+                # Substitute symbols in procedure name (e.g. EXEC &SUB)
+                _resolve_step_procedure(new_step, step_scope, strict, warnings)
+
                 _substitute_proc_body_step(
                     new_step, step_scope, strict, warnings, nested_call_scopes
                 )
@@ -674,6 +677,25 @@ def expand_proc_invocation(
     expanded_steps = _process_proc_steps(procedure.steps)
 
     return expanded_steps
+
+
+def _resolve_step_procedure(
+    step: Step,
+    step_scope: SymbolScope,
+    strict: bool,
+    warnings: list[str] | None,
+) -> None:
+    """Substitute symbols in ``step.procedure``, preserving undefined targets."""
+    if not step.procedure or "&" not in step.procedure:
+        return
+    resolved = substitute_symbols(
+        step.procedure,
+        step_scope,
+        strict=strict,
+        warnings=warnings,
+    )
+    if resolved:
+        step.procedure = resolved
 
 
 def _substitute_proc_body_step(
@@ -1918,6 +1940,9 @@ def explode_job(
                 # DDs are merged into the procedure and resolved in its scope
                 # by _explode_step (issue #126).
                 step = _clone_step_for_explosion(step)
+                _resolve_step_procedure(
+                    step, step_scope, strict_symbols, explosion_warnings
+                )
                 _resolve_symbolic_values(step, step_scope)
                 # Expand procedure
                 expanded = _explode_step(
@@ -2350,6 +2375,32 @@ def _load_called_procedure(
     return procedure
 
 
+def _nested_base_scope(caller_scope: SymbolScope) -> SymbolScope:
+    """Base symbol scope for a PROC called from *caller_scope*.
+
+    Active ``// SET`` symbols from the calling PROC propagate to nested PROCs,
+    while the calling PROC's formal parameters and EXEC overrides stay local.
+    Any symbol references inside a SET value are evaluated in *caller_scope*.
+    """
+    resolved_sets: dict[str, str] = {}
+    for name, value in caller_scope.set_symbols.items():
+        if "&" in value:
+            try:
+                value = substitute_symbols(
+                    value,
+                    caller_scope,
+                    allow_undefined=True,
+                    collapse_double_amp=False,
+                )
+            except JCLParseError as exc:
+                logger.debug("leaving SET symbol %s unexpanded: %s", name, exc)
+        resolved_sets[name] = value
+    return SymbolScope(
+        set_symbols=resolved_sets,
+        system_provider=caller_scope.system_provider,
+    )
+
+
 def _explode_step(
     step: Step,
     proc_loader: ProcedureLoader,
@@ -2472,11 +2523,12 @@ def _explode_step(
             if isinstance(s, ConditionalBlock):
                 result.append(_clone_conditional(s, _explode_nested))
             elif s.is_procedure:
-                # Nested procedure - recurse
+                # Nested procedure - recurse with active SET symbols from caller
+                nested_caller_scope = nested_call_scopes[id(s)]
                 nested = _explode_step(
                     step=s,
                     proc_loader=proc_loader,
-                    base_scope=base_scope,
+                    base_scope=_nested_base_scope(nested_caller_scope),
                     call_chain=new_call_chain,
                     call_chain_upper=new_call_chain_upper,
                     depth=depth + 1,
@@ -2487,7 +2539,7 @@ def _explode_step(
                     jcllib_order=jcllib_order,
                     warnings=warnings,
                     on_step=on_step,
-                    call_scope=_flattened_caller_scope(nested_call_scopes[id(s)]),
+                    call_scope=_flattened_caller_scope(nested_caller_scope),
                 )
                 result.extend(nested)
             else:

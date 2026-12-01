@@ -1643,14 +1643,55 @@ def _report_checks(
     return True
 
 
+def _collect_real_file_fixtures(
+    suite: MockTestSuite, cut_dir: Path
+) -> tuple[dict[tuple[int, str], tuple[Path, str]], list[str]]:
+    """Resolve and validate USE REAL FILE FROM and EXPECT/SAVE FILE paths
+    against *cut_dir* so no .cut path can read or write outside it."""
+    from lucille.core.paths import is_within_directory
+    from lucille.mock.splicer.real_files import FIXTURES_DIR
+
+    fixtures: dict[tuple[int, str], tuple[Path, str]] = {}
+    problems: list[str] = []
+    anchor = cut_dir.resolve()
+    for index, case in enumerate(suite.test_cases, start=1):
+        for real in case.real_files:
+            if real.source is None:
+                continue
+            candidate = cut_dir / real.source
+            if not is_within_directory(candidate, anchor):
+                problems.append(
+                    f"USE REAL FILE {real.file} FROM {real.source!r} "
+                    f"(.cut line {real.line}): path escapes test directory {anchor}"
+                )
+                continue
+            fixture = candidate.resolve()
+            if not fixture.is_file():
+                problems.append(
+                    f"USE REAL FILE {real.file} FROM {real.source!r} "
+                    f"(.cut line {real.line}): no such file {fixture}"
+                )
+            fixtures[(index, real.file)] = (
+                fixture,
+                f"{FIXTURES_DIR}/{index:03d}-{real.file}",
+            )
+        for check in case.file_checks:
+            if not is_within_directory(cut_dir / check.path, anchor):
+                problems.append(
+                    f"{check.kind} FILE {check.file} {check.path!r} "
+                    f"(.cut line {check.line}): path escapes test directory {anchor}"
+                )
+    return fixtures, problems
+
+
 def _stage_real_files(
     checked: StaticCheckResult, suite: MockTestSuite, lines: list[str], cut_path: Path
 ) -> tuple[list[str], dict[tuple[int, str], tuple[Path, str]]] | None:
     """USE REAL FILE: `lines` with each real file's ASSIGN pointed into the
     sandbox, and (case index, file) -> (fixture on disk, sandbox path) for
-    every FROM source; None, after printing why, when a source is missing."""
-    real_fixtures: dict[tuple[int, str], tuple[Path, str]] = {}
-    from lucille.mock.splicer.real_files import FIXTURES_DIR, rewrite_assigns
+    every FROM source; None, after printing why, when a source is missing
+    or any real-file path escapes the .cut directory."""
+    from lucille.mock.splicer.real_files import rewrite_assigns
 
     owners = checked.real_file_owners
     lines, assign_problems = rewrite_assigns(
@@ -1667,20 +1708,8 @@ def _stage_real_files(
                 prepared.lines, checked.real_file_selects, owned
             )
             assign_problems.extend(problems)
-    for index, case in enumerate(suite.test_cases, start=1):
-        for real in case.real_files:
-            if real.source is None:
-                continue
-            fixture = (cut_path.parent / real.source).resolve()
-            if not fixture.is_file():
-                assign_problems.append(
-                    f"USE REAL FILE {real.file} FROM {real.source!r} "
-                    f"(.cut line {real.line}): no such file {fixture}"
-                )
-            real_fixtures[(index, real.file)] = (
-                fixture,
-                f"{FIXTURES_DIR}/{index:03d}-{real.file}",
-            )
+    real_fixtures, path_problems = _collect_real_file_fixtures(suite, cut_path.parent)
+    assign_problems.extend(path_problems)
     if assign_problems:
         for problem in assign_problems:
             print(f"lu mock run: {problem}")

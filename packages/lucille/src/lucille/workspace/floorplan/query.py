@@ -219,7 +219,7 @@ class GraphQuery:
             pool += [
                 ("n:" + n["id"], n["label"], n.get("summary") or "", n["id"], 4)
                 for n in self.g["nodes"]
-                if kind != "external" or n.get("kind") == "external"
+                if kind is None or (n.get("kind") == "external") == (kind == "external")
             ]
         if kind in (None, "file"):
             pool += [

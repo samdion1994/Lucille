@@ -149,12 +149,12 @@ src/lucille/cobol/layout/values.py::ValueFactory._semantic_text 14
 src/lucille/cobol/lexer.py::CobolLexer._continue_multiline_string 13
 src/lucille/cobol/lexer.py::CobolLexer._drop_stray_chars 16
 src/lucille/cobol/lexer.py::CobolLexer.handle_cobol_line_format 31
-src/lucille/cobol/lexer.py::CobolLexer.tokenize_program_text 35
+src/lucille/cobol/lexer.py::CobolLexer.tokenize_program_text 27
 src/lucille/cobol/lexer.py::_comment_entry_starts 15
 src/lucille/cobol/lexer.py::_fixed_format_comment_tokens 18
 src/lucille/cobol/models/data_items.py::CobolDataItem.to_dict 18
 src/lucille/cobol/models/data_items.py::PictureClause._parse_edited_pattern 16
-src/lucille/cobol/models/data_items.py::PictureClause._parse_pattern 28
+src/lucille/cobol/models/data_items.py::PictureClause._parse_pattern 27
 src/lucille/cobol/models/data_items.py::PictureClause._validate_pattern 13
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements 17
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements.<locals>.traverse 13
@@ -223,8 +223,8 @@ src/lucille/cobol/parsers/statements/string_unstring_parsers.py::UnstringStateme
 src/lucille/cobol/parsers/statements/write_parser.py::WriteStatementParser.parse 21
 src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser._record_clause_items 13
 src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser.parse 14
-src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer._read_operand 21
-src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer.tokenize_copy_statements 30
+src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer._read_operand 19
+src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer.tokenize_copy_statements 23
 src/lucille/cobol/preprocess/copy_statement_parser.py::apply_replacing_clauses 24
 src/lucille/cobol/preprocess/copybook_expander.py::_expand_source_recursive 41
 src/lucille/cobol/preprocess/path_resolver.py::find_copybook_file 14
@@ -284,7 +284,7 @@ src/lucille/mock/engine/csv_rows.py::cobol_value 17
 src/lucille/mock/engine/csv_rows.py::read_csv_rows 15
 src/lucille/mock/engine/mainframe_export.py::wrap_long_display_lines 14
 src/lucille/mock/jobstream/app.py::_order 18
-src/lucille/mock/jobstream/app.py::discover 15
+src/lucille/mock/jobstream/app.py::discover 13
 src/lucille/mock/jobstream/app.py::map_application 28
 src/lucille/mock/jobstream/app.py::run_application 15
 src/lucille/mock/jobstream/app.py::write_app_toml 14

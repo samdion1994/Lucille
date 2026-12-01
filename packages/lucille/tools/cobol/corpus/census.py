@@ -153,6 +153,7 @@ def _code_lines(source: str, fixed: bool) -> list[tuple[int, str]]:
     out: list[tuple[int, str]] = []
     in_identification = False
     in_comment_entry = False
+    split_pair_quote: str | None = None
     # Plain "\n" split on purpose: the expanded text the parser sees uses
     # "\n" line ends, and form feeds inside a line are just whitespace here.
     for number, raw in enumerate(source.replace("\r\n", "\n").split("\n"), 1):
@@ -172,15 +173,23 @@ def _code_lines(source: str, fixed: bool) -> list[tuple[int, str]]:
                 cont = code.lstrip()
                 if out and cont[:1] in ("'", '"'):
                     prev_no, prev = out[-1]
+                    q = cont[0]
+                    start = 2 if (split_pair_quote == q and cont[1:2] == q) else 1
+                    after, trailing_q = _after_reopen(cont, start)
+                    split_pair_quote = q if (trailing_q and len(code) == 65) else None
                     out[-1] = (
                         prev_no,
-                        _drop_open_literal(prev) + " 'LIT' " + _after_reopen(cont),
+                        _drop_open_literal(prev, had_split_pair=(start == 2))
+                        + " 'LIT' "
+                        + after,
                     )
                     continue
+                split_pair_quote = None
                 if out:
                     prev_no, prev = out[-1]
                     out[-1] = (prev_no, prev.rstrip() + cont)
                     continue
+            split_pair_quote = _trailing_split_quote(code)
             if code[:4].strip():
                 # Area A: a new entry or header ends any comment-entry.
                 head = code.lstrip()
@@ -200,6 +209,7 @@ def _code_lines(source: str, fixed: bool) -> list[tuple[int, str]]:
                 continue
         else:
             code = line
+            split_pair_quote = None
         stripped = code.strip()
         if not stripped:
             continue
@@ -211,30 +221,66 @@ def _code_lines(source: str, fixed: bool) -> list[tuple[int, str]]:
     return out
 
 
-def _drop_open_literal(text: str) -> str:
+def _trailing_split_quote(code: str) -> str | None:
+    """Return quote char if col 72 closes a literal (possible split '' pair)."""
+    if len(code) != 65 or code[-1] not in ("'", '"'):
+        return None
+    quote: str | None = None
+    i = 0
+    n = len(code) - 1
+    while i < n:
+        ch = code[i]
+        if quote is None and ch in ("'", '"'):
+            quote = ch
+        elif quote is not None and ch == quote:
+            if i + 1 < n and code[i + 1] == quote:
+                i += 2
+                continue
+            quote = None
+        i += 1
+    return quote if quote == code[-1] else None
+
+
+def _drop_open_literal(text: str, *, had_split_pair: bool = False) -> str:
     """Cut a line at an unterminated literal (it continues on the next line)."""
     quote: str | None = None
     start = 0
-    for i, ch in enumerate(text):
+    last_start = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
         if quote is None and ch in ("'", '"'):
             quote, start = ch, i
+            last_start = i
         elif quote is not None and ch == quote:
-            quote = None
-    return text[:start] if quote is not None else text
-
-
-def _after_reopen(cont: str) -> str:
-    """The text after the continued literal closes on a continuation line."""
-    quote = cont[0]
-    i = 1
-    while i < len(cont):
-        if cont[i] == quote:
-            if i + 1 < len(cont) and cont[i + 1] == quote:
+            if i + 1 < n and text[i + 1] == quote:
                 i += 2
                 continue
-            return cont[i + 1 :]
+            quote = None
         i += 1
-    return ""
+    if quote is not None:
+        return text[:start]
+    if had_split_pair and text and text[-1] in ("'", '"'):
+        return text[:last_start]
+    return text
+
+
+def _after_reopen(cont: str, start: int = 1) -> tuple[str, bool]:
+    """The text after the continued literal closes on a continuation line."""
+    quote = cont[0]
+    i = start
+    n = len(cont)
+    while i < n:
+        if cont[i] == quote:
+            if i + 1 < n and cont[i + 1] == quote:
+                i += 2
+                continue
+            if i == n - 1:
+                return "", True
+            return cont[i + 1 :], False
+        i += 1
+    return "", False
 
 
 def tokenize(source: str) -> tuple[list[Token], bool]:

@@ -521,6 +521,7 @@ class CopyStatementLexer:
         #: ParseResult.warnings so the drop is not silent (audit 2026-07-07
         #: H6a/H6c).
         self.warnings: list[str] = []
+        self._abandoned_pseudo: bool = False
         #: Per line of *source*, the 1-based line of the caller's original
         #: text it came from -- set when *source* had continuation records
         #: merged (``normalize_continuation_lines(line_origins=...)``), so
@@ -569,6 +570,54 @@ class CopyStatementLexer:
         self.pos = start_pos
         return False
 
+    def _read_pseudo_text(self) -> str | None:
+        """Read a ``==...==`` pseudo-text operand, ignoring ``==`` inside literals."""
+        content_start = self.pos + 2
+        self._advance(2)
+        open_quote: str | None = None
+        while not self._is_at_end():
+            ch = self._peek()
+            if open_quote is not None:
+                if ch == open_quote:
+                    if self._peek(1) == open_quote:
+                        self._advance(2)
+                        continue
+                    open_quote = None
+                elif ch in ("\n", "\r"):
+                    self._abandoned_pseudo = True
+                    self.warnings.append(
+                        f"{self.source_file}: unterminated literal inside "
+                        "==pseudo-text== operand — the REPLACING clause was "
+                        "abandoned and its COPY statement will not be expanded"
+                    )
+                    return None
+                self._advance()
+                continue
+            if ch == "=" and self._peek(1) == "=":
+                # Leading/trailing blanks of pseudo-text are not part of
+                # it (``== A ==`` finds the word A), as in
+                # parse_replacing_clause.
+                text = self.source[content_start : self.pos].strip()
+                self._advance(2)
+                return text
+            if ch == "*" and self._peek(1) == ">":
+                self._advance(2)
+                while not self._is_at_end() and self._peek() not in ("\n", "\r"):
+                    if self._peek() == "=" and self._peek(1) == "=":
+                        break
+                    self._advance()
+                continue
+            if ch in ('"', "'"):
+                open_quote = ch
+            self._advance()
+        self._abandoned_pseudo = True
+        self.warnings.append(
+            f"{self.source_file}: unterminated ==pseudo-text== operand "
+            "(missing closing '==') — the REPLACING clause was abandoned "
+            "and its COPY statement will not be expanded"
+        )
+        return None
+
     def _read_operand(self, *, keep_literal_quotes: bool = False) -> str | None:
         """Read a pseudo-text, literal, or identifier operand.
 
@@ -592,22 +641,7 @@ class CopyStatementLexer:
 
         # 1. Pseudo-text ==...==
         if char == "=" and self._peek(1) == "=":
-            self._advance(2)
-            while not self._is_at_end():
-                if self._peek() == "=" and self._peek(1) == "=":
-                    # Leading/trailing blanks of pseudo-text are not part of
-                    # it (``== A ==`` finds the word A), as in
-                    # parse_replacing_clause.
-                    text = self.source[start_pos + 2 : self.pos].strip()
-                    self._advance(2)
-                    return text
-                self._advance()
-            self.warnings.append(
-                f"{self.source_file}: unterminated ==pseudo-text== operand "
-                "(missing closing '==') — the REPLACING clause was abandoned "
-                "and its COPY statement will not be expanded"
-            )
-            return None
+            return self._read_pseudo_text()
 
         # 1b. Alternate pseudo-text :text: (COPY REPLACING colon delimiters).
         # The colons are delimiters, not part of the operand text:
@@ -855,48 +889,8 @@ class CopyStatementLexer:
 
                 # REPLACING
                 if self._match_keyword("REPLACING"):
-                    while True:
-                        self._skip_separators()
-                        if self._is_at_end() or self._peek() == ".":
-                            break
-
-                        # Peek for next major clause
-                        curr_before_peek = self.pos
-                        if (
-                            self._match_keyword("IN")
-                            or self._match_keyword("OF")
-                            or self._match_keyword("SUPPRESS")
-                        ):
-                            self.pos = curr_before_peek
-                            break
-
-                        mode = "ALL"
-                        if self._match_keyword("LEADING"):
-                            mode = "LEADING"
-                        elif self._match_keyword("TRAILING"):
-                            mode = "TRAILING"
-
-                        search = self._read_replacing_operand()
-                        if not search:
-                            # If no operand, break REPLACING loop
-                            break
-
-                        if not self._match_keyword("BY"):
-                            # This word was not part of a replacement pair,
-                            # back up to before this search operand if possible or just break
-                            # In most cases, it means the REPLACING clause ended early or is malformed
-                            # We break and let the outer loop handle the next token
-                            break
-
-                        replace = self._read_replacing_operand()
-                        if replace is None:
-                            break
-
-                        replacing_clauses.append(
-                            ReplacingClause(
-                                find_text=search, replace_text=replace, mode=mode
-                            )
-                        )
+                    if not self._parse_replacing_clauses(replacing_clauses):
+                        break
                     continue
 
                 # Next COPY or unexpected token
@@ -911,7 +905,7 @@ class CopyStatementLexer:
             # period is never appended — and therefore never expanded. That
             # used to be completely silent (audit 2026-07-07 H6a): the
             # copybook's data items simply did not exist in the AST.
-            if len(statements) == stmt_count_before:
+            if len(statements) == stmt_count_before and not self._abandoned_pseudo:
                 self.warnings.append(
                     f"{self.source_file}: COPY {member_name.strip()} at line "
                     f"{self._report_line(match_start, newline_positions)} has no "
@@ -919,8 +913,50 @@ class CopyStatementLexer:
                     "and was NOT expanded — its content is missing from the "
                     "parsed program"
                 )
+            self._abandoned_pseudo = False
 
         return statements
+
+    def _parse_replacing_clauses(
+        self, replacing_clauses: list[ReplacingClause]
+    ) -> bool:
+        """Parse one or more REPLACING pairs; return False if the COPY must be abandoned."""
+        self._abandoned_pseudo = False
+        while True:
+            self._skip_separators()
+            if self._is_at_end() or self._peek() == ".":
+                return True
+
+            # Peek for next major clause
+            curr_before_peek = self.pos
+            if (
+                self._match_keyword("IN")
+                or self._match_keyword("OF")
+                or self._match_keyword("SUPPRESS")
+            ):
+                self.pos = curr_before_peek
+                return True
+
+            mode = "ALL"
+            if self._match_keyword("LEADING"):
+                mode = "LEADING"
+            elif self._match_keyword("TRAILING"):
+                mode = "TRAILING"
+
+            search = self._read_replacing_operand()
+            if not search:
+                return not self._abandoned_pseudo
+
+            if not self._match_keyword("BY"):
+                return True
+
+            replace = self._read_replacing_operand()
+            if replace is None:
+                return not self._abandoned_pseudo
+
+            replacing_clauses.append(
+                ReplacingClause(find_text=search, replace_text=replace, mode=mode)
+            )
 
     @staticmethod
     def _line_col_of(index: int, newline_positions: list[int]) -> tuple[int, int]:
@@ -1224,8 +1260,12 @@ def _build_clause_pattern(clause: ReplacingClause) -> str | None:
     is_end_word = _is_word_char(find_text[-1])
 
     # A word boundary is "no identifier character beside it"; a numeric
-    # literal's decimal point also binds (``1`` is not a word of ``1.5``).
-    start_boundary = r"(?<![A-Za-z0-9_-])(?<![0-9]\.)" if is_start_word else r""
+    # literal's decimal point also binds (``1`` is not a word of ``1.5``,
+    # and ``5`` is not the start of ``.5``).
+    decimal_start_guard = _decimal_start_guard(find_text)
+    start_boundary = (
+        r"(?<![A-Za-z0-9_-])" + decimal_start_guard if is_start_word else r""
+    )
     end_boundary = r"(?![A-Za-z0-9_-])(?!\.[0-9])" if is_end_word else r""
     # A literal prefix and its quoted text are one text word (#253): a
     # search text ending in ``X`` does not reach into ``X'FF'``, and one
@@ -1238,10 +1278,24 @@ def _build_clause_pattern(clause: ReplacingClause) -> str | None:
     if clause.mode == "ALL":
         return start_boundary + body + end_boundary
     if clause.mode == "LEADING":
-        return start_boundary + body + (r"(?=[A-Za-z0-9_-])" if is_end_word else r"")
+        return start_boundary + body + (r"(?!\.[0-9])" if is_end_word else r"")
     if clause.mode == "TRAILING":
-        return (r"(?<=[A-Za-z0-9_-])" if is_start_word else r"") + body + end_boundary
+        return decimal_start_guard + body + end_boundary
     return None
+
+
+def _decimal_start_guard(find_text: str) -> str:
+    """Negative lookbehind preventing a match right after a decimal point.
+
+    For digit-starting patterns (``==5==``), blocks both ``1.5`` and ``.5``
+    (where no digit precedes the decimal point). For non-digit words, keeps
+    blocking ``1.WORD`` while leaving ordinary punctuation alone.
+    """
+    if not _is_word_char(find_text[0]):
+        return ""
+    if find_text[0].isdigit():
+        return r"(?<!\.)"
+    return r"(?<![0-9]\.)"
 
 
 def _is_word_char(char: str) -> bool:

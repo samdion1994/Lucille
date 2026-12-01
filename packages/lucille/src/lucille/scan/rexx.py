@@ -189,7 +189,11 @@ def _tokens(text: str) -> list[_Token | None]:
             spaced, i = False, match.end()
         elif char in _OPERATOR_CHARS:
             j = i
-            while j < len(text) and text[j] in _OPERATOR_CHARS:
+            while (
+                j < len(text)
+                and text[j] in _OPERATOR_CHARS
+                and not text.startswith("/*", j)
+            ):
                 j += 1
             out.append(_Token("op", text[i:j], line, spaced))
             spaced, i = False, j
