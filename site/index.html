@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lucille — Deterministic Mainframe Analysis &amp; COBOL Unit Testing</title>
-  <meta name="description" content="Command-line parsers, static analyzers, interactive architecture maps, and GnuCOBOL unit-test runner for COBOL, JCL, PL/I, and HLASM. Runs 100% locally.">
+  <title>Lucille — Understand, Map &amp; Test Mainframe Code Locally</title>
+  <meta name="description" content="Free, 100% local CLI for COBOL, JCL, PL/I, and Assembler. Build interactive architecture maps, score migration risk, and run COBOL unit tests off the mainframe.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Lucille — Deterministic Mainframe Analysis &amp; COBOL Unit Testing">
-  <meta property="og:description" content="Deterministic parsers, interactive architecture maps, and off-mainframe GnuCOBOL unit tests for COBOL, JCL, PL/I, and HLASM. No AI inside, 100% local.">
+  <meta property="og:title" content="Lucille — Understand, Map &amp; Test Mainframe Code Locally">
+  <meta property="og:description" content="Local parsers, interactive architecture maps, migration risk scoring, and off-mainframe GnuCOBOL unit tests for COBOL, JCL, PL/I, and HLASM.">
   <meta property="og:url" content="https://samdion1994.github.io/Lucille/">
   <meta property="og:image" content="https://samdion1994.github.io/Lucille/assets/logo/lucille-social-preview.png">
   <meta property="og:image:width" content="1280">
@@ -17,233 +17,560 @@
   <link rel="icon" href="assets/logo/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/logo/favicon-32.png">
   <link rel="apple-touch-icon" href="assets/logo/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #f8faf8;
+      --bg: #f6f8f5;
+      --bg-subtle: #edf2ec;
       --surface: #ffffff;
-      --border: #dfe7df;
-      --text: #162018;
-      --muted: #4b5c4f;
-      --accent: #3d7a52;
-      --accent-hover: #2f6140;
-      --accent-soft: #eaf3ec;
-      --code-bg: #162018;
-      --code-fg: #eef5ef;
+      --surface-raised: #ffffff;
+      --border: #d9e3da;
+      --border-strong: #c0cfc2;
+      --text: #142017;
+      --text-secondary: #394b3e;
+      --muted: #566a5c;
+      --accent: #2e6f46;
+      --accent-hover: #235837;
+      --accent-soft: #e6f2ea;
+      --accent-ink: #ffffff;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+      --warn-fg: #9a4b06;
+      --warn-border: rgba(217, 119, 6, 0.35);
+      --code-bg: #131c15;
+      --code-header: #1a261d;
+      --code-fg: #e8f1ea;
+      --code-muted: #93a898;
+      --shadow-sm: 0 1px 3px rgba(15, 32, 20, 0.05), 0 1px 2px rgba(15, 32, 20, 0.04);
+      --shadow-md: 0 8px 24px rgba(15, 32, 20, 0.07), 0 2px 6px rgba(15, 32, 20, 0.04);
       --radius: 12px;
+      --radius-sm: 8px;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
+
     @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f1511;
-        --surface: #161f19;
-        --border: #26352b;
-        --text: #edf3ee;
-        --muted: #9eb1a3;
-        --accent: #68b482;
-        --accent-hover: #82ca9a;
-        --accent-soft: #1d2e23;
-        --code-bg: #0a0f0c;
+      :root:not([data-theme="light"]) {
+        --bg: #0e1410;
+        --bg-subtle: #141d17;
+        --surface: #162019;
+        --surface-raised: #1c2820;
+        --border: #27372c;
+        --border-strong: #374d3e;
+        --text: #edf4ef;
+        --text-secondary: #c2d2c6;
+        --muted: #92a898;
+        --accent: #68b884;
+        --accent-hover: #82ce9d;
+        --accent-soft: rgba(104, 184, 132, 0.14);
+        --accent-ink: #0b140e;
+        --warn-bg: rgba(245, 158, 11, 0.15);
+        --warn-fg: #fbbf24;
+        --warn-border: rgba(245, 158, 11, 0.4);
+        --code-bg: #090e0b;
+        --code-header: #101813;
         --code-fg: #e5efe7;
+        --code-muted: #7f9685;
+        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.25);
+        --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.35);
       }
     }
+
+    :root[data-theme="dark"] {
+      --bg: #0e1410;
+      --bg-subtle: #141d17;
+      --surface: #162019;
+      --surface-raised: #1c2820;
+      --border: #27372c;
+      --border-strong: #374d3e;
+      --text: #edf4ef;
+      --text-secondary: #c2d2c6;
+      --muted: #92a898;
+      --accent: #68b884;
+      --accent-hover: #82ce9d;
+      --accent-soft: rgba(104, 184, 132, 0.14);
+      --accent-ink: #0b140e;
+      --warn-bg: rgba(245, 158, 11, 0.15);
+      --warn-fg: #fbbf24;
+      --warn-border: rgba(245, 158, 11, 0.4);
+      --code-bg: #090e0b;
+      --code-header: #101813;
+      --code-fg: #e5efe7;
+      --code-muted: #7f9685;
+      --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      font-family: var(--font-sans);
       background: var(--bg);
       color: var(--text);
       line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
-    header { text-align: center; padding-bottom: 2.25rem; }
-    .logo { max-width: 340px; width: 100%; height: auto; margin-bottom: 0.75rem; }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.87em;
+      background: var(--bg-subtle);
+      padding: 0.12em 0.38em;
+      border-radius: 5px;
+    }
+    pre code { background: none; padding: 0; font-size: inherit; }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0.7rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      font-weight: 800;
+      font-size: 1.05rem;
+      color: var(--text);
+      letter-spacing: -0.02em;
+      text-decoration: none;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand img { width: 28px; height: 28px; border-radius: 50%; display: block; }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.35rem;
+      font-size: 0.88rem;
+      font-weight: 500;
+    }
+    .nav-links a { color: var(--muted); transition: color 0.15s ease; }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .nav-btn {
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0.42rem 0.8rem;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .nav-btn:hover { border-color: var(--accent); text-decoration: none; }
+    .nav-btn-accent {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+    .nav-btn-accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .theme-btn {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.95rem;
+    }
+    @media (max-width: 820px) {
+      .nav-links { display: none; }
+    }
+
+    /* Main Container */
+    .wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 2.75rem 1.5rem 4.5rem;
+    }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 0.75rem 0 2.5rem;
+    }
+    .logo-wrap { margin-bottom: 1.25rem; }
+    .logo { max-width: 290px; width: 100%; height: auto; }
+    .logo-dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .logo-light { display: none; }
+      :root:not([data-theme="light"]) .logo-dark { display: inline; }
+    }
+    :root[data-theme="dark"] .logo-light { display: none; }
+    :root[data-theme="dark"] .logo-dark { display: inline; }
+
     .hero-title {
-      font-size: clamp(1.85rem, 4vw, 2.65rem);
-      line-height: 1.15;
-      letter-spacing: -0.025em;
-      margin: 0.5rem auto 0.85rem;
+      font-size: clamp(2rem, 4.4vw, 3rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      margin: 0 auto 1rem;
       max-width: 780px;
     }
-    .tagline {
-      font-size: 1.15rem;
-      color: var(--muted);
+    .hero-sub {
+      font-size: clamp(1.02rem, 1.8vw, 1.18rem);
+      color: var(--text-secondary);
       max-width: 680px;
-      margin: 0 auto 1.6rem;
+      margin: 0 auto 1.85rem;
+      line-height: 1.65;
     }
     .cta-row {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
       gap: 0.75rem;
-      margin-bottom: 1.75rem;
+      margin-bottom: 2rem;
     }
     .btn {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 0.45rem;
-      padding: 0.75rem 1.35rem;
-      border-radius: 8px;
+      padding: 0.78rem 1.4rem;
+      border-radius: 9px;
+      font-size: 0.95rem;
       font-weight: 600;
       text-decoration: none;
       border: 1px solid var(--border);
-      transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+      cursor: pointer;
     }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
     .btn-primary {
       background: var(--accent);
-      color: #ffffff;
+      color: var(--accent-ink);
       border-color: var(--accent);
+      box-shadow: var(--shadow-sm);
     }
-    @media (prefers-color-scheme: dark) {
-      .btn-primary { color: #0c140e; }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow-sm);
     }
-    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); transform: translateY(-1px); }
-    .btn-secondary { background: var(--surface); color: var(--text); }
-    .btn-secondary:hover { border-color: var(--accent); transform: translateY(-1px); }
-    .proof-strip {
+    .btn-secondary:hover { border-color: var(--accent); }
+
+    /* Trust Strip */
+    .trust-strip {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 0.75rem;
-      max-width: 780px;
-      margin: 0 auto 1.75rem;
+      max-width: 880px;
+      margin: 0 auto;
+      text-align: left;
     }
-    @media (max-width: 680px) {
-      .proof-strip { grid-template-columns: repeat(2, 1fr); }
+    @media (max-width: 760px) {
+      .trust-strip { grid-template-columns: repeat(2, 1fr); }
     }
-    .proof-item {
+    .trust-item {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 0.75rem 0.6rem;
+      border-radius: var(--radius-sm);
+      padding: 0.85rem 1rem;
+      box-shadow: var(--shadow-sm);
     }
-    .proof-val {
+    .trust-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--text);
       display: block;
-      font-size: 1.35rem;
-      font-weight: 800;
-      color: var(--accent);
-      line-height: 1.2;
+      margin-bottom: 0.15rem;
     }
-    .proof-lbl {
-      display: block;
-      font-size: 0.78rem;
+    .trust-desc {
+      font-size: 0.8rem;
       color: var(--muted);
-      margin-top: 0.2rem;
+      display: block;
+      line-height: 1.4;
     }
-    .install-wrap {
-      max-width: 780px;
-      margin: 0 auto;
+
+    /* Section Headings */
+    section {
+      margin-top: 4.25rem;
+      scroll-margin-top: 5rem;
+    }
+    .section-eyebrow {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 0.4rem;
+    }
+    h2 {
+      font-size: clamp(1.45rem, 2.8vw, 1.95rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+      margin: 0 0 0.65rem;
+    }
+    .section-lead {
+      font-size: 1rem;
+      color: var(--muted);
+      max-width: 720px;
+      margin: 0 0 1.5rem;
+      line-height: 1.65;
+    }
+
+    /* Goal Picker (Start Here) */
+    .goal-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    @media (max-width: 820px) {
+      .goal-tabs { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 480px) {
+      .goal-tabs { grid-template-columns: 1fr; }
+    }
+    .goal-tab {
+      text-align: left;
+      font-family: var(--font-sans);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.05rem;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+      box-shadow: var(--shadow-sm);
+    }
+    .goal-tab:hover { border-color: var(--border-strong); }
+    .goal-tab.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .goal-tab-num {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--accent);
+      margin-bottom: 0.3rem;
+    }
+    .goal-tab-title {
+      display: block;
+      font-size: 0.94rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.3;
+    }
+    .goal-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      box-shadow: var(--shadow-md);
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 1.5rem;
+      align-items: center;
+    }
+    @media (max-width: 780px) {
+      .goal-panel { grid-template-columns: 1fr; }
+    }
+    .goal-panel h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1.2rem;
+      letter-spacing: -0.015em;
+    }
+    .goal-panel p {
+      margin: 0 0 1rem;
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+    }
+    .goal-outcomes {
+      list-style: none;
+      padding: 0;
+      margin: 0 0 1.25rem;
+      display: grid;
+      gap: 0.45rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .goal-outcomes li::before {
+      content: "✓ ";
+      color: var(--accent);
+      font-weight: 700;
+      margin-right: 0.35rem;
+    }
+    .goal-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+    }
+
+    /* Code Block Component */
+    .code-card {
       background: var(--code-bg);
       color: var(--code-fg);
-      border-radius: var(--radius);
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border);
       overflow: hidden;
-      text-align: left;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
     }
-    .install-bar {
+    .code-card-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
       padding: 0.5rem 0.85rem;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      background: rgba(255, 255, 255, 0.04);
-    }
-    .install-tabs { display: flex; gap: 0.35rem; flex-wrap: wrap; }
-    .install-tab {
-      background: transparent;
-      border: 1px solid transparent;
-      color: #9eb1a3;
+      background: var(--code-header);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       font-size: 0.78rem;
-      font-weight: 600;
-      padding: 0.25rem 0.65rem;
-      border-radius: 6px;
-      cursor: pointer;
+      color: var(--code-muted);
     }
-    .install-tab.active {
-      background: rgba(104, 180, 130, 0.18);
-      color: #82ca9a;
-      border-color: rgba(104, 180, 130, 0.35);
+    .code-card pre {
+      margin: 0;
+      padding: 1rem 1.15rem;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.83rem;
+      line-height: 1.6;
     }
     .copy-btn {
+      font-family: var(--font-sans);
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.14);
       color: var(--code-fg);
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       font-weight: 600;
-      padding: 0.25rem 0.6rem;
+      padding: 0.25rem 0.65rem;
       border-radius: 6px;
       cursor: pointer;
+      transition: background 0.15s ease;
     }
-    .copy-btn:hover { background: rgba(255, 255, 255, 0.15); }
-    .install-box {
-      margin: 0;
-      padding: 1rem 1.25rem;
-      overflow-x: auto;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.88rem;
-      line-height: 1.55;
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.16); }
+
+    /* 3-Step How It Works */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1rem;
     }
-    .pill {
-      display: inline-block;
+    @media (max-width: 780px) {
+      .steps-grid { grid-template-columns: 1fr; }
+    }
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
       background: var(--accent-soft);
       color: var(--accent);
-      font-weight: 600;
-      font-size: 0.8rem;
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
-      padding: 0.25rem 0.65rem;
-      border-radius: 999px;
-      margin-bottom: 0.5rem;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+      margin-bottom: 0.75rem;
     }
-    section { margin-top: 3rem; }
-    h2 { font-size: 1.5rem; margin: 0 0 1rem; letter-spacing: -0.01em; }
-    .grid {
+    .step-card h3 {
+      margin: 0 0 0.45rem;
+      font-size: 1.05rem;
+    }
+    .step-card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .note-banner {
+      margin-top: 1rem;
+      padding: 0.9rem 1.15rem;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-size: 0.9rem;
+      color: var(--text-secondary);
+    }
+
+    /* Common Questions Grid */
+    .qa-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 1rem;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 0.9rem;
     }
-    .card {
+    .qa-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 1.25rem;
+      padding: 1.2rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.75rem;
+      box-shadow: var(--shadow-sm);
       transition: border-color 0.15s ease, transform 0.15s ease;
     }
-    .card:hover {
-      border-color: var(--accent);
-      transform: translateY(-2px);
+    .qa-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .qa-q {
+      font-weight: 700;
+      font-size: 0.98rem;
+      color: var(--text);
+      margin: 0 0 0.35rem;
     }
-    .card h3 { margin: 0 0 0.4rem; font-size: 1.05rem; }
-    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
-    .bench {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 1.5rem;
-      text-align: center;
-    }
-    .bench img { max-width: 100%; height: auto; }
-    .bench p { color: var(--muted); font-size: 0.92rem; margin: 0.75rem 0 0; }
-    footer {
-      margin-top: 4rem;
-      padding-top: 1.5rem;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
+    .qa-a {
+      margin: 0;
       font-size: 0.9rem;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 1rem;
+      color: var(--muted);
     }
-    footer a { color: var(--accent); text-decoration: none; }
-    footer a:hover { text-decoration: underline; }
+    .qa-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-top: 0.65rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+    }
+    .qa-cmd {
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      font-size: 0.78rem;
+    }
 
-    /* Interactive E2E Eye-Catcher */
+    /* Showcase Shell (shared by both interactive demos) */
     .showcase {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
+      box-shadow: var(--shadow-md);
     }
     .showcase-head {
       display: flex;
@@ -253,7 +580,7 @@
       gap: 0.75rem;
       padding: 0.85rem 1.15rem;
       border-bottom: 1px solid var(--border);
-      background: var(--bg);
+      background: var(--bg-subtle);
     }
     .showcase-tabs {
       display: flex;
@@ -261,7 +588,8 @@
       flex-wrap: wrap;
     }
     .sc-tab {
-      font-size: 0.85rem;
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
       font-weight: 600;
       padding: 0.4rem 0.85rem;
       border-radius: 7px;
@@ -269,26 +597,25 @@
       background: var(--surface);
       color: var(--muted);
       cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
     }
+    .sc-tab:hover { color: var(--text); border-color: var(--border-strong); }
     .sc-tab.active {
       background: var(--accent);
-      color: #ffffff;
+      color: var(--accent-ink);
       border-color: var(--accent);
-    }
-    @media (prefers-color-scheme: dark) {
-      .sc-tab.active { color: #0c140e; }
     }
     .sc-controls {
       display: flex;
       align-items: center;
       gap: 0.4rem;
       flex-wrap: wrap;
-      font-size: 0.8rem;
     }
     .sc-btn {
-      font-size: 0.78rem;
+      font-family: var(--font-sans);
+      font-size: 0.79rem;
       font-weight: 600;
-      padding: 0.3rem 0.65rem;
+      padding: 0.34rem 0.7rem;
       border-radius: 6px;
       border: 1px solid var(--border);
       background: var(--surface);
@@ -298,27 +625,202 @@
     .sc-btn:hover { border-color: var(--accent); }
     .sc-btn.primary {
       background: var(--accent);
-      color: #ffffff;
+      color: var(--accent-ink);
       border-color: var(--accent);
     }
+    .sc-hidden { display: none; }
+
+    /* Migration Demo */
+    .mig-table-wrap { overflow-x: auto; }
+    .mig-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    .mig-table th, .mig-table td {
+      text-align: left;
+      padding: 0.72rem 0.95rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .mig-table th {
+      font-size: 0.73rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--bg);
+    }
+    .mig-table tbody tr {
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .mig-table tbody tr:hover { background: var(--bg-subtle); }
+    .mig-table tbody tr.selected { background: var(--accent-soft); }
+    .mig-prog {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--text);
+    }
+    .mig-badge {
+      display: inline-block;
+      padding: 0.18rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+    }
+    .mig-badge.low { background: var(--accent-soft); color: var(--accent); }
+    .mig-badge.retire { background: rgba(59, 130, 246, 0.14); color: #2563eb; }
+    .mig-badge.med { background: var(--warn-bg); color: var(--warn-fg); }
+    .mig-badge.high { background: rgba(220, 38, 38, 0.13); color: #dc2626; }
     @media (prefers-color-scheme: dark) {
-      .sc-btn.primary { color: #0c140e; }
+      :root:not([data-theme="light"]) .mig-badge.retire { color: #60a5fa; }
+      :root:not([data-theme="light"]) .mig-badge.high { color: #f87171; }
+    }
+    :root[data-theme="dark"] .mig-badge.retire { color: #60a5fa; }
+    :root[data-theme="dark"] .mig-badge.high { color: #f87171; }
+
+    .mig-summary {
+      padding: 1rem 1.2rem;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .mig-summary-title {
+      font-weight: 700;
+      font-size: 0.94rem;
+      color: var(--text);
+    }
+    .mig-summary-body {
+      font-size: 0.88rem;
+      color: var(--text-secondary);
+      margin-top: 0.2rem;
+    }
+    .mig-detail {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 1rem 1.2rem;
+      font-family: var(--font-mono);
+      font-size: 0.79rem;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-top: 1px solid var(--border);
+      margin: 0;
+    }
+
+    /* E2E Batch Trace Demo */
+    .sc-pipeline {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.85rem;
+      margin-bottom: 1.1rem;
+    }
+    @media (max-width: 760px) {
+      .sc-pipeline { grid-template-columns: 1fr; }
+    }
+    .sc-pipe-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.95rem 1.05rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .sc-pipe-card h4 {
+      margin: 0 0 0.4rem;
+      font-size: 0.8rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .sc-pipe-desc {
+      font-size: 0.84rem;
+      color: var(--muted);
+      margin: 0 0 0.5rem;
+    }
+    .sc-pipe-card ul {
+      margin: 0;
+      padding-left: 1.05rem;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      line-height: 1.55;
+    }
+
+    /* Guided Key Moments + Live Narration */
+    .sc-beats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.7rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .sc-beats-lbl {
+      font-size: 0.77rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-right: 0.2rem;
+    }
+    .sc-beat-btn {
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.3rem 0.72rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .sc-beat-btn:hover { border-color: var(--accent); color: var(--text); }
+    .sc-beat-btn.active {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+    .sc-narration {
+      padding: 0.8rem 1.15rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--accent-soft);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .sc-narration-text {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .sc-narration-tag {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--accent);
     }
     .sc-meta {
-      padding: 0.65rem 1.15rem;
+      padding: 0.55rem 1.15rem;
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.5rem;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.78rem;
+      gap: 0.45rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      background: var(--bg);
     }
     .sc-frame {
-      padding: 0.18rem 0.5rem;
+      padding: 0.16rem 0.48rem;
       border-radius: 5px;
       border: 1px solid var(--border);
-      background: var(--bg);
+      background: var(--surface);
       color: var(--muted);
     }
     .sc-frame.cur {
@@ -328,38 +830,46 @@
       font-weight: 700;
     }
     .sc-frame.mock {
-      background: rgba(217, 119, 6, 0.15);
-      color: #b45309;
-      border-color: rgba(217, 119, 6, 0.45);
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border-color: var(--warn-border);
       font-weight: 700;
-    }
-    @media (prefers-color-scheme: dark) {
-      .sc-frame.mock { color: #fbbf24; }
-    }
-    .sc-split {
-      display: grid;
-      grid-template-columns: 1.55fr 1fr;
     }
     .sc-split-3 {
       display: grid;
-      grid-template-columns: 1.45fr 1.05fr 0.9fr;
+      grid-template-columns: 1.5fr 1.05fr 0.85fr;
     }
-    @media (max-width: 860px) {
-      .sc-split, .sc-split-3 { grid-template-columns: 1fr; }
+    @media (max-width: 880px) {
+      .sc-split-3 { grid-template-columns: 1fr; }
     }
-    .sc-pane {
-      height: 330px;
-      overflow-y: auto;
-      padding: 0.65rem 0.85rem;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.78rem;
-      line-height: 1.45;
+    .sc-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
     }
-    .sc-pane + .sc-pane {
+    .sc-col + .sc-col {
       border-left: 1px solid var(--border);
     }
-    @media (max-width: 760px) {
-      .sc-pane + .sc-pane { border-left: none; border-top: 1px solid var(--border); }
+    @media (max-width: 880px) {
+      .sc-col + .sc-col { border-left: none; border-top: 1px solid var(--border); }
+    }
+    .sc-pane-title {
+      padding: 0.45rem 0.85rem;
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border);
+    }
+    .sc-pane {
+      height: 320px;
+      overflow-y: auto;
+      padding: 0.6rem 0.8rem;
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      line-height: 1.48;
     }
     .sc-line {
       display: flex;
@@ -367,26 +877,33 @@
       border-radius: 4px;
       white-space: pre;
     }
-    .sc-line.hit { background: rgba(61, 122, 82, 0.1); }
-    .sc-line.active { background: rgba(61, 122, 82, 0.22); border-left: 3px solid var(--accent); }
-    .sc-line.mock-active { background: rgba(217, 119, 6, 0.22); border-left: 3px solid #d97706; }
-    .sc-ln { width: 2.1rem; text-align: right; padding-right: 0.5rem; color: var(--muted); user-select: none; flex-shrink: 0; }
-    .sc-cnt { width: 2.3rem; text-align: right; padding-right: 0.5rem; color: var(--accent); user-select: none; flex-shrink: 0; }
+    .sc-line.hit { background: rgba(46, 111, 70, 0.08); }
+    .sc-line.active { background: rgba(46, 111, 70, 0.2); border-left: 3px solid var(--accent); }
+    .sc-line.mock-active { background: var(--warn-bg); border-left: 3px solid #d97706; }
+    .sc-ln { width: 2rem; text-align: right; padding-right: 0.5rem; color: var(--muted); user-select: none; flex-shrink: 0; }
+    .sc-cnt { width: 2.2rem; text-align: right; padding-right: 0.5rem; color: var(--accent); user-select: none; flex-shrink: 0; }
     .sc-log-item { padding: 3px 6px; border-radius: 4px; color: var(--muted); }
     .sc-log-item.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-    .sc-log-item.mock { color: #b45309; }
-    @media (prefers-color-scheme: dark) {
-      .sc-log-item.mock { color: #fbbf24; }
+    .sc-log-item.mock { color: var(--warn-fg); }
+    .sc-watch {
+      padding: 0.55rem 0.65rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin-bottom: 0.5rem;
+      font-size: 0.75rem;
     }
+    .sc-watch-k { color: var(--muted); margin-bottom: 0.2rem; }
+    .sc-watch-v { color: var(--text); font-weight: 600; }
     .sc-term {
       background: #0d1117;
       color: #e6edf3;
       height: 360px;
       overflow-y: auto;
       padding: 1rem 1.15rem;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.8rem;
-      line-height: 1.45;
+      font-family: var(--font-mono);
+      font-size: 0.79rem;
+      line-height: 1.5;
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -395,227 +912,428 @@
     .ansi-fg-32 { color: #3fb950; }
     .ansi-fg-34 { color: #58a6ff; }
     .ansi-fg-37 { color: #c9d1d9; }
-    .sc-hidden { display: none; }
     .sc-bar {
       display: flex;
       align-items: center;
-      gap: 0.6rem;
-      padding: 0.6rem 1.15rem;
+      gap: 0.7rem;
+      padding: 0.65rem 1.15rem;
       border-top: 1px solid var(--border);
-      background: var(--bg);
+      background: var(--bg-subtle);
       font-size: 0.78rem;
       color: var(--muted);
     }
     .sc-bar input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
-    .sc-pipeline {
+
+    /* AI Benchmark Section */
+    .bench-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 0.75rem;
-      margin-bottom: 1rem;
+      gap: 0.85rem;
+      margin-bottom: 1.25rem;
     }
-    @media (max-width: 760px) {
-      .sc-pipeline { grid-template-columns: 1fr; }
+    @media (max-width: 680px) {
+      .bench-grid { grid-template-columns: 1fr; }
     }
-    .sc-pipe-card {
+    .bench-stat {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 0.9rem 1rem;
-      font-size: 0.85rem;
+      padding: 1.1rem 1.2rem;
+      box-shadow: var(--shadow-sm);
     }
-    .sc-pipe-card h4 {
-      margin: 0 0 0.35rem;
-      font-size: 0.85rem;
+    .bench-val {
+      display: block;
+      font-size: 1.65rem;
+      font-weight: 800;
       color: var(--accent);
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
     }
-    .sc-pipe-card ul {
-      margin: 0;
-      padding-left: 1.1rem;
+    .bench-lbl {
+      display: block;
+      font-size: 0.85rem;
       color: var(--muted);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.76rem;
-      line-height: 1.5;
+      margin-top: 0.25rem;
     }
-    .sc-caption {
-      padding: 0.85rem 1.15rem;
-      border-bottom: 1px solid var(--border);
-      background: var(--accent-soft);
+    .bench-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      text-align: center;
+      box-shadow: var(--shadow-sm);
+    }
+    .bench-box img { max-width: 100%; height: auto; }
+    .bench-box p { color: var(--muted); font-size: 0.9rem; margin: 0.85rem 0 0; }
+
+    /* Quick Start Tabs */
+    .install-tabs {
       display: flex;
+      gap: 0.35rem;
       flex-wrap: wrap;
+    }
+    .install-tab {
+      font-family: var(--font-sans);
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--code-muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.3rem 0.7rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .install-tab:hover { color: var(--code-fg); }
+    .install-tab.active {
+      background: rgba(104, 184, 132, 0.2);
+      color: #8ce0a8;
+      border-color: rgba(104, 184, 132, 0.38);
+    }
+    .install-hint {
+      padding: 0.75rem 1.15rem;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border);
+      font-size: 0.86rem;
+      color: var(--text-secondary);
+    }
+
+    /* FAQ Accordion */
+    .faq-list {
+      display: grid;
+      gap: 0.65rem;
+      margin-top: 1.5rem;
+    }
+    details.faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.95rem 1.15rem;
+      box-shadow: var(--shadow-sm);
+    }
+    details.faq-item summary {
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem;
+      gap: 1rem;
     }
-    .sc-caption-text {
-      font-size: 0.92rem;
-      font-weight: 600;
-      color: var(--text);
+    details.faq-item summary::-webkit-details-marker { display: none; }
+    details.faq-item summary::after {
+      content: "+";
+      font-family: var(--font-mono);
+      font-size: 1.1rem;
+      color: var(--accent);
+      font-weight: 700;
     }
-    .sc-caption-sub {
-      font-size: 0.8rem;
+    details.faq-item[open] summary::after { content: "−"; }
+    details.faq-item p {
+      margin: 0.65rem 0 0;
       color: var(--muted);
-      margin-top: 0.15rem;
+      font-size: 0.92rem;
     }
-    .sc-beats {
+
+    /* Footer */
+    footer {
+      margin-top: 4.5rem;
+      padding-top: 1.75rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
       display: flex;
       flex-wrap: wrap;
-      gap: 0.35rem;
-      padding: 0.65rem 1.15rem;
-      border-bottom: 1px solid var(--border);
-      background: var(--bg);
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
     }
-    .sc-beat-btn {
-      font-size: 0.76rem;
-      font-weight: 600;
-      padding: 0.25rem 0.6rem;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--muted);
-      cursor: pointer;
+    footer nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.1rem;
     }
-    .sc-beat-btn.active {
-      background: var(--accent);
-      color: #ffffff;
-      border-color: var(--accent);
-    }
-    @media (prefers-color-scheme: dark) {
-      .sc-beat-btn.active { color: #0c140e; }
-    }
-    .sc-watch {
-      padding: 0.5rem 0.6rem;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      margin-bottom: 0.45rem;
-      font-size: 0.76rem;
-    }
-    .sc-watch-k { color: var(--muted); }
-    .sc-watch-v { color: var(--text); font-weight: 600; }
-
-    /* Migration Candidate Demo */
-    .mig-table-wrap { overflow-x: auto; }
-    .mig-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.84rem;
-    }
-    .mig-table th, .mig-table td {
-      text-align: left;
-      padding: 0.65rem 0.9rem;
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
-    }
-    .mig-table th {
-      font-size: 0.74rem;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-      background: var(--bg);
-    }
-    .mig-table tbody tr {
-      cursor: pointer;
-      transition: background 0.12s ease;
-    }
-    .mig-table tbody tr:hover { background: var(--bg); }
-    .mig-table tbody tr.selected { background: var(--accent-soft); }
-    .mig-prog {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-weight: 700;
-      color: var(--text);
-    }
-    .mig-badge {
-      display: inline-block;
-      padding: 0.15rem 0.55rem;
-      border-radius: 999px;
-      font-size: 0.74rem;
-      font-weight: 600;
-    }
-    .mig-badge.low { background: rgba(61, 122, 82, 0.16); color: var(--accent); }
-    .mig-badge.retire { background: rgba(59, 130, 246, 0.15); color: #2563eb; }
-    .mig-badge.med { background: rgba(217, 119, 6, 0.15); color: #b45309; }
-    .mig-badge.high { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
-    @media (prefers-color-scheme: dark) {
-      .mig-badge.retire { color: #60a5fa; }
-      .mig-badge.med { color: #fbbf24; }
-      .mig-badge.high { color: #f87171; }
-    }
-    .mig-detail {
-      background: #0d1117;
-      color: #e6edf3;
-      padding: 1rem 1.15rem;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.79rem;
-      line-height: 1.5;
-      white-space: pre-wrap;
-      word-break: break-word;
-      border-top: 1px solid var(--border);
-      margin: 0;
-    }
+    footer a { color: var(--text-secondary); }
+    footer a:hover { color: var(--accent); }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lucille-banner-dark.svg">
-        <img class="logo" src="assets/logo/lucille-banner.svg" alt="Lucille logo">
-      </picture>
-      <div><span class="pill">No AI inside &middot; 100% local &middot; Air-gap friendly</span></div>
-      <h1 class="hero-title">Analyze, map, and unit-test mainframe apps off the mainframe.</h1>
-      <p class="tagline">
-        Static analysis, interactive maps, and off-mainframe GnuCOBOL tests for <strong>COBOL, JCL, PL/I, and HLASM</strong>.
+  <nav class="topbar" aria-label="Primary navigation">
+    <div class="topbar-inner">
+      <a class="brand" href="#">
+        <img src="assets/logo/lucille-mark-64.png" alt="" width="28" height="28">
+        <span>Lucille</span>
+      </a>
+      <div class="nav-links">
+        <a href="#start-here">Start Here</a>
+        <a href="#how-it-works">How It Works</a>
+        <a href="#use-cases">Use Cases</a>
+        <a href="#migration-demo">Live Demos</a>
+        <a href="#ai-agents">AI Agents</a>
+        <a href="#quickstart">Install</a>
+      </div>
+      <div class="nav-actions">
+        <a class="nav-btn nav-btn-accent" href="./demo/">Live Map Demo</a>
+        <a class="nav-btn" href="https://github.com/samdion1994/Lucille">GitHub</a>
+        <button id="theme-toggle" class="nav-btn theme-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">◐</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <!-- Hero -->
+    <header class="hero">
+      <div class="logo-wrap">
+        <img class="logo logo-light" src="assets/logo/lucille-banner.svg" alt="Lucille logo">
+        <img class="logo logo-dark" src="assets/logo/lucille-banner-dark.svg" alt="Lucille logo">
+      </div>
+      <h1 class="hero-title">Understand, map, and test mainframe code on your laptop.</h1>
+      <p class="hero-sub">
+        Lucille is a free, local command-line tool for <strong>COBOL, JCL, PL/I, and Assembler</strong>.
+        Turn unfamiliar legacy repositories into clickable architecture maps, rank migration risk, and run real COBOL unit tests — no mainframe, no cloud, and no AI required.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="./demo/">Live AWS CardDemo Floorplan &rarr;</a>
-        <a class="btn btn-secondary" href="#e2e-demo">See it run without CICS or DB2 &darr;</a>
-        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille">GitHub</a>
-        <a class="btn btn-secondary" href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Docs</a>
+        <a class="btn btn-primary" href="./demo/">Explore Live Architecture Map &rarr;</a>
+        <a class="btn btn-secondary" href="#quickstart">Get Started in 60s</a>
+        <a class="btn btn-secondary" href="#migration-demo">Try Interactive Demos &darr;</a>
       </div>
-      <div class="proof-strip" aria-label="Benchmark highlights">
-        <div class="proof-item">
-          <span class="proof-val">4&times; faster</span>
-          <span class="proof-lbl">Agent queries at 50&ndash;5k programs</span>
+      <div class="trust-strip" aria-label="Key guarantees">
+        <div class="trust-item">
+          <span class="trust-title">100% Local &amp; Private</span>
+          <span class="trust-desc">0 bytes leave your machine. Works fully offline and air-gapped.</span>
         </div>
-        <div class="proof-item">
-          <span class="proof-val">80% lower</span>
-          <span class="proof-lbl">Token cost per question</span>
+        <div class="trust-item">
+          <span class="trust-title">No AI Inside</span>
+          <span class="trust-desc">Deterministic parsers give exact answers — and make AI agents 4&times; faster.</span>
         </div>
-        <div class="proof-item">
-          <span class="proof-val">54 / 55</span>
-          <span class="proof-lbl">Exact answers vs 45 / 55 baseline</span>
+        <div class="trust-item">
+          <span class="trust-title">4 Mainframe Languages</span>
+          <span class="trust-desc">COBOL, JCL, PL/I, and HLASM, plus CICS, DB2, and IMS definitions.</span>
         </div>
-        <div class="proof-item">
-          <span class="proof-val">0 bytes</span>
-          <span class="proof-lbl">Source sent to external servers</span>
+        <div class="trust-item">
+          <span class="trust-title">No Mainframe Needed</span>
+          <span class="trust-desc">Parse anywhere today; optionally run COBOL tests locally with GnuCOBOL.</span>
         </div>
-      </div>
-      <div class="install-wrap">
-        <div class="install-bar">
-          <div class="install-tabs">
-            <button class="install-tab active" type="button" data-cmd="install">Install CLI</button>
-            <button class="install-tab" type="button" data-cmd="carddemo">Try on AWS CardDemo (60s)</button>
-            <button class="install-tab" type="button" data-cmd="agent">Wire up AI Agent</button>
-          </div>
-          <button id="copy-install-btn" class="copy-btn" type="button">Copy</button>
-        </div>
-        <pre class="install-box"><code id="install-code">uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
-lu --help</code></pre>
       </div>
     </header>
 
-    <section id="e2e-demo" style="margin-top: 1.5rem;">
-      <h2>See it run without a mainframe, CICS, or DB2</h2>
-      <p style="color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem;">
-        Two JCL batch jobs (<code>NITEXT</code> &rarr; <code>DAYRPT</code>) compiled and run locally with GnuCOBOL 3.2. DB2, <code>RISKCHK</code>, and <code>VENDLOAD</code> are mocked.
+    <!-- Section 1: Goal Picker -->
+    <section id="start-here">
+      <div class="section-eyebrow">Start Here</div>
+      <h2>What are you trying to do today?</h2>
+      <p class="section-lead">
+        Pick the scenario that sounds most like you to see the exact command and workflow to start with.
       </p>
 
-      <!-- 3-Box Visual Pipeline -->
+      <div class="goal-tabs" role="tablist" aria-label="Choose your goal">
+        <button class="goal-tab active" role="tab" aria-selected="true" type="button" data-goal="map">
+          <span class="goal-tab-num">01</span>
+          <span class="goal-tab-title">I inherited a mainframe codebase</span>
+        </button>
+        <button class="goal-tab" role="tab" aria-selected="false" type="button" data-goal="migrate">
+          <span class="goal-tab-num">02</span>
+          <span class="goal-tab-title">I need to plan a migration</span>
+        </button>
+        <button class="goal-tab" role="tab" aria-selected="false" type="button" data-goal="test">
+          <span class="goal-tab-num">03</span>
+          <span class="goal-tab-title">I want to test COBOL locally</span>
+        </button>
+        <button class="goal-tab" role="tab" aria-selected="false" type="button" data-goal="agent">
+          <span class="goal-tab-num">04</span>
+          <span class="goal-tab-title">My AI agent keeps guessing</span>
+        </button>
+      </div>
+
+      <div class="goal-panel" id="goal-panel" role="tabpanel">
+        <div>
+          <h3 id="goal-title"></h3>
+          <p id="goal-desc"></p>
+          <ul class="goal-outcomes" id="goal-outcomes"></ul>
+          <div class="goal-actions" id="goal-actions"></div>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span id="goal-cmd-label">Run in your terminal</span>
+            <button id="goal-copy-btn" class="copy-btn" type="button">Copy</button>
+          </div>
+          <pre><code id="goal-cmd"></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: How It Works -->
+    <section id="how-it-works">
+      <div class="section-eyebrow">How It Works</div>
+      <h2>From raw mainframe files to clear answers in 3 steps</h2>
+      <p class="section-lead">
+        Lucille is a single command-line tool (<code>lu</code>) that reads your local checkout directly — no database setup, no cloud account, and no code uploads.
+      </p>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <h3>Point Lucille at your folder</h3>
+          <p>Run <code>lu floorplan serve</code> or <code>lu scan</code> in any checkout. Lucille parses COBOL, JCL, PL/I, HLASM, copybooks, and CICS/DB2 definitions automatically.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <h3>Explore maps &amp; measure risk</h3>
+          <p>Click through an interactive browser map of your app, check what breaks if you widen a field, find unused code, and rank programs by complexity and blast radius.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <h3>Run COBOL tests off the mainframe</h3>
+          <p>Use <code>lu mock</code> to replace DB2 queries, CICS calls, and files with simple test data, then compile and run real COBOL unit tests locally with GnuCOBOL.</p>
+        </div>
+      </div>
+
+      <div class="note-banner">
+        <strong>Good to know for beginners:</strong> Parsing, linting, architecture maps, metrics, and AI agent tools work out of the box with zero extra dependencies. You only need to install GnuCOBOL if you want to compile and run COBOL unit tests (Step 3).
+      </div>
+    </section>
+
+    <!-- Section 3: Common Questions -->
+    <section id="use-cases">
+      <div class="section-eyebrow">Everyday Use Cases</div>
+      <h2>Common mainframe questions, answered in one command</h2>
+      <p class="section-lead">
+        Every link below opens a real run on AWS CardDemo (31 programs, 38 JCL jobs) showing the exact command and output.
+      </p>
+
+      <div class="qa-grid">
+        <div class="qa-card">
+          <div>
+            <div class="qa-q">&ldquo;Nobody remembers how this app works.&rdquo;</div>
+            <p class="qa-a">Generates a clickable architecture map and Markdown docs with diagrams for every program and job.</p>
+          </div>
+          <div class="qa-foot">
+            <span class="qa-cmd">lu floorplan serve</span>
+            <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/documentation.md">See example &rarr;</a>
+          </div>
+        </div>
+
+        <div class="qa-card">
+          <div>
+            <div class="qa-q">&ldquo;If I change a shared routine, what breaks?&rdquo;</div>
+            <p class="qa-a">Lists every caller — including through copybooks — and the exact call sites you need to retest.</p>
+          </div>
+          <div class="qa-foot">
+            <span class="qa-cmd">lu call-tree ROUTINE</span>
+            <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/shared-routine.md">See example &rarr;</a>
+          </div>
+        </div>
+
+        <div class="qa-card">
+          <div>
+            <div class="qa-q">&ldquo;What breaks if I widen this field?&rdquo;</div>
+            <p class="qa-a">Before you edit a copybook, see every program to recompile, record layout that grows, and job to rerun.</p>
+          </div>
+          <div class="qa-foot">
+            <span class="qa-cmd">lu ask widen ACCT-ID</span>
+            <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/widen-field.md">See example &rarr;</a>
+          </div>
+        </div>
+
+        <div class="qa-card">
+          <div>
+            <div class="qa-q">&ldquo;Is this program or copybook still used?&rdquo;</div>
+            <p class="qa-a">Finds orphan programs no JCL job or caller reaches, and copybooks nothing copies, so you can safely retire them.</p>
+          </div>
+          <div class="qa-foot">
+            <span class="qa-cmd">lu cobol analyze unused</span>
+            <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/unused-code.md">See example &rarr;</a>
+          </div>
+        </div>
+
+        <div class="qa-card">
+          <div>
+            <div class="qa-q">&ldquo;Where does each field sit in the record?&rdquo;</div>
+            <p class="qa-a">Computes exact byte offsets and lengths for every field in a copybook, including <code>REDEFINES</code> and <code>COMP-3</code>.</p>
+          </div>
+          <div class="qa-foot">
+            <span class="qa-cmd">lu cobol analyze layout</span>
+            <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/record-offsets.md">See example &rarr;</a>
+          </div>
+        </div>
+
+        <div class="qa-card">
+          <div>
+            <div class="qa-q">&ldquo;Can you generate EBCDIC test data?&rdquo;</div>
+            <p class="qa-a">Creates upload-ready EBCDIC input files from copybooks with sorted keys and matching cross-file IDs.</p>
+          </div>
+          <div class="qa-foot">
+            <span class="qa-cmd">lu testdata</span>
+            <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/test-data.md">See example &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4A: Interactive Demo 1 — Migration Planner -->
+    <section id="migration-demo">
+      <div class="section-eyebrow">Interactive Demo 1 &middot; Migration Planning</div>
+      <h2>Find low-hanging fruit before touching a line of code</h2>
+      <p class="section-lead">
+        Below is real output from running Lucille on <a href="https://github.com/aws-samples/aws-mainframe-modernization-carddemo">AWS CardDemo</a> (an open-source 46-program mainframe banking app).
+        <strong>Click any row</strong> to see why Lucille recommends migrating it first, retiring it, or deferring it.
+      </p>
+
+      <div class="showcase">
+        <div class="showcase-head">
+          <div class="showcase-tabs" id="mig-filters">
+            <button class="sc-tab active" data-filter="all" type="button">All Programs</button>
+            <button class="sc-tab" data-filter="low" type="button">Migrate First</button>
+            <button class="sc-tab" data-filter="retire" type="button">Retire (Unused)</button>
+            <button class="sc-tab" data-filter="defer" type="button">Defer (High Risk)</button>
+          </div>
+          <div style="font-size: 0.78rem; color: var(--muted); font-family: var(--font-mono);">
+            $ lu metrics --by blast --top 50
+          </div>
+        </div>
+
+        <div class="mig-table-wrap">
+          <table class="mig-table">
+            <thead>
+              <tr>
+                <th>Program</th>
+                <th>What It Does</th>
+                <th>Size</th>
+                <th>Complexity</th>
+                <th>Impact (Blast Radius)</th>
+                <th>Risk Score</th>
+                <th>Recommendation</th>
+              </tr>
+            </thead>
+            <tbody id="mig-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="mig-summary">
+          <div>
+            <div class="mig-summary-title" id="mig-sum-title"></div>
+            <div class="mig-summary-body" id="mig-sum-body"></div>
+          </div>
+          <button id="mig-toggle-raw" class="sc-btn" type="button" aria-expanded="true">Hide Raw CLI Output</button>
+        </div>
+
+        <pre id="mig-detail" class="mig-detail"></pre>
+      </div>
+    </section>
+
+    <!-- Section 4B: Interactive Demo 2 — E2E Batch Trace -->
+    <section id="e2e-demo">
+      <div class="section-eyebrow">Interactive Demo 2 &middot; Off-Mainframe Testing</div>
+      <h2>Watch real COBOL batch jobs run without a mainframe</h2>
+      <p class="section-lead">
+        Here is a real 2-job batch pipeline compiled and run locally under GnuCOBOL with <code>lu mock app run</code>.
+        <strong>Job 1 (<code>NITEXT</code>)</strong> reads 6 customers, asks a mocked DB2 table for a balance limit (<code>100</code>), asks a mocked <code>RISKCHK</code> routine whether to hold anyone (holds <code>BOB</code>), and keeps 3 customers.
+        <strong>Job 2 (<code>DAYRPT</code>)</strong> sorts them by name and prints the final report totaling <code>851</code>.
+      </p>
+
       <div class="sc-pipeline">
         <div class="sc-pipe-card">
-          <h4>1. Input (PROD.CUST.MASTER)</h4>
+          <h4>1. Input File (PROD.CUST.MASTER)</h4>
+          <p class="sc-pipe-desc">6 sample customer records with balances:</p>
           <ul>
             <li>00001 ALICE &nbsp; bal=00050</li>
             <li>00002 ZOE &nbsp;&nbsp;&nbsp; bal=00250</li>
@@ -626,16 +1344,18 @@ lu --help</code></pre>
           </ul>
         </div>
         <div class="sc-pipe-card">
-          <h4>2. Mocks &amp; Jobs (lu mock app run)</h4>
+          <h4>2. Local Mocks (No DB2 / Mainframe)</h4>
+          <p class="sc-pipe-desc">Lucille replaces external calls with test rules:</p>
           <ul>
-            <li>DB2 mock: WS-LIMIT = 100</li>
-            <li>CALL "RISKCHK": holds 00003 BOB</li>
-            <li>NITEXT: CUSTEXT.cbl + VENDLOAD stub</li>
-            <li>DAYRPT: SORT (by name) + CUSTRPT.cbl</li>
+            <li>DB2 SELECT &rarr; WS-LIMIT = 100</li>
+            <li>CALL "RISKCHK" &rarr; holds 00003 BOB</li>
+            <li>VENDLOAD &rarr; stubbed (RC = 0)</li>
+            <li>SORT step &rarr; sorts kept rows by name</li>
           </ul>
         </div>
         <div class="sc-pipe-card">
-          <h4>3. Recorded Output (PROD.CUST.REPORT)</h4>
+          <h4>3. Verified Output (PROD.CUST.REPORT)</h4>
+          <p class="sc-pipe-desc">Only balances &gt; 100 &amp; not held:</p>
           <ul>
             <li>00006 ANNA &nbsp;&nbsp; 101</li>
             <li>00005 MIKE &nbsp;&nbsp; 500</li>
@@ -648,16 +1368,16 @@ lu --help</code></pre>
       <div class="showcase">
         <div class="showcase-head">
           <div class="showcase-tabs">
-            <button id="sc-tab-stack" class="sc-tab active" type="button">Live Stack Trace</button>
-            <button id="sc-tab-config" class="sc-tab" type="button">App Setup (app.toml)</button>
+            <button id="sc-tab-stack" class="sc-tab active" type="button">Interactive Trace</button>
+            <button id="sc-tab-config" class="sc-tab" type="button">Mock Config (app.toml)</button>
             <button id="sc-tab-term" class="sc-tab" type="button">Recorded Terminal</button>
           </div>
           <div id="sc-stack-controls" class="sc-controls">
-            <button id="sc-prog-custext" class="sc-btn primary" type="button">CUSTEXT</button>
-            <button id="sc-prog-custrpt" class="sc-btn" type="button">CUSTRPT</button>
+            <button id="sc-prog-custext" class="sc-btn primary" type="button">Job 1: CUSTEXT</button>
+            <button id="sc-prog-custrpt" class="sc-btn" type="button">Job 2: CUSTRPT</button>
             <button id="sc-stack-play" class="sc-btn primary" type="button">Play</button>
-            <button id="sc-stack-prev" class="sc-btn" type="button">&lsaquo; Step</button>
-            <button id="sc-stack-next" class="sc-btn" type="button">Step &rsaquo;</button>
+            <button id="sc-stack-prev" class="sc-btn" type="button">&lsaquo; Prev</button>
+            <button id="sc-stack-next" class="sc-btn" type="button">Next &rsaquo;</button>
           </div>
           <div id="sc-term-controls" class="sc-controls sc-hidden">
             <button id="sc-term-play" class="sc-btn primary" type="button">Play</button>
@@ -668,137 +1388,494 @@ lu --help</code></pre>
           </div>
         </div>
 
-        <!-- Panel 1: Live Stack Trace -->
+        <!-- Panel 1: Interactive Trace -->
         <div id="sc-panel-stack">
+          <div class="sc-beats">
+            <span class="sc-beats-lbl">Jump to key moment:</span>
+            <button class="sc-beat-btn" type="button" data-beat="db2">1. DB2 Mocked (Limit = 100)</button>
+            <button class="sc-beat-btn" type="button" data-beat="zoe">2. ZOE Kept (Bal 250)</button>
+            <button class="sc-beat-btn" type="button" data-beat="bob">3. BOB Held by RISKCHK</button>
+            <button class="sc-beat-btn" type="button" data-beat="total">4. Final Report Total (851)</button>
+          </div>
+          <div class="sc-narration">
+            <div class="sc-narration-text" id="sc-narration-text"></div>
+            <div class="sc-narration-tag" id="sc-narration-tag"></div>
+          </div>
           <div id="sc-frames" class="sc-meta"></div>
           <div class="sc-split-3">
-            <div id="sc-source" class="sc-pane"></div>
-            <div id="sc-dataset" class="sc-pane"></div>
-            <div id="sc-log" class="sc-pane"></div>
+            <div class="sc-col">
+              <div class="sc-pane-title" id="sc-source-title">COBOL Source (CUSTEXT.cbl)</div>
+              <div id="sc-source" class="sc-pane"></div>
+            </div>
+            <div class="sc-col">
+              <div class="sc-pane-title">Live Files &amp; Mocked Data</div>
+              <div id="sc-dataset" class="sc-pane"></div>
+            </div>
+            <div class="sc-col">
+              <div class="sc-pane-title">Execution Log</div>
+              <div id="sc-log" class="sc-pane"></div>
+            </div>
           </div>
           <div class="sc-bar">
-            <input id="sc-stack-scrub" type="range" min="0" max="61" value="0" />
-            <span id="sc-stack-readout" style="font-family: ui-monospace, monospace;">Step 1 / 62</span>
+            <input id="sc-stack-scrub" type="range" min="0" max="61" value="0" aria-label="Execution step scrubber">
+            <span id="sc-stack-readout" style="font-family: var(--font-mono);">Step 1 / 62</span>
           </div>
         </div>
 
         <!-- Panel 2: App Setup (app.toml) -->
         <div id="sc-panel-config" class="sc-hidden">
-          <div class="sc-pane" style="height: 400px; white-space: pre; overflow: auto;"><code id="sc-config-code"></code></div>
+          <div class="sc-pane" style="height: 410px; white-space: pre; overflow: auto;"><code id="sc-config-code"></code></div>
         </div>
 
         <!-- Panel 3: Recorded Terminal -->
         <div id="sc-panel-term" class="sc-hidden">
           <div id="sc-term" class="sc-term"></div>
           <div class="sc-bar">
-            <input id="sc-term-scrub" type="range" min="0" max="1000" value="0" />
-            <span id="sc-term-readout" style="font-family: ui-monospace, monospace;">00:00 / 00:26</span>
+            <input id="sc-term-scrub" type="range" min="0" max="1000" value="0" aria-label="Terminal playback scrubber">
+            <span id="sc-term-readout" style="font-family: var(--font-mono);">00:00 / 00:13</span>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="migration-demo">
-      <h2>Identify low-hanging fruit for migration</h2>
-      <p style="color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem;">
-        Real <code>lu metrics</code> + <code>lu cobol analyze unused</code> output on <a href="https://github.com/aws-samples/aws-mainframe-modernization-carddemo" style="color: var(--accent);">AWS CardDemo</a> (213 files, 46 programs). Rank by blast radius and complexity to migrate isolated leaves first, retire dead code, and defer high-coupling CICS screens.
-        <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/migration-candidates.md" style="color: var(--accent);">Read the full use case &rarr;</a>
+    <!-- Section 5: AI Agents & Benchmark -->
+    <section id="ai-agents">
+      <div class="section-eyebrow">Works With AI Coding Assistants</div>
+      <h2>Zero AI inside — built to make your AI agent accurate</h2>
+      <p class="section-lead">
+        Lucille never calls an LLM and never sends code to the cloud. Instead, running <code>lu init</code> wires Lucille into <strong>Claude Code, GitHub Copilot, Cursor, or Codex</strong> so your agent queries exact parsers instead of guessing by reading thousands of lines of COBOL.
       </p>
 
-      <div class="showcase">
-        <div class="showcase-head">
-          <div class="showcase-tabs" id="mig-filters">
-            <button class="sc-tab active" data-filter="all" type="button">All Highlights</button>
-            <button class="sc-tab" data-filter="low" type="button">Migrate First</button>
-            <button class="sc-tab" data-filter="retire" type="button">Retire (Unused)</button>
-            <button class="sc-tab" data-filter="defer" type="button">Defer (Core)</button>
-          </div>
-          <div style="font-size: 0.78rem; color: var(--muted); font-family: ui-monospace, monospace;">
-            $ lu metrics --by blast --top 50
-          </div>
+      <div class="bench-grid">
+        <div class="bench-stat">
+          <span class="bench-val">54 / 55</span>
+          <span class="bench-lbl">Exact answers with Lucille (vs 45 / 55 without)</span>
         </div>
-
-        <div class="mig-table-wrap">
-          <table class="mig-table">
-            <thead>
-              <tr>
-                <th>Program</th>
-                <th>Role</th>
-                <th>Lines</th>
-                <th>Max Complexity</th>
-                <th>Reach</th>
-                <th>Writes</th>
-                <th>Risk</th>
-                <th>Verdict</th>
-              </tr>
-            </thead>
-            <tbody id="mig-tbody"></tbody>
-          </table>
+        <div class="bench-stat">
+          <span class="bench-val">4&times; faster</span>
+          <span class="bench-lbl">Average time per question across 50 to 5,000 programs</span>
         </div>
-
-        <pre id="mig-detail" class="mig-detail"></pre>
-      </div>
-    </section>
-
-    <section>
-      <h2>What Lucille does</h2>
-      <div class="grid">
-        <div class="card">
-          <h3>COBOL, JCL, PL/I &amp; HLASM</h3>
-          <p>Exact parsers, linters, copybook record offsets, dead-paragraph checks, job run-order analysis, and field-widening impact reports.</p>
-        </div>
-        <div class="card">
-          <h3>Interactive Floorplans</h3>
-          <p><code>lu floorplan build</code> scans an entire checkout into a single click-through map of programs, jobs, datasets, DB2 tables, and CICS screens.</p>
-        </div>
-        <div class="card">
-          <h3>Off-Mainframe COBOL Unit Tests</h3>
-          <p><code>lu mock</code> replaces CALLs, files, SQL, CICS, and IMS with test data and compiles/runs tests under GnuCOBOL with line coverage and mutation testing.</p>
-        </div>
-        <div class="card">
-          <h3>EBCDIC Test Data Generation</h3>
-          <p><code>lu testdata</code> generates upload-ready EBCDIC input files from copybooks with matching cross-file keys and IBM-037 code page notes.</p>
-        </div>
-        <div class="card">
-          <h3>Built for AI Coding Agents</h3>
-          <p>One <code>lu init</code> wires up CLI hooks, skills, and the optional MCP server so Claude Code, Copilot, Cursor, and Codex query parsers instead of guessing.</p>
-        </div>
-        <div class="card">
-          <h3>Purely Local &amp; Auditable</h3>
-          <p>Python 3.11+ with zero core runtime dependencies. No external servers, no telemetry, and no proprietary mainframe code ever leaves your machine.</p>
+        <div class="bench-stat">
+          <span class="bench-val">80% cheaper</span>
+          <span class="bench-lbl">Lower token cost per question ($0.05 vs $0.25&ndash;$0.30)</span>
         </div>
       </div>
-    </section>
 
-    <section>
-      <h2>Agent benchmark (50 to 5,000 programs)</h2>
-      <div class="bench">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="assets/bench/scale-benchmark-dark.svg">
-          <img src="assets/bench/scale-benchmark-light.svg" alt="Agent accuracy, cost, and latency comparison with and without Lucille across 50, 500, and 5,000 COBOL programs">
-        </picture>
+      <div class="bench-box">
+        <img class="logo-light" src="assets/bench/scale-benchmark-light.svg" alt="Agent accuracy, cost, and latency comparison with and without Lucille across 50, 500, and 5,000 COBOL programs">
+        <img class="logo-dark" src="assets/bench/scale-benchmark-dark.svg" alt="Agent accuracy, cost, and latency comparison with and without Lucille across 50, 500, and 5,000 COBOL programs">
         <p>
-          Same agent, same questions, with and without <code>lu init</code>.
-          <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show">Read the full benchmark method &amp; results</a>.
+          Same AI agent, same questions, with and without <code>lu init</code>.
+          <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/design/cobol/ai-agents.md#evidence-what-the-benchmarks-show">Read the full benchmark method &amp; results &rarr;</a>
         </p>
+      </div>
+    </section>
+
+    <!-- Section 6: Quick Start & FAQ -->
+    <section id="quickstart">
+      <div class="section-eyebrow">Quick Start</div>
+      <h2>Try Lucille in 60 seconds</h2>
+      <p class="section-lead">
+        Install with <code>uv</code> (Python 3.11+) or download a standalone single-file binary for Linux, macOS, or Windows from <a href="https://github.com/samdion1994/Lucille/releases">GitHub Releases</a> — no Python required.
+      </p>
+
+      <div class="code-card">
+        <div class="code-card-head">
+          <div class="install-tabs" role="tablist">
+            <button class="install-tab active" type="button" data-cmd="install">1. Install CLI</button>
+            <button class="install-tab" type="button" data-cmd="carddemo">2. Try on Sample App</button>
+            <button class="install-tab" type="button" data-cmd="agent">3. Connect AI Agent</button>
+            <button class="install-tab" type="button" data-cmd="gnucobol">4. Optional: GnuCOBOL</button>
+          </div>
+          <button id="copy-install-btn" class="copy-btn" type="button">Copy</button>
+        </div>
+        <pre><code id="install-code"></code></pre>
+        <div class="install-hint" id="install-hint"></div>
+      </div>
+
+      <div class="faq-list" aria-label="Frequently asked questions">
+        <details class="faq-item">
+          <summary>Do I need a mainframe, CICS, DB2, or GnuCOBOL to use Lucille?</summary>
+          <p>No mainframe, CICS, or DB2 is ever required. Parsing, linting, architecture maps (<code>lu floorplan</code>), impact analysis, metrics, and AI agent tools need nothing extra at all. You only need GnuCOBOL 3.2+ if you want to compile and run COBOL unit tests with <code>lu mock</code>.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Does Lucille send my proprietary mainframe code to any server?</summary>
+          <p>Never. Lucille runs 100% locally with zero core runtime dependencies, zero telemetry, and no embedded AI. It is designed to run safely inside air-gapped enterprise environments.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Which languages and mainframe subsystems are supported?</summary>
+          <p>Lucille includes parsers and dependency analyzers for <strong>COBOL</strong>, <strong>z/OS JCL</strong> (including PROC expansion), <strong>PL/I</strong>, and <strong>Assembler (HLASM)</strong>, plus definitions for <strong>CICS</strong> (CSD &amp; BMS maps), <strong>DB2 DDL</strong>, and <strong>IMS</strong> (DBD/PSB).</p>
+        </details>
+        <details class="faq-item">
+          <summary>Is Lucille free to use on my company&rsquo;s codebase?</summary>
+          <p>Yes. Lucille is open source under <strong>AGPL v3.0 or later</strong>. Running <code>lu</code> locally or in CI to analyze, lint, document, or test your own codebase does <em>not</em> relicense your source code or its outputs. Commercial licenses are also available if you want to embed Lucille in a proprietary or hosted product.</p>
+        </details>
       </div>
     </section>
 
     <footer>
       <div>
-        Dual-licensed under <a href="https://github.com/samdion1994/Lucille/blob/main/LICENSE">GNU AGPL v3.0 or later</a> &middot;
-        Commercial licensing available.
+        Dual-licensed under <a href="https://github.com/samdion1994/Lucille/blob/main/LICENSE">GNU AGPL v3.0+</a> &middot; Commercial licensing available.
       </div>
-      <div>
-        <a href="https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md">Contributing</a> &middot;
-        <a href="https://github.com/samdion1994/Lucille/blob/main/SECURITY.md">Security</a> &middot;
+      <nav aria-label="Footer links">
+        <a href="./demo/">Live Floorplan Demo</a>
+        <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Full Docs</a>
+        <a href="https://github.com/samdion1994/Lucille/releases">Releases</a>
+        <a href="https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/samdion1994/Lucille/blob/main/SECURITY.md">Security</a>
         <a href="https://github.com/samdion1994/Lucille/blob/main/THIRD_PARTY_NOTICES.md">Third-Party Notices</a>
-      </div>
+      </nav>
     </footer>
-  </div>
+  </main>
+
   <script>
     (function () {
+      /* Theme Toggle */
+      const root = document.documentElement;
+      const themeBtn = document.getElementById("theme-toggle");
+      const savedTheme = localStorage.getItem("lucille-theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        root.setAttribute("data-theme", savedTheme);
+      }
+      function updateThemeIcon() {
+        const isDark = root.getAttribute("data-theme") === "dark" ||
+          (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        themeBtn.textContent = isDark ? "☀" : "☾";
+      }
+      updateThemeIcon();
+      themeBtn.addEventListener("click", () => {
+        const isDark = root.getAttribute("data-theme") === "dark" ||
+          (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        const next = isDark ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        localStorage.setItem("lucille-theme", next);
+        updateThemeIcon();
+      });
+
+      /* Clipboard Helper */
+      async function copyText(text, btn) {
+        const orig = btn.textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = "Copied!";
+        } catch {
+          btn.textContent = "Select & Ctrl+C";
+        }
+        setTimeout(() => { btn.textContent = orig; }, 1400);
+      }
+
+      /* Section 1: Interactive Goal Picker */
+      const GOALS = {
+        map: {
+          title: "Turn an unfamiliar codebase into a clickable map",
+          desc: "Instead of reading thousands of lines of COBOL and JCL by hand, let Lucille scan your repo and open an interactive browser map showing how programs, jobs, copybooks, and datasets connect.",
+          outcomes: [
+            "Visual floorplan of every program, JCL job, DB2 table, and CICS screen",
+            "Auto-generated Markdown docs with diagrams for every program",
+            "Works immediately on any folder — no GnuCOBOL or mainframe needed"
+          ],
+          cmdLabel: "Map any mainframe repo in 1 command",
+          cmd: "cd your-mainframe-repo\nlu floorplan serve",
+          primaryHref: "./demo/",
+          primaryLabel: "Try Live Floorplan Demo →",
+          secondaryHref: "https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/documentation.md",
+          secondaryLabel: "Read Walkthrough"
+        },
+        migrate: {
+          title: "Know what to migrate first, retire, or leave for last",
+          desc: "Lucille scores every program by size, cyclomatic complexity, GO TO count, and blast radius (how many jobs and programs depend on it) — plus flags orphan code nobody calls.",
+          outcomes: [
+            "Rank programs from safest isolated leaves to high-risk core screens",
+            "Spot unused programs and copybooks you can retire instead of rewriting",
+            "See exact files and datasets to mock before migrating a program"
+          ],
+          cmdLabel: "Rank programs by blast radius & find dead code",
+          cmd: "lu metrics --by blast --top 50\nlu cobol analyze unused ./cbl --jcl ./jcl",
+          primaryHref: "#migration-demo",
+          primaryLabel: "See Interactive Risk Table ↓",
+          secondaryHref: "https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/migration-candidates.md",
+          secondaryLabel: "Full Use Case"
+        },
+        test: {
+          title: "Run real COBOL unit & batch tests on your laptop",
+          desc: "Test COBOL programs without touching a mainframe, CICS, or DB2. Lucille splices simple mocks for SQL, CALLs, and files, compiles under GnuCOBOL, and records line-by-line execution traces.",
+          outcomes: [
+            "Mock DB2 queries, CICS commands, IMS, files, and missing subprograms",
+            "Run multi-job JCL batch pipelines end to end and diff output datasets",
+            "Get line coverage reports and catch regressions in CI"
+          ],
+          cmdLabel: "Initialize & run a local batch test",
+          cmd: "lu mock app init\nlu mock app run app.toml --record --trace trace",
+          primaryHref: "#e2e-demo",
+          primaryLabel: "Watch Live COBOL Trace ↓",
+          secondaryHref: "https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/mock/README.md",
+          secondaryLabel: "Testing Docs"
+        },
+        agent: {
+          title: "Give your AI coding agent exact mainframe facts",
+          desc: "AI agents struggle on large COBOL repos when they grep blindly. Run lu init once to wire Lucille's deterministic parsers and hooks into Claude Code, Copilot, Cursor, or Codex.",
+          outcomes: [
+            "Raises exact answers from 45/55 to 54/55 on 50–5,000 program repos",
+            "4× faster answers and 80% lower token cost per question",
+            "Verifies every agent edit automatically for broken references"
+          ],
+          cmdLabel: "Wire Lucille into your repo once",
+          cmd: "cd your-mainframe-repo\nlu init\n# Preview changes first with: lu init --dry-run",
+          primaryHref: "#ai-agents",
+          primaryLabel: "See Benchmark Results ↓",
+          secondaryHref: "https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/use-cases/agent-setup.md",
+          secondaryLabel: "Agent Setup Guide"
+        }
+      };
+
+      const goalTitle = document.getElementById("goal-title");
+      const goalDesc = document.getElementById("goal-desc");
+      const goalOutcomes = document.getElementById("goal-outcomes");
+      const goalActions = document.getElementById("goal-actions");
+      const goalCmdLabel = document.getElementById("goal-cmd-label");
+      const goalCmd = document.getElementById("goal-cmd");
+      const goalCopyBtn = document.getElementById("goal-copy-btn");
+
+      function renderGoal(key) {
+        const g = GOALS[key] || GOALS.map;
+        goalTitle.textContent = g.title;
+        goalDesc.textContent = g.desc;
+        goalOutcomes.innerHTML = g.outcomes.map((o) => "<li>" + o + "</li>").join("");
+        goalActions.innerHTML =
+          '<a class="btn btn-primary" href="' + g.primaryHref + '">' + g.primaryLabel + "</a>" +
+          '<a class="btn btn-secondary" href="' + g.secondaryHref + '">' + g.secondaryLabel + "</a>";
+        goalCmdLabel.textContent = g.cmdLabel;
+        goalCmd.textContent = g.cmd;
+      }
+
+      document.querySelectorAll(".goal-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          document.querySelectorAll(".goal-tab").forEach((t) => {
+            const on = t === tab;
+            t.classList.toggle("active", on);
+            t.setAttribute("aria-selected", on ? "true" : "false");
+          });
+          renderGoal(tab.dataset.goal);
+        });
+      });
+      goalCopyBtn.addEventListener("click", () => copyText(goalCmd.textContent, goalCopyBtn));
+      renderGoal("map");
+
+      /* Section 4A: Migration Candidates Demo */
+      const CANDIDATES = [
+        {
+          name: "COBSWAIT",
+          tier: "low",
+          role: "Batch utility (WAITSTEP)",
+          lines: 41,
+          complexity: "1 (0 GO TO)",
+          reach: "1 job, 0 programs",
+          risk: "31 · Low",
+          badgeCls: "low",
+          verdict: "Migrate First",
+          summaryTitle: "COBSWAIT — Ideal first migration target",
+          summaryBody: "Tiny (41 lines), zero branching complexity, writes no datasets, and nothing else depends on it. Only 1 external call (MVSWAIT) to mock.",
+          output: [
+            "$ lu metrics COBSWAIT",
+            "COBSWAIT  app/cbl/COBSWAIT.cbl  (cobol program)",
+            "COBSWAIT: COBOL batch program, 41 lines, 1 paragraphs, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.",
+            "size       41 lines (13 code), ~522 tokens to read whole; summary ~38",
+            "complexity max 1 (PROCEDURE DIVISION), total 1, 1 paragraphs, 4 statements, nesting 0, 0 GO TO, 0 ALTER",
+            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
+            "to mock    call MVSWAIT",
+            "tests      none",
+            "risk       31 low: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "CBACT02C",
+          tier: "low",
+          role: "Batch card reader (READCARD)",
+          lines: 178,
+          complexity: "5 (0 GO TO)",
+          reach: "1 job, 0 programs",
+          risk: "35 · Medium",
+          badgeCls: "low",
+          verdict: "Migrate Early",
+          summaryTitle: "CBACT02C — Clean, read-only batch leaf",
+          summaryBody: "Small (178 lines) with clean control flow (0 GO TOs), reads 1 VSAM file, and writes nothing. Great early win once you mock CARDFILE-FILE.",
+          output: [
+            "$ lu metrics CBACT02C",
+            "CBACT02C  app/cbl/CBACT02C.cbl  (cobol program)",
+            "CBACT02C: COBOL batch program, 178 lines, 6 paragraphs, complexity up to 5. Started by job READCARD. Reads AWS.M2.CARDDEMO.CARDDATA.VSAM.KSDS. 1 validation, 0 calculations. Uses 1 copybook.",
+            "size       178 lines (129 code), ~1,792 tokens to read whole; summary ~64, business rules ~20",
+            "complexity max 5 (1000-CARDFILE-GET-NEXT), total 18, 6 paragraphs, 63 statements, nesting 3, 0 GO TO, 0 ALTER",
+            "dead code  0 paragraphs nothing reaches",
+            "unused     2 fields of its own nothing names: FD-CARD-DATA (40), TWO-BYTES-LEFT (55); 0 more in its copybooks",
+            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
+            "to mock    call CEE3ABD; file CARDFILE-FILE",
+            "tests      none",
+            "risk       35 medium: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "CBCUS01C",
+          tier: "low",
+          role: "Batch customer reader (READCUST)",
+          lines: 178,
+          complexity: "5 (0 GO TO)",
+          reach: "1 job, 0 programs",
+          risk: "35 · Medium",
+          badgeCls: "low",
+          verdict: "Migrate Early",
+          summaryTitle: "CBCUS01C — Twin of CBACT02C, safe to migrate together",
+          summaryBody: "Same clean 178-line read-only pattern as CBACT02C with 0 downstream dependents and 0 datasets written.",
+          output: [
+            "$ lu metrics CBCUS01C",
+            "CBCUS01C  app/cbl/CBCUS01C.cbl  (cobol program)",
+            "CBCUS01C: COBOL batch program, 178 lines, 6 paragraphs, complexity up to 5. Started by job READCUST. Reads AWS.M2.CARDDEMO.CUSTDATA.VSAM.KSDS. 1 validation, 0 calculations. Uses 1 copybook.",
+            "size       178 lines (130 code), ~1,797 tokens to read whole; summary ~64, business rules ~20",
+            "complexity max 5 (1000-CUSTFILE-GET-NEXT), total 18, 6 paragraphs, 64 statements, nesting 3, 0 GO TO, 0 ALTER",
+            "dead code  0 paragraphs nothing reaches",
+            "unused     2 fields of its own nothing names: FD-CUST-DATA (40), TWO-BYTES-LEFT (55); 0 more in its copybooks",
+            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
+            "to mock    call CEE3ABD; file CUSTFILE-FILE",
+            "tests      none",
+            "risk       35 medium: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "CBTRN01C",
+          tier: "retire",
+          role: "Orphan program (unreferenced)",
+          lines: 494,
+          complexity: "6 (0 GO TO)",
+          reach: "0 callers, 0 jobs",
+          risk: "31 · Low",
+          badgeCls: "retire",
+          verdict: "Retire (Unused)",
+          summaryTitle: "CBTRN01C — Don't migrate dead code",
+          summaryBody: "No program calls CBTRN01C and none of the 38 JCL jobs run it. Verify with operations and retire it instead of spending weeks rewriting 494 unused lines.",
+          output: [
+            "$ lu metrics CBTRN01C",
+            "CBTRN01C  app/cbl/CBTRN01C.cbl  (cobol program)",
+            "CBTRN01C: COBOL program, 494 lines, 18 paragraphs, complexity up to 6. 2 validations, 0 calculations. Uses 6 copybooks.",
+            "reach      fan-in 0, fan-out 6; a change reaches 0 programs and 0 jobs (0 files), 0 entry points, 0 datasets written",
+            "risk       31 low: no tests",
+            "",
+            "$ lu cobol analyze unused app/cbl --copybook-path app/cpy --jcl app/jcl --format text",
+            "1 of 30 copybook(s) are COPYed by no program:",
+            "  UNUSED1Y     app/cpy/UNUSED1Y.cpy",
+            "1 of 31 program(s) have no caller among these files and no step in 38 JCL file(s) runs them:",
+            "  CBTRN01C     app/cbl/CBTRN01C.cbl"
+          ].join("\n")
+        },
+        {
+          name: "CBTRN02C",
+          tier: "defer",
+          role: "Batch transaction posting (POSTTRAN)",
+          lines: 731,
+          complexity: "6 (0 GO TO)",
+          reach: "1 job, 4 datasets written",
+          risk: "38 · Medium",
+          badgeCls: "med",
+          verdict: "Batch Core",
+          summaryTitle: "CBTRN02C — Core financial writer, add tests first",
+          summaryBody: "Writes to 4 key datasets (accounts, rejects, category balances, transactions). Wrap it in lu mock regression tests before refactoring.",
+          output: [
+            "$ lu metrics CBTRN02C",
+            "CBTRN02C  src/CBTRN02C.cbl  (cobol program)",
+            "CBTRN02C: COBOL batch program, 731 lines, 27 paragraphs, complexity up to 6. Started by job POSTTRAN. Reads ...; writes ACCTDATA, DALYREJS(+1), TCATBALF, TRANSACT. 3 validations, 3 calculations. Uses 5 copybooks.",
+            "size       731 lines (619 code), ~6,908 tokens to read whole; summary ~161, business rules ~114",
+            "complexity max 6 (PROCEDURE DIVISION), total 80, 27 paragraphs, 339 statements, nesting 4, 0 GO TO, 0 ALTER",
+            "reach      fan-in 1, fan-out 5; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 4 datasets written",
+            "to mock    call CEE3ABD; file ACCOUNT-FILE, DALYREJS-FILE, DALYTRAN-FILE, TCATBAL-FILE, TRANSACT-FILE (+1 more)",
+            "risk       38 medium: reached by 1 entry point; no tests"
+          ].join("\n")
+        },
+        {
+          name: "COACTUPC",
+          tier: "defer",
+          role: "CICS online screen (CAUP)",
+          lines: 4236,
+          complexity: "167 (66 GO TO)",
+          reach: "20 programs, 21 entry pts",
+          risk: "96 · High",
+          badgeCls: "high",
+          verdict: "Defer — Core CICS",
+          summaryTitle: "COACTUPC — Highest risk in the repo; save for last",
+          summaryBody: "4,236 lines, complexity 167, 66 GO TOs, 16 copybooks, 5 dead paragraphs, and 20 dependent programs. Tackling this first is how migrations stall.",
+          output: [
+            "$ lu metrics COACTUPC",
+            "COACTUPC  app/cbl/COACTUPC.cbl  (cobol program)",
+            "NOT READ WHOLE (partial): COPY DFHBMSCA was not expanded; its content is omitted from the parsed program (and 3 more)",
+            "COACTUPC: COBOL CICS online program, 4,236 lines, 101 paragraphs, complexity up to 167. Started by transaction CAUP. Calls COMEN01C, CSUTLDTC. Reads ACCTDAT, CUSTDAT, CXACAIX; writes ACCTDAT, CUSTDAT. 42 validations, 2 calculations. Uses 16 copybooks.",
+            "size       4,236 lines (3,368 code), ~45,415 tokens to read whole; summary ~114, business rules ~501",
+            "complexity max 167 (3300-SETUP-SCREEN-ATTRS), total 521, 101 paragraphs, 1,415 statements, nesting 3, 66 GO TO, 0 ALTER",
+            "dead code  5 paragraphs nothing reaches: 0000-MAIN-EXIT (1021), 1230-EDIT-ALPHANUM-REQD (1955), ...",
+            "reach      fan-in 2, fan-out 18; a change reaches 20 programs and 0 jobs (23 files), 21 entry points, 5 datasets written",
+            "to mock    call CSUTLDTC; cics COACTUPC, COMEN01C; cics_command ABEND, HANDLE, READ, RECEIVE, RETURN (+4 more); cics_file ACCTDAT, CUSTDAT, CXACAIX",
+            "risk       96 high: complexity 167 in 3300-SETUP-SCREEN-ATTRS; 66 GO TO; 20 programs depend on it; reached by 21 entry points; no tests"
+          ].join("\n")
+        }
+      ];
+
+      const migTbody = document.getElementById("mig-tbody");
+      const migSumTitle = document.getElementById("mig-sum-title");
+      const migSumBody = document.getElementById("mig-sum-body");
+      const migDetail = document.getElementById("mig-detail");
+      const migToggleRaw = document.getElementById("mig-toggle-raw");
+      let migFilter = "all";
+      let migSelected = "COBSWAIT";
+      let migShowRaw = true;
+
+      migToggleRaw.addEventListener("click", () => {
+        migShowRaw = !migShowRaw;
+        migDetail.classList.toggle("sc-hidden", !migShowRaw);
+        migToggleRaw.textContent = migShowRaw ? "Hide Raw CLI Output" : "Show Raw CLI Output";
+        migToggleRaw.setAttribute("aria-expanded", String(migShowRaw));
+      });
+
+      function renderMig() {
+        const rows = CANDIDATES.filter((c) => migFilter === "all" || c.tier === migFilter);
+        if (!rows.some((r) => r.name === migSelected) && rows.length) migSelected = rows[0].name;
+        migTbody.innerHTML = rows.map((c) => {
+          const sel = c.name === migSelected ? ' class="selected"' : "";
+          return (
+            "<tr" + sel + ' data-name="' + c.name + '">' +
+              '<td class="mig-prog">' + c.name + "</td>" +
+              "<td>" + c.role + "</td>" +
+              "<td>" + c.lines.toLocaleString() + " lines</td>" +
+              "<td>" + c.complexity + "</td>" +
+              "<td>" + c.reach + "</td>" +
+              "<td>" + c.risk + "</td>" +
+              '<td><span class="mig-badge ' + c.badgeCls + '">' + c.verdict + "</span></td>" +
+            "</tr>"
+          );
+        }).join("");
+
+        migTbody.querySelectorAll("tr").forEach((tr) => {
+          tr.addEventListener("click", () => {
+            migSelected = tr.dataset.name;
+            renderMig();
+          });
+        });
+
+        const cur = CANDIDATES.find((c) => c.name === migSelected);
+        if (cur) {
+          migSumTitle.textContent = cur.summaryTitle;
+          migSumBody.textContent = cur.summaryBody;
+          migDetail.textContent = cur.output;
+        }
+      }
+
+      document.querySelectorAll("#mig-filters .sc-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          migFilter = btn.dataset.filter;
+          document.querySelectorAll("#mig-filters .sc-tab").forEach((b) => b.classList.toggle("active", b === btn));
+          renderMig();
+        });
+      });
+      renderMig();
+
+      /* Section 4B: E2E Batch Trace Demo */
       const TRACE_BUNDLE = {"CUSTEXT": {"job": "NITEXT", "step": "EXTRACT", "src": ["       IDENTIFICATION DIVISION.", "       PROGRAM-ID. CUSTEXT.", "      * NITEXT step EXTRACT: copies the customers whose balance is over", "      * the limit kept in DB2 to CUSTOUT, after asking RISKCHK (a", "      * program with no source here) whether to hold each one.", "       ENVIRONMENT DIVISION.", "       INPUT-OUTPUT SECTION.", "       FILE-CONTROL.", "           SELECT CUST-IN ASSIGN TO CUSTIN", "               ORGANIZATION IS SEQUENTIAL", "               FILE STATUS IS WS-IN-STATUS.", "           SELECT CUST-OUT ASSIGN TO UT-S-CUSTOUT", "               ORGANIZATION IS SEQUENTIAL.", "       DATA DIVISION.", "       FILE SECTION.", "       FD  CUST-IN", "           RECORDING MODE IS F.", "       01  CUST-IN-REC.", "           05  CI-ID              PIC 9(5).", "           05  CI-NAME            PIC X(10).", "           05  CI-BALANCE         PIC 9(5).", "       FD  CUST-OUT", "           RECORDING MODE IS F.", "       01  CUST-OUT-REC           PIC X(20).", "       WORKING-STORAGE SECTION.", "           EXEC SQL INCLUDE SQLCA END-EXEC.", "       01  WS-IN-STATUS           PIC XX VALUE \"00\".", "       01  WS-EOF                 PIC X VALUE \"N\".", "       01  WS-LIMIT               PIC 9(5) VALUE 0.", "       01  WS-HOLD                PIC X VALUE \"N\".", "       01  WS-KEPT                PIC 9(5) VALUE 0.", "       PROCEDURE DIVISION.", "       MAIN-PARA.", "           EXEC SQL", "               SELECT LIMIT_AMT", "                 INTO :WS-LIMIT", "                 FROM CUST_LIMITS", "                WHERE REGION = 'ALL'", "           END-EXEC", "           IF SQLCODE NOT = 0", "               MOVE 16 TO RETURN-CODE", "               GOBACK", "           END-IF", "           OPEN INPUT CUST-IN", "           IF WS-IN-STATUS NOT = \"00\"", "               MOVE 12 TO RETURN-CODE", "               GOBACK", "           END-IF", "           OPEN OUTPUT CUST-OUT", "           PERFORM READ-PARA", "           PERFORM UNTIL WS-EOF = \"Y\"", "               IF CI-BALANCE > WS-LIMIT", "                   CALL \"RISKCHK\" USING BY CONTENT CI-ID", "                                         BY REFERENCE WS-HOLD", "                   IF WS-HOLD NOT = \"Y\"", "                       MOVE CUST-IN-REC TO CUST-OUT-REC", "                       WRITE CUST-OUT-REC", "                       ADD 1 TO WS-KEPT", "                   END-IF", "               END-IF", "               PERFORM READ-PARA", "           END-PERFORM", "           CLOSE CUST-IN CUST-OUT", "           IF WS-KEPT = 0", "               MOVE 4 TO RETURN-CODE", "           END-IF", "           GOBACK.", "       READ-PARA.", "           READ CUST-IN", "               AT END MOVE \"Y\" TO WS-EOF", "           END-READ."], "trace": [{"line": 33, "paragraph": "MAIN-PARA"}, {"line": 34, "statement": "EXEC", "spliced": true}, {"line": 40, "statement": "IF"}, {"line": 44, "statement": "OPEN"}, {"line": 45, "statement": "IF"}, {"line": 49, "statement": "OPEN"}, {"line": 50, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "PERFORM"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 56, "statement": "MOVE"}, {"line": 57, "statement": "WRITE"}, {"line": 58, "statement": "ADD"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 56, "statement": "MOVE"}, {"line": 57, "statement": "WRITE"}, {"line": 58, "statement": "ADD"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 51, "statement": "UNTIL"}, {"line": 52, "statement": "IF"}, {"line": 53, "statement": "CALL", "spliced": true}, {"line": 55, "statement": "IF"}, {"line": 56, "statement": "MOVE"}, {"line": 57, "statement": "WRITE"}, {"line": 58, "statement": "ADD"}, {"line": 61, "statement": "PERFORM"}, {"line": 68, "paragraph": "READ-PARA"}, {"line": 69, "statement": "READ"}, {"line": 70, "statement": "MOVE"}, {"line": 51, "statement": "UNTIL"}, {"line": 63, "statement": "CLOSE"}, {"line": 64, "statement": "IF"}, {"line": 67, "statement": "GOBACK", "spliced": true}]}, "CUSTRPT": {"job": "DAYRPT", "step": "REPORT", "src": ["       IDENTIFICATION DIVISION.", "       PROGRAM-ID. CUSTRPT.", "      * DAYRPT step REPORT: one report line per customer, then a total.", "       ENVIRONMENT DIVISION.", "       INPUT-OUTPUT SECTION.", "       FILE-CONTROL.", "           SELECT RPT-IN ASSIGN TO RPTIN.", "           SELECT RPT-OUT ASSIGN TO RPTOUT.", "       DATA DIVISION.", "       FILE SECTION.", "       FD  RPT-IN.", "       01  RPT-IN-REC.", "           05  RI-ID              PIC 9(5).", "           05  RI-NAME            PIC X(10).", "           05  RI-BALANCE         PIC 9(5).", "       FD  RPT-OUT.", "       01  RPT-LINE               PIC X(40).", "       WORKING-STORAGE SECTION.", "       01  WS-EOF                 PIC X VALUE \"N\".", "       01  WS-TOTAL               PIC 9(7) VALUE 0.", "       01  WS-DETAIL.", "           05  WD-ID              PIC 9(5).", "           05  FILLER             PIC X VALUE SPACE.", "           05  WD-NAME            PIC X(10).", "           05  FILLER             PIC X VALUE SPACE.", "           05  WD-BALANCE         PIC ZZ,ZZ9.", "           05  FILLER             PIC X(17) VALUE SPACES.", "       01  WS-TOTAL-LINE.", "           05  FILLER             PIC X(6) VALUE \"TOTAL \".", "           05  WT-TOTAL           PIC Z,ZZZ,ZZ9.", "           05  FILLER             PIC X(25) VALUE SPACES.", "       PROCEDURE DIVISION.", "       MAIN-PARA.", "           OPEN INPUT RPT-IN OUTPUT RPT-OUT", "           PERFORM UNTIL WS-EOF = \"Y\"", "               READ RPT-IN", "                   AT END MOVE \"Y\" TO WS-EOF", "                   NOT AT END PERFORM DETAIL-PARA", "               END-READ", "           END-PERFORM", "           MOVE WS-TOTAL TO WT-TOTAL", "           WRITE RPT-LINE FROM WS-TOTAL-LINE", "           CLOSE RPT-IN RPT-OUT", "           GOBACK.", "       DETAIL-PARA.", "           MOVE RI-ID TO WD-ID", "           MOVE RI-NAME TO WD-NAME", "           MOVE RI-BALANCE TO WD-BALANCE", "           ADD RI-BALANCE TO WS-TOTAL", "           WRITE RPT-LINE FROM WS-DETAIL."], "trace": [{"line": 33, "paragraph": "MAIN-PARA"}, {"line": 34, "statement": "OPEN"}, {"line": 35, "statement": "PERFORM"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 38, "statement": "PERFORM"}, {"line": 45, "paragraph": "DETAIL-PARA"}, {"line": 46, "statement": "MOVE"}, {"line": 47, "statement": "MOVE"}, {"line": 48, "statement": "MOVE"}, {"line": 49, "statement": "ADD"}, {"line": 50, "statement": "WRITE"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 38, "statement": "PERFORM"}, {"line": 45, "paragraph": "DETAIL-PARA"}, {"line": 46, "statement": "MOVE"}, {"line": 47, "statement": "MOVE"}, {"line": 48, "statement": "MOVE"}, {"line": 49, "statement": "ADD"}, {"line": 50, "statement": "WRITE"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 38, "statement": "PERFORM"}, {"line": 45, "paragraph": "DETAIL-PARA"}, {"line": 46, "statement": "MOVE"}, {"line": 47, "statement": "MOVE"}, {"line": 48, "statement": "MOVE"}, {"line": 49, "statement": "ADD"}, {"line": 50, "statement": "WRITE"}, {"line": 35, "statement": "UNTIL"}, {"line": 36, "statement": "READ"}, {"line": 37, "statement": "MOVE"}, {"line": 35, "statement": "UNTIL"}, {"line": 41, "statement": "MOVE"}, {"line": 42, "statement": "WRITE"}, {"line": 43, "statement": "CLOSE"}, {"line": 44, "statement": "GOBACK", "spliced": true}]}};
+
       const TERM_EVENTS = [[0.0, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 1: Discover batch jobs and entry points\u001b[0m\r\n"], [0.35, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu entry-points --repo .\r\n"], [1.5, "o", "batch_job         DAYRPT     CUSTRPT  (jcl/DAYRPT.jcl)\r\nbatch_job         NITEXT     CUSTEXT, VENDLOAD  (jcl/NITEXT.jcl)\r\n2 entry points: batch_job 2\r\n"], [2.2, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 2: Compile COBOL, inject DB2/CALL mocks & stubs, record outputs & trace\u001b[0m\r\n"], [2.6, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu mock app run app.toml --record --trace trace\r\n"], [4.8, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: recorded (2 jobs: 2 recorded)\r\n  job NITEXT    recorded   2/2 steps ran, 1 stubbed\r\n  job DAYRPT    recorded   4/4 steps ran\r\n  execution path: trace/path.md (2 COBOL steps traced; steps: path.json beside it)\r\n  lines that ran, on the source: trace/index.html\r\n"], [5.8, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 3: Inspect the recorded output dataset (PROD.CUST.REPORT)\u001b[0m\r\n"], [6.2, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ fold -w 40 app/expected/DAYRPT/PROD.CUST.REPORT\r\n"], [6.4, "o", "00006 ANNA          101                 \r\n00005 MIKE          500                 \r\n00002 ZOE           250                 \r\nTOTAL       851                         \r\n"], [7.4, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Step 4: Replay without --record to verify deterministic match\u001b[0m\r\n"], [7.8, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ lu mock app run app.toml\r\n"], [9.6, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: passed (2 jobs: 2 passed)\r\n  job NITEXT    passed     2/2 steps ran, 1 stubbed\r\n  job DAYRPT    passed     4/4 steps ran\r\n"], [10.6, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ \u001b[2;37m# Simulate DB2 returning limit=200 instead of 100: Lucille pinpoints the diff\u001b[0m\r\n"], [11.0, "o", "\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ sed -i 's/MOVE 100 TO WS-LIMIT/MOVE 200 TO WS-LIMIT/' app.toml && lu mock app run app.toml\r\n"], [13.0, "o", "job NITEXT (jcl/NITEXT.jcl)\r\njob DAYRPT (jcl/DAYRPT.jcl)\r\nAPP appflow: failed (2 jobs: 2 failed)\r\n  job NITEXT    failed     2/2 steps ran, 1 stubbed\r\n      dataset PROD.CUST.HIGH: differs -- expected 3 record(s), got 2\r\n  job DAYRPT    failed     4/4 steps ran\r\n      dataset PROD.CUST.REPORT: differs -- record 1 differs: expected \"00006 ANNA          101                 \", got \"00005 MIKE          500                 \"\r\n  first job that did not pass: NITEXT\r\n\u001b[1;32muser@lucille\u001b[0m:\u001b[1;34m~/appflow\u001b[0m$ "]];
       const TERM_DUR = 13.0;
 
@@ -866,6 +1943,54 @@ lu --help</code></pre>
 
       document.getElementById("sc-config-code").textContent = APP_TOML;
 
+      const BEATS = {
+        db2: { prog: "CUSTEXT", idx: 1 },
+        zoe: { prog: "CUSTEXT", idx: 20 },
+        bob: { prog: "CUSTEXT", idx: 27 },
+        total: { prog: "CUSTRPT", idx: 35 }
+      };
+
+      function narrateStep(progKey, idx) {
+        if (progKey === "CUSTEXT") {
+          if (idx === 0) return ["Starting Job 1 (NITEXT): CUSTEXT enters MAIN-PARA.", "Start"];
+          if (idx === 1) return ["DB2 Mock fired! Instead of connecting to DB2, Lucille returns WS-LIMIT = 100 and SQLCODE = 0.", "Mocked SQL"];
+          if (idx <= 5) return ["Opening input file PROD.CUST.MASTER and output file PROD.CUST.HIGH.", "File Setup"];
+          if (idx <= 8) return ["Reading customer #1: ALICE (balance 50).", "Reading"];
+          if (idx <= 11) return ["ALICE has balance 50 (not over limit 100), so she is skipped.", "Filtered Out"];
+          if (idx <= 14) return ["Reading customer #2: ZOE (balance 250).", "Reading"];
+          if (idx === 17) return ["CALL \"RISKCHK\" intercepted by mock: ZOE (ID 00002) is not held (WS-HOLD = N).", "Mocked CALL"];
+          if (idx === 20) return ["ZOE (balance 250) passes both checks and is written to PROD.CUST.HIGH!", "Record Kept"];
+          if (idx <= 21) return ["Keeping ZOE (balance 250) and incrementing the kept-record counter.", "Processing"];
+          if (idx <= 24) return ["Reading customer #3: BOB (balance 120).", "Reading"];
+          if (idx === 27) return ["CALL \"RISKCHK\" intercepted by mock: BOB (ID 00003) is put on hold (WS-HOLD = Y)!", "Mocked CALL"];
+          if (idx === 28) return ["Because RISKCHK returned WS-HOLD = Y, BOB is skipped and not written.", "Held by Mock"];
+          if (idx <= 31) return ["Reading customer #4: CAROL (balance 99).", "Reading"];
+          if (idx <= 33) return ["CAROL has balance 99 (under limit 100), so she is skipped.", "Filtered Out"];
+          if (idx <= 36) return ["Reading customer #5: MIKE (balance 500).", "Reading"];
+          if (idx === 39) return ["CALL \"RISKCHK\" intercepted by mock: MIKE (ID 00005) is cleared (WS-HOLD = N).", "Mocked CALL"];
+          if (idx === 42) return ["MIKE (balance 500) is written to PROD.CUST.HIGH!", "Record Kept"];
+          if (idx <= 43) return ["Keeping MIKE (balance 500) and incrementing the kept-record counter.", "Processing"];
+          if (idx <= 46) return ["Reading customer #6: ANNA (balance 101).", "Reading"];
+          if (idx === 49) return ["CALL \"RISKCHK\" intercepted by mock: ANNA (ID 00006) is cleared (WS-HOLD = N).", "Mocked CALL"];
+          if (idx === 52) return ["ANNA (balance 101) is written to PROD.CUST.HIGH! (3 customers kept total)", "Record Kept"];
+          if (idx <= 53) return ["Keeping ANNA (balance 101) and incrementing the kept-record counter.", "Processing"];
+          if (idx <= 58) return ["Reached end of input file (EOF). Exiting main loop.", "EOF"];
+          return ["Closing files and finishing Job 1 with return code 0.", "Job 1 Done"];
+        } else {
+          if (idx === 0) return ["Starting Job 2 (DAYRPT): CUSTRPT reads the 3 kept records already sorted by name.", "Start"];
+          if (idx <= 3) return ["Opening sorted input &&SORTED and report output PROD.CUST.REPORT.", "File Setup"];
+          if (idx <= 10) return ["Formatting detail line for ANNA (balance 101) and adding to running total.", "Formatting"];
+          if (idx === 11) return ["Wrote report line #1: 00006 ANNA 101 (running total = 101).", "Line Written"];
+          if (idx <= 19) return ["Formatting detail line for MIKE (balance 500) and adding to running total.", "Formatting"];
+          if (idx === 20) return ["Wrote report line #2: 00005 MIKE 500 (running total = 601).", "Line Written"];
+          if (idx <= 28) return ["Formatting detail line for ZOE (balance 250) and adding to running total.", "Formatting"];
+          if (idx === 29) return ["Wrote report line #3: 00002 ZOE 250 (running total = 851).", "Line Written"];
+          if (idx <= 34) return ["Reached end of sorted input. Preparing the summary total line.", "EOF"];
+          if (idx === 35) return ["Wrote final summary line: TOTAL 851 to PROD.CUST.REPORT!", "Total Written"];
+          return ["Closing files and finishing Job 2 with return code 0.", "Job 2 Done"];
+        }
+      }
+
       let activeProg = "CUSTEXT";
       let stackIdx = 0;
       let stackTimer = null;
@@ -881,7 +2006,10 @@ lu --help</code></pre>
 
       const framesEl = document.getElementById("sc-frames");
       const sourceEl = document.getElementById("sc-source");
+      const sourceTitleEl = document.getElementById("sc-source-title");
       const logEl = document.getElementById("sc-log");
+      const narTextEl = document.getElementById("sc-narration-text");
+      const narTagEl = document.getElementById("sc-narration-tag");
       const stackScrub = document.getElementById("sc-stack-scrub");
       const stackReadout = document.getElementById("sc-stack-readout");
       const stackPlayBtn = document.getElementById("sc-stack-play");
@@ -909,7 +2037,7 @@ lu --help</code></pre>
       function computeFrames(progKey, idx) {
         const data = TRACE_BUNDLE[progKey];
         const trace = data.trace;
-        const frames = ["APP: appflow", "JOB: " + data.job, "STEP: " + data.step + " (" + progKey + ")"];
+        const frames = ["JOB: " + data.job, "PROGRAM: " + progKey];
         let curPara = null, caller = null;
         for (let i = 0; i <= idx; i++) {
           const ev = trace[i];
@@ -924,59 +2052,13 @@ lu --help</code></pre>
         if (curPara) frames.push("PARA: " + curPara);
         const cur = trace[idx];
         if (cur.spliced) {
-          if (cur.statement === "EXEC") frames.push('MOCK: SQL "SELECT" (CUST_LIMITS)');
+          if (cur.statement === "EXEC") frames.push('MOCK: SQL "SELECT"');
           else if (cur.statement === "CALL") frames.push('MOCK: CALL "RISKCHK"');
           else if (cur.statement === "GOBACK") frames.push("RETURN: GOBACK (RC=0)");
         } else if (cur.statement) {
           frames.push("STMT: " + cur.statement + " (L" + cur.line + ")");
         }
         return frames;
-      }
-
-      function renderStack(idx) {
-        const data = TRACE_BUNDLE[activeProg];
-        const trace = data.trace;
-        stackIdx = Math.max(0, Math.min(idx, trace.length - 1));
-        stackScrub.max = trace.length - 1;
-        stackScrub.value = stackIdx;
-        stackReadout.textContent = "Step " + (stackIdx + 1) + " / " + trace.length;
-
-        const frames = computeFrames(activeProg, stackIdx);
-        framesEl.innerHTML = frames.map((f, i) => {
-          const cls = f.startsWith("MOCK:") ? "sc-frame mock" : (i === frames.length - 1 ? "sc-frame cur" : "sc-frame");
-          return (i > 0 ? '<span style="color:var(--muted)">&rsaquo;</span>' : '') + '<span class="' + cls + '">' + f + '</span>';
-        }).join("");
-
-        const hits = {};
-        for (let i = 0; i <= stackIdx; i++) hits[trace[i].line] = (hits[trace[i].line] || 0) + 1;
-        const activeLine = trace[stackIdx].line;
-        const isMock = Boolean(trace[stackIdx].spliced);
-
-        let activeEl = null;
-        sourceEl.innerHTML = "";
-        data.src.forEach((txt, i) => {
-          const ln = i + 1;
-          const cnt = hits[ln] || 0;
-          const row = document.createElement("div");
-          row.className = "sc-line" + (ln === activeLine ? (isMock ? " mock-active" : " active") : (cnt ? " hit" : ""));
-          const esc = txt.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-          row.innerHTML = '<span class="sc-ln">' + ln + '</span><span class="sc-cnt">' + (cnt ? cnt + "x" : "") + '</span><span>' + esc + '</span>';
-          sourceEl.appendChild(row);
-          if (ln === activeLine) activeEl = row;
-        });
-        if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
-
-        logEl.innerHTML = "";
-        for (let i = 0; i <= stackIdx; i++) {
-          const ev = trace[i];
-          const item = document.createElement("div");
-          item.className = "sc-log-item" + (i === stackIdx ? " cur" : (ev.spliced ? " mock" : ""));
-          const label = ev.paragraph ? "ENTER " + ev.paragraph : (ev.spliced ? ev.statement + " [SPLICED MOCK]" : ev.statement);
-          item.textContent = "#" + String(i + 1).padStart(2, "0") + " L" + String(ev.line).padStart(2, "0") + " " + label;
-          logEl.appendChild(item);
-        }
-        logEl.scrollTop = logEl.scrollHeight;
-        renderDatasetState(activeProg, stackIdx);
       }
 
       const DATASET_TIMELINE = {
@@ -1027,30 +2109,30 @@ lu --help</code></pre>
         const curRow = reads === 0 ? -1 : (eof ? cfg.inRows.length : reads - 1);
         const status = idx < cfg.openAt ? "CLOSED" : (idx >= cfg.closeAt ? "CLOSED" : (eof ? "AT END (EOF)" : "OPEN"));
 
-        let html = '<div class="sc-watch"><div class="sc-watch-k">' + cfg.inName + ' · <strong>' + status + '</strong></div>';
+        let html = '<div class="sc-watch"><div class="sc-watch-k">' + cfg.inName + " · <strong>" + status + "</strong></div>";
         cfg.inRows.forEach((r, i) => {
           const isCur = i === curRow;
           const done = i < curRow;
           const marker = isCur ? "&rsaquo; " : (done ? "&check; " : "&nbsp; ");
           const style = isCur
             ? "color:var(--accent);font-weight:700;background:var(--accent-soft);border-radius:4px;padding:1px 4px;"
-            : (done ? "opacity:0.6;padding:1px 4px;" : "padding:1px 4px;");
+            : (done ? "opacity:0.58;padding:1px 4px;" : "padding:1px 4px;");
           html += '<div style="' + style + '">' + marker + r + "</div>";
         });
         if (eof) html += '<div style="color:var(--accent);font-weight:700;padding:1px 4px;">&rsaquo; [EOF]</div>';
         html += "</div>";
 
         if (cfg.limitAt >= 0) {
-          const lim = idx >= cfg.limitAt ? "00100 (from DB2 mock)" : "00000 (unread)";
-          html += '<div class="sc-watch"><div class="sc-watch-k">WS-LIMIT</div><div class="sc-watch-v">' + lim + "</div></div>";
+          const lim = idx >= cfg.limitAt ? "00100 (from DB2 mock)" : "00000 (not queried yet)";
+          html += '<div class="sc-watch"><div class="sc-watch-k">WS-LIMIT (DB2 Mock)</div><div class="sc-watch-v">' + lim + "</div></div>";
         }
 
         const outRows = cfg.writes.filter((w) => idx >= w.at);
         html += '<div class="sc-watch"><div class="sc-watch-k">' + cfg.outName + " (" + outRows.length + " written)</div>";
         if (!outRows.length) {
-          html += '<div style="color:var(--muted);padding:2px 4px;">(empty)</div>';
+          html += '<div style="color:var(--muted);padding:2px 4px;">(nothing written yet)</div>';
         } else {
-          outRows.forEach((w, i) => {
+          outRows.forEach((w) => {
             const fresh = idx === w.at;
             const style = fresh ? "color:var(--accent);font-weight:700;background:var(--accent-soft);border-radius:4px;padding:1px 4px;" : "padding:1px 4px;";
             html += '<div style="' + style + '">' + (fresh ? "+ " : "  ") + w.row + "</div>";
@@ -1058,6 +2140,69 @@ lu --help</code></pre>
         }
         html += "</div>";
         dsEl.innerHTML = html;
+      }
+
+      function renderStack(idx) {
+        const data = TRACE_BUNDLE[activeProg];
+        const trace = data.trace;
+        stackIdx = Math.max(0, Math.min(idx, trace.length - 1));
+        stackScrub.max = trace.length - 1;
+        stackScrub.value = stackIdx;
+        stackReadout.textContent = "Step " + (stackIdx + 1) + " / " + trace.length;
+        sourceTitleEl.textContent = "COBOL Source (" + activeProg + ".cbl)";
+
+        const [narText, narTag] = narrateStep(activeProg, stackIdx);
+        narTextEl.textContent = narText;
+        narTagEl.textContent = narTag;
+
+        document.querySelectorAll(".sc-beat-btn").forEach((b) => {
+          const target = BEATS[b.dataset.beat];
+          b.classList.toggle("active", target && target.prog === activeProg && target.idx === stackIdx);
+        });
+
+        const frames = computeFrames(activeProg, stackIdx);
+        framesEl.innerHTML = frames.map((f, i) => {
+          const cls = f.startsWith("MOCK:") ? "sc-frame mock" : (i === frames.length - 1 ? "sc-frame cur" : "sc-frame");
+          return (i > 0 ? '<span style="color:var(--muted)">&rsaquo;</span>' : "") + '<span class="' + cls + '">' + f + "</span>";
+        }).join("");
+
+        const hits = {};
+        for (let i = 0; i <= stackIdx; i++) hits[trace[i].line] = (hits[trace[i].line] || 0) + 1;
+        const activeLine = trace[stackIdx].line;
+        const isMock = Boolean(trace[stackIdx].spliced);
+
+        let activeEl = null;
+        sourceEl.innerHTML = "";
+        data.src.forEach((txt, i) => {
+          const ln = i + 1;
+          const cnt = hits[ln] || 0;
+          const row = document.createElement("div");
+          row.className = "sc-line" + (ln === activeLine ? (isMock ? " mock-active" : " active") : (cnt ? " hit" : ""));
+          const esc = txt.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          row.innerHTML = '<span class="sc-ln">' + ln + '</span><span class="sc-cnt">' + (cnt ? cnt + "x" : "") + "</span><span>" + esc + "</span>";
+          sourceEl.appendChild(row);
+          if (ln === activeLine) activeEl = row;
+        });
+        if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+
+        logEl.innerHTML = "";
+        for (let i = 0; i <= stackIdx; i++) {
+          const ev = trace[i];
+          const item = document.createElement("div");
+          item.className = "sc-log-item" + (i === stackIdx ? " cur" : (ev.spliced ? " mock" : ""));
+          const label = ev.paragraph ? "ENTER " + ev.paragraph : (ev.spliced ? ev.statement + " [MOCK]" : ev.statement);
+          item.textContent = "#" + String(i + 1).padStart(2, "0") + " L" + String(ev.line).padStart(2, "0") + " " + label;
+          logEl.appendChild(item);
+        }
+        logEl.scrollTop = logEl.scrollHeight;
+        renderDatasetState(activeProg, stackIdx);
+      }
+
+      function selectProg(progKey, idx) {
+        activeProg = progKey;
+        btnCustext.classList.toggle("primary", progKey === "CUSTEXT");
+        btnCustrpt.classList.toggle("primary", progKey === "CUSTRPT");
+        renderStack(idx);
       }
 
       function stopStack() {
@@ -1070,23 +2215,27 @@ lu --help</code></pre>
         stackTimer = setInterval(() => {
           if (stackIdx >= TRACE_BUNDLE[activeProg].trace.length - 1) renderStack(0);
           else renderStack(stackIdx + 1);
-        }, 550);
+        }, 650);
       }
 
       stackPlayBtn.addEventListener("click", () => (stackTimer ? stopStack() : playStack()));
       document.getElementById("sc-stack-prev").addEventListener("click", () => { stopStack(); renderStack(stackIdx - 1); });
       document.getElementById("sc-stack-next").addEventListener("click", () => { stopStack(); renderStack(stackIdx + 1); });
       stackScrub.addEventListener("input", () => { stopStack(); renderStack(Number(stackScrub.value)); });
-      btnCustext.addEventListener("click", () => {
-        activeProg = "CUSTEXT"; btnCustext.classList.add("primary"); btnCustrpt.classList.remove("primary");
-        renderStack(0);
-      });
-      btnCustrpt.addEventListener("click", () => {
-        activeProg = "CUSTRPT"; btnCustrpt.classList.add("primary"); btnCustext.classList.remove("primary");
-        renderStack(0);
+      btnCustext.addEventListener("click", () => { stopStack(); selectProg("CUSTEXT", 0); });
+      btnCustrpt.addEventListener("click", () => { stopStack(); selectProg("CUSTRPT", 0); });
+
+      document.querySelectorAll(".sc-beat-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const target = BEATS[b.dataset.beat];
+          if (!target) return;
+          stopStack();
+          setMode("stack");
+          selectProg(target.prog, target.idx);
+        });
       });
 
-      // Recorded Terminal Player
+      /* Recorded Terminal Player */
       const termEl = document.getElementById("sc-term");
       const termScrub = document.getElementById("sc-term-scrub");
       const termReadout = document.getElementById("sc-term-readout");
@@ -1156,228 +2305,48 @@ lu --help</code></pre>
         });
       });
 
-      renderStack(0);
+      // Start trace on Step 1 (DB2 Mocked) so newcomers immediately see something meaningful
+      selectProg("CUSTEXT", 1);
       renderTerm(0);
 
-      const INSTALL_CMDS = {
-        install: 'uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"\nlu --help',
-        carddemo: 'git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo\ncd aws-mainframe-modernization-carddemo\nlu floorplan serve',
-        agent: 'cd your-mainframe-repo\nlu init\n# Writes AGENTS.md / CLAUDE.md + deterministic hooks'
+      /* Section 6: Quick Start Tabs */
+      const INSTALL_TABS = {
+        install: {
+          code: 'uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"\nlu --help',
+          hint: "No Python? Grab a single-file binary for Linux, macOS, or Windows from GitHub Releases."
+        },
+        carddemo: {
+          code: "git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo\ncd aws-mainframe-modernization-carddemo\nlu floorplan serve",
+          hint: "Opens an interactive browser map of AWS CardDemo's 31 programs, 38 JCL jobs, datasets, and CICS screens."
+        },
+        agent: {
+          code: "cd your-mainframe-repo\nlu init\n# Preview first without modifying files: lu init --dry-run",
+          hint: "Writes AGENTS.md / CLAUDE.md command tables and deterministic hooks for Claude Code, Copilot, Cursor, and Codex."
+        },
+        gnucobol: {
+          code: "# macOS:\nbrew install gnucobol\n\n# Verify Lucille can find GnuCOBOL 3.2+:\nlu mock setup --check",
+          hint: "Optional — only needed for compiling and running COBOL unit tests (lu mock). Windows & Linux instructions are in the docs."
+        }
       };
+
       const installCode = document.getElementById("install-code");
-      const copyBtn = document.getElementById("copy-install-btn");
+      const installHint = document.getElementById("install-hint");
+      const copyInstallBtn = document.getElementById("copy-install-btn");
+
+      function renderInstall(key) {
+        const item = INSTALL_TABS[key] || INSTALL_TABS.install;
+        installCode.textContent = item.code;
+        installHint.textContent = item.hint;
+      }
+
       document.querySelectorAll(".install-tab").forEach((tab) => {
         tab.addEventListener("click", () => {
           document.querySelectorAll(".install-tab").forEach((t) => t.classList.toggle("active", t === tab));
-          installCode.textContent = INSTALL_CMDS[tab.dataset.cmd] || INSTALL_CMDS.install;
+          renderInstall(tab.dataset.cmd);
         });
       });
-      copyBtn.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(installCode.textContent);
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
-        } catch {
-          copyBtn.textContent = "Select & Ctrl+C";
-          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
-        }
-      });
-    })();
-
-    (function () {
-      const CANDIDATES = [
-        {
-          name: "COBSWAIT",
-          tier: "low",
-          role: "Batch utility (WAITSTEP)",
-          lines: 41,
-          complexity: "1 (0 GO TO)",
-          reach: "1 job, 0 progs",
-          writes: "0 datasets",
-          risk: "31 low",
-          badgeCls: "low",
-          verdict: "Migrate First",
-          output: [
-            "$ lu metrics COBSWAIT",
-            "COBSWAIT  app/cbl/COBSWAIT.cbl  (cobol program)",
-            "COBSWAIT: COBOL batch program, 41 lines, 1 paragraphs, complexity up to 1. Started by job WAITSTEP. Calls MVSWAIT.",
-            "size       41 lines (13 code), ~522 tokens to read whole; summary ~38",
-            "complexity max 1 (PROCEDURE DIVISION), total 1, 1 paragraphs, 4 statements, nesting 0, 0 GO TO, 0 ALTER",
-            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
-            "to mock    call MVSWAIT",
-            "tests      none",
-            "risk       31 low: reached by 1 entry point; no tests"
-          ].join("\n")
-        },
-        {
-          name: "CBACT02C",
-          tier: "low",
-          role: "Batch reader (READCARD)",
-          lines: 178,
-          complexity: "5 (0 GO TO)",
-          reach: "1 job, 0 progs",
-          writes: "0 datasets",
-          risk: "35 medium",
-          badgeCls: "low",
-          verdict: "Migrate Early",
-          output: [
-            "$ lu metrics CBACT02C",
-            "CBACT02C  app/cbl/CBACT02C.cbl  (cobol program)",
-            "CBACT02C: COBOL batch program, 178 lines, 6 paragraphs, complexity up to 5. Started by job READCARD. Reads AWS.M2.CARDDEMO.CARDDATA.VSAM.KSDS. 1 validation, 0 calculations. Uses 1 copybook.",
-            "size       178 lines (129 code), ~1,792 tokens to read whole; summary ~64, business rules ~20",
-            "complexity max 5 (1000-CARDFILE-GET-NEXT), total 18, 6 paragraphs, 63 statements, nesting 3, 0 GO TO, 0 ALTER",
-            "dead code  0 paragraphs nothing reaches",
-            "unused     2 fields of its own nothing names: FD-CARD-DATA (40), TWO-BYTES-LEFT (55); 0 more in its copybooks",
-            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
-            "to mock    call CEE3ABD; file CARDFILE-FILE",
-            "tests      none",
-            "risk       35 medium: reached by 1 entry point; no tests"
-          ].join("\n")
-        },
-        {
-          name: "CBCUS01C",
-          tier: "low",
-          role: "Batch reader (READCUST)",
-          lines: 178,
-          complexity: "5 (0 GO TO)",
-          reach: "1 job, 0 progs",
-          writes: "0 datasets",
-          risk: "35 medium",
-          badgeCls: "low",
-          verdict: "Migrate Early",
-          output: [
-            "$ lu metrics CBCUS01C",
-            "CBCUS01C  app/cbl/CBCUS01C.cbl  (cobol program)",
-            "CBCUS01C: COBOL batch program, 178 lines, 6 paragraphs, complexity up to 5. Started by job READCUST. Reads AWS.M2.CARDDEMO.CUSTDATA.VSAM.KSDS. 1 validation, 0 calculations. Uses 1 copybook.",
-            "size       178 lines (130 code), ~1,797 tokens to read whole; summary ~64, business rules ~20",
-            "complexity max 5 (1000-CUSTFILE-GET-NEXT), total 18, 6 paragraphs, 64 statements, nesting 3, 0 GO TO, 0 ALTER",
-            "dead code  0 paragraphs nothing reaches",
-            "unused     2 fields of its own nothing names: FD-CUST-DATA (40), TWO-BYTES-LEFT (55); 0 more in its copybooks",
-            "reach      fan-in 1, fan-out 1; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 0 datasets written",
-            "to mock    call CEE3ABD; file CUSTFILE-FILE",
-            "tests      none",
-            "risk       35 medium: reached by 1 entry point; no tests"
-          ].join("\n")
-        },
-        {
-          name: "CBTRN01C",
-          tier: "retire",
-          role: "Orphan program",
-          lines: 494,
-          complexity: "6 (0 GO TO)",
-          reach: "0 callers, 0 jobs",
-          writes: "0 datasets",
-          risk: "31 low",
-          badgeCls: "retire",
-          verdict: "Retire (Unused)",
-          output: [
-            "$ lu metrics CBTRN01C",
-            "CBTRN01C  app/cbl/CBTRN01C.cbl  (cobol program)",
-            "CBTRN01C: COBOL program, 494 lines, 18 paragraphs, complexity up to 6. 2 validations, 0 calculations. Uses 6 copybooks.",
-            "reach      fan-in 0, fan-out 6; a change reaches 0 programs and 0 jobs (0 files), 0 entry points, 0 datasets written",
-            "risk       31 low: no tests",
-            "",
-            "$ lu cobol analyze unused app/cbl --copybook-path app/cpy --jcl app/jcl --format text",
-            "1 of 30 copybook(s) are COPYed by no program:",
-            "  UNUSED1Y     app/cpy/UNUSED1Y.cpy",
-            "1 of 31 program(s) have no caller among these files and no step in 38 JCL file(s) runs them:",
-            "  CBTRN01C     app/cbl/CBTRN01C.cbl"
-          ].join("\n")
-        },
-        {
-          name: "CBTRN02C",
-          tier: "defer",
-          role: "Batch posting (POSTTRAN)",
-          lines: 731,
-          complexity: "6 (0 GO TO)",
-          reach: "1 job, 0 progs",
-          writes: "4 datasets",
-          risk: "38 medium",
-          badgeCls: "med",
-          verdict: "Batch Core",
-          output: [
-            "$ lu metrics CBTRN02C",
-            "CBTRN02C  src/CBTRN02C.cbl  (cobol program)",
-            "CBTRN02C: COBOL batch program, 731 lines, 27 paragraphs, complexity up to 6. Started by job POSTTRAN. Reads ...; writes ACCTDATA, DALYREJS(+1), TCATBALF, TRANSACT. 3 validations, 3 calculations. Uses 5 copybooks.",
-            "size       731 lines (619 code), ~6,908 tokens to read whole; summary ~161, business rules ~114",
-            "complexity max 6 (PROCEDURE DIVISION), total 80, 27 paragraphs, 339 statements, nesting 4, 0 GO TO, 0 ALTER",
-            "reach      fan-in 1, fan-out 5; a change reaches 0 programs and 1 jobs (1 files), 1 entry points, 4 datasets written",
-            "to mock    call CEE3ABD; file ACCOUNT-FILE, DALYREJS-FILE, DALYTRAN-FILE, TCATBAL-FILE, TRANSACT-FILE (+1 more)",
-            "risk       38 medium: reached by 1 entry point; no tests"
-          ].join("\n")
-        },
-        {
-          name: "COACTUPC",
-          tier: "defer",
-          role: "CICS online (CAUP)",
-          lines: 4236,
-          complexity: "167 (66 GO TO)",
-          reach: "20 progs, 21 entry pts",
-          writes: "5 datasets",
-          risk: "96 high",
-          badgeCls: "high",
-          verdict: "Defer — Core CICS",
-          output: [
-            "$ lu metrics COACTUPC",
-            "COACTUPC  app/cbl/COACTUPC.cbl  (cobol program)",
-            "NOT READ WHOLE (partial): COPY DFHBMSCA was not expanded; its content is omitted from the parsed program (and 3 more)",
-            "COACTUPC: COBOL CICS online program, 4,236 lines, 101 paragraphs, complexity up to 167. Started by transaction CAUP. Calls COMEN01C, CSUTLDTC. Reads ACCTDAT, CUSTDAT, CXACAIX; writes ACCTDAT, CUSTDAT. 42 validations, 2 calculations. Uses 16 copybooks.",
-            "size       4,236 lines (3,368 code), ~45,415 tokens to read whole; summary ~114, business rules ~501",
-            "complexity max 167 (3300-SETUP-SCREEN-ATTRS), total 521, 101 paragraphs, 1,415 statements, nesting 3, 66 GO TO, 0 ALTER",
-            "dead code  5 paragraphs nothing reaches: 0000-MAIN-EXIT (1021), 1230-EDIT-ALPHANUM-REQD (1955), ...",
-            "reach      fan-in 2, fan-out 18; a change reaches 20 programs and 0 jobs (23 files), 21 entry points, 5 datasets written",
-            "to mock    call CSUTLDTC; cics COACTUPC, COMEN01C; cics_command ABEND, HANDLE, READ, RECEIVE, RETURN (+4 more); cics_file ACCTDAT, CUSTDAT, CXACAIX",
-            "risk       96 high: complexity 167 in 3300-SETUP-SCREEN-ATTRS; 66 GO TO; 20 programs depend on it; reached by 21 entry points; no tests"
-          ].join("\n")
-        }
-      ];
-
-      const tbody = document.getElementById("mig-tbody");
-      const detail = document.getElementById("mig-detail");
-      let activeFilter = "all";
-      let selectedName = "COBSWAIT";
-
-      function renderMig() {
-        const rows = CANDIDATES.filter((c) => activeFilter === "all" || c.tier === activeFilter);
-        if (!rows.some((r) => r.name === selectedName) && rows.length) {
-          selectedName = rows[0].name;
-        }
-        tbody.innerHTML = rows.map((c) => {
-          const sel = c.name === selectedName ? ' class="selected"' : "";
-          return (
-            "<tr" + sel + ' data-name="' + c.name + '">' +
-              '<td class="mig-prog">' + c.name + "</td>" +
-              "<td>" + c.role + "</td>" +
-              "<td>" + c.lines.toLocaleString() + "</td>" +
-              "<td>" + c.complexity + "</td>" +
-              "<td>" + c.reach + "</td>" +
-              "<td>" + c.writes + "</td>" +
-              "<td>" + c.risk + "</td>" +
-              '<td><span class="mig-badge ' + c.badgeCls + '">' + c.verdict + "</span></td>" +
-            "</tr>"
-          );
-        }).join("");
-
-        tbody.querySelectorAll("tr").forEach((tr) => {
-          tr.addEventListener("click", () => {
-            selectedName = tr.dataset.name;
-            renderMig();
-          });
-        });
-
-        const cur = CANDIDATES.find((c) => c.name === selectedName);
-        detail.textContent = cur ? cur.output : "";
-      }
-
-      document.querySelectorAll("#mig-filters .sc-tab").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          activeFilter = btn.dataset.filter;
-          document.querySelectorAll("#mig-filters .sc-tab").forEach((b) => b.classList.toggle("active", b === btn));
-          renderMig();
-        });
-      });
-
-      renderMig();
+      copyInstallBtn.addEventListener("click", () => copyText(installCode.textContent, copyInstallBtn));
+      renderInstall("install");
     })();
   </script>
 </body>
