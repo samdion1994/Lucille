@@ -376,7 +376,11 @@ def _skipped(path: Path, root: Path, skip: list[Path]) -> bool:
         parts = path.relative_to(root).parts
     except ValueError:
         parts = path.parts
-    if any(part in _SKIP_DIRS or part.startswith(".") for part in parts[:-1]):
+    dirs = parts if path.is_dir() else parts[:-1]
+    if any(
+        part not in (".", "..") and (part in _SKIP_DIRS or part.startswith("."))
+        for part in dirs
+    ):
         return True
     resolved = path.resolve()
     return any(resolved.is_relative_to(s) for s in skip)

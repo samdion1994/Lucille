@@ -472,7 +472,7 @@ def _stored_graph_parts(
     explicit_cache = getattr(args, "cache_dir", None)
     if explicit_cache is not None and not os.path.isdir(explicit_cache):
         return {}
-    loader = _STORED_GRAPH_PARTS_LOADER
+    loader = getattr(args, "_stored_graph_parts", None) or _STORED_GRAPH_PARTS_LOADER
     if loader is None:
         return {}
     cache_dir = Path(explicit_cache) if explicit_cache else None

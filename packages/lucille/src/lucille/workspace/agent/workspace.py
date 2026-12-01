@@ -551,8 +551,16 @@ class Workspace:
         #: Resolved files of a directory with given suffixes, by directory
         #: stamp: a walk resolves only what changed since the last one (#57).
         self._listing: dict[tuple[str, frozenset[str]], tuple[Stamp, list[Path]]] = {}
-        #: Cached root-relative display paths to avoid repeated Path.resolve() syscalls.
-        self._display_cache: dict[str, str] = {}
+        #: Cached root-relative display paths keyed by path with (lstat, stat) sig.
+        self._display_cache: dict[
+            str,
+            tuple[
+                tuple[
+                    tuple[int, int, int, int] | None, tuple[int, int, int, int] | None
+                ],
+                str,
+            ],
+        ] = {}
         if config is not None:
             self._use_config(config)
         else:
@@ -754,21 +762,52 @@ class Workspace:
             raise ToolError(f"{directory} is not a folder under the root")
         return resolved
 
+    @staticmethod
+    def _path_sig(
+        path: str | Path,
+    ) -> tuple[tuple[int, int, int, int] | None, tuple[int, int, int, int] | None]:
+        try:
+            lst = os.lstat(path)
+            lsig: tuple[int, int, int, int] | None = (
+                lst.st_dev,
+                lst.st_ino,
+                lst.st_mtime_ns,
+                lst.st_ctime_ns,
+            )
+        except OSError:
+            lsig = None
+        try:
+            st = os.stat(path)
+            ssig: tuple[int, int, int, int] | None = (
+                st.st_dev,
+                st.st_ino,
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+            )
+        except OSError:
+            ssig = None
+        return lsig, ssig
+
     def display(self, path: str | Path) -> str:
         """*path* as a client should cite it: root-relative when it can be."""
         key = str(path)
+        sig = self._path_sig(path)
         cached = self._display_cache.get(key)
-        if cached is not None:
-            return cached
+        if cached is not None and cached[0] == sig and sig != (None, None):
+            return cached[1]
         try:
             resolved = Path(path).resolve()
         except (OSError, RuntimeError):
+            self._display_cache.pop(key, None)
             return key
         try:
             result = resolved.relative_to(self.root).as_posix()
         except ValueError:
             result = resolved.as_posix()
-        self._display_cache[key] = result
+        if sig != (None, None):
+            self._display_cache[key] = (sig, result)
+        else:
+            self._display_cache.pop(key, None)
         return result
 
     @staticmethod

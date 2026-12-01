@@ -75,6 +75,7 @@ class AppDiff:
     jobs_total: int = 0
     #: no job runs, copies or names a changed member: nothing was run
     unreached: bool = False
+    generated_inputs: list[str] = field(default_factory=list)
     problem: str | None = None
     report: dict[str, Any] | None = None
 
@@ -90,6 +91,7 @@ class AppDiff:
             "order": self.order,
             "jobs_total": self.jobs_total or len(self.order),
             "unreached": self.unreached,
+            "generated_inputs": self.generated_inputs,
             "problem": self.problem,
         }
 
@@ -382,14 +384,25 @@ def _copytree_linked(
         {".git", "app", "inputs", "data", "expected", "probes"}
     ),
     copy_paths: frozenset[Path] = frozenset(),
+    copy_subtrees: tuple[Path, ...] = (),
 ) -> None:
     """Copy *src_root* to *dst_root*, hardlinking immutable source files."""
+    resolved_subtrees = tuple(p.resolve() for p in copy_subtrees)
 
     def _copy(src: str, dst: str) -> None:
         src_path = Path(src)
         if src_path in copy_paths or src_path.name == "app.toml":
             shutil.copy2(src, dst)
             return
+        if resolved_subtrees:
+            try:
+                resolved_src = src_path.resolve()
+                if any(resolved_src.is_relative_to(sub) for sub in resolved_subtrees):
+                    shutil.copy2(src, dst)
+                    return
+            except OSError:
+                shutil.copy2(src, dst)
+                return
         try:
             rel_parts = src_path.relative_to(src_root).parts
         except ValueError:
@@ -403,6 +416,18 @@ def _copytree_linked(
             shutil.copy2(src, dst)
 
     shutil.copytree(src_root, dst_root, symlinks=True, copy_function=_copy)
+
+
+def _app_subtrees(app_toml: Path) -> tuple[Path, ...]:
+    from lucille.mock.jobstream.app import load_app_toml
+
+    if not app_toml.is_file():
+        return ()
+    mapped = load_app_toml(app_toml)
+    return (
+        mapped.resolve(mapped.inputs_dir),
+        mapped.resolve(mapped.expected_dir),
+    )
 
 
 def _map_new_tree(
@@ -419,7 +444,10 @@ def _map_new_tree(
     from lucille.mock.jobstream.app_reach import reached_jobs
 
     result, new_root = run.result, run.new_root
-    _copytree_linked(run.top, run.new_top)
+    subtrees = _app_subtrees(result.root / "app.toml")
+    if inputs is not None:
+        subtrees = (*subtrees, Path(_inputs_folder(result.root, inputs)))
+    _copytree_linked(run.top, run.new_top, copy_subtrees=subtrees)
     changed = [run.new_top / name for name in result.changed_files]
     app_toml = new_root / "app.toml"
     if app_toml.is_file():
@@ -513,15 +541,19 @@ def _run_both(run: _Run) -> None:
     result, new_root, scratch = run.result, run.new_root, run.scratch
     base, base_top = result.base, scratch / "base"
     app_toml = new_root / "app.toml"
+    mapped = load_app_toml(app_toml)
     _copytree_linked(
         run.new_top,
         base_top,
         copy_paths=frozenset(
             {*(run.new_top / name for name in result.changed_files), app_toml}
         ),
+        copy_subtrees=(
+            mapped.resolve(mapped.inputs_dir),
+            mapped.resolve(mapped.expected_dir),
+        ),
     )
     base_root = base_top / result.root.relative_to(run.top)
-    mapped = load_app_toml(app_toml)
     survivors = [app_toml, mapped.resolve(mapped.inputs_dir)]
     failure = restore_base(
         base_top,
@@ -547,7 +579,7 @@ def _run_both(run: _Run) -> None:
     )
     base_gaps = report_gaps(recorded)
     new_app = load_app_toml(app_toml)
-    _share_generated_inputs(base_app, new_app)
+    result.generated_inputs = _share_generated_inputs(base_app, new_app)
     result.order = [
         name
         for name in (list(new_app.order) or [j.name for j in new_app.jobs])
@@ -578,7 +610,7 @@ def _run_both(run: _Run) -> None:
     result.restored = restored_datasets(compared)
 
 
-def _share_generated_inputs(base_app: Any, new_app: Any) -> None:
+def _share_generated_inputs(base_app: Any, new_app: Any) -> list[str]:
     """Give the changed tree the outside datasets the recording run had to
     generate (placeholder lines for a dataset no file was given for). Both
     runs must read the same inputs: without this the second run finds the
@@ -587,11 +619,14 @@ def _share_generated_inputs(base_app: Any, new_app: Any) -> None:
     made = base_app.resolve(base_app.inputs_dir)
     wanted = new_app.resolve(new_app.inputs_dir)
     if not made.is_dir():
-        return
+        return []
+    generated: list[str] = []
     for path in sorted(made.iterdir()):
         if path.is_file() and not (wanted / path.name).exists():
             wanted.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, wanted / path.name)
+            generated.append(path.name)
+    return generated
 
 
 #: Lines of one list a hook's answer keeps (the command prints them all).
@@ -656,6 +691,11 @@ def format_app_diff(diff: AppDiff, *, list_lines: int | None = None) -> str:
             list_lines,
         )
     lines.append(_how_it_ran(diff))
+    if diff.generated_inputs:
+        lines.append(
+            "Generated placeholder input data (no input file existed): "
+            + ", ".join(diff.generated_inputs)
+        )
     if diff.gaps:
         lines.append(
             "Steps that did not run (one that failed in both runs failed the same "

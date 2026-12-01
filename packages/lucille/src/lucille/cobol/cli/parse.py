@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from ...core import closed_stdout
 from ..config import ConfigError, ProjectConfig, load_project_config
@@ -379,6 +379,7 @@ def run(
     argv: list[str],
     prog_names: Mapping[str, str] | None = None,
     commands: Mapping[str, CommandBuilder] | None = None,
+    stored_graph_parts: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     """Run cobol command line *argv*; ends with ``sys.exit`` on an error or a
     gate. *prog_names* (default :data:`PROG_NAMES`) names subcommands in usage
@@ -433,6 +434,7 @@ def run(
     # The question commands search for lucille.toml from their --root, not the
     # cwd, unless the user named a file or turned config off.
     args._config_explicit = config_path is not None or config_disabled
+    args._stored_graph_parts = stored_graph_parts
 
     if config.source is not None:
         # The second parse (see cli/_project_config) is what separates a flag
