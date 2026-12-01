@@ -255,8 +255,7 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "neutralization cannot safely rewrite (so the suite's later test "
         "cases would never run). One narrow SECTION-scoped shape (a "
         "section's first paragraph, entered exclusively via PERFORM "
-        "<section-name>) is supported instead of refused -- see "
-        "design/mock/2026-07-10-section-scoped-terminator-support-design.md."
+        "<section-name>) is supported instead of refused."
     ),
     "UNSUPPORTED_NESTED_MOCK_TARGET": (
         "A MOCK directive matches a statement nested inside an IF/"

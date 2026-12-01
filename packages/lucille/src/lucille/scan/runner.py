@@ -190,7 +190,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 6: CSD USERDEFINE commands (#436).
 #: 7: file sizes and COBOL code facts (``measures.py``).
 #: 8: JOBLIB dataset names take the job's SET symbols.
-EXTRACT_VERSION = 8
+#: 9: datasets named in IDCAMS SYSIN (``names_dataset``), assembler ``=V()``
+#: literal calls, PL/I EXEC CICS and file I/O rows.
+EXTRACT_VERSION = 9
 
 
 def _members_tag() -> str:

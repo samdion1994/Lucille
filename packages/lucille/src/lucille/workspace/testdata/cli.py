@@ -233,7 +233,9 @@ def readme(rep: dict[str, Any]) -> str:
             "",
             "A field moved into the key of another file holds values of that "
             "file, so the lookup finds a record. A key made of several fields "
-            "is matched field by field, not as a whole.",
+            "is matched as a whole: the combination exists in the keyed file, "
+            "which holds every combination when several files feed its key "
+            "(it then has more records than asked for).",
             "",
             *[f"- {link['why']}" for link in rep["linked"]],
             "",

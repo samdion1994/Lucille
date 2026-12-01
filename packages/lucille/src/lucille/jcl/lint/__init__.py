@@ -17,6 +17,7 @@ from .config import (
 )
 from .rules import BUILTIN_RULES
 from .runner import (
+    INVALID_JCL_CODE,
     PARSE_ERROR_CODE,
     all_rules,
     known_codes,
@@ -30,6 +31,7 @@ from .suppress import Suppressions, parse_suppressions
 
 __all__ = [
     "BUILTIN_RULES",
+    "INVALID_JCL_CODE",
     "PARSE_ERROR_CODE",
     "LintConfig",
     "LintConfigError",

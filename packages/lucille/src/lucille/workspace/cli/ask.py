@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -68,7 +69,27 @@ _DISP = re.compile(r"\bDISP=\(?([A-Z]+)", re.IGNORECASE)
 _NAME = re.compile(r"[A-Z][A-Z0-9]*(?:[-.][A-Z0-9]+)+", re.IGNORECASE)
 _OFFSETS = re.compile(r"\boffsets?\b|\bbytes?\b|\blength of\b|record length", re.I)
 _DEAD = re.compile(r"never run|\bdead\b|unreachable|can never", re.I)
+#: A question about who calls a program, and one about the jobs that run it.
+_CALL = re.compile(r"\b(?:call(?:s|ed|ing|ers?)?|xctls?|links?|invok\w+)\b", re.I)
+_CALLED = re.compile(r"\bcallers?\b|\bcalled\b(?!\s+by\b)", re.I)
+_WHO_CALLS = re.compile(r"\bwho\s+(?:calls?|invok\w+|links?|xctls?)\b", re.I)
+_JOBS = re.compile(
+    r"\bjobs?\b|\bjcl\b|\bsteps?\b|\bruns?\b|\bran\b|\bexecut\w+|\bschedul\w+",
+    re.I,
+)
 # A dataset name: two or more qualifiers joined by dots
+#: "called by X" asks what X calls, not who calls X.
+_CALLED_BY = re.compile(r"\bcalled\s+by\b", re.I)
+#: A qualified SQL name (``APP.ORDER_V``, ``APP.CUSTOMERS``): its parts may be
+#: longer than a dataset qualifier's eight characters and hold underscores.
+_SQL_PART = r"[A-Z@#$][A-Z0-9@#$_]{0,127}"
+_SQL_NAME = re.compile(
+    rf"(?<![A-Z0-9@#$_.-]){_SQL_PART}(?:\.{_SQL_PART}){{1,2}}"
+    r"(?![A-Z0-9@#$_-])(?!\.[A-Z@#$])"
+)
+#: The most a CSD member is read for its DSNAME() operands.
+_CSD_LIMIT = 8_000_000
+_CSD_DSNAME = re.compile(r"\bDSNAME\(\s*([A-Z0-9@#$.-]+)\s*\)")
 _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
 
 # The PICTURE of a declaration, and a new size a question gives for a field:
@@ -117,6 +138,32 @@ def _code_lines(text: str) -> Iterable[str]:
         yield code_area(line)
 
 
+def _dotted_names(text: str) -> list[str]:
+    """The dot-joined names *text* (upper case) spells: dataset names and
+    qualified SQL names. A name found inside a longer one at the same place
+    (``APP.ORDERS`` in ``LOC_DB.APP.ORDERS``) is not a name of its own."""
+    spans = sorted(
+        {m.span() for pattern in (_DATASET, _SQL_NAME) for m in pattern.finditer(text)},
+        key=lambda span: (span[0], -span[1]),
+    )
+    names, end = [], 0
+    for start, stop in spans:
+        if stop > end:
+            names.append(text[start:stop])
+            end = stop
+    return names
+
+
+def _plain_file(path: str) -> bool:
+    """A regular file of a readable size, not a link: a walk of the whole
+    checkout must not follow a link out of it or read a device or a dump."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size <= _CSD_LIMIT
+
+
 def _read(path: str) -> str:
     try:
         return read_source(path)
@@ -148,12 +195,23 @@ class Checkout:
     #: Every dataset name a JCL member codes, and those a step reads.
     datasets: set[str] = field(default_factory=set)
     read_datasets: set[str] = field(default_factory=set)
+    #: Copybook member name -> its path.
+    copybooks: dict[str, str] = field(default_factory=dict)
+    #: Dot-joined names a program's code spells: its qualified DB2 tables
+    #: (``SCHEMA.TABLE``), among other things.
+    dotted: set[str] = field(default_factory=set)
+    _csd: set[str] | None = None
 
     @classmethod
     def scan(cls, layout: Layout) -> Checkout:
         out = cls(layout)
+        programs = set(layout.programs)
         for path in _members(layout):
+            if path not in programs:
+                out.copybooks.setdefault(Path(path).stem.upper(), path)
             for text in _code_lines(_read(path)):
+                if "." in text and path in programs:
+                    out.dotted.update(_dotted_names(text.upper()))
                 m = _DECL.match(text)
                 if m and _PIC.search(m.group(3)):
                     name = m.group(2).upper()
@@ -174,6 +232,21 @@ class Checkout:
                     if disp is None or disp.group(1).upper() in ("SHR", "OLD", "MOD"):
                         out.read_datasets.add(dsn)
         return out
+
+    def csd_datasets(self) -> set[str]:
+        """The datasets the checkout's CSD members define CICS files on
+        (``DSNAME(X)`` in a ``.csd`` file under the root); read on first
+        use, as few questions need it."""
+        if self._csd is None:
+            self._csd = set()
+            for folder, dirs, names in os.walk(self.layout.root):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for name in names:
+                    path = os.path.join(folder, name)
+                    if name.lower().endswith(".csd") and _plain_file(path):
+                        text = _read(path).upper()
+                        self._csd.update(_CSD_DSNAME.findall(text))
+        return self._csd
 
     def rel(self, path: str) -> str:
         # "/" on every OS: these go into commands and lucille.toml.
@@ -307,7 +380,81 @@ def plan(
                 )
         else:
             cmds.append(_change_scope(name, question, checkout, copy))
+    if cmds:
+        return cmds
+    return [
+        *_dataset_plan(question, checkout),
+        *_program_plan(question, programs, checkout),
+        *_copybook_plan(words, programs, checkout, config),
+    ]
+
+
+def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
+    """``dataset-users DSN`` for each dataset of the job stream *question*
+    names (a generation or member in brackets left off), each qualified
+    DB2 table a program names and each dataset a CSD defines a CICS file
+    on: every job, step and program using it, with what each does to it. It reads the programs,
+    so a file a program writes under DISP=SHR is a write."""
+    known = {d.split("(")[0] for d in checkout.datasets} | checkout.dotted
+    names = dict.fromkeys(_dotted_names(question.upper()))
+    if any(name not in known for name in names):
+        known |= checkout.csd_datasets()
+    return [
+        ["dataset-users", name, "--root", ".", "--format", "text"]
+        for name in names
+        if name in known
+    ]
+
+
+def _program_plan(
+    question: str, programs: list[str], checkout: Checkout
+) -> list[list[str]]:
+    """What answers a question naming *programs* and no field: who calls
+    each (the question asks for callers: a call word before the name, or
+    "called" / "callers"; "called by X" asks what X calls, so it gets the
+    brief), the job steps running it (it speaks of jobs), or
+    a one-screen brief of it."""
+    cmds = []
+    for path in programs:
+        name = Path(path).stem.upper()
+        at = question.upper().find(name)
+        call = _CALL.search(question)
+        asks_callers = (
+            _CALLED.search(question)
+            or _WHO_CALLS.search(question)
+            or (
+                call is not None
+                and 0 <= call.start() < at
+                and not _CALLED_BY.search(question)
+            )
+        )
+        if asks_callers:
+            argv = ["callers-of", name, "--root", "."]
+        elif _JOBS.search(question) and checkout.layout.jcl:
+            argv = ["jobs-running", name, "--root", "."]
+        else:
+            argv = ["brief", checkout.rel(path)]
+        cmds.append([*argv, "--format", "text"])
     return cmds
+
+
+def _copybook_plan(
+    words: set[str],
+    programs: list[str],
+    checkout: Checkout,
+    config: ProjectConfig | None,
+) -> list[list[str]]:
+    """``copybook-impact MEMBER`` for each copybook the question names (and
+    no program of that name): every program that COPYs it."""
+    taken = {Path(p).stem.upper() for p in programs}
+    dirs = checkout.program_dirs()
+    if not dirs:
+        return []
+    return [
+        ["copybook-impact", name, *dirs, *checkout.copybook_argv(config)]
+        + ["--format", "text"]
+        for name in sorted(words & set(checkout.copybooks) - taken)
+    ]
 
 
 #: How each planned command is spelled on the ``lucille`` command line.
@@ -316,6 +463,11 @@ _SHOWN = {
     "dead-code": "analyze dead-code",
     "reach": "analyze reach",
     "change-scope": "analyze change-scope",
+    "dataset-users": "analyze dataset-users",
+    "callers-of": "analyze callers-of",
+    "jobs-running": "analyze jobs-running",
+    "brief": "analyze brief",
+    "copybook-impact": "analyze copybook-impact",
 }
 
 
@@ -516,10 +668,9 @@ def answer(
     budget: HookBudget | None = None,
 ) -> str:
     """Each planned command with its output; ``''`` when none applies or
-    none found its start. A question that names no data item but names a
-    dataset of the job stream gets lucille jcl's lineage for it. With a
-    *budget* (the hook), a command the time left does not cover is named
-    as not finished, with what to do, instead of being waited for."""
+    none found its start. With a *budget* (the hook), a command the time
+    left does not cover is named as not finished, with what to do, instead
+    of being waited for."""
     checkout = Checkout.scan(discover_layout(root))
     parts = []
     planned = plan(question, checkout, config)
@@ -555,10 +706,6 @@ def answer(
             )
             continue
         parts.append(f"$ {shown(argv)}\n{_clip(out, max_lines)}")
-    if not planned and checkout.layout.jcl:
-        lineage = _jcl_lineage(question, checkout, root, max_lines, budget)
-        if lineage:
-            parts.append(lineage)
     return "\n\n".join(parts)
 
 
@@ -638,10 +785,9 @@ def _cmd_ask(args: argparse.Namespace) -> None:
     found = answer(question, root, args.max_lines, _explicit_config(args))
     if not found:
         print(
-            "lu ask: the question names no data item, dataset or program "
-            "this checkout declares, so no command was run. Name the field (as "
-            "the program spells it) and the dataset, or pick a command from "
-            "`lu cobol --help`."
+            "lu ask: the question names no data item, dataset, program or "
+            "copybook this checkout declares, so no command was run. Name it "
+            "as the source spells it, or pick a command from `lu cobol --help`."
         )
         return
     print(found)

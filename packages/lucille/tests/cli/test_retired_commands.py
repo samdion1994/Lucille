@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 from pathlib import Path
 
 import pytest
@@ -125,9 +126,16 @@ def test_the_new_spelling_prints_what_the_old_one_prints(
     monkeypatch.chdir(Path(__file__).parents[2])
     old_code, old_out, _ = _run(*old)
     new_code, new_out, new_err = _run(*new)
-    assert (new_code, new_out) == (old_code, old_out)
+    assert (new_code, _undated(new_out)) == (old_code, _undated(old_out))
     assert old_out
     assert "is now" not in new_err
+
+
+def _undated(out: str) -> str:
+    """*out* without the time a report was made (`mock setup --check
+    --json` stamps `checked_at` to the second): the two runs compared may
+    fall either side of a second."""
+    return re.sub(r'"checked_at": "[^"]*"', '"checked_at": ""', out)
 
 
 def test_change_scope_to_prints_the_widen_check_with_jobs_and_tests(

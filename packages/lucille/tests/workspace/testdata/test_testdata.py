@@ -371,3 +371,53 @@ def test_variant_characters(plan: plan_module.Plan) -> None:
     assert table.variant_characters() == ""
     table.data.rows[0][0] = "A[1]#b ."
     assert table.variant_characters() == "#[]"
+
+
+FIXPGM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIXPGM.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT PS-FILE ASSIGN TO PSFILE.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  PS-FILE.
+       01  PS-REC                  PIC X(40).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN I-O PS-FILE
+           READ PS-FILE
+           REWRITE PS-REC
+           CLOSE PS-FILE
+           STOP RUN.
+"""
+
+FIXJOB = """\
+//FIXJOB   JOB (ACCT),'FIX',CLASS=A
+//STEP1    EXEC PGM=FIXPGM
+//PSFILE   DD DISP=OLD,DSN=APP.ACCT.PS
+"""
+
+
+def test_a_load_source_updated_in_place_is_still_generated(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A step that updates the flat file in place does not make it: the file
+    must be there first, so it stays the one to generate and load from."""
+    import shutil
+
+    root = tmp_path / "repo"
+    shutil.copytree(repo, root, ignore=shutil.ignore_patterns("scan.db*"))
+    (root / "cbl" / "FIXPGM.cbl").write_text(FIXPGM, encoding="utf-8")
+    (root / "jcl" / "FIXJOB.jcl").write_text(FIXJOB, encoding="utf-8")
+    scan_repository(root, root / "scan.db", store_results=True)
+    with closing(sqlite3.connect(root / "scan.db")) as con:
+        modes = con.execute(
+            "SELECT DISTINCT mode FROM dataset_touches WHERE dataset = 'APP.ACCT.PS'"
+            " AND job = 'FIXJOB'"
+        ).fetchall()
+        plan = plan_module.load(con)
+    assert modes == [("update",)]
+    acct = {layout.dataset: layout for layout in plan.layouts}["APP.ACCT.KSDS"]
+    assert (acct.load_from, acct.load_job) == ("APP.ACCT.PS", "LOADJOB")

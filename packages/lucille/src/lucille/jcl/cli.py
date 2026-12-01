@@ -60,6 +60,7 @@ from .checks import (
     as_finding,
     exit_code,
     filter_reports,
+    invalid_jcl_findings,
     lint_config_for,
     lint_paths,
     render_reports,
@@ -679,7 +680,7 @@ def _cmd_lineage(path: Path, args: argparse.Namespace, fmt: str) -> int:
         for job_id, message in stream.errors.items():
             print(f"{args.prog}: not parsed: {job_id}: {message}", file=sys.stderr)
     elif args.out.json:
-        args.out.emit({**stream.to_dict(), **report.to_dict()})
+        args.out.emit({**stream.to_dict(), **report.to_dict(), "note": LINEAGE_NOTE})
     else:
         _print_lineage(stream, report)
     # Some files did not parse: the lineage of the rest is printed, but it is
@@ -740,6 +741,15 @@ def _lint_config(args: argparse.Namespace, start: Path | None) -> LintConfig | N
         return None
 
 
+#: What lineage cannot see: it reads the JCL, never the programs.
+LINEAGE_NOTE = (
+    "A step counts as writing a dataset from its DISP (NEW, MOD) or an IDCAMS "
+    "command. A program that opens a DISP=SHR or OLD dataset for output is "
+    "listed as reading it: `lu cobol analyze dataset-users DSN` reads the "
+    "programs too."
+)
+
+
 def _print_lineage(stream: JobStream, report: LineageReport) -> None:
     print(f"Jobs: {len(stream.jobs)}  (directory {stream.root})")
     for job_id, job in stream.jobs.items():
@@ -771,6 +781,8 @@ def _print_lineage(stream: JobStream, report: LineageReport) -> None:
         print("Final outputs (written, read by no job):")
         for dsn in report.final_outputs:
             print(f"  {dsn}")
+    print()
+    print(f"Note: {LINEAGE_NOTE}")
 
 
 # ---------------------------------------------------------------------------
@@ -912,7 +924,10 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     if config is None:
         return USAGE
     text = source if isinstance(source, str) else read_source(source)
-    findings = lint_job(job, config, source=text)
+    findings = [
+        *invalid_jcl_findings(text, config, args.proc_path),
+        *lint_job(job, config, source=text),
+    ]
     if args.min_severity is not None:
         findings = [f for f in findings if f.severity.at_least(args.min_severity)]
     status = exit_for((f.severity for f in findings), config.fail_on)

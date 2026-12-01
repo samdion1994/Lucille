@@ -33,7 +33,9 @@ from lucille.workspace.docs.markdown import (
     DATA_PAGE,
     MARKER,
     STEP_DATA,
+    command_use,
     data_use,
+    is_step_data,
     listed,
     nav,
 )
@@ -417,6 +419,9 @@ def _step_use(book: Book, member: Member, link: Link) -> str:
     """How a step uses a dataset: what its program does with the DD when
     the scan matched one (a DISP of SHR does not say a file is only read),
     else what the DISP says."""
+    by_command = command_use(link)
+    if by_command:
+        return by_command
     hows = book.dd_uses(member).get(
         (str(link.detail.get("step", "")), str(link.detail.get("ddname", "")))
     )
@@ -429,7 +434,7 @@ def _step_data(book: Book, member: Member) -> list[str]:
     rows = []
     steps = book.steps(member.id)
     order = {run.detail.get("step"): at for at, run in enumerate(steps)}
-    links = [link for link in book.out[member.id] if link.type in STEP_DATA]
+    links = [link for link in book.out[member.id] if is_step_data(link)]
     # Job-level DDs first, then each step's in the order the steps run.
     last = len(steps)
 
@@ -444,7 +449,8 @@ def _step_data(book: Book, member: Member) -> list[str]:
         disp = _code(detail["disp"]) if detail.get("disp") else ""
         step = _code(detail.get("step", "")) if detail.get("step") else "job"
         use = _step_use(book, member, link)
-        rows.append((step, detail.get("ddname", ""), name, use, disp))
+        dd = detail.get("ddname", "") or str(detail.get("command") or "")
+        rows.append((step, dd, name, use, disp))
     if not rows:
         return []
     head = ("Step", "DD", "Dataset", "Use", "DISP")

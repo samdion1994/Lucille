@@ -49,10 +49,12 @@ def test_provenance_header_names_source_files_by_basename_only():
     assert "very/deeply/nested" not in joined
 
 
-def test_provenance_header_mentions_mock_only_and_finding_1():
+def test_provenance_header_says_mock_only_and_names_no_removed_note():
     header = "\n".join(build_provenance_header("P.cbl", "P.cut"))
     assert "MOCK-ONLY" in header
-    assert "real-world-readiness-audit" in header
+    # the header goes into the exported source: it cites no file of this
+    # repository (the design note it named was removed)
+    assert "design/mock/" not in header
 
 
 def test_insert_provenance_header_lands_before_identification_division():

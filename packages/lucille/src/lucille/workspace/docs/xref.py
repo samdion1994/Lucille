@@ -4,7 +4,9 @@ A program page says which data a program uses; these say the reverse, for
 the whole checkout:
 
 - ``data.md``: every dataset, table, view, CICS file and IMS segment with
-  the jobs and programs that read it and the ones that write it. Temporary
+  the jobs and programs that read it and the ones that write it (for a
+  dataset a CSD defines as a CICS file, the online programs using that
+  file). Temporary
   datasets (``&&NAME``) and load libraries are left out, as are COBOL file
   names, which belong to one program.
 - ``copybooks.md``: every copybook with its file and the members that
@@ -26,9 +28,12 @@ from lucille.workspace.docs.markdown import (
     MARKER,
     STEP_DATA,
     code,
+    command_use,
     count,
     data_use,
+    dataset_label,
     href,
+    is_step_data,
     listed,
     ref,
     table,
@@ -46,17 +51,28 @@ _SECTIONS = {
 }
 
 
-def _use(link: Link) -> tuple[str, str] | None:
-    """What a connection uses and how, when it belongs on the data page."""
-    if link.type in STEP_DATA:
+def _uses(
+    link: Link, dd_uses: dict[tuple[str, str], set[str]]
+) -> list[tuple[str, str]]:
+    """What a connection uses and how, when it belongs on the data page. A
+    job step's use is what its program does with the DD where the scan knows
+    it (*dd_uses*, ``Book.dd_uses`` of the job), else what the DISP says."""
+    if is_step_data(link):
         detail = link.detail
         if detail.get("temporary") or detail.get("ddname") in LIBRARY_DDS:
-            return None
-        return "dataset", STEP_DATA[link.type]
+            return []
+        by_command = command_use(link)
+        if by_command:
+            # a DEFINE makes the dataset; a DELETE neither reads nor writes it
+            how = "writes" if by_command == "defines" else by_command
+            return [("dataset", how)] if how != "deletes" else []
+        key = (str(detail.get("step", "")), str(detail.get("ddname", "")))
+        hows = dd_uses.get(key)
+        return [("dataset", how) for how in sorted(hows or {STEP_DATA[link.type]})]
     use = data_use(link)
     if use is None or use[0] == "file":
-        return None
-    return use
+        return []
+    return [use]
 
 
 def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
@@ -64,13 +80,25 @@ def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
     found: dict[tuple[str, str], dict[str, dict[int, None]]] = defaultdict(
         lambda: {"reads": {}, "writes": {}}
     )
+    online: list[tuple[str, str]] = []
     for source, links in book.out.items():
+        member = book.members.get(source)
+        steps = any(is_step_data(link) for link in links)
+        dd_uses = book.dd_uses(member) if member and steps else {}
         for link in links:
-            use = _use(link)
-            if use is None:
+            if link.source_kind == "cics_file" and link.target_kind == "dataset":
+                online.append((link.source_name, dataset_label(link.target)))
                 continue
-            side = "writes" if use[1] == "writes" else "reads"
-            found[use[0], link.target][side][source] = None
+            for kind, how in _uses(link, dd_uses):
+                side = "writes" if how == "writes" else "reads"
+                name = dataset_label(link.target) if kind == "dataset" else link.target
+                found[kind, name][side][source] = None
+    # A dataset a CSD defines as a CICS file is read and written by the
+    # online programs using that file, not by the CSD member.
+    for cics_file, dataset in online:
+        users = found.get(("CICS file", cics_file))
+        for side in ("reads", "writes"):
+            found["dataset", dataset][side].update(users[side] if users else {})
     return found
 
 
