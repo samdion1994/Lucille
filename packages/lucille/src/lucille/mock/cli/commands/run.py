@@ -2097,8 +2097,7 @@ def register_run(
             "Compile with GnuCOBOL's --coverage flag and report per-line "
             "coverage after the run (gcov-based). The headline figure is "
             "the ORIGINAL .cbl's own coverage; the instrumented sandbox "
-            "copy's higher number is reported below it for reference -- "
-            "see design/mock/2026-07-17-coverage-reporting-design.md"
+            "copy's higher number is reported below it for reference"
         ),
     )
     run_parser.add_argument(
@@ -2141,7 +2140,7 @@ def register_run(
             "statement coverage of every case, for the program and every "
             "USE REAL CALL program, to this JSON file, and print a summary. "
             "Read from GnuCOBOL's statement trace, so it works on any "
-            "GnuCOBOL 3.x (see design/mock/2026-11-06-branch-coverage-design.md)"
+            "GnuCOBOL 3.x"
         ),
     )
     run_parser.add_argument(
@@ -2209,8 +2208,7 @@ def register_run(
             "skip. Never touches a line that isn't a stub comment (so a "
             "hand-written or previously-recorded EXPECT is never "
             "overwritten), and never rewrites the file at all if nothing "
-            "was recorded. Does not change the run's exit code. See "
-            "design/mock/2026-08-04-record-expectations-design.md"
+            "was recorded. Does not change the run's exit code."
         ),
     )
     run_parser.add_argument(
@@ -2220,8 +2218,7 @@ def register_run(
             "Record what every case sends out of the program (each mocked "
             "boundary in order, the bytes of every value passed to it, the "
             "program's DISPLAY output and RETURN-CODE) to FILE, as the "
-            "baseline later runs are compared with. See "
-            "design/mock/2026-11-01-baseline-design.md"
+            "baseline later runs are compared with."
         ),
     )
     run_parser.add_argument(

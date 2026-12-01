@@ -7,6 +7,7 @@ import posixpath
 from collections.abc import Iterable, Sequence
 from urllib.parse import quote
 
+from lucille.jcl.api import dataset_key
 from lucille.workspace.docs.book import Book, Link
 
 #: The first line of every page: what `lu docs` may overwrite or remove.
@@ -30,6 +31,35 @@ DATA = {
 STEP_DATA = {"depends_on_dataset": "reads", "creates_dataset": "writes"}
 #: DD names that name load and source libraries, not the data a step works on.
 LIBRARY_DDS = frozenset({"STEPLIB", "JOBLIB", "SYSLIB", "SYSLMOD"})
+
+
+#: A dataset a step's control cards name and no DD does (IDCAMS).
+NAMED_DATA = "names_dataset"
+_COMMAND_USE = {
+    "define": "defines",
+    "delete": "deletes",
+    "read": "reads",
+    "write": "writes",
+}
+
+
+def is_step_data(link: Link) -> bool:
+    """True for a job step's use of a dataset: a DD, or a control card."""
+    return link.type in STEP_DATA or link.type == NAMED_DATA
+
+
+def command_use(link: Link) -> str | None:
+    """How an IDCAMS command that names a dataset in its control cards uses
+    it (``defines``, ``deletes``, ``reads``, ``writes``); None for a DD."""
+    if link.type != NAMED_DATA:
+        return None
+    return _COMMAND_USE.get(str(link.detail.get("use")), "reads")
+
+
+def dataset_label(name: str) -> str:
+    """A dataset's name on the pages that join its users: the relative GDG
+    generation dropped (``X(+1)`` and ``X(0)`` are one dataset)."""
+    return dataset_key(name)
 
 
 def data_use(link: Link) -> tuple[str, str] | None:

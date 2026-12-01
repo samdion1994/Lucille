@@ -16,6 +16,7 @@ import pytest
 from lucille.scan import api
 from lucille.scan import asm as scan_asm
 from lucille.scan import jcl as scan_jcl
+from lucille.scan import pl1 as scan_pl1
 from lucille.scan.cli import main
 from lucille.scan.discover import discover, sniff
 from lucille.scan.nearest import (
@@ -533,3 +534,79 @@ def test_a_skipped_statement_does_not_unexpand_the_procs() -> None:
     assert [(c.target_name, c.detail["step"]) for c in datasets] == [
         ("PROD.OVERRIDE", "S1.R")
     ]
+
+
+def test_assembler_call_through_a_v_literal() -> None:
+    """``L 15,=V(SUB)`` then ``BALR 14,15`` is how assembler calls a program."""
+    source = (
+        "ASMV     CSECT\n"
+        "         L     15,=V(SUBONE)      CALL =V(REMARK)\n"
+        "         BALR  14,15\n"
+        "*        L     15,=V(GONE)\n"
+        "         MVC   MSG,=C'=V(FAKE)'\n"
+        "         MVC   MSG,=CL8'=V(FAKE2)'\n"
+        "         MVC   MSG,=C'=V(FAKE3) TEXT'\n"
+        "         MNOTE 4,'=V(FAKE4)'\n"
+        "         L     15,=VL4(SUBTWO)\n"
+        "         LG    15,=VD(_LONGSUBPROGRAM)\n"
+        "ADDR     DC    V(SUBPROGRAM9)\n"
+        "ADDR3    DC    VL3(SUBTHREE)\n"
+        "         LM    14,15,=V(SUBFOUR,SUBFIVE)\n"
+        "         END\n"
+    )
+    found = scan_asm.extract_program(source, "v.asm", "ASMV")
+    rows = {(c.type, c.target_name): c for c in found.connections}
+    assert rows[("calls", "SUBONE")].detail["reference"] == "V-con"
+    assert rows[("calls", "SUBONE")].line == 2
+    assert ("calls", "REMARK") not in rows
+    assert ("calls", "GONE") not in rows
+    # a quoted constant's text is data, not a call
+    assert ("calls", "FAKE") not in rows
+    assert ("calls", "FAKE2") not in rows
+    assert ("calls", "FAKE3") not in rows  # a blank inside the constant
+    assert ("calls", "FAKE4") not in rows  # message text
+    assert rows[("calls", "SUBTWO")].detail["reference"] == "V-con"
+    # names over eight characters (GOFF) and a leading underscore
+    assert ("calls", "_LONGSUBPROGRAM") in rows
+    assert ("calls", "SUBPROGRAM9") in rows
+    assert ("calls", "SUBTHREE") in rows
+    assert ("calls", "SUBFOUR") in rows and ("calls", "SUBFIVE") in rows
+
+
+PL1_TEXT = """\
+ PAYROLL: PROCEDURE OPTIONS(MAIN);
+   DCL EMPFILE FILE RECORD INPUT;
+   /* EXEC CICS LINK PROGRAM('GONE'); READ FILE(GONEF) INTO(X); */
+   READ FILE(EMPFILE) INTO(EMP_REC);
+   IF X THEN WRITE FILE(OUTF) FROM(EMP_REC);
+   REWRITE FILE(OUTF) FROM(EMP_REC);
+   PUT FILE(SYSPRINT) LIST('EXEC CICS XCTL PROGRAM(''FAKE''); READ FILE(NOPE)');
+   EXEC CICS LINK PROGRAM('CICSPGM') COMMAREA(CA);
+   EXEC CICS XCTL PROGRAM(NEXTPGM);
+   EXEC CICS READ FILE('CUSTFIL') INTO(REC) RIDFLD(KEY);
+   EXEC CICS REWRITE DATASET('CUSTFIL') FROM(REC);
+   EXEC CICS READ FILE(FILEVAR) INTO(REC);
+   ON ENDFILE(EMPFILE) PUT FILE(ERRF) LIST(X);
+   ON ERROR SNAP GET FILE(PARMF) LIST(X);
+ END PAYROLL;
+"""
+
+
+def test_pl1_cics_commands_and_file_io() -> None:
+    """The PL/I parser reads neither, so the scan reads them from the text."""
+    found = scan_pl1.extract_program(PL1_TEXT, "p.pli", "PAYROLL")
+    rows = {(c.type, c.target_name): c for c in found.connections}
+    assert rows[("calls", "CICSPGM")].detail["cics_command"] == "LINK"
+    assert rows[("calls", "CICSPGM")].line == 8
+    assert rows[("calls", "NEXTPGM")].resolution == "unresolved"
+    assert rows[("calls", "NEXTPGM")].target_kind == "variable"
+    assert rows[("reads_file", "CUSTFIL")].target_kind == "cics_file"
+    assert rows[("writes_file", "CUSTFIL")].detail["cics_command"] == "REWRITE"
+    assert rows[("reads_file", "EMPFILE")].detail["operations"] == ["READ"]
+    assert rows[("writes_file", "OUTF")].detail["operations"] == ["REWRITE", "WRITE"]
+    assert rows[("writes_file", "OUTF")].line == 5
+    # a one-statement ON-unit does file I/O too
+    assert rows[("writes_file", "ERRF")].detail["operations"] == ["PUT"]
+    assert rows[("reads_file", "PARMF")].line == 14
+    names = {name for _, name in rows}
+    assert not names & {"GONE", "GONEF", "FAKE", "NOPE", "SYSPRINT", "FILEVAR"}

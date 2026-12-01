@@ -26,7 +26,13 @@ the graph or parsing a program again:
   scanned program uses it.
 - ``dataset_metrics`` and ``dataset_touches``: per dataset, the programs
   reading and writing it and the jobs touching it; and each touch of a job
-  step in order (``seq`` within the job), with the program the step runs.
+  step in order (``seq`` within the job), with the program the step runs
+  and its ``mode``: ``read``, ``write``, ``update`` (both) or ``delete``,
+  from what the step's program does with the DD where the scan knows it (a
+  COBOL program's OPEN modes, a sort's SORTOUT, IEBGENER's SYSUT2, an
+  IDCAMS command), else from the DISP. A dataset is named without its
+  relative GDG generation (``X(+1)`` and ``X(0)`` are ``X``), so the step
+  that writes a generation and the one that reads it meet.
 - ``mock_needs``: what a test of a program has to stand in for: its CALLs,
   files, SQL tables, CICS commands and files, IMS segments (``kind``,
   ``name``, ``uses``).
@@ -47,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan import mock_results, summaries
 from lucille.scan.model import (
     CALLS,
@@ -56,6 +63,7 @@ from lucille.scan.model import (
     DEPENDS_ON_DATASET,
     EXECUTES,
     INCLUDES,
+    NAMES_DATASET,
     READS_FILE,
     SYSTEM,
     USES_IMS_SEGMENT,
@@ -431,23 +439,62 @@ def _bits(value: int, graph: Graph) -> list[tuple[int, int]]:
     return found
 
 
-def _step_programs(con: sqlite3.Connection) -> dict[tuple[int, str], str]:
-    """(job file, step) -> the program that step runs."""
+def _step_programs(
+    con: sqlite3.Connection,
+) -> tuple[dict[tuple[int, str], str], dict[int, dict[str, int]]]:
+    """(job file, step) -> the program that step runs, and each job's steps
+    numbered from 1 in the order the job runs them (steps naming no dataset
+    count too)."""
     found: dict[tuple[int, str], str] = {}
+    order: dict[int, dict[str, int]] = defaultdict(dict)
     for file_id, target, detail in con.execute(
         "SELECT source_file_id, target_name, detail_json FROM connections"
-        " WHERE type = ? AND source_kind = 'job'",
+        " WHERE type = ? AND source_kind = 'job'"
+        " ORDER BY source_file_id, line, id",
         (EXECUTES,),
     ):
         step = str(json.loads(detail).get("step", ""))
         found.setdefault((file_id, step), target)
-    return found
+        order[file_id].setdefault(step, len(order[file_id]) + 1)
+    return found, order
 
 
-def _touch_mode(kind: str, disp: str) -> str:
-    if kind == CREATES_DATASET or disp.upper().startswith("MOD"):
+def _touch_mode(kind: str, facts: dict[str, Any], opens: set[str]) -> str:
+    """``read``, ``write``, ``update`` (both) or ``delete`` (an IDCAMS
+    ``DELETE``) for one use of a dataset by a step. What
+    the step's program does with the DD decides when the scan knows it (its
+    OPEN modes, *opens*; a utility's output DD, ``written_by``): a DISP of
+    SHR or OLD does not say a dataset is only read, and a VSAM file a
+    program writes is nearly always coded SHR. Else the DISP decides."""
+    if opens:
+        if opens >= {"read", "write"}:
+            return "update"
+        return "write" if "write" in opens else "read"
+    if kind == NAMES_DATASET:
+        use = str(facts.get("use", ""))
+        return "write" if use == "define" else use or "read"
+    if kind == CREATES_DATASET or facts.get("written_by"):
         return "write"
-    return "read"
+    return "write" if str(facts.get("disp", "")).upper().startswith("MOD") else "read"
+
+
+def _program_opens(con: sqlite3.Connection) -> dict[tuple[str, str, str], set[str]]:
+    """``(job path, step, DD)`` -> how the COBOL program the step runs
+    opens the file behind the DD (``read``, ``write``)."""
+    found: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for kind, detail in con.execute(
+        "SELECT type, detail_json FROM connections WHERE type IN (?, ?)"
+        " AND derived = 1",
+        (COBOL_DATASET_READS, COBOL_DATASET_WRITES),
+    ):
+        facts = json.loads(detail)
+        key = (
+            str(facts.get("jcl_file", "")),
+            str(facts.get("step", "")),
+            str(facts.get("dd_name", "")).upper(),
+        )
+        found[key].add("read" if kind == COBOL_DATASET_READS else "write")
+    return found
 
 
 def _is_dataset(name: str) -> bool:
@@ -457,22 +504,25 @@ def _is_dataset(name: str) -> bool:
 def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     """Each job step's use of a dataset, in the order the job runs them:
     ``seq`` numbers a job's steps from 1 by their first line."""
-    programs = _step_programs(con)
-    order: dict[int, dict[str, int]] = defaultdict(dict)
+    programs, order = _step_programs(con)
+    opens = _program_opens(con)
     rows = []
-    for file_id, job, kind, dataset, line, detail in con.execute(
-        "SELECT source_file_id, source_name, type, target_name, line, detail_json"
-        " FROM connections WHERE type IN (?, ?) AND target_kind = 'dataset'"
-        " AND source_kind = 'job' ORDER BY source_file_id, line, id",
-        (DEPENDS_ON_DATASET, CREATES_DATASET),
+    for file_id, job, kind, dataset, line, detail, path in con.execute(
+        "SELECT c.source_file_id, c.source_name, c.type, c.target_name, c.line,"
+        " c.detail_json, f.path FROM connections c"
+        " JOIN files f ON f.id = c.source_file_id"
+        " WHERE c.type IN (?, ?, ?) AND c.target_kind = 'dataset'"
+        " AND c.source_kind = 'job' ORDER BY c.source_file_id, c.line, c.id",
+        (DEPENDS_ON_DATASET, CREATES_DATASET, NAMES_DATASET),
     ):
         if not _is_dataset(dataset):
             continue
+        dataset = jcl_api.dataset_key(dataset)
         facts = json.loads(detail)
         step = str(facts.get("step", ""))
         seq = order[file_id].setdefault(step, len(order[file_id]) + 1)
-        mode = _touch_mode(kind, str(facts.get("disp", "")))
         ddname = str(facts.get("ddname", ""))
+        mode = _touch_mode(kind, facts, opens.get((path, step, ddname.upper()), set()))
         program = programs.get((file_id, step), "")
         rows.append((dataset, file_id, job, step, seq, ddname, mode, program, line))
     return rows
@@ -488,12 +538,14 @@ def _dataset_rows(
         " WHERE type IN (?, ?)",
         (COBOL_DATASET_READS, COBOL_DATASET_WRITES),
     ):
-        (readers if kind == COBOL_DATASET_READS else writers)[dataset].add(file_id)
+        name = jcl_api.dataset_key(dataset)
+        (readers if kind == COBOL_DATASET_READS else writers)[name].add(file_id)
     jobs: dict[str, set[int]] = defaultdict(set)
     steps: dict[tuple[str, str], set[tuple[int, str]]] = defaultdict(set)
     for dataset, file_id, _, step, _, _, mode, _, _ in touches:
         jobs[dataset].add(file_id)
-        steps[(dataset, mode)].add((file_id, step))
+        for how in ("read", "write") if mode == "update" else (mode,):
+            steps[(dataset, how)].add((file_id, step))
     names = sorted({*readers, *writers, *jobs})
     return [
         (

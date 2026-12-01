@@ -311,6 +311,8 @@ Dependencies:
 External inputs (read, written by no job):
   PROD.ACCT.MASTER
   PROD.TRAN.DAILY
+
+Note: A step counts as writing a dataset from its DISP (NEW, MOD) or an IDCAMS command. A program that opens a DISP=SHR or OLD dataset for output is listed as reading it: `lu cobol analyze dataset-users DSN` reads the programs too.
 ```
 
 ## `lu jcl analyze programs`

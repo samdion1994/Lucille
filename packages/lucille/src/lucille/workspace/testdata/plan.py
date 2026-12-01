@@ -359,7 +359,7 @@ def _writing_steps(con: sqlite3.Connection) -> dict[str, list[str]]:
     for name, job, program in _rows(
         con,
         "SELECT DISTINCT dataset, job, program FROM dataset_touches "
-        "WHERE mode = 'write' AND program NOT IN "
+        "WHERE mode IN ('write', 'update') AND program NOT IN "
         "(SELECT source_name FROM connections WHERE type = ?) ORDER BY job, program",
         (_WRITES,),
     ):
@@ -516,11 +516,14 @@ def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str
 
 def _loads(con: sqlite3.Connection, plan: Plan) -> None:
     by_name = {layout.dataset: layout for layout in plan.layouts}
-    # A flat dataset a step of the checkout writes is made there, not uploaded.
+    # A flat dataset a step of the checkout writes is made there, not
+    # uploaded. One a step only updates (read and written in place) must be
+    # there first, so it still is the file to generate and load from.
     made = {
         dataset_name(name or "")
         for (name,) in _rows(
-            con, "SELECT DISTINCT dataset FROM dataset_touches WHERE mode = 'write'"
+            con,
+            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode = 'write'",
         )
     }
     for job, source, target in _repro_pairs(con, plan.root):
@@ -528,6 +531,9 @@ def _loads(con: sqlite3.Connection, plan: Plan) -> None:
         if layout is None or layout.load_from or source in by_name or source in made:
             continue
         layout.load_from, layout.load_job = source, job
+        # The load is how the generated file gets there, not another writer.
+        loader = f"job {job} (IDCAMS)"
+        layout.writers = [w for w in layout.writers if w != loader]
 
 
 def repo_root(con: sqlite3.Connection) -> Path:

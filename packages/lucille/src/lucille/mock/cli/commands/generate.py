@@ -1257,8 +1257,7 @@ def register_generate(
             "directive, EXPECT, VERIFY, and comment is left untouched -- "
             "an existing MOCK block is never edited even if its body is "
             "empty or wrong. Mutually exclusive with -o/--output, "
-            "--with-data, and --fixtures. See "
-            "design/mock/2026-09-15-actionable-refusals-and-fill-design.md"
+            "--with-data, and --fixtures."
         ),
     )
     add_copybook_path(generate_parser)
@@ -1356,8 +1355,7 @@ def register_generate(
         metavar="SUBPROGRAM.cbl",
         help=(
             "Load-module suite: run this subprogram for real instead of "
-            "mocking its CALL (repeatable; USE REAL CALL, see "
-            "design/mock/2026-11-01-real-call-integration-design.md). Its CALL "
+            "mocking its CALL (repeatable; USE REAL CALL). Its CALL "
             "mocks become USE REAL CALL lines and every boundary of the "
             "subprogram gets a placeholder MOCK in BEFORE-EACH"
         ),
