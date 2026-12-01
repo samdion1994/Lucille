@@ -661,13 +661,7 @@ def expand_proc_invocation(
                     )
 
                 # Substitute symbols in procedure name (e.g. EXEC &SUB)
-                if new_step.procedure:
-                    new_step.procedure = substitute_symbols(
-                        new_step.procedure,
-                        step_scope,
-                        strict=strict,
-                        warnings=warnings,
-                    )
+                _resolve_step_procedure(new_step, step_scope, strict, warnings)
 
                 _substitute_proc_body_step(
                     new_step, step_scope, strict, warnings, nested_call_scopes
@@ -683,6 +677,25 @@ def expand_proc_invocation(
     expanded_steps = _process_proc_steps(procedure.steps)
 
     return expanded_steps
+
+
+def _resolve_step_procedure(
+    step: Step,
+    step_scope: SymbolScope,
+    strict: bool,
+    warnings: list[str] | None,
+) -> None:
+    """Substitute symbols in ``step.procedure``, preserving undefined targets."""
+    if not step.procedure or "&" not in step.procedure:
+        return
+    resolved = substitute_symbols(
+        step.procedure,
+        step_scope,
+        strict=strict,
+        warnings=warnings,
+    )
+    if resolved:
+        step.procedure = resolved
 
 
 def _substitute_proc_body_step(
@@ -1927,13 +1940,9 @@ def explode_job(
                 # DDs are merged into the procedure and resolved in its scope
                 # by _explode_step (issue #126).
                 step = _clone_step_for_explosion(step)
-                if step.procedure and "&" in step.procedure:
-                    step.procedure = substitute_symbols(
-                        step.procedure,
-                        step_scope,
-                        strict=strict_symbols,
-                        warnings=explosion_warnings,
-                    )
+                _resolve_step_procedure(
+                    step, step_scope, strict_symbols, explosion_warnings
+                )
                 _resolve_symbolic_values(step, step_scope)
                 # Expand procedure
                 expanded = _explode_step(

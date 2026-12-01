@@ -823,6 +823,7 @@ _NON_COLUMN_ALTER_ADD_PAIRS = frozenset(
         ("DATA", "CAPTURE"),
         ("KEY", "LABEL"),
         ("NOT", "VOLATILE"),
+        ("SYSTEM", "VERSIONING"),
     }
 )
 

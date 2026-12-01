@@ -642,7 +642,7 @@ def _decode_fixed_size(
     expected = FIXED_SIZE_USAGES[usage]
     error = (
         f"{len(raw)} bytes where {usage} needs {expected}"
-        if len(raw) != expected
+        if len(raw) > expected
         else None
     )
     if usage.startswith("BINARY-"):

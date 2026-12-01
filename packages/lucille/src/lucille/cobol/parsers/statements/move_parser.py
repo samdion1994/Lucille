@@ -71,7 +71,9 @@ def _is_stop_token(token: Any) -> bool:
         return True
     if token.type == TokenType.IDENTIFIER and token.value:
         val_upper = token.value.upper()
-        return val_upper in _STOP_KEYWORDS or val_upper in SCOPE_TERMINATORS
+        return val_upper in _STOP_KEYWORDS or (
+            val_upper in SCOPE_TERMINATORS and val_upper != "END-MOVE"
+        )
     return False
 
 

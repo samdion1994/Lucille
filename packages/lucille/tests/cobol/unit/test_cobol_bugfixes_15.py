@@ -191,7 +191,8 @@ class TestBug06DoubledQuoteAtColumn72:
 
         split = _split_open_literal(line, content_start=11)
         assert split is not None
-        head, cont = split
+        head, cont, split_at_pair = split
+        assert split_at_pair is True
         assert len(head) == 72
         normalized = normalize_fixed_format(head + "\n" + cont)
         assert ("'" + ("A" * body_len) + "''END'") in normalized
@@ -204,7 +205,8 @@ class TestBug06DoubledQuoteAtColumn72:
 
         split = _split_open_literal(line, content_start=11)
         assert split is not None
-        head, cont = split
+        head, cont, split_at_pair = split
+        assert split_at_pair is True
         assert len(head) == 72
         normalized = normalize_fixed_format(head + "\n" + cont)
         assert ('"' + ("B" * body_len) + '""END"') in normalized
