@@ -140,8 +140,18 @@ def _code_lines(text: str) -> Iterable[str]:
 
 def _dotted_names(text: str) -> list[str]:
     """The dot-joined names *text* (upper case) spells: dataset names and
-    qualified SQL names."""
-    return [*_DATASET.findall(text), *_SQL_NAME.findall(text)]
+    qualified SQL names. A name found inside a longer one at the same place
+    (``APP.ORDERS`` in ``LOC_DB.APP.ORDERS``) is not a name of its own."""
+    spans = sorted(
+        {m.span() for pattern in (_DATASET, _SQL_NAME) for m in pattern.finditer(text)},
+        key=lambda span: (span[0], -span[1]),
+    )
+    names, end = [], 0
+    for start, stop in spans:
+        if stop > end:
+            names.append(text[start:stop])
+            end = stop
+    return names
 
 
 def _plain_file(path: str) -> bool:

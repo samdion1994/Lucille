@@ -244,12 +244,26 @@ def _dataset_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any
 #: The kinds of data a program names that are no JCL dataset.
 _DATA_KINDS = {"table": "table", "view": "view", "cics_file": "CICS file"}
 _WRITES = ("writes_file", "writes_table")
+#: Statements on the table itself, not on its rows.
+_SCHEMA_USES = {"creates_table": "create", "drops_table": "drop"}
+
+
+def _use_mode(kind: str, detail: dict[str, Any]) -> str:
+    """``read`` / ``write`` for a use of the rows, ``create`` / ``drop`` for
+    a statement on the table itself. A view's row keeps what the statement
+    did in ``table_type``."""
+    if kind == "uses_view":
+        kind = str(detail.get("table_type") or "")
+    if kind in _SCHEMA_USES:
+        return _SCHEMA_USES[kind]
+    return "write" if kind in _WRITES else "read"
 
 
 def _data_uses(con: sqlite3.Connection, name: str, kind: str) -> list[dict[str, Any]]:
     """The programs naming the table, view or CICS file *name*, one row per
-    program and use (``read`` / ``write``) with its first line."""
-    found: dict[tuple[str, str], dict[str, Any]] = {}
+    program and use (``read`` / ``write``, ``create`` / ``drop`` for DDL a
+    program runs) with its first line."""
+    found: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in _rows(
         con,
         "SELECT c.source_name AS program, c.type, c.line, c.detail_json, f.path"
@@ -259,12 +273,14 @@ def _data_uses(con: sqlite3.Connection, name: str, kind: str) -> list[dict[str, 
         name,
         kind,
     ):
-        if "definition" in json.loads(row["detail_json"] or "{}"):
+        detail = json.loads(row["detail_json"] or "{}")
+        if "definition" in detail:
             continue  # a CSD or DDL definition, not a use
-        mode = "write" if row["type"] in _WRITES else "read"
+        mode = _use_mode(row["type"], detail)
         use = {"program": row["program"], "mode": mode}
         found.setdefault(
-            (row["path"], mode), {**use, "path": row["path"], "line": row["line"]}
+            (row["path"], row["program"], mode),
+            {**use, "path": row["path"], "line": row["line"]},
         )
     return list(found.values())
 

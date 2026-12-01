@@ -213,3 +213,35 @@ def test_too_many_feeding_files_are_not_multiplied_out() -> None:
     assert len(group.data.rows) == 1
     assert all(len(_tuples(tables[n], [1])) == 3 for n in "ABCD")
     assert len(result.notes) == 1 and "too many values" in result.notes[0]
+
+
+def test_a_column_matched_in_a_whole_key_is_not_redrawn_alone() -> None:
+    """RATE's type and category are looked up together in CATG; its type is
+    also a part of GROUP's key, which is rebuilt from ACCT and BAL. Redrawing
+    the type alone would break the CATG pairs, so it stays and the records
+    GROUP has no key for are counted."""
+    catg = _table(
+        "CATG", [2, 4, 1], (0, 6), [[f"X{i}", f"{i:04d}", "c"] for i in range(6)]
+    )
+    rate = _table(
+        "RATE", [4, 2, 4], None, [[f"{i:04d}", f"X{i % 6}", "9999"] for i in range(12)]
+    )
+    group = _table("GROUP", [3, 2, 1], (0, 5), [["G00", "ZZ", "r"]])
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i % 2:02d}"] for i in range(4)]
+    )
+    bal = _table("BAL", [6, 2], None, [[f"{i:06d}", f"T{i % 2}"] for i in range(4)])
+    tables = {"CATG": catg, "RATE": rate, "GROUP": group, "ACCT": acct, "BAL": bal}
+    pairs = [
+        (("RATE", 1), ("CATG", 0)),
+        (("RATE", 2), ("CATG", 1)),
+        (("ACCT", 1), ("GROUP", 0)),
+        (("BAL", 1), ("GROUP", 1)),
+        (("RATE", 1), ("GROUP", 1)),
+    ]
+    result = Result()
+    match_keys(tables, pairs, 4, 1, result)
+    assert _tuples(rate, [1, 2]) <= _tuples(catg, [0, 1])
+    assert result.notes == [
+        "12 of 12 records of RATE hold a key no record of GROUP has"
+    ]

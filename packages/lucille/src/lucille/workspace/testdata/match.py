@@ -221,6 +221,14 @@ def match_keys(
     rng = random.Random(seed)
     feeds = _feeds(tables, pairs)
     rebuilt: set[str] = set()
+    #: Columns matched together with others, as a whole key, somewhere.
+    bound = {
+        (feed.source, column)
+        for target in feeds
+        for feed in feeds[target]
+        if len(feed.parts) > 1
+        for column in feed.columns
+    }
     for target in _order(feeds):
         cover = _cover(feeds[target])
         if len(cover) == 1:
@@ -239,8 +247,12 @@ def match_keys(
         for feed in feeds[target]:
             # A rebuilt file holds only what its cover files hold, so every
             # other file feeding it, one of a single key part too, takes
-            # its values from it again.
-            whole = len(feed.parts) > 1 or target in rebuilt
+            # its values from it again; unless that column is matched as
+            # part of a whole key elsewhere, which redrawing it alone would
+            # break (the records left without a key are counted below).
+            whole = len(feed.parts) > 1 or (
+                target in rebuilt and (feed.source, feed.columns[0]) not in bound
+            )
             if whole and feed.source not in covering:
                 _copy(tables, target, feed, rng)
     for target in sorted(feeds):

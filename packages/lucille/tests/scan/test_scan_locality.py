@@ -545,6 +545,7 @@ def test_assembler_call_through_a_v_literal() -> None:
         "*        L     15,=V(GONE)\n"
         "         MVC   MSG,=C'=V(FAKE)'\n"
         "         MVC   MSG,=CL8'=V(FAKE2)'\n"
+        "         MVC   MSG,=C'=V(FAKE3) TEXT'\n"
         "         END\n"
     )
     found = scan_asm.extract_program(source, "v.asm", "ASMV")
@@ -556,6 +557,7 @@ def test_assembler_call_through_a_v_literal() -> None:
     # a quoted constant's text is data, not a call
     assert ("calls", "FAKE") not in rows
     assert ("calls", "FAKE2") not in rows
+    assert ("calls", "FAKE3") not in rows  # a blank inside the constant
 
 
 PL1_TEXT = """\

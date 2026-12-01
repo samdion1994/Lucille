@@ -457,6 +457,11 @@ def test_plan_routes_sql_names_no_dataset_could_have(tmp_path: Path) -> None:
     assert agent.plan("who writes APP.CUSTOMERS", checkout) == [
         ["dataset-users", "APP.CUSTOMERS", *tail]
     ]
+    # a name inside a longer one is not asked about on its own
+    assert agent._dotted_names("LOC_DB.APP.CUSTOMERS, APP.ORDER_V") == [
+        "LOC_DB.APP.CUSTOMERS",
+        "APP.ORDER_V",
+    ]
     assert agent.plan("who uses OUT.SIDE.KSDS", checkout) == []
     assert checkout.csd_datasets() == set()
 

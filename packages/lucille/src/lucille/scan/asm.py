@@ -146,6 +146,9 @@ def _external_refs(lines: list[tuple[str, int]]) -> list[tuple[str, str, int, st
         if not match:
             continue
         label, op, operands = match.group(1), match.group(2).upper(), match.group(3)
+        # Quoted constants are masked first: a blank inside one (=C'A B')
+        # does not end the operand field.
+        operands = _QUOTED.sub("''", operands)
         operand = operands.split(" ")[0] if operands else ""
         if op in ("EXTRN", "WXTRN", "ENTRY"):
             for symbol in operand.split(","):
@@ -156,7 +159,7 @@ def _external_refs(lines: list[tuple[str, int]]) -> list[tuple[str, str, int, st
                 for symbol in vcon.group(1).split(","):
                     refs.append((symbol.strip().upper(), "V-con", line, label))
         else:
-            for vcon in _VLITERAL.finditer(_QUOTED.sub("''", operand)):
+            for vcon in _VLITERAL.finditer(operand):
                 refs.append((vcon.group(1).upper(), "V-con", line, label))
     return refs
 

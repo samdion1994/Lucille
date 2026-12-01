@@ -652,3 +652,48 @@ def test_deleted_datasets_do_not_count_against_the_chart(
     chart = "\n".join(_chart(_pages(path)["jobs/JOB1.md"]))
     assert "PROD.CUST.OUT" in chart
     assert "PROD.OLD" not in chart
+
+
+ONLINE_TWO = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ORDTWO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-TOT                  PIC S9(7)V99 COMP-3.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE APP.ORDER_V SET TOTAL = 0 END-EXEC
+           EXEC SQL SELECT TOTAL INTO :WS-TOT FROM APP.ORDER_V END-EXEC
+           EXEC SQL DROP TABLE APP.HOLDS END-EXEC
+           GOBACK.
+"""
+
+
+def test_metrics_says_what_each_program_does_to_a_table_or_view(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A write through a view is a write, DROP TABLE is not a read, and two
+    programs reading one view are two readers."""
+    root = tmp_path / "online"
+    _write(root, "src/ORDPGM.cbl", ONLINE)
+    _write(root, "src/ORDTWO.cbl", ONLINE_TWO)
+    _write(root, "ddl/APP.sql", ONLINE_DDL)
+    path = tmp_path / "two.db"
+    scan_repository(root, path)
+    # a second program of ORDPGM's own file reading the view
+    with closing(sqlite3.connect(path)) as con:
+        con.execute(
+            "INSERT INTO connections (source_file_id, source_name,"
+            " source_kind, type, target_name, target_kind, target_file_id,"
+            " resolution, confidence, line, detail_json)"
+            " SELECT source_file_id, 'ORDSUB', source_kind, type,"
+            " target_name, target_kind, target_file_id, resolution, confidence,"
+            " line, detail_json FROM connections"
+            " WHERE source_name = 'ORDPGM' AND target_name = 'APP.ORDER_V'"
+        )
+        con.commit()
+    assert metrics_main(["APP.ORDER_V", "APP.HOLDS", "--db", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "APP.ORDER_V  (view)\nprograms   3 read it, 1 write it" in out
+    assert "APP.HOLDS  (table)\nprograms   0 read it, 1 write it" in out
+    assert "  ORDTWO   drop " in out
