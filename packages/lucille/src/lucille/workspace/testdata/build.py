@@ -10,7 +10,11 @@ code page 037 (``CODE_PAGE``; the only one the generator writes), fixed length, 
    column holds the same set, and every other column draws from it. Only
    columns of the same PICTURE and USAGE are linked, so a shared value is
    the same bytes in both files;
-2. an indexed file's records are put in key order with one record per key
+2. a key of several fields is made to agree as a whole (``match.py``): a
+   record that feeds the key takes the fields of one keyed record together,
+   and a keyed file whose key is fed by several files holds every
+   combination of theirs;
+3. an indexed file's records are put in key order with one record per key
    (:func:`finish`), as ``REPRO`` into a KSDS needs.
 """
 
@@ -23,6 +27,7 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.workspace.floorplan import datasets as layouts
+from lucille.workspace.testdata.match import match_keys
 from lucille.workspace.testdata.plan import Column, Layout, Link, Plan
 
 _Node = tuple[str, int]
@@ -215,14 +220,25 @@ def _share(
 
 
 def link(
-    tables: dict[str, Table], links: list[Link], seed: int, result: Result
+    tables: dict[str, Table],
+    links: list[Link],
+    seed: int,
+    result: Result,
+    rows: int = 0,
 ) -> None:
-    """Make linked columns agree (module doc)."""
+    """Make linked columns agree, then the keys of several fields as a
+    whole (module doc). *rows*: the records asked for per file, which
+    bounds a keyed file rebuilt to hold every combination."""
     pairs = _resolve(tables, links, result)
     targets = {target for _, target in pairs}
     rng = random.Random(seed)
     for group in _groups(pairs):
         _share(tables, group, targets, rng)
+    match_keys(tables, pairs, rows or _most_rows(tables), seed, result)
+
+
+def _most_rows(tables: dict[str, Table]) -> int:
+    return max((len(t.data.rows) for t in tables.values()), default=0)
 
 
 def build(plan: Plan, rows: int, seed: int) -> Result:
@@ -245,7 +261,7 @@ def build(plan: Plan, rows: int, seed: int) -> Result:
         # as many values as it has records.
         finish(table)
         tables[layout.dataset] = table
-    link(tables, plan.links, seed, result)
+    link(tables, plan.links, seed, result, rows)
     for table in tables.values():
         finish(table)
     result.tables = list(tables.values())

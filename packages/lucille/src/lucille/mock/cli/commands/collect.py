@@ -301,8 +301,7 @@ def register_collect(
         help=(
             "Also report every mockable boundary site in program "
             "(category, key, paragraph, line) -- for editor completion. "
-            "Requires --json and program. See "
-            "design/mock/2026-09-15-cut-editor-intelligence-design.md"
+            "Requires --json and program."
         ),
     )
     add_copybook_path(
@@ -330,7 +329,7 @@ def register_explain(
         description=(
             "One shared source of truth for what a refusal code means, "
             "backing both this CLI and the mocky-mock-vscode extension's "
-            "hover. See design/mock/2026-09-15-cut-editor-intelligence-design.md."
+            "hover."
         ),
     )
     explain_parser.add_argument(

@@ -106,6 +106,7 @@ from .lineage import (
     JobStream,
     LineageReport,
     build_lineage,
+    dataset_key,
     load_job_stream,
     scratch_dds,
 )
@@ -172,6 +173,7 @@ from .program_profiles._launched import (
     launched_programs,
     step_launched_programs,
 )
+from .program_profiles.idcams import idcams_command_uses
 from .rc_analysis import (
     DEFAULT_RC_DOMAIN,
     FeasibilityReport,
@@ -306,6 +308,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     # ── Tier 2: Cross-job dataset lineage ─────────────────────────────────────
     "load_job_stream",
     "build_lineage",
+    "dataset_key",
     "JobStream",
     "LineageReport",
     "DatasetLineage",
@@ -349,6 +352,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "extract_invoked_programs",
     "LaunchedProgram",
     "launched_programs",
+    "idcams_command_uses",
     "step_launched_programs",
     "TSO_LAUNCHERS",
     "IMS_LAUNCHERS",

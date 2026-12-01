@@ -150,7 +150,12 @@ def _cobol_main(argv: list[str], prog: str) -> int:
     from lucille.cobol import api as cobol_api
     from lucille.workspace import api as workspace_api
 
-    return cobol_api.main(argv, prog=prog, commands=workspace_api.cobol_commands())
+    return cobol_api.main(
+        argv,
+        prog=prog,
+        commands=workspace_api.cobol_commands(),
+        stored_graph_parts=workspace_api.stored_graph_parts,
+    )
 
 
 def command_help(group: str) -> dict[str, str]:

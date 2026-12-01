@@ -153,9 +153,17 @@ class Book:
     def dd_uses(self, job: Member) -> dict[tuple[str, str], set[str]]:
         """``(step, DD)`` -> how the program a step of *job* runs uses the DD
         (``reads``, ``writes``), where the scan matched the program's file
-        to the DD. It says more than the DISP: a file opened I-O under
-        DISP=SHR is written."""
+        to the DD or the step is a utility writing the DD (``written_by``).
+        It says more than the DISP: a file opened I-O under DISP=SHR is
+        written."""
         found: dict[tuple[str, str], set[str]] = {}
+        for link in self.out[job.id]:
+            if link.detail.get("written_by"):
+                key = (
+                    str(link.detail.get("step", "")),
+                    str(link.detail.get("ddname", "")),
+                )
+                found.setdefault(key, set()).add("writes")
         for run in self.steps(job.id):
             for link in self.out[run.target_id] if run.target_id else []:
                 how = _DATASET_USE.get(link.type)

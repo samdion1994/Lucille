@@ -263,7 +263,7 @@ def test_risk_and_summary_without_tests(db: Path) -> None:
     assert "reached by 1 entry point" in reasons
     assert risk["level"] in ("low", "medium")
     sub = _one(db, "risk", "SUBPGM")
-    assert "1 program depend on it" in json.loads(sub["reasons_json"])
+    assert "1 program depends on it" in json.loads(sub["reasons_json"])
     summary = _one(db, "summaries", "MAINPGM")
     assert summary["text"].startswith("MAINPGM: COBOL batch program, 34 lines")
     assert "Started by job JOB1." in summary["text"]
@@ -561,3 +561,227 @@ def test_corrupt_database_closes_connection(
     result = metrics_cli.open_database(str(corrupt), ".")
     assert isinstance(result, str) and "cannot read" in result
     assert closed == [True]
+
+
+# -- what a step does with a DD, beyond its DISP ------------------------------
+
+UPDPGM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. UPDPGM.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-F ASSIGN TO INDD.
+           SELECT OUT-F ASSIGN TO OUTDD.
+           SELECT UPD-F ASSIGN TO UPDDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-F.
+       01  IN-REC                  PIC X(80).
+       FD  OUT-F.
+       01  OUT-REC                 PIC X(80).
+       FD  UPD-F.
+       01  UPD-REC                 PIC X(80).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-F OUTPUT OUT-F I-O UPD-F
+           READ IN-F
+           WRITE OUT-REC FROM IN-REC
+           REWRITE UPD-REC
+           CLOSE IN-F OUT-F UPD-F
+           GOBACK.
+"""
+
+SHR_JOB = """\
+//SHRJOB   JOB (ACCT),'SHR'
+//CLEAN    EXEC PGM=IEFBR14
+//POST     EXEC PGM=UPDPGM
+//INDD     DD DSN=APP.DAILY,DISP=OLD
+//OUTDD    DD DSN=APP.MASTER.KSDS,DISP=SHR
+//UPDDD    DD DSN=APP.BALANCE.KSDS,DISP=SHR
+//SORT     EXEC PGM=SORT
+//SORTIN   DD DSN=APP.MASTER.KSDS,DISP=SHR
+//SORTOUT  DD DSN=APP.SORTED,DISP=OLD
+//SYSIN    DD *
+  SORT FIELDS=(1,4,CH,A)
+/*
+//COPY     EXEC PGM=IEBGENER
+//SYSUT1   DD DSN=APP.SORTED,DISP=SHR
+//SYSUT2   DD DSN=APP.COPY,DISP=OLD
+//SYSIN    DD DUMMY
+//LOAD     EXEC PGM=IDCAMS
+//FLAT     DD DSN=APP.COPY,DISP=SHR
+//VSAM     DD DSN=APP.LOADED.KSDS,DISP=SHR
+//SYSIN    DD *
+  REPRO INFILE(FLAT) OUTFILE(VSAM)
+/*
+"""
+
+
+@pytest.fixture(scope="module")
+def shr_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("shr")
+    (root / "src").mkdir()
+    (root / "jcl").mkdir()
+    (root / "src" / "UPDPGM.cbl").write_text(UPDPGM, encoding="utf-8")
+    (root / "jcl" / "SHRJOB.jcl").write_text(SHR_JOB, encoding="utf-8")
+    path = root / "scan.db"
+    scan_repository(root, path)
+    return path
+
+
+def test_a_touch_is_what_the_step_does_not_what_disp_says(shr_db: Path) -> None:
+    """A dataset coded SHR or OLD is written when the step's program opens
+    it OUTPUT or I-O, or the step is a utility whose output DD it is: VSAM
+    files are nearly always SHR, so DISP alone called every update a read.
+    A step's number counts the steps before it that name no dataset."""
+    touches = _all(
+        shr_db,
+        "SELECT step, seq, ddname, dataset, mode FROM dataset_touches ORDER BY id",
+    )
+    assert touches == [
+        ("POST", 2, "INDD", "APP.DAILY", "read"),
+        ("POST", 2, "OUTDD", "APP.MASTER.KSDS", "write"),
+        ("POST", 2, "UPDDD", "APP.BALANCE.KSDS", "update"),
+        ("SORT", 3, "SORTIN", "APP.MASTER.KSDS", "read"),
+        ("SORT", 3, "SORTOUT", "APP.SORTED", "write"),
+        ("COPY", 4, "SYSUT1", "APP.SORTED", "read"),
+        ("COPY", 4, "SYSUT2", "APP.COPY", "write"),
+        ("LOAD", 5, "FLAT", "APP.COPY", "read"),
+        ("LOAD", 5, "VSAM", "APP.LOADED.KSDS", "write"),
+    ]
+    by_name = {row[0]: row[1:] for row in _all(shr_db, "SELECT * FROM dataset_metrics")}
+    # reading programs, writing programs, jobs, read steps, write steps
+    assert by_name["APP.BALANCE.KSDS"] == (1, 1, 1, 1, 1)
+    assert by_name["APP.MASTER.KSDS"] == (0, 1, 1, 1, 1)
+    assert by_name["APP.LOADED.KSDS"] == (0, 0, 1, 0, 1)
+
+
+def test_a_job_summary_counts_every_step_and_names_what_it_writes(
+    shr_db: Path,
+) -> None:
+    (text,) = _all(
+        shr_db,
+        "SELECT s.text FROM summaries s JOIN files f ON f.id = s.file_id"
+        " WHERE f.name = 'SHRJOB'",
+    )[0]
+    assert text.startswith("SHRJOB: batch job, 5 steps. Runs UPDPGM.")
+    reads, writes = text.split("Reads ")[1].split("; writes ")
+    assert reads == "APP.BALANCE.KSDS, APP.COPY, APP.DAILY, APP.MASTER.KSDS, APP.SORTED"
+    assert writes.rstrip(".").split(", ") == [
+        "APP.BALANCE.KSDS",
+        "APP.COPY",
+        "APP.LOADED.KSDS",
+        "APP.MASTER.KSDS",
+        "APP.SORTED",
+    ]
+
+
+def test_metrics_shows_an_update(shr_db: Path, capsys: pytest.CaptureFixture) -> None:
+    assert metrics_main(["APP.BALANCE.KSDS", "--db", str(shr_db)]) in (0, None)
+    out = capsys.readouterr().out
+    assert "1 steps read, 1 write" in out
+    assert "update UPDPGM   DD UPDDD" in out
+
+
+# -- datasets a control card names, and GDG generations ------------------------
+
+GDG_JOB = """\
+//GDGJOB   JOB (ACCT),'GDG'
+//DEFINE   EXEC PGM=IDCAMS
+//SYSIN    DD *
+  DELETE APP.NEW.KSDS CLUSTER
+  DEFINE CLUSTER (NAME(APP.NEW.KSDS) -
+         KEYS(6 0) RECORDSIZE(40 40))
+  REPRO INDATASET(APP.FLAT) OUTDATASET(APP.NEW.KSDS)
+/*
+//WRITE    EXEC PGM=IEBGENER
+//SYSUT1   DD DSN=APP.FLAT,DISP=SHR
+//SYSUT2   DD DSN=APP.HIST(+1),DISP=(NEW,CATLG,DELETE)
+//SYSIN    DD DUMMY
+//READ     EXEC PGM=SORT
+//SORTIN   DD DSN=APP.HIST(0),DISP=SHR
+//SORTOUT  DD DSN=APP.LIB(MEMBER),DISP=OLD
+//SYSIN    DD *
+  SORT FIELDS=COPY
+/*
+"""
+
+
+@pytest.fixture(scope="module")
+def gdg_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("gdg")
+    (root / "jcl").mkdir()
+    (root / "jcl" / "GDGJOB.jcl").write_text(GDG_JOB, encoding="utf-8")
+    path = root / "scan.db"
+    scan_repository(root, path)
+    return path
+
+
+def test_a_dataset_a_control_card_names_is_in_the_scan(gdg_db: Path) -> None:
+    """IDCAMS names the datasets it defines, deletes and copies in SYSIN,
+    on no DD: they were missing from the database."""
+    rows = _all(
+        gdg_db,
+        "SELECT target_name, detail_json FROM connections"
+        " WHERE type = 'names_dataset' ORDER BY id",
+    )
+    assert [
+        (name, json.loads(d)["command"], json.loads(d)["use"]) for name, d in rows
+    ] == [
+        ("APP.NEW.KSDS", "IDCAMS DELETE", "delete"),
+        ("APP.NEW.KSDS", "IDCAMS DEFINE CLUSTER", "define"),
+        ("APP.FLAT", "IDCAMS REPRO INDATASET", "read"),
+        ("APP.NEW.KSDS", "IDCAMS REPRO OUTDATASET", "write"),
+    ]
+    assert {json.loads(d)["step"] for _, d in rows} == {"DEFINE"}
+    touches = _all(
+        gdg_db,
+        "SELECT step, seq, ddname, mode FROM dataset_touches"
+        " WHERE dataset = 'APP.NEW.KSDS' ORDER BY id",
+    )
+    assert touches == [
+        ("DEFINE", 1, "", "delete"),
+        ("DEFINE", 1, "", "write"),
+        ("DEFINE", 1, "", "write"),
+    ]
+    by_name = {row[0]: row[1:] for row in _all(gdg_db, "SELECT * FROM dataset_metrics")}
+    # a delete is neither a read step nor a write step
+    assert by_name["APP.NEW.KSDS"] == (0, 0, 1, 0, 1)
+
+
+def test_gdg_generations_are_one_dataset(gdg_db: Path) -> None:
+    """The step writing `X(+1)` and the one reading `X(0)` use one dataset;
+    a library member keeps its name."""
+    touches = _all(
+        gdg_db,
+        "SELECT dataset, step, mode FROM dataset_touches"
+        " WHERE dataset LIKE 'APP.HIST%' OR dataset LIKE 'APP.LIB%' ORDER BY id",
+    )
+    assert touches == [
+        ("APP.HIST", "WRITE", "write"),
+        ("APP.HIST", "READ", "read"),
+        ("APP.LIB(MEMBER)", "READ", "write"),
+    ]
+    by_name = {row[0]: row[1:] for row in _all(gdg_db, "SELECT * FROM dataset_metrics")}
+    assert by_name["APP.HIST"] == (0, 0, 1, 1, 1)
+    assert "APP.HIST(+1)" not in by_name
+
+
+def test_metrics_names_a_control_card_touch(
+    gdg_db: Path, capsys: pytest.CaptureFixture
+) -> None:
+    assert metrics_main(["APP.NEW.KSDS", "--db", str(gdg_db)]) in (0, None)
+    out = capsys.readouterr().out
+    assert "delete IDCAMS   in its control cards" in out
+
+
+def test_metrics_finds_a_gdg_by_any_generation(
+    gdg_db: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """`lu metrics 'APP.HIST(+1)'` is the dataset the generations fold into."""
+    assert metrics_main(["APP.HIST", "--db", str(gdg_db)]) in (0, None)
+    base = capsys.readouterr().out
+    assert "APP.HIST" in base
+    assert metrics_main(["app.hist(+1)", "--db", str(gdg_db)]) in (0, None)
+    assert capsys.readouterr().out == base

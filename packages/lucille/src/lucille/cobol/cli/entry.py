@@ -8,7 +8,7 @@ import argparse
 import sys
 from collections.abc import Callable, Mapping
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lucille.core.exit_codes import USAGE
 
@@ -116,6 +116,7 @@ def main(
     argv: list[str],
     prog: str = PROG,
     commands: Mapping[str, CommandBuilder] | None = None,
+    stored_graph_parts: Callable[..., dict[str, Any]] | None = None,
 ) -> int:
     """Run ``lu cobol`` with *argv* (the words after *prog*) and return
     its exit code. A verb's usage line reads ``{prog} {verb words}``; the
@@ -148,8 +149,19 @@ def main(
         from .commands.deps import run_deps
 
         return _exit_code(lambda: run_deps(rest, verb_prog))
+    from .commands.codebase import (
+        get_stored_graph_parts_loader,
+        set_stored_graph_parts_loader,
+    )
     from .parse import _build_parser, _slots, run
 
-    slots = _slots(commands)
-    command = verbs.command_argv(verb, rest, partial(_build_parser, commands=slots))
-    return _exit_code(lambda: run(command, {command[0]: verb_prog}, slots))
+    previous_loader = get_stored_graph_parts_loader()
+    if stored_graph_parts is not None:
+        set_stored_graph_parts_loader(stored_graph_parts)
+    try:
+        slots = _slots(commands)
+        command = verbs.command_argv(verb, rest, partial(_build_parser, commands=slots))
+        return _exit_code(lambda: run(command, {command[0]: verb_prog}, slots))
+    finally:
+        if stored_graph_parts is not None:
+            set_stored_graph_parts_loader(previous_loader)

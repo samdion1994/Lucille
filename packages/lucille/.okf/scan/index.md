@@ -54,12 +54,12 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `cobol.py` | Programs: `parse_cobol_with_expansion` (copybook directories = every directory holding a scanned copybook, searched nearest the program first, `nearest.nearest_dirs`; falls back to `parse_cobol`; a program whose members did not all expand is `partial` with the reason in `error`: a member not found, an expansion that raised, or COPY statements with no copybook in the scan at all, precompiler members such as SQLCA excepted), CALL / CICS LINK/XCTL/LOAD / COPY / SQL INCLUDE, ENTRY, then the SQL, file, CICS file and IMS rows below, each attributed to the program unit holding it. Copybooks: their nested COPYs only. |
 | `cobol_sql.py` | EXEC SQL rows from `lucille.cobol.api.sql_fact` (verb, tables, written tables, cursor, prepared statement, host variables; shared with the CRUD matrix), plus its own DDL / CALL / CONNECT patterns, `parse_exec_sql` for PL/I and assembler statement text; the database (schema qualifier) rows. |
 | `cobol_data.py` | SELECT/ASSIGN plus the OPEN/SORT/MERGE modes and file I/O operations of `lucille.cobol.api.file_io_facts`, `EXEC CICS READ/WRITE/...` FILE / DATASET names from `cics_file_fact`, `IMSSegmentAnalyzer` DL/I calls, MQ detail on MQ interface calls. CICS rows are one per unit, command (or direction) and target; when several statements make one row, its `lines` detail lists each statement's line (`merge_lines`). |
-| `pl1.py` | `lucille.pl1`: CALL, FETCH, %INCLUDE, ENTRY, PLITDLI segment arguments, EXEC SQL tables. |
-| `asm.py` | `lucille.asm` dependencies (CALL/LINK/XCTL/LOAD, COPY, DSN), EXTRN/WXTRN/V-constants, ENTRY, EXEC SQL tables. Its names are the program name (first CSECT) and the member name; its other CSECTs go to `defines["csect"]`, which a CALL resolves to only when no program, entry or member has the name. A call to one of its own CSECTs resolves to the file itself (`local_csect`). |
+| `pl1.py` | `lucille.pl1`: CALL, FETCH, %INCLUDE, ENTRY, PLITDLI segment arguments, EXEC SQL tables. The parser reads no EXEC CICS and no file I/O, so `text_rows` reads both from the text (comments and string contents blanked): `EXEC CICS LINK / XCTL / LOAD PROGRAM(...)` is a `calls` row (0.9 a literal, 0.3 `unresolved` a variable; `cics_command`), an `EXEC CICS` file command with a literal `FILE` / `DATASET` a `reads_file` / `writes_file` row on a `cics_file` (0.8), and `READ` / `GET` and `WRITE` / `REWRITE` / `DELETE` / `LOCATE` / `PUT` with `FILE(name)` one `reads_file` / `writes_file` row per file and direction (`file`, 0.85, `internal`; `ddname`, `pl1_file_name`, `operations`; SYSPRINT and SYSIN left out); the statement may follow `THEN`, `ELSE`, `DO`, a label or an `ON condition` (a one-statement ON-unit: `ON ENDFILE(IN) PUT FILE(OUT) ...`). These PL/I files are not joined to a job's DDs. |
+| `asm.py` | `lucille.asm` dependencies (CALL/LINK/XCTL/LOAD, COPY, DSN), EXTRN/WXTRN/V-constants (a `DC V(X)` and the literal of `L 15,=V(X)`, the usual way assembler calls a program; the text of a quoted constant such as `=C'=V(X) Y'` is data, masked before the operand field is cut at its first blank; `=VL4(X)`, `=VD(X)` and a list `=V(X,Y)` are read too, an `MNOTE` operand is not; a symbol is up to 63 characters and may start with `_`), ENTRY, EXEC SQL tables. Its names are the program name (first CSECT) and the member name; its other CSECTs go to `defines["csect"]`, which a CALL resolves to only when no program, entry or member has the name. A call to one of its own CSECTs resolves to the file itself (`local_csect`). |
 | `rexx.py` | REXX execs, read by its own tokenizer (strings, nested comments, continuation commas, clauses, labels): CALL and function calls that name no label and no built-in; host commands by environment (`ADDRESS env`, default TSO) from their literal text, a variable the exec assigns one string expression standing for that text: TSO CALL / EXEC / `%name` / SUBMIT / ALLOCATE, LINKMVS / LINKPGM / ATTCHMVS / ATTCHPGM / LINK / ATTACH, ISPEXEC SELECT PGM() / CMD(), DSNREXX EXECSQL and CONNECT (and, in an exec using DSNREXX, SQL strings assigned to variables). |
 | `defs.py` | `lucille.defs`: CSD TRANSACTION -> program, CSD FILE -> dataset (`DEFINE` and `USERDEFINE` alike, #436), DDL VIEW/ALIAS -> table, PSB -> DBD and segments. Every definition member also *defines* names (tables, views, DBDs, maps, transactions) that `resolve.py` resolves to it. HLASM files that are BMS/DBD/PSB macros are read as definitions. |
 | `jcl.py` | Jobs and PROC members (`detect_file_type_from_content`; a DD-only fragment is a `member`). `lucille.jcl.api.parse_jcl_recovering` turns each statement the parser rejects into a comment (line numbers kept) and parses again, up to 50 times, so one bad card costs only itself; the member is then `partial` with the first error. PROCs expand with `explode_job` through a `lucille.jcl.api.ChainedProcLoader` (`missing=True`) that tries in-stream, then the scanned members (a name several members answer to: the one nearest the job, `runner.procs_for`), then `lucille.jcl`'s bundled IBM PROCs, and expands a PROC found nowhere to nothing so the rest of the job still expands. A PROC member is expanded inside a one-step wrapper job so its symbolic parameters take their defaults; a member without a PROC statement (optional in a cataloged procedure library) is given one, named after the member (or `ZLPROC` when the file name is no JCL name), and its lines keep their numbers. Steps inside IF/THEN/ELSE blocks count everywhere. A job step that runs DFHCSDUP with an in-stream `SYSIN` (CICS GenApp's `cdef12x.jcl`) is read as a CSD member too (`_instream_csd`, `defs.extract_definitions`): its `transaction` and `cics_file` rows, at their lines in the job and with the step in the detail, and their names in the job file's `defines` (a DFHCSDUP step a PROC brings is not read). Rows whose `source_kind` is not `job`/`proc` are no steps: the dataset pass (`datasets._index_jcl`) and a job's call tree (`call_tree`, also when another tree reaches the job file) leave them out. An unnamed step, or one repeating an earlier step's name, is named `@<line>` / `<name>@<line>`, so its rows, PROC expansion and dataset join stay its own. A PROC member is named by its member name (how a procedure library finds it); a different PROC statement label is a further name, and the member is expanded as `ZLPROC`, so a step calling the label (a statement copied from another member) reaches that member rather than itself; the scan's PROC map holds every member name before any label. Symbols nothing defines stay as written (`&SYSUID..LOAD`, not `TESTUSER.LOAD` or `.LOAD`): `explode_job` gets a system symbol provider answering each with itself, and a PROC's null defaults (`HLQ=`, `SYS2=`) stand as a marker during expansion (so the default still outranks a SET or the calling PROC's value) and are substituted after it: in a program, PARM or other parameter by the null string, in a dataset name only where the name stays valid (`IMS.&SYS2.PROCLIB` reads `IMS.PROCLIB`; `&HLQ..CBL` and `LIB(&MEM)` keep the symbol rather than become `.CBL` or `LIB()`). The JOBLIB concatenation's datasets are rows of the job (`job_level`). `EXEC PGM=*.STEP.DD` runs the module an earlier step's DD names: an `executes` of its member (`program_ref`, `ddname`, `dataset`), a `depends_on_dataset` on the library when the DD names no literal member, the reference itself (left `unresolved`) when no earlier step has that DD; a job's earlier steps include those its PROC calls expanded (`*.S1.LKED.SYSLMOD`). Inside an expanded PROC `STEP` is first a step of the same invocation; elsewhere the path names a step exactly (a job's `*.LKED.SYSLMOD` is its own LKED, never a PROC's `S1.LKED`). A library reached that way that is temporary (`&&GOSET`) has `temporary`. |
-| `jcl_datasets.py` | The dataset rows of a step's DDs (`creates_dataset` / `depends_on_dataset` by DISP, the SYSIN / SYSTSIN `reads_file`) and the backend's DD dataset-name heuristic (`creates_file` / `accesses_file`). |
+| `jcl_datasets.py` | The dataset rows of a step's DDs (`creates_dataset` / `depends_on_dataset` by DISP, the SYSIN / SYSTSIN `reads_file`; `utility_output_dds`: the detail of a DD a utility writes whatever its DISP carries `written_by`: a sort's `SORTOUT` / `SORTOFnn`, IEBGENER / ICEGENER `SYSUT2`, the DD of an IDCAMS `REPRO OUTFILE(dd)` from `lucille.jcl.api.idcams_command_uses`; `idcams_named_rows`: a `names_dataset` row for each dataset an IDCAMS step names only in its control cards, `DEFINE` name, `DELETE` entry, `REPRO INDATASET` / `OUTDATASET`, with `command`, `use` = `define` / `delete` / `read` / `write` and `step` in its detail) and the backend's DD dataset-name heuristic (`creates_file` / `accesses_file`). |
 | `nearest.py` | Nearest-first order: when several files answer to a name, the file asking (`same_file`), then its directory (`same_directory`), then the most shared leading directories and the fewest directories below them (`nearest`), then the first by path (`tie`). Used by resolution, the copybook search order and PROC expansion. |
 | `datasets.py` | The whole-scan pass `COBOL_DATASET_READS` / `COBOL_DATASET_WRITES` (below). |
 | `resolve.py` | Target name to scanned file, by target kind (program -> COBOL PROGRAM-IDs, ENTRY names and member names, PL/I and HLASM members, the standard IMS / LE entry names `DLITCBL`, `DLITPLI`, `DLITASM`, `CEESTART`, `PLISTART` excepted; copybook -> copybooks (assembler source: its `.mac` members first, under the index kind `copybook:asm`; COBOL never reaches those), else the BMS source defining that mapset (the symbolic map BMS generates; `bms_symbolic_map`; a CSD's DEFINE MAPSET is no source); proc -> PROC member names, else PROC statement labels; include -> JCL members; exec -> REXX execs, else programs (a compiled external routine); job -> jobs; table/view/dbd/transaction -> the definition member defining it, by exact name or last qualifier; a `reads_table` whose target is a defined view becomes `uses_view`; a program name no file has may be an assembler CSECT). Several candidates: the one nearest the source file (`nearest.py`; a contained program is its own file), all listed nearest first in `detail.candidates`, with `detail.candidate_choice` saying how the first was chosen. A table, view, CICS file, DBD, IMS segment or transaction nothing scanned defines is `external` (it lives in the catalog, CSD or DBD library, as the backend counts it); a program, copybook, PROC, exec or job nothing answers to is `unresolved`, a gap. A row marked `speculative` (a possible value of a REXX SUBMIT) is dropped unless it resolves. |
@@ -77,7 +77,7 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `measures.py` | What extraction measures of one file, kept on `ScannedFile.measures` (and in `extract_json`, so an incremental scan reuses it). `text_measures`: every file's `bytes`, `lines`, `code_lines`, `comment_lines` (told apart for COBOL, JCL, assembler) and `tokens`, an estimate (`estimate_tokens`: a token per four characters of a word, per two of punctuation, per line break; no tokenizer is bundled). `program_measures` (a COBOL program with an AST): `statements`, `max_nesting`, `gotos`, `alters`, `extended_complexity`, the dead paragraphs (`DeadCodeAnalyzer`) and the program's own unused fields (`UnusedVariableAnalyzer`, origins stamped; `NAMES_KEPT` names each), `unused_in_copybooks`, and per copybook member the fields it names (`copy_fields`) or only reaches through a group it names (`copy_groups`). `copybook_fields`: the data items a copybook's text declares (levels 01-49 and 77, no FILLER). |
 | `metrics.py` | `write_metrics(con, files, repo_root)`, run by `store` after the flows, inside a savepoint (a failure stores no metric, keeps the rest; `ScanSummary.metrics_error`, the summary prints `metrics: not stored (...)`): the tables under "Metrics" below. Blast radius is a bit-set closure over the reversed `calls` / `includes` / `executes` rows (`closure`, cycles included), so it costs one pass, not a walk per file. |
 | `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
-| `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. |
+| `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. A job's step count is its `executes` rows' distinct steps (a step naming no dataset counts), and its reads and writes follow `dataset_touches.mode` (`update` is both). |
 | `metrics_cli.py` | `lu metrics` (below). |
 | `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`, `program_dd_uses`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
@@ -195,6 +195,7 @@ variable nothing answers to). Unresolved rows are kept.
 | `// INCLUDE MEMBER=X` | `includes` | include | 0.9 | `include_member` |
 | DD with a DSN, DISP NEW or MOD or omitted with a comma | `creates_dataset` | dataset | 0.8 | `ddname`, `step`, `disp`, `temporary`, `coded_dataset_name` |
 | any other DD with a DSN | `depends_on_dataset` | dataset | 0.8 | as above |
+| dataset an IDCAMS step names only in SYSIN (`DEFINE`, `DELETE`, `REPRO INDATASET` / `OUTDATASET`) | `names_dataset` | dataset | 0.8 | `command`, `use`, `step` |
 | SYSIN / SYSTSIN DD with a DSN | `reads_file` | dataset | 0.8 | `dd_name`, `dataset_name`, `step_name` |
 | CSD TRANSACTION / FILE | `executes` / `depends_on_dataset` | program / dataset | 0.95 / 0.9 | |
 | DDL VIEW, ALIAS | `reads_table` | table | 0.9 | |
@@ -258,8 +259,8 @@ could read besides itself, found or not:
 * PL/I, REXX, copybooks and definition members read nothing else
   (`%INCLUDE`, COPY and calls become rows; nothing is expanded).
 
-Every context starts with `runner.EXTRACT_VERSION` (8 since JOBLIB dataset
-names take the job's SET symbols). It is raised whenever an extractor yields different rows
+Every context starts with `runner.EXTRACT_VERSION` (9 since the IDCAMS SYSIN datasets,
+assembler `=V()` literal calls and PL/I CICS and file rows). It is raised whenever an extractor yields different rows
 for the same text, so the next incremental scan extracts every file again.
 
 Two caches keep the check itself fast on a large repository: each program
@@ -518,9 +519,20 @@ reader gets a number without walking the graph or parsing again.
   read_steps, write_steps)` and `dataset_touches(id, dataset, file_id, job,
   step, seq, ddname, mode, program, line)` -- per dataset, the COBOL
   programs reading and writing it (`COBOL_DATASET_*`) and the job steps
-  touching it; each touch in job order (`seq` numbers a job's steps by
-  their first line; `mode` `write` for a created dataset or `DISP=MOD`,
-  else `read`; `program` what the step runs). Temporary datasets and
+  touching it; each touch in job order (`seq` numbers every step of the
+  job from 1 in run order, the ones naming no dataset included; `program`
+  what the step runs). Dataset names are folded with
+  `lucille.jcl.api.dataset_key`, so the generations of a GDG (`X(+1)`,
+  `X(0)`) are one dataset. `mode` is `read`, `write`, `update` (both, counted
+  in `read_steps` and `write_steps`) or `delete` (counted in neither): what the step's program does with
+  the DD where the scan knows it (the OPEN modes of the COBOL program the
+  step runs, from its `COBOL_DATASET_*` rows for that job, step and DD; a
+  DD whose row carries `written_by`), else `write` for a created dataset
+  or `DISP=MOD` and `read` otherwise. A `names_dataset` row (no DD:
+  `ddname` is empty and `lu metrics` prints "in its control cards") is
+  `write` for a define or a REPRO target, `read` for a REPRO source,
+  `delete` for a DELETE. DISP alone is not enough: a VSAM
+  file a program writes is nearly always coded SHR. Temporary datasets and
   `NULLFILE` are left out.
 * `mock_needs(file_id, kind, name, uses)` -- what a test of a program
   stands in for: `call`, `cics` (LINK / XCTL / LOAD targets), `file`,
@@ -535,7 +547,8 @@ reader gets a number without walking the graph or parsing again.
   to 25 for missing, failed, stale or weak tests. `high` from 60, `medium`
   from 35. It ranks what to test first; it measures no defect rate.
 * `summaries(file_id, text, tokens, rules_tokens)` -- programs, execs and
-  jobs: a few sentences from the stored rows, what they cost to read, and
+  jobs: a few sentences from the stored rows (a view a program selects
+  from, `uses_view`, is among what it reads), what they cost to read, and
   what the program's stored business rules cost.
 * view `program_overview` -- one row per program with the numbers above.
 
@@ -544,7 +557,7 @@ Parse status and freshness were already stored (`files.parse_status`,
 
 ```text
 lu metrics [--by risk|blast|complexity|tokens|fan-in|dead] [--top N]
-lu metrics NAME... [--fields]      # program, job, copybook, dataset, COPYBOOK.FIELD or FIELD
+lu metrics NAME... [--fields]      # program, job, copybook, dataset (any GDG generation: X(+1) is X), table, view, CICS file, COPYBOOK.FIELD or FIELD
            [--db FILE] [--repo DIR] [--format text|json]
 ```
 
@@ -553,7 +566,14 @@ changed or deleted since the scan (`stale_files`: hashed only when the
 modification time moved), the risk levels and the programs ranked. With a
 name: the stored summary, size and token cost, complexity, dead code,
 reach, what to mock, tests and risk; a copybook lists its fields
-(`--fields`: all), a dataset its touches in job order. The database is
+(`--fields`: all), a dataset its touches in job order, then the CICS
+files a CSD defines on it with the online programs using each
+(`_cics_files`; a dataset only a CSD names is found too). A DB2 table or
+view and a CICS file (`_data_items`, read from `connections`, which
+`dataset_metrics` does not hold) list the programs reading and writing
+them, with the first line of each use per program (`_use_mode`: a write
+through a view is a write, from the row's `table_type`; `CREATE` / `DROP TABLE`
+in a program is `create` / `drop`, neither a read nor a write). The database is
 opened as `lu entry-points` opens it (the default one scanned or brought
 up to date; a named one read as it is). Exit 2 for a name that matches
 nothing or a database without the metrics tables.

@@ -551,6 +551,8 @@ class Workspace:
         #: Resolved files of a directory with given suffixes, by directory
         #: stamp: a walk resolves only what changed since the last one (#57).
         self._listing: dict[tuple[str, frozenset[str]], tuple[Stamp, list[Path]]] = {}
+        #: Cached root-relative display paths to avoid repeated Path.resolve() syscalls.
+        self._display_cache: dict[str, str] = {}
         if config is not None:
             self._use_config(config)
         else:
@@ -754,14 +756,20 @@ class Workspace:
 
     def display(self, path: str | Path) -> str:
         """*path* as a client should cite it: root-relative when it can be."""
+        key = str(path)
+        cached = self._display_cache.get(key)
+        if cached is not None:
+            return cached
         try:
             resolved = Path(path).resolve()
         except (OSError, RuntimeError):
-            return str(path)
+            return key
         try:
-            return resolved.relative_to(self.root).as_posix()
+            result = resolved.relative_to(self.root).as_posix()
         except ValueError:
-            return resolved.as_posix()
+            result = resolved.as_posix()
+        self._display_cache[key] = result
+        return result
 
     @staticmethod
     def read_text(path: Path, warnings: list[str] | None = None) -> str:

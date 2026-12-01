@@ -463,8 +463,7 @@ def _report_unsupported_boundaries(
         print(
             f"lu mock {command}: {len(terminator_findings)} STOP RUN/GOBACK "
             f"site(s) detected -- whether a test case reaching one is "
-            f"refused depends on how it's reached; see "
-            f"design/mock/2026-07-08-goback-stop-run-support-design.md:"
+            f"refused depends on how it's reached:"
         )
         for finding in terminator_findings:
             print(f"  - {finding}")

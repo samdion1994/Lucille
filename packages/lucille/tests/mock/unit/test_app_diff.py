@@ -391,3 +391,7 @@ def test_hook_preamble_says_which_jobs_ran():
     from lucille.mock.cli.commands.app import HOOK_PREAMBLE
 
     assert "every job the uncommitted change can reach" in HOOK_PREAMBLE
+    assert "already completed the full-checkout check" in HOOK_PREAMBLE
+    assert "must NOT be reported as changed" in HOOK_PREAMBLE
+    for cmd in ("change-scope", "copybook-impact", "reach", "mock app diff"):
+        assert cmd in HOOK_PREAMBLE

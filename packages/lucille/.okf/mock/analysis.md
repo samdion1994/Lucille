@@ -266,6 +266,8 @@ running prose** for the module as a whole — read it as "the refusal
 package"; the import path callers use (`from lucille.mock.analysis.refusal
 import ...`) never changed.
 
+No refusal message or explanation cites a `design/mock/...` path (the notes were removed).
+
 **Every code below has a prose explanation in `_explanations.py`'s
 `REFUSAL_EXPLANATIONS`** (2026-09-15), backing `lu mock explain <CODE>`
 and, transitively, `mocky-mock-vscode`'s planned refusal-code hover.

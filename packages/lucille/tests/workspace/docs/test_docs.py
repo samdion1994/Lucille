@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lucille.scan.api import scan_repository
+from lucille.scan.api import metrics_main, scan_repository
 from lucille.workspace.api import docs_main
 from lucille.workspace.docs import book as book_module
 from lucille.workspace.docs import diagrams, markdown
@@ -366,6 +366,71 @@ def test_job_dataset_use_follows_the_program_not_only_the_disp(
         in pages["jobs/JOB1.md"]
     )
     assert "    n0 <--> n2" in _chart(pages["jobs/JOB1.md"])
+    # the data page and the summary say the same as the table
+    assert (
+        "| `PROD.CUST.IN` | [MAINPGM](programs/MAINPGM.md), [JOB1](jobs/JOB1.md)"
+        " (job) | [MAINPGM](programs/MAINPGM.md), [JOB1](jobs/JOB1.md) (job) |"
+        in pages["data.md"]
+    )
+    summary = pages["jobs/JOB1.md"].split("Batch job, ")[1].splitlines()[0]
+    assert "PROD.CUST.IN" in summary.split("writes ")[1]
+
+
+def test_a_utility_output_dd_is_written_whatever_its_disp(
+    repo: Path, tmp_path: Path
+) -> None:
+    job = JOB + (
+        "//LOAD     EXEC PGM=IDCAMS\n"
+        "//FLAT     DD DSN=PROD.CUST.BKUP,DISP=SHR\n"
+        "//VSAM     DD DSN=PROD.CUST.KSDS,DISP=SHR\n"
+        "//SYSIN    DD *\n"
+        "  REPRO INFILE(FLAT) OUTFILE(VSAM)\n"
+        "/*\n"
+    )
+    _write(repo, "jcl/JOB1.jcl", job)
+    path = tmp_path / "load.db"
+    scan_repository(repo, path)
+    pages = _pages(path)
+    assert (
+        "| `LOAD` | VSAM | `PROD.CUST.KSDS` | writes | `SHR` |" in pages["jobs/JOB1.md"]
+    )
+    assert (
+        "| `LOAD` | FLAT | `PROD.CUST.BKUP` | reads | `SHR` |" in pages["jobs/JOB1.md"]
+    )
+    assert "| `PROD.CUST.KSDS` |  | [JOB1](jobs/JOB1.md) (job) |" in pages["data.md"]
+
+
+def test_control_card_datasets_and_gdg_generations(repo: Path, tmp_path: Path) -> None:
+    """A dataset IDCAMS names in SYSIN is on the job page with what the
+    command does; the data page joins the generations of a GDG."""
+    job = JOB.replace("PROD.CUST.OUT,DISP=(NEW", "PROD.CUST.OUT(+1),DISP=(NEW").replace(
+        "PROD.CUST.OUT,DISP=SHR", "PROD.CUST.OUT(0),DISP=SHR"
+    ) + (
+        "//CLEAN    EXEC PGM=IDCAMS\n"
+        "//SYSIN    DD *\n"
+        "  DELETE PROD.CUST.OLD\n"
+        "  DEFINE CLUSTER (NAME(PROD.CUST.KSDS))\n"
+        "/*\n"
+    )
+    _write(repo, "jcl/JOB1.jcl", job)
+    path = tmp_path / "gdg.db"
+    scan_repository(repo, path)
+    pages = _pages(path)
+    page = pages["jobs/JOB1.md"]
+    assert "| `CLEAN` | IDCAMS DELETE | `PROD.CUST.OLD` | deletes |  |" in page
+    assert "| `CLEAN` | IDCAMS DEFINE CLUSTER | `PROD.CUST.KSDS` | defines |  |" in page
+    data = pages["data.md"]
+    assert (
+        "| `PROD.CUST.OUT` | [JOB1](jobs/JOB1.md) (job) | "
+        "[MAINPGM](programs/MAINPGM.md), [JOB1](jobs/JOB1.md) (job) |" in data
+    )
+    assert "PROD.CUST.OUT(+1)" not in data and "PROD.CUST.OUT(0)" not in data
+    assert "| `PROD.CUST.KSDS` |  | [JOB1](jobs/JOB1.md) (job) |" in data
+    # a delete is neither a read nor a write
+    assert "PROD.CUST.OLD" not in data
+    # one node for the GDG: STEP1 writes it, STEP2 reads it
+    chart = "\n".join(_chart(page))
+    assert chart.count("PROD.CUST.OUT") == 1
 
 
 # -- cross-references -------------------------------------------------------
@@ -513,3 +578,144 @@ def test_dd_uses_kept_for_multiple_jobs_sharing_program_and_dataset(
         uses = loaded.dd_uses(member)
         assert uses[("STEP1", "CUSTIN")] == {"reads"}
         assert uses[("STEP1", "CUSTOUT")] == {"writes"}
+
+
+ONLINE = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ORDPGM.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-KEY       PIC X(6).
+       01  WS-REC       PIC X(80).
+       01  WS-TOT       PIC S9(9)V99 COMP-3.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC CICS READ FILE('ORDFILE') INTO(WS-REC)
+                RIDFLD(WS-KEY) UPDATE END-EXEC
+           EXEC CICS REWRITE FILE('ORDFILE') FROM(WS-REC) END-EXEC
+           EXEC SQL
+               SELECT TOTAL INTO :WS-TOT FROM APP.ORDER_V
+           END-EXEC
+           EXEC SQL DELETE FROM APP.HOLDS WHERE ORDER_ID = 1 END-EXEC
+           EXEC CICS RETURN END-EXEC.
+"""
+ONLINE_CSD = (
+    "DEFINE TRANSACTION(ORDR) GROUP(APP) PROGRAM(ORDPGM)\n"
+    "DEFINE FILE(ORDFILE) GROUP(APP) DSNAME(APP.PROD.ORDERS.KSDS)\n"
+)
+ONLINE_DDL = (
+    "CREATE TABLE APP.ORDERS (ORDER_ID INTEGER, TOTAL DECIMAL(9,2));\n"
+    "CREATE TABLE APP.HOLDS (ORDER_ID INTEGER);\n"
+    "CREATE VIEW APP.ORDER_V AS SELECT ORDER_ID, TOTAL FROM APP.ORDERS;\n"
+)
+
+
+@pytest.fixture
+def online_db(tmp_path: Path) -> Path:
+    root = tmp_path / "online"
+    _write(root, "src/ORDPGM.cbl", ONLINE)
+    _write(root, "csd/APP.csd", ONLINE_CSD)
+    _write(root, "ddl/APP.sql", ONLINE_DDL)
+    path = tmp_path / "online.db"
+    scan_repository(root, path)
+    return path
+
+
+def test_a_dataset_behind_a_cics_file_names_the_online_programs(
+    online_db: Path,
+) -> None:
+    """The dataset a CSD FILE is defined on is read and written by the
+    programs using that CICS file, not by the CSD member."""
+    data = _pages(online_db)["data.md"]
+    program = "[ORDPGM](programs/ORDPGM.md)"
+    assert f"| `APP.PROD.ORDERS.KSDS` | {program} | {program} |" in data
+    assert f"| `ORDFILE` | {program} | {program} |" in data
+
+
+def test_a_program_summary_counts_a_view_as_read(online_db: Path) -> None:
+    with closing(sqlite3.connect(online_db)) as con:
+        (text,) = con.execute(
+            "SELECT s.text FROM summaries s JOIN files f ON f.id = s.file_id"
+            " WHERE f.name = 'ORDPGM'"
+        ).fetchone()
+    assert "Reads APP.ORDER_V, ORDFILE; writes APP.HOLDS, ORDFILE." in text
+    assert ", 1 paragraph, " in text
+
+
+def test_metrics_knows_tables_views_cics_files_and_their_datasets(
+    online_db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    names = ["APP.PROD.ORDERS.KSDS", "ORDFILE", "APP.HOLDS", "APP.ORDER_V"]
+    assert metrics_main([*names, "--db", str(online_db)]) == 0
+    out = capsys.readouterr().out
+    assert "APP.PROD.ORDERS.KSDS  (dataset)" in out
+    assert "online     CICS file ORDFILE  (csd/APP.csd:2)" in out
+    assert "1 use it online, through CICS" in out
+    assert "ORDFILE  (CICS file)\nprograms   1 read it, 1 write it" in out
+    assert "APP.HOLDS  (table)\nprograms   0 read it, 1 write it" in out
+    assert "APP.ORDER_V  (view)\nprograms   1 read it, 0 write it" in out
+    assert metrics_main(["APP.NOPE", "--db", str(online_db)]) == 2
+
+
+def test_deleted_datasets_do_not_count_against_the_chart(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A cleanup step deleting many datasets draws none of them, so they
+    cannot push the job over the chart's dataset limit."""
+    from lucille.workspace.docs import diagrams
+
+    deletes = "".join(
+        f"  DELETE PROD.OLD.D{n:03d}\n" for n in range(diagrams.MAX_DATASETS + 1)
+    )
+    job = JOB + "//CLEAN    EXEC PGM=IDCAMS\n//SYSIN    DD *\n" + deletes + "/*\n"
+    _write(repo, "jcl/JOB1.jcl", job)
+    path = tmp_path / "clean.db"
+    scan_repository(repo, path)
+    chart = "\n".join(_chart(_pages(path)["jobs/JOB1.md"]))
+    assert "PROD.CUST.OUT" in chart
+    assert "PROD.OLD" not in chart
+
+
+ONLINE_TWO = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ORDTWO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-TOT                  PIC S9(7)V99 COMP-3.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE APP.ORDER_V SET TOTAL = 0 END-EXEC
+           EXEC SQL SELECT TOTAL INTO :WS-TOT FROM APP.ORDER_V END-EXEC
+           EXEC SQL DROP TABLE APP.HOLDS END-EXEC
+           GOBACK.
+"""
+
+
+def test_metrics_says_what_each_program_does_to_a_table_or_view(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A write through a view is a write, DROP TABLE is not a read, and two
+    programs reading one view are two readers."""
+    root = tmp_path / "online"
+    _write(root, "src/ORDPGM.cbl", ONLINE)
+    _write(root, "src/ORDTWO.cbl", ONLINE_TWO)
+    _write(root, "ddl/APP.sql", ONLINE_DDL)
+    path = tmp_path / "two.db"
+    scan_repository(root, path)
+    # a second program of ORDPGM's own file reading the view
+    with closing(sqlite3.connect(path)) as con:
+        con.execute(
+            "INSERT INTO connections (source_file_id, source_name,"
+            " source_kind, type, target_name, target_kind, target_file_id,"
+            " resolution, confidence, line, detail_json)"
+            " SELECT source_file_id, 'ORDSUB', source_kind, type,"
+            " target_name, target_kind, target_file_id, resolution, confidence,"
+            " line, detail_json FROM connections"
+            " WHERE source_name = 'ORDPGM' AND target_name = 'APP.ORDER_V'"
+        )
+        con.commit()
+    assert metrics_main(["APP.ORDER_V", "APP.HOLDS", "--db", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "APP.ORDER_V  (view)\nprograms   3 read it, 1 write it" in out
+    assert "APP.HOLDS  (table)\nprograms   0 read it, 1 write it" in out
+    assert "  ORDTWO   drop " in out

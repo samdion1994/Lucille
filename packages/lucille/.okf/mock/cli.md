@@ -183,6 +183,8 @@ file here would layer correctly, but splitting a project's settings across
 two files when the point of the universal one is a single place is not a
 decision to make for the user.
 
+User-facing text names no removed design note: the help of `init`, `generate`, `run`, `collect` and `explain` and the STOP RUN / GOBACK notice of `generate` say what they have to say without a `design/mock/...` path.
+
 ## Shared flags (2026-11-21)
 
 The flags `lu mock` shares with the other languages come from

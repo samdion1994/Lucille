@@ -647,6 +647,13 @@ class FactsStore:
         finally:
             connection.close()
 
+    def load_cached(self) -> dict[str, FileFacts]:
+        """Load cached/scanned facts for the current config key without parsing."""
+        key = self.config_key()
+        self._key = key
+        self._load(key)
+        return dict(self._facts)
+
     def _load(self, key: str) -> None:
         self._loaded = True
         self._load_cache(key)

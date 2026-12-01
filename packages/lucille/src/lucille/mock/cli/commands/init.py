@@ -102,8 +102,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     if args.scenarios != "happy":
         print(
             "Note: branch-targeted scenarios are not yet verified to reach "
-            "their named arm -- see "
-            "design/mock/2026-09-04-scenario-branch-verification.md. Confirm with "
+            "their named arm. Confirm with "
             "'lu mock run ... --trace' for anything security- or "
             "correctness-critical."
         )
@@ -188,8 +187,7 @@ def register_init(
             "into one step, so a first scaffold has real generated data "
             "and recorded expected values instead of empty mock bodies. "
             "Degrades to a plain data-driven scaffold (no run attempted) "
-            "with a clear next step when Docker isn't set up yet. See "
-            "design/mock/2026-09-15-init-command-design.md."
+            "with a clear next step when Docker isn't set up yet."
         ),
     )
     init_parser.add_argument("program")

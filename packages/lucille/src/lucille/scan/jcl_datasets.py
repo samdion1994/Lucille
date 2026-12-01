@@ -1,6 +1,8 @@
 """The dataset rows of JCL steps: what each DD statement's dataset is to the
-step (``creates_dataset`` / ``depends_on_dataset`` by DISP, ``reads_file``
-for a control-card DD), and the LandParty backend's DD dataset-name
+step (``creates_dataset`` / ``depends_on_dataset`` by DISP, with
+``written_by`` in the detail of a DD a utility writes whatever its DISP,
+rows for the datasets an IDCAMS step names only in its control cards,
+``reads_file`` for a control-card DD), and the LandParty backend's DD dataset-name
 heuristic (``creates_file`` / ``accesses_file``)."""
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from lucille.scan.model import (
     CREATES_FILE,
     DEPENDS_ON_DATASET,
     EXTERNAL,
+    NAMES_DATASET,
     READS_FILE,
     WRITES_FILE,
     Connection,
@@ -54,6 +57,70 @@ def _disp_text(disposition: object) -> str | None:
     return None if disposition is None else str(disposition)
 
 
+#: The DDs a utility writes whatever their DISP says: an existing dataset
+#: (a VSAM cluster, a preallocated file) is coded SHR or OLD and still loaded.
+_SORTS = frozenset({"SORT", "DFSORT", "ICEMAN", "SYNCSORT"})
+_COPIES = frozenset({"IEBGENER", "ICEGENER"})
+
+
+def utility_output_dds(step: Any) -> dict[str, str]:
+    """DD name -> what writes it, for the DDs the utility *step* runs writes
+    by its own rules: a sort's ``SORTOUT`` / ``SORTOFnn``, IEBGENER's
+    ``SYSUT2``, the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a
+    program that is none of these."""
+    program = (getattr(step, "program", None) or "").strip().upper()
+    names = [(dd.name or "").upper() for dd in step.dd_statements]
+    if program in _SORTS:
+        return {n: program for n in names if n.startswith(("SORTOUT", "SORTOF"))}
+    if program in _COPIES:
+        return {n: program for n in names if n == "SYSUT2"}
+    if program == "IDCAMS":
+        return {
+            dd.upper(): "IDCAMS REPRO OUTFILE"
+            for role, _, dd, _ in jcl_api.idcams_command_uses(step)
+            if role == "write" and dd.upper() != "SYSIN"
+        }
+    return {}
+
+
+def idcams_named_rows(
+    step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
+) -> list[Connection]:
+    """``names_dataset`` for each dataset an IDCAMS *step* names in its
+    control cards and on no DD: ``DEFINE ... NAME(X)``, ``DELETE X``,
+    ``REPRO INDATASET(X)`` / ``OUTDATASET(X)``. The detail carries the
+    ``command`` (``IDCAMS DELETE``) and the ``use`` (``define``, ``delete``,
+    ``read``, ``write``). A name with a symbol left in is skipped. A type
+    of its own: the DD rows keep meaning a DD."""
+    if (getattr(step, "program", None) or "").strip().upper() != "IDCAMS":
+        return []
+    rows = []
+    seen: set[tuple[str, str]] = set()
+    for role, dsn, dd, verb in jcl_api.idcams_command_uses(step):
+        name, command = dsn.strip().upper(), f"IDCAMS {verb}"
+        if dd.upper() != "SYSIN" or not name or "&" in name:
+            continue
+        if (name, command) in seen:
+            continue
+        seen.add((name, command))
+        use = "define" if " DEFINE" in command else role
+        detail = {**base, "command": command, "use": use}
+        rows.append(
+            Connection(
+                source,
+                source_kind,
+                NAMES_DATASET,
+                name,
+                "dataset",
+                0.8,
+                line if line is not None else step.line_number or None,
+                detail,
+                resolution=EXTERNAL,
+            )
+        )
+    return rows
+
+
 def _names_no_dataset(dd: Any, dsn: str) -> bool:
     return (
         not dsn or dsn == "NULLFILE" or dsn.startswith("*.") or "DUMMY" in dd.parameters
@@ -68,6 +135,7 @@ def dataset_connections(
     none). *line* overrides the DD's own line (for expanded PROC steps)."""
     rows = []
     previous = ""
+    written = utility_output_dds(step)
     for dd in step.dd_statements:
         ddname = dd.name or previous
         previous = ddname
@@ -83,6 +151,8 @@ def dataset_connections(
             detail["temporary"] = True
         if dd.coded_dataset_name:
             detail["coded_dataset_name"] = dd.coded_dataset_name
+        if ddname.upper() in written:
+            detail["written_by"] = written[ddname.upper()]
         kind = CREATES_DATASET if _is_output(dd.disposition) else DEPENDS_ON_DATASET
         at = line if line is not None else dd.line_number or None
         rows.append(
@@ -117,6 +187,8 @@ def dataset_connections(
                     resolution=EXTERNAL,
                 )
             )
+    named = {**base, "step": base.get("step", getattr(step, "name", None))}
+    rows.extend(idcams_named_rows(step, source, source_kind, line, named))
     return rows
 
 
