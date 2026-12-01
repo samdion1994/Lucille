@@ -76,7 +76,10 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   failed with exit status N" above its output), and clips each to
   `--max-lines`. A question naming no declared field is planned from what
   else it names: `dataset-users DSN --root .` for each dataset the job
-  stream codes (`_dataset_plan`; a generation or member in brackets left
+  stream codes, each dot-joined name a program's code spells (a qualified
+  DB2 table, `Checkout.dotted`) and each dataset a CSD defines a CICS file
+  on (`Checkout.csd_datasets()`, the `.csd` files under the root read only
+  when a name is still unknown) (`_dataset_plan`; a generation or member in brackets left
   off; it reads the programs, so a file written under `DISP=SHR` is a
   write, which the DISP-based lineage gets wrong); for each program
   (`_program_plan`) `callers-of` when the question asks who calls it (a

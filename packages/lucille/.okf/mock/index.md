@@ -83,3 +83,5 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 
 * [log.md](log.md) — Dated update log, **newest entry first**; closed on 2026-11-25 (add no entries)
 * [docs/index.md](../../design/mock/index.md) — every design record and audit in `design/mock/` with its current status (implemented / partial / superseded), checked against the code; the two open gaps the designs still name
+
+`engine/mainframe_export.py`'s provenance header (written into exported source) cites no file of this repository.

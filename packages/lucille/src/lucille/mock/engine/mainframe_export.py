@@ -98,7 +98,6 @@ def build_provenance_header(
         "      *>   COMP-3 / zoned-decimal sign and truncation edge behavior",
         "      *>   Intermediate arithmetic (COMPUTE / rounding) precision",
         "      *>   Numeric-edited PICTURE clauses and IBM intrinsic functions",
-        "      *> See design/mock/2026-07-06-real-world-readiness-audit.md, Finding 1.",
         "      *>",
         "      *> Also unverified against real IBM COBOL specifically: the",
         "      *> two column-fitting rewrites below were checked only",

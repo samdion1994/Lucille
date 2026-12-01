@@ -16,6 +16,7 @@ import pytest
 from lucille.scan import api
 from lucille.scan import asm as scan_asm
 from lucille.scan import jcl as scan_jcl
+from lucille.scan import pl1 as scan_pl1
 from lucille.scan.cli import main
 from lucille.scan.discover import discover, sniff
 from lucille.scan.nearest import (
@@ -550,3 +551,37 @@ def test_assembler_call_through_a_v_literal() -> None:
     assert rows[("calls", "SUBONE")].line == 2
     assert ("calls", "REMARK") not in rows
     assert ("calls", "GONE") not in rows
+
+
+PL1_TEXT = """\
+ PAYROLL: PROCEDURE OPTIONS(MAIN);
+   DCL EMPFILE FILE RECORD INPUT;
+   /* EXEC CICS LINK PROGRAM('GONE'); READ FILE(GONEF) INTO(X); */
+   READ FILE(EMPFILE) INTO(EMP_REC);
+   IF X THEN WRITE FILE(OUTF) FROM(EMP_REC);
+   REWRITE FILE(OUTF) FROM(EMP_REC);
+   PUT FILE(SYSPRINT) LIST('EXEC CICS XCTL PROGRAM(''FAKE''); READ FILE(NOPE)');
+   EXEC CICS LINK PROGRAM('CICSPGM') COMMAREA(CA);
+   EXEC CICS XCTL PROGRAM(NEXTPGM);
+   EXEC CICS READ FILE('CUSTFIL') INTO(REC) RIDFLD(KEY);
+   EXEC CICS REWRITE DATASET('CUSTFIL') FROM(REC);
+   EXEC CICS READ FILE(FILEVAR) INTO(REC);
+ END PAYROLL;
+"""
+
+
+def test_pl1_cics_commands_and_file_io() -> None:
+    """The PL/I parser reads neither, so the scan reads them from the text."""
+    found = scan_pl1.extract_program(PL1_TEXT, "p.pli", "PAYROLL")
+    rows = {(c.type, c.target_name): c for c in found.connections}
+    assert rows[("calls", "CICSPGM")].detail["cics_command"] == "LINK"
+    assert rows[("calls", "CICSPGM")].line == 8
+    assert rows[("calls", "NEXTPGM")].resolution == "unresolved"
+    assert rows[("calls", "NEXTPGM")].target_kind == "variable"
+    assert rows[("reads_file", "CUSTFIL")].target_kind == "cics_file"
+    assert rows[("writes_file", "CUSTFIL")].detail["cics_command"] == "REWRITE"
+    assert rows[("reads_file", "EMPFILE")].detail["operations"] == ["READ"]
+    assert rows[("writes_file", "OUTF")].detail["operations"] == ["REWRITE", "WRITE"]
+    assert rows[("writes_file", "OUTF")].line == 5
+    names = {name for _, name in rows}
+    assert not names & {"GONE", "GONEF", "FAKE", "NOPE", "SYSPRINT", "FILEVAR"}

@@ -743,3 +743,30 @@ class TestUnreadableFileInDirectory:
         reports = {Path(r.uri).name: r for r in lint_paths([tmp_path])}
         assert set(reports) == {"a.jcl", "b.jcl"}
         assert [f.error_code for f in reports["b.jcl"].findings] == ["JCL-PARSE-000"]
+
+
+INVALID_JOB = """\
+//BADJOB   JOB (ACCT),'TEST',CLASS=A
+//STEP1    EXEC PGM=IEFBR14
+//DD1      DD DSN=MY.DATA.NAMETOOLONG1,DISP=SHR
+//STEP2    EXEC NOSUCHPR
+//  IF (STEP1.RC = 0) THEN
+//STEP3    EXEC PGM=IEFBR14
+"""
+
+
+def test_lint_reports_jcl_the_system_would_reject(tmp_path, capsys):
+    """A job with an IF and no ENDIF, or a name part over eight characters,
+    is not clean: the lint command says so (JCL-VALID-000), and leaves a
+    PROC it cannot find alone."""
+    path = tmp_path / "BADJOB.jcl"
+    path.write_text(INVALID_JOB)
+    assert lint_main([str(path), "--no-config"]) == 1
+    out = capsys.readouterr().out
+    assert ":3: ERROR [JCL-VALID-000] Invalid dataset name" in out
+    assert ":5: ERROR [JCL-VALID-000] IF statement has no matching ENDIF" in out
+    assert "NOSUCHPR" not in out
+    assert lint_main([str(tmp_path), "--no-config"]) == 1
+    assert "[JCL-VALID-000] IF statement" in capsys.readouterr().out
+    assert lint_main([str(path), "--no-config", "--ignore", "JCL-VALID-000"]) == 0
+    assert "JCL-VALID-000" not in capsys.readouterr().out

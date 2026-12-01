@@ -26,6 +26,12 @@ _RULE_CRASH_CODE = "JCL-LINT-000"
 #: Pseudo-code of the finding the CLI reports for a file that does not parse.
 PARSE_ERROR_CODE = "JCL-PARSE-000"
 
+#: Pseudo-code of a finding for JCL z/OS would reject (an ``IF`` with no
+#: ``ENDIF``, a dataset name that is no dataset name): the errors of
+#: ``validate_jcl`` at its basic level, which the lint command reports too
+#: so that a job with only style findings is one that would run.
+INVALID_JCL_CODE = "JCL-VALID-000"
+
 _RULES: list[LintRule] = list(BUILTIN_RULES)
 
 
@@ -58,7 +64,11 @@ def all_rules() -> list[LintRule]:
 def known_codes() -> set[str]:
     """Every code a :class:`LintConfig` may name: the registered rules'
     plus the pseudo-codes of a parse error and a crashed rule."""
-    return {r.code for r in _RULES} | {PARSE_ERROR_CODE, _RULE_CRASH_CODE}
+    return {r.code for r in _RULES} | {
+        PARSE_ERROR_CODE,
+        INVALID_JCL_CODE,
+        _RULE_CRASH_CODE,
+    }
 
 
 def _run_rules(job: Job, cfg: LintConfig) -> list[ValidationError]:
@@ -201,6 +211,9 @@ def lint_job(
 _PSEUDO_RULE_DESCRIPTIONS = {
     _RULE_CRASH_CODE: "A lint rule raised an exception while checking the job.",
     PARSE_ERROR_CODE: "The file could not be parsed as JCL.",
+    INVALID_JCL_CODE: (
+        "The JCL would be rejected: an IF with no ENDIF, an invalid dataset name."
+    ),
     "JCL-GEN-000": "Finding reported without a rule code.",
 }
 
@@ -278,6 +291,7 @@ def to_sarif_files(
 
 
 __all__ = [
+    "INVALID_JCL_CODE",
     "PARSE_ERROR_CODE",
     "all_rules",
     "lint_job",

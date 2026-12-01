@@ -39,6 +39,7 @@ from .errors import (
 )
 from .lineage import load_job_stream
 from .lint import (
+    INVALID_JCL_CODE,
     PARSE_ERROR_CODE,
     LintConfig,
     LintConfigError,
@@ -124,12 +125,48 @@ def _parse_failure(exc: Exception) -> ValidationError:
     )
 
 
-def _lint_one(path: Path, job: Job, config: LintConfig) -> FileReport:
+_MISSING_PROC = "' not found"
+
+
+def invalid_jcl_findings(source: str, config: LintConfig) -> list[ValidationError]:
+    """The errors (not the warnings) ``validate_jcl`` finds in *source* at
+    its basic level, as ``JCL-VALID-000`` findings: JCL the system would
+    reject. None when the config leaves that code out or the text cannot be
+    validated (the parse failure is reported on its own)."""
+    if not config.should_run(INVALID_JCL_CODE):
+        return []
+    try:
+        errors = validate_jcl(source, level="basic")
+    except _UNREADABLE:
+        return []
+    found = []
+    for err in errors:
+        if err.severity is not Severity.ERROR or _MISSING_PROC in err.message:
+            # a PROC library this run cannot see says nothing about the job
+            continue
+        found.append(
+            ValidationError(
+                message=err.message,
+                error_type=err.error_type,
+                line_number=err.line_number or None,
+                severity=config.severities.get(INVALID_JCL_CODE, Severity.ERROR),
+                error_code=INVALID_JCL_CODE,
+            )
+        )
+    return found
+
+
+def _lint_one(
+    path: Path, job: Job, config: LintConfig, *, validate: bool = False
+) -> FileReport:
     try:
         source = read_source(path)
     except _UNREADABLE:
         source = None
-    return FileReport(_uri(path), lint_job(job, config, source=source))
+    findings = lint_job(job, config, source=source)
+    if validate and source is not None:
+        findings = [*invalid_jcl_findings(source, config), *findings]
+    return FileReport(_uri(path), findings)
 
 
 def _lint_file(
@@ -147,8 +184,8 @@ def _lint_file(
         bare = _bare_member_job(path)
         if bare is None:
             return FileReport(_uri(path), [_parse_failure(exc)])
-        job = bare
-    return _lint_one(path, job, config)
+        return _lint_one(path, bare, config)
+    return _lint_one(path, job, config, validate=True)
 
 
 def _bare_member_job(path: Path) -> Job | None:
@@ -196,7 +233,7 @@ def _lint_directory(
         extensions=extensions,
     )
     reports = [
-        _lint_one(directory / job_id, job, config)
+        _lint_one(directory / job_id, job, config, validate=True)
         for job_id, job in stream.jobs.items()
     ]
     reports += [

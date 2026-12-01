@@ -397,6 +397,32 @@ def test_plan_routes_a_program_a_copybook_and_a_dataset(shop: Path) -> None:
     )
 
 
+def test_plan_routes_a_db2_table_and_a_csd_dataset(tmp_path: Path) -> None:
+    """A qualified table a program names and a dataset only a CSD names are
+    answered by dataset-users, which knows both."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "ORDPGM.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. ORDPGM.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           EXEC SQL DELETE FROM APP.HOLDS WHERE ID = 1 END-EXEC\n"
+        "           GOBACK.\n"
+    )
+    (tmp_path / "csd").mkdir()
+    (tmp_path / "csd" / "APP.csd").write_text(
+        "DEFINE FILE(ORDFILE) GROUP(APP) DSNAME(APP.PROD.ORDERS.KSDS)\n"
+    )
+    checkout = agent.Checkout.scan(discover_layout(str(tmp_path)))
+    tail = ["--root", ".", "--format", "text"]
+    assert agent.plan("which programs update APP.HOLDS?", checkout) == [
+        ["dataset-users", "APP.HOLDS", *tail]
+    ]
+    assert agent.plan("who writes APP.PROD.ORDERS.KSDS", checkout) == [
+        ["dataset-users", "APP.PROD.ORDERS.KSDS", *tail]
+    ]
+    assert agent.plan("what about SOME.OTHER.NAME", checkout) == []
+
+
 def test_lineage_text_skips_unknown_datasets() -> None:
     data = {"datasets": [{"dataset": "A.B", "writers": [], "readers": []}]}
     assert agent._lineage_text(data, ["X.Y"]) == ""

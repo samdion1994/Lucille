@@ -60,6 +60,7 @@ from .checks import (
     as_finding,
     exit_code,
     filter_reports,
+    invalid_jcl_findings,
     lint_config_for,
     lint_paths,
     render_reports,
@@ -923,7 +924,10 @@ def _cmd_lint(job: Job, args: argparse.Namespace, source: Path | str) -> int:
     if config is None:
         return USAGE
     text = source if isinstance(source, str) else read_source(source)
-    findings = lint_job(job, config, source=text)
+    findings = [
+        *invalid_jcl_findings(text, config),
+        *lint_job(job, config, source=text),
+    ]
     if args.min_severity is not None:
         findings = [f for f in findings if f.severity.at_least(args.min_severity)]
     status = exit_for((f.severity for f in findings), config.fail_on)

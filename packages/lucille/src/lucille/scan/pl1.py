@@ -7,6 +7,14 @@ literal SSA names in a ``CALL PLITDLI`` are ``uses_ims_segment`` rows (0.8).
 The PL/I parser does not read EXEC SQL, so its statements are cut from the
 text (up to the ``;`` outside strings and comments) and read by the COBOL SQL
 parser. Each ENTRY name is a ``subroutine`` row.
+
+The parser reads no EXEC CICS and no file I/O either, so both are read from
+the text the same way (:func:`text_rows`): ``EXEC CICS LINK / XCTL / LOAD
+PROGRAM(...)`` is a ``calls`` row, an ``EXEC CICS`` file command naming its
+file in a literal a ``reads_file`` / ``writes_file`` row on a ``cics_file``,
+and ``READ / GET`` and ``WRITE / REWRITE / DELETE / LOCATE / PUT`` with
+``FILE(name)`` a row on the program's own file (``ddname``: the file name,
+which is the DD unless an OPEN gives a TITLE).
 """
 
 from __future__ import annotations
@@ -24,9 +32,11 @@ from lucille.scan.model import (
     INTERNAL,
     PARSED,
     PARTIAL,
+    READS_FILE,
     SUBROUTINE,
     UNRESOLVED,
     USES_IMS_SEGMENT,
+    WRITES_FILE,
     Connection,
 )
 from lucille.scan.systems import STANDARD_ENTRIES, SYSTEM_CALLS
@@ -147,6 +157,132 @@ def sql_statements(text: str) -> list[tuple[str, int]]:
     return out
 
 
+def _blank(text: str, strings: bool) -> str:
+    """*text* with its comments (and, with *strings*, what its quotes hold)
+    turned to spaces, every character staying where it was."""
+    out = list(text)
+    i = 0
+    while i < len(text):
+        if text[i] in "'\"":
+            end = _skip_quoted(text, i)
+            if strings:
+                out[i + 1 : end - 1] = [
+                    c if c == "\n" else " " for c in text[i + 1 : end - 1]
+                ]
+            i = end
+        elif text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            end = len(text) if close < 0 else close + 2
+            out[i:end] = [c if c == "\n" else " " for c in text[i:end]]
+            i = end
+        else:
+            i += 1
+    return "".join(out)
+
+
+_EXEC_CICS = re.compile(r"\bEXEC\s+CICS\s+([A-Z]+)\b([^;]*)", re.IGNORECASE)
+_CICS_PROGRAM = re.compile(r"\bPROGRAM\s*\(\s*([^)]*?)\s*\)", re.IGNORECASE)
+_CICS_FILE = re.compile(r"\b(?:FILE|DATASET)\s*\(\s*([^)]*?)\s*\)", re.IGNORECASE)
+_CICS_CALLS = frozenset({"LINK", "XCTL", "LOAD"})
+_CICS_READS = frozenset({"READ", "READNEXT", "READPREV", "STARTBR", "RESETBR"})
+_CICS_WRITES = frozenset({"WRITE", "REWRITE", "DELETE"})
+_FILE_IO = re.compile(
+    r"(?:^|[;:]|\b(?:THEN|ELSE|DO)\b)\s*"
+    r"(READ|GET|WRITE|REWRITE|DELETE|LOCATE|PUT)\b[^;]*?"
+    r"\bFILE\s*\(\s*([A-Z@#$_][A-Z0-9@#$_]*)\s*\)",
+    re.IGNORECASE,
+)
+_FILE_READS = frozenset({"READ", "GET"})
+#: The standard print and input files: no data of the application.
+_STANDARD_FILES = frozenset({"SYSPRINT", "SYSIN"})
+
+
+def _cics_rows(code: str, bare: str, source: str) -> list[Connection]:
+    rows: list[Connection] = []
+    for match in _EXEC_CICS.finditer(bare):
+        verb = match.group(1).upper()
+        operands = code[match.start(2) : match.end(2)]
+        line = code.count("\n", 0, match.start()) + 1
+        base: dict[str, Any] = {"cics_command": verb, "interface": "CICS"}
+        if verb in _CICS_CALLS:
+            named = _CICS_PROGRAM.search(operands)
+            if named is None or not named.group(1):
+                continue
+            target, literal = _upper(named.group(1)), named.group(1)[0] in "'\""
+            detail = {**base, "call_type": "EXEC CICS", "dep_type": "program_call"}
+            if literal:
+                detail["is_dynamic"] = False
+                rows.append(
+                    Connection(
+                        source, "program", CALLS, target, "program", 0.9, line, detail
+                    )
+                )
+            else:
+                detail.update(is_dynamic=True, variable_name=target)
+                detail["resolution_status"] = "unresolved_dynamic"
+                rows.append(
+                    Connection(
+                        source,
+                        "program",
+                        CALLS,
+                        target,
+                        "variable",
+                        0.3,
+                        line,
+                        detail,
+                        resolution=UNRESOLVED,
+                    )
+                )
+        elif verb in _CICS_READS or verb in _CICS_WRITES:
+            named = _CICS_FILE.search(operands)
+            if named is None or named.group(1)[:1] not in ("'", '"'):
+                continue  # a file named in a variable: not followed here
+            name = _upper(named.group(1))
+            detail = {**base, "access_method": "CICS", "cics_file": name}
+            detail.update(is_dynamic=False, system_type="CICS")
+            kind = READS_FILE if verb in _CICS_READS else WRITES_FILE
+            rows.append(
+                Connection(
+                    source, "program", kind, name, "cics_file", 0.8, line, detail
+                )
+            )
+    return rows
+
+
+def _file_rows(bare: str, source: str) -> list[Connection]:
+    """One row per file and direction, at its first statement."""
+    found: dict[tuple[str, str], tuple[int, list[str]]] = {}
+    for match in _FILE_IO.finditer(bare):
+        verb, name = match.group(1).upper(), match.group(2).upper()
+        if name in _STANDARD_FILES:
+            continue
+        kind = READS_FILE if verb in _FILE_READS else WRITES_FILE
+        line = bare.count("\n", 0, match.start(1)) + 1
+        verbs = found.setdefault((name, kind), (line, []))[1]
+        if verb not in verbs:
+            verbs.append(verb)
+    return [
+        Connection(
+            source,
+            "program",
+            kind,
+            name,
+            "file",
+            0.85,
+            line,
+            {"ddname": name[:8], "pl1_file_name": name, "operations": sorted(verbs)},
+            resolution=INTERNAL,
+        )
+        for (name, kind), (line, verbs) in found.items()
+    ]
+
+
+def text_rows(text: str, source: str) -> list[Connection]:
+    """The EXEC CICS and file I/O rows of PL/I *text* (module doc)."""
+    code, bare = _blank(text, strings=False), _blank(text, strings=True)
+    return [*_cics_rows(code, bare, source), *_file_rows(bare, source)]
+
+
 def _ast_rows(ast: Any, name: str, names: list[str]) -> list[Connection]:
     rows: list[Connection] = []
     for call in getattr(ast, "calls", None) or ():
@@ -210,4 +346,5 @@ def extract_program(text: str, rel: str, stem: str) -> Pl1Extract:
             out.status, out.error = PARTIAL, str(errors[0])[:1000]
         out.connections.extend(_ast_rows(ast, name, out.names))
     out.connections.extend(text_sql_connections(sql_statements(text), name))
+    out.connections.extend(text_rows(text, name))
     return out

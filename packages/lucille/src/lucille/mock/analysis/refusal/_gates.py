@@ -1444,8 +1444,7 @@ def _cics_eib_reasons(
                         "safely synthesize storage for it (a program that "
                         "declares its own `LINKAGE SECTION. 01 DFHCOMMAREA."
                         "..` is supported via the generalized LINKAGE "
-                        "neutralization instead, see "
-                        "design/mock/2026-08-27-cics-eib-linkage-support-design.md)"
+                        "neutralization instead)"
                     ),
                 )
             )

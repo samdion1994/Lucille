@@ -76,6 +76,7 @@ _JOBS = re.compile(
     re.I,
 )
 # A dataset name: two or more qualifiers joined by dots
+_CSD_DSNAME = re.compile(r"\bDSNAME\(\s*([A-Z0-9@#$.-]+)\s*\)")
 _DATASET = re.compile(r"\b[A-Z@#$][A-Z0-9@#$-]{0,7}(?:\.[A-Z@#$][A-Z0-9@#$-]{0,7})+\b")
 
 # The PICTURE of a declaration, and a new size a question gives for a field:
@@ -157,6 +158,10 @@ class Checkout:
     read_datasets: set[str] = field(default_factory=set)
     #: Copybook member name -> its path.
     copybooks: dict[str, str] = field(default_factory=dict)
+    #: Dot-joined names a program's code spells: its qualified DB2 tables
+    #: (``SCHEMA.TABLE``), among other things.
+    dotted: set[str] = field(default_factory=set)
+    _csd: set[str] | None = None
 
     @classmethod
     def scan(cls, layout: Layout) -> Checkout:
@@ -166,6 +171,8 @@ class Checkout:
             if path not in programs:
                 out.copybooks.setdefault(Path(path).stem.upper(), path)
             for text in _code_lines(_read(path)):
+                if "." in text and path in programs:
+                    out.dotted.update(_DATASET.findall(text.upper()))
                 m = _DECL.match(text)
                 if m and _PIC.search(m.group(3)):
                     name = m.group(2).upper()
@@ -186,6 +193,20 @@ class Checkout:
                     if disp is None or disp.group(1).upper() in ("SHR", "OLD", "MOD"):
                         out.read_datasets.add(dsn)
         return out
+
+    def csd_datasets(self) -> set[str]:
+        """The datasets the checkout's CSD members define CICS files on
+        (``DSNAME(X)`` in a ``.csd`` file under the root); read on first
+        use, as few questions need it."""
+        if self._csd is None:
+            self._csd = set()
+            for folder, dirs, names in os.walk(self.layout.root):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for name in names:
+                    if name.lower().endswith(".csd"):
+                        text = _read(os.path.join(folder, name)).upper()
+                        self._csd.update(_CSD_DSNAME.findall(text))
+        return self._csd
 
     def rel(self, path: str) -> str:
         # "/" on every OS: these go into commands and lucille.toml.
@@ -330,11 +351,14 @@ def plan(
 
 def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:
     """``dataset-users DSN`` for each dataset of the job stream *question*
-    names (a generation or member in brackets left off): every job, step
-    and program using it, with what each does to it. It reads the programs,
+    names (a generation or member in brackets left off), each qualified
+    DB2 table a program names and each dataset a CSD defines a CICS file
+    on: every job, step and program using it, with what each does to it. It reads the programs,
     so a file a program writes under DISP=SHR is a write."""
-    known = {d.split("(")[0] for d in checkout.datasets}
+    known = {d.split("(")[0] for d in checkout.datasets} | checkout.dotted
     names = dict.fromkeys(_DATASET.findall(question.upper()))
+    if any(name not in known for name in names):
+        known |= checkout.csd_datasets()
     return [
         ["dataset-users", name, "--root", ".", "--format", "text"]
         for name in names
