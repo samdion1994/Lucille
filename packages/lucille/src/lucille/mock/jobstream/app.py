@@ -28,6 +28,7 @@ import contextlib
 import io
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -293,10 +294,7 @@ def discover(
     proc_dirs: dict[Path, None] = {}
     walk_roots = jcl or [root]
     for start in walk_roots:
-        files = [start] if start.is_file() else sorted(start.rglob("*"))
-        for path in files:
-            if not path.is_file() or _skipped(path, root, skip):
-                continue
+        for path in _walk_files(start, root, skip):
             suffix = path.suffix.lower()
             if suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
                 text = read_source(path)
@@ -310,9 +308,7 @@ def discover(
             elif suffix in _COPYBOOK_SUFFIXES and not jcl:
                 copy_dirs.setdefault(path.parent, None)
     if jcl and (src is None or copybook_paths is None or proclib is None):
-        for path in sorted(root.rglob("*")):
-            if not path.is_file() or _skipped(path, root, skip):
-                continue
+        for path in _walk_files(root, root, skip):
             suffix = path.suffix.lower()
             if suffix in _COBOL_SUFFIXES:
                 src_dirs.setdefault(path.parent, None)
@@ -330,6 +326,49 @@ def discover(
         list(copybook_paths if copybook_paths is not None else copy_dirs),
         list(proclib if proclib is not None else proc_dirs),
     )
+
+
+def _keep_dir(dp: Path, name: str, skip: list[Path]) -> bool:
+    if name in _SKIP_DIRS or name.startswith("."):
+        return False
+    if not skip:
+        return True
+    try:
+        sub = (dp / name).resolve()
+    except OSError:
+        return False
+    return not any(sub.is_relative_to(s) for s in skip)
+
+
+def _include_file(path: Path, skip: list[Path]) -> bool:
+    if not path.is_file():
+        return False
+    if not (skip and path.is_symlink()):
+        return True
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    return not any(resolved.is_relative_to(s) for s in skip)
+
+
+def _walk_files(start: Path, root: Path, skip: list[Path]) -> list[Path]:
+    """Sorted regular files under *start*, pruning skipped/hidden dirs early."""
+    if _skipped(start, root, skip):
+        return []
+    if start.is_file():
+        return [start]
+    if not start.is_dir():
+        return []
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(start):
+        dp = Path(dirpath)
+        dirnames[:] = [d for d in sorted(dirnames) if _keep_dir(dp, d, skip)]
+        for name in sorted(filenames):
+            p = dp / name
+            if _include_file(p, skip):
+                found.append(p)
+    return found
 
 
 def _skipped(path: Path, root: Path, skip: list[Path]) -> bool:
@@ -429,9 +468,9 @@ def map_application(
         seed=seed,
         signs=signs,
     )
-    index = index_sources(src_dirs)
     # Light: no program is parsed, so a DD's role is its DISP's.
-    parsed_for: dict[str, Path] = {} if light else index
+    index = {} if light else index_sources(src_dirs)
+    parsed_for: dict[str, Path] = index
     modes_by_program: dict[str, dict[str, set[str]]] = {}
 
     def open_modes(program: str) -> dict[str, set[str]]:
@@ -1519,6 +1558,7 @@ def run_application(
         by_name = {job.name: job for job in app.jobs}
         sequence = [by_name[n] for n in app.order if n in by_name] or app.jobs
         seen: dict[str, int] = {}
+        source_index = index_sources([app.resolve(p) for p in app.src])
         for job in sequence:
             if wanted and job.name not in wanted:
                 continue
@@ -1548,6 +1588,7 @@ def run_application(
                 keep=keep,
                 timeout=app.timeout,
                 command=command,
+                source_index=source_index,
                 signs=app.signs,
                 carry=catalog,
                 stubs=stubs,

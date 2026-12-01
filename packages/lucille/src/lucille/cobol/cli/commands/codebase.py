@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from lucille.core.exit_codes import FAIL_ON_CHOICES, FINDINGS, NEVER, exit_for
@@ -433,6 +435,110 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
     p.set_defaults(func=_cmd_codebase_graph)
 
 
+def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
+    """Every COBOL source file under *root* matching *extensions*."""
+    wanted = {(ext if ext.startswith(".") else f".{ext}").lower() for ext in extensions}
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(Path(root)):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            if Path(filename).suffix.lower() in wanted:
+                found.append(str(Path(dirpath) / filename))
+    return found
+
+
+_STORED_GRAPH_PARTS_LOADER: Callable[..., dict[str, Any]] | None = None
+
+
+def get_stored_graph_parts_loader() -> Callable[..., dict[str, Any]] | None:
+    """Return the currently registered stored graph parts loader."""
+    return _STORED_GRAPH_PARTS_LOADER
+
+
+def set_stored_graph_parts_loader(
+    loader: Callable[..., dict[str, Any]] | None,
+) -> None:
+    """Register a higher-layer provider of stored graph parts (e.g. ``lu init``)."""
+    global _STORED_GRAPH_PARTS_LOADER
+    _STORED_GRAPH_PARTS_LOADER = loader
+
+
+def _stored_graph_parts(
+    args: argparse.Namespace, directory: str | None
+) -> dict[str, Any]:
+    """Current ``GraphPart``s from ``lu init`` / ``lu scan`` facts, if any."""
+    if getattr(args, "no_disk_cache", False) or getattr(args, "debug_lines", False):
+        return {}
+    explicit_cache = getattr(args, "cache_dir", None)
+    if explicit_cache is not None and not os.path.isdir(explicit_cache):
+        return {}
+    loader = _STORED_GRAPH_PARTS_LOADER
+    if loader is None:
+        return {}
+    cache_dir = Path(explicit_cache) if explicit_cache else None
+    copybook_paths = list(args.copybook_path or [])
+    config = getattr(args, "_project_config", None)
+    config_explicit = bool(getattr(args, "_config_explicit", False))
+    cwd_root = Path.cwd().resolve()
+    parts: dict[str, Any] = loader(
+        cwd_root,
+        copybook_paths,
+        cache_dir=cache_dir,
+        config=config,
+        config_explicit=config_explicit,
+    )
+    if not parts and directory is not None:
+        dir_root = Path(directory).resolve()
+        if dir_root != cwd_root:
+            parts = loader(
+                dir_root,
+                copybook_paths,
+                cache_dir=cache_dir,
+                config=config,
+                config_explicit=config_explicit,
+            )
+    return dict(parts)
+
+
+def _build_from_stored(
+    builder: Any, files: list[str], stored: dict[str, Any]
+) -> Any | None:
+    """Assemble a graph from *stored* parts, parsing only stale/missing files."""
+    from lucille.cobol.analysis.codebase import (
+        _file_stamp,
+        _part_from_cache,
+        _respelled,
+    )
+
+    cache = builder._cache(builder.cache_dir) if builder.cache_dir else None
+    parts: dict[str, Any] = {}
+    for path in files:
+        held = stored.get(str(Path(path).resolve()))
+        if held is not None:
+            parts[path] = _respelled(held, path)
+        elif cache is not None:
+            cached = _part_from_cache(cache.get(path), path)
+            if cached is not None:
+                parts[path] = cached
+    if not parts:
+        return None
+    builder.begin_build()
+    stale = [path for path in files if path not in parts]
+    for chunk in builder._chunks(stale):
+        own = {p: _file_stamp(p) for p in chunk} if cache is not None else {}
+        for result in builder._parse_chunk(chunk):
+            builder._reported_failures = set()
+            part = builder.absorb(result)
+            parts[part.path] = part
+            if cache is not None:
+                builder._store_part(cache, part, own.get(part.path))
+    for path in stale:
+        if path not in parts:
+            builder._reported_failures = set()
+            parts[path] = builder.absorb_missing(path)
+    return builder.assemble(parts[path] for path in files)
+
+
 def _build_graph(args: argparse.Namespace) -> Any:
     """Build a CodebaseGraph from the paths given on the command line.
 
@@ -441,7 +547,10 @@ def _build_graph(args: argparse.Namespace) -> Any:
     resolved, since "walk this and also that one file" has no obvious
     right answer and guessing one would hide a typo.
     """
-    from ...analysis.codebase import CodebaseGraphBuilder
+    from ...analysis.codebase import (
+        DEFAULT_PROGRAM_EXTENSIONS,
+        CodebaseGraphBuilder,
+    )
 
     # The same guard batch and scan apply: without it parse_files' own
     # ValueError escaped as a traceback.
@@ -464,19 +573,25 @@ def _build_graph(args: argparse.Namespace) -> Any:
         sys.exit(2)
 
     if directories:
-        # `directories[0]` was just confirmed to be one, so
-        # build_from_directory's NotADirectoryError cannot fire here and is
-        # deliberately not caught -- a handler for it would be dead code.
-        extensions = tuple(args.extensions) if args.extensions else None
-        if extensions:
-            return builder.build_from_directory(directories[0], extensions=extensions)
-        return builder.build_from_directory(directories[0])
+        extensions = (
+            tuple(args.extensions) if args.extensions else DEFAULT_PROGRAM_EXTENSIONS
+        )
+        raw_files = _walk_program_files(directories[0], extensions)
+    else:
+        # Anything that is not a directory is treated as a source file. A path
+        # that does not exist is recorded in `errors` and `unresolved` (never as
+        # a program), and the command then exits 2, so a mistyped name surfaces
+        # instead of quietly shrinking the graph (#325).
+        raw_files = list(args.paths)
 
-    # Anything that is not a directory is treated as a source file. A path
-    # that does not exist is recorded in `errors` and `unresolved` (never as
-    # a program), and the command then exits 2, so a mistyped name surfaces
-    # instead of quietly shrinking the graph (#325).
-    return builder.build(list(args.paths))
+    files = builder._normalize_paths(raw_files)
+    stored = _stored_graph_parts(args, directories[0] if directories else None)
+    if stored:
+        graph = _build_from_stored(builder, files, stored)
+        if graph is not None:
+            return graph
+
+    return builder.build(files)
 
 
 def _exit_on_graph_errors(graph: Any) -> None:

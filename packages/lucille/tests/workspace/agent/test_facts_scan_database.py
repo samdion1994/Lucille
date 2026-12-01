@@ -401,3 +401,44 @@ def test_no_part_is_kept_when_the_config_changes_the_parse(
     workspace.facts_store = FactsStore(workspace, workers=1, cache_dir=tmp_path / "f")
     CobolTools(workspace).change_scope("PAY-AMT")
     assert _graph_rows(db) == []
+
+
+def test_stored_graph_parts_uses_facts_and_skips_hidden_copybook_dirs(
+    tmp_path: Path,
+) -> None:
+    from lucille.cobol.api import ProjectConfig
+    from lucille.workspace.agent import scope_store
+    from lucille.workspace.agent.facts import FactsStore
+    from lucille.workspace.agent.workspace import Workspace
+
+    src = tmp_path / "src"
+    copy = tmp_path / "copy"
+    hidden = tmp_path / ".copy"
+    src.mkdir()
+    copy.mkdir()
+    hidden.mkdir()
+    (copy / "CUSTREC.cpy").write_text(
+        "       01  CUST-REC.\n           05 CUST-ID PIC X(4).\n"
+    )
+    (src / "MAIN.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. MAIN.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       COPY CUSTREC.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           STOP RUN.\n"
+    )
+    cache_dir = tmp_path / "facts"
+    ws = Workspace(tmp_path, ProjectConfig(copybook_path=(str(copy),)))
+    FactsStore(ws, workers=1, cache_dir=cache_dir).facts()
+
+    parts = scope_store.stored_graph_parts(tmp_path, [str(copy)], cache_dir=cache_dir)
+    assert str((src / "MAIN.cbl").resolve()) in parts
+
+    # Hidden copybook directories are refused by Workspace, so stored parts
+    # must not be returned for them.
+    assert (
+        scope_store.stored_graph_parts(tmp_path, [str(hidden)], cache_dir=cache_dir)
+        == {}
+    )

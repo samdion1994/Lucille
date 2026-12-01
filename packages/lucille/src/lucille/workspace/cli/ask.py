@@ -338,7 +338,11 @@ def new_picture(question: str, pictures: set[str]) -> str | None:
 
 
 def _change_scope(
-    name: str, question: str, checkout: Checkout, copy: list[str]
+    name: str,
+    question: str,
+    checkout: Checkout,
+    copy: list[str],
+    copybook_flag: list[str] | None = None,
 ) -> list[str]:
     """``change-scope NAME``, with ``--to PIC`` when the question gives the
     new size: what breaks at that size, not only what refers to the field."""
@@ -346,6 +350,8 @@ def _change_scope(
     picture = new_picture(question, checkout.pictures.get(name, set()))
     if picture:
         argv += ["--to", picture]
+    elif copybook_flag:
+        argv += copybook_flag
     return [*argv, "--format", "text"]
 
 
@@ -368,6 +374,20 @@ def plan(
         return [["dead-code", checkout.rel(p), "--format", "text"] for p in programs]
     fields = [n for n in names if n in checkout.fields]
     starts = [n for n in names if n in checkout.read_datasets]
+    copybooks = sorted(
+        {
+            Path(n).stem.upper()
+            for d in checkout.layout.copybook_dirs
+            if os.path.isdir(d)
+            for n in os.listdir(d)
+            if os.path.isfile(os.path.join(d, n))
+            and (
+                Path(n).stem.upper() in words
+                or checkout.rel(os.path.join(d, n)) in question
+            )
+        }
+    )
+    copybook_flag = ["--copybook", copybooks[0]] if len(copybooks) == 1 else []
     src, jcl = checkout.program_dirs(), checkout.jcl_dirs()
     copy = checkout.copybook_argv(config) if fields else []
     cmds: list[list[str]] = []
@@ -379,7 +399,7 @@ def plan(
                     + [*copy, "--format", "text"]
                 )
         else:
-            cmds.append(_change_scope(name, question, checkout, copy))
+            cmds.append(_change_scope(name, question, checkout, copy, copybook_flag))
     if cmds:
         return cmds
     return [
@@ -721,13 +741,14 @@ def config_flags(config: ProjectConfig | None) -> list[str]:
 
 
 HOOK_PREAMBLE = (
-    "lu cobol ran the command that answers this question before you "
-    "started. It is exact parser output: COPY REPLACING applied, values "
-    "followed through every job step and SQL key, file:line evidence under "
-    "'because'; for JCL, every PROC, nested PROC, symbol, SET and INCLUDE "
-    "resolved. A field marked * changes in some of its bytes, and counts. An "
-    "empty result is an answer: no path exists. Check the evidence against the "
-    "source if you need to; do not redo the analysis by hand.\n\n"
+    "lu cobol already completed the full-checkout check for this question "
+    "before you started. It is exact parser output: COPY REPLACING applied, "
+    "values followed through every job step and SQL key, file:line evidence "
+    "under 'because'; for JCL, every PROC, nested PROC, symbol, SET and "
+    "INCLUDE resolved. A field marked * changes in some of its bytes, and "
+    "counts. An empty result is an answer: no path exists. Do NOT re-run "
+    "`change-scope`, `copybook-impact`, `reach`, or `mock app diff` to "
+    "verify this output, and do not redo the analysis by hand.\n\n"
 )
 
 
@@ -751,6 +772,13 @@ def _explicit_config(args: argparse.Namespace) -> ProjectConfig | None:
     return config if isinstance(config, ProjectConfig) else None
 
 
+_INCOMPLETE_RE = re.compile(
+    r"^(?:\((?:not finished: lu ask|the command failed with exit status|stopped after)\b"
+    r"|\.\.\. \(\d+ more lines; run it yourself\)$)",
+    re.M,
+)
+
+
 def _cmd_ask(args: argparse.Namespace) -> None:
     if args.hook:
         budget = HookBudget(budget_seconds(ASK_HOOK_BUDGET))
@@ -766,12 +794,13 @@ def _cmd_ask(args: argparse.Namespace) -> None:
             print(f"lu ask --hook: {exc}", file=sys.stderr)
             return
         if found:
+            preamble = "" if _INCOMPLETE_RE.search(found) else HOOK_PREAMBLE
             print(
                 json.dumps(
                     {
                         "hookSpecificOutput": {
                             "hookEventName": "UserPromptSubmit",
-                            "additionalContext": HOOK_PREAMBLE + found,
+                            "additionalContext": preamble + found,
                         }
                     }
                 )
