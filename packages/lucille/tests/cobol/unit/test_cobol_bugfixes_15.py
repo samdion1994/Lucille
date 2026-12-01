@@ -856,3 +856,36 @@ class TestReviewFix07PerPathRangeEndsAndCopyAbandon:
         stmts = lexer.tokenize_copy_statements()
         assert [s.member_name for s in stmts] == ["GOOD"]
         assert any("unterminated literal" in w for w in lexer.warnings)
+
+    def test_unreachable_stop_run_inside_perform_thru_stays_high(self) -> None:
+        source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DEADTHRU.
+       PROCEDURE DIVISION.
+       LOOP-P.
+           PERFORM START-P THRU END-P.
+           GO TO LOOP-P.
+       START-P.
+           GO TO END-P.
+       DEAD-P.
+           STOP RUN.
+       END-P.
+           GO TO LOOP-P.
+"""
+        res = parse_cobol(source)
+        report = RecursionRiskAnalyzer().analyze(res.ast)
+        loop_risks = [r for r in report.risks if r.mechanism == "GOTO"]
+        assert loop_risks
+        assert all(r.severity == "HIGH" and not r.has_escape for r in loop_risks)
+
+    def test_inline_comment_apostrophe_inside_pseudo_text_is_ignored(self) -> None:
+        src = (
+            "       COPY REC REPLACING ==OLD PIC X== BY ==NEW *> don't edit\n"
+            "           PIC X==.\n"
+        )
+        lexer = CopyStatementLexer(src)
+        stmts = lexer.tokenize_copy_statements()
+        assert lexer.warnings == []
+        assert [s.member_name for s in stmts] == ["REC"]
+        assert stmts[0].replacing_clauses is not None
+        assert "don't edit" in stmts[0].replacing_clauses[0].replace_text

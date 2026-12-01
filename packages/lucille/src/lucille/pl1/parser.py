@@ -1267,6 +1267,7 @@ class _TokenWalk:
         # Preprocessor %IF / %DO stack: preserves runtime control-flow frames
         # across %IF ... %THEN ... %ELSE alternatives.
         self.pp_stack: list[_PPFrame] = []
+        self.last_closed_ifs: list[_Frame] = []
         self.entry_aliases: dict[str, list[_Decl]] = {}
         self.generics: dict[str, list[_Decl]] = {}
         self.scopes: dict[int, tuple[int, ...]] = {}
@@ -1416,6 +1417,7 @@ class _TokenWalk:
         # %IF/%ELSE alternatives preserve the runtime control stack.
         if tok.type == TokenType.PERCENT:
             return self._preprocessor(tok, i)
+        self.last_closed_ifs.clear()
         if tok.type == TokenType.SEMICOLON:
             return self._semicolon(i)
         # -- %INCLUDE / %XINCLUDE / %COPY member | lib(member) --
@@ -1442,9 +1444,15 @@ class _TokenWalk:
         directive = tok.value.upper()
         nxt = self.parser._skip_preprocessor_statement(self.tokens, i)
         if directive == "%IF":
+            closed = self.last_closed_ifs
+            self.last_closed_ifs = []
             if _ended_at_then(self.tokens, i, nxt):
-                self.pp_stack.append(_PPFrame("IF", [replace(f) for f in self.stack]))
+                snapshot = [replace(f) for f in self.stack] + [
+                    replace(f, then_done=True) for f in closed
+                ]
+                self.pp_stack.append(_PPFrame("IF", snapshot))
             return nxt
+        self.last_closed_ifs.clear()
         if directive == "%ELSE":
             if self.pp_stack and self.pp_stack[-1].kind == "IF":
                 self.stack[:] = self.pp_stack.pop().saved_stack
@@ -1625,16 +1633,23 @@ class _TokenWalk:
     def _semicolon(self, i: int) -> int:
         # -- Semicolon can close a single-statement IF/ELSE --
         stack = self.stack
+        closed_ifs: list[_Frame] = []
         if stack and stack[-1].ctx.type in ("IF", "ELSE"):
             if stack[-1].ctx.type == "IF" and self._else_follows(i):
                 stack[-1].then_done = True
             else:
-                stack.pop()
+                popped = stack.pop()
+                if popped.ctx.type == "IF":
+                    closed_ifs.append(popped)
                 while stack and stack[-1].ctx.type in ("IF", "ELSE"):
                     if stack[-1].ctx.type == "IF" and self._else_follows(i):
                         stack[-1].then_done = True
                         break
-                    stack.pop()
+                    popped = stack.pop()
+                    if popped.ctx.type == "IF":
+                        closed_ifs.append(popped)
+        closed_ifs.reverse()
+        self.last_closed_ifs = closed_ifs
         self._pop_finished_pp_ifs(i + 1)
         return i + 1
 

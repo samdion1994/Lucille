@@ -600,6 +600,11 @@ class CopyStatementLexer:
                 text = self.source[content_start : self.pos].strip()
                 self._advance(2)
                 return text
+            if ch == "*" and self._peek(1) == ">":
+                self._advance(2)
+                while not self._is_at_end() and self._peek() not in ("\n", "\r"):
+                    self._advance()
+                continue
             if ch in ('"', "'"):
                 open_quote = ch
             self._advance()

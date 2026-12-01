@@ -257,7 +257,7 @@ class _FlowIndex:
             )
             if members:
                 end = members[-1]
-                work.extend((member, False, end) for member in members)
+                work.append((members[0], members[0] != end, end))
 
     def _performed_can_terminate(self, source: str) -> bool:
         """True if any PERFORM target/range invoked from *source* can reach a

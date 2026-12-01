@@ -241,3 +241,22 @@ END MAIN;
             ("ELSE", "NOT (X)")
         ]
         assert by_target["C"].nesting == []
+
+    def test_completed_then_unit_preserved_for_runtime_else_in_pp_else(self) -> None:
+        source = """
+        PROG: PROC OPTIONS(MAIN);
+          IF X THEN CALL A;
+          %IF DEBUG %THEN CALL B;
+          %ELSE ELSE CALL C;
+        END PROG;
+        """
+        program = PL1Parser().parse(source).ast
+        assert program is not None
+        by_target = {c.target: c for c in program.calls}
+        assert [(ctx.type, ctx.condition) for ctx in by_target["A"].nesting] == [
+            ("IF", "X")
+        ]
+        assert by_target["B"].nesting == []
+        assert [(ctx.type, ctx.condition) for ctx in by_target["C"].nesting] == [
+            ("ELSE", "NOT (X)")
+        ]
