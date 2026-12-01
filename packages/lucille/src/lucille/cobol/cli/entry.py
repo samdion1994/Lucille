@@ -149,11 +149,19 @@ def main(
         from .commands.deps import run_deps
 
         return _exit_code(lambda: run_deps(rest, verb_prog))
-    from .commands.codebase import set_stored_graph_parts_loader
+    from .commands.codebase import (
+        get_stored_graph_parts_loader,
+        set_stored_graph_parts_loader,
+    )
     from .parse import _build_parser, _slots, run
 
+    previous_loader = get_stored_graph_parts_loader()
     if stored_graph_parts is not None:
         set_stored_graph_parts_loader(stored_graph_parts)
-    slots = _slots(commands)
-    command = verbs.command_argv(verb, rest, partial(_build_parser, commands=slots))
-    return _exit_code(lambda: run(command, {command[0]: verb_prog}, slots))
+    try:
+        slots = _slots(commands)
+        command = verbs.command_argv(verb, rest, partial(_build_parser, commands=slots))
+        return _exit_code(lambda: run(command, {command[0]: verb_prog}, slots))
+    finally:
+        if stored_graph_parts is not None:
+            set_stored_graph_parts_loader(previous_loader)

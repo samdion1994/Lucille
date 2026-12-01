@@ -629,3 +629,22 @@ def test_plan_omits_copybook_when_to_is_present(shop: Path) -> None:
     assert agent.plan("Widen OUT-B in copy/INREC.cpy to PIC 9(6)", checkout) == [
         ["change-scope", "OUT-B", "--root", ".", "--to", "9(6)", "--format", "text"]
     ]
+
+
+def test_ask_hook_omits_completion_preamble_on_failure(
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    monkeypatch.setattr(
+        agent, "run_command", lambda *_a, **_kw: (2, "") if False else (1, "boom")
+    )
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"prompt": "What does OUT-B touch?"}))
+    )
+    out = _run(["ask", "--hook"], capsys, shop)
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "already completed" not in ctx
+    assert "the command failed with exit status 1" in ctx

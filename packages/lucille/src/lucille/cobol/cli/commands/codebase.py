@@ -450,6 +450,11 @@ def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
 _STORED_GRAPH_PARTS_LOADER: Callable[..., dict[str, Any]] | None = None
 
 
+def get_stored_graph_parts_loader() -> Callable[..., dict[str, Any]] | None:
+    """Return the currently registered stored graph parts loader."""
+    return _STORED_GRAPH_PARTS_LOADER
+
+
 def set_stored_graph_parts_loader(
     loader: Callable[..., dict[str, Any]] | None,
 ) -> None:

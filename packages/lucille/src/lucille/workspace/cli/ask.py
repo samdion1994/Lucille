@@ -772,6 +772,12 @@ def _explicit_config(args: argparse.Namespace) -> ProjectConfig | None:
     return config if isinstance(config, ProjectConfig) else None
 
 
+_INCOMPLETE_RE = re.compile(
+    r"^\((?:not finished: lu ask|the command failed with exit status|stopped after)\b",
+    re.M,
+)
+
+
 def _cmd_ask(args: argparse.Namespace) -> None:
     if args.hook:
         budget = HookBudget(budget_seconds(ASK_HOOK_BUDGET))
@@ -787,12 +793,13 @@ def _cmd_ask(args: argparse.Namespace) -> None:
             print(f"lu ask --hook: {exc}", file=sys.stderr)
             return
         if found:
+            preamble = "" if _INCOMPLETE_RE.search(found) else HOOK_PREAMBLE
             print(
                 json.dumps(
                     {
                         "hookSpecificOutput": {
                             "hookEventName": "UserPromptSubmit",
-                            "additionalContext": HOOK_PREAMBLE + found,
+                            "additionalContext": preamble + found,
                         }
                     }
                 )

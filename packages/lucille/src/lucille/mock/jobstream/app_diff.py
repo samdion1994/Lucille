@@ -331,7 +331,8 @@ def _rmtree_safe(path: Path) -> None:
 
     def _handle_err(func: Any, target: str, _exc: Any) -> None:
         try:
-            os.chmod(target, stat.S_IWRITE)
+            if os.lstat(target).st_nlink <= 1:
+                os.chmod(target, stat.S_IWRITE)
             func(target)
         except OSError:
             pass
