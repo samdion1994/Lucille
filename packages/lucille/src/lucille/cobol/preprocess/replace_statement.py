@@ -245,18 +245,84 @@ class _ReplaceStatement:
 # COBOL, so a ``REPLACE(`` there is the SQL function, never the start of a
 # REPLACE statement. The scan used to try it as one and warn that it could
 # not be parsed.
-_EXEC_BLOCK_RE = re.compile(
-    r"(?<![\w-])EXEC[ \t\r\n]+[A-Z][\w-]*.*?(?<![\w-])END-EXEC(?![\w-])",
-    re.IGNORECASE | re.DOTALL,
+_EXEC_START_RE = re.compile(
+    r"(?<![\w-])EXEC[ \t\r\n]+[A-Z][\w-]*(?![\w-])",
+    re.IGNORECASE,
 )
+_END_EXEC_RE = re.compile(r"(?<![\w-])END-EXEC(?![\w-])", re.IGNORECASE)
+
+
+def _skip_quoted(source: str, pos: int) -> int:
+    """Advance past a single-line quoted literal opening at *pos*."""
+    quote = source[pos]
+    n = len(source)
+    i = pos + 1
+    while i < n:
+        ch = source[i]
+        if ch == "\n":
+            return i
+        if ch == quote:
+            if i + 1 < n and source[i + 1] == quote:
+                i += 2
+                continue
+            return i + 1
+        i += 1
+    return i
+
+
+def _find_exec_end(source: str, start: int) -> int | None:
+    """Index just past the matching ``END-EXEC`` scanning from *start*."""
+    n = len(source)
+    i = start
+    while i < n:
+        ch = source[i]
+        if ch in _QUOTES:
+            i = _skip_quoted(source, i)
+            continue
+        if source.startswith("*>", i):
+            nl = source.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch in ("E", "e"):
+            m = _END_EXEC_RE.match(source, i)
+            if m is not None:
+                return m.end()
+        i += 1
+    return None
 
 
 def _mask_exec_blocks(source: str) -> str:
     """*source* with every EXEC ... END-EXEC block blanked (same length,
-    same line breaks)."""
+    same line breaks), ignoring ``EXEC`` inside literals and ``*>`` comments."""
     if "EXEC" not in source.upper():
         return source
-    return _EXEC_BLOCK_RE.sub(lambda m: _blank_span(m.group(0)), source)
+    out: list[str] = []
+    n = len(source)
+    last = 0
+    i = 0
+    while i < n:
+        ch = source[i]
+        if ch in _QUOTES:
+            i = _skip_quoted(source, i)
+            continue
+        if source.startswith("*>", i):
+            nl = source.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch in ("E", "e"):
+            m = _EXEC_START_RE.match(source, i)
+            if m is not None:
+                end = _find_exec_end(source, m.end())
+                if end is not None:
+                    out.append(source[last:i])
+                    out.append(_blank_span(source[i:end]))
+                    last = i = end
+                    continue
+        i += 1
+    if not out:
+        return source
+    out.append(source[last:])
+    return "".join(out)
 
 
 class _ReplaceScanner:
@@ -312,25 +378,25 @@ class _ReplaceScanner:
             return None
         i = self.pos + 2
         content_start = i
-        in_literal = ""
+        in_comment = False
         while i < self.length:
-            ch = self.source[i]
-            if in_literal:
-                if ch == in_literal:
-                    if i + 1 < self.length and self.source[i + 1] == in_literal:
-                        i += 2
-                        continue
-                    in_literal = ""
-                i += 1
-                continue
-            if ch in _QUOTES:
-                in_literal = ch
-                i += 1
-                continue
-            if ch == "=" and i + 1 < self.length and self.source[i + 1] == "=":
+            if self.source.startswith("==", i):
                 content = self.source[content_start:i]
                 self.pos = i + 2
                 return content
+            ch = self.source[i]
+            if in_comment:
+                if ch == "\n":
+                    in_comment = False
+                i += 1
+                continue
+            if ch in _QUOTES:
+                i = _skip_quoted(self.source, i)
+                continue
+            if self.source.startswith("*>", i):
+                in_comment = True
+                i += 2
+                continue
             i += 1
         return None
 

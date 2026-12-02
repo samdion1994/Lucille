@@ -200,14 +200,15 @@ class DuplicateStepNameRule(LintRule):
         for step in iter_execution_steps(job.steps):
             if not step.name:
                 continue
-            if step.name in seen:
+            step_key = step.name.upper()
+            if step_key in seen:
                 yield self._err(
                     f"Duplicate step name '{step.name}'",
                     line_number=step.line_number,
                     config=config,
                 )
             else:
-                seen.add(step.name)
+                seen.add(step_key)
 
 
 class UndefinedOutputRefRule(LintRule):

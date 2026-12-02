@@ -688,6 +688,17 @@ def _jcl_lineage(
     return "\n\n".join(parts)
 
 
+def _accepts_findings_exit(argv: Sequence[str]) -> bool:
+    """Whether exit status 1 (``FINDINGS``) is normal output for *argv*."""
+    if not argv:
+        return False
+    if argv[0] == "change-scope" and "--to" in argv:
+        return True
+    if argv[0] == "widen-check":
+        return True
+    return len(argv) >= 2 and argv[0] == "check" and argv[1] == "widen"
+
+
 def answer(
     question: str,
     root: str,
@@ -722,7 +733,10 @@ def answer(
                     "run it yourself)"
                 )
             continue
-        if status not in (0, 2):
+        is_findings = (
+            status == 1 and _accepts_findings_exit(planned_argv) and bool(out.strip())
+        )
+        if status not in (0, 2) and not is_findings:
             # The question did name something this checkout declares: say
             # the command failed rather than that nothing matched (#955).
             if out.strip():

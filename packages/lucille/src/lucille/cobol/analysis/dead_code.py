@@ -1040,8 +1040,11 @@ class DeadCodeAnalyzer:
         range, every procedure between them."""
         starts = self._keys(stmt, start, start_qualifier)
         ends = self._keys(stmt, end, end_qualifier)
-        for key in [*starts, *ends]:
+        for key in starts:
             self._add_ref(key)
+        for key in ends:
+            if not starts or key not in self._procedure_names:
+                self._add_ref(key)
         for s_key in starts:
             for e_key in ends:
                 self._thru_ranges.append((s_key, e_key))

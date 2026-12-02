@@ -60,6 +60,7 @@ from lucille.mock.jobstream.utilities import (
     control_statements,
     line_framed,
     outrec_plan,
+    outrec_width,
     refit_records,
     sort_data,
     split_records,
@@ -624,6 +625,7 @@ class JobRun:
         read as them, and keeps that length: a real file given as it is on
         z/OS (`app init --data`) carries no length, and its reader's is the
         one the mainframe would require of it."""
+        key = self.base_of(key)
         path = self.datasets[key]
         data = path.read_bytes()
         lrecl = self.lrecls.get(key)
@@ -638,17 +640,20 @@ class JobRun:
             lrecl = self.lrecls[key] = reader_lrecl
         return split_records(data, lrecl)
 
+    @staticmethod
+    def _dd_cards(dd: Any) -> list[Any]:
+        return list(dd.flatten()) if hasattr(dd, "flatten") else [dd]
+
     def _apply_dispositions(self, step: Any, normal: bool) -> None:
         for dd in step.dd_statements:
-            if not dd.dataset or dd.is_dummy:
-                continue
-            key = dataset_key(dd.dataset)
-            status, ok, failed = _disposition(dd)
-            disposition = ok if normal else failed
-            if disposition == "DELETE" and not _is_temporary(dd.dataset):
-                self.delete_dataset(key)
-            elif disposition == "DELETE":
-                self.deleted.add(key)
+            for card in self._dd_cards(dd):
+                if not card.dataset or card.is_dummy:
+                    continue
+                key = dataset_key(card.dataset)
+                _, ok, failed = _disposition(card)
+                disposition = ok if normal else failed
+                if disposition == "DELETE":
+                    self.delete_dataset(key)
 
     def live(self, key: str) -> bool:
         """Whether `key` is a dataset the run holds and has not deleted."""
@@ -672,15 +677,27 @@ class JobRun:
                 path.unlink()
             self.deleted.add(name)
 
+    def _reset_recreated_datasets(self, step: Any) -> None:
+        for dd in step.dd_statements:
+            for card in self._dd_cards(dd):
+                if not card.dataset or card.is_dummy:
+                    continue
+                status, _, _ = _disposition(card)
+                key = dataset_key(card.dataset)
+                if status == "NEW" and (
+                    key in self.deleted or _is_temporary(card.dataset)
+                ):
+                    path = self.datasets.get(key)
+                    if path is not None and path.exists():
+                        path.unlink()
+                    self.deleted.discard(key)
+                    self.lrecls.pop(key, None)
+                    self.layouts.pop(key, None)
+
     def _run_step(self, name: str, step: Any) -> StepResult:
         program = launched_program(step)
         bindings, _ = self._bindings(name, step)
-        for dd in step.dd_statements:
-            if dd.dataset:
-                status, _, _ = _disposition(dd)
-                key = dataset_key(dd.dataset)
-                if status == "NEW" and key in self.deleted:
-                    self.deleted.discard(key)
+        self._reset_recreated_datasets(step)
         stub = self.options.stubs.get(program)
         if stub is not None and stub.steps and f"{self.job_name}.{name}" in stub.steps:
             # A stub that names the step stands for it even when the
@@ -829,7 +846,7 @@ class JobRun:
             # of their own length, fitted to SORTOUT's LRECL there.
             if outrec_plan(statements) is not None:
                 data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
-                out_written = out_lrecl
+                out_written = out_lrecl or outrec_width(statements)
             else:
                 data = sort_data(data, statements, in_lrecl or out_lrecl)
                 if in_lrecl and out_lrecl and in_lrecl != out_lrecl:
@@ -1440,7 +1457,9 @@ class _StepCatalog:
         self.run.paths[dataset_key(name)] = dataset_key(target)
 
     def read_records(self, dataset: str) -> list[bytes]:
-        key = dataset_key(dataset)
+        key = self.run.base_of(dataset_key(dataset))
+        if not self.run.live(key):
+            raise UtilityGap(f"input dataset {dataset} does not exist")
         self.reads.add(key)
         if key in self.run.vsam and self.run.vsam[key].lrecl:
             data = self.run.datasets[key].read_bytes()
@@ -1470,7 +1489,7 @@ class _StepCatalog:
         cards = self._cards(ddname)
         if len(cards) != 1 or not cards[0].dataset:
             raise UtilityGap(f"IDCAMS output DD {ddname} names no single dataset")
-        return dataset_key(cards[0].dataset)
+        return self.run.base_of(dataset_key(cards[0].dataset))
 
     def dd_records(self, ddname: str) -> tuple[str, list[bytes]]:
         records: list[bytes] = []

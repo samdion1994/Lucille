@@ -415,12 +415,18 @@ class _SiteDispatch:
         # A USE REAL CALL is no mock: its firing is labelled REAL_SUFFIX so
         # the timeline does not list a subprogram that ran for real as a
         # mocked one (cobol-test run on PAYMAIN, 2026-11-06).
-        return [
-            f'{_BRANCH}DISPLAY "__LUCILLE__ MOCK: '
-            f"{self.site.label} {fired.key}"
-            f'{REAL_SUFFIX if fired.is_real else ""}"'
-            for fired in matches
-        ]
+        from lucille.mock.splicer.driver import _display_lines
+
+        lines: list[str] = []
+        for fired in matches:
+            suffix = REAL_SUFFIX if fired.is_real else ""
+            lines.extend(
+                _display_lines(
+                    _BRANCH,
+                    f"__LUCILLE__ MOCK: {self.site.label} {fired.key}{suffix}",
+                )
+            )
+        return lines
 
     def _real_lines(self, directive: MockDirective) -> list[str]:
         if self.real_statement is None:

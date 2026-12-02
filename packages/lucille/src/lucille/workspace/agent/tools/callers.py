@@ -4,7 +4,9 @@ CALLs / LINKs / XCTLs a program across the workspace."""
 from __future__ import annotations
 
 import difflib
+import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -483,36 +485,61 @@ class CallersTools(BaseTools):
             "(a file, a commarea from outside the root, a table)",
         )
 
+    def _copybook_value_files(self, folder: Path) -> Iterator[Path]:
+        """Guarded, resolved files under one copybook *folder*."""
+        if not folder.is_dir():
+            return
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for name in filenames:
+                if name.startswith("."):
+                    continue
+                try:
+                    resolved = Path(dirpath, name).resolve()
+                except (OSError, RuntimeError):
+                    continue
+                if self.workspace._within(resolved) and resolved.is_file():
+                    yield resolved
+
+    def _value_search_files(self) -> list[Path]:
+        """Guarded, resolved program and copybook files under the workspace."""
+        files: set[Path] = set()
+        for path in self.workspace.program_files():
+            try:
+                resolved = path.resolve()
+            except (OSError, RuntimeError):
+                continue
+            if self.workspace._within(resolved) and resolved.is_file():
+                files.add(resolved)
+        for directory in self.workspace.config.copybook_path or []:
+            folder = Path(directory)
+            if not folder.is_absolute():
+                folder = self.workspace.root / folder
+            files.update(self._copybook_value_files(folder))
+        return sorted(files)
+
     def _held_as_value(self, wanted: str) -> bool:
         """Whether any source under the root (programs, and every file in
         the copybook folders) spells *wanted* as a quoted literal other
         than the target of a CALL, LINK or XCTL, or the program's own
         PROGRAM-ID: a VALUE clause, a MOVE, a table entry. Unreadable files
         count as yes."""
+        from lucille.core.isolated import oversize_reason
+
         literal = re.compile(rf"(['\"]){re.escape(wanted)}\s*\1", re.IGNORECASE)
         target = re.compile(
             rf"(?:\bCALL\s+|\bPROGRAM\s*\(\s*)(['\"]){re.escape(wanted)}\s*\1",
             re.IGNORECASE,
         )
-        files = set(self.workspace.program_files())
-        for directory in self.workspace.config.copybook_path or []:
-            folder = self.workspace.root / directory
-            if folder.is_dir():
-                files.update(p for p in folder.rglob("*") if p.is_file())
-        for path in sorted(files):
-            try:
-                text = read_source(path)
-            except OSError:
+        for path in self._value_search_files():
+            if oversize_reason(str(path), self.workspace.max_file_bytes) is not None:
                 return True
-            if not literal.search(text):
-                continue
-            for line in split_source_lines(text):
-                if is_fixed_comment_line(line):
-                    continue
-                code = line.split("*>", 1)[0]
-                found = len(literal.findall(code))
-                if found and found > len(target.findall(code)):
-                    return True
+            try:
+                text = self.workspace.read_text(path)
+            except (OSError, ToolError):
+                return True
+            if _text_holds_literal(text, literal, target):
+                return True
         return False
 
     def _file_names(self, file: str, names: re.Pattern[str]) -> bool:
@@ -522,6 +549,22 @@ class CallersTools(BaseTools):
         except OSError:
             return True  # unreadable: it may well name it
         return bool(names.search(text))
+
+
+def _text_holds_literal(
+    text: str, literal: re.Pattern[str], target: re.Pattern[str]
+) -> bool:
+    """Whether *text* holds *literal* outside comments and CALL/PROGRAM targets."""
+    if not literal.search(text):
+        return False
+    for line in split_source_lines(text):
+        if is_fixed_comment_line(line):
+            continue
+        code = line.split("*>", 1)[0]
+        found = len(literal.findall(code))
+        if found and found > len(target.findall(code)):
+            return True
+    return False
 
 
 def _copied_at(

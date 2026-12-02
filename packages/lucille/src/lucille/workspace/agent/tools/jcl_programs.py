@@ -205,6 +205,7 @@ def _job_flow(
         writes: list[str] = []
         fed_by: dict[str, str] = {}
         control: list[dict[str, Any]] = []
+        control_full: dict[str, list[str]] = {}
         for dd in step.dd_statements:
             ddname = (dd.name or "").upper()
             if ddname in _FLOW_SKIPPED_DDS:
@@ -212,6 +213,7 @@ def _job_flow(
             if dd.is_instream:
                 lines = [ln.strip() for ln in dd.instream_lines if ln.strip()]
                 if lines:
+                    control_full.setdefault(ddname, lines)
                     entry: dict[str, Any] = {
                         "dd": dd.name,
                         "lines": lines[:FLOW_CONTROL_LINES],
@@ -233,6 +235,7 @@ def _job_flow(
                     )
                     if path is not None:
                         lines = _control_lines(Workspace.read_text(path))
+                        control_full.setdefault(ddname, lines)
                         control.append(
                             {
                                 "dd": dd.name,
@@ -271,9 +274,7 @@ def _job_flow(
         if control:
             row["control"] = control
         if layouts is not None:
-            sysin: list[str] = next(
-                (c["lines"] for c in control if c["dd"] == "SYSIN"), []
-            )
+            sysin: list[str] = control_full.get("SYSIN", [])
             laid = _sort_layout(step, sysin, layouts, job)
             if laid is not None:
                 row["sort_layout"] = laid

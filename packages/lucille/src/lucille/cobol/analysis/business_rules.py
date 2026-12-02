@@ -516,12 +516,11 @@ class BusinessRuleExtractor:
             name = (para.paragraph_name or "").upper()
             self._walk(para.statements, name, section_name, guards=[], owner=None)
 
-        dead = {
-            item.name.upper() for item in DeadCodeAnalyzer().analyze(ast).dead_items
-        }
+        dead_paras, dead_sections = _dead_procedures(ast, self._procedures)
         for rule in self._rules:
-            rule.in_dead_code = rule.procedure in dead or (
-                rule.section is not None and rule.section in dead
+            rule_sec = rule.section.upper() if rule.section is not None else None
+            rule.in_dead_code = (rule_sec, rule.procedure) in dead_paras or (
+                rule_sec is not None and rule_sec in dead_sections
             )
 
         kept = [r for r in self._rules if self._include_technical or not r.technical]
@@ -1278,6 +1277,40 @@ def _receivers(stmt: ArithmeticStatement | ComputeStatement, names: list[str]) -
     return ", ".join(f"{name}{_rounded(stmt, name)}" for name in names)
 
 
+def _dead_procedures(
+    ast: CobolProgram, procedures: ProcedureIndex
+) -> tuple[set[tuple[str | None, str]], set[str]]:
+    """``(dead_paragraphs, dead_sections)`` keyed by ``(section, name)`` and
+    section name so same-named paragraphs in different sections stay distinct."""
+    by_key: dict[tuple[str, str | None], tuple[str | None, str]] = {
+        (entry.name, entry.qualified_name): (entry.section, entry.name)
+        for entry in procedures.entries
+        if entry.procedure_type == "PARAGRAPH"
+    }
+    dead_paras: set[tuple[str | None, str]] = set()
+    dead_sections: set[str] = set()
+    for item in DeadCodeAnalyzer().analyze(ast).dead_items:
+        upper = item.name.upper()
+        if item.procedure_type == "SECTION":
+            dead_sections.add(upper)
+            continue
+        qname = item.qualified_name.upper() if item.qualified_name else None
+        pair = by_key.get((upper, qname))
+        if pair is not None:
+            dead_paras.add(pair)
+        elif qname and " OF " in qname:
+            dead_paras.add((qname.split(" OF ", 1)[1], upper))
+        else:
+            dead_paras.add((None, upper))
+    return dead_paras, dead_sections
+
+
+def _add_giving_terms(stmt: AddStatement, sources: list[str]) -> list[str]:
+    if stmt.source_operands is not None:
+        return [*sources, *stmt.targets]
+    return sources + [t for t in stmt.targets if t not in sources]
+
+
 def _arithmetic_formula(stmt: ArithmeticStatement) -> str:
     """``target = expression`` for an ADD / SUBTRACT / MULTIPLY / DIVIDE."""
     sources = _arithmetic_sources(stmt)
@@ -1286,8 +1319,7 @@ def _arithmetic_formula(stmt: ArithmeticStatement) -> str:
     givings = _receivers(stmt, stmt.givings)
     if isinstance(stmt, AddStatement):
         if stmt.givings:
-            terms = sources + [t for t in stmt.targets if t not in sources]
-            return f"{givings} = {' + '.join(terms)}"
+            return f"{givings} = {' + '.join(_add_giving_terms(stmt, sources))}"
         return "; ".join(
             f"{t}{_rounded(stmt, t)} = {' + '.join([t, *sources])}"
             for t in stmt.targets
@@ -1306,10 +1338,8 @@ def _arithmetic_formula(stmt: ArithmeticStatement) -> str:
         if not stmt.givings and stmt.targets:
             first = sources[0]
             return "; ".join(
-                f"{t}{_rounded(stmt, t)} = {t} * {first}"
-                for t in stmt.targets
-                if t != first
-            ) or _arithmetic_cobol_text(stmt)
+                f"{t}{_rounded(stmt, t)} = {t} * {first}" for t in stmt.targets
+            )
     if isinstance(stmt, DivideStatement):
         into = (stmt.division_mode or "").upper() == "INTO"
         remainder = f"; REMAINDER {stmt.remainder}" if stmt.remainder else ""
@@ -1319,10 +1349,8 @@ def _arithmetic_formula(stmt: ArithmeticStatement) -> str:
         if not stmt.givings and into and stmt.targets:
             first = sources[0]
             return "; ".join(
-                f"{t}{_rounded(stmt, t)} = {t} / {first}"
-                for t in stmt.targets
-                if t != first
-            ) or _arithmetic_cobol_text(stmt)
+                f"{t}{_rounded(stmt, t)} = {t} / {first}" for t in stmt.targets
+            )
     return _arithmetic_cobol_text(stmt)
 
 
@@ -1343,6 +1371,9 @@ def _arithmetic_cobol_text(stmt: ArithmeticStatement) -> str:
     }.get(verb, "")
     if isinstance(stmt, (MultiplyStatement, DivideStatement)):
         head, rest = sources[:1], sources[1:]
+    elif stmt.source_operands is not None:
+        head = list(sources)
+        rest = list(stmt.targets)
     else:
         head = [s for s in sources if s not in stmt.targets]
         rest = list(stmt.targets)

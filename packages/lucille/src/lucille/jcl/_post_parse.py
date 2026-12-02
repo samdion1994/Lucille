@@ -355,20 +355,29 @@ def resolve_set_symbols(job: Job, strict: bool = False) -> None:
                 )
             _substitute_step_parameters(_step, _step_scope, job.warnings)
         _substitute_step_names(_step, _step_scope)
-    _substitute_job_conditions(job.steps, _set_scope)
+    _substitute_job_conditions(job.steps, job, _set_scope, _step_scopes, strict)
 
 
 def _substitute_job_conditions(
-    items: list[Step | ConditionalBlock], scope: SymbolScope
+    items: list[Step | ConditionalBlock],
+    job: Job,
+    set_scope: SymbolScope,
+    step_scopes: dict[int, SymbolScope],
+    strict: bool = False,
 ) -> None:
     """Substitute SET symbols into the job's IF conditions (not a PROC's)."""
     from .explosion import substitute_condition_symbols
 
     for item in items:
         if isinstance(item, ConditionalBlock):
-            substitute_condition_symbols(item, scope)
-            _substitute_job_conditions(item.then_steps, scope)
-            _substitute_job_conditions(item.else_steps, scope)
+            block_scope = _scope_for_step(item, job, set_scope, step_scopes, strict)
+            substitute_condition_symbols(item, block_scope)
+            _substitute_job_conditions(
+                item.then_steps, job, set_scope, step_scopes, strict
+            )
+            _substitute_job_conditions(
+                item.else_steps, job, set_scope, step_scopes, strict
+            )
 
 
 def _resolve_proc_call_set_symbols(step: Step, scope: SymbolScope, job: Job) -> None:
@@ -535,7 +544,7 @@ def _scope_for_table(
 
 
 def _scope_for_step(
-    step: Step,
+    step: Step | ConditionalBlock,
     job: Job,
     set_scope: SymbolScope,
     step_scopes: dict[int, SymbolScope],

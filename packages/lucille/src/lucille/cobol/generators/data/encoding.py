@@ -458,6 +458,22 @@ def _scaled_integer(text: str, spec: FieldSpec) -> int:
     return int(units.to_integral_value(rounding=ROUND_DOWN, context=_EXACT))
 
 
+def _is_zero_value(text: str, spec: FieldSpec) -> bool:
+    """Whether *text* represents zero for ``BLANK WHEN ZERO``."""
+    if is_float_picture(
+        spec.picture, decimal_point_is_comma=spec.decimal_point_is_comma
+    ):
+        stripped = (text or "").strip()
+        if not stripped:
+            return True
+        try:
+            value = Decimal(stripped)
+        except (InvalidOperation, ValueError):
+            return True
+        return not value.is_finite() or value == 0
+    return _scaled_integer(text, spec) == 0
+
+
 def _digits_string(magnitude: int, digits: int) -> str:
     """*magnitude* as exactly *digits* characters, high-order truncated.
 
@@ -630,7 +646,7 @@ def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
         spec.blank_when_zero
         and not is_initial_value(text)
         and spec.category in (FieldCategory.NUMERIC, FieldCategory.NUMERIC_EDITED)
-        and _scaled_integer(text, spec) == 0
+        and _is_zero_value(text, spec)
     ):
         # BLANK WHEN ZERO: a zero value is stored as spaces, not digits.
         return bytes([opts.space]) * width

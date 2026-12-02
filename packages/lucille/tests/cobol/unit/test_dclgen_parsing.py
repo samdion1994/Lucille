@@ -274,12 +274,12 @@ class TestDeclareTableStatement:
         stmt.set_sql_text(sql)
         assert len(stmt.columns) == 1  # still 1, not 2
 
-    def test_decimal_scale_equals_precision_clamped(self):
-        """DECIMAL(5,5) — scale equals precision — integer digits clamped to 1."""
+    def test_decimal_scale_equals_precision(self):
+        """DECIMAL(5,5) — scale equals precision — maps to SV9(5)."""
         stmt = parse_exec_sql("DECLARE T TABLE (V DECIMAL(5,5))", _make_loc())
         assert isinstance(stmt, DeclareTableStatement)
         col = stmt.columns[0]
-        assert col.cobol_picture == "S9(1)V9(5)"
+        assert col.cobol_picture == "SV9(5)"
 
     def test_decimal_scale_exceeds_precision_raises(self):
         """DECIMAL(3,5) — scale > precision — must raise ValueError."""

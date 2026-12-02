@@ -232,37 +232,68 @@ def _process_statements(source: str) -> list[tuple[int, str]]:
     return statements
 
 
+def _scan_process_line(
+    record: str,
+    position: int,
+    inside: str,
+    paren_depth: int,
+    out: list[str],
+) -> tuple[bool, str, int]:
+    """Scan one ``*PROCESS`` record; return ``(found_semicolon, inside, paren_depth)``."""
+    while position < len(record):
+        ch = record[position]
+        if inside == "/*":
+            if record.startswith("*/", position):
+                inside = ""
+                position += 1
+        elif inside:
+            # A doubled quote closes and reopens the string.
+            inside = "" if ch == inside else inside
+        elif record.startswith("/*", position):
+            inside = "/*"
+            position += 1
+        elif ch in "'\"":
+            inside = ch
+        elif ch == ";":
+            return True, inside, paren_depth
+        else:
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")" and paren_depth > 0:
+                paren_depth -= 1
+            out.append(ch)
+        position += 1
+        if inside:
+            out.append(" ")
+    return False, inside, paren_depth
+
+
 def _process_options(lines: list[str], index: int, column: int) -> tuple[str, int]:
     """The options of the ``*PROCESS`` statement whose text starts at
     *column* of ``lines[index]``, comments and strings blanked, and the
-    index of the line after the one holding its ``;``."""
+    index of the line after the statement ends.
+
+    A ``*PROCESS`` statement without a trailing ``;`` stops at end-of-line
+    unless explicitly continued (a trailing comma, an unclosed parenthesis,
+    or an open comment/string), so it never scans into subsequent PL/I code.
+    """
     out: list[str] = []
     inside = ""  # "/*", a quote, or "" for option text
+    paren_depth = 0
     while index < len(lines):
         record = lines[index].rstrip("\r")
-        position = column
-        while position < len(record):
-            if inside == "/*":
-                if record.startswith("*/", position):
-                    inside = ""
-                    position += 1
-            elif inside:
-                # A doubled quote closes and reopens the string.
-                inside = "" if record[position] == inside else inside
-            elif record.startswith("/*", position):
-                inside = "/*"
-                position += 1
-            elif record[position] in "'\"":
-                inside = record[position]
-            elif record[position] == ";":
-                return "".join(out), index + 1
-            else:
-                out.append(record[position])
-            position += 1
-            if inside:
-                out.append(" ")
-        out.append(" ")
+        terminated, inside, paren_depth = _scan_process_line(
+            record, column, inside, paren_depth, out
+        )
         index += 1
+        if terminated:
+            return "".join(out), index
+        continues = (
+            bool(inside) or paren_depth > 0 or "".join(out).rstrip().endswith(",")
+        )
+        if not continues:
+            return "".join(out), index
+        out.append(" ")
         column = 0
     return "".join(out), index
 

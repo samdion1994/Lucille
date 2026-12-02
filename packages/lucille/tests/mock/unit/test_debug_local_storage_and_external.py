@@ -24,7 +24,7 @@ def test_null_data_pointer_is_unreadable_not_an_error() -> None:
             f"-data-evaluate-expression (int)({expr}).attr->scale": _done("0"),
             f"-data-evaluate-expression (int)({expr}).attr->flags": _done("0"),
             f"-data-evaluate-expression ({expr}).size": _done("5"),
-            f"-data-evaluate-expression (long)({expr}).data": _done("0"),
+            f"-data-evaluate-expression (unsigned long long)({expr}).data": _done("0"),
             f"-data-evaluate-expression {expr}": _done("{...}"),
         }
     )

@@ -33,6 +33,7 @@ from typing import Any
 from lucille.core import config as shared_config
 from lucille.core.config import ConfigError as ConfigError
 from lucille.core.config import resolve as resolve
+from lucille.core.paths import is_within_directory
 from lucille.mock.project.ai_mode import CONFIG_KEY as _AI_MODE_KEY
 from lucille.mock.project.ai_mode import MODES as _AI_MODES
 
@@ -50,6 +51,12 @@ _IMS_CALLS_KEY = "ims_call_names"
 # PDS member name allows. Never a path, so an alias cannot name a member
 # like `../x`.
 _MEMBER_NAME = re.compile(r"[A-Za-z0-9@#$][A-Za-z0-9@#$_-]*")
+# Only HOME / USERPROFILE are expanded in config paths so a config file can
+# never interpolate arbitrary secrets (e.g. $RUNNER_TOKEN) into paths or
+# ConfigError diagnostics.
+_HOME_VAR_RE = re.compile(
+    r"\$\{(HOME|USERPROFILE)\}|\$(HOME|USERPROFILE)(?![A-Za-z0-9_])"
+)
 # Every key a config file may carry. Anything else is rejected rather
 # than ignored: a typo'd `copybook-path` (hyphen) or a `timeout` key
 # (deliberately not config-overridable -- see `_apply_config_to_args` in
@@ -103,12 +110,20 @@ class MockConfig:
     ims_call_names: tuple[str, ...] = field(default_factory=tuple)
 
 
+def _expand_home_vars(entry: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(2)
+        value = os.environ.get(name)
+        return value if value is not None else match.group(0)
+
+    return _HOME_VAR_RE.sub(_replace, entry)
+
+
 def _expanded(entry: str) -> Path:
-    """`entry` with `~` and `$VAR` / `${VAR}` expanded, as lu cobol does
-    for `copybook_path` in `[cobol.project]`: without it a `${HOME}/...`
-    alias in `[mock]` was joined onto the config folder and refused as "not
-    a file", while the same path worked in `[cobol.project]`."""
-    return Path(os.path.expandvars(os.path.expanduser(entry)))
+    """`entry` with `~` and `$HOME` / `${HOME}` (and `USERPROFILE`) expanded.
+    Arbitrary environment variables are intentionally not expanded so untrusted
+    config files cannot exfiltrate secrets through error messages or staging."""
+    return Path(_expand_home_vars(os.path.expanduser(entry)))
 
 
 def _normalize_copybook_path(value: object, source: Path) -> tuple[str, ...]:
@@ -130,11 +145,14 @@ def _normalize_copybook_path(value: object, source: Path) -> tuple[str, ...]:
     return tuple(resolved)
 
 
-def _normalize_copybook_aliases(value: object, source: Path) -> dict[str, str]:
+def _normalize_copybook_aliases(
+    value: object, source: Path, allowed_roots: tuple[Path, ...] = ()
+) -> dict[str, str]:
     if not isinstance(value, dict):
         raise ConfigError(
             f"lu mock: {source}: '{_ALIASES_KEY}' must be a table of member name = file"
         )
+    roots = (source.parent, *allowed_roots)
     aliases: dict[str, str] = {}
     for member, file_name in value.items():
         if not isinstance(member, str) or not _MEMBER_NAME.fullmatch(member):
@@ -150,10 +168,15 @@ def _normalize_copybook_aliases(value: object, source: Path) -> dict[str, str]:
         path = _expanded(file_name)
         if not path.is_absolute():
             path = source.parent / path
+        if not any(is_within_directory(path, root) for root in roots):
+            raise ConfigError(
+                f"lu mock: {source}: '{_ALIASES_KEY}.{member}' path "
+                f"{file_name!r} escapes project directory"
+            )
         if not path.is_file():
             raise ConfigError(
                 f"lu mock: {source}: '{_ALIASES_KEY}.{member}' names "
-                f"{path}, which is not a file"
+                f"{file_name!r}, which is not a file"
             )
         aliases[member.upper()] = str(path)
     return aliases
@@ -191,7 +214,11 @@ def _normalize_ims_call_names(value: object, source: Path) -> tuple[str, ...]:
     return tuple(name.upper() for name in value)
 
 
-def _validated_values(data: dict[str, Any], source: Path) -> dict[str, Any]:
+def _validated_values(
+    data: dict[str, Any],
+    source: Path,
+    extra_copybook_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Validate one config table and return only the keys it actually sets.
 
     Returning present-keys-only (rather than a fully defaulted config) is
@@ -222,8 +249,11 @@ def _validated_values(data: dict[str, Any], source: Path) -> dict[str, Any]:
     if "seed" in data:
         values["seed"] = data["seed"]
     if _ALIASES_KEY in data:
+        allowed_roots = tuple(
+            Path(p) for p in (*extra_copybook_paths, *values.get("copybook_path", ()))
+        )
         values["copybook_aliases"] = _normalize_copybook_aliases(
-            data[_ALIASES_KEY], source
+            data[_ALIASES_KEY], source, allowed_roots
         )
     if _EXTENSIONS_KEY in data:
         values["copybook_extensions"] = _normalize_copybook_extensions(
@@ -342,7 +372,9 @@ def load_config(start_dir: Path | None = None) -> MockConfig:
     if found is None:
         return MockConfig()
     values = _cobol_values(found.path)
-    mock_values = _validated_values(mock or {}, found.path)
+    mock_values = _validated_values(
+        mock or {}, found.path, extra_copybook_paths=values.get("copybook_path", ())
+    )
     values.update(mock_values)
     if "ai_mode" in mock_values:
         values["ai_mode_source"] = found.path

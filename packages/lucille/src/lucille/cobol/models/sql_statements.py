@@ -65,13 +65,13 @@ _SQL_DECLARE_CURSOR_RE = re.compile(
 # member is), and the token-joined SQL text may carry spaces around the
 # period (``BANK. ACCOUNT``); the name is normalized to ``SCHEMA.TABLE``.
 _SQL_DECLARE_TABLE_RE = re.compile(
-    r"DECLARE\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+TABLE",
+    r"DECLARE\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+TABLE\b",
     re.IGNORECASE,
 )
 # Matches a single column definition: NAME  TYPE[(len[,scale])]  [NOT NULL]
 _SQL_COLUMN_DEF_RE = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*)"  # column name
-    r"\s+([A-Za-z][A-Za-z0-9]*)"  # DB2 type keyword
+    r"\s+((?:CHAR(?:ACTER)?\s+VARYING)|[A-Za-z][A-Za-z0-9]*)"  # DB2 type keyword(s)
     r"(?:\s*\(\s*(\d+)(?:\s*,\s*(\d+))?\s*\))?"  # optional (len) or (prec,scale)
     r"(?:\s+(NOT\s+NULL))?",  # optional NOT NULL
     re.IGNORECASE,
@@ -721,7 +721,9 @@ def _db2_pic_decimal(_l: int | None, precision: int | None, scale: int | None) -
             f"Invalid DECIMAL definition: scale ({s}) cannot exceed precision ({p})"
         )
     if s > 0:
-        integer_digits = max(1, p - s)
+        integer_digits = p - s
+        if integer_digits == 0:
+            return f"SV9({s})"
         return f"S9({integer_digits})V9({s})"
     return f"S9({p})"
 
@@ -780,6 +782,8 @@ _DB2_TYPE_MAP: dict[str, _Db2PicFn] = {
     "CHAR": _db2_pic_char,
     "CHARACTER": _db2_pic_char,
     "VARCHAR": _db2_pic_varchar,
+    "CHAR VARYING": _db2_pic_varchar,
+    "CHARACTER VARYING": _db2_pic_varchar,
     "INTEGER": _db2_pic_integer,
     "INT": _db2_pic_integer,
     "SMALLINT": _db2_pic_smallint,
@@ -805,7 +809,17 @@ _DB2_COMP_TYPES = frozenset({"INTEGER", "INT", "SMALLINT", "BIGINT"})
 _DB2_FLOAT_TYPES = frozenset({"FLOAT", "REAL", "DOUBLE"})
 # DB2 character-like types
 _DB2_CHAR_TYPES = frozenset(
-    {"CHAR", "CHARACTER", "VARCHAR", "CLOB", "DATE", "TIME", "TIMESTAMP"}
+    {
+        "CHAR",
+        "CHARACTER",
+        "VARCHAR",
+        "CHAR VARYING",
+        "CHARACTER VARYING",
+        "CLOB",
+        "DATE",
+        "TIME",
+        "TIMESTAMP",
+    }
 )
 
 
@@ -827,7 +841,7 @@ def db2_type_to_cobol_pic(
         A COBOL picture string (e.g. ``"X(30)"``, ``"S9(7)V9(2)"``),
         or *None* for types without a direct picture equivalent (BLOB, etc.).
     """
-    fn = _DB2_TYPE_MAP.get(db2_type.upper())
+    fn = _DB2_TYPE_MAP.get(" ".join(db2_type.upper().split()))
     if fn is None:
         return None
     return fn(length, precision, scale)
@@ -1047,9 +1061,9 @@ class ExecSQLStatement(CobolStatement):
         """Determine the type of SQL statement."""
         # Check for cursor operations first
         if upper_sql.startswith("DECLARE"):
-            if "CURSOR" in upper_sql:
+            if _SQL_DECLARE_CURSOR_RE.match(upper_sql):
                 return SQLStatementType.DECLARE_CURSOR
-            if "TABLE" in upper_sql:
+            if _SQL_DECLARE_TABLE_RE.match(upper_sql):
                 return SQLStatementType.DECLARE_TABLE
         if upper_sql.startswith("FETCH"):
             return SQLStatementType.FETCH
@@ -1323,6 +1337,49 @@ class DeclareCursorStatement(ExecSQLStatement):
         return result
 
 
+def _consume_quoted_sql(text: str, pos: int) -> int:
+    """Return index just past the quoted SQL literal opening at *pos*."""
+    quote = text[pos]
+    n = len(text)
+    i = pos + 1
+    while i < n:
+        if text[i] == quote:
+            if i + 1 < n and text[i + 1] == quote:
+                i += 2
+                continue
+            return i + 1
+        i += 1
+    return i
+
+
+def _split_sql_columns(col_block: str) -> list[str]:
+    """Split a DECLARE TABLE column block on top-level commas, respecting
+    nested parentheses (e.g. ``DECIMAL(10, 2)``) and quoted literals
+    (e.g. ``DEFAULT 'A, B'``)."""
+    col_defs: list[str] = []
+    depth = 0
+    start = 0
+    i = 0
+    n = len(col_block)
+    while i < n:
+        ch = col_block[i]
+        if ch in ("'", '"'):
+            i = _consume_quoted_sql(col_block, i)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            col_defs.append(col_block[start:i].strip())
+            start = i + 1
+        i += 1
+    tail = col_block[start:].strip()
+    if tail:
+        col_defs.append(tail)
+    return col_defs
+
+
 class DeclareTableStatement(ExecSQLStatement):
     """AST node for EXEC SQL DECLARE tablename TABLE (...) END-EXEC.
 
@@ -1360,26 +1417,7 @@ class DeclareTableStatement(ExecSQLStatement):
             return
 
         col_block = sql_text[paren_start + 1 : paren_end]
-
-        # Split on commas that are *not* inside nested parens
-        # (handles DECIMAL(10,2) correctly)
-        col_defs: list[str] = []
-        depth = 0
-        current: list[str] = []
-        for ch in col_block:
-            if ch == "(":
-                depth += 1
-                current.append(ch)
-            elif ch == ")":
-                depth -= 1
-                current.append(ch)
-            elif ch == "," and depth == 0:
-                col_defs.append("".join(current).strip())
-                current = []
-            else:
-                current.append(ch)
-        if current:
-            col_defs.append("".join(current).strip())
+        col_defs = _split_sql_columns(col_block)
 
         for col_text in col_defs:
             col_text = col_text.strip()
@@ -1389,7 +1427,7 @@ class DeclareTableStatement(ExecSQLStatement):
             if not m:
                 continue
             col_name = m.group(1)
-            db2_type = m.group(2).upper()
+            db2_type = " ".join(m.group(2).upper().split())
             raw_len = m.group(3)
             raw_scale = m.group(4)
             not_null_flag = m.group(5)
@@ -1575,7 +1613,7 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
 
     # Determine statement type and create appropriate node
     if upper_sql.startswith("DECLARE"):
-        if "CURSOR" in upper_sql:
+        if _SQL_DECLARE_CURSOR_RE.match(upper_sql):
             declare_stmt = DeclareCursorStatement(location)
             declare_stmt.set_sql_text(sql_text)
             # Extract cursor name
@@ -1593,7 +1631,7 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
                 declare_stmt.add_cursor_option("FOR UPDATE")
             return declare_stmt
 
-        if "TABLE" in upper_sql:
+        if _SQL_DECLARE_TABLE_RE.match(upper_sql):
             # DCLGEN-generated DECLARE TABLE statement
             table_stmt = DeclareTableStatement(location)
             table_stmt.set_sql_text(sql_text)

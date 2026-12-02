@@ -110,11 +110,12 @@ _FNAMES_RE = re.compile(r"\bFNAMES\s*=\s*\(?([A-Z0-9@#$,\s]+)\)?")
 _FILES_RE = re.compile(r"\bFILES\s*=\s*\(?([A-Z0-9@#$,\s]+)\)?")
 #: ``JOINKEYS F1=ddname`` / ``F2=ddname``: the join's input DDs, renamed.
 _JOIN_DD_RE = re.compile(r"\bF([12])\s*=\s*([A-Z@#$][A-Z0-9@#$]{0,7})\b")
+_REPRO_ARG = r"[A-Z0-9@#$.+-]+(?:\([A-Z0-9@#$+-]+\))?"
 _REPRO_IN_RE = re.compile(
-    r"\b(INFILE|INDATASET|IFILE|IDS)\s*\(\s*'?([A-Z0-9@#$.()+-]+?)'?\s*\)"
+    rf"\b(INFILE|INDATASET|IFILE|IDS)\s*\(\s*'?({_REPRO_ARG})'?\s*\)"
 )
 _REPRO_OUT_RE = re.compile(
-    r"\b(OUTFILE|OUTDATASET|OFILE|ODS)\s*\(\s*'?([A-Z0-9@#$.()+-]+?)'?\s*\)"
+    rf"\b(OUTFILE|OUTDATASET|OFILE|ODS)\s*\(\s*'?({_REPRO_ARG})'?\s*\)"
 )
 #: IDCAMS commands: where one REPRO's operands end. A command word starts a
 #: command only at the start of a statement (after a newline or ``;``, or

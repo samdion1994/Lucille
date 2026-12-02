@@ -187,6 +187,8 @@ def _edit_float(layout: tuple[str, int, int, bool, str], number: Decimal) -> str
     exponent = 0
     if magnitude:
         exponent = magnitude.adjusted() - (integer_positions - 1)
+    if abs(exponent) > 99:
+        return None
     scaled = int(
         magnitude.scaleb(
             fraction_positions - exponent, context=_EXACT
@@ -194,8 +196,6 @@ def _edit_float(layout: tuple[str, int, int, bool, str], number: Decimal) -> str
     )
     if scaled == 0:
         exponent = 0
-    if abs(exponent) > 99:
-        return None
     digits = str(scaled).rjust(width, "0")
     point = "." if has_point else ""
     return (
@@ -261,6 +261,11 @@ def deedit_float(
     return -value if text[0] == "-" and value else value
 
 
+#: Maximum scaled integer digits before ``edit_numeric`` declines to format
+#: (guards against ``decimal.Overflow`` / int-str limits on ``1E2000000``).
+_MAX_SCALED_DIGITS = 1000
+
+
 def _currency_spelling(
     picture: str | None, currency_signs: Mapping[str, str | None]
 ) -> tuple[str | None, str | None] | None:
@@ -274,12 +279,41 @@ def _currency_spelling(
     used = [symbol for symbol in currency_signs if symbol in picture]
     if not used:
         return picture, None
-    if len(used) > 1 or "$" in picture:
+    if len(used) > 1 or ("$" in picture and used[0] != "$"):
         return None
     sign = currency_signs[used[0]]
     if not sign:
         return None
     return picture.replace(used[0], "$"), sign
+
+
+def _scale_for_layout(number: Decimal, layout: _Layout) -> int | None:
+    """Scale *number* to an integer of *layout*'s digit positions, or ``None``
+    when the scaled exponent exceeds ``_MAX_SCALED_DIGITS``."""
+    scaling_shift = 0
+    if layout.scaling:
+        # A P position holds no character: ``57000`` in ``ZZPPP`` shows
+        # ``57``, and ``0.0012`` in ``PPZZ`` shows ``12``.
+        scaling_shift = (
+            (layout.scaling + layout.integer_positions)
+            if layout.scaling_leading
+            else -layout.scaling
+        )
+    total_shift = scaling_shift + layout.fraction_positions
+    if number == 0:
+        return 0
+    adjusted = number.adjusted() + total_shift
+    if adjusted < 0:
+        return 0
+    if adjusted >= _MAX_SCALED_DIGITS:
+        return None
+    # Truncated, not rounded: a MOVE drops the places the picture has no
+    # room for (``9.999`` into ``ZZ9.99`` edits as ``  9.99``).
+    return int(
+        number.copy_abs()
+        .scaleb(total_shift, context=_EXACT)
+        .to_integral_value(rounding=ROUND_DOWN, context=_EXACT)
+    )
 
 
 def edit_numeric(
@@ -314,9 +348,10 @@ def edit_numeric(
             # One position shows the whole string; the item is that much
             # wider than its pattern (``PictureClause`` sizes it so, #491).
             return edited.replace("$", sign, 1)
-        # Suppressed to spaces, currency position included: the extra
-        # positions are spaces too.
-        return " " * (len(sign) - 1) + edited
+        # Suppressed to spaces (or asterisks under ``*`` check protection),
+        # currency position included: the extra positions use the same fill.
+        fill = "*" if "*" in edited else " "
+        return fill * (len(sign) - 1) + edited
     if decimal_point_is_comma:
         if picture is None:
             return None
@@ -335,26 +370,11 @@ def edit_numeric(
     if float_layout is not None:
         return _edit_float(float_layout, number)
     assert layout is not None
-    if layout.scaling:
-        # A P position holds no character: ``57000`` in ``ZZPPP`` shows
-        # ``57``, and ``0.0012`` in ``PPZZ`` shows ``12``.
-        number = number.scaleb(
-            (
-                (layout.scaling + layout.integer_positions)
-                if layout.scaling_leading
-                else -layout.scaling
-            ),
-            context=_EXACT,
-        )
+    scaled = _scale_for_layout(number, layout)
+    if scaled is None:
+        return None
     negative = bool(number < 0)
     width = layout.integer_positions + layout.fraction_positions
-    # Truncated, not rounded: a MOVE drops the places the picture has no
-    # room for (``9.999`` into ``ZZ9.99`` edits as ``  9.99``).
-    scaled = int(
-        number.copy_abs()
-        .scaleb(layout.fraction_positions, context=_EXACT)
-        .to_integral_value(rounding=ROUND_DOWN, context=_EXACT)
-    )
     return _edit_digits(layout, scaled % 10**width if width else 0, negative)
 
 
@@ -463,6 +483,27 @@ def _floating_char(symbol: str, negative: bool) -> str:
     return "-" if negative else " "
 
 
+def _normalize_currency_text(text: str, sign: str) -> str | None:
+    """Rewrite *text*'s declared *sign* back to ``$`` for :func:`deedit_numeric`."""
+    if sign in text:
+        replaced = text.replace(sign, "$", 1)
+        return None if replaced.count("$") > 1 else replaced
+    if "$" in text:
+        # The declared sign replaces ``$``; a stray ``$`` is no edit's.
+        return None
+    extra = len(sign) - 1
+    prefix = text[:extra]
+    if not prefix.strip():
+        # No currency shown (a value suppressed to spaces): the extra
+        # positions are leading spaces.
+        return text[extra:]
+    if "*" in text and set(prefix) == {"*"}:
+        # Zero suppressed under ``*`` check protection: the extra positions
+        # are leading asterisks.
+        return text[extra:]
+    return None
+
+
 def deedit_numeric(
     picture: str | None,
     text: str,
@@ -489,17 +530,10 @@ def deedit_numeric(
             return None
         picture, sign = spelled
         if sign is not None:
-            if "$" in text:
-                # The declared sign replaces ``$``; a ``$`` is no edit's.
+            normalized = _normalize_currency_text(text, sign)
+            if normalized is None:
                 return None
-            if sign in text:
-                text = text.replace(sign, "$", 1)
-            elif not text[: len(sign) - 1].strip():
-                # No currency shown (a value suppressed to spaces): the
-                # string's extra positions are leading spaces.
-                text = text[len(sign) - 1 :]
-            else:
-                return None
+            text = normalized
         return deedit_numeric(
             picture, text, decimal_point_is_comma=decimal_point_is_comma
         )

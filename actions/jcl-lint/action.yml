@@ -43,6 +43,7 @@ runs:
       id: install
       shell: bash
       run: |
+        set -euo pipefail
         if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
           echo "::error::lucille needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
           exit 1
@@ -74,7 +75,7 @@ runs:
         "${lint[@]}" "${paths[@]}" "${args[@]}" || true
         echo "status=$status" >> "$GITHUB_OUTPUT"
     - name: Upload SARIF
-      if: ${{ always() && inputs.upload-sarif == 'true' && steps.lint.outputs.status != '2' }}
+      if: ${{ always() && inputs.upload-sarif == 'true' && (steps.lint.outcome == 'success' || steps.lint.outcome == 'failure') && steps.lint.outputs.status != '' && steps.lint.outputs.status != '2' }}
       uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
       with:
         sarif_file: ${{ inputs.sarif-file }}

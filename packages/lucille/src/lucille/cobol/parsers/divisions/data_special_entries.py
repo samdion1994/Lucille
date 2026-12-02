@@ -204,8 +204,8 @@ class SpecialEntryParser:
         if not name_token or not name_token.value:
             return None
         if name_token.type in (TokenType.PERIOD, TokenType.LEVEL_NUMBER):
-            # ``66 .``: no data-name; the period still ends the entry.
-            self._error("level-66 entry requires a data-name", location)
+            # ``88 .``: no condition-name; the period still ends the entry.
+            self._error("level-88 entry requires a condition-name", location)
             return None
         name = name_token.value
         token_stream.consume()

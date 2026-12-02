@@ -96,7 +96,7 @@ class CopybookFiles:
         member = member.strip().strip("'\"")
         if not member:
             return set()
-        if not any(ch in member for ch in "./\\"):
+        if not any(ch in member for ch in "/\\") and member not in (".", ".."):
             return set(self._index.get(member.casefold(), ()))
         found: set[str] = set()
         for directory in self.dirs:

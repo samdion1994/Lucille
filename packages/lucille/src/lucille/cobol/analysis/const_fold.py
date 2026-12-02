@@ -73,7 +73,7 @@ import weakref
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
@@ -1856,12 +1856,35 @@ def _selector_matches(
     left = _condition_operand(subject, index, env)
     if left is None:
         return None
-    if kind == "Literal" and set(selector) <= {"type", "value", "identifier"}:
-        right = _condition_operand(str(selector["value"]), index, env)
+    if kind == "Literal" and set(selector) <= {
+        "type",
+        "value",
+        "identifier",
+        "quoted",
+    }:
+        right: _Known | None = (
+            ("text", str(selector["value"]))
+            if selector.get("quoted")
+            else _condition_operand(str(selector["value"]), index, env)
+        )
         return None if right is None else _compare_known("EQUAL", left, right)
-    if kind == "Range" and set(selector) == {"type", "start", "end"}:
-        start = _condition_operand(str(selector["start"]), index, env)
-        end = _condition_operand(str(selector["end"]), index, env)
+    if kind == "Range" and set(selector) <= {
+        "type",
+        "start",
+        "end",
+        "start_quoted",
+        "end_quoted",
+    }:
+        start: _Known | None = (
+            ("text", str(selector["start"]))
+            if selector.get("start_quoted")
+            else _condition_operand(str(selector["start"]), index, env)
+        )
+        end: _Known | None = (
+            ("text", str(selector["end"]))
+            if selector.get("end_quoted")
+            else _condition_operand(str(selector["end"]), index, env)
+        )
         if left[0] != "num" or start is None or end is None:
             return None
         low = _compare_known("GREATER_OR_EQUAL", left, start)
@@ -2267,21 +2290,24 @@ def _fold_add_subtract_giving(
     if any(v is None for v in addend_values):
         _poison_names(stmt.givings, index, env)
         return
-    known_addends: list[Decimal] = [v for v in addend_values if v is not None]
-    total = sum(known_addends, Decimal(0))
+    known_addends = [Fraction(v) for v in addend_values if v is not None]
+    total = sum(known_addends, Fraction(0))
     if len(stmt.targets) > 1:
         # `ADD/SUBTRACT ... TO/FROM b, c GIVING d` is a nonstandard
         # combination this module does not attempt to interpret.
         _poison_names(stmt.givings, index, env)
         return
-    base = Decimal(0)
+    base = Fraction(0)
     if stmt.targets:
         resolved_base = _resolve_operand(stmt.targets[0], index, env)
         if resolved_base is None:
             _poison_names(stmt.givings, index, env)
             return
-        base = resolved_base
-    result = base + total if add else base - total
+        base = Fraction(resolved_base)
+    result = _fraction_to_exact_decimal(base + total if add else base - total)
+    if result is None:
+        _poison_names(stmt.givings, index, env)
+        return
     for giving in stmt.givings:
         _write_numeric(giving, result, index, env)
 
@@ -2306,14 +2332,20 @@ def _fold_add_subtract_accumulate(
     if any(v is None for v in operand_values):
         _poison_names(stmt.targets, index, env)
         return
-    known_operands: list[Decimal] = [v for v in operand_values if v is not None]
-    total = sum(known_operands, Decimal(0))
+    known_operands = [Fraction(v) for v in operand_values if v is not None]
+    total = sum(known_operands, Fraction(0))
     for target in stmt.targets:
         current = _resolve_operand(target, index, env)
         if current is None:
             _poison_names([target], index, env)
             continue
-        _write_numeric(target, current + total if add else current - total, index, env)
+        updated = _fraction_to_exact_decimal(
+            Fraction(current) + total if add else Fraction(current) - total
+        )
+        if updated is None:
+            _poison_names([target], index, env)
+            continue
+        _write_numeric(target, updated, index, env)
 
 
 def _fold_multiply(
@@ -2342,9 +2374,41 @@ def _fold_multiply(
         return
     # Multiplication is commutative, so unlike DIVIDE there is no BY/INTO
     # order ambiguity to worry about here.
-    product = operand_values[0] * operand_values[1]  # type: ignore[operator]
+    product = _fraction_to_exact_decimal(
+        Fraction(operand_values[0]) * Fraction(operand_values[1])  # type: ignore[arg-type]
+    )
+    if product is None:
+        _poison_names([*stmt.targets, *stmt.givings], index, env)
+        return
     for target in stmt.givings or stmt.targets:
         _write_numeric(target, product, index, env)
+
+
+_MAX_EXACT_DIGITS = 1000
+
+
+def _fraction_to_exact_decimal(value: Fraction) -> Decimal | None:
+    """Convert *value* to an exact :class:`Decimal` without ambient precision
+    rounding, returning None if *value* is not a terminating decimal or exceeds
+    ``_MAX_EXACT_DIGITS``."""
+    num, den = value.numerator, value.denominator
+    twos = 0
+    while den % 2 == 0:
+        den //= 2
+        twos += 1
+    fives = 0
+    while den % 5 == 0:
+        den //= 5
+        fives += 1
+    if den != 1:
+        return None
+    scale = max(twos, fives)
+    if scale > _MAX_EXACT_DIGITS:
+        return None
+    unscaled = num * (2 ** (scale - twos)) * (5 ** (scale - fives))
+    if len(str(abs(unscaled))) > _MAX_EXACT_DIGITS:
+        return None
+    return Decimal(f"{unscaled}E{-scale}") if scale else Decimal(unscaled)
 
 
 def _exact_divide(dividend: Decimal, divisor: Decimal) -> Decimal | None:
@@ -2352,24 +2416,13 @@ def _exact_divide(dividend: Decimal, divisor: Decimal) -> Decimal | None:
     representable. None means "poison", same contract as every other helper
     here.
 
-    The multiply-back that proves exactness is done over :class:`Fraction`,
-    not over :class:`Decimal`. Verifying in decimal at the *same* precision
-    the division used cannot work: the rounding error is by construction
-    smaller than that precision can represent, so ``quotient * divisor``
-    rounds straight back to ``dividend`` and the check passes for every
-    inexact quotient it was written to catch. ``3 / 0.3333333333333333333333333333334``
-    at 80 digits multiplies back to exactly ``3`` while the quotient is
-    really ``8.999...9982``. A rational multiply-back has no precision to
-    hide in.
+    Computed over :class:`Fraction`, not :class:`Decimal`, so ambient decimal
+    precision cannot silently round an inexact quotient into passing
+    ``_fits_exactly``.
     """
     if divisor == 0 or not dividend.is_finite() or not divisor.is_finite():
         return None
-    with localcontext() as ctx:
-        ctx.prec = 80
-        quotient = dividend / divisor
-    if Fraction(quotient) * Fraction(divisor) != Fraction(dividend):
-        return None
-    return quotient
+    return _fraction_to_exact_decimal(Fraction(dividend) / Fraction(divisor))
 
 
 def _fold_divide(
@@ -2522,8 +2575,16 @@ def _dmax_floor(
 
 
 def _decimal_places(value: Decimal) -> int:
-    exponent = value.normalize().as_tuple().exponent
-    return -exponent if isinstance(exponent, int) and exponent < 0 else 0
+    den = Fraction(value).denominator
+    twos = 0
+    while den % 2 == 0:
+        den //= 2
+        twos += 1
+    fives = 0
+    while den % 5 == 0:
+        den //= 5
+        fives += 1
+    return max(twos, fives)
 
 
 def _truncation_free_divide(
@@ -2614,18 +2675,57 @@ def _fold_power(
 
     Every truncating case poisons unless the exact value already fits in
     ``dmax`` places (the truncation was a no-op)."""
-    if exponent_value != exponent_value.to_integral_value():
+    if not base.is_finite() or not exponent_value.is_finite():
+        return None
+    exp_frac = Fraction(exponent_value)
+    if exp_frac.denominator != 1:
         return None
     kind = _exponent_kind(exponent_node, index)
     if kind == "other":
         return None
-    exponent = int(exponent_value)
+    exponent = exp_frac.numerator
+    base_frac = Fraction(base)
+    if base_frac == 0 and exponent <= 0:
+        return None
+    if abs(exponent) > _MAX_EXACT_DIGITS and abs(base_frac) not in (0, 1):
+        return None
     if exponent < 0:
-        return _truncation_free_divide(Decimal(1), base**-exponent, dmax)
-    power = base**exponent
+        power = _fraction_to_exact_decimal(Fraction(1) / (base_frac**-exponent))
+        if power is None or _decimal_places(power) > dmax:
+            return None
+        return power
+    power = _fraction_to_exact_decimal(base_frac**exponent)
+    if power is None:
+        return None
     if kind == "field" and _decimal_places(power) > dmax:
         return None
     return power
+
+
+def _eval_binary_op(
+    operator: str | None,
+    left: Decimal,
+    right: Decimal,
+    right_node: str | CobolExpression | None,
+    index: ProgramLayoutIndex,
+    dmax: int,
+) -> Decimal | None:
+    if not left.is_finite() or not right.is_finite():
+        return None
+    try:
+        if operator == "+":
+            return _fraction_to_exact_decimal(Fraction(left) + Fraction(right))
+        if operator == "-":
+            return _fraction_to_exact_decimal(Fraction(left) - Fraction(right))
+        if operator == "*":
+            return _fraction_to_exact_decimal(Fraction(left) * Fraction(right))
+        if operator == "/":
+            return _truncation_free_divide(left, right, dmax)
+        if operator == "**":
+            return _fold_power(left, right, right_node, index, dmax)
+    except (ArithmeticError, ValueError):
+        return None
+    return None
 
 
 def _eval_expr(
@@ -2643,42 +2743,14 @@ def _eval_expr(
     if isinstance(node, ArithmeticExpression):
         if node.operator == "NEGATE":
             right = _eval_expr(node.right_operand, index, env, dmax)
-            return -right if right is not None else None
+            return right.copy_negate() if right is not None else None
         left = _eval_expr(node.left_operand, index, env, dmax)
         right = _eval_expr(node.right_operand, index, env, dmax)
         if left is None or right is None:
             return None
-        try:
-            if node.operator == "+":
-                return left + right
-            if node.operator == "-":
-                return left - right
-            if node.operator == "*":
-                return left * right
-            if node.operator == "/":
-                # `_exact_divide`, not a bare `/`: the ambient decimal
-                # context silently rounds an inexact quotient to its own
-                # precision, and a quotient rounded that way can come back
-                # looking clean enough to pass `_fits_exactly` -- which is
-                # the one gate standing between this module and a fabricated
-                # answer.  `COMPUTE X = 3 / 0.3333333333333333333333333333334`
-                # is just under 9, rounds to exactly 9 at 28 digits, and was
-                # recorded as 9 where COBOL stores 8.999999999.  The
-                # multiply-back check inside `_exact_divide` (already used by
-                # `_fold_divide`) rejects exactly that case, so every DIVIDE
-                # shape and every `/` in a COMPUTE now hold the same contract.
-                # ...and a quotient IBM truncates to `dmax` decimal places
-                # before the rest of the expression sees it poisons too.
-                return _truncation_free_divide(left, right, dmax)
-            if node.operator == "**":
-                return _fold_power(left, right, node.right_operand, index, dmax)
-        except (ArithmeticError, ValueError):
-            # ArithmeticError covers decimal's own exception hierarchy
-            # (InvalidOperation, DivisionByZero, Overflow, ...) as well as
-            # the builtin OverflowError -- an extreme exponent (`2 ** 9999`)
-            # or similar is poisoned rather than left to crash the walk.
-            return None
-        return None
+        return _eval_binary_op(
+            node.operator, left, right, node.right_operand, index, dmax
+        )
     # `CobolExpression("OPERAND", ...)` wrapper around a single bare operand
     # (e.g. `COMPUTE X = A`) -- see `_ExpressionTreeParser.parse`.
     if node.expression_type == "OPERAND" and node.operands:
@@ -2719,7 +2791,7 @@ def _fits_exactly(value: Decimal, spec: FieldSpec) -> bool:
 
 
 def _render_numeric(value: Decimal, spec: FieldSpec) -> str:
-    magnitude = abs(value)
+    magnitude = value.copy_abs()
     text = (
         f"{magnitude:.{spec.decimal_digits}f}"
         if spec.decimal_digits

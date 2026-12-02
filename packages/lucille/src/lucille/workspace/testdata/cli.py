@@ -80,7 +80,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--repo",
-        default=".",
+        default=None,
         metavar="DIR",
         help="the repository: scanned when the default database does not "
         "exist, and where the programs and copybooks are read",
@@ -317,7 +317,12 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
             file=sys.stderr,
         )
         return 2
-    root = Path(args.repo).resolve() if args.db is None else None
+    if args.repo is not None:
+        root: Path | None = Path(args.repo).resolve()
+    elif args.db is None:
+        root = Path(".").resolve()
+    else:
+        root = None
     plan = plan_module.load(con, root)
     result = build_module.build(plan, args.rows, args.seed)
     rep = report(out, plan, result, args)
@@ -344,7 +349,7 @@ def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
     if not 1 <= args.rows <= MAX_ROWS:
         print(f"{prog}: --rows is 1 to {MAX_ROWS}", file=sys.stderr)
         return 2
-    con = scan_api.open_metrics_database(args.db, args.repo)
+    con = scan_api.open_metrics_database(args.db, args.repo or ".")
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)
         return 2

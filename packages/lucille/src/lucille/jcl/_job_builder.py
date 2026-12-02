@@ -235,14 +235,15 @@ class JobBuilder:
         #: procedure, where no JOB statement ever arrives.  They used to be
         #: dropped on the floor; they are flushed onto the Job in finish().
         self.pending_sets: dict[str, str] = {}
-        #: Job-level steps, whose ``set_symbols`` snapshot finish() keeps
-        #: only if some SET symbol is redefined after it was first set.
-        self.job_level_steps: list[Step] = []
+        #: Job-level steps and IF blocks, whose ``set_symbols`` snapshot
+        #: finish() keeps only if some SET symbol is redefined after it was
+        #: first set.
+        self.job_level_steps: list[Step | ConditionalBlock] = []
         self.set_redefined = False
-        #: Steps of in-stream / cataloged procedures with the procedure they
-        #: belong to; finish() prunes their ``set_symbols`` snapshot the same
-        #: way (against the procedure's own final SET table).
-        self.procedure_steps: list[tuple[Procedure, Step]] = []
+        #: Steps and IF blocks of in-stream / cataloged procedures with the
+        #: procedure they belong to; finish() prunes their ``set_symbols``
+        #: snapshot the same way (against the procedure's own final SET table).
+        self.procedure_steps: list[tuple[Procedure, Step | ConditionalBlock]] = []
         self.pending_exported: set[str] = set()
         self.pending_jcllib: list[str] = []
         self.pending_includes: list[str] = []
@@ -994,6 +995,15 @@ class JobBuilder:
             condition_ast=parse_condition(condition),
             line_number=stmt.line_number,
         )
+        if self.current_procedure is not None:
+            conditional.set_symbols = dict(self.current_procedure.set_statements)
+            self.procedure_steps.append((self.current_procedure, conditional))
+        else:
+            conditional.set_symbols = {
+                **self.pending_sets,
+                **(self.job.set_statements if self.job is not None else {}),
+            }
+            self.job_level_steps.append(conditional)
         if self.job is not None:
             self.job.add_conditional(conditional)
         else:

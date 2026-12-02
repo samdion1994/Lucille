@@ -759,12 +759,82 @@ class PL1Parser:
         return pos
 
     @staticmethod
+    def _after_pp_labels(tokens: list[Token], pos: int) -> int | None:
+        """Return token index after ``%LABEL: [LABEL: ...]``, or None."""
+        length = len(tokens)
+        if pos + 1 >= length or tokens[pos + 1].type != TokenType.COLON:
+            return None
+        k = pos + 2
+        while (
+            k + 1 < length
+            and (_is_name(tokens[k]) or tokens[k].type == TokenType.PERCENT)
+            and tokens[k + 1].type == TokenType.COLON
+        ):
+            k += 2
+        return k if k < length else None
+
+    @staticmethod
+    def _is_preprocessor_proc(tokens: list[Token], pos: int) -> bool:
+        """True when *pos* starts ``%NAME: PROC ...`` or ``%PROC``."""
+        directive = tokens[pos].value.upper()
+        if directive in ("%PROC", "%PROCEDURE"):
+            return True
+        after = PL1Parser._after_pp_labels(tokens, pos)
+        return after is not None and tokens[after].type in (
+            TokenType.PROC,
+            TokenType.PROCEDURE,
+        )
+
+    @staticmethod
+    def _is_preprocessor_do(tokens: list[Token], pos: int) -> bool:
+        """True when *pos* starts ``%DO`` or ``%LABEL: DO``."""
+        if tokens[pos].value.upper() == "%DO":
+            return True
+        after = PL1Parser._after_pp_labels(tokens, pos)
+        return after is not None and tokens[after].type == TokenType.DO
+
+    @staticmethod
+    def _advance_past_semicolon(tokens: list[Token], pos: int) -> int:
+        """Return the index right after the next ``;`` (or EOF)."""
+        length = len(tokens)
+        while pos < length:
+            kind = tokens[pos].type
+            pos += 1
+            if kind == TokenType.SEMICOLON:
+                break
+        return pos
+
+    @staticmethod
+    def _skip_preprocessor_proc(tokens: list[Token], pos: int) -> int:
+        """Skip a preprocessor procedure from ``%NAME: PROC`` through its matching ``%END;``."""
+        pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
+        depth = 1
+        length = len(tokens)
+        while pos < length and depth > 0:
+            if tokens[pos].type == TokenType.PERCENT:
+                directive = tokens[pos].value.upper()
+                if directive == "%END":
+                    depth -= 1
+                    pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
+                    continue
+                if PL1Parser._is_preprocessor_do(
+                    tokens, pos
+                ) or PL1Parser._is_preprocessor_proc(tokens, pos):
+                    depth += 1
+                    pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
+                    continue
+            pos += 1
+        return pos
+
+    @staticmethod
     def _skip_preprocessor_statement(tokens: list[Token], pos: int) -> int:
         """Return the position after the preprocessor statement at *pos*.
 
         For ``%IF cond %THEN <stmt>;`` and ``%ELSE <stmt>;``, stops right
         after ``%THEN`` / ``%ELSE`` so the controlled PL/I statement (``CALL``,
         ``FETCH``, ``DCL``, ``%INCLUDE``, ``%DO``, etc.) is still parsed.
+        For preprocessor procedures (``%NAME: PROC ... %END;``), skips the
+        entire compile-time procedure body through its matching ``%END;``.
         Also stops early at a ``%INCLUDE`` / ``%COPY`` so the include is
         still recorded.
         """
@@ -773,6 +843,8 @@ class PL1Parser:
             return pos + 1
         if directive == "%IF":
             return PL1Parser._skip_preprocessor_if(tokens, pos + 1)
+        if PL1Parser._is_preprocessor_proc(tokens, pos):
+            return PL1Parser._skip_preprocessor_proc(tokens, pos)
         pos += 1
         length = len(tokens)
         while pos < length:
@@ -924,14 +996,47 @@ def _shown_character(ch: str) -> str:
 
 
 #: Keywords the walker acts on that a variable may also be named.
-_ASSIGNABLE_KEYWORDS = frozenset({TokenType.END, TokenType.DO, TokenType.SELECT})
+_ASSIGNABLE_KEYWORDS = frozenset(
+    {
+        TokenType.END,
+        TokenType.DO,
+        TokenType.SELECT,
+        TokenType.WHEN,
+        TokenType.OTHERWISE,
+        TokenType.IF,
+    }
+)
+
+
+def _has_top_level_then(tokens: list[Token], eq_pos: int) -> bool:
+    """True when ``THEN`` appears at paren depth 0 after *eq_pos* before ``;``."""
+    depth = 0
+    k = eq_pos + 1
+    while k < len(tokens):
+        kind = tokens[k].type
+        if kind == TokenType.LPAREN:
+            depth += 1
+        elif kind == TokenType.RPAREN and depth > 0:
+            depth -= 1
+        elif kind in (TokenType.SEMICOLON, TokenType.EOF):
+            return False
+        elif kind == TokenType.THEN and depth == 0 and k > eq_pos + 1:
+            return True
+        k += 1
+    return False
 
 
 def _is_assignment_target(tokens: list[Token], pos: int) -> bool:
     """The token at *pos* is the target of an assignment: ``=`` follows it,
-    directly or after one balanced ``( ... )`` (a subscripted target)."""
+    directly or after one balanced ``( ... )`` (a subscripted target).
+
+    For ``IF``, a parenthesised prefix followed by ``=`` (``IF (A) = 1 THEN``)
+    is a conditional expression when ``THEN`` follows at top level before ``;``.
+    """
     nxt = pos + 1
+    had_parens = False
     if nxt < len(tokens) and tokens[nxt].type == TokenType.LPAREN:
+        had_parens = True
         depth = 0
         while nxt < len(tokens):
             kind = tokens[nxt].type
@@ -945,7 +1050,11 @@ def _is_assignment_target(tokens: list[Token], pos: int) -> bool:
                 return False
             nxt += 1
         nxt += 1
-    return nxt < len(tokens) and tokens[nxt].value == "="
+    if not (nxt < len(tokens) and tokens[nxt].value == "="):
+        return False
+    if had_parens and tokens[pos].type == TokenType.IF:
+        return not _has_top_level_then(tokens, nxt)
+    return True
 
 
 @dataclass
@@ -1700,6 +1809,7 @@ class _TokenWalk:
             word == "OTHER"
             and self.stack
             and self.stack[-1].ctx.type in ("SELECT", "WHEN", "OTHERWISE")
+            and not _is_assignment_target(tokens, i)
         ):
             return self._open_otherwise(tok, i)
         if word == "BEGIN" and self._begin_follows(i):
@@ -1759,6 +1869,7 @@ class _TokenWalk:
             if decl.entry and name in params:
                 # An ENTRY parameter holds whatever entry the
                 # caller passed: an entry variable.
+                decl = decl.copy()
                 decl.variable = True
             self.entry_decls.setdefault(name, []).append(_Decl(self.chain(), at, decl))
         self.declare_spans.append((i, _statement_end(tokens, i)))

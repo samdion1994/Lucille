@@ -126,15 +126,60 @@ def insert_driver_with_origins(
     return result, inserted
 
 
+_PROGRAM_ID_HEADER_RE = re.compile(r"^\s*PROGRAM-ID\s*\.?\s*$", re.IGNORECASE)
+
 _PROGRAM_ID_RE = re.compile(
-    r'(PROGRAM-ID\s*\.\s*)("[^"]*"|\'[^\']*\'|[A-Z0-9][A-Z0-9_-]*)(\s*\.)',
+    r'(PROGRAM-ID(?:\s*\.\s*|\s+))("[^"]*"|\'[^\']*\'|[A-Z0-9][A-Z0-9_-]*)'
+    r"((?:\s+IS)?(?:\s+COMMON)?)"
+    r"(\s+PROGRAM)?"
+    r"(\s*\.?)",
     re.IGNORECASE,
 )
 
-
 _PROGRAM_ID_NAME_LINE_RE = re.compile(
-    r'^(\s*)("[^"]*"|\'[^\']*\'|[A-Z0-9][A-Z0-9_-]*)(\s*\.)', re.IGNORECASE
+    r'^(\s*)("[^"]*"|\'[^\']*\'|[A-Z0-9][A-Z0-9_-]*)'
+    r"((?:\s+IS)?(?:\s+COMMON)?)"
+    r"(\s+PROGRAM)?"
+    r"(\s*\.?)",
+    re.IGNORECASE,
 )
+
+_NON_PROGRAM_NAME_RE = re.compile(
+    r"^\s*(?:AUTHOR|INSTALLATION|DATE-WRITTEN|DATE-COMPILED|SECURITY|REMARKS"
+    r"|ENVIRONMENT|DATA|PROCEDURE|IDENTIFICATION|ID)\b"
+    r"|\b(?:DIVISION|SECTION)\b",
+    re.IGNORECASE,
+)
+
+_RECURSIVE_OR_INITIAL_RE = re.compile(r"\b(RECURSIVE|INITIAL)\b", re.IGNORECASE)
+
+
+def _insert_recursive_clause(match: re.Match[str]) -> str:
+    prefix, name, modifier, program_kw, trailing = (
+        match.group(1),
+        match.group(2),
+        match.group(3),
+        match.group(4) or "",
+        match.group(5),
+    )
+    clause = " RECURSIVE" if modifier else " IS RECURSIVE"
+    return f"{prefix}{name}{modifier}{clause}{program_kw}{trailing}"
+
+
+def _next_code_line(lines: list[str], start: int) -> tuple[int, str] | None:
+    for after in range(start, min(start + 3, len(lines))):
+        following = lines[after].split("*>", 1)[0]
+        if following.strip():
+            return after, following
+    return None
+
+
+def _rewrite_code_part(line: str, pattern: re.Pattern[str]) -> str | None:
+    code, sep, comment = line.partition("*>")
+    if not pattern.search(code):
+        return None
+    rewritten = pattern.sub(_insert_recursive_clause, code, count=1)
+    return f"{rewritten}{sep}{comment}"
 
 
 def mark_recursive(lines: list[str]) -> list[str]:
@@ -148,22 +193,29 @@ def mark_recursive(lines: list[str]) -> list[str]:
         code = line.split("*>", 1)[0]
         if "PROGRAM-ID" not in code.upper():
             continue
-        if re.search(r"\b(RECURSIVE|INITIAL)\b", code, re.IGNORECASE):
+        if _RECURSIVE_OR_INITIAL_RE.search(code):
             return result
-        if _PROGRAM_ID_RE.search(line):
-            result[index] = _PROGRAM_ID_RE.sub(r"\1\2 IS RECURSIVE\3", line, count=1)
-            return result
-        # `PROGRAM-ID.` with the name on a line of its own (NIST IC222A).
-        for after in range(index + 1, min(index + 4, len(lines))):
-            following = lines[after].split("*>", 1)[0]
-            if not following.strip():
-                continue
-            if re.search(r"\b(RECURSIVE|INITIAL)\b", following, re.IGNORECASE):
+        if _PROGRAM_ID_HEADER_RE.match(code):
+            # `PROGRAM-ID.` with the name on a line of its own (NIST IC222A).
+            nxt = _next_code_line(lines, index + 1)
+            if nxt is None:
                 return result
-            result[after] = _PROGRAM_ID_NAME_LINE_RE.sub(
-                r"\1\2 IS RECURSIVE\3", lines[after], count=1
-            )
+            after, following = nxt
+            if _RECURSIVE_OR_INITIAL_RE.search(
+                following
+            ) or _NON_PROGRAM_NAME_RE.search(following):
+                return result
+            rewritten = _rewrite_code_part(lines[after], _PROGRAM_ID_NAME_LINE_RE)
+            if rewritten is not None:
+                result[after] = rewritten
             return result
+        if not code.rstrip().endswith("."):
+            nxt = _next_code_line(lines, index + 1)
+            if nxt is not None and _RECURSIVE_OR_INITIAL_RE.search(nxt[1]):
+                return result
+        rewritten = _rewrite_code_part(line, _PROGRAM_ID_RE)
+        if rewritten is not None:
+            result[index] = rewritten
         return result
     return result
 

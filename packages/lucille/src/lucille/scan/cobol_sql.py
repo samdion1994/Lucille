@@ -109,6 +109,7 @@ class _Statement:
     fact: cobol_api.SqlFact
     source: str
     line: int | None
+    source_kind: str = "program"
 
     @property
     def node(self) -> Any:
@@ -144,7 +145,7 @@ class _Statement:
     ) -> Connection:
         return Connection(
             self.source,
-            "program",
+            self.source_kind,
             kind,
             target,
             target_kind,
@@ -202,9 +203,11 @@ def _named_rows(stmt: _Statement) -> list[Connection]:
     return []
 
 
-def statement_rows(node: Any, source: str, line: int | None) -> list[Connection]:
+def statement_rows(
+    node: Any, source: str, line: int | None, *, source_kind: str = "program"
+) -> list[Connection]:
     """Every row one EXEC SQL statement gives."""
-    stmt = _Statement(cobol_api.sql_fact(node), source, line)
+    stmt = _Statement(cobol_api.sql_fact(node), source, line, source_kind)
     rows = _named_rows(stmt) or _ddl_rows(stmt)
     if stmt.verb not in ("DECLARE GLOBAL", "DECLARE TABLE") and not any(
         r.type in (CREATES_TABLE, DROPS_TABLE, USES_PROCEDURE) for r in rows
@@ -221,13 +224,13 @@ def database_rows(rows: Iterable[Connection]) -> list[Connection]:
     """One row per program unit, database type and schema qualifier, from the
     table rows (the backend names the schema of a qualified table its
     ``database``)."""
-    seen: dict[tuple[str, str, str], Connection] = {}
+    seen: dict[tuple[str, str, str, str], Connection] = {}
     for row in rows:
         kind = _database_type(row)
         if kind is None or "." not in row.target_name:
             continue
         schema = row.target_name.rsplit(".", 1)[0]
-        key = (row.source_name, kind, schema)
+        key = (row.source_name, row.source_kind, kind, schema)
         if key in seen:
             tables = seen[key].detail["tables"]
             if row.target_name not in tables:
@@ -273,9 +276,12 @@ def sql_connections(
 
 
 def text_sql_connections(
-    statements: Iterable[tuple[str, int | None]], source: str
+    statements: Iterable[tuple[str, int | None]],
+    source: str,
+    *,
+    source_kind: str = "program",
 ) -> list[Connection]:
-    """The rows of EXEC SQL statements given as text (PL/I, assembler): each
+    """The rows of EXEC SQL statements given as text (PL/I, assembler, REXX): each
     ``(sql text without EXEC SQL, line)`` is read by the COBOL SQL parser."""
     rows: list[Connection] = []
     for text, line in statements:
@@ -288,5 +294,5 @@ def text_sql_connections(
                 "cannot parse EXEC SQL in %s at line %s", source, line, exc_info=True
             )
             continue
-        rows.extend(statement_rows(node, source, line))
+        rows.extend(statement_rows(node, source, line, source_kind=source_kind))
     return rows + database_rows(rows)

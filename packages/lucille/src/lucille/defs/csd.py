@@ -521,6 +521,20 @@ def _add(command: list[_Token], result: CsdDefinitions) -> None:
         result.lists.setdefault(list_name, []).append(group)
 
 
+def _append(command: list[_Token], result: CsdDefinitions) -> None:
+    """Apply ``APPEND LIST(src) TO(dst)``: append *src*'s groups to *dst*."""
+    values = _values(command)
+    src, dst = values.get("LIST"), values.get("TO")
+    if src and dst:
+        src_groups = list(result.lists.get(src, ()))
+        target = result.lists.setdefault(dst, [])
+        for group in src_groups:
+            if group not in target:
+                target.append(group)
+        return
+    _add(command, result)
+
+
 def _ignore(command: list[_Token], result: CsdDefinitions) -> None:
     """Count a command this reader does not apply; warn when applying it
     would change the resources or lists the report shows."""
@@ -674,8 +688,10 @@ def parse_csd(source: str) -> CsdDefinitions:
         verb = command[0].word
         if verb in _DEFINES or verb in _ALTERS:
             _define(command, result)
-        elif verb in ("ADD", "APPEND"):
+        elif verb == "ADD":
             _add(command, result)
+        elif verb == "APPEND":
+            _append(command, result)
         else:
             _ignore(command, result)
     return result

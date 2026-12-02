@@ -208,6 +208,7 @@ class ConditionalBlock:
     else_steps: list[Step | ConditionalBlock] = field(default_factory=list)
     line_number: int = 0
     condition_ast: Any = field(default=None, repr=False)
+    set_symbols: dict[str, str] | None = field(default=None, repr=False, compare=False)
 
     def add_then_step(self, step: Step | ConditionalBlock) -> None:
         """Add a step to the THEN block"""

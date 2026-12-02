@@ -27,6 +27,11 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "not exist. The path is relative to the .cut file's folder. Point "
         "it at the source of the program the CALL runs."
     ),
+    "REAL_SOURCE_OUTSIDE_ROOT": (
+        'A USE REAL CALL "<program>" FROM "<path>" resolves outside the '
+        "suite or project root directory (or uses an absolute path). Keep "
+        "linked subprogram sources inside the project tree."
+    ),
     "CONFLICTING_REAL_SOURCE": (
         "Two USE REAL CALL lines name the same program with different "
         "source files. One test binary holds one copy of each program, so "

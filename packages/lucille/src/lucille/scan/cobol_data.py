@@ -142,7 +142,7 @@ def _select_rows(uses: _FileUses, unit_at: UnitAt) -> list[Connection]:
             "cobol_file_name": name,
             "assign_target": _name(assign),
             "ddname": ddname(assign),
-            "optional": bool(getattr(node, "optional", False)),
+            "optional": bool(getattr(node, "is_optional", False)),
         }
         for kind in _directions(modes):
             rows.append(

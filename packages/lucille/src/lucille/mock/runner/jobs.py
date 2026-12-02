@@ -52,6 +52,7 @@ import base64
 import io
 import json
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -61,6 +62,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -87,6 +89,14 @@ DEFAULT_SUITE_TIMEOUT = 900
 RECORDED_MARK = "--record-expectations: recorded "
 #: Largest pack the runner unpacks (compressed and uncompressed).
 MAX_PACK_BYTES = 200 * 1024 * 1024
+#: Chunk size used while streaming ZIP entries so a spoofed header cannot
+#: trigger an unbounded allocation.
+_EXTRACT_CHUNK_BYTES = 64 * 1024
+#: Runner/secret environment variables scrubbed from child `lu mock` processes.
+_SENSITIVE_ENV_RE = re.compile(
+    r"(?:^RUNNER_|^LEGACYLENS_|TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIAL)",
+    re.IGNORECASE,
+)
 
 #: Flags of the manifest's `generate` command the runner passes on.
 _GENERATE_PATH_FLAGS = {"--real"}
@@ -164,6 +174,41 @@ class _Step:
     duration_ms: int = 0
 
 
+def _extract_member(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    destination: Path,
+    total_written: int,
+) -> int:
+    """Stream one ZIP member to *destination*, aborting as soon as actual
+    decompressed bytes across the archive exceed ``MAX_PACK_BYTES``."""
+    try:
+        with archive.open(info) as src, destination.open("wb") as dst:
+            while True:
+                to_read = min(_EXTRACT_CHUNK_BYTES, MAX_PACK_BYTES - total_written + 1)
+                chunk = src.read(to_read)
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                if total_written > MAX_PACK_BYTES:
+                    raise JobPackError("pack unpacks to more than the size limit")
+                dst.write(chunk)
+    except (
+        zipfile.BadZipFile,
+        NotImplementedError,
+        RuntimeError,
+        zlib.error,
+        EOFError,
+    ) as exc:
+        # A corrupt member (bad CRC, a size that lies) or an unsupported
+        # compression or encryption: the pack is unusable, which the job
+        # reports, not a runner crash.
+        raise JobPackError(
+            f"pack entry cannot be read: {info.filename}: {exc}"
+        ) from exc
+    return total_written
+
+
 def extract_pack(content: bytes, target: Path) -> Path:
     """Unpack ``content`` into ``target``; the folder holding ``oracle.json``.
 
@@ -182,6 +227,7 @@ def extract_pack(content: bytes, target: Path) -> Path:
         if sum(info.file_size for info in infos) > MAX_PACK_BYTES:
             raise JobPackError("pack unpacks to more than the size limit")
         root = target.resolve()
+        total_written = 0
         for info in infos:
             name = PurePosixPath(info.filename)
             destination = (root / Path(*name.parts)).resolve() if name.parts else root
@@ -193,16 +239,7 @@ def extract_pack(content: bytes, target: Path) -> Path:
                 destination.mkdir(parents=True, exist_ok=True)
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                content = archive.read(info)
-            except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
-                # A corrupt member (bad CRC, a size that lies) or an
-                # unsupported compression or encryption: the pack is
-                # unusable, which the job reports, not a runner crash.
-                raise JobPackError(
-                    f"pack entry cannot be read: {info.filename}: {exc}"
-                ) from exc
-            destination.write_bytes(content)
+            total_written = _extract_member(archive, info, destination, total_written)
     manifests = sorted(root.rglob(MANIFEST), key=lambda p: len(p.parts))
     if not manifests:
         raise JobPackError(f"pack has no {MANIFEST}")
@@ -327,6 +364,15 @@ def _run_step(
     return step
 
 
+def _child_env() -> dict[str, str]:
+    """Environment for child `lu mock` processes with runner/secret vars scrubbed."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not _SENSITIVE_ENV_RE.search(key)
+    }
+
+
 def _run_step_timed(
     command: Sequence[str], args: list[str], cwd: Path, timeout: float
 ) -> _Step:
@@ -334,6 +380,7 @@ def _run_step_timed(
         proc = subprocess.Popen(
             [*command, *args],
             cwd=cwd,
+            env=_child_env(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -377,7 +424,6 @@ def _stop(proc: subprocess.Popen[Any]) -> tuple[str, str]:
 
         kill_tree(proc)
         return proc.communicate()
-    import os
     import signal
 
     try:
@@ -503,7 +549,15 @@ def _run_suite(
         cut.parent.mkdir(parents=True, exist_ok=True)
         step = _run_step(
             command,
-            [*generate, "-o", cut_name, "--force", "--copybook-path", str(copybooks)],
+            [
+                *generate,
+                "-o",
+                cut_name,
+                "--force",
+                "--copybook-path",
+                str(copybooks),
+                "--no-config",
+            ],
             pack,
             timeout,
         )
@@ -538,7 +592,15 @@ def _run_suite(
     outcome.cut_text = cut.read_text(encoding="utf-8", errors="replace")
 
     output = _result_file(pack, f"{entry or 'suite'}.json")
-    args = ["run", str(program), "--cut", str(cut), "--copybook-path", str(copybooks)]
+    args = [
+        "run",
+        str(program),
+        "--cut",
+        str(cut),
+        "--copybook-path",
+        str(copybooks),
+        "--no-config",
+    ]
     if kind == "baseline":
         args += ["--record-baseline", str(output)]
     else:
@@ -590,7 +652,15 @@ def _run_tests_suite(
     """A tests job's suite: fill the expected values when asked, then play
     the suite and keep its ``--json-report``."""
     entry = outcome.entry
-    base = ["run", str(program), "--cut", str(cut), "--copybook-path", str(copybooks)]
+    base = [
+        "run",
+        str(program),
+        "--cut",
+        str(cut),
+        "--copybook-path",
+        str(copybooks),
+        "--no-config",
+    ]
     shown = program.relative_to(pack.resolve())
     if suite.get("record"):
         step = _run_step(command, [*base, "--record-expectations"], pack, timeout)
@@ -753,6 +823,7 @@ def run_job_unit(
         "--json-report",
         str(report_path),
         "--generate-inputs",
+        "--no-config",
     ]
     if proclib is not None:
         args += ["--proclib", str(proclib)]

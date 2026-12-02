@@ -325,6 +325,8 @@ class _Reader:
 
     def routine(self, token: _Token, call_type: str, confidence: float) -> None:
         """A CALL or function call of *token* unless it is internal."""
+        if token.kind not in ("sym", "str"):
+            return
         name = token.text.upper()
         if token.kind == "sym":
             if name in self.labels or name in BUILTINS or "." in name:
@@ -472,7 +474,9 @@ class _Reader:
         verb = words[0].upper() if words else ""
         rest = words[1] if len(words) > 1 else ""
         if verb == "EXECSQL" and rest:
-            self.rows.extend(text_sql_connections([(rest, line)], self.name))
+            self.rows.extend(
+                text_sql_connections([(rest, line)], self.name, source_kind="exec")
+            )
         elif verb == "CONNECT" and _NAME.match(rest.strip().strip("'\"")):
             ssid = rest.strip().strip("'\"").upper()
             detail = {"subsystem": ssid, "via": "DSNREXX CONNECT"}
@@ -496,5 +500,7 @@ def extract_exec(text: str, rel: str, stem: str) -> RexxExtract:
         if not _is_label(clause):
             reader.clause(clause)
     if reader.uses_dsnrexx and reader.assigned:
-        reader.rows.extend(text_sql_connections(reader.assigned, stem))
+        reader.rows.extend(
+            text_sql_connections(reader.assigned, stem, source_kind="exec")
+        )
     return RexxExtract(stem, [stem], connections=reader.rows)

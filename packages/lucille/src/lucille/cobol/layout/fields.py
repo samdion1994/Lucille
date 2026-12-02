@@ -428,7 +428,7 @@ class FieldSpec:
             picture_size=self.size,
             total_digits=self.stored_digits,
             sign_clause=self.sign_clause,
-            is_signed=self.is_signed,
+            is_signed=self.is_signed and self.category is FieldCategory.NUMERIC,
             national_picture=self.category is FieldCategory.NATIONAL,
         )
 
@@ -1835,22 +1835,52 @@ def occurrence_count(control: OdoControl, cells: dict[str, str]) -> int:
     return max(control.min_times, min(control.max_times, count))
 
 
+def _counter_matches(name: str, qualifiers: tuple[str, ...], spec: FieldSpec) -> bool:
+    """Whether *spec* matches the ODO counter named by *(name, qualifiers)*."""
+    if spec.name.upper() != name:
+        return False
+    if not qualifiers:
+        return True
+    ancestors = {part.upper() for part in spec.path[:-1]}
+    return set(qualifiers) <= ancestors
+
+
 def _counter_positions(
     specs: list[FieldSpec],
-) -> dict[tuple[str, tuple[int, ...]], int]:
-    """Where each ODO counter sits in *specs*, keyed by name and subscripts.
+) -> dict[str, list[tuple[int, FieldSpec]]]:
+    """Where each ODO counter sits in *specs*, grouped by upper-cased name.
 
-    The subscripts matter for IBM's *complex ODO* -- a ``DEPENDING ON`` table
-    nested inside an ordinary ``OCCURS``, where the counter is subscripted
-    too and each outer occurrence carries its own count.  Keying by name
-    alone would collapse those into one, and every outer occurrence would be
-    trimmed to the last one's count.
+    Keeping the full list of ``(index, spec)`` entries per name preserves both
+    subscripts (for IBM's *complex ODO*, where a counter inside an enclosing
+    table has one cell per outer occurrence) and ancestor paths (for qualified
+    counters like ``CNT OF GRP-A`` vs ``CNT OF GRP-B``).
     """
-    return {
-        (spec.name.upper(), spec.subscripts): index
-        for index, spec in enumerate(specs)
-        if spec.odo_counter_bounds is not None
-    }
+    grouped: dict[str, list[tuple[int, FieldSpec]]] = {}
+    for index, spec in enumerate(specs):
+        if spec.odo_counter_bounds is not None:
+            grouped.setdefault(spec.name.upper(), []).append((index, spec))
+    return grouped
+
+
+def _find_counter_index(
+    positions: dict[str, list[tuple[int, FieldSpec]]],
+    name: str,
+    qualifiers: tuple[str, ...],
+    outer: tuple[int, ...],
+) -> int | None:
+    """Locate the counter in *positions* governing *(name, qualifiers, outer)*."""
+    candidates = positions.get(name)
+    if not candidates:
+        return None
+    exact: int | None = None
+    fallback: int | None = None
+    for idx, cspec in candidates:
+        if not _counter_matches(name, qualifiers, cspec):
+            continue
+        if cspec.subscripts == outer:
+            exact = idx
+        fallback = idx
+    return exact if exact is not None else fallback
 
 
 def present_indexes(specs: list[FieldSpec], row: list[str]) -> list[int]:
@@ -1869,9 +1899,8 @@ def present_indexes(specs: list[FieldSpec], row: list[str]) -> list[int]:
     """
     if not any(spec.odo_controls for spec in specs):
         return list(range(len(specs)))
-    cells = odo_counter_cells(specs, row)
     positions = _counter_positions(specs)
-    counts: dict[tuple[str, tuple[int, ...]], int] = {}
+    counts: dict[tuple[str, tuple[str, ...], tuple[int, ...]], int] = {}
     kept: list[int] = []
     for index, spec in enumerate(specs):
         present = True
@@ -1885,11 +1914,11 @@ def present_indexes(specs: list[FieldSpec], row: list[str]) -> list[int]:
             # enclosing subscripts -- () for the ordinary case, and the outer
             # table's index under complex ODO.
             outer = spec.subscripts[: control.subscript_index]
-            key = (name, outer)
+            key = (name, control.qualifiers, outer)
             if key not in counts:
-                at = positions.get(key)
+                at = _find_counter_index(positions, name, control.qualifiers, outer)
                 counts[key] = occurrence_count(
-                    control, {name: row[at]} if at is not None else cells
+                    control, {name: row[at]} if at is not None else {}
                 )
             if spec.subscripts[control.subscript_index] > counts[key]:
                 present = False
@@ -1907,8 +1936,13 @@ def unresolved_odo_counters(specs: list[FieldSpec]) -> list[str]:
     can be generated for it, so its table is written at full length; this
     reports which ones, so that is stated rather than assumed.
     """
-    named = {
-        control.depending_on.upper() for spec in specs for control in spec.odo_controls
-    }
-    present = {spec.name.upper() for spec in specs}
-    return sorted(named - present)
+    missing: set[str] = set()
+    for spec in specs:
+        for control in spec.odo_controls:
+            name = control.depending_on.upper()
+            if not any(
+                _counter_matches(name, control.qualifiers, candidate)
+                for candidate in specs
+            ):
+                missing.add(name)
+    return sorted(missing)

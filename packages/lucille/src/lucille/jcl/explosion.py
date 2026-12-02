@@ -60,7 +60,7 @@ DEFAULT_MAX_STEPS: int = 10_000
 
 
 # Single-pass pattern: matches && (escaped ampersand) OR &SYMBOL with optional trailing period
-_SYMBOL_SUB_PATTERN = re.compile(r"&&|&([A-Z0-9@#$]+)\.?")
+_SYMBOL_SUB_PATTERN = re.compile(r"&&|&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)
 
 # A symbol value may itself reference symbols (``HLQ=&SYSUID``); this bounds
 # how deep those nested references are followed.
@@ -85,7 +85,12 @@ def _overflow_message(source_text: str) -> str:
 
 
 # A value ending in a bare ``&NAME`` reference (not the ``&&NAME`` literal).
-_TRAILING_SYMBOL_REF = re.compile(r"(?<!&)&[A-Z0-9@#$]+$")
+_TRAILING_SYMBOL_REF = re.compile(r"(?<!&)&[A-Z@#$][A-Z0-9@#$]*$", re.IGNORECASE)
+
+
+def _has_symbol_reference(text: str) -> bool:
+    """Whether *text* contains a ``&SYMBOL`` reference (not bare ``&`` or ``&&``)."""
+    return any(m.group(1) for m in _SYMBOL_REFERENCE.finditer(text))
 
 
 def _clone_conditional(
@@ -116,7 +121,7 @@ def substitute_condition_symbols(block: ConditionalBlock, scope: "SymbolScope") 
     condition is only rewritten when every symbol in it resolves; otherwise
     it is left as written (its AST stays ``None``).
     """
-    if "&" not in block.condition:
+    if not _has_symbol_reference(block.condition):
         return
     try:
         text = substitute_symbols(
@@ -124,7 +129,7 @@ def substitute_condition_symbols(block: ConditionalBlock, scope: "SymbolScope") 
         )
     except JCLParseError:
         return
-    if "&" in text:
+    if _has_symbol_reference(text):
         return
     block.condition = text
     block.condition_ast = parse_condition(text)
@@ -396,7 +401,8 @@ def _make_replacer(
         if m.group(0) == "&&":
             return "&" if collapse_double_amp else "&&"
         symbol_name = m.group(1)
-        if symbol_name in _resolving:
+        symbol_upper = symbol_name.upper()
+        if symbol_upper in _resolving:
             # ``A='&A'`` (directly or via other symbols): no value to splice.
             return m.group(0)
         # Always resolve with strict=False so that UndefinedSymbolError is raised
@@ -428,7 +434,7 @@ def _make_replacer(
                     source_text=value,
                     collapse_double_amp=False,
                     _depth=_depth + 1,
-                    _resolving=_resolving | {symbol_name},
+                    _resolving=_resolving | {symbol_upper},
                     _budget=budget,
                 ),
                 value,
@@ -626,8 +632,9 @@ def expand_proc_invocation(
         result: list[_Item] = []
         for proc_step in steps_list:
             if isinstance(proc_step, ConditionalBlock):
+                block_scope = _proc_step_scope(expansion_scope, proc_step)
                 new_block = _clone_conditional(proc_step, _process_proc_steps)
-                substitute_condition_symbols(new_block, expansion_scope)
+                substitute_condition_symbols(new_block, block_scope)
                 new_block.condition = _qualify_condition_text(
                     new_block.condition, proc_steps, prefix
                 )
@@ -851,7 +858,9 @@ def _qualified_call_dds(step: Step) -> list[tuple[str, DDStatement]]:
     ]
 
 
-def _proc_step_scope(expansion_scope: SymbolScope, proc_step: Step) -> SymbolScope:
+def _proc_step_scope(
+    expansion_scope: SymbolScope, proc_step: Step | ConditionalBlock
+) -> SymbolScope:
     """Return *expansion_scope* with the PROC SETs in effect at *proc_step*.
 
     A SET inside a procedure is in effect from where it is coded: a step read
@@ -869,7 +878,7 @@ def _proc_step_scope(expansion_scope: SymbolScope, proc_step: Step) -> SymbolSco
     )
 
 
-_WHOLE_SYMBOL_RE = re.compile(r"&([A-Z0-9@#$]+)\.?")
+_WHOLE_SYMBOL_RE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)
 
 
 def _whole_symbol_list(value: Any, scope: SymbolScope) -> list[Any] | None:
@@ -1104,7 +1113,9 @@ _DSN_KEYS = ("DSN", "DSNAME")
 # or generation (``&TEMP``, ``&TEMP(MEM)``). With no symbol NAME defined it is
 # the single-ampersand spelling of a temporary dataset name, not a symbol to
 # blank out. Strict symbol mode still reports it as undefined.
-_BARE_SYMBOL_DSN_RE = re.compile(r"&([A-Z0-9@#$]+)(?:\([^()]*\))?")
+_BARE_SYMBOL_DSN_RE = re.compile(
+    r"&([A-Z@#$][A-Z0-9@#$]*)(?:\([^()]*\))?", re.IGNORECASE
+)
 
 
 def _dsn_keep_undefined(
@@ -1116,10 +1127,10 @@ def _dsn_keep_undefined(
     match = _BARE_SYMBOL_DSN_RE.fullmatch(dataset_name)
     if match is None:
         return keep_undefined
-    temp_name = match.group(1)
+    temp_name = match.group(1).upper()
 
     def _keep(name: str) -> bool:
-        return name == temp_name or (
+        return name.upper() == temp_name or (
             keep_undefined is not None and keep_undefined(name)
         )
 
@@ -1606,7 +1617,7 @@ def apply_exec_parameter_overrides(
     steps = list(iter_execution_steps(list(expanded_steps)))
     if not steps:
         return
-    by_name = {s.name: s for s in steps if s.name}
+    by_name = {s.name.upper(): s for s in steps if s.name}
 
     qualified: list[tuple[str, str, Any]] = []
     for key, value in exec_parameters.items():
@@ -1625,7 +1636,7 @@ def apply_exec_parameter_overrides(
                 _set_exec_keyword(target, keyword, value)
 
     for keyword, procstep, value in qualified:
-        named = by_name.get(f"{step_name_prefix}.{procstep}")
+        named = by_name.get(f"{step_name_prefix}.{procstep}".upper())
         if named is None:
             if warnings is not None:
                 warnings.append(
@@ -1728,16 +1739,20 @@ def _apply_two_part_override(
 
     Returns ``False`` when no step has that name.
     """
-    step = next((s for s in steps if s.name == qualified_step), None)
+    qualified_upper = qualified_step.upper()
+    target_upper = target_dd.upper()
+    step = next(
+        (s for s in steps if s.name and s.name.upper() == qualified_upper), None
+    )
     if step is None:
         return False
     # override_dd.name is the raw statement name field, i.e. the *qualified*
     # key ("PROCSTEP.DDNAME") -- normalize it to the plain DD name so the
     # resulting DD looks the same as one coded directly on the step.
     for i, dd in enumerate(step.dd_statements):
-        if dd.name == target_dd:
+        if dd.name and dd.name.upper() == target_upper:
             merged = _merge_dd_override(dd, override_dd)
-            merged.name = target_dd
+            merged.name = dd.name
             step.dd_statements[i] = merged
             _override_concatenation_members(step.dd_statements, i, members)
             return True
@@ -1749,6 +1764,22 @@ def _apply_two_part_override(
     step.dd_statements.append(clone)
     step.dd_statements.extend(deepcopy(members))
     return True
+
+
+def _merge_override_concatenation(
+    existing: list[DDStatement] | None,
+    incoming: list[DDStatement],
+) -> list[DDStatement]:
+    """Merge *incoming* concatenation overrides onto *existing* member overrides."""
+    if existing is None:
+        return deepcopy(incoming)
+    merged = list(existing)
+    for idx, member_override in enumerate(incoming):
+        if idx >= len(merged):
+            merged.append(deepcopy(member_override))
+        elif member_override.parameters:
+            merged[idx] = _merge_dd_override(merged[idx], member_override)
+    return merged
 
 
 def _forward_three_part_override(
@@ -1767,13 +1798,29 @@ def _forward_three_part_override(
     expands the inner PROC. Returns ``False`` when no step has that name or
     it runs a program (there is no inner PROC step to name).
     """
-    step = next((s for s in steps if s.name == qualified_outer), None)
+    outer_upper = qualified_outer.upper()
+    step = next((s for s in steps if s.name and s.name.upper() == outer_upper), None)
     if step is None or not step.is_procedure:
         return False
     two_part_key = f"{parts[1]}.{parts[2]}"
-    step.dd_overrides[two_part_key] = deepcopy(override_dd)
+    two_part_upper = two_part_key.upper()
+    existing_key = next(
+        (k for k in step.dd_overrides if k.upper() == two_part_upper), None
+    )
+    if existing_key is not None:
+        merged = _merge_dd_override(step.dd_overrides[existing_key], override_dd)
+        merged.name = existing_key
+        step.dd_overrides[existing_key] = merged
+        key_for_members = existing_key
+    else:
+        step.dd_overrides[two_part_key] = deepcopy(override_dd)
+        key_for_members = two_part_key
     if members is not None:
-        step.dd_override_concatenations[two_part_key] = deepcopy(members)
+        step.dd_override_concatenations[key_for_members] = (
+            _merge_override_concatenation(
+                step.dd_override_concatenations.get(key_for_members), members
+            )
+        )
     return True
 
 
@@ -1815,11 +1862,12 @@ def apply_unqualified_dd_overrides(
 
     dd_statements = first_step.dd_statements
     for override_dd, members in groups:
+        override_upper = override_dd.name.upper() if override_dd.name else ""
         existing = next(
             (
                 i
                 for i, dd in enumerate(dd_statements)
-                if override_dd.name and dd.name == override_dd.name
+                if override_upper and dd.name and dd.name.upper() == override_upper
             ),
             None,
         )
@@ -1926,8 +1974,9 @@ def explode_job(
         result: list[_Item] = []
         for step in steps_list:
             if isinstance(step, ConditionalBlock):
+                block_scope = _job_step_scope(job, step, base_scope)
                 new_block = _clone_conditional(step, _process_steps)
-                substitute_condition_symbols(new_block, base_scope)
+                substitute_condition_symbols(new_block, block_scope)
                 result.append(new_block)
                 continue
             step_scope = _job_step_scope(job, step, base_scope)
@@ -2005,7 +2054,9 @@ def explode_job(
     return exploded_job
 
 
-def _job_step_scope(job: Job, step: Step, base_scope: SymbolScope) -> SymbolScope:
+def _job_step_scope(
+    job: Job, step: Step | ConditionalBlock, base_scope: SymbolScope
+) -> SymbolScope:
     """The scope of job-level *step*: *base_scope* or the SETs in effect at it.
 
     A step read before a later SET redefined a symbol resolves it to the
@@ -2146,7 +2197,7 @@ class _IncludeExpandingLoader(ProcedureLoader):
         lines = split_source_lines(expanded_text)
         for index, line in enumerate(lines):
             _record_set_symbols(line.rstrip(), seen, lines, index + 1)
-            missing = _extract_include_member(line.rstrip())
+            missing = _extract_include_member(line.rstrip(), lines, index + 1)
             if not missing:
                 continue
             if "&" in missing:
@@ -2166,9 +2217,10 @@ def _has_symbolic_include(text: str) -> bool:
     from .include_loader import _extract_include_member
     from .utils import split_source_lines
 
+    lines = split_source_lines(text)
     return any(
-        "&" in (_extract_include_member(line.rstrip()) or "")
-        for line in split_source_lines(text)
+        "&" in (_extract_include_member(line.rstrip(), lines, index + 1) or "")
+        for index, line in enumerate(lines)
     )
 
 
@@ -2345,9 +2397,11 @@ def _load_called_procedure(
 ) -> Procedure:
     """The procedure PROC call *step* names, as that call sees it.
 
-    The call's still-unresolved overrides are resolved in the procedure's
-    scope when *call_scope* is given (see :func:`_explode_step`), then the
-    INCLUDEs naming their member by symbol are expanded in the call's scope.
+    INCLUDEs naming their member by symbol are expanded in the call's scope
+    first (so any SET statements or steps brought in by an INCLUDE are visible
+    to caller overrides), then the call's still-unresolved overrides are
+    resolved in the procedure's scope when *call_scope* is given (see
+    :func:`_explode_step`).
 
     Raises:
         ProcedureNotFoundError: If *proc_loader* cannot find the procedure.
@@ -2362,15 +2416,15 @@ def _load_called_procedure(
             libraries=searched_libs,
             searched_dirs=searched_dirs,
         )
-    if call_scope is not None:
-        _resolve_call_in_proc_scope(
-            step, procedure, call_scope, strict_symbols, warnings
-        )
     if isinstance(proc_loader, _IncludeExpandingLoader):
         procedure = proc_loader.for_call(
             procedure,
             libraries,
             _expansion_scope(procedure, step.parameters, base_scope),
+        )
+    if call_scope is not None:
+        _resolve_call_in_proc_scope(
+            step, procedure, call_scope, strict_symbols, warnings
         )
     return procedure
 

@@ -21,6 +21,7 @@ from ..models.statements import (
     ReturnStatement,
     SetStatement,
 )
+from ..models.statements.base import iter_clause_bodies
 from ._names import base_data_name
 from .xref import ROLE_CALL_ARGUMENT, ROLE_WRITE, XrefAnalyzer
 
@@ -47,6 +48,24 @@ def _spelling(reference: str) -> str:
     """A data reference as written, upper-cased with blanks collapsed:
     ``ws-pgm  of g1`` and ``WS-PGM OF G1`` are one spelling."""
     return " ".join(reference.upper().split())
+
+
+def _enclosing_siblings(site: ASTNode) -> list[ASTNode]:
+    """The sequential statement list directly containing *site* (never
+    flattening mutually exclusive IF/ELSE, WHEN, or handler arms together)."""
+    parent = getattr(site, "parent", None)
+    if parent is None:
+        return []
+    bodies = list(iter_clause_bodies(parent))
+    if bodies:
+        for body in bodies:
+            if any(c is site for c in body.statements):
+                return list(body.statements)
+        return []
+    stmts = getattr(parent, "statements", None)
+    if isinstance(stmts, list) and any(c is site for c in stmts):
+        return list(stmts)
+    return list(getattr(parent, "children", None) or [])
 
 
 class DynamicCallAnalyzer:
@@ -1200,7 +1219,7 @@ class DynamicCallAnalyzer:
         if partial or "(" in operand:
             # A table element: which occurrence the MOVE wrote is not known.
             return None
-        siblings = list(getattr(getattr(site, "parent", None), "children", None) or [])
+        siblings = _enclosing_siblings(site)
         position = next((i for i, c in enumerate(siblings) if c is site), None)
         if position is None:
             return None

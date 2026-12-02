@@ -199,8 +199,7 @@ def insert_case_staging(
             setup.append(_call("CBL_DELETE_FILE", sandbox_name(real.file)))
             fixture = fixtures.get((index, real.file))
             if real.file in number:
-                if fixture is not None:
-                    setup += _load_lines(number[real.file], fixture)
+                setup += _load_lines(number[real.file], fixture)
             elif fixture is not None:
                 setup.append(_call("CBL_COPY_FILE", fixture, sandbox_name(real.file)))
         teardown: list[str] = []

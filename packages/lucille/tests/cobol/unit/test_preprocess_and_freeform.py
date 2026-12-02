@@ -241,8 +241,9 @@ class TestQuoteInColumn72Rule:
     def test_closing_quote_at_72_without_the_pair_stays_closed(self):
         first = self._line_ending_in_quote_at_72("       01 A PIC X(50) VALUE 'AB", "'")
         out = normalize_fixed_format([first, "      -    'CD'."])
-        # A new literal on the continuation line, exactly as before.
-        assert out.splitlines()[0] == first[7:] + "'CD'."
+        # A new literal on the continuation line, separated by a space so the
+        # column-72 closing quote is not glued onto the opening quote as ''.
+        assert out.splitlines()[0] == first[7:] + " 'CD'."
 
 
 # --------------------------------------------------------------------------

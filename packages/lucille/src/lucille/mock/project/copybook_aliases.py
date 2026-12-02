@@ -38,7 +38,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -67,13 +69,40 @@ DEFAULT_COPYBOOK_EXTENSIONS: tuple[str, ...] = (
 #: copy has the same content) and keeps the search order lu mock chose.
 _RESOLVER_EXTENSIONS = frozenset({".cpy", ".CPY", ".cbl", ".CBL", ".cob", ".COB"})
 
+#: Valid staged member name (no separators or traversal).
+_SAFE_MEMBER_RE = re.compile(r"[A-Za-z0-9@#$][A-Za-z0-9@#$_-]*")
+
+
+def _default_staging_root() -> Path:
+    suffix = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
+    return Path(tempfile.gettempdir()) / f"lucille-mock-copybook-aliases{suffix}"
+
+
 #: Where staging directories live. A module attribute so tests can point
 #: it at a temporary folder.
-STAGING_ROOT = Path(tempfile.gettempdir()) / "lucille-mock-copybook-aliases"
+STAGING_ROOT = _default_staging_root()
 
 
 #: Suffix of the manifest written beside each staging directory.
 MANIFEST_SUFFIX = ".sources"
+
+
+def _verify_safe_dir(path: Path) -> None:
+    """Refuse symlinks, non-directories, or directories owned by another user."""
+    st = path.lstat()
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise OSError(f"refusing unsafe staging directory: {path}")
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        raise OSError(f"staging directory is not owned by current user: {path}")
+
+
+def _ensure_staging_root() -> None:
+    existed = STAGING_ROOT.exists() or STAGING_ROOT.is_symlink()
+    if not existed:
+        STAGING_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if hasattr(os, "chmod"):
+            os.chmod(STAGING_ROOT, 0o700)
+    _verify_safe_dir(STAGING_ROOT)
 
 
 def manifest_path(staged: Path) -> Path:
@@ -139,6 +168,8 @@ def stage_copybook_aliases(
     nothing to stage. Explicit aliases win over automatic matches."""
     members = automatic_aliases(search_paths, extensions)
     for member, file_name in (aliases or {}).items():
+        if not _SAFE_MEMBER_RE.fullmatch(member):
+            raise OSError(f"refusing unsafe copybook alias member name: {member!r}")
         members[member.upper()] = Path(file_name)
     if not members:
         return None
@@ -146,17 +177,18 @@ def stage_copybook_aliases(
     digest = hashlib.sha256()
     for member in sorted(members):
         source = members[member]
-        stat = source.stat()
+        source_stat = source.stat()
         digest.update(
-            f"{member}\0{source.resolve()}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode()
+            f"{member}\0{source.resolve()}\0{source_stat.st_size}\0{source_stat.st_mtime_ns}\n".encode()
         )
+    _ensure_staging_root()
     target = STAGING_ROOT / digest.hexdigest()[:16]
     sources = sorted({str(source.resolve()) for source in members.values()})
-    if target.is_dir():
+    if target.exists() or target.is_symlink():
+        _verify_safe_dir(target)
         _write_manifest(target, sources)
         return target
 
-    STAGING_ROOT.mkdir(parents=True, exist_ok=True)
     # Built under a private name and renamed into place, so a concurrent
     # run never sees a half-filled directory.
     building = Path(tempfile.mkdtemp(prefix=".building-", dir=STAGING_ROOT))
@@ -169,6 +201,7 @@ def stage_copybook_aliases(
             # Another run staged the same set first; theirs is identical.
             if not target.is_dir():  # pragma: no cover - unexpected failure
                 raise
+            _verify_safe_dir(target)
     finally:
         if building.exists():
             shutil.rmtree(building, ignore_errors=True)
@@ -194,12 +227,16 @@ def staged_directories_for(roots: list[Path]) -> list[Path]:
     or unreadable (staged before manifests existed) belongs to no one we
     can name, and is only a cache, so it is listed too; `.building-`
     directories of a run in progress never are."""
-    if not STAGING_ROOT.is_dir():
+    if not STAGING_ROOT.exists() and not STAGING_ROOT.is_symlink():
+        return []
+    try:
+        _verify_safe_dir(STAGING_ROOT)
+    except OSError:
         return []
     resolved = [root.resolve() for root in roots]
     found: list[Path] = []
     for staged in sorted(STAGING_ROOT.iterdir()):
-        if staged.name.startswith(".") or not staged.is_dir():
+        if staged.name.startswith(".") or staged.is_symlink() or not staged.is_dir():
             continue
         try:
             lines = manifest_path(staged).read_text(encoding="utf-8").splitlines()

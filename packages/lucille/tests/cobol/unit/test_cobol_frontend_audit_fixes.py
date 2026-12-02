@@ -1,0 +1,762 @@
+"""Regression tests for the 21 confirmed bugs in lucille.cobol frontend,
+preprocessor, parsers, models, layout, and data generators."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from lucille.cobol._source_text.normalize import normalize_fixed_format
+from lucille.cobol.generators.data.decoding import decode_field, decode_record
+from lucille.cobol.generators.data.editing import deedit_numeric, edit_numeric
+from lucille.cobol.generators.data.encoding import (
+    Charset,
+    EncodingOptions,
+    RecordFormat,
+    encode_field,
+    encode_record,
+)
+from lucille.cobol.generators.data.views import PlacedField, build_record_views
+from lucille.cobol.layout.fields import (
+    flatten_record,
+    present_indexes,
+    unresolved_odo_counters,
+)
+from lucille.cobol.layout.offsets import compute_program_data_items
+from lucille.cobol.layout.options import DataGeneratorOptions
+from lucille.cobol.lexer import CobolLexer, TokenType
+from lucille.cobol.models.ast_base import SourceLocation
+from lucille.cobol.models.data_items import CobolDataItem
+from lucille.cobol.models.program import CobolDivision, CobolProgram
+from lucille.cobol.models.sql_statements import (
+    DeclareCursorStatement,
+    DeclareTableStatement,
+    SQLStatementType,
+    db2_type_to_cobol_pic,
+    parse_exec_sql,
+)
+from lucille.cobol.parser import CobolParser, ErrorRecoveryMode
+from lucille.cobol.preprocess.copy_statement_parser import (
+    ReplacingClause,
+    apply_replacing_clauses,
+)
+from lucille.cobol.preprocess.replace_statement import apply_replace_statements
+from tests.cobol._builders import FAIL_FAST, parse
+
+_PROGRAM_HEADER = (
+    "       IDENTIFICATION DIVISION.\n"
+    "       PROGRAM-ID. AUDITFIX.\n"
+    "       DATA DIVISION.\n"
+    "       WORKING-STORAGE SECTION.\n"
+)
+
+
+def _parse_data_record(body: str) -> CobolDataItem:
+    source = (
+        _PROGRAM_HEADER
+        + body
+        + "       PROCEDURE DIVISION.\n"
+        + "           STOP RUN.\n"
+    )
+    result = parse(source, recovery=FAIL_FAST)
+    assert result.ast is not None
+    records = [
+        item
+        for item in result.ast.find_all_by_type("DataItem")
+        if isinstance(item, CobolDataItem) and item.level == 1
+    ]
+    assert records
+    return records[0]
+
+
+# ---------------------------------------------------------------------------
+# Bug 1: Numeric-edited USAGE NATIONAL over-sized by 2 bytes in FieldSpec
+# ---------------------------------------------------------------------------
+
+
+def test_bug1_numeric_edited_usage_national_storage_size() -> None:
+    record = _parse_data_record(
+        "       01  REC.\n"
+        "           05  ED-NAT PIC -ZZ,ZZ9.99 USAGE NATIONAL.\n"
+        "           05  NUM-NAT PIC S9(5) USAGE NATIONAL.\n"
+    )
+    specs = flatten_record(record, DataGeneratorOptions().for_record_image())
+    by_name = {spec.name: spec for spec in specs}
+    # PIC -ZZ,ZZ9.99 has 10 character positions -> 20 bytes in NATIONAL (sign is
+    # already in the picture, not an extra national character).
+    assert by_name["ED-NAT"].storage_size == 20
+    # Plain signed numeric PIC S9(5) USAGE NATIONAL still needs 2 bytes for S.
+    assert by_name["NUM-NAT"].storage_size == 12
+    assert record.calculate_size() == 32
+
+    source = (
+        _PROGRAM_HEADER
+        + "       01  REC.\n"
+        + "           05  ED-NAT PIC -ZZ,ZZ9.99 USAGE NATIONAL.\n"
+        + "           05  NUM-NAT PIC S9(5) USAGE NATIONAL.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "           STOP RUN.\n"
+    )
+    result = parse(source, recovery=FAIL_FAST)
+    report = compute_program_data_items(result.ast)
+    items = {i["qualified_name"]: i for i in report["items"]}
+    assert items["REC.ED-NAT"]["byte_length"] == 20
+    assert items["REC.NUM-NAT"]["byte_length"] == 12
+
+
+# ---------------------------------------------------------------------------
+# Bug 2: Unhandled decimal.InvalidOperation in decoding._render_decimal
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw_bytes, expected_decimal",
+    [
+        (b"+1.23E+50", Decimal("1.23E+50")),
+        (b"+1.23E+99", Decimal("1.23E+99")),
+        (b"-1.23E-50", Decimal("-1.23E-50")),
+        (b"+0.00E+00", Decimal("0")),
+    ],
+)
+def test_bug2_decode_external_float_large_exponent(
+    raw_bytes: bytes, expected_decimal: Decimal
+) -> None:
+    record = _parse_data_record("       01  REC.\n           05  FLT PIC +9.99E+99.\n")
+    spec = flatten_record(record, DataGeneratorOptions().for_record_image())[0]
+    opts = EncodingOptions(charset=Charset.ASCII)
+    decoded = decode_field(PlacedField(spec, 0), raw_bytes, opts, offset=0)
+    assert decoded.error is None
+    assert Decimal(decoded.value) == expected_decimal
+
+
+# ---------------------------------------------------------------------------
+# Bug 3: BLANK WHEN ZERO zeroes small non-zero external float values
+# ---------------------------------------------------------------------------
+
+
+def test_bug3_blank_when_zero_external_float_preserves_small_nonzero() -> None:
+    record = _parse_data_record(
+        "       01  REC.\n           05  FLT PIC +9.99E+99 BLANK WHEN ZERO.\n"
+    )
+    spec = flatten_record(record, DataGeneratorOptions().for_record_image())[0]
+    opts = EncodingOptions(charset=Charset.ASCII)
+    assert encode_field(spec, "1.23E-05", opts) == b"+1.23E-05"
+    assert encode_field(spec, "-2.5E-20", opts) == b"-2.50E-20"
+    assert encode_field(spec, "0", opts) == b" " * spec.storage_size
+    assert encode_field(spec, "0.00", opts) == b" " * spec.storage_size
+
+
+# ---------------------------------------------------------------------------
+# Bug 4: Qualified OCCURS ... DEPENDING ON counters collide
+# ---------------------------------------------------------------------------
+
+
+def test_bug4_qualified_odo_counters_do_not_collide() -> None:
+    record = _parse_data_record(
+        "       01  REC.\n"
+        "           05  GRP-A.\n"
+        "               10  CNT PIC 9(2).\n"
+        "           05  GRP-B.\n"
+        "               10  CNT PIC 9(2).\n"
+        "           05  TBL-A OCCURS 0 TO 4 DEPENDING ON CNT OF GRP-A.\n"
+        "               10  VA PIC X(2).\n"
+        "           05  TBL-B OCCURS 0 TO 4 DEPENDING ON CNT OF GRP-B.\n"
+        "               10  VB PIC X(2).\n"
+    )
+    opts = EncodingOptions(charset=Charset.ASCII, record_format=RecordFormat.VARIABLE)
+    specs = flatten_record(record, DataGeneratorOptions().for_record_image())
+    row = ["01", "03", "A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"]
+
+    kept = [specs[i].column for i in present_indexes(specs, row)]
+    assert [c for c in kept if c.startswith("VA")] == ["VA(1)"]
+    assert [c for c in kept if c.startswith("VB")] == ["VB(1)", "VB(2)", "VB(3)"]
+
+    raw_with_rdw = encode_record(specs, row, opts)
+    body = raw_with_rdw[4:]  # strip 4-byte RDW
+    assert body == b"0103A1B1B2B3"
+
+    views = build_record_views(record)
+    decoded = decode_record(views.base, body, opts, trim_tables=True)
+    present_values = {f.name: f.value for f in decoded if f.present}
+    assert present_values == {
+        "REC.GRP-A.CNT": "1",
+        "REC.GRP-B.CNT": "3",
+        "VA(1)": "A1",
+        "VB(1)": "B1",
+        "VB(2)": "B2",
+        "VB(3)": "B3",
+    }
+
+    # Test with reversed counts (GRP-A > GRP-B) as well
+    row2 = ["03", "01", "A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"]
+    body2 = encode_record(specs, row2, opts)[4:]
+    assert body2 == b"0301A1A2A3B1"
+    decoded2 = decode_record(views.base, body2, opts, trim_tables=True)
+    present2 = {f.name: f.value for f in decoded2 if f.present}
+    assert present2 == {
+        "REC.GRP-A.CNT": "3",
+        "REC.GRP-B.CNT": "1",
+        "VA(1)": "A1",
+        "VA(2)": "A2",
+        "VA(3)": "A3",
+        "VB(1)": "B1",
+    }
+
+
+def test_bug4_unresolved_qualified_odo_counter() -> None:
+    record = _parse_data_record(
+        "       01  REC.\n"
+        "           05  GRP-A.\n"
+        "               10  CNT PIC 9(2).\n"
+        "           05  TBL OCCURS 0 TO 3 DEPENDING ON CNT OF OUTSIDE.\n"
+        "               10  V PIC X(2).\n"
+    )
+    specs = flatten_record(record, DataGeneratorOptions().for_record_image())
+    assert unresolved_odo_counters(specs) == ["CNT"]
+
+
+# ---------------------------------------------------------------------------
+# Bug 5: DECIMAL-POINT IS COMMA signed leading-decimal literals
+# ---------------------------------------------------------------------------
+
+
+def test_bug5_decimal_point_is_comma_signed_leading_decimal() -> None:
+    source = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. DPCOMMA.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       CONFIGURATION SECTION.\n"
+        "       SPECIAL-NAMES.\n"
+        "           DECIMAL-POINT IS COMMA.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-X PIC S9(3)V99 VALUE -,50.\n"
+        "       01  WS-Y PIC S9(3)V99 VALUE +,25.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           MOVE -,50 TO WS-X.\n"
+        "           IF WS-X = +,25\n"
+        "               COMPUTE WS-X = (,50 + 1)\n"
+        "           END-IF.\n"
+        "           STOP RUN.\n"
+    )
+    result = parse(source, recovery=FAIL_FAST)
+    assert result.errors == []
+    assert result.ast is not None
+    items = {
+        i.name: i
+        for i in result.ast.find_all_by_type("DataItem")
+        if isinstance(i, CobolDataItem)
+    }
+    assert items["WS-X"].value_clause == "-.50"
+    assert items["WS-Y"].value_clause == "+.25"
+
+    lexer = CobolLexer(source, free_form=False)
+    tokens = lexer.tokenize()
+    # Confirm -,50 lexed as MINUS + NUMERIC_LITERAL(.50), not COMMA + 50
+    num_tokens = [
+        (t.value, t.raw_value)
+        for t in tokens
+        if t.type == TokenType.NUMERIC_LITERAL and t.raw_value
+    ]
+    assert (".50", ",50") in num_tokens
+    assert (".25", ",25") in num_tokens
+
+
+# ---------------------------------------------------------------------------
+# Bug 6: editing.py multi-char currency sign containing $, symbol "$", * zero
+# ---------------------------------------------------------------------------
+
+
+def test_bug6_multichar_currency_sign_containing_dollar() -> None:
+    signs = {"U": "US$"}
+    edited = edit_numeric("UUU,UU9.99", "1234.56", currency_signs=signs)
+    assert edited == " US$1,234.56"
+    assert deedit_numeric("UUU,UU9.99", edited, currency_signs=signs) == (123456, False)
+    # Stray bare '$' or extra '$' must still be rejected
+    assert deedit_numeric("UUU9", "  $5", currency_signs=signs) is None
+    assert deedit_numeric("UUU9", "US$$5", currency_signs=signs) is None
+
+
+def test_bug6_currency_sign_with_picture_symbol_dollar() -> None:
+    signs = {"$": "US$"}
+    edited = edit_numeric("$$$,$$9.99", "1234.56", currency_signs=signs)
+    assert edited == " US$1,234.56"
+    assert deedit_numeric("$$$,$$9.99", edited, currency_signs=signs) == (123456, False)
+
+
+def test_bug6_check_protected_zero_with_multichar_currency_sign() -> None:
+    signs = {"U": "US$"}
+    nonzero = edit_numeric("U***.**", "12.34", currency_signs=signs)
+    zero = edit_numeric("U***.**", "0", currency_signs=signs)
+    assert nonzero == "US$*12.34"
+    assert zero == "******.**"
+    assert len(zero) == len(nonzero)
+    assert deedit_numeric("U***.**", nonzero, currency_signs=signs) == (1234, False)
+    assert deedit_numeric("U***.**", zero, currency_signs=signs) == (0, False)
+
+
+# ---------------------------------------------------------------------------
+# Bug 7: lexer._merge_template_placeholders with keywords abutting ')'
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line, expected_subseq",
+    [
+        ("IF (WS-A)NOT = 0", ["IF", "(", "WS-A", ")", "NOT", "=", "0"]),
+        (
+            "IF (FLAG-A)AND (FLAG-B)",
+            ["IF", "(", "FLAG-A", ")", "AND", "(", "FLAG-B", ")"],
+        ),
+        (
+            "IF (FLAG-A)AND(FLAG-B)",
+            ["IF", "(", "FLAG-A", ")", "AND", "(", "FLAG-B", ")"],
+        ),
+        ("IF (WS-A)OR (WS-B)", ["IF", "(", "WS-A", ")", "OR", "(", "WS-B", ")"]),
+        ("IF (WS-A)THEN", ["IF", "(", "WS-A", ")", "THEN"]),
+        ("IF (WS-A)END-IF", ["IF", "(", "WS-A", ")", "END-IF"]),
+        ("ADD (WS-A)GIVING WS-B", ["ADD", "(", "WS-A", ")", "GIVING", "WS-B"]),
+    ],
+)
+def test_bug7_keyword_abutting_right_paren_not_merged(
+    line: str, expected_subseq: list[str]
+) -> None:
+    lexer = CobolLexer(line, free_form=True)
+    values = [
+        t.value
+        for t in lexer.tokenize()
+        if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    assert values == expected_subseq
+
+
+def test_bug7_template_placeholder_inside_parens_still_merges_with_adjacent_keyword() -> (
+    None
+):
+    lexer = CobolLexer("IF (FLG-(T)-OK)AND(FLG-(T)-BLANK)", free_form=True)
+    values = [
+        t.value
+        for t in lexer.tokenize()
+        if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    assert values == ["IF", "(", "FLG-(T)-OK", ")", "AND", "(", "FLG-(T)-BLANK", ")"]
+
+
+# ---------------------------------------------------------------------------
+# Bug 8: _skip_to_identification_division blanks sequence-numbered >>DEFINE
+# ---------------------------------------------------------------------------
+
+
+def test_bug8_sequence_numbered_compiler_directive_preserved() -> None:
+    source = (
+        "000100 >>DEFINE USE-ALT AS 1\n"
+        "000200 IDENTIFICATION DIVISION.\n"
+        "000300 PROGRAM-ID. DIRTEST.\n"
+        "000400 DATA DIVISION.\n"
+        "000500 WORKING-STORAGE SECTION.\n"
+        "000600 >>IF USE-ALT = 1\n"
+        "000700 01  WS-INCLUDED PIC X(4).\n"
+        "000800 >>ELSE\n"
+        "000900 01  WS-EXCLUDED PIC X(4).\n"
+        "001000 >>END-IF\n"
+        "001100 PROCEDURE DIVISION.\n"
+        "001200     STOP RUN.\n"
+    )
+    result = parse(source, recovery=FAIL_FAST)
+    assert result.ast is not None
+    names = [
+        i.name
+        for i in result.ast.find_all_by_type("DataItem")
+        if isinstance(i, CobolDataItem)
+    ]
+    assert "WS-INCLUDED" in names
+    assert "WS-EXCLUDED" not in names
+
+
+def test_bug8_fixed_format_comment_with_arrows_still_skipped() -> None:
+    source = (
+        "000100*>>DEFINE USE-ALT AS 1\n"
+        "000200 IDENTIFICATION DIVISION.\n"
+        "000300 PROGRAM-ID. DIRTEST2.\n"
+    )
+    skipped = CobolParser._skip_to_identification_division(source)
+    assert ">>DEFINE" not in skipped
+
+
+# ---------------------------------------------------------------------------
+# Bug 9: editing.edit_numeric decimal.Overflow on huge exponents
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "picture, value",
+    [
+        ("ZZ9.99", "1E2000000"),
+        ("ZZ9.99", "1E5000"),
+        ("ZZ9.99", "9" * 5000),
+        ("+9.99E+99", "1E2000000"),
+        ("+9.99E+99", "1E-2000000"),
+    ],
+)
+def test_bug9_edit_numeric_huge_exponent_does_not_crash(
+    picture: str, value: str
+) -> None:
+    assert edit_numeric(picture, value) is None
+
+
+def test_bug9_edit_numeric_tiny_exponent_edits_as_zero() -> None:
+    assert edit_numeric("ZZ9.99", "1E-2000000") == "  0.00"
+
+
+# ---------------------------------------------------------------------------
+# Bug 10: propagate_group_usage_and_sign clobbers PIC N / PIC G under DISPLAY
+# ---------------------------------------------------------------------------
+
+
+def test_bug10_group_usage_display_does_not_clobber_national_or_dbcs() -> None:
+    record = _parse_data_record(
+        "       01  GRP USAGE DISPLAY.\n"
+        "           05  NAT-ITEM PIC N(4).\n"
+        "           05  DBCS-ITEM PIC G(4).\n"
+        "           05  ALPHA-ITEM PIC X(4).\n"
+    )
+    children = {c.name: c for c in record.children if isinstance(c, CobolDataItem)}
+    assert children["NAT-ITEM"].usage == "NATIONAL"
+    assert children["NAT-ITEM"].calculate_size() == 8
+    assert children["DBCS-ITEM"].usage == "DISPLAY-1"
+    assert children["DBCS-ITEM"].calculate_size() == 8
+    assert children["ALPHA-ITEM"].usage == "DISPLAY"
+    assert children["ALPHA-ITEM"].calculate_size() == 4
+
+
+# ---------------------------------------------------------------------------
+# Bug 11: normalize_fixed_format literal opening on '-' continuation line
+# ---------------------------------------------------------------------------
+
+
+def test_bug11_literal_opening_on_continuation_line_preserves_spaces() -> None:
+    # Line 2 is full 72 columns, opening 'HELLO followed by spaces to col 72.
+    line1 = "000100 01  WS-MSG PIC X(70) VALUE"
+    line2 = ("000200-    'HELLO").ljust(72)
+    line3 = "000300-    'WORLD'."
+    normalized = normalize_fixed_format([line1, line2, line3])
+    first_line = normalized.splitlines()[0]
+    expected_spaces = 72 - len("000200-    'HELLO")
+    assert "VALUE 'HELLO" + (" " * expected_spaces) + "WORLD'." in first_line
+
+    # Short line 2 (editor stripped trailing blanks) must produce identical value.
+    line2_short = "000200-    'HELLO   "
+    normalized_short = normalize_fixed_format([line1, line2_short, line3])
+    assert normalized_short.splitlines()[0] == first_line
+
+
+def test_bug11_closed_literal_followed_by_continuation_literal_keeps_space() -> None:
+    lines = [
+        "000100     DISPLAY 'FIRST'",
+        "000200-            'SECOND'.",
+    ]
+    normalized = normalize_fixed_format(lines)
+    assert "'FIRST' 'SECOND'." in normalized.splitlines()[0]
+
+
+# ---------------------------------------------------------------------------
+# Bug 12: models/sync_slack.py ignores elementary OCCURS (and ODO)
+# ---------------------------------------------------------------------------
+
+
+def test_bug12_sync_slack_elementary_occurs_marks_following_sync_unmodelled() -> None:
+    record = _parse_data_record(
+        "       01  REC.\n"
+        "           05  A PIC X OCCURS 3.\n"
+        "           05  B PIC S9(9) COMP SYNC.\n"
+    )
+    plan = record.sync_slack_plan()
+    assert plan.unmodelled is not None
+    assert plan.unmodelled.name == "B"
+
+
+def test_bug12_sync_slack_elementary_odo_marks_following_sync_unmodelled() -> None:
+    # Even when max occurrences (1 + 3 = 4) looks aligned, ODO makes B's offset
+    # variable at runtime so B must be flagged unmodelled.
+    record = _parse_data_record(
+        "       01  REC.\n"
+        "           05  CNT PIC 9.\n"
+        "           05  A PIC X OCCURS 1 TO 3 DEPENDING ON CNT.\n"
+        "           05  B PIC S9(9) COMP SYNC.\n"
+    )
+    plan = record.sync_slack_plan()
+    assert plan.unmodelled is not None
+    assert plan.unmodelled.name == "B"
+
+    # Also when an intervening non-SYNC field sits between elementary ODO and B.
+    record2 = _parse_data_record(
+        "       01  REC.\n"
+        "           05  CNT PIC 9.\n"
+        "           05  A PIC X OCCURS 1 TO 4 DEPENDING ON CNT.\n"
+        "           05  MID PIC X.\n"
+        "           05  B PIC S9(9) COMP SYNC.\n"
+    )
+    plan2 = record2.sync_slack_plan()
+    assert plan2.unmodelled is not None
+    assert plan2.unmodelled.name == "B"
+
+
+# ---------------------------------------------------------------------------
+# Bug 13: replace_statement.py EXEC in literals & apostrophe in *> comment
+# ---------------------------------------------------------------------------
+
+
+def test_bug13_exec_inside_string_literal_does_not_mask_replace() -> None:
+    source = (
+        '           MOVE "EXEC SQL" TO WS-LABEL.\n'
+        "           REPLACE ==FOO== BY ==BAR==.\n"
+        "           MOVE FOO TO WS-OUT.\n"
+        "           EXEC SQL SELECT 1 FROM T END-EXEC.\n"
+    )
+    result = apply_replace_statements(source)
+    assert "MOVE BAR TO WS-OUT." in result
+    assert 'MOVE "EXEC SQL" TO WS-LABEL.' in result
+
+
+def test_bug13_apostrophe_in_inline_comment_inside_pseudo_text() -> None:
+    source = (
+        "           REPLACE ==\n"
+        "               *> don't break on this apostrophe\n"
+        "               OLD-NAME\n"
+        "           == BY ==NEW-NAME==.\n"
+        "           MOVE OLD-NAME TO WS-X.\n"
+    )
+    result = apply_replace_statements(source)
+    assert "MOVE NEW-NAME TO WS-X." in result
+
+
+# ---------------------------------------------------------------------------
+# Bug 14: copy_statement_parser.py LEADING/TRAILING with ==:TAG:==
+# ---------------------------------------------------------------------------
+
+
+def test_bug14_leading_trailing_replacing_with_colon_tag_delimiters() -> None:
+    lead = [ReplacingClause(":TAG:", "WS", mode="LEADING")]
+    trail = [ReplacingClause(":TAG:", "WS", mode="TRAILING")]
+
+    assert apply_replacing_clauses("05 :TAG:-NAME PIC X.", lead) == "05 WS-NAME PIC X."
+    assert (
+        apply_replacing_clauses("05 FOO-:TAG:-BAR PIC X.", lead)
+        == "05 FOO-:TAG:-BAR PIC X."
+    )
+    assert apply_replacing_clauses("05 FOO-:TAG: PIC X.", lead) == "05 FOO-:TAG: PIC X."
+
+    assert apply_replacing_clauses("05 FOO-:TAG: PIC X.", trail) == "05 FOO-WS PIC X."
+    assert (
+        apply_replacing_clauses("05 :TAG:-BAR PIC X.", trail) == "05 :TAG:-BAR PIC X."
+    )
+    assert (
+        apply_replacing_clauses("05 FOO-:TAG:-BAR PIC X.", trail)
+        == "05 FOO-:TAG:-BAR PIC X."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bug 15: data_clauses.py REDEFINES and OCCURS DEPENDING ON accept GOTO
+# ---------------------------------------------------------------------------
+
+
+def test_bug15_redefines_and_occurs_depending_on_accept_unreserved_keyword() -> None:
+    record = _parse_data_record(
+        "       01  REC.\n"
+        "           05  GOTO PIC 9(2).\n"
+        "           05  ALT REDEFINES GOTO PIC X(2).\n"
+        "           05  TBL PIC X OCCURS 1 TO 5 DEPENDING ON GOTO.\n"
+    )
+    children = {c.name: c for c in record.children if isinstance(c, CobolDataItem)}
+    assert children["ALT"].redefines == "GOTO"
+    assert children["TBL"].occurs_clause is not None
+    assert children["TBL"].occurs_clause.depending_on == "GOTO"
+
+
+# ---------------------------------------------------------------------------
+# Bug 16: PerformStatementParser._parse_after_clauses consumes qualifiers
+# ---------------------------------------------------------------------------
+
+
+def test_bug16_perform_after_clause_consumes_qualifiers_and_subscripts() -> None:
+    source = (
+        _PROGRAM_HEADER
+        + "       01  GRP-A.\n"
+        + "           05  IDX PIC 9(2).\n"
+        + "       01  GRP-B.\n"
+        + "           05  IDX PIC 9(2).\n"
+        + "       01  SUB-TBL.\n"
+        + "           05  SUB PIC 9(2) OCCURS 2.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "       MAIN-PARA.\n"
+        + "           PERFORM WORK-PARA\n"
+        + "               VARYING IDX OF GRP-A FROM 1 BY 1 UNTIL IDX OF GRP-A > 3\n"
+        + "               AFTER IDX OF GRP-B FROM 1 BY 1 UNTIL IDX OF GRP-B > 4\n"
+        + "               AFTER SUB (1) FROM 1 BY 1 UNTIL SUB (1) > 2.\n"
+        + "           STOP RUN.\n"
+        + "       WORK-PARA.\n"
+        + "           CONTINUE.\n"
+    )
+    result = parse(source, recovery=FAIL_FAST)
+    assert result.errors == []
+    assert not any("Unparsed token" in w for w in result.warnings)
+    assert result.ast is not None
+    performs = result.ast.find_all_by_type("PerformStatement")
+    assert len(performs) == 1
+    after = performs[0].after_clauses
+    assert len(after) == 2
+    assert after[0]["variable"] == "IDX OF GRP-B"
+    assert after[0]["from_value"] == "1"
+    assert after[0]["by_value"] == "1"
+    assert after[1]["variable"] == "SUB ( 1 )"
+    assert after[1]["from_value"] == "1"
+
+
+# ---------------------------------------------------------------------------
+# Bug 17: sql_statements.py DECLARE dispatch, CHAR VARYING, quoted DEFAULT, p==s
+# ---------------------------------------------------------------------------
+
+
+def test_bug17_declare_table_with_cursor_column_and_char_varying_and_quoted_comma() -> (
+    None
+):
+    loc = SourceLocation(1, 1)
+    sql = (
+        "DECLARE AUTH.MY_TBL TABLE ("
+        "CURSOR_ID CHAR(4) NOT NULL, "
+        "LONG_NAME CHARACTER VARYING(30) NOT NULL, "
+        "SHORT_NAME CHAR VARYING(12), "
+        "LABEL CHAR(10) WITH DEFAULT 'A, B', "
+        "RATE DECIMAL(4, 4) NOT NULL"
+        ")"
+    )
+    stmt = parse_exec_sql(sql, loc)
+    assert isinstance(stmt, DeclareTableStatement)
+    assert not isinstance(stmt, DeclareCursorStatement)
+    assert stmt.sql_type == SQLStatementType.DECLARE_TABLE
+    assert stmt.table_name == "AUTH.MY_TBL"
+    assert [c.name for c in stmt.columns] == [
+        "CURSOR_ID",
+        "LONG_NAME",
+        "SHORT_NAME",
+        "LABEL",
+        "RATE",
+    ]
+    by_name = {c.name: c for c in stmt.columns}
+    assert by_name["LONG_NAME"].db2_type == "CHARACTER VARYING"
+    assert by_name["LONG_NAME"].length == 30
+    assert by_name["LONG_NAME"].cobol_picture == "X(30)"
+    assert by_name["LONG_NAME"].nullable is False
+    assert by_name["SHORT_NAME"].db2_type == "CHAR VARYING"
+    assert by_name["SHORT_NAME"].length == 12
+    assert by_name["SHORT_NAME"].cobol_picture == "X(12)"
+    assert by_name["RATE"].cobol_picture == "SV9(4)"
+    assert db2_type_to_cobol_pic("DECIMAL", precision=4, scale=4) == "SV9(4)"
+    assert db2_type_to_cobol_pic("CHARACTER VARYING", length=25) == "X(25)"
+
+
+# ---------------------------------------------------------------------------
+# Bug 18: CobolProgram.validate() division-order check
+# ---------------------------------------------------------------------------
+
+
+def test_bug18_program_validate_detects_out_of_order_divisions() -> None:
+    loc = SourceLocation(1, 1)
+    prog = CobolProgram("BADORDER", loc)
+    prog.add_division(CobolDivision("IDENTIFICATION", loc))
+    prog.add_division(CobolDivision("DATA", loc))
+    prog.add_division(CobolDivision("ENVIRONMENT", loc))
+    prog.add_division(CobolDivision("PROCEDURE", loc))
+    validation = prog.validate()
+    assert any("Divisions not in standard order" in w for w in validation.warnings)
+
+    good = CobolProgram("GOODORDER", loc)
+    for div in ("IDENTIFICATION", "ENVIRONMENT", "DATA", "PROCEDURE"):
+        good.add_division(CobolDivision(div, loc))
+    assert not any(
+        "Divisions not in standard order" in w for w in good.validate().warnings
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bug 19: layout/offsets.py _flag_unknown_usage ancestor groups offset_ambiguous
+# ---------------------------------------------------------------------------
+
+
+def test_bug19_unknown_usage_does_not_mark_enclosing_groups_offset_ambiguous() -> None:
+    source = (
+        _PROGRAM_HEADER
+        + "       01  REC.\n"
+        + "           05  A PIC X(4).\n"
+        + "           05  GRP.\n"
+        + "               10  B PIC X(4).\n"
+        + "               10  BAD PIC 9(3) USAGE IS COMPX.\n"
+        + "               10  C PIC X(4).\n"
+        + "           05  D PIC X(4).\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "           STOP RUN.\n"
+    )
+    result = parse(source)
+    report = compute_program_data_items(result.ast)
+    items = {i["qualified_name"]: i for i in report["items"]}
+
+    assert items["REC.A"]["offset_ambiguous"] is False
+    assert items["REC.GRP.B"]["offset_ambiguous"] is False
+    # Enclosing groups start before BAD: their offsets are known, only lengths
+    # are ambiguous.
+    assert items["REC"]["offset_ambiguous"] is False
+    assert items["REC"].get("length_ambiguous") is True
+    assert items["REC.GRP"]["offset_ambiguous"] is False
+    assert items["REC.GRP"].get("length_ambiguous") is True
+    # Following items have ambiguous offsets.
+    assert items["REC.GRP.C"]["offset_ambiguous"] is True
+    assert items["REC.D"]["offset_ambiguous"] is True
+
+
+# ---------------------------------------------------------------------------
+# Bug 20: lexer.py BX boolean hex literal prefix
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source, expected_val, expected_raw",
+    [
+        ('MOVE BX"FF" TO WS-X.', "FF", 'BX"FF"'),
+        ("MOVE bx'0F' TO WS-X.", "0F", "bx'0F'"),
+    ],
+)
+def test_bug20_lexer_bx_boolean_hex_literal(
+    source: str, expected_val: str, expected_raw: str
+) -> None:
+    lexer = CobolLexer(source, free_form=True)
+    tokens = [
+        t for t in lexer.tokenize() if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    lit = next(t for t in tokens if t.type == TokenType.STRING_LITERAL)
+    assert lit.value == expected_val
+    assert lit.raw_value == expected_raw
+    assert all(
+        t.value.upper() != "BX" for t in tokens if t.type == TokenType.IDENTIFIER
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bug 21: data_special_entries.py level-88 missing condition-name diagnostic
+# ---------------------------------------------------------------------------
+
+
+def test_bug21_level_88_missing_name_reports_level_88_condition_name() -> None:
+    parser = CobolParser(error_recovery=ErrorRecoveryMode.COLLECT_ALL)
+    source = (
+        _PROGRAM_HEADER
+        + "       01  WS-FLAG PIC X.\n"
+        + "           88  .\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "           STOP RUN.\n"
+    )
+    result = parser.parse(source, "level88.cbl")
+    assert [e.message for e in result.errors] == [
+        "level-88 entry requires a condition-name"
+    ]

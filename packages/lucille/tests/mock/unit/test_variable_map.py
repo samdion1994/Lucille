@@ -82,7 +82,9 @@ def test_read_variable_decodes_packed_decimal_comp3():
             "-data-evaluate-expression (int)(f_18).attr->scale": _done("2"),
             "-data-evaluate-expression (int)(f_18).attr->flags": _done("0"),
             "-data-evaluate-expression (f_18).size": _done("4"),
-            "-data-evaluate-expression (long)(f_18).data": _done("94006575665424"),
+            "-data-evaluate-expression (unsigned long long)(f_18).data": _done(
+                "94006575665424"
+            ),
             "-data-evaluate-expression f_18": _done(
                 '{size = 4, data = 0x5389c8c9110 <b_18> "", attr = 0x5389c8c7020 <a_2>}'
             ),
@@ -108,7 +110,9 @@ def test_read_variable_decodes_binary_comp():
             "-data-evaluate-expression (int)(f_19).attr->scale": _done("0"),
             "-data-evaluate-expression (int)(f_19).attr->flags": _done("2081"),
             "-data-evaluate-expression (f_19).size": _done("2"),
-            "-data-evaluate-expression (long)(f_19).data": _done("93937745629440"),
+            "-data-evaluate-expression (unsigned long long)(f_19).data": _done(
+                "93937745629440"
+            ),
             "-data-evaluate-expression f_19": _done(
                 '{size = 2, data = 0x5389c8c9100 <b_19> "", attr = 0x5389c8c7040 <a_4>}'
             ),
@@ -196,7 +200,9 @@ def _field_session(expr, type_code, digits, scale, flags, hex_bytes):
             f"-data-evaluate-expression (int)({expr}).attr->scale": _done(str(scale)),
             f"-data-evaluate-expression (int)({expr}).attr->flags": _done(str(flags)),
             f"-data-evaluate-expression ({expr}).size": _done(str(size)),
-            f"-data-evaluate-expression (long)({expr}).data": _done("4096"),
+            f"-data-evaluate-expression (unsigned long long)({expr}).data": _done(
+                "4096"
+            ),
             f"-data-evaluate-expression {expr}": _done("{...}"),
             f"-data-read-memory-bytes 4096 {size}": _done(
                 memory=[{"begin": "0x1000", "contents": hex_bytes}]
@@ -296,7 +302,7 @@ def _buffer_session(expr, hex_bytes, size=None):
             ),
             f"-data-evaluate-expression {expr}": _done('"garbage"'),
             f"-data-evaluate-expression sizeof({expr})": _done(str(size)),
-            f"-data-evaluate-expression (long)({expr})": _done("8192"),
+            f"-data-evaluate-expression (unsigned long long)({expr})": _done("8192"),
             f"-data-read-memory-bytes 8192 {size}": _done(
                 memory=[{"begin": "0x2000", "contents": hex_bytes}]
             ),
@@ -404,7 +410,9 @@ def _typed_field_session(
             f"-data-evaluate-expression (int)({expr}).attr->scale": _done("0"),
             f"-data-evaluate-expression (int)({expr}).attr->flags": _done("0"),
             f"-data-evaluate-expression ({expr}).size": _done(str(size)),
-            f"-data-evaluate-expression (long)({expr}).data": _done(address),
+            f"-data-evaluate-expression (unsigned long long)({expr}).data": _done(
+                address
+            ),
             f"-data-evaluate-expression {expr}": _done(raw_repr),
             f"-data-read-memory-bytes {address} {size}": _done(
                 memory=[{"begin": "0x0", "contents": contents}]
@@ -550,7 +558,7 @@ def test_alphanumeric_field_memory_is_decoded_as_utf8():
                 "-data-evaluate-expression (int)(f_9).attr->scale": "0",
                 "-data-evaluate-expression (int)(f_9).attr->flags": "0",
                 "-data-evaluate-expression (f_9).size": str(len(raw)),
-                "-data-evaluate-expression (long)(f_9).data": "4096",
+                "-data-evaluate-expression (unsigned long long)(f_9).data": "4096",
                 "-data-evaluate-expression f_9": "{size = 5, ...}",
             }
             if command in answers:

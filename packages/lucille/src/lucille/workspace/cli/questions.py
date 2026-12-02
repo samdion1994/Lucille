@@ -232,12 +232,19 @@ def _workspace(args: argparse.Namespace) -> Any:
             f"searched or readable: {reason}",
             file=sys.stderr,
         )
+    cache_dir: str | Path | None = None
+    scan_db: Path | None = None
+    if not args.no_disk_cache:
+        if args.cache_dir is not None and Path(args.cache_dir).is_file():
+            scan_db = Path(args.cache_dir).resolve()
+            cache_dir = default_cache_dir()
+        else:
+            cache_dir = args.cache_dir or default_cache_dir()
+    workspace.scan_db = scan_db
     workspace.facts_store = FactsStore(
         workspace,
         workers=args.workers,
-        cache_dir=(
-            None if args.no_disk_cache else (args.cache_dir or default_cache_dir())
-        ),
+        cache_dir=cache_dir,
     )
     return workspace
 
@@ -707,11 +714,35 @@ def _widen_jcl(args: argparse.Namespace, root: Path) -> tuple[list[str], list[st
     )
 
 
+def _widen_extra_flags(args: argparse.Namespace) -> list[str]:
+    """Config and cache flags forwarded from ``change-scope`` to ``check widen``."""
+    flags: list[str] = []
+    if getattr(args, "_config_explicit", False):
+        config = getattr(args, "_project_config", None)
+        if isinstance(config, ProjectConfig) and config.source is not None:
+            flags += ["--config", str(Path(config.source).resolve())]
+        else:
+            flags.append("--no-config")
+    if getattr(args, "cache_dir", None) is not None:
+        flags += ["--cache-dir", str(args.cache_dir)]
+    if getattr(args, "no_disk_cache", False):
+        flags.append("--no-disk-cache")
+    return flags
+
+
 def _widen_argv(args: argparse.Namespace, result: str) -> list[str]:
     """``lu cobol check widen``'s words for ``change-scope FIELD --to PIC``,
     its JSON answer written to the file *result*."""
     root = Path(args.root).resolve()
-    argv = ["check", "widen", args.field, args.root, "--to", args.to]
+    argv = [
+        "check",
+        "widen",
+        args.field,
+        args.root,
+        "--to",
+        args.to,
+        *_widen_extra_flags(args),
+    ]
     if args.program:
         argv += ["--program", args.program]
     for directory in _widen_copybook_dirs(args, root):

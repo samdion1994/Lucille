@@ -1492,7 +1492,7 @@ class CobolLexer:
                     char == self._decimal_char
                     and pos + 1 < length
                     and text[pos + 1].isdigit()
-                    and (char == "." or pos == 0 or text[pos - 1] in " \t")
+                    and (char == "." or pos == 0 or text[pos - 1] in " \t+-(")
                 ):
                     token, new_pos = self.read_number_from_text(
                         text, pos, line_num, start_col
@@ -1553,14 +1553,13 @@ class CobolLexer:
         if first.upper() not in self.LITERAL_PREFIXES:
             return None
 
-        # Determine prefix length: the two-letter ``NX`` national-hex or
-        # ``UX`` UTF-8-hex form, or a single-letter prefix. The prefix must be
-        # immediately followed by a quote character with no intervening
-        # whitespace. ``UX`` used to fall through to the identifier path, so
-        # ``UX"C3A9"`` lexed as the word ``UX`` plus the text literal "C3A9".
+        # Determine prefix length: the two-letter ``NX`` national-hex, ``UX``
+        # UTF-8-hex, or ``BX`` boolean-hex form, or a single-letter prefix.
+        # The prefix must be immediately followed by a quote character with no
+        # intervening whitespace.
         prefix_len = 1
         if (
-            first.upper() in ("N", "U")
+            first.upper() in ("N", "U", "B")
             and start_pos + 1 < length
             and text[start_pos + 1].upper() == "X"
         ):
@@ -2507,6 +2506,7 @@ class CobolLexer:
                     end < count
                     and tokens[end].type not in self._RUN_STOP_TYPES
                     and self._abuts(tokens[end - 1], tokens[end])
+                    and not self._breaks_template_run(tokens[end - 1], tokens[end])
                 ):
                     end += 1
             if end - index > 1 and not self._after_picture(merged):
@@ -2535,8 +2535,8 @@ class CobolLexer:
         ``IF (FLG-(TESTVAR1)-NOT-OK`` / ``OR FLG-(TESTVAR1)-BLANK)``. Those
         leading '(' and trailing ')' tokens are peeled off, fewest first,
         so a placeholder that ends the name (``WS-(SFX)``) keeps its ')'.
-        A reserved word the '(' abuts (``NOT(``, ``AND(``, ``UNTIL(``, #814)
-        is peeled off first: it is never part of the name.
+        A reserved word abutting '(' or ')' (``NOT(``, ``)AND``, ``)NOT``)
+        is never part of the name.
         """
         if (
             end - index > 2
@@ -2564,15 +2564,40 @@ class CobolLexer:
                     return start, stop
         return None
 
-    @staticmethod
-    def _is_reserved_word(token: Token) -> bool:
+    #: Clause/condition keywords lexed as IDENTIFIER (not in ``KEYWORDS``)
+    #: that can legitimately abut a parenthesised expression (``ADD (A)GIVING B``).
+    _EXTRA_PAREN_KEYWORDS = frozenset(
+        {
+            "GIVING",
+            "END",
+            "THRU",
+            "THROUGH",
+            "ROUNDED",
+            "REMAINDER",
+            "NUMERIC",
+            "ALPHABETIC",
+            "POSITIVE",
+            "NEGATIVE",
+        }
+    )
+
+    @classmethod
+    def _breaks_template_run(cls, prev: Token, curr: Token) -> bool:
+        """True when a COBOL keyword abuts ``(`` or ``)`` so the pair must not
+        be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``)."""
+        if prev.type == TokenType.RIGHT_PAREN and cls._is_reserved_word(curr):
+            return True
+        return curr.type == TokenType.LEFT_PAREN and cls._is_reserved_word(prev)
+
+    @classmethod
+    def _is_reserved_word(cls, token: Token) -> bool:
         """Whether *token* is a COBOL reserved word (a keyword token)."""
-        value = token.value or ""
-        return (
-            token.type != TokenType.IDENTIFIER
-            and value.isalpha()
-            and token.type.name == value.upper().replace("-", "_")
-        )
+        value = (token.value or "").upper()
+        if not value:
+            return False
+        if token.type != TokenType.IDENTIFIER:
+            return value in cls.KEYWORDS
+        return value in cls._EXTRA_PAREN_KEYWORDS
 
     @staticmethod
     def _after_picture(merged: list[Token]) -> bool:

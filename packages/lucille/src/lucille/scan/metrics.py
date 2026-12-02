@@ -444,17 +444,24 @@ def _step_programs(
 ) -> tuple[dict[tuple[int, str], str], dict[int, dict[str, int]]]:
     """(job file, step) -> the program that step runs, and each job's steps
     numbered from 1 in the order the job runs them (steps naming no dataset
-    count too)."""
+    count too). Prefers a launched application program over its launcher
+    utility (such as ``IKJEFT01``, ``DFSRRC00``, or ``BPXBATCH``)."""
     found: dict[tuple[int, str], str] = {}
+    ranks: dict[tuple[int, str], int] = {}
     order: dict[int, dict[str, int]] = defaultdict(dict)
-    for file_id, target, detail in con.execute(
-        "SELECT source_file_id, target_name, detail_json FROM connections"
+    for file_id, target, resolution, detail in con.execute(
+        "SELECT source_file_id, target_name, resolution, detail_json FROM connections"
         " WHERE type = ? AND source_kind = 'job'"
         " ORDER BY source_file_id, line, id",
         (EXECUTES,),
     ):
-        step = str(json.loads(detail).get("step", ""))
-        found.setdefault((file_id, step), target)
+        facts = json.loads(detail)
+        step = str(facts.get("step", ""))
+        key = (file_id, step)
+        rank = 0 if resolution != SYSTEM else (1 if "via" in facts else 2)
+        if key not in ranks or rank < ranks[key]:
+            found[key] = target
+            ranks[key] = rank
         order[file_id].setdefault(step, len(order[file_id]) + 1)
     return found, order
 

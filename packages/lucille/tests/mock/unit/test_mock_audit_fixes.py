@@ -1,0 +1,1008 @@
+"""Regression tests for the 17 confirmed audit bugs in ``lucille.mock``."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import struct
+import sys
+import textwrap
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from lucille.mock.analysis.mock_surface import BoundarySite
+from lucille.mock.analysis.real_programs import collect_real_specs
+from lucille.mock.debug.call_stack import build_generated_c_line_map, synthesize_stack
+from lucille.mock.debug.gdb_session import ResultRecord
+from lucille.mock.debug.variable_map import BufferLayout, read_variable
+from lucille.mock.dsl.parser import parse_cut
+from lucille.mock.engine.checks import run_static_checks
+from lucille.mock.engine.csv_rows import resolve_csv_rows
+from lucille.mock.jobstream.conditions import ConditionError, cond_bypasses
+from lucille.mock.jobstream.idcams import Idcams
+from lucille.mock.jobstream.runner import JobOptions, JobRun, _StepCatalog
+from lucille.mock.jobstream.utilities import (
+    SortTerminated,
+    control_statements,
+    sort_data,
+)
+from lucille.mock.model import MockCategory
+from lucille.mock.mutation.operators import generate_mutants
+from lucille.mock.project import copybook_aliases
+from lucille.mock.project.config import ConfigError, load_config
+from lucille.mock.runner import jobs
+from lucille.mock.runner.jobs import JobPackError, extract_pack, run_pack
+from lucille.mock.splicer.behaviour import sql_host_variables
+from lucille.mock.splicer.injector import build_site_dispatch
+from lucille.mock.splicer.insertion import mark_recursive
+from lucille.mock.splicer.naming import TallyRegistry
+from lucille.mock.splicer.real_files import (
+    IndexedFile,
+    IndexedKey,
+    insert_case_staging,
+)
+from tests.cobol._builders import FAIL_FAST, parse
+
+# ---------------------------------------------------------------------------
+# Bug 1: Secret env-var leakage & arbitrary host file staging
+# ---------------------------------------------------------------------------
+
+
+def test_copybook_alias_does_not_expand_or_leak_secret_env_var(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "super-secret-runner-token-xyz"
+    monkeypatch.setenv("RUNNER_TOKEN", secret)
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "lucille.toml").write_text(
+        '[mock.copybook_aliases]\nLEAK = "${RUNNER_TOKEN}"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError) as caught:
+        load_config(project)
+    assert secret not in str(caught.value)
+    assert "${RUNNER_TOKEN}" in str(caught.value)
+
+
+def test_copybook_alias_rejects_paths_escaping_project_root(tmp_path: Path) -> None:
+    outside = tmp_path / "host_secret.txt"
+    outside.write_text("TOP SECRET\n", encoding="utf-8")
+    project = tmp_path / "proj"
+    project.mkdir()
+
+    for bad_path in ("../host_secret.txt", str(outside)):
+        (project / "lucille.toml").write_text(
+            f"[mock.copybook_aliases]\nEVIL = {bad_path!r}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ConfigError, match="escapes project directory"):
+            load_config(project)
+
+    link = project / "link.cpy"
+    link.symlink_to(outside)
+    (project / "lucille.toml").write_text(
+        '[mock.copybook_aliases]\nEVIL = "link.cpy"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="escapes project directory"):
+        load_config(project)
+
+
+def test_runner_scrubs_sensitive_env_vars_and_passes_no_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RUNNER_TOKEN", "runner-secret-abc")
+    monkeypatch.setenv("LUCILLE_RUNNER_TOKEN", "lucille-secret-def")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-ghi")
+
+    records_path = tmp_path / "invocations.jsonl"
+    spy_script = tmp_path / "spy.py"
+    spy_script.write_text(
+        textwrap.dedent(
+            f"""\
+            import json, os, sys
+            from pathlib import Path
+            args = sys.argv[1:]
+            with open({str(records_path)!r}, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({{"args": args, "env": sorted(os.environ)}}) + "\\n")
+            def after(flag):
+                return args[args.index(flag) + 1] if flag in args else None
+            if args[0] == "generate":
+                Path(after("-o")).write_text("TESTSUITE 's'\\n")
+            elif args[0] == "run":
+                if after("--record-baseline"):
+                    Path(after("--record-baseline")).write_text(json.dumps({{"version": 1}}))
+                if after("--json-report"):
+                    Path(after("--json-report")).write_text(json.dumps({{"cases": []}}))
+            elif args[0] == "job":
+                Path(after("--json-report")).write_text(json.dumps({{"steps": []}}))
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    manifest = {
+        "version": 1,
+        "kind": "tests",
+        "load_module": "MOD1",
+        "copybook_path": "copybooks",
+        "suites": [
+            {
+                "entry": "P1",
+                "program": "src/P1.cbl",
+                "cut": "tests/P1.cut",
+                "generate": "lu mock generate src/P1.cbl",
+            }
+        ],
+        "jobs": [
+            {
+                "name": "J1",
+                "jcl": "jcl/J1.jcl",
+                "data": "jobs/J1/data",
+                "expected": "jobs/J1/expected",
+            }
+        ],
+    }
+    pack = tmp_path / "pack"
+    (pack / "src").mkdir(parents=True)
+    (pack / "copybooks").mkdir()
+    (pack / "jcl").mkdir()
+    (pack / "jobs" / "J1" / "expected").mkdir(parents=True)
+    (pack / "oracle.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (pack / "src" / "P1.cbl").write_text("PROGRAM", encoding="utf-8")
+    (pack / "jcl" / "J1.jcl").write_text("//J1 JOB", encoding="utf-8")
+    (pack / "lucille.toml").write_text(
+        '[mock.copybook_aliases]\nLEAK = "${RUNNER_TOKEN}"\n', encoding="utf-8"
+    )
+
+    run_pack(pack, command=[sys.executable, str(spy_script)])
+    invocations = [
+        json.loads(line)
+        for line in records_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [inv["args"][0] for inv in invocations] == ["generate", "run", "job"]
+    for inv in invocations:
+        assert "--no-config" in inv["args"]
+        env_keys = set(inv["env"])
+        assert "RUNNER_TOKEN" not in env_keys
+        assert "LUCILLE_RUNNER_TOKEN" not in env_keys
+        assert "AWS_SECRET_ACCESS_KEY" not in env_keys
+
+
+# ---------------------------------------------------------------------------
+# Bug 2: Path traversal in FROM CSV "<path>"
+# ---------------------------------------------------------------------------
+
+_CSV_PROGRAM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CSVSEC.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-QTY PIC 9(3).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           CONTINUE.
+"""
+
+
+def test_from_csv_rejects_traversal_absolute_and_symlink_escape(tmp_path: Path) -> None:
+    outside = tmp_path / "secret.csv"
+    outside.write_text("WS-QTY\n1\n", encoding="utf-8")
+    cut_dir = tmp_path / "suite"
+    cut_dir.mkdir()
+    link = cut_dir / "escape.csv"
+    link.symlink_to(outside)
+
+    ast = parse(_CSV_PROGRAM, recovery=FAIL_FAST).ast
+    for path_expr in ("../secret.csv", str(outside), "escape.csv"):
+        suite = parse_cut(
+            'TESTSUITE "s"\nTESTCASE "c"\n'
+            '    MOCK CALL "X" ROWS\n'
+            f'        FROM CSV "{path_expr}"\n'
+            "        TERMINAL ( WS-QTY = 0 )\n"
+            "    END-MOCK\n    PERFORM MAIN-PARA\n"
+        )
+        problems = resolve_csv_rows(suite, cut_dir, ast)
+        assert len(problems) == 1
+        assert "CSV_ROWS_INVALID" in problems[0]
+        assert "escapes test directory" in problems[0]
+
+
+# ---------------------------------------------------------------------------
+# Bug 3: Path traversal in USE REAL CALL "X" FROM "<path>"
+# ---------------------------------------------------------------------------
+
+
+def test_use_real_call_rejects_traversal_and_absolute_paths(tmp_path: Path) -> None:
+    outside = tmp_path / "OUTSIDE.cbl"
+    outside.write_text("       IDENTIFICATION DIVISION.\n", encoding="utf-8")
+    suite_dir = tmp_path / "suite"
+    suite_dir.mkdir()
+    cut_path = suite_dir / "MAIN.cut"
+
+    for bad in ("../OUTSIDE.cbl", str(outside)):
+        suite = parse_cut(
+            f'TESTSUITE "s"\nTESTCASE "c"\n'
+            f'    USE REAL CALL "OUTSIDE" FROM "{bad}"\n'
+            "    PERFORM MAIN-PARA\n"
+        )
+        specs, reasons = collect_real_specs(suite, cut_path)
+        assert specs == []
+        assert [r.code for r in reasons] == ["REAL_SOURCE_OUTSIDE_ROOT"]
+
+
+def test_use_real_call_allows_sibling_src_but_blocks_escape_outside_project(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "OUTSIDE.cbl"
+    outside.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. OUTSIDE.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       P.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    project = tmp_path / "proj"
+    (project / "src").mkdir(parents=True)
+    (project / "tests").mkdir(parents=True)
+    main_cbl = project / "src" / "MAINP.cbl"
+    main_cbl.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. MAINP.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        '           CALL "SUBP"\n'
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    (project / "src" / "SUBP.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. SUBP.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       SUB-PARA.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    ok_cut = project / "tests" / "MAINP.cut"
+    ok_cut.write_text(
+        'TESTSUITE "s"\nTESTCASE "c"\n'
+        '    USE REAL CALL "SUBP" FROM "../src/SUBP.cbl"\n'
+        "    PERFORM MAIN-PARA\n",
+        encoding="utf-8",
+    )
+    checked_ok = run_static_checks(main_cbl, ok_cut, None)
+    assert checked_ok.problems == []
+
+    bad_cut = project / "tests" / "BAD.cut"
+    bad_cut.write_text(
+        'TESTSUITE "s"\nTESTCASE "c"\n'
+        '    USE REAL CALL "OUTSIDE" FROM "../../OUTSIDE.cbl"\n'
+        "    PERFORM MAIN-PARA\n",
+        encoding="utf-8",
+    )
+    checked_bad = run_static_checks(main_cbl, bad_cut, None)
+    assert any("REAL_SOURCE_OUTSIDE_ROOT" in p for p in checked_bad.problems)
+
+
+# ---------------------------------------------------------------------------
+# Bug 4: Zip bomb bypass via spoofed ZIP file_size
+# ---------------------------------------------------------------------------
+
+
+def test_extract_pack_aborts_zip_bomb_with_spoofed_file_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jobs, "MAX_PACK_BYTES", 4096)
+    payload = b"A" * 50_000
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("oracle.json", "{}")
+        zf.writestr("bomb.txt", payload)
+    raw = bytearray(buf.getvalue())
+    assert len(raw) < 4096
+
+    # 1. Spoofed central-directory/local file_size header is rejected cleanly.
+    real_size = struct.pack("<I", len(payload))
+    fake_size = struct.pack("<I", 10)
+    pos = 0
+    replaced = 0
+    while True:
+        idx = raw.find(real_size, pos)
+        if idx == -1:
+            break
+        raw[idx : idx + 4] = fake_size
+        pos = idx + 4
+        replaced += 1
+    assert replaced >= 2
+    with pytest.raises(JobPackError):
+        extract_pack(bytes(raw), tmp_path / "out1")
+
+    # 2. Even if ZipFile.infolist() reports a small file_size while archive.open()
+    #    streams > MAX_PACK_BYTES, extract_pack aborts immediately on byte count.
+    orig_infolist = zipfile.ZipFile.infolist
+
+    def lying_infolist(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = orig_infolist(self)
+        for info in infos:
+            info.file_size = 10
+        return infos
+
+    orig_open = zipfile.ZipFile.open
+
+    def full_stream_open(
+        self: zipfile.ZipFile, name: zipfile.ZipInfo | str, mode: str = "r"
+    ) -> io.BytesIO:
+        if isinstance(name, zipfile.ZipInfo) and name.filename == "bomb.txt":
+            return io.BytesIO(payload)
+        return orig_open(self, name, mode)  # type: ignore[return-value]
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", lying_infolist)
+    monkeypatch.setattr(zipfile.ZipFile, "open", full_stream_open)
+    with pytest.raises(JobPackError, match="size limit"):
+        extract_pack(buf.getvalue(), tmp_path / "out2")
+
+
+# ---------------------------------------------------------------------------
+# Bug 5: Predictable shared /tmp cache dir (CWE-377)
+# ---------------------------------------------------------------------------
+
+
+def test_copybook_staging_root_is_per_user_and_rejects_symlink_or_foreign_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if hasattr(os, "getuid"):
+        assert str(os.getuid()) in copybook_aliases._default_staging_root().name
+
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "demo.copy").write_text("       01 A PIC X.\n", encoding="utf-8")
+
+    fresh_root = tmp_path / "fresh-staging"
+    monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", fresh_root)
+    staged = copybook_aliases.stage_copybook_aliases([str(lib)])
+    assert staged is not None
+    if hasattr(os, "getuid"):
+        assert stat.S_IMODE(fresh_root.lstat().st_mode) == 0o700
+
+    # Symlink staging root must be refused.
+    real_dir = tmp_path / "real-target"
+    real_dir.mkdir()
+    symlink_root = tmp_path / "symlink-staging"
+    symlink_root.symlink_to(real_dir)
+    monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", symlink_root)
+    with pytest.raises(OSError, match="unsafe staging directory"):
+        copybook_aliases.stage_copybook_aliases([str(lib)])
+
+    # Foreign-owned staging root must be refused on POSIX.
+    if hasattr(os, "getuid"):
+        owned_root = tmp_path / "foreign-staging"
+        owned_root.mkdir()
+        monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", owned_root)
+        real_lstat = Path.lstat
+
+        def fake_lstat(self: Path) -> os.stat_result:
+            st = real_lstat(self)
+            if self == owned_root:
+                vals = list(st)
+                vals[stat.ST_UID] = os.getuid() + 1
+                return os.stat_result(vals)
+            return st
+
+        monkeypatch.setattr(Path, "lstat", fake_lstat)
+        with pytest.raises(OSError, match="not owned by current user"):
+            copybook_aliases.stage_copybook_aliases([str(lib)])
+
+
+# ---------------------------------------------------------------------------
+# Bug 6: sql_host_variables() extracts colons inside SQL string literals
+# ---------------------------------------------------------------------------
+
+
+def test_sql_host_variables_ignores_colons_inside_quoted_literals() -> None:
+    stmt = (
+        "EXEC SQL SELECT COL1 INTO :WS-OUT FROM ORDERS "
+        "WHERE CREATED_AT = '12:30:00' "
+        "AND NOTE = 'IT''S :NOT-A-VAR' "
+        'AND "COL:NAME" = :WS-KEY '
+        "AND STATUS = :GRP.STAT END-EXEC"
+    )
+    assert sql_host_variables(stmt) == ["WS-KEY", "STAT OF GRP"]
+
+
+# ---------------------------------------------------------------------------
+# Bug 7: mark_recursive() corrupts AUTHOR. on COMMON / missing-period PROGRAM-ID
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected_first", "expected_second"),
+    [
+        (
+            ["       PROGRAM-ID. MYPROG IS COMMON.", "       AUTHOR. JANE."],
+            "       PROGRAM-ID. MYPROG IS COMMON RECURSIVE.",
+            "       AUTHOR. JANE.",
+        ),
+        (
+            ["       PROGRAM-ID. MYPROG IS COMMON PROGRAM.", "       AUTHOR. JANE."],
+            "       PROGRAM-ID. MYPROG IS COMMON RECURSIVE PROGRAM.",
+            "       AUTHOR. JANE.",
+        ),
+        (
+            ["       PROGRAM-ID. MYPROG", "       AUTHOR. JANE."],
+            "       PROGRAM-ID. MYPROG IS RECURSIVE",
+            "       AUTHOR. JANE.",
+        ),
+        (
+            ["       PROGRAM-ID.", "       AUTHOR. JANE."],
+            "       PROGRAM-ID.",
+            "       AUTHOR. JANE.",
+        ),
+        (
+            ["       PROGRAM-ID. MYPROG", "           IS INITIAL."],
+            "       PROGRAM-ID. MYPROG",
+            "           IS INITIAL.",
+        ),
+    ],
+)
+def test_mark_recursive_does_not_corrupt_following_author_paragraph(
+    lines: list[str], expected_first: str, expected_second: str
+) -> None:
+    marked = mark_recursive(lines)
+    assert marked == [expected_first, expected_second]
+
+
+# ---------------------------------------------------------------------------
+# Bug 8: _SiteDispatch._trace_lines() exceeds 512-byte limit & unescaped quotes
+# ---------------------------------------------------------------------------
+
+
+def test_trace_lines_splits_long_keys_and_escapes_embedded_quotes() -> None:
+    from lucille.mock.model import MockDirective, MockTestCase, MockTestSuite
+
+    long_key = 'SELECT "A" FROM T WHERE ' + ("X = 1 AND " * 60) + "Y = 2"
+    directive = MockDirective(category=MockCategory.SQL, key=long_key, body_lines=[])
+    suite = MockTestSuite(
+        name="s",
+        test_cases=[MockTestCase(name="c", mocks=[directive])],
+    )
+    site = BoundarySite(
+        category=MockCategory.SQL,
+        label="SQL",
+        keys=(long_key,),
+        match_text=long_key,
+        paragraph_name="MAIN-PARA",
+        line=10,
+        nested=False,
+        statement=SimpleNamespace(),
+    )
+    block = build_site_dispatch(site, suite, TallyRegistry(suite), trace=True)
+    trace_lines = [
+        line for line in block if "__LUCILLE__ MOCK:" in line or '    "' in line
+    ]
+    assert len(trace_lines) > 1
+    assert all(len(line.encode("utf-8")) < 512 for line in block)
+    assert any('""A""' in line for line in block)
+
+
+# ---------------------------------------------------------------------------
+# Bug 9: insert_case_staging() leaves stale INDEXED files when FROM omitted
+# ---------------------------------------------------------------------------
+
+
+def test_insert_case_staging_empties_indexed_file_when_from_is_omitted() -> None:
+    suite = parse_cut(
+        'TESTSUITE "IX"\n'
+        'TESTCASE "seeded"\n'
+        '    USE REAL FILE IX-FILE FROM "seed.dat"\n'
+        "    PERFORM MAIN-PARA\n"
+        'TESTCASE "empty"\n'
+        "    USE REAL FILE IX-FILE\n"
+        "    PERFORM MAIN-PARA\n"
+    )
+    instrumented = [
+        "       UT-TESTCASE-001.",
+        '           MOVE "001" TO UT-CURRENT-CASE',
+        "           PERFORM MAIN-PARA",
+        '           DISPLAY "__LUCILLE__ CASE 001 END".',
+        "       UT-TESTCASE-002.",
+        '           MOVE "002" TO UT-CURRENT-CASE',
+        "           PERFORM MAIN-PARA",
+        '           DISPLAY "__LUCILLE__ CASE 002 END".',
+    ]
+    indexed = {
+        "IX-FILE": IndexedFile(
+            file="IX-FILE", record_length=20, keys=(IndexedKey(0, 5),)
+        )
+    }
+    out = insert_case_staging(
+        instrumented,
+        suite,
+        {(1, "IX-FILE"): "ut-fixtures/001-IX-FILE"},
+        indexed=indexed,
+    )
+    case2_start = out.index("       UT-TESTCASE-002.")
+    case2_lines = out[case2_start:]
+    assert "           OPEN OUTPUT UT-IX1" in case2_lines
+    assert "           CLOSE UT-IX1" in case2_lines
+    assert not any("OPEN INPUT UT-IX1-SQ" in line for line in case2_lines)
+
+
+# ---------------------------------------------------------------------------
+# Bug 10: IDCAMS inline / continued IF ... THEN cmd ELSE cmd
+# ---------------------------------------------------------------------------
+
+
+class _FakeIdcamsCatalog:
+    def __init__(self, datasets: set[str]) -> None:
+        self.datasets = set(datasets)
+        self.vsam: dict[str, object] = {}
+        self.input_lrecl: int | None = None
+
+    def exists(self, dataset: str) -> bool:
+        return dataset in self.datasets
+
+    def names(self) -> list[str]:
+        return sorted(self.datasets)
+
+    def delete(self, dataset: str) -> None:
+        self.datasets.discard(dataset)
+
+    def read_records(self, dataset: str) -> list[bytes]:
+        return []
+
+    def store(self, dataset: str, records: list[bytes], cluster: object) -> None:
+        self.datasets.add(dataset)
+
+    def dd_records(self, ddname: str) -> tuple[str, list[bytes]]:
+        return ddname, []
+
+    def dd_exists(self, ddname: str) -> bool:
+        return False
+
+    def dd_write(self, ddname: str, records: list[bytes], replace: bool) -> str:
+        return ddname
+
+    def dd_dataset(self, ddname: str) -> str:
+        return ddname
+
+
+def test_idcams_inline_and_continued_if_then_else() -> None:
+    # Single-line IF ... THEN ... ELSE ...: THEN branch taken
+    cat1 = _FakeIdcamsCatalog({"MY.DS"})
+    rc1 = Idcams(cat1).run(  # type: ignore[arg-type]
+        [
+            "DELETE MISSING.DS",
+            "IF LASTCC = 8 THEN SET MAXCC = 0 ELSE SET MAXCC = 4",
+        ]
+    )
+    assert rc1 == 0
+
+    # Single-line IF ... THEN ... ELSE ...: ELSE branch taken
+    cat2 = _FakeIdcamsCatalog({"MY.DS"})
+    rc2 = Idcams(cat2).run(  # type: ignore[arg-type]
+        [
+            "DELETE MY.DS",
+            "IF LASTCC = 8 THEN SET MAXCC = 0 ELSE SET MAXCC = 4",
+        ]
+    )
+    assert rc2 == 4
+
+    # Dash-continued IF ... THEN DELETE ... ELSE SET ...
+    cat3 = _FakeIdcamsCatalog({"TARGET.DS"})
+    rc3 = Idcams(cat3).run(  # type: ignore[arg-type]
+        [
+            "SET LASTCC = 8",
+            "IF LASTCC = 8 THEN -",
+            "  DELETE TARGET.DS -",
+            "ELSE -",
+            "  SET MAXCC = 12",
+        ]
+    )
+    assert rc3 == 8
+    assert "TARGET.DS" not in cat3.datasets
+
+    # Dash-continued ELSE branch taken
+    cat4 = _FakeIdcamsCatalog({"TARGET.DS"})
+    rc4 = Idcams(cat4).run(  # type: ignore[arg-type]
+        [
+            "SET LASTCC = 0",
+            "IF LASTCC = 8 THEN -",
+            "  DELETE TARGET.DS -",
+            "ELSE -",
+            "  SET MAXCC = 4",
+        ]
+    )
+    assert rc4 == 4
+    assert "TARGET.DS" in cat4.datasets
+
+
+# ---------------------------------------------------------------------------
+# Bug 11: SORT with OUTREC omitting SORTOUT LRECL records OUTREC width
+# ---------------------------------------------------------------------------
+
+
+def _make_dd(
+    name: str,
+    dataset: str | None = None,
+    disposition: str | None = None,
+    *,
+    record_length: int | None = None,
+    instream_lines: list[str] | None = None,
+    concatenations: list[SimpleNamespace] | None = None,
+) -> SimpleNamespace:
+    dd = SimpleNamespace(
+        name=name,
+        dataset=dataset,
+        disposition=disposition,
+        is_dummy=False,
+        is_instream=instream_lines is not None,
+        instream_lines=instream_lines,
+        sysout=None,
+        record_length=record_length,
+        concatenations=concatenations or [],
+    )
+    dd.flatten = lambda: [dd, *dd.concatenations]
+    return dd
+
+
+def test_sort_outrec_without_sortout_lrecl_records_outrec_width(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    in_dd = _make_dd("SORTIN", "IN.DATA", "SHR", record_length=20)
+    out_dd = _make_dd("SORTOUT", "&&OUT", "(NEW,PASS)", record_length=None)
+    sysin_dd = _make_dd(
+        "SYSIN",
+        instream_lines=[
+            "  SORT FIELDS=(1,3,CH,A)",
+            "  OUTREC FIELDS=(1,5,C'!')",
+        ],
+    )
+    run._write_output(
+        "S0",
+        "OUT",
+        [_make_dd("OUT", "IN.DATA", "(NEW,CATLG)", record_length=20)],
+        b"BBB22".ljust(20) + b"AAA11".ljust(20),
+        line_sequential=False,
+        lrecl=20,
+    )
+    step = SimpleNamespace(dd_statements=[in_dd, out_dd, sysin_dd])
+    result = run._run_utility(
+        "S1",
+        "SORT",
+        step,
+        {"SORTIN": [in_dd], "SORTOUT": [out_dd], "SYSIN": [sysin_dd]},
+    )
+    assert result.status == "ran"
+    assert run.lrecls["&&OUT"] == 6
+    assert run.records_of("&&OUT") == [b"AAA11!", b"BBB22!"]
+
+
+# ---------------------------------------------------------------------------
+# Bug 12: Deleted &&TMP resurrection on NEW & concatenated DD disposition cleanup
+# ---------------------------------------------------------------------------
+
+
+def test_deleted_temp_does_not_resurrect_on_new_and_concatenated_dd_is_deleted(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run._write_output(
+        "S1",
+        "OUT",
+        [_make_dd("OUT", "&&TMP", "(NEW,PASS)")],
+        b"STALE\n",
+    )
+    del_step = SimpleNamespace(dd_statements=[_make_dd("IN", "&&TMP", "(OLD,DELETE)")])
+    run._apply_dispositions(del_step, True)
+    assert not run.live("&&TMP")
+
+    # Recreating &&TMP with DISP=(NEW,PASS) via a step that writes nothing
+    # (e.g. IEFBR14) must not resurrect stale bytes.
+    new_step = SimpleNamespace(
+        program="IEFBR14",
+        dd_statements=[_make_dd("ALLOC", "&&TMP", "(NEW,PASS)")],
+    )
+    run._reset_recreated_datasets(new_step)
+    assert not run.live("&&TMP")
+
+    # Concatenated DDs must have their dispositions applied too.
+    run._write_output(
+        "S1",
+        "A",
+        [_make_dd("A", "A.DS", "(NEW,CATLG)")],
+        b"A\n",
+    )
+    run._write_output(
+        "S1",
+        "B",
+        [_make_dd("B", "B.DS", "(NEW,CATLG)")],
+        b"B\n",
+    )
+    concat = _make_dd(
+        "IN",
+        "A.DS",
+        "SHR",
+        concatenations=[_make_dd("", "B.DS", "(OLD,DELETE)")],
+    )
+    run._apply_dispositions(SimpleNamespace(dd_statements=[concat]), True)
+    assert run.live("A.DS")
+    assert not run.live("B.DS")
+
+
+# ---------------------------------------------------------------------------
+# Bug 13: _StepCatalog.read_records() / dd_dataset() on DEFINE PATH / AIX
+# ---------------------------------------------------------------------------
+
+
+def test_idcams_repro_reads_define_path_and_aix_without_keyerror(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    seed_dd = _make_dd("SEED", "SEED.SEQ", "SHR")
+    out_dd = _make_dd("OUTDD", "OUT.SEQ", "(NEW,CATLG)")
+    path_dd = _make_dd("PATHDD", "BASE.PATH", "SHR")
+    run._write_output(
+        "S0",
+        "SEED",
+        [seed_dd],
+        b"0001ALPHA ".ljust(10) + b"0002BETA  ".ljust(10),
+        line_sequential=False,
+        lrecl=10,
+    )
+    catalog = _StepCatalog(
+        run,
+        "S1",
+        {"SEED": [seed_dd], "OUTDD": [out_dd], "PATHDD": [path_dd]},
+    )
+    rc = Idcams(catalog).run(  # type: ignore[arg-type]
+        [
+            "DEFINE CLUSTER (NAME(BASE.KSDS) INDEXED KEYS(4 0) RECORDSIZE(10 10))",
+            "REPRO INFILE(SEED) OUTDATASET(BASE.KSDS)",
+            "DEFINE ALTERNATEINDEX (NAME(BASE.AIX) RELATE(BASE.KSDS))",
+            "DEFINE PATH (NAME(BASE.PATH) PATHENTRY(BASE.AIX))",
+            "REPRO INDATASET(BASE.PATH) OUTFILE(OUTDD)",
+        ]
+    )
+    assert rc == 0
+    assert run.records_of("OUT.SEQ") == [b"0001ALPHA ", b"0002BETA  "]
+    assert catalog.dd_dataset("PATHDD") == "BASE.KSDS"
+
+
+# ---------------------------------------------------------------------------
+# Bug 14: DFSORT utilities.py emulation fixes
+# ---------------------------------------------------------------------------
+
+
+def test_dfsort_ch_field_to_field_pads_shorter_field_with_blanks() -> None:
+    data = b"ABC ABC  \nABCXABC  \nABC ABCD \n"
+    stmts = control_statements(["  OPTION COPY", "  INCLUDE COND=(1,3,CH,EQ,5,5,CH)"])
+    # Row 1: "ABC" padded to "ABC  " == "ABC  " -> kept
+    # Row 2: bytes 1-3 are "ABC" (byte 4 'X' excluded), padded to "ABC  " == "ABC  " -> kept
+    # Row 3: "ABC  " != "ABCD " -> dropped
+    assert sort_data(data, stmts, 9) == b"ABC ABC  \nABCXABC  \n"
+
+
+def test_dfsort_option_copy_overrides_sort_fields() -> None:
+    data = b"CCC\nAAA\nBBB\n"
+    for lines in (
+        ["  SORT FIELDS=(1,3,CH,A)", "  OPTION COPY"],
+        ["  OPTION COPY", "  SORT FIELDS=(1,3,CH,A)"],
+    ):
+        assert sort_data(data, control_statements(lines), 3) == data
+
+
+def test_dfsort_accepts_fields_at_any_operand_position() -> None:
+    data = b"CCC\nAAA\nBBB\n"
+    stmts1 = control_statements(["  SORT EQUALS,FIELDS=(1,3,CH,A)"])
+    assert sort_data(data, stmts1, 3) == b"AAA\nBBB\nCCC\n"
+
+    stmts2 = control_statements(["  SORT SKIPREC=1,FIELDS=(1,3,CH,A)"])
+    assert sort_data(data, stmts2, 3) == b"AAA\nBBB\n"
+
+
+def test_dfsort_size_checked_against_input_count_before_include_filter() -> None:
+    data = b"CCC\nAAA\nBBB\n"
+    ok_stmts = control_statements(
+        [
+            "  SORT FIELDS=(1,3,CH,A),SIZE=3",
+            "  INCLUDE COND=(1,3,CH,EQ,C'AAA')",
+        ]
+    )
+    assert sort_data(data, ok_stmts, 3) == b"AAA\n"
+
+    bad_stmts = control_statements(
+        [
+            "  SORT FIELDS=(1,3,CH,A),SIZE=1",
+            "  INCLUDE COND=(1,3,CH,EQ,C'AAA')",
+        ]
+    )
+    with pytest.raises(SortTerminated) as caught:
+        sort_data(data, bad_stmts, 3)
+    assert caught.value.return_code == 16
+
+
+# ---------------------------------------------------------------------------
+# Bug 15: JCL COND= mid-list EVEN/ONLY and whitespace inside nested parens
+# ---------------------------------------------------------------------------
+
+
+def test_cond_parser_accepts_mid_list_even_only_and_inner_whitespace() -> None:
+    rcs = {"S1": 0, "S2": 0}
+    assert cond_bypasses("((4,LT,S1),EVEN,(8,LT,S2))", rcs, abended=True) is False
+    assert (
+        cond_bypasses("((4,LT,S1),EVEN,(8,LT,S2))", {"S1": 0, "S2": 12}, abended=True)
+        is True
+    )
+    assert cond_bypasses("((4,LT,S1),ONLY,(8,LT,S2))", rcs, abended=False) is True
+    assert cond_bypasses("((4,LT,S1),ONLY,(8,LT,S2))", rcs, abended=True) is False
+    assert cond_bypasses("( (4,LT,S1) , (8,LT,S2) )", rcs, abended=False) is False
+    assert cond_bypasses("( (4,LT,S1) , EVEN )", rcs, abended=True) is False
+
+    with pytest.raises(ConditionError):
+        cond_bypasses("((4,LT,S1),EVEN,ONLY)", rcs, abended=False)
+
+
+# ---------------------------------------------------------------------------
+# Bug 16: 64-bit pointer cast uses (unsigned long long)
+# ---------------------------------------------------------------------------
+
+
+def test_debug_pointer_casts_use_unsigned_long_long_for_high_64bit_addresses() -> None:
+    high_addr = 0xFFFF_1234_5678_9AB0
+
+    class _Session:
+        def __init__(self, responses: dict[str, object]) -> None:
+            self.responses = responses
+            self.sent: list[str] = []
+
+        def send(self, command: str) -> list[ResultRecord]:
+            self.sent.append(command)
+            assert "(long)" not in command
+            return [self.responses[command]]  # type: ignore[list-item]
+
+        def resolve_address(self, address: int) -> dict[str, str]:
+            assert address == high_addr
+            return {"file": "f.cbl", "fullname": "/work/f.cbl", "line": "5"}
+
+    # cob_field path
+    s1 = _Session(
+        {
+            "-data-evaluate-expression (int)(f_1).attr->type": ResultRecord(
+                "done", {"value": "17"}
+            ),
+            "-data-evaluate-expression (int)(f_1).attr->digits": ResultRecord(
+                "done", {"value": "4"}
+            ),
+            "-data-evaluate-expression (int)(f_1).attr->scale": ResultRecord(
+                "done", {"value": "0"}
+            ),
+            "-data-evaluate-expression (int)(f_1).attr->flags": ResultRecord(
+                "done", {"value": "2081"}
+            ),
+            "-data-evaluate-expression (f_1).size": ResultRecord(
+                "done", {"value": "2"}
+            ),
+            "-data-evaluate-expression (unsigned long long)(f_1).data": ResultRecord(
+                "done", {"value": str(high_addr)}
+            ),
+            "-data-evaluate-expression f_1": ResultRecord("done", {"value": "{...}"}),
+            f"-data-read-memory-bytes {high_addr} 2": ResultRecord(
+                "done", {"memory": [{"begin": "0x0", "contents": "0005"}]}
+            ),
+        }
+    )
+    val1 = read_variable(s1, "WS-N", "f_1")  # type: ignore[arg-type]
+    assert val1.decoded == "5"
+
+    # BufferLayout path
+    s2 = _Session(
+        {
+            "-data-evaluate-expression (int)(b_1).attr->type": ResultRecord(
+                "error", {"msg": "no attr"}
+            ),
+            "-data-evaluate-expression b_1": ResultRecord("done", {"value": '""'}),
+            "-data-evaluate-expression sizeof(b_1)": ResultRecord(
+                "done", {"value": "2"}
+            ),
+            "-data-evaluate-expression (unsigned long long)(b_1)": ResultRecord(
+                "done", {"value": str(high_addr)}
+            ),
+            f"-data-read-memory-bytes {high_addr} 2": ResultRecord(
+                "done", {"memory": [{"begin": "0x0", "contents": "0007"}]}
+            ),
+        }
+    )
+    layout = BufferLayout(type_code=17, digits=4, scale=0, flags=2081)
+    val2 = read_variable(s2, "WS-B", "b_1", layout=layout)  # type: ignore[arg-type]
+    assert val2.decoded == "7"
+
+    # call_stack path
+    s3 = _Session(
+        {
+            "-data-evaluate-expression frame_ptr-frame_stack": ResultRecord(
+                "done", {"value": "1"}
+            ),
+            "-data-evaluate-expression (unsigned long long)frame_stack[1].return_address_ptr": ResultRecord(
+                "done", {"value": str(high_addr)}
+            ),
+        }
+    )
+    line_map = SimpleNamespace(to_original=lambda n: n)
+    frames = synthesize_stack(
+        s3,  # type: ignore[arg-type]
+        line_map,  # type: ignore[arg-type]
+        build_generated_c_line_map(""),
+        SimpleNamespace(resolve=lambda _line: ("MAIN", None)),  # type: ignore[arg-type]
+        current_file="/work/f.cbl",
+        current_line=10,
+    )
+    assert len(frames) == 2
+
+
+# ---------------------------------------------------------------------------
+# Bug 17: Mutation ON SIZE ERROR deletion & _REL_INT decimal literal mutation
+# ---------------------------------------------------------------------------
+
+
+def test_mutation_skips_on_size_error_deletion_and_decimal_boundary_mutation() -> None:
+    source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. MUTFIX.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           ADD 1 TO WS-X ON SIZE ERROR MOVE 9 TO WS-ERR.
+           ADD 1 TO WS-X ON SIZE ERROR
+               MOVE 9 TO WS-ERR
+           END-ADD
+           COMPUTE WS-X = WS-A / WS-B NOT ON SIZE ERROR MOVE 0 TO WS-E.
+           ADD 1 TO WS-X ON OVERFLOW MOVE 9 TO WS-ERR.
+           IF WS-RATE > 0.05
+               MOVE 1 TO WS-FLAG
+           END-IF
+           IF WS-AMT <= 12.50
+               MOVE 2 TO WS-FLAG
+           END-IF
+           PERFORM WORK-PARA UNTIL WS-I > 4.
+           STOP RUN.
+""".splitlines()
+    mutants = generate_mutants(source)
+    deleted_lines = {m.line for m in mutants if m.operator == "stmt-delete"}
+    assert 5 not in deleted_lines
+    assert 6 not in deleted_lines
+    assert 9 not in deleted_lines
+    assert 10 not in deleted_lines
+
+    boundary_mutants = [m for m in mutants if m.operator == "boundary-literal"]
+    assert all(m.line not in (11, 14) for m in boundary_mutants)
+    assert any(
+        m.line == 17 and "UNTIL WS-I > 5." in m.mutated for m in boundary_mutants
+    )

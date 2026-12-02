@@ -178,6 +178,19 @@ class EntryDecl:
         #: a CALL of it gives it the ENTRY attribute from context (#48).
         self.param = False
 
+    def copy(self) -> "EntryDecl":
+        """Return an independent shallow copy of this declaration."""
+        clone = EntryDecl()
+        clone.entry = self.entry
+        clone.external = self.external
+        clone.external_name = self.external_name
+        clone.variable = self.variable
+        clone.builtin = self.builtin
+        clone.returns = self.returns
+        clone.init = list(self.init)
+        clone.param = self.param
+        return clone
+
 
 def scan_entry_declarations(
     tokens: list[Token], pos: int, *, include_data: bool = False
@@ -213,28 +226,42 @@ def scan_entry_declarations(
     return decls
 
 
-def _read_entry_item(
-    item: list[Token], decls: dict[str, EntryDecl], include_data: bool = False
-) -> None:
-    if not item:
-        return
-    names: list[str] = []
-    start = 1
-    if item[0].type == TokenType.IDENTIFIER:
-        names = [item[0].value.upper()]
-    elif item[0].type == TokenType.LPAREN:
-        # Factored: (A, B, C) attributes -- simple names only.
-        k = 1
-        while k < len(item) and item[k].type != TokenType.RPAREN:
-            if item[k].type == TokenType.IDENTIFIER:
-                names.append(item[k].value.upper())
-            elif item[k].type != TokenType.COMMA:
-                return
-            k += 1
-        start = k + 1
-    if not names:
-        return
-    decl = EntryDecl()
+_MAX_FACTORING_DEPTH = 16
+
+
+def _split_factored_group(
+    item: list[Token],
+) -> tuple[list[list[Token]], list[Token]] | None:
+    """Split ``(sub1, sub2, ...) outer_attrs`` into sub-items and outer tokens.
+
+    Returns ``None`` if the leading ``(`` has no matching ``)``.
+    """
+    sub_items: list[list[Token]] = []
+    current: list[Token] = []
+    depth = 0
+    for k, tok in enumerate(item):
+        if tok.type == TokenType.LPAREN:
+            depth += 1
+            if depth > 1:
+                current.append(tok)
+        elif tok.type == TokenType.RPAREN:
+            depth -= 1
+            if depth == 0:
+                if current:
+                    sub_items.append(current)
+                return sub_items, item[k + 1 :]
+            current.append(tok)
+        elif tok.type == TokenType.COMMA and depth == 1:
+            if current:
+                sub_items.append(current)
+            current = []
+        else:
+            current.append(tok)
+    return None
+
+
+def _apply_entry_attributes(item: list[Token], start: int, decl: EntryDecl) -> None:
+    """Apply top-level attributes from ``item[start:]`` onto *decl*."""
     depth = 0
     for k in range(start, len(item)):
         tok = item[k]
@@ -246,24 +273,55 @@ def _read_entry_item(
             continue
         if depth:
             continue
+        _apply_single_attribute(item, k, tok, decl)
+
+
+def _apply_single_attribute(
+    item: list[Token], k: int, tok: Token, decl: EntryDecl
+) -> None:
+    """Update *decl* for one top-level attribute token at ``item[k]``."""
+    if tok.type == TokenType.ENTRY:
+        decl.entry = True
+    elif tok.type == TokenType.RETURNS:
+        decl.returns = True
+    elif _is_external(tok):
+        decl.external = True
+        ext_name = _string_argument(item, k + 1)
+        if ext_name is not None:
+            decl.external_name = ext_name
+    elif tok.type == TokenType.IDENTIFIER:
         word = tok.value.upper()
-        if tok.type == TokenType.ENTRY:
-            decl.entry = True
-        elif tok.type == TokenType.RETURNS:
-            decl.returns = True
-        elif _is_external(tok):
-            decl.external = True
-            decl.external_name = _string_argument(item, k + 1)
-        elif tok.type == TokenType.IDENTIFIER:
-            if word in ("VARIABLE", "BASED"):
-                decl.variable = True
-            elif word == "BUILTIN":
-                decl.builtin = True
-            elif word in ("INIT", "INITIAL"):
-                decl.init = _names_argument(item, k + 1)
+        if word in ("VARIABLE", "BASED"):
+            decl.variable = True
+        elif word == "BUILTIN":
+            decl.builtin = True
+        elif word in ("INIT", "INITIAL"):
+            decl.init = _names_argument(item, k + 1)
+
+
+def _read_entry_item(
+    item: list[Token],
+    decls: dict[str, EntryDecl],
+    include_data: bool = False,
+    _depth: int = 0,
+) -> None:
+    if not item or _depth > _MAX_FACTORING_DEPTH:
+        return
+    if item[0].type == TokenType.LPAREN:
+        factored = _split_factored_group(item)
+        if factored is None:
+            return
+        sub_items, outer_attrs = factored
+        for sub in sub_items:
+            _read_entry_item(sub + outer_attrs, decls, include_data, _depth + 1)
+        return
+    if item[0].type != TokenType.IDENTIFIER:
+        return
+    name = item[0].value.upper()
+    decl = EntryDecl()
+    _apply_entry_attributes(item, 1, decl)
     if decl.entry or decl.builtin or include_data:
-        for name in names:
-            decls[name] = decl
+        decls[name] = decl
 
 
 def _names_argument(item: list[Token], k: int) -> list[str]:

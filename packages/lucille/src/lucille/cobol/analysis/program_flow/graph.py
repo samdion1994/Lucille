@@ -404,8 +404,6 @@ def _sequential_procedures(
                     raw_end = edge.thru_target or edge.target
                     last = position.get(section_ends.get(raw_end, raw_end))
                     reachable.add(edge.target)
-                    if edge.thru_target and edge.thru_target in position:
-                        reachable.add(edge.thru_target)
                     if last is not None and last >= start:
                         _walk_performed_range(
                             start,

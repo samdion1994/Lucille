@@ -170,19 +170,25 @@ class MapServer:
         meta = dict(graph.get("meta") or {})
         meta.pop("exported", None)
         meta["agent"] = self.engine
-        self.graph = graph
-        self.graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
-        self.ids = map_ids(graph)
-        self.page = render_page({**graph, "meta": meta}, self.settings())
-        self.mtime = file.stat().st_mtime
+        graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
+        ids = map_ids(graph)
+        page = render_page({**graph, "meta": meta}, self.settings())
+        mtime = file.stat().st_mtime
+        with self.lock:
+            self.graph = graph
+            self.graph_sha = graph_sha
+            self.ids = ids
+            self.page = page
+            self.mtime = mtime
 
     def reload_if_changed(self) -> bool:
         try:
             mtime = (self.out / "graph.json").stat().st_mtime
         except OSError:
             return False
-        if mtime == self.mtime:
-            return False
+        with self.lock:
+            if mtime == self.mtime:
+                return False
         try:
             self.load()
         except QueryError:
@@ -203,45 +209,49 @@ class MapServer:
         return value if isinstance(value, list) else []
 
     def flows(self, method: str, body: dict[str, Any]) -> dict[str, Any]:
-        flow = saved.as_dict(body.get("flow"))
-        flows = [
-            f
-            for f in self._saved(saved.CUSTOM_FLOWS, "flows")
-            if isinstance(f, dict)
-            and f.get("id") not in (body.get("id"), flow.get("id"))
-        ]
-        if (
-            method == "POST"
-            and isinstance(flow.get("id"), str)
-            and isinstance(flow.get("steps"), list)
-        ):
-            flows.append({**flow, "createdAt": _now()})
-        if method != "GET":
-            saved.write_json(self.out / saved.CUSTOM_FLOWS, {"flows": flows})
-        return {"flows": flows}
+        with self.lock:
+            flow = saved.as_dict(body.get("flow"))
+            flows = [
+                f
+                for f in self._saved(saved.CUSTOM_FLOWS, "flows")
+                if isinstance(f, dict)
+                and f.get("id") not in (body.get("id"), flow.get("id"))
+            ]
+            if (
+                method == "POST"
+                and isinstance(flow.get("id"), str)
+                and isinstance(flow.get("steps"), list)
+            ):
+                flows.append({**flow, "createdAt": _now()})
+            if method != "GET":
+                saved.write_json(self.out / saved.CUSTOM_FLOWS, {"flows": flows})
+            return {"flows": flows}
 
     def dismissed(self, method: str, body: dict[str, Any]) -> dict[str, Any] | None:
-        listed = self._saved(saved.DISMISSED, "dismissed")
-        if method == "GET":
+        with self.lock:
+            listed = self._saved(saved.DISMISSED, "dismissed")
+            if method == "GET":
+                return {"dismissed": listed}
+            if not isinstance(body.get("id"), str):
+                return None
+            listed = [
+                d for d in listed if isinstance(d, dict) and d.get("id") != body["id"]
+            ]
+            if method == "POST":
+                listed.append(_clean_dismissal(body))
+            saved.write_json(self.out / saved.DISMISSED, {"dismissed": listed})
             return {"dismissed": listed}
-        if not isinstance(body.get("id"), str):
-            return None
-        listed = [
-            d for d in listed if isinstance(d, dict) and d.get("id") != body["id"]
-        ]
-        if method == "POST":
-            listed.append(_clean_dismissal(body))
-        saved.write_json(self.out / saved.DISMISSED, {"dismissed": listed})
-        return {"dismissed": listed}
 
     def mockdata(self, body: dict[str, Any]) -> dict[str, Any]:
         """Records generated for one record of a dataset's layout: only the
         layouts on the map (program, FD and record) can be asked for."""
         program, fd = str(body.get("program") or ""), str(body.get("fd") or "")
+        with self.lock:
+            graph = self.graph
         layout = next(
             (
                 lay
-                for d in saved.as_list(self.graph.get("datasets"))
+                for d in saved.as_list(graph.get("datasets"))
                 if isinstance(d, dict)
                 for lay in saved.as_list(d.get("layouts"))
                 if isinstance(lay, dict)
@@ -280,8 +290,10 @@ class MapServer:
         """``dependencies`` or ``generate`` for a COBOL program on the map
         (``{"error": ...}`` when it cannot be done)."""
         run = mocks.dependencies if action == "dependencies" else mocks.generate
+        with self.lock:
+            graph = self.graph
         try:
-            return run(self.repo, self.graph, body)
+            return run(self.repo, graph, body)
         except mocks.MockError as exc:
             return {"error": str(exc)}
 
@@ -292,7 +304,9 @@ class MapServer:
             [str(x) for x in asked] if isinstance(asked, list) else list(EXPORT_DEFAULT)
         )
         on = [p for p in EXPORT_PARTS if p in include]
-        g = json.loads(json.dumps(self.graph))
+        with self.lock:
+            graph = self.graph
+        g = json.loads(json.dumps(graph))
         meta = {
             **g.get("meta", {}),
             "root": None,
@@ -327,17 +341,19 @@ class MapServer:
         assert self.agent is not None
         flow = body.get("mode") == "flow"
         question = str(body.get("question") or "")[:4000]
+        with self.lock:
+            graph, ids = self.graph, self.ids
         facts = ""
         if scan:
             try:
-                facts = prompt_block(scan, question, self.ids)[1]
+                facts = prompt_block(scan, question, ids)[1]
             except sqlite3.Error:
                 facts = ""
         if flow:
-            instructions = flow_instructions(self.graph, self.agent.query(), facts)
+            instructions = flow_instructions(graph, self.agent.query(), facts)
         else:
             instructions = ask_instructions(
-                self.graph, self.agent.query(), facts, str(body.get("audience") or "")
+                graph, self.agent.query(), facts, str(body.get("audience") or "")
             )
         session = body.get("session") if not flow else None
         return Ask(
@@ -362,6 +378,8 @@ class MapServer:
         follow-up, or saving is off)."""
         if self.cache is None or ask.session or self.agent is None:
             return None
+        with self.lock:
+            graph_sha = self.graph_sha
         return self.cache.key(
             {
                 "question": normalize(ask.question),
@@ -371,7 +389,7 @@ class MapServer:
                 "engine": self.engine,
                 "model": self.model,
                 "turns": self.agent.max_turns,
-                "map": self.graph_sha,
+                "map": graph_sha,
             }
         )
 
@@ -426,7 +444,8 @@ class MapServer:
             send("progress", {"text": "Using the saved answer to this question"})
             send("answer", {**hit, "saved": True})
             return
-        graph = self.graph
+        with self.lock:
+            graph = self.graph
 
         def checked(event: str, data: dict[str, Any]) -> bool:
             if event != "answer":
@@ -749,9 +768,9 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if not url.path.startswith("/api/"):
             if method == "GET" and url.path in ("/", "/index.html"):
-                self._send(
-                    200, self.server.map.page.encode(), "text/html; charset=utf-8"
-                )
+                with self.server.map.lock:
+                    page = self.server.map.page
+                self._send(200, page.encode(), "text/html; charset=utf-8")
             else:
                 self._refuse(404, b"not found", "text/plain")
             return
@@ -796,9 +815,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self) -> None:
         m = self.server.map
-        self._json(
-            {"tabs": len(m.tabs), "pid": os.getpid(), "root": str(m.repo.resolve())}
-        )
+        with m.lock:
+            tabs = len(m.tabs)
+        self._json({"tabs": tabs, "pid": os.getpid(), "root": str(m.repo.resolve())})
 
     def health(self) -> None:
         m = self.server.map

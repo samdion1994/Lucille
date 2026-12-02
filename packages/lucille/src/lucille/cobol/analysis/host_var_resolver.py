@@ -297,12 +297,15 @@ class HostVariableResolver:
         """The data item *upper* names, honouring ``:STRUCT.NAME`` qualifiers.
 
         ``:DCLEMP.SALARY`` is the SALARY under DCLEMP, not whichever SALARY
-        was declared first.
+        was declared first. When explicit qualifiers fail to match any
+        declaration, returns ``None`` rather than falling back to an unrelated
+        item.
         """
         if qualifiers:
             for item, ancestors in self._all_items.get(upper, []):
                 if all(q in ancestors for q in qualifiers):
                     return item
+            return None
         return self._symbol_table.get(upper)
 
     # ------------------------------------------------------------------
@@ -353,6 +356,20 @@ class HostVariableResolver:
     # Pass 3: resolve host variables in EXEC SQL statements
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _statement_qualifiers(sql_text: str) -> dict[str, list[list[str]]]:
+        """Collect all distinct qualifier lists per bare host variable name in
+        one SQL statement (preserving order and keeping unqualified uses)."""
+        by_name: dict[str, list[list[str]]] = {}
+        scrubbed = _strip_sql_literals_and_comments(sql_text)
+        for match in _QUALIFIED_HOST_VAR_RE.finditer(scrubbed):
+            bare = match.group(2).upper()
+            quals = [q.upper() for q in match.group(1).split(".") if q]
+            bucket = by_name.setdefault(bare, [])
+            if quals not in bucket:
+                bucket.append(quals)
+        return by_name
+
     def _resolve_host_vars(
         self, node: ASTNode, report: HostVarResolutionReport
     ) -> None:
@@ -360,18 +377,11 @@ class HostVariableResolver:
         if isinstance(node, ExecSQLStatement) and not isinstance(
             node, DeclareTableStatement
         ):
-            qualifiers: dict[str, list[str]] = {}
-            scrubbed = _strip_sql_literals_and_comments(node.sql_text or "")
-            for match in _QUALIFIED_HOST_VAR_RE.finditer(scrubbed):
-                if match.group(1):
-                    qualifiers.setdefault(
-                        match.group(2).upper(),
-                        [q.upper() for q in match.group(1).split(".") if q],
-                    )
+            qualifiers_by_name = self._statement_qualifiers(node.sql_text or "")
             for var_name in node.host_variables:
-                self._resolve_one(
-                    var_name, node, report, qualifiers.get(var_name.upper(), [])
-                )
+                quals_list = qualifiers_by_name.get(var_name.upper()) or [[]]
+                for quals in quals_list:
+                    self._resolve_one(var_name, node, report, quals)
 
         if hasattr(node, "children"):
             for child in node.children:
@@ -398,15 +408,14 @@ class HostVariableResolver:
         data_item = self._lookup_item(upper, qualifiers)
         key = upper
         taken = report.resolved.get(upper)
-        if (
-            qualifiers
-            and taken is not None
-            and data_item is not None
-            and taken.data_item is not data_item
+        if qualifiers and (
+            data_item is None
+            or (taken is not None and taken.data_item is not data_item)
         ):
-            # The bare name already stands for another item: this one gets
-            # its own entry, so ``:DCLEMP.CUST-NAME`` and
-            # ``:DCLCUST.CUST-NAME`` do not share one PICTURE (#863).
+            # The bare name already stands for another item (or this explicit
+            # qualifier failed to match any item): keep this qualified spelling
+            # distinct so ``:DCLEMP.CUST-NAME`` and ``:DCLCUST.CUST-NAME`` (or
+            # an unmatched qualifier) never collide (#863).
             key = ".".join([*qualifiers, upper])
 
         # Already resolved in a previous statement — just add the back-reference
@@ -417,8 +426,8 @@ class HostVariableResolver:
 
         db2_col = self._column_index.get(dclgen_name(upper))
 
-        if data_item is None and db2_col is None:
-            report.unresolved.add(upper)
+        if data_item is None and (qualifiers or db2_col is None):
+            report.unresolved.add(key)
             return
 
         # Build HostVariableInfo

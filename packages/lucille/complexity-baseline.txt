@@ -43,7 +43,6 @@ src/lucille/cobol/analysis/const_fold.py::ConstantFolder._fold 17
 src/lucille/cobol/analysis/const_fold.py::_apply_move_target 14
 src/lucille/cobol/analysis/const_fold.py::_decide 15
 src/lucille/cobol/analysis/const_fold.py::_dispatch_one 26
-src/lucille/cobol/analysis/const_fold.py::_eval_expr 14
 src/lucille/cobol/analysis/const_fold.py::_fold_divide 14
 src/lucille/cobol/analysis/const_fold.py::_link_redefines 14
 src/lucille/cobol/analysis/const_fold.py::_poison_written_names 19
@@ -96,15 +95,14 @@ src/lucille/cobol/analysis/lint.py::line_length_findings 18
 src/lucille/cobol/analysis/lint.py::source_column_offsets 13
 src/lucille/cobol/analysis/move_type_checker.py::_paren_groups 13
 src/lucille/cobol/analysis/move_type_checker.py::_split_arguments 14
-src/lucille/cobol/analysis/program_flow/graph.py::_sequential_procedures 16
+src/lucille/cobol/analysis/program_flow/graph.py::_sequential_procedures 15
 src/lucille/cobol/analysis/program_flow/models.py::FlowNode.to_dict 15
 src/lucille/cobol/analysis/program_flow/statement_text.py::summarize_statement 35
 src/lucille/cobol/analysis/program_signature.py::ProgramSignatureExtractor.analyze 15
 src/lucille/cobol/analysis/recursion_risk.py::_components 15
 src/lucille/cobol/analysis/sql_cics_lint.py::_apply_cics_handler 14
-src/lucille/cobol/analysis/sql_cics_lint.py::_scan_for_status 14
 src/lucille/cobol/analysis/unused_code.py::UnusedCodeAnalyzer.analyze 13
-src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._analyze 36
+src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._analyze 31
 src/lucille/cobol/analysis/unused_variables.py::UnusedVariableAnalyzer._collect_referenced_names 39
 src/lucille/cobol/analysis/unused_variables.py::_walk_expression_operands 13
 src/lucille/cobol/analysis/value_reach.py::_Pass._hop 13
@@ -138,7 +136,7 @@ src/lucille/cobol/cli/commands/source.py::_resolve_path 15
 src/lucille/cobol/cli/parse.py::run 15
 src/lucille/cobol/generators/data/compare.py::compare_records 17
 src/lucille/cobol/generators/data/editing.py::_edit_digits 18
-src/lucille/cobol/generators/data/editing.py::deedit_numeric 20
+src/lucille/cobol/generators/data/editing.py::deedit_numeric 18
 src/lucille/cobol/generators/data/encoding.py::encode_field 15
 src/lucille/cobol/generators/data/encoding.py::encoding_caveats 14
 src/lucille/cobol/generators/flowchart.py::DotFlowchartGenerator.generate 26
@@ -158,7 +156,6 @@ src/lucille/cobol/models/data_items.py::PictureClause._parse_pattern 27
 src/lucille/cobol/models/data_items.py::PictureClause._validate_pattern 13
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements 17
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements.<locals>.traverse 13
-src/lucille/cobol/models/sql_statements.py::DeclareTableStatement._parse_columns 14
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._determine_sql_type 19
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_cursor_info 14
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_tables 14
@@ -225,7 +222,7 @@ src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser.
 src/lucille/cobol/parsers/statements/xml_json_parser.py::XmlJsonStatementParser.parse 14
 src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer._read_operand 19
 src/lucille/cobol/preprocess/copy_statement_parser.py::CopyStatementLexer.tokenize_copy_statements 23
-src/lucille/cobol/preprocess/copy_statement_parser.py::apply_replacing_clauses 24
+src/lucille/cobol/preprocess/copy_statement_parser.py::apply_replacing_clauses 21
 src/lucille/cobol/preprocess/copybook_expander.py::_expand_source_recursive 41
 src/lucille/cobol/preprocess/path_resolver.py::find_copybook_file 14
 src/lucille/cobol/preprocess/replace_statement.py::_ReplaceScanner._parse_replace_at 13
@@ -293,12 +290,9 @@ src/lucille/mock/jobstream/idcams.py::Idcams._repro 14
 src/lucille/mock/jobstream/runner.py::JobRun._carry 13
 src/lucille/mock/jobstream/runner.py::JobRun._run 19
 src/lucille/mock/jobstream/runner.py::JobRun._run_cobol 16
-src/lucille/mock/jobstream/runner.py::JobRun._run_step 13
 src/lucille/mock/jobstream/runner.py::JobRun._run_stub 16
 src/lucille/mock/jobstream/runner.py::JobRun._step_files 15
 src/lucille/mock/jobstream/runner.py::step_suite 18
-src/lucille/mock/jobstream/utilities.py::outrec_plan 13
-src/lucille/mock/jobstream/utilities.py::sort_plan 14
 src/lucille/mock/mutation/operators.py::generate_mutants 14
 src/lucille/mock/mutation/report.py::format_console 17
 src/lucille/mock/mutation/runner.py::run_mutation 16
@@ -322,7 +316,6 @@ src/lucille/mock/splicer/injector.py::_call_using_literals 20
 src/lucille/mock/splicer/insertion.py::insert_driver_with_origins 17
 src/lucille/pl1/lexer.py::Lexer._next_token 13
 src/lucille/pl1/parsers/statements/_utils.py::collect_condition 13
-src/lucille/pl1/parsers/statements/declare_scanner.py::_read_entry_item 21
 src/lucille/workspace/agent/claims.py::_flows_to 15
 src/lucille/workspace/agent/claims.py::_storage_aliases 21
 src/lucille/workspace/agent/codebase_index.py::_absorb_other_languages 17

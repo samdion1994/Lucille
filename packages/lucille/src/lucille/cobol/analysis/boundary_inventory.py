@@ -1307,8 +1307,9 @@ class BoundaryInventoryAnalyzer:
         # (PCB reference, I/O area, SSAs) with no fixed role per position.
         record_names: list[str] = []
         for argument in statement.arguments:
-            display_name = self._resolve_display_name(argument, index)
-            if display_name:
+            operand = _dli_argument_operand(argument)
+            display_name = self._resolve_display_name(operand, index)
+            if display_name and display_name not in record_names:
                 record_names.append(display_name)
 
         text = f"{statement.ims_command} {statement.ims_text}".strip()
@@ -1405,6 +1406,20 @@ def _is_table_item(name: str, index: ProgramLayoutIndex) -> bool:
         )
 
     return any(walk(record, False) for record in index.records())
+
+
+def _dli_argument_operand(argument: str) -> str:
+    """Extract the data-name operand from an ``EXEC DLI`` argument such as
+    ``INTO(WS-IO)``, ``FROM(WS-IO)``, or ``SEGMENT((WS-SEG))``."""
+    text = argument.strip()
+    if "(" in text and text.endswith(")"):
+        keyword, _, rest = text.partition("(")
+        if keyword.strip():
+            value = rest[:-1].strip()
+            if value.startswith("(") and value.endswith(")"):
+                value = value[1:-1].strip()
+            return value
+    return text
 
 
 __all__ = [

@@ -502,21 +502,29 @@ class _Storage:
         )
         return [_Span(r, self.full(r), None) for r in roots], False
 
-    def _conditional_variable(self, name: str) -> _Field | None:
-        """The item a level-88 condition name *name* tests, when exactly one
-        tracked item owns that condition name. Testing or setting a
-        condition name reads or writes its conditional variable only."""
+    def _resolve_condition(self, name: str) -> tuple[Any, CobolDataItem] | None:
+        """The ``(condition, parent_item)`` pair for a level-88 condition name
+        (qualified or unqualified) when unambiguous, else None."""
         parts = [p.strip().upper() for p in _QUALIFIER_RE.split(name.strip())]
-        owners = []
-        for _cond, item in self.layout.conditions.get(parts[0], []):
+        if not parts:
+            return None
+        matches: list[tuple[Any, CobolDataItem]] = []
+        for cond, item in self.layout.conditions.get(parts[0], []):
             quals = parts[1:]
             if quals and quals[0] == (item.name or "").upper():
                 quals = quals[1:]  # ``COND OF VARIABLE``
             if self.layout._qualified_by(item, quals):
-                owners.append(item)
-        if len(owners) != 1:
+                matches.append((cond, item))
+        return matches[0] if len(matches) == 1 else None
+
+    def _conditional_variable(self, name: str) -> _Field | None:
+        """The item a level-88 condition name *name* tests, when exactly one
+        tracked item owns that condition name. Testing or setting a
+        condition name reads or writes its conditional variable only."""
+        match = self._resolve_condition(name)
+        if match is None:
             return None
-        field_ = self.layout.fields.get(id(owners[0]))
+        field_ = self.layout.fields.get(id(match[1]))
         if field_ is None or self.canon(field_.root) in self.untracked:
             return None
         return field_
@@ -1267,8 +1275,9 @@ class _Pass:
             self._put(state, target, True, keep=True)
             return
         refs = operand_refs(source)
-        if not refs:
-            self._put(state, target, False, keep=False)
+        if not refs or source.strip().upper() in _FIGURATIVE_FILL:
+            index = [r for r, inner in operand_refs(target) if inner]
+            self._put(state, target, self._depends(state, index), keep=False)
             self._remember(state, target, source)
             return
         names = [r for r, _ in refs]
@@ -1670,14 +1679,21 @@ class _Pass:
         kind = (stmt.set_type or "TO").upper()
         if kind in ("TRUE", "FALSE") or value.upper() in ("TRUE", "FALSE"):
             for target in stmt.targets:
-                found = self.storage.layout.conditions.get(target.upper(), [])
-                if len(found) == 1:
-                    cond, parent = found[0]
-                    name = parent.name or ""
-                    if name:
-                        self._put(state, name, self._ctl, keep=False)
-                        if kind == "TRUE" or value.upper() == "TRUE":
-                            self._remember_condition(state, name, cond)
+                base, groups = _ref_parts(target.strip())
+                match = self.storage._resolve_condition(base) if base else None
+                if match is None:
+                    continue
+                cond, parent = match
+                if self.storage._conditional_variable(base) is not None:
+                    self._put(state, target, self._ctl, keep=False)
+                elif parent.name:
+                    self._put(state, parent.name, self._ctl, keep=False)
+                if (
+                    (kind == "TRUE" or value.upper() == "TRUE")
+                    and not groups
+                    and parent.name
+                ):
+                    self._remember_condition(state, parent.name, cond)
             return
         names = [n for n, _ in operand_refs(value)]
         depends = self._depends(state, names)
@@ -2323,6 +2339,8 @@ def _literal_bytes(literal: str, f: _Field) -> str | None:
     upper = text.upper()
     fill = _FIGURATIVE_FILL.get(upper)
     if fill is not None:
+        if f.kind == _NUM and not fill.isdigit():
+            return None
         return fill * f.length
     quoted = _text_of_literal(text)
     if quoted is not None:

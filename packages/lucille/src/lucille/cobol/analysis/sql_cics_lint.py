@@ -99,7 +99,7 @@ Typical usage::
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -387,6 +387,8 @@ class _Block:
     #: ``id()`` of the statements written directly in the paragraph (not
     #: inside an IF/EVALUATE/AT END body), i.e. the ones that always run.
     unconditional: set[int] = field(default_factory=set)
+    #: Top-level statements of the paragraph, preserving branch structure.
+    root_statements: list[ASTNode] = field(default_factory=list)
 
 
 @dataclass
@@ -1008,22 +1010,34 @@ def _build_blocks(ast: CobolProgram) -> tuple[list[_Block], dict[str, list[int]]
     ]
     entities.sort(key=_line_of)
 
+    last_section: str | None = None
+
     def add_paragraph(paragraph: CobolParagraph, section: str | None) -> None:
+        nonlocal last_section
         name = (paragraph.paragraph_name or "").strip().upper()
         statements = list(_iter_statements(paragraph.statements))
         unconditional = {id(statement) for statement in paragraph.statements}
-        if not _is_real_paragraph_name(name) and blocks:
-            # A parser-synthesised fragment (statements written before the
-            # first paragraph header get one anonymous paragraph each).
-            # Merging keeps "the statements that follow it" honest.
+        if not _is_real_paragraph_name(name) and blocks and section == last_section:
+            # A parser-synthesised fragment within the same section (statements
+            # written before the first paragraph header get one anonymous
+            # paragraph each). Merging keeps "the statements that follow it"
+            # honest without absorbing a new section's leading statements.
             blocks[-1].statements.extend(statements)
             blocks[-1].unconditional |= unconditional
+            blocks[-1].root_statements.extend(paragraph.statements)
             return
         index = len(blocks)
+        block_name = name if _is_real_paragraph_name(name) else (section or name)
         blocks.append(
-            _Block(name=name, statements=statements, unconditional=unconditional)
+            _Block(
+                name=block_name,
+                statements=statements,
+                unconditional=unconditional,
+                root_statements=list(paragraph.statements),
+            )
         )
-        if name:
+        last_section = section
+        if _is_real_paragraph_name(name):
             by_name.setdefault(name, []).append(index)
         if section:
             by_name.setdefault(section, []).append(index)
@@ -1072,6 +1086,21 @@ def _iter_statements(nodes: Any) -> Iterator[ASTNode]:
     yield from walk(nodes)
 
 
+def _continuation_tails(
+    statements: Sequence[ASTNode], target: ASTNode
+) -> list[Sequence[ASTNode]] | None:
+    """Statement-list suffixes that execute after *target*, from the innermost
+    enclosing branch outward, skipping mutually exclusive sibling branches."""
+    for index, statement in enumerate(statements):
+        if statement is target:
+            return [statements[index + 1 :]]
+        for body in iter_clause_bodies(statement):
+            inner = _continuation_tails(body.statements, target)
+            if inner is not None:
+                return [*inner, statements[index + 1 :]]
+    return None
+
+
 def _status_checked(
     block_index: int,
     position: int,
@@ -1082,68 +1111,112 @@ def _status_checked(
 ) -> bool:
     """True when something after *position* looks at the SQL status.
 
-    "After" means later in the same paragraph, or anywhere in a paragraph
+    "After" means later in the same branch or enclosing continuation of the
+    paragraph (never a mutually exclusive ELSE/WHEN arm), or in a paragraph
     (or section) reached by a ``PERFORM`` written after it, or by an
-    unconditional single-target ``GO TO`` written directly in the paragraph
-    (#557). *cache* memoises
-    the per-statement scan, which is otherwise repeated once per SQL
-    statement in the same paragraph.
+    unconditional single-target ``GO TO`` written in the continuation (#557).
+    *cache* memoises the per-statement scan.
 
-    The search stops at the next executable ``EXEC SQL`` written directly
-    in a paragraph (one inside an IF body may not run): it resets the
-    SQLCA, so a check written after it tests *that* statement's outcome,
-    not this one's.
+    The search stops at the next executable ``EXEC SQL`` on the same path: it
+    resets the SQLCA, so a check written after it tests *that* statement's
+    outcome, not this one's.
     """
-    return (
-        _scan_for_status(block_index, position, blocks, by_name, cache, visited) is True
-    )
+    block = blocks[block_index]
+    if position < 0 or position >= len(block.statements):
+        return False
+    target = block.statements[position]
+    tails = _continuation_tails(block.root_statements, target)
+    if tails is None:
+        return False
+    seen = visited if visited is not None else set()
+    for tail in tails:
+        outcome = _scan_statements(tail, blocks, by_name, cache, seen)
+        if outcome is not None:
+            return outcome == "checked"
+    return False
 
 
-def _scan_for_status(
-    block_index: int,
-    position: int,
+def _scan_target_blocks(
+    indexes: list[int],
     blocks: list[_Block],
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
-    visited: set[int] | None = None,
-) -> bool | None:
-    """``True`` status checked, ``False`` SQLCA overwritten first, else ``None``."""
-    if visited is None:
-        visited = set()
-    block = blocks[block_index]
-    for statement in block.statements[position + 1 :]:
+    visited: set[int],
+) -> str | None:
+    for index in indexes:
+        if index in visited:
+            continue
+        visited.add(index)
+        outcome = _scan_statements(
+            blocks[index].root_statements, blocks, by_name, cache, visited
+        )
+        if outcome in ("checked", "overwritten"):
+            return outcome
+    return None
+
+
+def _scan_clause_bodies(
+    statement: ASTNode,
+    blocks: list[_Block],
+    by_name: dict[str, list[int]],
+    cache: dict[int, bool],
+    visited: set[int],
+) -> bool:
+    for body in iter_clause_bodies(statement):
+        outcome = _scan_statements(
+            body.statements, blocks, by_name, cache, visited, follow_goto=False
+        )
+        if outcome == "checked":
+            return True
+    return False
+
+
+def _scan_statements(
+    statements: Sequence[ASTNode],
+    blocks: list[_Block],
+    by_name: dict[str, list[int]],
+    cache: dict[int, bool],
+    visited: set[int],
+    *,
+    follow_goto: bool = True,
+) -> str | None:
+    """``"checked"`` status checked, ``"overwritten"`` SQLCA overwritten first,
+    ``"goto"`` unconditional GO TO ended this sequence, else ``None``."""
+    for statement in statements:
         checked = cache.get(id(statement))
         if checked is None:
             checked = _references_sql_status(statement)
             cache[id(statement)] = checked
         if checked:
-            return True
-        if id(statement) in block.unconditional and _resets_sqlca(statement):
-            return False
+            return "checked"
+        if _resets_sqlca(statement):
+            return "overwritten"
+        if _scan_clause_bodies(statement, blocks, by_name, cache, visited):
+            return "checked"
         if isinstance(statement, PerformStatement):
-            for index in _perform_block_indexes(statement, by_name):
-                if index in visited:
-                    continue
-                visited.add(index)
-                found = _scan_for_status(index, -1, blocks, by_name, cache, visited)
-                if found is not None:
-                    return found
-        elif id(statement) in block.unconditional and isinstance(
-            statement, GoStatement
-        ):
+            outcome = _scan_target_blocks(
+                _perform_block_indexes(statement, by_name),
+                blocks,
+                by_name,
+                cache,
+                visited,
+            )
+            if outcome is not None:
+                return outcome
+        elif follow_goto and isinstance(statement, GoStatement):
             # An unconditional single-target ``GO TO para`` hands control to
             # that paragraph (or section) for good: the check there is this
             # statement's check (#557). ``GO TO ... DEPENDING ON`` and an
             # ALTERable ``GO TO.`` are not followed (conservative). Either
-            # way nothing after a GO TO in this paragraph runs.
-            for index in _go_to_block_indexes(statement, by_name):
-                if index in visited:
-                    continue
-                visited.add(index)
-                found = _scan_for_status(index, -1, blocks, by_name, cache, visited)
-                if found is not None:
-                    return found
-            return None
+            # way nothing after a GO TO in this sequence runs.
+            outcome = _scan_target_blocks(
+                _go_to_block_indexes(statement, by_name),
+                blocks,
+                by_name,
+                cache,
+                visited,
+            )
+            return outcome if outcome is not None else "goto"
     return None
 
 
@@ -1201,8 +1274,27 @@ def _references_sql_status(node: ASTNode) -> bool:
     return bool(_words_of(node) & _SQL_STATUS_WORDS)
 
 
-def _words_of(node: Any, seen: set[int] | None = None) -> set[str]:
-    """Every identifier-shaped word in *node*'s own attributes.
+_QUOTED_LITERAL_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+
+
+def _dict_words(node: dict[Any, Any], seen: set[int]) -> set[str]:
+    if node.get("quoted"):
+        return set()
+    words: set[str] = set()
+    for key, item in node.items():
+        if key == "start" and node.get("start_quoted"):
+            continue
+        if key == "end" and node.get("end_quoted"):
+            continue
+        words |= _words_of(item, seen, _root=False)
+    return words
+
+
+def _words_of(
+    node: Any, seen: set[int] | None = None, *, _root: bool = True
+) -> set[str]:
+    """Every identifier-shaped word in *node*'s own attributes (excluding
+    nested statements and quoted string literals).
 
     Deliberately generic: statements keep their operands in differently named
     attributes (``source``, ``targets``, ``left_operand``, ``expression``,
@@ -1213,26 +1305,28 @@ def _words_of(node: Any, seen: set[int] | None = None) -> set[str]:
         seen = set()
     if id(node) in seen:
         return set()
+    if not _root and isinstance(node, CobolStatement):
+        return set()
     seen.add(id(node))
 
-    words: set[str] = set()
     if isinstance(node, str):
-        return {part.upper() for part in re.split(r"[^A-Za-z0-9_-]+", node) if part}
+        scrubbed = _QUOTED_LITERAL_RE.sub(" ", node)
+        return {part.upper() for part in re.split(r"[^A-Za-z0-9_-]+", scrubbed) if part}
     if isinstance(node, (list, tuple, set)):
+        words: set[str] = set()
         for item in node:
-            words |= _words_of(item, seen)
+            words |= _words_of(item, seen, _root=False)
         return words
     if isinstance(node, dict):
-        for item in node.values():
-            words |= _words_of(item, seen)
-        return words
+        return _dict_words(node, seen)
     attributes = getattr(node, "__dict__", None)
     if not attributes:
-        return words
+        return set()
+    words = set()
     for key, value in attributes.items():
         if key in ("parent", "_metadata", "_type_cache", "location"):
             continue
-        words |= _words_of(value, seen)
+        words |= _words_of(value, seen, _root=False)
     return words
 
 

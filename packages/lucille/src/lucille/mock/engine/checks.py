@@ -965,7 +965,12 @@ class _StaticChecks:
         # mock of this one, and its body names that program's data.
         if any(d.is_real for case in self.all_cases for d in case.mocks):
             self.suite = _check_real_programs(
-                self.out, self.suite, self.surface, self.cut_path, self.copybook_paths
+                self.out,
+                self.suite,
+                self.surface,
+                self.cut_path,
+                self.copybook_paths,
+                source_path=self.source_path,
             )
         # 7b. Every data-name the .cut writes into the driver must exist in
         # the program, or cobc rejects it at a line of a deleted sandbox copy
@@ -1319,12 +1324,32 @@ def _run_static_checks(
     return run.out
 
 
+def _real_program_roots(source_path: Path | None, cut_path: Path) -> tuple[Path, ...]:
+    """Containment roots for `USE REAL CALL ... FROM`: the project directory
+    spanning `source_path` and `cut_path` when they share a non-root ancestor,
+    else their own parent directories."""
+    import os
+
+    cut_dir = cut_path.parent.resolve()
+    if source_path is None:
+        return (cut_dir,)
+    src_dir = source_path.parent.resolve()
+    try:
+        common = Path(os.path.commonpath([cut_dir, src_dir]))
+    except ValueError:
+        return (cut_dir, src_dir)
+    if common == common.parent:
+        return (cut_dir, src_dir)
+    return (common,)
+
+
 def _check_real_programs(
     out: StaticCheckResult,
     suite: MockTestSuite,
     surface: MockSurface,
     cut_path: Path,
     copybook_paths: list[str] | None,
+    source_path: Path | None = None,
 ) -> MockTestSuite:
     """Step 7a of `_run_static_checks`: prepare and gate every real program
     (problems and warnings go to `out`), and return the suite as the entry
@@ -1351,7 +1376,9 @@ def _check_real_programs(
                     f"    {line}" for line in r.suggested_fix.splitlines()
                 )
 
-    specs, spec_reasons = collect_real_specs(suite, cut_path)
+    specs, spec_reasons = collect_real_specs(
+        suite, cut_path, allowed_roots=_real_program_roots(source_path, cut_path)
+    )
     refuse(spec_reasons)
     elsewhere: set[int] = set()
     for spec in specs:

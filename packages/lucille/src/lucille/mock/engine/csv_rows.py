@@ -457,12 +457,20 @@ def _directive_rows(
     floats: dict[str, str] | None = None,
 ) -> None:
     """Read each of `directive.csv_rows` into `directive.rows` in place."""
+    from lucille.core.paths import is_within_directory
+
+    anchor = base.resolve()
     # Last line first, so earlier insertions never shift a later position;
     # two CSV lines at one position then still land in written order.
     for source in reversed(directive.csv_rows):
         where = f".cut line {source.line}: MOCK {directive.describe()}: FROM CSV {source.path!r}"
         try:
-            header, rows = read_csv_rows(base / source.path, not source.positional)
+            candidate = base / source.path
+            if Path(source.path).is_absolute() or not is_within_directory(
+                candidate, anchor
+            ):
+                raise CsvRowsError(f"path escapes test directory {anchor}")
+            header, rows = read_csv_rows(candidate, not source.positional)
             field_pictures = pictures
             field_floats = floats or {}
             if source.positional:

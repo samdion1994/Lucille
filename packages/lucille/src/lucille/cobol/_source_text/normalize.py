@@ -1242,15 +1242,18 @@ class _FixedFormatNormalizer:
             # alphanumeric literal currently open. Per COBOL fixed-format
             # rules the first non-blank character of the continuation line
             # is the successor of the last non-blank character of the
-            # continued line, with NO intervening space. This is how a
-            # numeric literal (or a word) split mid-token across lines
-            # rejoins — e.g. '-999.777' written one character per line.
-            # Strip both ends so the chunk butts directly onto the buffer
-            # instead of injecting a space that would break the token.
-            stripped = text_slice.strip()
-            self.parts.append(stripped)
+            # continued line, with NO intervening space when continuing a
+            # split token (e.g. '-999.777' written one character per line).
+            # When the continuation opens a new literal (or follows a closed
+            # literal), keep a separating space so tokens are not glued, and
+            # preserve trailing spaces up to column 72 if the literal stays
+            # open for a subsequent continuation line.
             if self.merge:
-                self.update_quote_state(stripped)
+                self.update_quote_state(lead)
+            chunk = lead if (self.merge and self.pending_literal) else lead.rstrip()
+            if _needs_continuation_space(self.parts, chunk):
+                chunk = " " + chunk
+            self.parts.append(chunk)
 
     def _resume_literal(self, text_slice: str) -> None:
         chunk = text_slice.lstrip()
@@ -1304,6 +1307,24 @@ class _FixedFormatNormalizer:
         # Either branch above always appends to `parts` (even an empty
         # string), so this physical line has real content pending flush.
         self.has_line = True
+
+
+_TYPED_LITERAL_START_RE = re.compile(r"^(?:[NXUBGZ]|[NUB]X)['\"]", re.IGNORECASE)
+
+
+def _needs_continuation_space(parts: list[str], chunk: str) -> bool:
+    """True when *chunk* on a non-literal continuation line starts a new token
+    that must not be glued onto the previous line's last token."""
+    if not chunk or not parts:
+        return False
+    prev = parts[-1]
+    if not prev or prev[-1].isspace():
+        return False
+    return (
+        chunk[0] in ("'", '"')
+        or prev[-1] in ("'", '"')
+        or _TYPED_LITERAL_START_RE.match(chunk) is not None
+    )
 
 
 def _first_literal_quote(text: str) -> int | None:

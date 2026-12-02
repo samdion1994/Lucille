@@ -700,6 +700,17 @@ class _Piece:
     exact: bool
 
 
+def _clamp_piece(piece: _Piece, start: int, span: int) -> _Piece:
+    """Shift *piece* relative to *start* and clamp it to ``[0, span)``,
+    clearing ``exact`` when only a slice of the field falls inside the span."""
+    lo = piece.rel - start
+    hi = lo + piece.length
+    c_lo = max(lo, 0)
+    c_hi = min(hi, span)
+    exact = piece.exact and c_lo == lo and c_hi == hi
+    return replace(piece, rel=c_lo, length=c_hi - c_lo, exact=exact)
+
+
 @dataclass
 class _Context:
     paragraph: str | None
@@ -1554,15 +1565,17 @@ class FieldFlowAnalyzer:
                 for t in t_reach:
                     self._edge(s.node, t.node, kind, ctx, statement, False, windows)
             return
-        # Both sides relative to the start of the bytes actually moved.
+        # Both sides relative to the start of the bytes actually moved, clamped
+        # to [0, span) so a partial reference-modified read/write is never
+        # marked exact.
         moved_s = [
-            replace(p, rel=p.rel - s_start)
+            _clamp_piece(p, s_start, span)
             for p in sources
             if p.rel + p.length > s_start and p.rel < s_start + span
         ]
         moved_t = sorted(
             (
-                replace(p, rel=p.rel - t_start)
+                _clamp_piece(p, t_start, span)
                 for p in targets
                 if p.rel + p.length > t_start and p.rel < t_start + span
             ),

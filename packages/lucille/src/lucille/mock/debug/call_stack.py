@@ -213,7 +213,10 @@ def synthesize_stack(
         # (audit finding F14).
         try:
             address = int(
-                evaluate(session, f"(long)frame_stack[{i}].return_address_ptr")
+                evaluate(
+                    session,
+                    f"(unsigned long long)frame_stack[{i}].return_address_ptr",
+                )
             )
             location = session.resolve_address(address)
         except GdbCommandError:
