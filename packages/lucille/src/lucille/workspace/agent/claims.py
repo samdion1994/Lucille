@@ -332,27 +332,9 @@ def _file_records(unit: Any) -> dict[str, str]:
     return records
 
 
-def _storage_aliases(tools: CobolTools, claim: dict[str, Any]) -> _Storage:
-    """Field O's storage (see :class:`_Storage`)."""
-    from .envelope import Response
-    from .tools.structure import _layout_for, _layout_index
-
-    wanted = _norm(claim.get("object")).replace(" IN ", " OF ")
-    try:
-        parsed = tools.workspace.program(claim["file"])
-        unit = parsed.unit(claim.get("program"), Response())
-    except ToolError:
-        return _Storage()
-    layout = _layout_index(unit, Response())
-    items = [i for key, rows in layout.items() if not key.startswith(" ") for i in rows]
-    field = _layout_for(wanted.split(" OF ")[0], wanted, layout)
-    if field is None or field.get("offset_ambiguous"):
-        return _Storage(unit=unit, parsed=parsed)
-    by_qname = {str(i["qualified_name"]): i for i in items}
-
-    def root(item: dict[str, Any]) -> str:
-        return str(item["qualified_name"]).split(".")[0]
-
+def _build_storage_areas(
+    items: list[dict[str, Any]], unit: Any
+) -> tuple[Callable[[str], str], dict[str, str]]:
     # 01 items that share storage through REDEFINES are one area.
     area: dict[str, str] = {}
 
@@ -385,31 +367,53 @@ def _storage_aliases(tools: CobolTools, claim: dict[str, Any]) -> _Storage:
                 area[mine] = theirs
         else:
             first_of[owner] = qname
+    return base, file_of_root
 
-    def in_table(item: dict[str, Any]) -> bool:
-        qname: str | None = str(item["qualified_name"])
-        while qname:
-            current = by_qname.get(qname)
-            if current is None:
-                return False
-            if current.get("occurs"):
-                return True
-            qname = current.get("parent_qualified_name")
-        return False
+
+def _in_occurs_table(item: dict[str, Any], by_qname: dict[str, dict[str, Any]]) -> bool:
+    qname: str | None = str(item["qualified_name"])
+    while qname:
+        current = by_qname.get(qname)
+        if current is None:
+            return False
+        if current.get("occurs"):
+            return True
+        qname = current.get("parent_qualified_name")
+    return False
+
+
+def _storage_aliases(tools: CobolTools, claim: dict[str, Any]) -> _Storage:
+    """Field O's storage (see :class:`_Storage`)."""
+    from .envelope import Response
+    from .tools.structure import _layout_for, _layout_index
+
+    wanted = _norm(claim.get("object")).replace(" IN ", " OF ")
+    try:
+        parsed = tools.workspace.program(claim["file"])
+        unit = parsed.unit(claim.get("program"), Response())
+    except ToolError:
+        return _Storage()
+    layout = _layout_index(unit, Response())
+    items = [i for key, rows in layout.items() if not key.startswith(" ") for i in rows]
+    field = _layout_for(wanted.split(" OF ")[0], wanted, layout)
+    if field is None or field.get("offset_ambiguous"):
+        return _Storage(unit=unit, parsed=parsed)
+    by_qname = {str(i["qualified_name"]): i for i in items}
+    base, file_of_root = _build_storage_areas(items, unit)
 
     f_name = str(field["qualified_name"])
     f_start = int(field["byte_offset"])
     f_end = f_start + int(field["byte_length"])
-    f_area = base(root(field))
+    f_area = base(f_name.split(".")[0])
+    field_in_table = _in_occurs_table(field, by_qname)
     name_counts: dict[str, int] = {}
     for item in items:
-        name_counts[str(item["name"]).upper()] = (
-            name_counts.get(str(item["name"]).upper(), 0) + 1
-        )
+        key = str(item["name"]).upper()
+        name_counts[key] = name_counts.get(key, 0) + 1
     aliases: list[tuple[str, bool]] = []
     for item in items:
         qname = str(item["qualified_name"])
-        if qname == f_name or base(root(item)) != f_area:
+        if qname == f_name or base(qname.split(".")[0]) != f_area:
             continue
         start = int(item["byte_offset"])
         end = start + int(item["byte_length"])
@@ -420,7 +424,7 @@ def _storage_aliases(tools: CobolTools, claim: dict[str, Any]) -> _Storage:
         exact = (
             covers
             and not item.get("offset_ambiguous")
-            and (ancestor or not (in_table(item) or in_table(field)))
+            and (ancestor or not (_in_occurs_table(item, by_qname) or field_in_table))
             and name_counts[str(item["name"]).upper()] == 1
         )
         aliases.append((str(item["name"]).upper(), exact))
@@ -610,6 +614,48 @@ def _sets_only_in(tools: CobolTools, claim: dict[str, Any]) -> _Verdict:
     )
 
 
+def _flow_node_names(node: str) -> set[str]:
+    # ``PROG:WS-X``, ``PROG:console:SYSOUT@0+7``, ``SCHEMA.TABLE.COL``:
+    # whole names only, never a substring (CUSTOMER-ID is not
+    # WS-CUSTOMER-ID).
+    node = _norm(node)
+    return {node, node.split(".")[-1], node.split(":")[-1].split("@")[0]}
+
+
+def _flow_hit_names(hit: dict[str, Any]) -> set[str]:
+    field = hit.get("field") or ""
+    found = _flow_node_names(field)
+    if hit.get("node_kind") == "item":
+        # ``WS010-DATE.WS010-AA``: the path from the record root. A group
+        # counts as reached when any item under it is -- a group MOVE
+        # reaches the group's children in the lineage, never the group
+        # node itself, so the claim used to be contradicted.
+        found |= set(_norm(field).split(":")[-1].split("."))
+    return found
+
+
+def _flow_path_names(hit: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
+    for step in hit.get("path") or []:
+        node = str(step).split(" (")[0]
+        found |= _flow_node_names(node) | _flow_node_names(node.split(":", 1)[-1])
+    return found
+
+
+def _flow_external_hit(answer: dict[str, Any], target: str) -> _Verdict | None:
+    if not target:
+        return None
+    for dataset in answer.get("datasets") or []:
+        # A GDG generation (BASE(+1)) counts for its base.
+        if target in {_norm(dataset), _norm(dataset).split("(")[0]}:
+            return CONFIRMED, f"the value reaches dataset {dataset}", []
+    for table in answer.get("tables") or []:
+        # SCHEMA.TABLE counts for TABLE.
+        if target in {_norm(table), _norm(table).split(".")[-1]}:
+            return CONFIRMED, f"the value reaches {table}", []
+    return None
+
+
 def _flows_to(tools: CobolTools, claim: dict[str, Any]) -> _Verdict:
     _need(claim, "subject", "object")
     target = _norm(claim["object"])
@@ -619,42 +665,11 @@ def _flows_to(tools: CobolTools, claim: dict[str, Any]) -> _Verdict:
     if not answer.get("found", True):
         raise ToolError(f"no field {_norm(claim['subject'])} in any report")
     hits = answer.get("hits") or []
-
-    def node_names(node: str) -> set[str]:
-        # ``PROG:WS-X``, ``PROG:console:SYSOUT@0+7``, ``SCHEMA.TABLE.COL``:
-        # whole names only, never a substring (CUSTOMER-ID is not
-        # WS-CUSTOMER-ID).
-        node = _norm(node)
-        return {node, node.split(".")[-1], node.split(":")[-1].split("@")[0]}
-
-    def names(hit: dict[str, Any]) -> set[str]:
-        field = hit.get("field") or ""
-        found = node_names(field)
-        if hit.get("node_kind") == "item":
-            # ``WS010-DATE.WS010-AA``: the path from the record root. A group
-            # counts as reached when any item under it is -- a group MOVE
-            # reaches the group's children in the lineage, never the group
-            # node itself, so the claim used to be contradicted.
-            found |= set(_norm(field).split(":")[-1].split("."))
-        return found
-
-    def path_names(hit: dict[str, Any]) -> set[str]:
-        found: set[str] = set()
-        for step in hit.get("path") or []:
-            node = str(step).split(" (")[0]
-            found |= node_names(node) | node_names(node.split(":", 1)[-1])
-        return found
-
-    matched = [h for h in hits if target in names(h)]
-    matched += [h for h in hits if h not in matched and target in path_names(h)]
-    for dataset in answer.get("datasets") or []:
-        # A GDG generation (BASE(+1)) counts for its base.
-        if target and target in {_norm(dataset), _norm(dataset).split("(")[0]}:
-            return CONFIRMED, f"the value reaches dataset {dataset}", []
-    for table in answer.get("tables") or []:
-        # SCHEMA.TABLE counts for TABLE.
-        if target and target in {_norm(table), _norm(table).split(".")[-1]}:
-            return CONFIRMED, f"the value reaches {table}", []
+    matched = [h for h in hits if target in _flow_hit_names(h)]
+    matched += [h for h in hits if h not in matched and target in _flow_path_names(h)]
+    external = _flow_external_hit(answer, target)
+    if external is not None:
+        return external
     if not matched:
         return (
             CONTRADICTED,

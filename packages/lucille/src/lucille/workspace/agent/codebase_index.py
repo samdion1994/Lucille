@@ -234,23 +234,9 @@ def _build_programs(workspace: Workspace) -> tuple[ProgramsIndex, dict[str, Stam
     return index, stamps
 
 
-def _absorb_other_languages(
-    workspace: Workspace, index: ProgramsIndex, stamps: dict[str, Stamp]
+def _absorb_language_units(
+    languages: Any, index: ProgramsIndex, stamps: dict[str, Stamp]
 ) -> None:
-    """The PL/I and assembler programs under the root, as units of the
-    index and edges of its call graph: a CALL from COBOL to an assembler
-    routine then reaches a program in the workspace, and the routine's own
-    CALLs count in ``calls`` / ``called_by`` and in the cycles."""
-    from lucille.cobol.api import (
-        CALL_KIND_CALL,
-        CALL_KIND_CICS_LINK,
-        CALL_KIND_CICS_XCTL,
-        CallEdge,
-    )
-
-    from .languages import languages_index
-
-    languages = languages_index(workspace)
     for source in languages.sources:
         stamps[source.path] = source.stamp
         index.files.append(source.display)
@@ -279,36 +265,37 @@ def _absorb_other_languages(
             site["language"] = source.language
             index.copy_sites.setdefault(include["member"], []).append(site)
 
-    graph = index.graph
-    declared = {
-        (u.graph_id or u.program_id).upper() for u in index.units if u.is_call_target
-    }
+
+def _other_language_entry_map(
+    units: list[UnitFacts], declared: set[str]
+) -> dict[str, str]:
     # A CALL to an assembler ENTRY name, a PL/I procedure's member name, ...
     # reaches that program: the same rule COBOL's ENTRY names follow (#521).
     by_entry: dict[str, str] = {}
-    for unit in index.units:
+    for unit in units:
         if unit.language == "COBOL":
             continue
         for entry in unit.entries:
             if entry not in declared:
                 by_entry.setdefault(entry, unit.program_id.upper())
-    edges = []
-    for edge in graph.call_edges:
-        owner = by_entry.get(edge.callee)
-        if owner is not None:
-            edge = CallEdge(
-                caller=edge.caller,
-                callee=owner,
-                is_dynamic=edge.is_dynamic,
-                resolved=edge.resolved,
-                kind=edge.kind,
-                entry=edge.callee,
-            )
-        edges.append(edge)
+    return by_entry
+
+
+def _other_language_call_edges(
+    index: ProgramsIndex, declared: set[str], by_entry: dict[str, str]
+) -> list[Any]:
+    from lucille.cobol.api import (
+        CALL_KIND_CALL,
+        CALL_KIND_CICS_LINK,
+        CALL_KIND_CICS_XCTL,
+        CallEdge,
+    )
+
     kinds = {
         "EXEC CICS LINK": CALL_KIND_CICS_LINK,
         "EXEC CICS XCTL": CALL_KIND_CICS_XCTL,
     }
+    edges: list[Any] = []
     for unit in index.units:
         if unit.language == "COBOL":
             continue
@@ -335,6 +322,41 @@ def _absorb_other_languages(
                         entry=target if owner and owner != target else None,
                     )
                 )
+    return edges
+
+
+def _absorb_other_languages(
+    workspace: Workspace, index: ProgramsIndex, stamps: dict[str, Stamp]
+) -> None:
+    """The PL/I and assembler programs under the root, as units of the
+    index and edges of its call graph: a CALL from COBOL to an assembler
+    routine then reaches a program in the workspace, and the routine's own
+    CALLs count in ``calls`` / ``called_by`` and in the cycles."""
+    from lucille.cobol.api import CallEdge
+
+    from .languages import languages_index
+
+    _absorb_language_units(languages_index(workspace), index, stamps)
+
+    graph = index.graph
+    declared = {
+        (u.graph_id or u.program_id).upper() for u in index.units if u.is_call_target
+    }
+    by_entry = _other_language_entry_map(index.units, declared)
+    edges = []
+    for edge in graph.call_edges:
+        owner = by_entry.get(edge.callee)
+        if owner is not None:
+            edge = CallEdge(
+                caller=edge.caller,
+                callee=owner,
+                is_dynamic=edge.is_dynamic,
+                resolved=edge.resolved,
+                kind=edge.kind,
+                entry=edge.callee,
+            )
+        edges.append(edge)
+    edges.extend(_other_language_call_edges(index, declared, by_entry))
     graph.call_edges = sorted(set(edges), key=CallEdge._sort_key)
 
 
@@ -545,6 +567,92 @@ def _debt(parsed: ParsedProgram, unit: CobolProgram, redundancy: Any) -> Any:
 CALL_CHAIN_DEPTH = 6
 
 
+def _resolve_call_hit(
+    workspace: Workspace,
+    index: ProgramsIndex,
+    other: dict[str, Any],
+    caller: str,
+    row: dict[str, Any],
+    target: str,
+    depth: int,
+    following: list[str],
+) -> dict[str, Any]:
+    hit: dict[str, Any] = {
+        "program": target,
+        "called_by": caller,
+        "via": row.get("via"),
+        "depth": depth,
+    }
+    sites = row.get("sites") or []
+    if sites and sites[0].get("location"):
+        where = sites[0]["location"]
+        hit["at"] = f"{where['file']}:{where['line']}"
+    if row.get("dynamic"):
+        hit["dynamic"] = True
+    units = [u for u in index.units_named(target) if not u.depth]
+    if units:
+        hit["language"] = units[0].language
+        hit["file"] = units[0].file
+        if len(units) > 1:
+            hit["also_in"] = [
+                {"file": u.file, "language": u.language} for u in units[1:]
+            ]
+        following.append(target)
+    elif target in other:
+        path, language = other[target][0]
+        hit["language"] = language
+        hit["file"] = workspace.display(path)
+        hit["analyzed"] = False
+    else:
+        hit["in_workspace"] = False
+    return hit
+
+
+def _expand_caller_calls(
+    workspace: Workspace,
+    index: ProgramsIndex,
+    other: dict[str, Any],
+    caller: str,
+    depth: int,
+    seen: set[str],
+    listed: dict[str, dict[str, Any]],
+    rows: list[dict[str, Any]],
+    notes: list[str],
+    following: list[str],
+) -> None:
+    for unit in index.units_named(caller):
+        if unit.depth:
+            continue
+        for row in unit.calls:
+            targets = (
+                [str(c).upper() for c in row.get("candidates") or []]
+                if row.get("dynamic")
+                else [str(row.get("program") or "").upper()]
+            )
+            if row.get("dynamic") and not row.get("candidates_complete"):
+                notes.append(
+                    f"{caller} ({unit.file}): {row.get('via')} "
+                    f"{row.get('program')} has targets that could not "
+                    "all be traced"
+                )
+            for target in targets:
+                if not target:
+                    continue
+                if target in seen:
+                    again = listed.get(target)
+                    if again is not None and caller != again["called_by"]:
+                        others = again.setdefault("also_called_by", [])
+                        if caller not in others:
+                            others.append(caller)
+                    continue
+                seen.add(target)
+                hit = _resolve_call_hit(
+                    workspace, index, other, caller, row, target, depth, following
+                )
+                listed[target] = hit
+                rows.append(hit)
+
+
 def call_chain(
     workspace: Workspace, program: str, max_depth: int = CALL_CHAIN_DEPTH
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -566,63 +674,18 @@ def call_chain(
     for depth in range(1, max_depth + 1):
         following: list[str] = []
         for caller in frontier:
-            for unit in index.units_named(caller):
-                if unit.depth:
-                    continue
-                for row in unit.calls:
-                    targets = (
-                        [str(c).upper() for c in row.get("candidates") or []]
-                        if row.get("dynamic")
-                        else [str(row.get("program") or "").upper()]
-                    )
-                    if row.get("dynamic") and not row.get("candidates_complete"):
-                        notes.append(
-                            f"{caller} ({unit.file}): {row.get('via')} "
-                            f"{row.get('program')} has targets that could not "
-                            "all be traced"
-                        )
-                    for target in targets:
-                        if not target:
-                            continue
-                        if target in seen:
-                            again = listed.get(target)
-                            if again is not None and caller != again["called_by"]:
-                                others = again.setdefault("also_called_by", [])
-                                if caller not in others:
-                                    others.append(caller)
-                            continue
-                        seen.add(target)
-                        hit: dict[str, Any] = {
-                            "program": target,
-                            "called_by": caller,
-                            "via": row.get("via"),
-                            "depth": depth,
-                        }
-                        sites = row.get("sites") or []
-                        if sites and sites[0].get("location"):
-                            where = sites[0]["location"]
-                            hit["at"] = f"{where['file']}:{where['line']}"
-                        listed[target] = hit
-                        if row.get("dynamic"):
-                            hit["dynamic"] = True
-                        units = [u for u in index.units_named(target) if not u.depth]
-                        if units:
-                            hit["language"] = units[0].language
-                            hit["file"] = units[0].file
-                            if len(units) > 1:
-                                hit["also_in"] = [
-                                    {"file": u.file, "language": u.language}
-                                    for u in units[1:]
-                                ]
-                            following.append(target)
-                        elif target in other:
-                            path, language = other[target][0]
-                            hit["language"] = language
-                            hit["file"] = workspace.display(path)
-                            hit["analyzed"] = False
-                        else:
-                            hit["in_workspace"] = False
-                        rows.append(hit)
+            _expand_caller_calls(
+                workspace,
+                index,
+                other,
+                caller,
+                depth,
+                seen,
+                listed,
+                rows,
+                notes,
+                following,
+            )
         if not following:
             break
         frontier = following

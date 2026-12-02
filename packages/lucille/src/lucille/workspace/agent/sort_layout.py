@@ -599,32 +599,81 @@ def _positions_note(control: SortControl) -> str | None:
     return None
 
 
+def _at_sort_input(
+    control: SortControl, fields: list[Field], start: int, length: int
+) -> str | None:
+    """A key or test position, read through INREC when there is one."""
+    if control.joined or control.inrec_unread:
+        return None
+    if control.inrec is None:
+        return fields_at(fields, start, length)
+    ranges = _through(control.inrec, start, length)
+    if ranges is None:
+        return "bytes INREC writes from a literal"
+    return "; ".join(
+        f"input {_span(lo, n)}: {fields_at(fields, lo, n)}" for lo, n in ranges
+    )
+
+
+def _map_sort_tests(control: SortControl, fields: list[Field]) -> list[dict[str, Any]]:
+    rows = []
+    for verb, start, length, op, value in control.tests:
+        if isinstance(value, str):
+            test = f"{op} {value}"
+        else:
+            other = None if control.joined else fields_at(fields, *value)
+            test = f"{op} bytes {_span(*value)}" + (f" ({other})" if other else "")
+        rows.append(
+            _present(
+                {
+                    "statement": verb,
+                    "positions": _span(start, length),
+                    "fields": None
+                    if control.joined
+                    else fields_at(fields, start, length),
+                    "test": test,
+                }
+            )
+        )
+    return rows
+
+
+def _map_reformat_layout(
+    name: str, segments: list[Segment], control: SortControl, fields: list[Field]
+) -> list[dict[str, Any]]:
+    inrec = control.inrec
+    joined = control.joined
+    layout = []
+    for seg in segments:
+        row: dict[str, Any] = {"positions": _span(seg.out_pos, seg.length)}
+        if seg.in_pos is None:
+            row["literal"] = seg.literal
+        elif name == "outrec" and (inrec is not None or control.inrec_unread):
+            row["from"] = _span(seg.in_pos, seg.length) + " of the INREC output"
+            ranges = (
+                None
+                if joined or inrec is None
+                else _through(inrec, seg.in_pos, seg.length)
+            )
+            if ranges is not None:
+                row["fields"] = "; ".join(
+                    f"input {_span(lo, n)}: {fields_at(fields, lo, n)}"
+                    for lo, n in ranges
+                )
+        else:
+            row["from"] = _span(seg.in_pos, seg.length)
+            if not joined:
+                row["fields"] = fields_at(fields, seg.in_pos, seg.length)
+        layout.append(row)
+    return layout
+
+
 def map_sort(
     control: SortControl, fields: list[Field], record_length: int
 ) -> dict[str, Any]:
     """*control* in field names of the input layout *fields*; in a JOINKEYS
     application, positions only, with ``positions_note`` saying why."""
     answer: dict[str, Any] = {}
-    inrec = control.inrec
-    joined = control.joined
-
-    def at_record(start: int, length: int) -> str | None:
-        """An input position (INCLUDE / OMIT run before INREC)."""
-        return None if joined else fields_at(fields, start, length)
-
-    def at_input(start: int, length: int) -> str | None:
-        """A key or test position, read through INREC when there is one."""
-        if joined or control.inrec_unread:
-            return None
-        if inrec is None:
-            return fields_at(fields, start, length)
-        ranges = _through(inrec, start, length)
-        if ranges is None:
-            return "bytes INREC writes from a literal"
-        return "; ".join(
-            f"input {_span(lo, n)}: {fields_at(fields, lo, n)}" for lo, n in ranges
-        )
-
     note = _positions_note(control)
     if note is not None:
         answer["positions_note"] = note
@@ -633,38 +682,21 @@ def map_sort(
             _present(
                 {
                     "positions": _span(start, length),
-                    "fields": at_input(start, length),
+                    "fields": _at_sort_input(control, fields, start, length),
                     "format": kind,
                     "order": {"A": "ascending", "D": "descending"}.get(order, order),
                 }
             )
             for start, length, kind, order in control.sort_keys
         ]
-        if inrec is not None and not joined:
+        if control.inrec is not None and not control.joined:
             answer["sort_keys_note"] = (
                 "positions are in the INREC output, mapped back to the input"
             )
     elif control.sort_verb:
         answer["sort"] = control.sort_verb
     if control.tests:
-        rows = []
-        for verb, start, length, op, value in control.tests:
-            if isinstance(value, str):
-                test = f"{op} {value}"
-            else:
-                other = at_record(*value)
-                test = f"{op} bytes {_span(*value)}" + (f" ({other})" if other else "")
-            rows.append(
-                _present(
-                    {
-                        "statement": verb,
-                        "positions": _span(start, length),
-                        "fields": at_record(start, length),
-                        "test": test,
-                    }
-                )
-            )
-        answer["record_tests"] = rows
+        answer["record_tests"] = _map_sort_tests(control, fields)
     if control.sum_none:
         answer["sum"] = (
             "FIELDS=NONE: of the records with equal sort keys only one is kept"
@@ -675,7 +707,7 @@ def map_sort(
             _present(
                 {
                     "positions": _span(start, length),
-                    "fields": at_input(start, length),
+                    "fields": _at_sort_input(control, fields, start, length),
                     "format": kind,
                 }
             )
@@ -684,34 +716,13 @@ def map_sort(
     for name, segments in (("inrec", control.inrec), ("outrec", control.outrec)):
         if segments is None:
             continue
-        layout = []
-        for seg in segments:
-            row: dict[str, Any] = {"positions": _span(seg.out_pos, seg.length)}
-            if seg.in_pos is None:
-                row["literal"] = seg.literal
-            elif name == "outrec" and (inrec is not None or control.inrec_unread):
-                row["from"] = _span(seg.in_pos, seg.length) + " of the INREC output"
-                ranges = (
-                    None
-                    if joined or inrec is None
-                    else _through(inrec, seg.in_pos, seg.length)
-                )
-                if ranges is not None:
-                    row["fields"] = "; ".join(
-                        f"input {_span(lo, n)}: {fields_at(fields, lo, n)}"
-                        for lo, n in ranges
-                    )
-            else:
-                row["from"] = _span(seg.in_pos, seg.length)
-                if not joined:
-                    row["fields"] = fields_at(fields, seg.in_pos, seg.length)
-            layout.append(row)
-        answer[f"{name}_layout"] = layout
-        last = max((s.out_pos + s.length - 1 for s in segments), default=0)
-        answer[f"{name}_length"] = last
+        answer[f"{name}_layout"] = _map_reformat_layout(name, segments, control, fields)
+        answer[f"{name}_length"] = max(
+            (s.out_pos + s.length - 1 for s in segments), default=0
+        )
     # The first reformat reads the input record: what it leaves out is lost.
     copied_from = control.inrec if control.inrec is not None else control.outrec
-    if copied_from is not None and not joined and not control.inrec_unread:
+    if copied_from is not None and not control.joined and not control.inrec_unread:
         answer["input_not_copied"] = [
             {"positions": _span(lo, n), "fields": fields_at(fields, lo, n)}
             for lo, n in _gaps(copied_from, record_length)

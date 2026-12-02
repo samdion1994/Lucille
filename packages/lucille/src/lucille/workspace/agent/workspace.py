@@ -1085,92 +1085,28 @@ class Workspace:
             )
         ]
 
-    def _parse(self, path: Path) -> ParsedProgram:
-        from lucille.cobol import DialectType, PreprocessingError
+    def _parse_source(
+        self,
+        source: str,
+        filename: str,
+        format_kwargs: dict[str, Any],
+        parse_kwargs: dict[str, Any],
+        caveats: list[Caveat],
+    ) -> Any:
+        from lucille.cobol import PreprocessingError
         from lucille.cobol.api import (
-            WRAPPER_HEAD_LINES,
-            ErrorRecoveryMode,
             parse_cobol,
             parse_cobol_with_expansion,
             preprocess_conditional_compilation,
-            source_column_offsets,
-            wrap_copybook_fragment,
+            with_system_copybooks,
         )
-        from lucille.core.isolated import oversize_reason
-        from lucille.core.lines import split_source_lines
 
-        oversize = oversize_reason(str(path), self.max_file_bytes)
-        if oversize is not None:
-            raise ToolError(f"{self.display(path)} {oversize}")
-        decode_warnings: list[str] = []
-        source = self.read_text(path, decode_warnings)
-        filename = str(path)
-        # A bare copybook (``record_layout`` on a .cpy) is parsed inside the
-        # same program skeleton gen-data uses, so it has records at all; its
-        # lines are mapped back below (#536).  Not a program file, though: a
-        # ``.cbl`` with no division header is a broken program, and wrapping
-        # it would list a made-up ``COPYBOOK-LAYOUT`` program in the
-        # codebase indexes instead of a file that failed to parse.
-        wrapped = (
-            None
-            if path.suffix.lower() in self._program_suffixes()
-            else wrap_copybook_fragment(source)
-        )
-        head_lines = fragment_lines = 0
-        if wrapped is not None:
-            fragment_lines = len(split_source_lines(source))
-            source = wrapped
-            head_lines = WRAPPER_HEAD_LINES
-        format_kwargs = self._format_kwargs()
-        parse_kwargs: dict[str, Any] = {
-            "dialect": DialectType.IBM_ENTERPRISE,
-            "error_recovery": ErrorRecoveryMode.COLLECT_ALL,
-            **format_kwargs,
-        }
         defines = _defined_symbols(self.config.define)
-        from lucille.cobol.api import with_system_copybooks
-
         copybook_paths = with_system_copybooks(list(self.config.copybook_path))
-        caveats: list[Caveat] = [
-            Caveat(
-                "incomplete-analysis",
-                warning,
-                "names or literals holding those bytes may be wrong",
-            )
-            for warning in decode_warnings
-        ]
-        if head_lines:
-            caveats.append(
-                Caveat(
-                    "incomplete-analysis",
-                    f"{self.display(path)} is a copybook, not a program: it was "
-                    "parsed inside a program skeleton (PROGRAM-ID "
-                    "COPYBOOK-LAYOUT, an empty PROCEDURE DIVISION)",
-                    "its record layouts and declarations are exact; anything "
-                    "about the program (its PROGRAM-ID, procedures, unused "
-                    "variables, health) describes the skeleton, not code that "
-                    "uses the copybook",
-                )
-            )
-
-        def parse_plain() -> Any:
-            text = source
-            if defines:
-                # Same order as the CLI without copybook paths: the directive
-                # pass runs first so the --define symbols are seen at all.
-                text = preprocess_conditional_compilation(
-                    source,
-                    defines,
-                    keep_source_format_directives=True,
-                    fixed_format=format_kwargs["preprocess_fixed"],
-                )
-            return parse_cobol(text, filename=filename, **parse_kwargs)
-
         with stdout_to_stderr():
-            result: Any = None
             if copybook_paths:
                 try:
-                    result = parse_cobol_with_expansion(
+                    return parse_cobol_with_expansion(
                         source,
                         filename=filename,
                         copybook_paths=copybook_paths,
@@ -1193,18 +1129,25 @@ class Workspace:
                             "unused and undeclared names are unreliable",
                         )
                     )
-            if result is None:
-                result = parse_plain()
+            text = source
+            if defines:
+                # Same order as the CLI without copybook paths: the directive
+                # pass runs first so the --define symbols are seen at all.
+                text = preprocess_conditional_compilation(
+                    source,
+                    defines,
+                    keep_source_format_directives=True,
+                    fixed_format=format_kwargs["preprocess_fixed"],
+                )
+            return parse_cobol(text, filename=filename, **parse_kwargs)
 
-        if result.ast is None:
-            errors = "; ".join(str(e) for e in result.errors[:3])
-            raise ToolError(f"{self.display(path)} could not be parsed: {errors}")
-        source_map = getattr(result, "expansion_source_map", None) or None
-        if head_lines:
-            caveats.extend(self._group_fragment(path, result.ast))
-            source_map = _unwrap_source_map(
-                source_map, filename, head_lines, fragment_lines
-            )
+    def _collect_parse_caveats(
+        self,
+        result: Any,
+        source_map: Any,
+        filename: str,
+        caveats: list[Caveat],
+    ) -> dict[str, str]:
         for warning in result.warnings or []:
             text = _cite_expanded_lines(str(warning), source_map, self.display)
             if "COPY" in text.upper() and "not expanded" in text:
@@ -1263,6 +1206,84 @@ class Workspace:
                     "statements around those errors were not analyzed",
                 )
             )
+        return degraded_names
+
+    def _parse(self, path: Path) -> ParsedProgram:
+        from lucille.cobol import DialectType
+        from lucille.cobol.api import (
+            WRAPPER_HEAD_LINES,
+            ErrorRecoveryMode,
+            source_column_offsets,
+            wrap_copybook_fragment,
+        )
+        from lucille.core.isolated import oversize_reason
+        from lucille.core.lines import split_source_lines
+
+        oversize = oversize_reason(str(path), self.max_file_bytes)
+        if oversize is not None:
+            raise ToolError(f"{self.display(path)} {oversize}")
+        decode_warnings: list[str] = []
+        source = self.read_text(path, decode_warnings)
+        filename = str(path)
+        # A bare copybook (``record_layout`` on a .cpy) is parsed inside the
+        # same program skeleton gen-data uses, so it has records at all; its
+        # lines are mapped back below (#536).  Not a program file, though: a
+        # ``.cbl`` with no division header is a broken program, and wrapping
+        # it would list a made-up ``COPYBOOK-LAYOUT`` program in the
+        # codebase indexes instead of a file that failed to parse.
+        wrapped = (
+            None
+            if path.suffix.lower() in self._program_suffixes()
+            else wrap_copybook_fragment(source)
+        )
+        head_lines = fragment_lines = 0
+        if wrapped is not None:
+            fragment_lines = len(split_source_lines(source))
+            source = wrapped
+            head_lines = WRAPPER_HEAD_LINES
+        format_kwargs = self._format_kwargs()
+        parse_kwargs: dict[str, Any] = {
+            "dialect": DialectType.IBM_ENTERPRISE,
+            "error_recovery": ErrorRecoveryMode.COLLECT_ALL,
+            **format_kwargs,
+        }
+        caveats: list[Caveat] = [
+            Caveat(
+                "incomplete-analysis",
+                warning,
+                "names or literals holding those bytes may be wrong",
+            )
+            for warning in decode_warnings
+        ]
+        if head_lines:
+            caveats.append(
+                Caveat(
+                    "incomplete-analysis",
+                    f"{self.display(path)} is a copybook, not a program: it was "
+                    "parsed inside a program skeleton (PROGRAM-ID "
+                    "COPYBOOK-LAYOUT, an empty PROCEDURE DIVISION)",
+                    "its record layouts and declarations are exact; anything "
+                    "about the program (its PROGRAM-ID, procedures, unused "
+                    "variables, health) describes the skeleton, not code that "
+                    "uses the copybook",
+                )
+            )
+
+        result = self._parse_source(
+            source, filename, format_kwargs, parse_kwargs, caveats
+        )
+        if result.ast is None:
+            errors = "; ".join(str(e) for e in result.errors[:3])
+            raise ToolError(f"{self.display(path)} could not be parsed: {errors}")
+        source_map = getattr(result, "expansion_source_map", None) or None
+        if head_lines:
+            caveats.extend(self._group_fragment(path, result.ast))
+            source_map = _unwrap_source_map(
+                source_map, filename, head_lines, fragment_lines
+            )
+        degraded_names = self._collect_parse_caveats(
+            result, source_map, filename, caveats
+        )
 
         files = {filename}
         if source_map:

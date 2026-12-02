@@ -119,6 +119,30 @@ def build_server(
     return add_mock_tools(server, root, timeout)
 
 
+async def _off_loop(
+    tools: MockyTools, call: Callable[[], dict[str, Any]]
+) -> dict[str, Any]:
+    cancel = threading.Event()
+
+    def guarded() -> dict[str, Any]:
+        try:
+            with tools.cancel_on(cancel):
+                return call()
+        except MockyToolError as exc:
+            raise ToolError(str(exc)) from exc
+
+    # A cancelled request answers at once; the flag makes its thread
+    # kill the child run's whole tree within a poll (#244).
+    try:
+        result: dict[str, Any] = await anyio.to_thread.run_sync(
+            guarded, abandon_on_cancel=True
+        )
+    except anyio.get_cancelled_exc_class():
+        cancel.set()
+        raise
+    return result
+
+
 def add_mock_tools(
     server: FastMCP, root: str | Path, timeout: int = DEFAULT_TIMEOUT
 ) -> FastMCP:
@@ -132,25 +156,7 @@ def add_mock_tools(
     server._mcp_server.version = __version__
 
     async def off_loop(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-        cancel = threading.Event()
-
-        def guarded() -> dict[str, Any]:
-            try:
-                with tools.cancel_on(cancel):
-                    return call()
-            except MockyToolError as exc:
-                raise ToolError(str(exc)) from exc
-
-        # A cancelled request answers at once; the flag makes its thread
-        # kill the child run's whole tree within a poll (#244).
-        try:
-            result: dict[str, Any] = await anyio.to_thread.run_sync(
-                guarded, abandon_on_cancel=True
-            )
-        except anyio.get_cancelled_exc_class():
-            cancel.set()
-            raise
-        return result
+        return await _off_loop(tools, call)
 
     async def run_tests(
         program: Annotated[
