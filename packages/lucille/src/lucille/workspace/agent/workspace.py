@@ -101,6 +101,26 @@ REFUSED_SYSTEM_DIRS: tuple[str, ...] = (
 )
 
 
+def _refused_system_dir(directory: Path) -> str | None:
+    """The refused system directory *directory* sits under, or None.
+
+    Checks both the literal path and its resolved target so symlinked system
+    directories (such as ``/etc`` -> ``/private/etc`` on macOS) cannot bypass
+    the guard.
+    """
+    for system in REFUSED_SYSTEM_DIRS:
+        sys_path = Path(system)
+        if _under(directory, sys_path):
+            return system
+        try:
+            resolved = sys_path.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if resolved != sys_path and _under(directory, resolved):
+            return system
+    return None
+
+
 @contextlib.contextmanager
 def stdout_to_stderr() -> Iterator[None]:
     """Route stray ``print()`` output to stderr while a tool runs.
@@ -544,6 +564,8 @@ class Workspace:
         #: The per-file facts the cross-program indexes are assembled from
         #: (:class:`.facts.FactsStore`); made on first use when not set.
         self.facts_store: Any = None
+        #: Explicit scan database path (overrides ``root / DEFAULT_DB`` when set).
+        self.scan_db: Path | None = None
         #: A program larger than this on disk is never read or parsed: a
         #: tool call on it fails, and the indexes record it as failed (#42).
         #: None for no cap (the library default; ``lu mcp`` sets one).
@@ -614,9 +636,8 @@ class Workspace:
         home = _home()
         if home is not None and _under(home, directory):
             return "it is the home directory or contains it"
-        for system in REFUSED_SYSTEM_DIRS:
-            if _under(directory, Path(system)):
-                return f"it is a system directory ({system})"
+        if system := _refused_system_dir(directory):
+            return f"it is a system directory ({system})"
         if any(part.startswith(".") for part in directory.parts):
             return "it is a hidden directory"
         return None

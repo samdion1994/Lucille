@@ -621,31 +621,45 @@ class FactsStore:
     def _db(self, cache: Path, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         """One transaction on the cache database, committed when the block
         ends cleanly, rolled back otherwise; closed either way. A *write*
-        transaction takes the write lock first (``BEGIN IMMEDIATE``), so
-        what it reads (the key) cannot change before it writes."""
-        connection = sqlite3.connect(cache, timeout=DB_TIMEOUT, isolation_level=None)
+        transaction takes the write lock first (``BEGIN IMMEDIATE``) and
+        ensures the schema exists; a read-only transaction opens with
+        ``?mode=ro`` and runs no DDL."""
+        if write:
+            connection = sqlite3.connect(
+                cache, timeout=DB_TIMEOUT, isolation_level=None
+            )
+        else:
+            connection = sqlite3.connect(
+                cache.resolve().as_uri() + "?mode=ro",
+                uri=True,
+                timeout=DB_TIMEOUT,
+                isolation_level=None,
+            )
         try:
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             try:
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS meta"
-                    " (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
-                )
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS facts"
-                    " (path TEXT PRIMARY KEY, core BLOB NOT NULL, heavy BLOB,"
-                    " scope BLOB)"
-                )
-                columns = {
-                    row[1] for row in connection.execute("PRAGMA table_info(facts)")
-                }
-                if "scope" not in columns:  # a database from before the column
-                    connection.execute("ALTER TABLE facts ADD COLUMN scope BLOB")
+                if write:
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS meta"
+                        " (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
+                    )
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS facts"
+                        " (path TEXT PRIMARY KEY, core BLOB NOT NULL, heavy BLOB,"
+                        " scope BLOB)"
+                    )
+                    columns = {
+                        row[1] for row in connection.execute("PRAGMA table_info(facts)")
+                    }
+                    if "scope" not in columns:  # a database from before the column
+                        connection.execute("ALTER TABLE facts ADD COLUMN scope BLOB")
                 yield connection
             except BaseException:
-                connection.execute("ROLLBACK")
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
                 raise
-            connection.execute("COMMIT")
+            if connection.in_transaction:
+                connection.execute("COMMIT")
         finally:
             connection.close()
 
@@ -681,6 +695,13 @@ class FactsStore:
             return
         _drop_legacy(cache)
         if not cache.is_file():
+            return
+        if not _has_sqlite_header(cache):
+            log.warning(
+                "facts cache %s unreadable, starting afresh: not a SQLite database",
+                cache,
+            )
+            _drop_database(cache)
             return
         with contextlib.suppress(OSError):
             # Used now: eviction goes by mtime, and a root read every day
@@ -867,6 +888,9 @@ class FactsStore:
             return None
         try:
             with self._db(cache) as db:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(facts)")}
+                if "scope" not in columns:
+                    return None
                 row = db.execute(
                     "SELECT scope FROM facts WHERE path = ?", (facts.path,)
                 ).fetchone()
@@ -896,7 +920,7 @@ class FactsStore:
             return None
         try:
             with target.open("rb") as handle:
-                held = pickle.load(handle)  # noqa: S301 -- our own cache dir
+                held = _RestrictedUnpickler(handle).load()
         except Exception as exc:  # noqa: BLE001 -- a bad cache is no cache
             log.warning("cache %s unreadable: %s", target, exc)
             return None
@@ -1330,3 +1354,16 @@ def _unpack(blob: bytes) -> Any:
     if blob[:1] == _ZLIB_LEAD:
         blob = zlib.decompress(blob)
     return _RestrictedUnpickler(io.BytesIO(blob)).load()
+
+
+_SQLITE_HEADER = b"SQLite format 3\x00"
+
+
+def _has_sqlite_header(cache: Path) -> bool:
+    """Whether *cache* is empty or starts with the SQLite 3 magic header."""
+    try:
+        with cache.open("rb") as handle:
+            head = handle.read(len(_SQLITE_HEADER))
+    except OSError:
+        return True
+    return not head or head == _SQLITE_HEADER

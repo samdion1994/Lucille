@@ -389,6 +389,8 @@ def _check_if_conditions(job: Job) -> list[ValidationError]:
     for proc in job.procedures:
         if not proc.is_external:
             blocks.extend(_iter_blocks(proc.steps))
+    from .explosion import _has_symbol_reference
+
     return [
         _finding(
             f"IF condition {block.condition!r} is not a valid relational "
@@ -398,7 +400,7 @@ def _check_if_conditions(job: Job) -> list[ValidationError]:
         )
         for block in blocks
         if block.condition_ast is None
-        and "&" not in block.condition
+        and not _has_symbol_reference(block.condition)
         and "ABENDCC" not in block.condition.upper()
     ]
 

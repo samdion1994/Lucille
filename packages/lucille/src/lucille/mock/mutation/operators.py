@@ -97,7 +97,19 @@ _DELETABLE_VERB = re.compile(
     re.IGNORECASE,
 )
 _SCOPE_TOKENS = re.compile(
-    _cobol_word("IF|ELSE|EVALUATE|WHEN|PERFORM|UNTIL|VARYING") + r"|(?<![A-Z0-9-])END-",
+    _cobol_word("IF|ELSE|EVALUATE|WHEN|PERFORM|UNTIL|VARYING")
+    + r"|(?<![A-Z0-9-])END-"
+    + r"|(?:"
+    + _cobol_word("NOT")
+    + r"\s+)?(?:"
+    + _cobol_word("ON")
+    + r"\s+)?(?:"
+    + _cobol_word("SIZE")
+    + r"\s+"
+    + _cobol_word("ERROR")
+    + r"|"
+    + _cobol_word("OVERFLOW")
+    + r")",
     re.IGNORECASE,
 )
 
@@ -183,8 +195,9 @@ _MOVE_INT = re.compile(
 # An integer directly following a relational symbol in a condition line --
 # the loop/branch boundary itself. The integer must end on a COBOL word
 # boundary: `\b` treats `-` as one, so `= 100-LIMIT` (a data name) would
-# otherwise mutate into `= 101-LIMIT`.
-_REL_INT = re.compile(r"([><]=?|=)\s*(\d+)(?![A-Za-z0-9-])")
+# otherwise mutate into `= 101-LIMIT`, and `.` followed by digits would
+# otherwise mutate the integer part of a decimal literal (`> 0.05` -> `> 1.05`).
+_REL_INT = re.compile(r"([><]=?|=)\s*(\d+)(?![A-Za-z0-9-]|\.\d)")
 
 _SPACE_RUN = re.compile(r"  +")
 

@@ -191,15 +191,10 @@ _READ_ROLES = frozenset({"read", "condition", "subscript"})
 _PERFORM_EDGES = frozenset(
     {
         FlowEdgeType.PERFORM,
-        FlowEdgeType.PERFORM_THRU,
         FlowEdgeType.SORT_INPUT_PROCEDURE,
-        FlowEdgeType.SORT_INPUT_PROCEDURE_THRU,
         FlowEdgeType.SORT_OUTPUT_PROCEDURE,
-        FlowEdgeType.SORT_OUTPUT_PROCEDURE_THRU,
         FlowEdgeType.MERGE_OUTPUT_PROCEDURE,
-        FlowEdgeType.MERGE_OUTPUT_PROCEDURE_THRU,
         FlowEdgeType.XML_PROCESSING_PROCEDURE,
-        FlowEdgeType.XML_PROCESSING_PROCEDURE_THRU,
     }
 )
 _GOTO_EDGES = frozenset({FlowEdgeType.GOTO, FlowEdgeType.GOTO_DEPENDING})
@@ -284,7 +279,7 @@ def _is_run_end(stmt: Any) -> bool:
 def _is_unconditional_transfer(stmt: Any) -> bool:
     """A statement control never passes to the next statement after."""
     if isinstance(stmt, GoStatement):
-        return True
+        return not getattr(stmt, "depending_on_variable", None)
     if isinstance(stmt, StopStatement):
         return (stmt.stop_type or "RUN").upper() == "RUN"
     if isinstance(stmt, GobackStatement):

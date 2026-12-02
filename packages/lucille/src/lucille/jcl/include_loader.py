@@ -25,7 +25,7 @@ from __future__ import annotations
 import errno
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -224,6 +224,7 @@ def resolve_includes(
     _active: frozenset[str] = frozenset(),
     _budget: list[int] | None = None,
     _symbols: dict[str, str] | None = None,
+    _locked_symbols: Mapping[str, str] | None = None,
 ) -> str:
     """
     Expand ``// INCLUDE MEMBER=name`` statements by inlining member content.
@@ -257,6 +258,9 @@ def resolve_includes(
         _budget: Remaining line budget shared across levels (internal).
         _symbols: SET symbols seen so far, shared across levels (internal).
             ``// INCLUDE MEMBER=&M`` after ``// SET M=MEMA`` includes MEMA.
+        _locked_symbols: Higher-precedence symbols (PROC defaults and EXEC
+            overrides) shared across levels (internal). They take precedence
+            over ``_symbols`` and cannot be overwritten by ``// SET``.
 
     Returns:
         JCL text with all resolvable INCLUDE statements expanded.
@@ -272,6 +276,7 @@ def resolve_includes(
         _collected,
         [max_lines] if _budget is None else _budget,
         {} if _symbols is None else _symbols,
+        locked_symbols=_locked_symbols,
     )
     return "".join(text for text, _ in expander.expand(content, _depth, _active))
 
@@ -325,6 +330,7 @@ class _IncludeExpander:
         collected: list[str] | None,
         budget: list[int],
         symbols: dict[str, str],
+        locked_symbols: Mapping[str, str] | None = None,
     ) -> None:
         self.loader = loader
         self.libraries = libraries
@@ -333,6 +339,9 @@ class _IncludeExpander:
         self.collected = collected
         self.budget = budget
         self.symbols = symbols
+        self.locked_symbols: dict[str, str] = (
+            {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else {}
+        )
         #: Members an INCLUDE was left intact for because it is recursive.
         self.recursive: set[str] = set()
         #: Members an INCLUDE was left intact for because it is nested
@@ -346,54 +355,61 @@ class _IncludeExpander:
         themselves, a member's lines to the INCLUDE line that brought them.
         """
         lines = split_source_lines(content, keepends=True)
+        data_indices = _excluded_record_indices(content)
         if depth >= self.max_depth:
-            for line in lines:
-                member = _extract_include_member(line.rstrip("\r\n"))
+            for index, line in enumerate(lines):
+                if index in data_indices:
+                    continue
+                member = _extract_include_member(line.rstrip("\r\n"), lines, index + 1)
                 if member is not None:
                     self.too_deep.add(
-                        _substitute_member_symbols(member, self.symbols)
+                        _substitute_member_symbols(
+                            member, self.symbols, self.locked_symbols
+                        )
                         if "&" in member
                         else member
                     )
             return [(line, LineOrigin(None, i + 1)) for i, line in enumerate(lines)]
 
-        # Records of in-stream data (``DD *`` / ``DD DATA,DLM=``) and CNTL
-        # blocks are not JCL: a ``// INCLUDE`` among them is data and must
-        # stay as-is. They are located with the same scan the parser uses.
-        from ._source_scanner import merge_source_lines
-
-        scanned = merge_source_lines(content)
-        data_indices = (
-            scanned.inline_data_indices
-            | scanned.control_data_indices
-            | scanned.jes3_data_indices
-        )
-
         result: list[_Entry] = []
-        for index, line in enumerate(lines):
-            expanded = None
+        index = 0
+        while index < len(lines):
+            expanded: tuple[list[_Entry], int] | None = None
             if index not in data_indices:
                 expanded = self._expand_statement(lines, index, depth, active)
             if expanded is None:
-                expanded = [(line, LineOrigin(None, index + 1))]
-            result.extend(expanded)
+                result.append((lines[index], LineOrigin(None, index + 1)))
+                index += 1
+            else:
+                entries, next_index = expanded
+                result.extend(entries)
+                index = next_index
         return result
 
     def _expand_statement(
         self, lines: list[str], index: int, depth: int, active: frozenset[str]
-    ) -> list[_Entry] | None:
-        """The expansion of ``lines[index]`` if it is a resolvable INCLUDE."""
+    ) -> tuple[list[_Entry], int] | None:
+        """The expansion and next line index of ``lines[index]`` if it is a resolvable INCLUDE."""
         line_number = index + 1
         # Preserve leading whitespace: only strip the line terminator so that
         # in-stream data lines (which may contain '//' after leading spaces)
         # are never mistaken for JCL statements.
         statement_line = lines[index].rstrip("\r\n")
-        _record_set_symbols(statement_line, self.symbols, lines, index + 1)
-        member = _extract_include_member(statement_line)
-        if member is None:
+        _record_set_symbols(
+            statement_line,
+            self.symbols,
+            lines,
+            index + 1,
+            locked_symbols=self.locked_symbols,
+        )
+        extracted = _extract_include_with_span(statement_line, lines, index + 1)
+        if extracted is None:
             return None
+        member, next_index = extracted
         if "&" in member:
-            member = _substitute_member_symbols(member, self.symbols)
+            member = _substitute_member_symbols(
+                member, self.symbols, self.locked_symbols
+            )
         if member in active:
             logger.warning(
                 "INCLUDE member %r is recursive; leaving statement intact", member
@@ -407,10 +423,13 @@ class _IncludeExpander:
                 "INCLUDE member %r not found; leaving statement intact", member
             )
             return None
-        return [
-            (text, _member_origin(origin, member, line_number))
-            for text, origin in expanded
-        ]
+        return (
+            [
+                (text, _member_origin(origin, member, line_number))
+                for text, origin in expanded
+            ],
+            next_index,
+        )
 
     def _expand_member(
         self, member: str, depth: int, active: frozenset[str]
@@ -446,6 +465,23 @@ class _IncludeExpander:
         return entries
 
 
+def _excluded_record_indices(content: str) -> set[int]:
+    """Return 0-based indices of non-JCL payload records in *content*.
+
+    Records of in-stream data (``DD *`` / ``DD DATA,DLM=``), CNTL blocks, and
+    JES3 data are not JCL: a ``// INCLUDE`` or ``// SET`` among them is data
+    and must stay as-is. They are located with the same scan the parser uses.
+    """
+    from ._source_scanner import merge_source_lines
+
+    scanned = merge_source_lines(content)
+    return (
+        scanned.inline_data_indices
+        | scanned.control_data_indices
+        | scanned.jes3_data_indices
+    )
+
+
 def _member_origin(origin: LineOrigin, member: str, include_line: int) -> LineOrigin:
     """Re-base *origin*, relative to *member*, on the INCLUDE line that read it."""
     if origin.member is None:
@@ -458,14 +494,17 @@ def _record_set_symbols(
     symbols: dict[str, str],
     lines: Sequence[str] = (),
     follow: int = 0,
+    locked_symbols: Mapping[str, str] | None = None,
 ) -> None:
     """Record the assignments of a ``// SET`` statement *line* into *symbols*.
 
-    Values are resolved against the symbols already recorded, mirroring the
-    parser's left-to-right SET evaluation. Lines that are not a SET statement
-    are ignored. A SET whose operand field ends in a comma is continued on the
-    following ``//`` records: *lines* from index *follow* on (the record after
-    *line*) are read for its remaining assignments (#180).
+    Values are resolved against the symbols already recorded (with any
+    *locked_symbols* taking precedence and remaining protected from
+    redefinition), mirroring the parser's left-to-right SET evaluation. Lines
+    that are not a SET statement are ignored. A SET whose operand field ends
+    in a comma is continued on the following ``//`` records: *lines* from
+    index *follow* on (the record after *line*) are read for its remaining
+    assignments (#180).
     """
     if not line.startswith("//") or line.startswith("//*"):
         return
@@ -480,21 +519,58 @@ def _record_set_symbols(
 
     from ._model_factories import _resolve_set_value
     from ._statement_parser import parse_statement, split_comment_field
-    from .utils import is_positional_key, jcl_value_text
+    from .utils import is_positional_key, jcl_value_text, normalize_jcl_line
 
-    statement, _ = split_comment_field(line)
-    statement = _continue_operands(statement, lines, follow)
+    next_raw = lines[follow].rstrip("\r\n") if follow < len(lines) else None
+    statement, _ = split_comment_field(normalize_jcl_line(line, next_raw))
+    statement, _ = _continue_operands_with_span(
+        statement, lines, follow, raw_first=line
+    )
     stmt = parse_statement(statement)
     if stmt is None or stmt.type != "SET":
         return
+    locked = (
+        {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else None
+    )
+    lookup = {**symbols, **locked} if locked else symbols
     for key, value in stmt.parameters.items():
         if value is True or is_positional_key(key):
             continue
-        symbols[key.upper()] = _resolve_set_value(jcl_value_text(value), symbols)
+        upper_key = key.upper()
+        resolved = _resolve_set_value(jcl_value_text(value), lookup)
+        symbols[upper_key] = resolved
+        if locked and upper_key not in locked:
+            lookup[upper_key] = resolved
 
 
-def _continue_operands(statement: str, lines: Sequence[str], follow: int) -> str:
-    """Append the operands of the continuation records of *statement*.
+def _append_continuation_line(
+    statement: str,
+    previous: str,
+    raw_cont: str,
+    next_cont: str | None,
+    quoted: bool,
+) -> str:
+    """Join one continuation record *raw_cont* onto *statement*."""
+    from ._statement_parser import split_comment_field
+    from .utils import normalize_jcl_line, reaches_column_71
+
+    norm_cont = normalize_jcl_line(raw_cont, next_cont)
+    if quoted:
+        if reaches_column_71(previous):
+            statement += " " * (71 - len(previous[:71].rstrip()))
+        text = norm_cont[15:] if not norm_cont[2:15].strip() else norm_cont[2:].lstrip()
+        return statement + text.rstrip()
+    operands, _ = split_comment_field("//  " + norm_cont[2:].lstrip())
+    return statement + operands[2:].strip()
+
+
+def _continue_operands_with_span(
+    statement: str,
+    lines: Sequence[str],
+    follow: int,
+    raw_first: str | None = None,
+) -> tuple[str, int]:
+    """Append continuation records of *statement* and return ``(text, next_index)``.
 
     A statement whose operand field ends in a comma continues on the next
     ``//`` record that has a blank in column 3; its operand field (up to the
@@ -504,49 +580,109 @@ def _continue_operands(statement: str, lines: Sequence[str], follow: int) -> str
     (META-J5).
     """
     from ._statement_parser import split_comment_field
-    from .utils import reaches_column_71
 
     statement = statement.rstrip()
-    previous = lines[follow - 1] if 0 < follow <= len(lines) else ""
+    previous = (
+        raw_first
+        if raw_first is not None
+        else (lines[follow - 1].rstrip("\r\n") if 0 < follow <= len(lines) else "")
+    )
+    end_index = follow
     quoted_join = False
     while follow < len(lines):
         quoted = statement.count("'") % 2 == 1
         if not (quoted or statement.endswith(",")):
             break
-        cont = lines[follow].rstrip("\r\n")
+        raw_cont = lines[follow].rstrip("\r\n")
         follow += 1
-        if cont.startswith("//*") and not quoted:
+        if raw_cont.startswith("//*") and not quoted:
             continue
-        if not cont.startswith("// ") or not cont[2:].strip():
+        if not raw_cont.startswith("// ") or not raw_cont[2:].strip():
             break
-        if quoted:
-            if reaches_column_71(previous):
-                statement += " " * (71 - len(previous[:71].rstrip()))
-            text = cont[15:71] if not cont[2:15].strip() else cont[2:71].lstrip()
-            statement += text.rstrip()
-            quoted_join = True
-        else:
-            operands, _ = split_comment_field("//  " + cont[2:].lstrip())
-            statement += operands[2:].strip()
-        previous = cont
+        next_cont = lines[follow].rstrip("\r\n") if follow < len(lines) else None
+        statement = _append_continuation_line(
+            statement, previous, raw_cont, next_cont, quoted
+        )
+        quoted_join = quoted_join or quoted
+        previous = raw_cont
+        end_index = follow
     if quoted_join:
         statement, _ = split_comment_field(statement)
-    return statement
+    return statement, end_index
 
 
-def _substitute_member_symbols(member: str, symbols: dict[str, str]) -> str:
+def _continue_operands(statement: str, lines: Sequence[str], follow: int) -> str:
+    """Append the operands of the continuation records of *statement*."""
+    joined, _ = _continue_operands_with_span(statement, lines, follow)
+    return joined
+
+
+def _substitute_member_symbols(
+    member: str,
+    symbols: dict[str, str],
+    locked_symbols: Mapping[str, str] | None = None,
+) -> str:
     """Resolve ``&SYMBOL`` references in an INCLUDE member name.
 
-    Symbols with no recorded SET value are left as written.
+    Symbols with no recorded value are left as written. Higher-precedence
+    *locked_symbols* (such as PROC defaults and EXEC overrides) take
+    precedence over SET *symbols*.
     """
     from .explosion import SymbolScope, substitute_symbols
 
+    overrides = (
+        {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else {}
+    )
     return substitute_symbols(
-        member, SymbolScope(set_symbols=symbols), allow_undefined=True
+        member,
+        SymbolScope(set_symbols=symbols, exec_overrides=overrides),
+        allow_undefined=True,
     ).upper()
 
 
-def _extract_include_member(line: str) -> str | None:
+def _parse_member_operand(params_part: str) -> str | None:
+    """Extract the ``MEMBER=`` value from an INCLUDE statement's operands."""
+    upper_params = params_part.upper()
+    member_idx = upper_params.find("MEMBER=")
+    if member_idx == -1:
+        return None
+    name_part = params_part[member_idx + 7 :].strip().removeprefix("(")
+    name: list[str] = []
+    for ch in name_part:
+        if ch in " \t,)":
+            break
+        name.append(ch)
+    return "".join(name).upper() if name else None
+
+
+def _extract_include_with_span(
+    line: str, lines: Sequence[str] = (), follow: int = 0
+) -> tuple[str, int] | None:
+    """Return ``(member, next_index)`` for a single-line or continued INCLUDE."""
+    from ._statement_parser import _extract_operation_operands, split_comment_field
+    from .utils import normalize_jcl_line
+
+    next_raw = lines[follow].rstrip("\r\n") if follow < len(lines) else None
+    norm_line = normalize_jcl_line(line, next_raw)
+    params_part = _extract_operation_operands(norm_line, "INCLUDE")
+    if params_part is None:
+        return None
+    statement, _ = split_comment_field("// INCLUDE " + params_part)
+    joined, end_index = _continue_operands_with_span(
+        statement, lines, follow, raw_first=line
+    )
+    joined_params = _extract_operation_operands(joined, "INCLUDE")
+    if joined_params is None:
+        return None
+    member = _parse_member_operand(joined_params)
+    if member is None:
+        return None
+    return member, end_index
+
+
+def _extract_include_member(
+    line: str, lines: Sequence[str] = (), follow: int = 0
+) -> str | None:
     """
     Return the member name from a JCL INCLUDE statement, or ``None``.
 
@@ -557,55 +693,20 @@ def _extract_include_member(line: str) -> str | None:
         //INCLUDE   MEMBER=MYMEMBER            — no label, no space after //
         //LABEL     INCLUDE MEMBER=MYMEMBER    — explicit label
         //LABEL     INCLUDE MEMBER=(MYMEMBER)  — parenthesised member name
+        //LABEL     INCLUDE ,                  — continued onto next record
 
     Detection is token-based: the INCLUDE keyword is identified as the
     operation field rather than by substring search, so lines where
-    "INCLUDE" appears only in a dataset name or comment are not matched.
+    "INCLUDE" appears only in a dataset name, step name (``//INCLUDE EXEC``),
+    or comment are not matched.
 
     Args:
         line: A single JCL source line (stripped or unstripped).
+        lines: Optional full list of source lines for resolving continuations.
+        follow: Index in *lines* of the record immediately following *line*.
 
     Returns:
         Upper-cased member name, or ``None`` if not an INCLUDE statement.
     """
-    if not line.startswith("//") or line.startswith("//*"):
-        return None
-
-    # Content after the mandatory "//" prefix
-    statement = line[2:]
-    stripped = statement.lstrip()
-    if not stripped:
-        return None
-
-    # Split into at most two tokens: [first_token, remainder]
-    parts = stripped.split(None, 1)
-    first_upper = parts[0].upper()
-
-    if first_upper == "INCLUDE":
-        # No label: // INCLUDE ...  OR  //INCLUDE ...
-        params_part = parts[1] if len(parts) > 1 else ""
-    else:
-        # Potentially: //LABEL INCLUDE ...
-        if len(parts) < 2:
-            return None
-        rest_parts = parts[1].split(None, 1)
-        if not rest_parts or rest_parts[0].upper() != "INCLUDE":
-            return None
-        params_part = rest_parts[1] if len(rest_parts) > 1 else ""
-
-    # Parse MEMBER= from params_part
-    upper_params = params_part.upper()
-    member_idx = upper_params.find("MEMBER=")
-    if member_idx == -1:
-        return None
-
-    name_part = params_part[member_idx + 7 :].strip()
-    # Strip optional surrounding parentheses
-    name_part = name_part.removeprefix("(")
-    # Read identifier characters up to whitespace, comma, or closing paren
-    name: list[str] = []
-    for ch in name_part:
-        if ch in " \t,)":
-            break
-        name.append(ch)
-    return "".join(name).upper() if name else None
+    extracted = _extract_include_with_span(line, lines, follow)
+    return extracted[0] if extracted is not None else None

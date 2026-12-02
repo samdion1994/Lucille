@@ -275,8 +275,7 @@ def reach_across_jobs(
         entries = [
             b
             for b in readers.get(report.dataset, [])
-            if b.program.upper() not in asts
-            or reads_dd(asts[b.program.upper()], b.ddname)
+            if (ast := asts.get(b.program.upper())) is None or reads_dd(ast, b.ddname)
         ]
         if not entries:
             report.caveats.append(f"no job step reads {dataset}")

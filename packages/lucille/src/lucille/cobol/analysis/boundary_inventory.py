@@ -1307,8 +1307,9 @@ class BoundaryInventoryAnalyzer:
         # (PCB reference, I/O area, SSAs) with no fixed role per position.
         record_names: list[str] = []
         for argument in statement.arguments:
-            display_name = self._resolve_display_name(argument, index)
-            if display_name:
+            operand = _dli_argument_operand(argument)
+            display_name = self._resolve_display_name(operand, index)
+            if display_name and display_name not in record_names:
                 record_names.append(display_name)
 
         text = f"{statement.ims_command} {statement.ims_text}".strip()
@@ -1405,6 +1406,90 @@ def _is_table_item(name: str, index: ProgramLayoutIndex) -> bool:
         )
 
     return any(walk(record, False) for record in index.records())
+
+
+#: Recognized EXEC DLI command-level option keywords that take a
+#: parenthesized operand (``INTO(WS-IO)``, ``SEGMENT((WS-SEG))``, ``PCB(1)``).
+_DLI_OPTION_KEYWORDS = frozenset(
+    {
+        "AREA1",
+        "AREA2",
+        "AREA3",
+        "AREA4",
+        "AREA5",
+        "AREA6",
+        "AREA7",
+        "CLASS",
+        "CURRENT",
+        "DESTINATION",
+        "DIB",
+        "FEEDBACK",
+        "FEEDBACKLEN",
+        "FIELDLENGTH",
+        "FIRST",
+        "FROM",
+        "ID",
+        "INTO",
+        "KEYFEEDBACK",
+        "KEYS",
+        "LAST",
+        "LENGTH",
+        "LENGTH1",
+        "LENGTH2",
+        "LENGTH3",
+        "LENGTH4",
+        "LENGTH5",
+        "LENGTH6",
+        "LENGTH7",
+        "LOCKCLASS",
+        "LOCKED",
+        "MODNAME",
+        "MSG",
+        "NODE",
+        "NONVSAM",
+        "OFFSET",
+        "OPTIONS",
+        "PARM",
+        "PCB",
+        "PSB",
+        "QUALIFIED",
+        "SEGMENT",
+        "SEGLENGTH",
+        "SET",
+        "SETPARENT",
+        "SETZERO",
+        "STAT",
+        "SYMB",
+        "TOKEN",
+        "UNQUALIFIED",
+        "USING",
+        "VARIABLE",
+        "VSAM",
+        "WHERE",
+    }
+)
+
+
+def _dli_argument_operand(argument: str) -> str:
+    """Extract the data-name operand from an ``EXEC DLI`` argument such as
+    ``INTO(WS-IO)``, ``FROM(WS-IO)``, or ``SEGMENT((WS-SEG))``.
+
+    Only recognized DLI option keywords are unwrapped; a subscripted positional
+    reference like ``IO-AREA(IDX)`` preserves its base data-name ``IO-AREA``
+    rather than unwrapping the subscript ``IDX``.
+    """
+    text = argument.strip()
+    if "(" in text and text.endswith(")"):
+        keyword, _, rest = text.partition("(")
+        head = keyword.strip()
+        if head.upper() in _DLI_OPTION_KEYWORDS:
+            value = rest[:-1].strip()
+            if value.startswith("(") and value.endswith(")"):
+                value = value[1:-1].strip()
+            return value
+        if head:
+            return head
+    return text
 
 
 __all__ = [

@@ -63,7 +63,7 @@ _OPS: dict[str, Callable[[int, int], bool]] = {
 def is_cond_parameter(condition: str) -> bool:
     text = condition.strip().upper()
     return text in ("EVEN", "ONLY") or bool(
-        re.match(r"^\(*\s*(?:\d|(?:EVEN|ONLY)\s*,)", text)
+        re.match(r"^(?:\(\s*)+(?:\d|(?:EVEN|ONLY)\s*[,)])", text)
     )
 
 
@@ -103,36 +103,65 @@ def _step_rc(
     raise ConditionError(f"no earlier step named {step} ran")
 
 
-def _split_tests(text: str) -> list[str]:
-    inner = text.strip()
-    if inner.startswith("((") and inner.endswith("))"):
-        inner = inner[1:-1]
-        return [
-            part if part.startswith("(") else f"({part}"
-            for part in re.split(r"\)\s*,\s*\(", inner)
-        ]
-    return [inner]
+def _has_matching_outer_parens(text: str) -> bool:
+    if not (text.startswith("(") and text.endswith(")")):
+        return False
+    depth = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and idx < len(text) - 1:
+                return False
+            if depth < 0:
+                return False
+    return depth == 0
 
 
-_FLAG_LAST_RE = re.compile(r"^\((?P<tests>.*\))\s*,\s*(?P<flag>EVEN|ONLY)\s*\)$")
-_FLAG_FIRST_RE = re.compile(r"^\(\s*(?P<flag>EVEN|ONLY)\s*,\s*(?P<tests>\(.*)\)$")
+def _split_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:idx].strip())
+            start = idx + 1
+    parts.append(text[start:].strip())
+    return parts
 
 
-def _tests_and_flag(text: str) -> tuple[str, str | None]:
-    """Split `COND=` into its test list and its EVEN / ONLY flag.
-
-    `((4,LT,S1),EVEN)` and `(EVEN,(4,LT,S1))` hold the tests inside the
-    outer parentheses (#436); a list of several tests keeps its own."""
+def _parse_cond(text: str) -> tuple[list[str], str | None]:
+    """Split `COND=` into its individual `(code,op[,step])` tests and its
+    optional `EVEN` / `ONLY` flag, accepting the flag at any top-level
+    position and whitespace inside nested parentheses."""
     if text in ("EVEN", "ONLY"):
-        return "", text
-    for pattern in (_FLAG_LAST_RE, _FLAG_FIRST_RE):
-        match = pattern.match(text)
-        if match:
-            tests = match.group("tests").strip()
-            if re.search(r"\)\s*,\s*\(", tests):
-                tests = f"({tests})"
-            return tests, match.group("flag")
-    return text, None
+        return [], text
+    if not _has_matching_outer_parens(text):
+        return [text], None
+    inner = text[1:-1].strip()
+    if inner in ("EVEN", "ONLY"):
+        return [], inner
+    if _COND_TEST_RE.match(text):
+        return [text], None
+    items = _split_top_level_commas(inner)
+    is_list = any(item.startswith("(") or item in ("EVEN", "ONLY") for item in items)
+    if not is_list:
+        return [text], None
+    flag: str | None = None
+    tests: list[str] = []
+    for item in items:
+        if item in ("EVEN", "ONLY"):
+            if flag is not None:
+                raise ConditionError(f"COND specifies both {flag} and {item}")
+            flag = item
+        else:
+            tests.append(item)
+    return tests, flag
 
 
 def cond_bypasses(
@@ -147,15 +176,13 @@ def cond_bypasses(
     `ONLY` only after one; without either an abend bypasses every later
     step. A test on a step that was bypassed is ignored, as on z/OS."""
     text = condition.strip().upper()
-    tests_text, flag = _tests_and_flag(text)
+    tests, flag = _parse_cond(text)
     if flag == "ONLY" and not abended:
         return True
     if abended and flag is None:
         return True
-    for test in _split_tests(tests_text) if tests_text else []:
+    for test in tests:
         test = test.strip()
-        if test.endswith(")") and test.count(")") > test.count("("):
-            test = test[:-1]
         match = _COND_TEST_RE.match(test)
         if match is None:
             raise ConditionError(f"COND test {test!r} is not (code,op[,step])")

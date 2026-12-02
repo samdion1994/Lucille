@@ -1492,7 +1492,7 @@ class CobolLexer:
                     char == self._decimal_char
                     and pos + 1 < length
                     and text[pos + 1].isdigit()
-                    and (char == "." or pos == 0 or text[pos - 1] in " \t")
+                    and (char == "." or pos == 0 or text[pos - 1] in " \t+-(")
                 ):
                     token, new_pos = self.read_number_from_text(
                         text, pos, line_num, start_col
@@ -1553,14 +1553,13 @@ class CobolLexer:
         if first.upper() not in self.LITERAL_PREFIXES:
             return None
 
-        # Determine prefix length: the two-letter ``NX`` national-hex or
-        # ``UX`` UTF-8-hex form, or a single-letter prefix. The prefix must be
-        # immediately followed by a quote character with no intervening
-        # whitespace. ``UX`` used to fall through to the identifier path, so
-        # ``UX"C3A9"`` lexed as the word ``UX`` plus the text literal "C3A9".
+        # Determine prefix length: the two-letter ``NX`` national-hex, ``UX``
+        # UTF-8-hex, or ``BX`` boolean-hex form, or a single-letter prefix.
+        # The prefix must be immediately followed by a quote character with no
+        # intervening whitespace.
         prefix_len = 1
         if (
-            first.upper() in ("N", "U")
+            first.upper() in ("N", "U", "B")
             and start_pos + 1 < length
             and text[start_pos + 1].upper() == "X"
         ):
@@ -1601,10 +1600,12 @@ class CobolLexer:
         token.raw_value = text[start_pos:new_pos]
         token.location = location
 
-        # Hex-content validation for X'..'/NX'..' typed literals only
+        # Hex-content validation for X'..'/NX'..'/UX'..'/BX'..' typed literals
         # (G'..'/N'..' have different, codepage-dependent validity rules
         # that this parser does not attempt to decode -- M7 scopes this
-        # fix to the unambiguous hex case).
+        # fix to the unambiguous hex case). Boolean hex literals (BX) represent
+        # 4-bit nibbles rather than 8-bit bytes, so odd hex digit counts are
+        # valid in COBOL 2002 and only byte-oriented X/NX/UX require even length.
         is_hex_prefix = (first.upper() == "X" and prefix_len == 1) or prefix_len == 2
         if is_hex_prefix and not unterminated:
             hex_content = token.value or ""
@@ -1616,7 +1617,7 @@ class CobolLexer:
                         f"typed literal {token.raw_value} at line "
                         f"{location.line}, column {location.column}"
                     )
-                elif len(hex_content) % 2 != 0:
+                elif first.upper() != "B" and len(hex_content) % 2 != 0:
                     self.warnings.append(
                         f"Typed literal {token.raw_value} at line "
                         f"{location.line}, column {location.column} has an "
@@ -2473,6 +2474,106 @@ class CobolLexer:
         }
     )
 
+    #: Tokens that begin a COBOL condition or selection expression where
+    #: ``(A)AND(B)``, ``(A)OR(B)``, ``(A)NOT(B)`` represent boolean operators
+    #: rather than a single declared template data name.
+    _CONDITION_START_TYPES = frozenset(
+        {
+            TokenType.IF,
+            TokenType.WHEN,
+            TokenType.UNTIL,
+            TokenType.EVALUATE,
+        }
+    )
+
+    #: Tokens that end a condition header and enter a statement/operand context.
+    _CONDITION_END_TYPES = frozenset(
+        {
+            TokenType.PERIOD,
+            TokenType.THEN,
+            TokenType.ELSE,
+            TokenType.OTHERWISE,
+            TokenType.END_IF,
+            TokenType.END_EVALUATE,
+            TokenType.END_PERFORM,
+            TokenType.EXEC,
+            TokenType.END_EXEC,
+            TokenType.AFTER,
+            TokenType.VARYING,
+            TokenType.MOVE,
+            TokenType.ADD,
+            TokenType.SUBTRACT,
+            TokenType.MULTIPLY,
+            TokenType.DIVIDE,
+            TokenType.COMPUTE,
+            TokenType.PERFORM,
+            TokenType.CALL,
+            TokenType.RETURN,
+            TokenType.GO,
+            TokenType.GOTO,
+            TokenType.STOP,
+            TokenType.EXIT,
+            TokenType.CONTINUE,
+            TokenType.DISPLAY,
+            TokenType.ACCEPT,
+            TokenType.READ,
+            TokenType.WRITE,
+            TokenType.REWRITE,
+            TokenType.DELETE,
+            TokenType.OPEN,
+            TokenType.CLOSE,
+            TokenType.START,
+            TokenType.INITIALIZE,
+            TokenType.INSPECT,
+            TokenType.STRING,
+            TokenType.UNSTRING,
+            TokenType.SET,
+            TokenType.SEARCH,
+            TokenType.SORT,
+            TokenType.MERGE,
+            TokenType.RELEASE,
+            TokenType.CANCEL,
+            TokenType.ALTER,
+            TokenType.COMMIT,
+            TokenType.ROLLBACK,
+            TokenType.ENABLE,
+            TokenType.DISABLE,
+            TokenType.SEND,
+            TokenType.RECEIVE,
+            TokenType.INVOKE,
+            TokenType.UNLOCK,
+            TokenType.NEXT,
+            TokenType.GOBACK,
+            TokenType.INITIATE,
+            TokenType.GENERATE,
+            TokenType.TERMINATE,
+            TokenType.SUPPRESS,
+            TokenType.TRANSFORM,
+            TokenType.EXAMINE,
+            TokenType.EXHIBIT,
+            TokenType.ENTRY,
+            TokenType.ENTER,
+            TokenType.CHAIN,
+            TokenType.USE,
+            TokenType.READY,
+            TokenType.RESET,
+            TokenType.RECOVER,
+            TokenType.SERVICE,
+        }
+    )
+
+    @classmethod
+    def _update_condition_state(cls, in_condition: bool, token: Token) -> bool:
+        """Update whether subsequent tokens lie inside a condition clause."""
+        ttype = token.type
+        if ttype in cls._CONDITION_START_TYPES or (
+            ttype == TokenType.IDENTIFIER and (token.value or "").upper() == "WHILE"
+        ):
+            return True
+        if ttype in cls._CONDITION_END_TYPES:
+            return False
+        return in_condition
+
     def _merge_template_placeholders(self) -> None:
         """Outside ``EXEC ... END-EXEC``, glue a data or procedure name that
         holds a COPY REPLACING placeholder into one IDENTIFIER.
@@ -2491,7 +2592,9 @@ class CobolLexer:
         if not any(t.type in (TokenType.LEFT_PAREN, TokenType.COLON) for t in tokens):
             return
         merged: list[Token] = []
+        declared_templates: set[str] = set()
         in_exec = False
+        in_condition = False
         count = len(tokens)
         index = 0
         while index < count:
@@ -2501,29 +2604,126 @@ class CobolLexer:
                 in_exec = True
             elif ttype == TokenType.END_EXEC:
                 in_exec = False
-            end = index + 1
+            after_level = self._after_level_number(merged)
             if not in_exec and ttype not in self._RUN_STOP_TYPES:
-                while (
-                    end < count
-                    and tokens[end].type not in self._RUN_STOP_TYPES
-                    and self._abuts(tokens[end - 1], tokens[end])
-                ):
-                    end += 1
+                end = self._scan_template_run_end(
+                    tokens,
+                    index,
+                    count,
+                    allow_keyword_abut=after_level,
+                    declared_templates=declared_templates,
+                    in_condition=in_condition,
+                )
+            else:
+                end = index + 1
             if end - index > 1 and not self._after_picture(merged):
                 span = self._template_name_span(tokens, index, end)
                 if span is not None:
                     start, stop = span
                     text = "".join(t.value or "" for t in tokens[start:stop])
+                    if after_level:
+                        declared_templates.add(text.upper())
                     merged.extend(tokens[index:start])
                     merged.append(
                         Token(TokenType.IDENTIFIER, text, tokens[start].location)
                     )
                     merged.extend(tokens[stop:end])
+                    for emitted in tokens[index:start]:
+                        in_condition = self._update_condition_state(
+                            in_condition, emitted
+                        )
+                    for emitted in tokens[stop:end]:
+                        in_condition = self._update_condition_state(
+                            in_condition, emitted
+                        )
                     index = end
                     continue
             merged.extend(tokens[index:end])
+            for emitted in tokens[index:end]:
+                in_condition = self._update_condition_state(in_condition, emitted)
             index = end
         tokens[:] = merged
+
+    #: Condition operators that introduce a following parenthesised condition
+    #: (e.g. ``(A)AND(B)``, ``(A)OR(B)``, ``(A)NOT(B)``) rather than continuing
+    #: a declared template name when immediately followed by ``(``.
+    _CONDITION_OPERATOR_TYPES = frozenset(
+        {
+            TokenType.AND,
+            TokenType.OR,
+            TokenType.NOT,
+        }
+    )
+
+    @classmethod
+    def _is_condition_operator_split(
+        cls,
+        tokens: list[Token],
+        end: int,
+        count: int,
+        *,
+        in_condition: bool,
+    ) -> bool:
+        """True when ``tokens[end]`` is a condition operator (``AND``/``OR``/
+        ``NOT``) in condition position immediately followed by ``(``."""
+        return (
+            in_condition
+            and tokens[end].type in cls._CONDITION_OPERATOR_TYPES
+            and end + 1 < count
+            and tokens[end + 1].type == TokenType.LEFT_PAREN
+        )
+
+    def _scan_template_run_end(
+        self,
+        tokens: list[Token],
+        index: int,
+        count: int,
+        *,
+        allow_keyword_abut: bool,
+        declared_templates: set[str],
+        in_condition: bool = False,
+    ) -> int:
+        """Advance *end* past abutting tokens that may form a template name."""
+        end = index + 1
+        while (
+            end < count
+            and tokens[end].type not in self._RUN_STOP_TYPES
+            and self._abuts(tokens[end - 1], tokens[end])
+        ):
+            if self._breaks_template_run(
+                tokens[end - 1],
+                tokens[end],
+                allow_keyword_abut=allow_keyword_abut,
+            ) and (
+                self._is_condition_operator_split(
+                    tokens, end, count, in_condition=in_condition
+                )
+                or not self._continues_declared_template(
+                    tokens, index, end, declared_templates
+                )
+            ):
+                break
+            end += 1
+        return end
+
+    @classmethod
+    def _continues_declared_template(
+        cls,
+        tokens: list[Token],
+        index: int,
+        end: int,
+        declared_templates: set[str],
+    ) -> bool:
+        """True when attaching ``tokens[end]`` matches or continues a template
+        name already declared after a level number (e.g. ``05 (PFX)NOT``
+        referenced in ``MOVE (PFX)NOT TO WS-X`` or ``IF ((PFX)NOT) = 0``)."""
+        if not declared_templates:
+            return False
+        for start in range(index, end):
+            candidate = "".join(t.value or "" for t in tokens[start : end + 1]).upper()
+            if any(name.startswith(candidate) for name in declared_templates):
+                return True
+        return False
 
     def _template_name_span(
         self, tokens: list[Token], index: int, end: int
@@ -2535,8 +2735,8 @@ class CobolLexer:
         ``IF (FLG-(TESTVAR1)-NOT-OK`` / ``OR FLG-(TESTVAR1)-BLANK)``. Those
         leading '(' and trailing ')' tokens are peeled off, fewest first,
         so a placeholder that ends the name (``WS-(SFX)``) keeps its ')'.
-        A reserved word the '(' abuts (``NOT(``, ``AND(``, ``UNTIL(``, #814)
-        is peeled off first: it is never part of the name.
+        A reserved word abutting '(' or ')' (``NOT(``, ``)AND``, ``)NOT``)
+        is never part of the name.
         """
         if (
             end - index > 2
@@ -2564,15 +2764,152 @@ class CobolLexer:
                     return start, stop
         return None
 
+    #: Clause/condition keywords lexed as IDENTIFIER (not in ``KEYWORDS``)
+    #: that can legitimately abut a parenthesised expression (``ADD (A)GIVING B``).
+    _EXTRA_PAREN_KEYWORDS = frozenset(
+        {
+            "GIVING",
+            "END",
+            "THRU",
+            "THROUGH",
+            "ROUNDED",
+            "REMAINDER",
+            "NUMERIC",
+            "ALPHABETIC",
+            "POSITIVE",
+            "NEGATIVE",
+        }
+    )
+
+    #: DATA/ENVIRONMENT/IDENTIFICATION DIVISION reserved words that never
+    #: legitimately abut a closing ``)`` of a parenthesised condition or
+    #: expression, so references like ``MOVE (PFX)VALUE TO WS-X`` or
+    #: ``DISPLAY (PFX)VALUE`` remain a single template identifier even when
+    #: lexed without a preceding DATA DIVISION declaration.
+    _TEMPLATE_SUFFIX_KEYWORDS = frozenset(
+        {
+            "VALUE",
+            "RECORD",
+            "RECORDS",
+            "DATA",
+            "FILE",
+            "MODE",
+            "AREA",
+            "AREAS",
+            "LABEL",
+            "BLOCK",
+            "POSITION",
+            "ACCESS",
+            "CHARACTER",
+            "CHARACTERS",
+            "PASSWORD",
+            "USAGE",
+            "SYNC",
+            "SYNCHRONIZED",
+            "OCCURS",
+            "REDEFINES",
+            "DEPENDING",
+            "EXTERNAL",
+            "GLOBAL",
+            "STANDARD",
+            "STANDARD-1",
+            "OPTIONAL",
+            "DYNAMIC",
+            "RANDOM",
+            "SEQUENTIAL",
+            "INDEXED",
+            "RELATIVE",
+            "RECORDING",
+            "LINAGE",
+            "FOOTING",
+            "PADDING",
+            "RESERVE",
+            "CONTAINS",
+            "SHARING",
+            "ORGANIZATION",
+            "ALTERNATE",
+            "DUPLICATES",
+            "CODE-SET",
+            "COMP",
+            "COMP-1",
+            "COMP-2",
+            "COMP-3",
+            "COMP-4",
+            "COMP-5",
+            "COMPUTATIONAL",
+            "DISPLAY-1",
+            "AUTHOR",
+            "DATE-WRITTEN",
+            "PROGRAM-ID",
+            "CONFIGURATION",
+            "INPUT-OUTPUT",
+            "WORKING-STORAGE",
+            "LOCAL-STORAGE",
+            "LINKAGE",
+            "FD",
+            "SD",
+            "ASSIGN",
+        }
+    )
+
+    @classmethod
+    def _breaks_template_run(
+        cls, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
+    ) -> bool:
+        """True when a COBOL keyword abuts ``(`` or ``)`` so the pair must not
+        be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``).
+
+        When *allow_keyword_abut* is True (data-description name position right
+        after a level number, or a reference to a declared template name),
+        reserved-word suffixes stay attached so the full template name can be
+        matched. Reserved words that never follow ``)`` in expressions or
+        conditions (e.g. ``VALUE`` in ``MOVE (PFX)VALUE TO WS-X``) also stay
+        attached after ``)``.
+        """
+        if allow_keyword_abut:
+            return False
+        if prev.type == TokenType.RIGHT_PAREN and cls._is_reserved_word(curr):
+            return (curr.value or "").upper() not in cls._TEMPLATE_SUFFIX_KEYWORDS
+        return curr.type == TokenType.LEFT_PAREN and cls._is_reserved_word(prev)
+
     @staticmethod
-    def _is_reserved_word(token: Token) -> bool:
+    def _after_level_number(merged: list[Token]) -> bool:
+        """Whether the next token sits in a data-description entry's name
+        position right after a level number (``05 (PFX)VALUE PIC X.``)."""
+        idx = len(merged) - 1
+        while idx >= 0 and merged[idx].type in (
+            TokenType.NEWLINE,
+            TokenType.COMMENT,
+        ):
+            idx -= 1
+        if idx < 0 or merged[idx].type not in (
+            TokenType.LEVEL_NUMBER,
+            TokenType.NUMERIC_LITERAL,
+        ):
+            return False
+        raw = merged[idx].value or ""
+        if not raw.isdigit():
+            return False
+        level = int(raw)
+        if not (1 <= level <= 49 or level in (66, 77, 88)):
+            return False
+        prev_idx = idx - 1
+        while prev_idx >= 0 and merged[prev_idx].type in (
+            TokenType.NEWLINE,
+            TokenType.COMMENT,
+        ):
+            prev_idx -= 1
+        return prev_idx < 0 or merged[prev_idx].type == TokenType.PERIOD
+
+    @classmethod
+    def _is_reserved_word(cls, token: Token) -> bool:
         """Whether *token* is a COBOL reserved word (a keyword token)."""
-        value = token.value or ""
-        return (
-            token.type != TokenType.IDENTIFIER
-            and value.isalpha()
-            and token.type.name == value.upper().replace("-", "_")
-        )
+        value = (token.value or "").upper()
+        if not value:
+            return False
+        if token.type != TokenType.IDENTIFIER:
+            return value in cls.KEYWORDS
+        return value in cls._EXTRA_PAREN_KEYWORDS
 
     @staticmethod
     def _after_picture(merged: list[Token]) -> bool:

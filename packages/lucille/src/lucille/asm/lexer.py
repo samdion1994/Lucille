@@ -199,19 +199,31 @@ def _split_exec_field(text: str, start: int) -> tuple[int, int]:
     return i, len(text.rstrip())
 
 
-def _operands_continue(operand_text: str, operand_end: int, in_quotes: bool) -> bool:
+_CONDITIONAL_CONTINUATION_ENDERS = ".+-*/(,"
+
+
+def _operands_continue(
+    operand_text: str,
+    operand_end: int,
+    in_quotes: bool,
+    *,
+    is_conditional: bool = False,
+) -> bool:
     """Return True when an operand field carries on into the next record.
 
     It does when it ends with a comma (the next operand follows in column
-    16), runs right up to column 71, is inside an open quoted literal, or is
-    still empty. Otherwise it ended at a blank and the record's comment field
-    -- including every continuation record after it -- has begun.
+    16), runs right up to column 71, is inside an open quoted literal, is
+    still empty, or (for conditional-assembly statements) ends with a
+    continuation operator such as ``.``, ``+``, ``-``, ``*``, ``/``, or ``(``.
+    Otherwise it ended at a blank and the record's comment field -- including
+    every continuation record after it -- has begun.
     """
     return (
         in_quotes
         or not operand_text
         or operand_text.endswith(",")
         or operand_end >= _CONTINUATION_COLUMN - 1
+        or (is_conditional and operand_text[-1] in _CONDITIONAL_CONTINUATION_ENDERS)
     )
 
 
@@ -331,13 +343,17 @@ def _parse_line(
     # character and the next record's column 16 are then adjacent (see below).
     runs_to_col71 = len(padded.rstrip()) == _CONTINUATION_COLUMN - 1
 
+    is_conditional = depth is not None
+
     # Whether the operand field carries on into the next record. Once it has
     # ended at a blank (not after a comma, not inside a literal), every later
     # continuation record is only the rest of the comment field.
     operands_open = (
         is_exec
         or bool(depth)
-        or _operands_continue(operand_text, operand_end, in_quotes)
+        or _operands_continue(
+            operand_text, operand_end, in_quotes, is_conditional=is_conditional
+        )
     )
 
     # Continuation records: their operand text joins this statement's, and they
@@ -345,6 +361,7 @@ def _parse_line(
     for cont_text, cont_number in continuations or []:
         cont_area = _statement_area(cont_text)
         cont_raw = cont_text.rstrip("\n\r")
+        was_in_quotes = in_quotes
         if is_exec:
             start, end = _split_exec_field(cont_area, _CONTINUE_COLUMN - 1)
         elif operands_open:
@@ -353,18 +370,23 @@ def _parse_line(
             )
             if end > start:
                 operands_open = bool(depth) or _operands_continue(
-                    cont_area[start:end], end, in_quotes
+                    cont_area[start:end],
+                    end,
+                    in_quotes,
+                    is_conditional=is_conditional,
                 )
         else:
             start = end = _CONTINUE_COLUMN - 1
         chunk = cont_area[start:end]
         if chunk:
-            # EXEC words on separate records are still separate words -- unless
-            # a word or literal was split at column 71: the record continues
-            # straight into column 16, so text that fills column 71 and resumes
-            # in column 16 is one word (``LENGT`` + ``H(100)``), not two.
-            split_word = runs_to_col71 and start == _CONTINUE_COLUMN - 1
-            joiner = " " if is_exec and not split_word else ""
+            joiner = _continuation_joiner(
+                is_exec=is_exec,
+                is_conditional=is_conditional,
+                runs_to_col71=runs_to_col71,
+                was_in_quotes=was_in_quotes,
+                start=start,
+                prev_part=operand_parts[-1],
+            )
             operand_parts.append(joiner + chunk)
             tokens.extend(_literal_tokens(chunk, cont_number, start + 1))
         runs_to_col71 = len(cont_area.rstrip()) == _CONTINUATION_COLUMN - 1
@@ -386,6 +408,37 @@ def _parse_line(
         tokens.append(Token(TokenType.OPERAND, merged, line_number, operand_column))
 
     return tokens
+
+
+def _continuation_joiner(
+    *,
+    is_exec: bool,
+    is_conditional: bool,
+    runs_to_col71: bool,
+    was_in_quotes: bool,
+    start: int,
+    prev_part: str,
+) -> str:
+    """Return ``' '`` or ``''`` to place between consecutive continued chunks.
+
+    EXEC words on separate records are separate words unless split across
+    column 71 -> column 16. Conditional-assembly continuations (``AIF`` /
+    ``SETB`` / ``SETA``) that begin with leading spaces at column 16 preserve
+    a space separator so tokens at column 71 and column 16+ are not glued
+    together (e.g. ``AND`` + ``NOT`` -> ``ANDNOT``).
+    """
+    split_word = runs_to_col71 and start == _CONTINUE_COLUMN - 1
+    if is_exec and not split_word:
+        return " "
+    if (
+        is_conditional
+        and not was_in_quotes
+        and start > _CONTINUE_COLUMN - 1
+        and prev_part
+        and not prev_part[-1].isspace()
+    ):
+        return " "
+    return ""
 
 
 def _is_repro(tokens: list[Token]) -> bool:

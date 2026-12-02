@@ -456,29 +456,22 @@ def _compare(
     }
     out: list[DclgenViolation] = []
 
-    if picture is None:
-        # A group item, or a USAGE-only item (COMP-1/COMP-2, POINTER). The
-        # first is how VARCHAR binds and is filtered out earlier; anything
-        # else reaching here has no PICTURE to compare, so only the usage
-        # check applies.
-        if _canonical_usage(actual_usage) != _canonical_usage(expected_usage):
-            out.append(
-                DclgenViolation(
-                    kind="usage",
-                    severity=SEVERITY_WARNING,
-                    message=(
-                        f":{name} is USAGE {actual_usage} but column "
-                        f"{column.name} ({column.db2_type}) binds to "
-                        f"{expected_usage}; DB2 converts every row"
-                    ),
-                    **common,
-                )
-            )
-        return out
-
     column_numeric = expected_usage in ("COMP", "COMP-3", "COMP-1", "COMP-2") or (
         column.precision is not None
     )
+
+    if picture is None:
+        return _compare_without_picture(
+            name,
+            item,
+            column,
+            actual_usage=actual_usage,
+            expected_usage=expected_usage,
+            column_numeric=column_numeric,
+            has_indicator=has_indicator,
+            common=common,
+        )
+
     item_numeric = _is_numeric(picture)
 
     if column_numeric != item_numeric:
@@ -520,19 +513,101 @@ def _compare(
             )
         )
 
-    if column.nullable and not has_indicator:
+    out.extend(_null_indicator_violation(name, column, has_indicator, common))
+    return out
+
+
+def _null_indicator_violation(
+    name: str,
+    column: DB2ColumnDefinition,
+    has_indicator: bool,
+    common: dict[str, Any],
+) -> list[DclgenViolation]:
+    if not (column.nullable and not has_indicator):
+        return []
+    return [
+        DclgenViolation(
+            kind="null-indicator",
+            severity=SEVERITY_WARNING,
+            message=(
+                f"column {column.name} is nullable but :{name} is used "
+                "with no indicator variable; DB2 raises SQLCODE -305 the "
+                "first time the column is actually null"
+            ),
+            **common,
+        )
+    ]
+
+
+def _is_group_item(item: CobolDataItem) -> bool:
+    return any(
+        isinstance(child, CobolDataItem) and child.level not in (66, 77)
+        for child in item.children
+    )
+
+
+def _compare_without_picture(
+    name: str,
+    item: CobolDataItem,
+    column: DB2ColumnDefinition,
+    *,
+    actual_usage: str,
+    expected_usage: str,
+    column_numeric: bool,
+    has_indicator: bool,
+    common: dict[str, Any],
+) -> list[DclgenViolation]:
+    """Compare a host variable without a PICTURE clause (a group item or a
+    USAGE-only item such as COMP-1 / COMP-2)."""
+    out: list[DclgenViolation] = []
+    canon_actual = _canonical_usage(actual_usage)
+    canon_expected = _canonical_usage(expected_usage)
+    is_group = _is_group_item(item)
+
+    if is_group and column_numeric:
+        return [
+            DclgenViolation(
+                kind="category",
+                severity=SEVERITY_ERROR,
+                message=(
+                    f":{name} is a group item (alphanumeric) but column "
+                    f"{column.name} is numeric ({column.db2_type}); the "
+                    "binding does not mean what it says"
+                ),
+                **common,
+            )
+        ]
+    if not is_group and canon_actual in ("COMP-1", "COMP-2") and not column_numeric:
+        return [
+            DclgenViolation(
+                kind="category",
+                severity=SEVERITY_ERROR,
+                message=(
+                    f":{name} is numeric ({actual_usage}) but column "
+                    f"{column.name} is character ({column.db2_type}); the "
+                    "binding does not mean what it says"
+                ),
+                **common,
+            )
+        ]
+    if is_group:
+        group_size = item.calculate_size()
+        if group_size > 0:
+            out.extend(_compare_length(name, group_size, column, item.location, common))
+    if canon_actual != canon_expected:
         out.append(
             DclgenViolation(
-                kind="null-indicator",
+                kind="usage",
                 severity=SEVERITY_WARNING,
                 message=(
-                    f"column {column.name} is nullable but :{name} is used "
-                    "with no indicator variable; DB2 raises SQLCODE -305 the "
-                    "first time the column is actually null"
+                    f":{name} is USAGE {actual_usage} but column "
+                    f"{column.name} ({column.db2_type}) binds to "
+                    f"{expected_usage}; DB2 converts every row"
                 ),
                 **common,
             )
         )
+    out.extend(_null_indicator_violation(name, column, has_indicator, common))
     return out
 
 
@@ -602,11 +677,20 @@ def _compare_character(
     common: dict[str, Any],
 ) -> list[DclgenViolation]:
     """Length, for a character column."""
+    return _compare_length(name, picture.size, column, picture.location, common)
+
+
+def _compare_length(
+    name: str,
+    actual: int | None,
+    column: DB2ColumnDefinition,
+    location: SourceLocation,
+    common: dict[str, Any],
+) -> list[DclgenViolation]:
     declared = column.length
     if declared is None:
-        expected = PictureClause(column.cobol_picture or "", picture.location)
+        expected = PictureClause(column.cobol_picture or "", location)
         declared = expected.size
-    actual = picture.size
     if declared is None or actual is None or declared == actual:
         return []
     if actual < declared:

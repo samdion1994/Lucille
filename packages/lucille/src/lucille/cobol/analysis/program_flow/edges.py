@@ -27,22 +27,31 @@ from .._procedures import (
 from .condition_text import render_condition_text
 from .models import FlowEdge, FlowEdgeType
 
-# Edge types that represent internal flow within the program (not external calls).
+# Edge types that annotate the THRU endpoint of a PERFORM/SORT/MERGE/XML range
+# rather than representing a direct control-flow jump (execution enters only at
+# the range start and reaches the THRU endpoint only via flow within the range).
+THRU_EDGE_TYPES: frozenset[FlowEdgeType] = frozenset(
+    {
+        FlowEdgeType.PERFORM_THRU,
+        FlowEdgeType.SORT_INPUT_PROCEDURE_THRU,
+        FlowEdgeType.SORT_OUTPUT_PROCEDURE_THRU,
+        FlowEdgeType.MERGE_OUTPUT_PROCEDURE_THRU,
+        FlowEdgeType.XML_PROCESSING_PROCEDURE_THRU,
+    }
+)
+
+# Edge types that represent internal flow within the program (not external calls
+# and not THRU endpoint annotations).
 INTERNAL_EDGE_TYPES: frozenset[FlowEdgeType] = frozenset(
     {
         FlowEdgeType.PERFORM,
-        FlowEdgeType.PERFORM_THRU,
         FlowEdgeType.GOTO,
         FlowEdgeType.GOTO_DEPENDING,
         FlowEdgeType.FALL_THROUGH,
         FlowEdgeType.SORT_INPUT_PROCEDURE,
-        FlowEdgeType.SORT_INPUT_PROCEDURE_THRU,
         FlowEdgeType.SORT_OUTPUT_PROCEDURE,
-        FlowEdgeType.SORT_OUTPUT_PROCEDURE_THRU,
         FlowEdgeType.MERGE_OUTPUT_PROCEDURE,
-        FlowEdgeType.MERGE_OUTPUT_PROCEDURE_THRU,
         FlowEdgeType.XML_PROCESSING_PROCEDURE,
-        FlowEdgeType.XML_PROCESSING_PROCEDURE_THRU,
         FlowEdgeType.ALTER,
         FlowEdgeType.CICS_HANDLE,
         FlowEdgeType.SQL_WHENEVER,
@@ -60,15 +69,10 @@ INTERNAL_EDGE_TYPES: frozenset[FlowEdgeType] = frozenset(
 PERFORM_EDGE_TYPES: frozenset[FlowEdgeType] = frozenset(
     {
         FlowEdgeType.PERFORM,
-        FlowEdgeType.PERFORM_THRU,
         FlowEdgeType.SORT_INPUT_PROCEDURE,
-        FlowEdgeType.SORT_INPUT_PROCEDURE_THRU,
         FlowEdgeType.SORT_OUTPUT_PROCEDURE,
-        FlowEdgeType.SORT_OUTPUT_PROCEDURE_THRU,
         FlowEdgeType.MERGE_OUTPUT_PROCEDURE,
-        FlowEdgeType.MERGE_OUTPUT_PROCEDURE_THRU,
         FlowEdgeType.XML_PROCESSING_PROCEDURE,
-        FlowEdgeType.XML_PROCESSING_PROCEDURE_THRU,
     }
 )
 

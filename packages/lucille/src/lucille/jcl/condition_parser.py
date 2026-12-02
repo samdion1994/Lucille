@@ -162,6 +162,16 @@ class ConstantComparison(ConditionNode):
 
 
 @dataclass
+class BooleanLiteral(ConditionNode):
+    """``TRUE`` or ``FALSE`` -- a constant boolean literal in an IF condition."""
+
+    value: bool
+
+    def evaluate(self, step_results: dict[str, StepResult]) -> bool | None:
+        return self.value
+
+
+@dataclass
 class AbendCondition(ConditionNode):
     """``[STEPNAME.]ABEND``"""
 
@@ -482,6 +492,8 @@ class _Parser:
             return self._boolean_test(RunCondition(step_name=step_name))
         if attr == "RC":
             return self._rc_comparison(step_name)
+        if attr in ("TRUE", "FALSE") and step_name is None:
+            return self._boolean_test(BooleanLiteral(value=(attr == "TRUE")))
         if _RE_DIGITS.match(attr) and step_name is None:
             return self._value_first_comparison(attr)
         raise ValueError(f"Unrecognised condition atom: {token!r}")

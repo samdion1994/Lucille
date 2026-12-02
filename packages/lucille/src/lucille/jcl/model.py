@@ -208,6 +208,7 @@ class ConditionalBlock:
     else_steps: list[Step | ConditionalBlock] = field(default_factory=list)
     line_number: int = 0
     condition_ast: Any = field(default=None, repr=False)
+    set_symbols: dict[str, str] | None = field(default=None, repr=False, compare=False)
 
     def add_then_step(self, step: Step | ConditionalBlock) -> None:
         """Add a step to the THEN block"""
@@ -614,9 +615,10 @@ class Step:
         return step_to_dict(self)
 
     def get_dd(self, name: str) -> DDStatement | None:
-        """Find DD statement by name"""
+        """Find DD statement by name (case-insensitive)."""
+        target = name.upper()
         for dd in self.dd_statements:
-            if dd.name == name:
+            if dd.name.upper() == target:
                 return dd
         return None
 
@@ -645,7 +647,7 @@ class Step:
         in_steplib = False
 
         for dd in self.dd_statements:
-            if dd.name == "STEPLIB":
+            if dd.name.upper() == "STEPLIB":
                 in_steplib = True
             elif dd.name:
                 in_steplib = False

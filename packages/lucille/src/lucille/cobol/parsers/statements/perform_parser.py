@@ -842,6 +842,7 @@ class PerformStatementParser(IStatementParser):
             variable_name = token.value
             stream.consume()
             skip_statement_separators(stream)
+            variable_name = consume_optional_qualifiers(stream, variable_name)
 
             # Expect FROM
             token = stream.peek()

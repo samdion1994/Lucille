@@ -444,7 +444,7 @@ def read_variable(
     scale = int(evaluate(session, f"(int)({expr}).attr->scale"))
     flags = int(evaluate(session, f"(int)({expr}).attr->flags"))
     size = int(evaluate(session, f"({expr}).size"))
-    address = int(evaluate(session, f"(long)({expr}).data"))
+    address = int(evaluate(session, f"(unsigned long long)({expr}).data"))
     raw_repr = evaluate(session, expr)
     if address == 0:
         # A LOCAL-STORAGE field before cobc binds its storage (issue #318).
@@ -464,7 +464,7 @@ def _read_buffer_with_layout(
         return _unavailable(name, raw_repr)
     try:
         size = int(evaluate(session, f"sizeof({expr})"))
-        address = int(evaluate(session, f"(long)({expr})"))
+        address = int(evaluate(session, f"(unsigned long long)({expr})"))
     except (GdbCommandError, ValueError):
         return _unavailable(name, raw_repr)
     if size not in expected:

@@ -31,7 +31,7 @@ from .utils import (
     jcl_value_text,
 )
 
-_SET_SYMBOL_PATTERN = re.compile(r"&&|&([A-Z0-9@#$]+)\.?")
+_SET_SYMBOL_PATTERN = re.compile(r"&&|&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)
 
 
 def _resolve_set_value(

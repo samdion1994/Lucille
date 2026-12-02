@@ -397,9 +397,7 @@ class CobolParser:
                     (
                         preceding
                         if index in replace_lines
-                        or preceding.strip().startswith(">>")
-                        or preceding.strip()[6:8].strip().startswith(">>")
-                        or preceding.strip().upper().startswith(("CBL", "PROCESS"))
+                        or CobolParser._is_leading_directive(preceding)
                         else "\n"
                     )
                     for index, preceding in enumerate(lines[:i])
@@ -407,6 +405,16 @@ class CobolParser:
                 return "".join(kept + lines[i:])
 
         return content
+
+    @staticmethod
+    def _is_leading_directive(line: str) -> bool:
+        """True when *line* is a ``>>`` compiler directive or ``CBL``/``PROCESS`` line."""
+        stripped = line.lstrip()
+        if stripped.startswith(">>"):
+            return True
+        if len(line) > 7 and line[6] == " " and line[7:].lstrip().startswith(">>"):
+            return True
+        return stripped.upper().startswith(("CBL", "PROCESS"))
 
     @staticmethod
     def _replace_statement_lines(lines: list[str]) -> set[int]:

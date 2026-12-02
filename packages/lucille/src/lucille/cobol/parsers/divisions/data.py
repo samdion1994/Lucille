@@ -28,6 +28,7 @@ from lucille.cobol.models.data_items import (
     CobolDataItem,
     ConditionNameItem,
     RenamesItem,
+    _implied_picture_usage,
 )
 from lucille.cobol.models.program import CobolDivision, CobolSection
 from lucille.cobol.models.sql_statements import ExecSQLStatement
@@ -145,10 +146,17 @@ def propagate_group_usage_and_sign(
         elif item.usage_explicit:
             item_usage = item.usage
             item_usage_unsigned = item.usage_unsigned
-        elif usage is not None and (
-            usage.upper() not in _NUMERIC_ONLY_USAGES
-            or item.picture_clause is None
-            or _is_numeric_picture(item)
+        elif (
+            usage is not None
+            and (
+                item.picture_clause is None
+                or _implied_picture_usage(item.picture_clause) is None
+            )
+            and (
+                usage.upper() not in _NUMERIC_ONLY_USAGES
+                or item.picture_clause is None
+                or _is_numeric_picture(item)
+            )
         ):
             item.usage = usage
             item.usage_unsigned = usage_unsigned

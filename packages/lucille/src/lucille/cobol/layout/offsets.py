@@ -710,9 +710,12 @@ def _flag_unknown_usage(layout: list[LayoutItem], unresolved: list[str]) -> None
         # Everything written after it in the record: a 0-byte guess leaves
         # the next item at the *same* offset, so an offset test misses it.
         for position, other in enumerate(layout):
-            if position >= index or (other.byte_offset or 0) > (entry.byte_offset or 0):
+            is_holder = other.is_group and other.qualified_name in holders
+            if not is_holder and (
+                position >= index or (other.byte_offset or 0) > (entry.byte_offset or 0)
+            ):
                 other.offset_ambiguous = True
-            if other is entry or (other.is_group and other.qualified_name in holders):
+            if other is entry or is_holder:
                 other.length_ambiguous = True
         unresolved.append(
             f"{entry.qualified_name}: USAGE {entry.usage} is not supported; its "

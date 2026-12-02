@@ -1189,6 +1189,8 @@ class MoveTypeChecker:
         return "." in name.strip()
 
     def _is_group(self, name: str) -> bool:
+        if _is_reference_modified(name):
+            return False
         upper = base_data_name(name).upper()
         if upper in self._catalog:
             return upper in self._groups

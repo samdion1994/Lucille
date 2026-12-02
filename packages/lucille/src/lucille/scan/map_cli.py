@@ -107,11 +107,65 @@ def _scanned_root(path: Path) -> Path | None:
     return Path(row[0])
 
 
+def _stored_suites(con: sqlite3.Connection) -> set[str]:
+    """Relative paths of ``.cut`` suites recorded in ``test_status``."""
+    try:
+        rows = con.execute("SELECT suites_json FROM test_status").fetchall()
+    except sqlite3.OperationalError:
+        return set()
+    suites: set[str] = set()
+    for (raw,) in rows:
+        try:
+            entries = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, list) and entry and isinstance(entry[0], str):
+                    suites.add(entry[0])
+    return suites
+
+
+def _stored_auxiliary(detail_json: str) -> dict[str, list[int]] | None:
+    """The ``auxiliary`` stamp map recorded in ``scans.detail_json``, or None."""
+    try:
+        detail = json.loads(detail_json)
+    except ValueError:
+        return None
+    if not isinstance(detail, dict):
+        return None
+    aux = detail.get("auxiliary")
+    if aux is None:
+        return {}
+    if isinstance(aux, dict) and all(
+        isinstance(k, str)
+        and isinstance(v, list)
+        and all(isinstance(n, int) and not isinstance(n, bool) for n in v)
+        for k, v in aux.items()
+    ):
+        return aux
+    return None
+
+
+def _auxiliary_up_to_date(
+    root: Path,
+    recorded: dict[str, list[int]],
+    stored_suites: set[str],
+) -> bool:
+    """Whether ``lucille.toml``, ``.cut`` suites, and mock artifact
+    directories/JSON files match the snapshot recorded by the last scan."""
+    from lucille.scan.mock_results import auxiliary_stamps
+
+    if any(not (root / rel).is_file() for rel in stored_suites):
+        return False
+    return auxiliary_stamps(root) == recorded
+
+
 def _up_to_date(path: Path, root: Path) -> bool:
     """Whether the database at *path* already describes *root* as it is:
-    written by this lucille, with the same files at the same modification
-    times. Then there is nothing to scan (the scan would rewrite the whole
-    database to say the same)."""
+    written by this lucille, with the same files, test suites, mock artifacts
+    and config at the same modification times. Then there is nothing to scan
+    (the scan would rewrite the whole database to say the same)."""
     from lucille import __version__
     from lucille.scan import store
     from lucille.scan.discover import discover
@@ -122,17 +176,23 @@ def _up_to_date(path: Path, root: Path) -> bool:
             if con.execute("PRAGMA user_version").fetchone()[0] != store.SCHEMA_VERSION:
                 return False
             last = con.execute(
-                "SELECT lucille_version FROM scans ORDER BY id DESC LIMIT 1"
+                "SELECT lucille_version, detail_json FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
             stored = dict(con.execute("SELECT path, mtime FROM files"))
+            stored_suites = _stored_suites(con)
         finally:
             con.close()
         if last is None or last[0] != __version__:
             return False
+        recorded_aux = _stored_auxiliary(last[1])
+        if recorded_aux is None:
+            return False
         found = {source.rel: source.path.stat().st_mtime for source in discover(root)}
+        if found != stored:
+            return False
+        return _auxiliary_up_to_date(root, recorded_aux, stored_suites)
     except (OSError, sqlite3.Error):
         return False
-    return found == stored
 
 
 def _refresh(path: Path) -> None:

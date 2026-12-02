@@ -672,11 +672,12 @@ class CobolProgram(ASTNode):
 
         # Validate division order (IDENTIFICATION should come first)
         division_order = ["IDENTIFICATION", "ENVIRONMENT", "DATA", "PROCEDURE"]
-        found_divisions = []
-
-        for division_name in division_order:
-            if self.has_division(division_name):
-                found_divisions.append(division_name)
+        standard_divisions = set(division_order)
+        found_divisions = [
+            division_name
+            for division_name in self._divisions
+            if division_name in standard_divisions
+        ]
 
         # Check if divisions are in correct order
         expected_order = [d for d in division_order if self.has_division(d)]

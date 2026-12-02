@@ -7,7 +7,7 @@ support for nested procedures, circular dependency detection, and audit logging.
 
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
@@ -60,7 +60,7 @@ DEFAULT_MAX_STEPS: int = 10_000
 
 
 # Single-pass pattern: matches && (escaped ampersand) OR &SYMBOL with optional trailing period
-_SYMBOL_SUB_PATTERN = re.compile(r"&&|&([A-Z0-9@#$]+)\.?")
+_SYMBOL_SUB_PATTERN = re.compile(r"&&|&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)
 
 # A symbol value may itself reference symbols (``HLQ=&SYSUID``); this bounds
 # how deep those nested references are followed.
@@ -85,7 +85,12 @@ def _overflow_message(source_text: str) -> str:
 
 
 # A value ending in a bare ``&NAME`` reference (not the ``&&NAME`` literal).
-_TRAILING_SYMBOL_REF = re.compile(r"(?<!&)&[A-Z0-9@#$]+$")
+_TRAILING_SYMBOL_REF = re.compile(r"(?<!&)&[A-Z@#$][A-Z0-9@#$]*$", re.IGNORECASE)
+
+
+def _has_symbol_reference(text: str) -> bool:
+    """Whether *text* contains a ``&SYMBOL`` reference (not bare ``&`` or ``&&``)."""
+    return any(m.group(1) for m in _SYMBOL_REFERENCE.finditer(text))
 
 
 def _clone_conditional(
@@ -116,7 +121,7 @@ def substitute_condition_symbols(block: ConditionalBlock, scope: "SymbolScope") 
     condition is only rewritten when every symbol in it resolves; otherwise
     it is left as written (its AST stays ``None``).
     """
-    if "&" not in block.condition:
+    if not _has_symbol_reference(block.condition):
         return
     try:
         text = substitute_symbols(
@@ -124,7 +129,7 @@ def substitute_condition_symbols(block: ConditionalBlock, scope: "SymbolScope") 
         )
     except JCLParseError:
         return
-    if "&" in text:
+    if _has_symbol_reference(text):
         return
     block.condition = text
     block.condition_ast = parse_condition(text)
@@ -396,7 +401,8 @@ def _make_replacer(
         if m.group(0) == "&&":
             return "&" if collapse_double_amp else "&&"
         symbol_name = m.group(1)
-        if symbol_name in _resolving:
+        symbol_upper = symbol_name.upper()
+        if symbol_upper in _resolving:
             # ``A='&A'`` (directly or via other symbols): no value to splice.
             return m.group(0)
         # Always resolve with strict=False so that UndefinedSymbolError is raised
@@ -428,7 +434,7 @@ def _make_replacer(
                     source_text=value,
                     collapse_double_amp=False,
                     _depth=_depth + 1,
-                    _resolving=_resolving | {symbol_name},
+                    _resolving=_resolving | {symbol_upper},
                     _budget=budget,
                 ),
                 value,
@@ -626,8 +632,9 @@ def expand_proc_invocation(
         result: list[_Item] = []
         for proc_step in steps_list:
             if isinstance(proc_step, ConditionalBlock):
+                block_scope = _proc_step_scope(expansion_scope, proc_step)
                 new_block = _clone_conditional(proc_step, _process_proc_steps)
-                substitute_condition_symbols(new_block, expansion_scope)
+                substitute_condition_symbols(new_block, block_scope)
                 new_block.condition = _qualify_condition_text(
                     new_block.condition, proc_steps, prefix
                 )
@@ -735,6 +742,15 @@ def _substitute_proc_body_step(
         substitute_dd_statement(dd, scope, strict=strict, warnings=warnings)
 
 
+def _symbolic_param_texts(values: Mapping[str, Any]) -> dict[str, str]:
+    """Return uppercased text values for symbolic parameters, skipping EXEC keywords."""
+    return {
+        k.upper(): jcl_value_text(v)
+        for k, v in values.items()
+        if v is not None and not is_exec_override_keyword(k)
+    }
+
+
 def _flattened_caller_scope(scope: SymbolScope) -> SymbolScope:
     """*scope* of a PROC step as the fallback for a call coded in it.
 
@@ -742,36 +758,40 @@ def _flattened_caller_scope(scope: SymbolScope) -> SymbolScope:
     procedure's text, so the calling procedure's symbols (EXEC values, PROC
     defaults, SETs) back up the called PROC's own, ranked below them.
     """
-
-    def _texts(values: dict[str, Any]) -> dict[str, str]:
-        return {
-            k: jcl_value_text(v)
-            for k, v in values.items()
-            if v is not None and not is_exec_override_keyword(k)
-        }
-
     return SymbolScope(
         set_symbols={
             **scope.set_symbols,
-            **_texts(scope.proc_params),
-            **_texts(scope.exec_overrides),
+            **_symbolic_param_texts(scope.proc_params),
+            **_symbolic_param_texts(scope.exec_overrides),
         },
         system_provider=scope.system_provider,
     )
 
 
 def _expansion_scope(
-    procedure: Procedure, overrides: dict[str, Any], scope: SymbolScope
+    procedure: Procedure,
+    overrides: dict[str, Any],
+    scope: SymbolScope,
+    *,
+    include_proc_sets: bool = True,
 ) -> SymbolScope:
     """The symbol scope of one expansion of *procedure* called from *scope*.
 
     SETs coded inside the procedure body apply to this expansion only,
     overriding same-named job-level SETs; they rank as SET symbols, so -- as
     for job-level SETs -- EXEC-statement overrides and PROC-statement
-    defaults still take precedence over them.
+    defaults still take precedence over them. When *include_proc_sets* is
+    False (seeding the top-to-bottom symbolic INCLUDE scan), only the caller's
+    active SETs are seeded so local ``// SET`` statements inside the procedure
+    apply in source order.
     """
+    set_symbols = (
+        {**scope.set_symbols, **procedure.set_statements}
+        if include_proc_sets
+        else scope.set_symbols.copy()
+    )
     return SymbolScope(
-        set_symbols={**scope.set_symbols, **procedure.set_statements},
+        set_symbols=set_symbols,
         proc_params=procedure.parameters.copy(),
         exec_overrides=overrides.copy(),
         system_provider=scope.system_provider,
@@ -851,7 +871,9 @@ def _qualified_call_dds(step: Step) -> list[tuple[str, DDStatement]]:
     ]
 
 
-def _proc_step_scope(expansion_scope: SymbolScope, proc_step: Step) -> SymbolScope:
+def _proc_step_scope(
+    expansion_scope: SymbolScope, proc_step: Step | ConditionalBlock
+) -> SymbolScope:
     """Return *expansion_scope* with the PROC SETs in effect at *proc_step*.
 
     A SET inside a procedure is in effect from where it is coded: a step read
@@ -869,7 +891,7 @@ def _proc_step_scope(expansion_scope: SymbolScope, proc_step: Step) -> SymbolSco
     )
 
 
-_WHOLE_SYMBOL_RE = re.compile(r"&([A-Z0-9@#$]+)\.?")
+_WHOLE_SYMBOL_RE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)
 
 
 def _whole_symbol_list(value: Any, scope: SymbolScope) -> list[Any] | None:
@@ -1104,7 +1126,9 @@ _DSN_KEYS = ("DSN", "DSNAME")
 # or generation (``&TEMP``, ``&TEMP(MEM)``). With no symbol NAME defined it is
 # the single-ampersand spelling of a temporary dataset name, not a symbol to
 # blank out. Strict symbol mode still reports it as undefined.
-_BARE_SYMBOL_DSN_RE = re.compile(r"&([A-Z0-9@#$]+)(?:\([^()]*\))?")
+_BARE_SYMBOL_DSN_RE = re.compile(
+    r"&([A-Z@#$][A-Z0-9@#$]*)(?:\([^()]*\))?", re.IGNORECASE
+)
 
 
 def _dsn_keep_undefined(
@@ -1116,10 +1140,10 @@ def _dsn_keep_undefined(
     match = _BARE_SYMBOL_DSN_RE.fullmatch(dataset_name)
     if match is None:
         return keep_undefined
-    temp_name = match.group(1)
+    temp_name = match.group(1).upper()
 
     def _keep(name: str) -> bool:
-        return name == temp_name or (
+        return name.upper() == temp_name or (
             keep_undefined is not None and keep_undefined(name)
         )
 
@@ -1310,15 +1334,21 @@ def _dcb_subparameters(value: Any) -> list[str]:
     return [jcl_value_text(value)]
 
 
-def _merge_dcb_override(base_value: Any, override_value: Any) -> Any:
+def _merge_dcb_override(
+    base_value: Any,
+    override_value: Any,
+    *,
+    retain_nullifications: bool = False,
+) -> Any:
     """Merge an overriding ``DCB=`` onto the PROC DD's ``DCB=``.
 
     z/OS keeps every DCB subparameter the override does not code: overriding
     ``DCB=(RECFM=FB,LRECL=80,BLKSIZE=800)`` with ``DCB=BLKSIZE=0`` yields
     ``DCB=(RECFM=FB,LRECL=80,BLKSIZE=0)``. A subparameter coded with no value
-    (``BLKSIZE=``) is nullified. A positional model / referback
-    (``DCB=(A.B,...)`` / ``DCB=*.STEP.DD``) coded on the override replaces the
-    PROC DD's one.
+    (``BLKSIZE=``) is nullified (or kept as ``BLKSIZE=`` when
+    *retain_nullifications* is True for intermediate override composition).
+    A positional model / referback (``DCB=(A.B,...)`` / ``DCB=*.STEP.DD``)
+    coded on the override replaces the PROC DD's one.
     """
     base_items = _dcb_subparameters(base_value)
     override_items = _dcb_subparameters(override_value)
@@ -1334,7 +1364,10 @@ def _merge_dcb_override(base_value: Any, override_value: Any) -> Any:
         name, _, sub_value = item.partition("=")
         name = name.strip().upper()
         if sub_value == "":
-            keywords.pop(name, None)
+            if retain_nullifications:
+                keywords[name] = ""
+            else:
+                keywords.pop(name, None)
         else:
             keywords[name] = sub_value
 
@@ -1344,19 +1377,117 @@ def _merge_dcb_override(base_value: Any, override_value: Any) -> Any:
     return merged
 
 
-def _merge_dd_override(base: DDStatement, override: DDStatement) -> DDStatement:
+# Internal marker placed on an intermediate composed DD override when a whole-DCB
+# reset (``DCB=``) was followed by partial DCB subparameters (e.g.
+# ``DCB=(BLKSIZE=800)``). Cleared once the override is applied to a final DD.
+_DCB_RESET_KEY = "_dcb_reset"
+
+
+def _clone_added_dd(dd: DDStatement, *, retain_nullifications: bool) -> DDStatement:
+    """Clone *dd* for appending to a step, dropping internal override markers
+    and nullified operands once applied to a final (non-PROC) step."""
+    if retain_nullifications or not dd.parameters:
+        return deepcopy(dd)
+    merged = _merge_dd_override(
+        DDStatement(name=dd.name), dd, retain_nullifications=False
+    )
+    if (
+        merged.dataset_name is None
+        and dd.dataset_name is not None
+        and not _DD_SOURCE_KEYS.intersection(dd.parameters)
+    ):
+        merged.dataset_name = dd.dataset_name
+        merged.coded_dataset_name = dd.coded_dataset_name
+    if (
+        merged.disposition is None
+        and dd.disposition is not None
+        and "DISP" not in dd.parameters
+    ):
+        merged.disposition = deepcopy(dd.disposition)
+    return merged
+
+
+def _apply_dcb_override(
+    params: dict[str, Any],
+    value: Any,
+    base_reset: bool,
+    *,
+    override_reset: bool,
+    retain_nullifications: bool,
+) -> bool:
+    """Apply overriding ``DCB`` *value* into *params* and return whether a
+    whole-DCB reset must still be carried forward."""
+    if value == "":
+        if retain_nullifications:
+            params["DCB"] = ""
+        else:
+            params.pop("DCB", None)
+        return False
+
+    prior = params.get("DCB")
+    reset = override_reset or prior == "" or base_reset
+    effective_base: Any = [] if (override_reset or prior in (None, "")) else prior
+    merged = _merge_dcb_override(
+        effective_base, value, retain_nullifications=retain_nullifications
+    )
+    if merged == []:
+        if retain_nullifications and reset:
+            params["DCB"] = ""
+        else:
+            params.pop("DCB", None)
+        return False
+    params["DCB"] = merged
+    return retain_nullifications and reset
+
+
+def _finalize_instream_override(clone: DDStatement) -> DDStatement:
+    """Drop pending empty-value nullifications and internal markers from a
+    final in-stream DD override while preserving its inline payload."""
+    override_dcb_reset = bool(clone.parameters.pop(_DCB_RESET_KEY, False))
+    cleaned: dict[str, Any] = {}
+    for key, value in clone.parameters.items():
+        if key == "DCB":
+            _apply_dcb_override(
+                cleaned,
+                value,
+                False,
+                override_reset=override_dcb_reset,
+                retain_nullifications=False,
+            )
+        elif value != "":
+            cleaned[key] = value
+    clone.parameters = cleaned
+    clone.dataset_name = dd_dataset_name(cleaned)
+    clone.disposition = cleaned.get("DISP")
+    return clone
+
+
+def _merge_dd_override(
+    base: DDStatement,
+    override: DDStatement,
+    *,
+    retain_nullifications: bool = False,
+) -> DDStatement:
     """Return *base* modified by *override* per z/OS DD-override semantics.
 
     An overriding DD statement changes only the parameters it codes: every
     other parameter of the PROC's DD is kept, and a parameter coded with no
-    value (``UNIT=``) is nullified. An in-stream override (``DD *`` /
-    ``DD DATA``) supplies its own data and replaces the DD outright.
+    value (``UNIT=``) is nullified. When *retain_nullifications* is True
+    (composing nested overrides before merging onto the final DD), empty-value
+    nullifications (including a whole-DCB reset followed by partial DCB
+    subparameters) are preserved so they apply when the target DD is merged.
+    An in-stream override (``DD *`` / ``DD DATA``) supplies its own data and
+    replaces the DD outright.
     """
     clone = deepcopy(override)
     if _is_instream_dd(override.parameters):
+        if not retain_nullifications:
+            return _finalize_instream_override(clone)
         return clone
 
     params = deepcopy(base.parameters)
+    dcb_reset = bool(params.pop(_DCB_RESET_KEY, False))
+    override_dcb_reset = bool(clone.parameters.pop(_DCB_RESET_KEY, False))
     if _DD_SOURCE_KEYS.intersection(override.parameters):
         for key in _DD_SOURCE_KEYS:
             params.pop(key, None)
@@ -1364,12 +1495,23 @@ def _merge_dd_override(base: DDStatement, override: DDStatement) -> DDStatement:
         # The data source (and so the coded dataset name) is the PROC DD's.
         clone.coded_dataset_name = base.coded_dataset_name
     for key, value in clone.parameters.items():
-        if value == "":
-            params.pop(key, None)
-        elif key == "DCB" and "DCB" in params:
-            params[key] = _merge_dcb_override(params["DCB"], value)
+        if key == "DCB":
+            dcb_reset = _apply_dcb_override(
+                params,
+                value,
+                dcb_reset,
+                override_reset=override_dcb_reset,
+                retain_nullifications=retain_nullifications,
+            )
+        elif value == "":
+            if retain_nullifications:
+                params[key] = ""
+            else:
+                params.pop(key, None)
         else:
             params[key] = value
+    if retain_nullifications and dcb_reset:
+        params[_DCB_RESET_KEY] = True
 
     clone.parameters = params
     # A list DSN (``DSN=(A.B)``) is kept as text, as on a plain DD (#72).
@@ -1606,7 +1748,7 @@ def apply_exec_parameter_overrides(
     steps = list(iter_execution_steps(list(expanded_steps)))
     if not steps:
         return
-    by_name = {s.name: s for s in steps if s.name}
+    by_name = {s.name.upper(): s for s in steps if s.name}
 
     qualified: list[tuple[str, str, Any]] = []
     for key, value in exec_parameters.items():
@@ -1625,7 +1767,7 @@ def apply_exec_parameter_overrides(
                 _set_exec_keyword(target, keyword, value)
 
     for keyword, procstep, value in qualified:
-        named = by_name.get(f"{step_name_prefix}.{procstep}")
+        named = by_name.get(f"{step_name_prefix}.{procstep}".upper())
         if named is None:
             if warnings is not None:
                 warnings.append(
@@ -1640,6 +1782,8 @@ def _override_concatenation_members(
     dd_statements: list[DDStatement],
     index: int,
     member_overrides: Sequence[DDStatement],
+    *,
+    retain_nullifications: bool = False,
 ) -> None:
     """Apply *member_overrides* to the concatenation whose named DD is at *index*.
 
@@ -1652,10 +1796,17 @@ def _override_concatenation_members(
     for member_override in member_overrides:
         is_member = position < len(dd_statements) and not dd_statements[position].name
         if not is_member:
-            dd_statements.insert(position, deepcopy(member_override))
+            dd_statements.insert(
+                position,
+                _clone_added_dd(
+                    member_override, retain_nullifications=retain_nullifications
+                ),
+            )
         elif member_override.parameters:
             dd_statements[position] = _merge_dd_override(
-                dd_statements[position], member_override
+                dd_statements[position],
+                member_override,
+                retain_nullifications=retain_nullifications,
             )
         position += 1
 
@@ -1728,27 +1879,54 @@ def _apply_two_part_override(
 
     Returns ``False`` when no step has that name.
     """
-    step = next((s for s in steps if s.name == qualified_step), None)
+    qualified_upper = qualified_step.upper()
+    target_upper = target_dd.upper()
+    step = next(
+        (s for s in steps if s.name and s.name.upper() == qualified_upper), None
+    )
     if step is None:
         return False
     # override_dd.name is the raw statement name field, i.e. the *qualified*
     # key ("PROCSTEP.DDNAME") -- normalize it to the plain DD name so the
     # resulting DD looks the same as one coded directly on the step.
+    retain = step.is_procedure
     for i, dd in enumerate(step.dd_statements):
-        if dd.name == target_dd:
-            merged = _merge_dd_override(dd, override_dd)
-            merged.name = target_dd
+        if dd.name and dd.name.upper() == target_upper:
+            merged = _merge_dd_override(dd, override_dd, retain_nullifications=retain)
+            merged.name = dd.name
             step.dd_statements[i] = merged
-            _override_concatenation_members(step.dd_statements, i, members)
+            _override_concatenation_members(
+                step.dd_statements, i, members, retain_nullifications=retain
+            )
             return True
     # No DD named target_dd on this step -- per z/OS semantics a
     # PROCSTEP.DDNAME override with no matching DD *adds* one, same as the
     # unqualified form (apply_unqualified_dd_overrides).
-    clone = deepcopy(override_dd)
+    clone = _clone_added_dd(override_dd, retain_nullifications=retain)
     clone.name = target_dd
     step.dd_statements.append(clone)
-    step.dd_statements.extend(deepcopy(members))
+    step.dd_statements.extend(
+        _clone_added_dd(member, retain_nullifications=retain) for member in members
+    )
     return True
+
+
+def _merge_override_concatenation(
+    existing: list[DDStatement] | None,
+    incoming: list[DDStatement],
+) -> list[DDStatement]:
+    """Merge *incoming* concatenation overrides onto *existing* member overrides."""
+    if existing is None:
+        return deepcopy(incoming)
+    merged = list(existing)
+    for idx, member_override in enumerate(incoming):
+        if idx >= len(merged):
+            merged.append(deepcopy(member_override))
+        elif member_override.parameters:
+            merged[idx] = _merge_dd_override(
+                merged[idx], member_override, retain_nullifications=True
+            )
+    return merged
 
 
 def _forward_three_part_override(
@@ -1767,13 +1945,33 @@ def _forward_three_part_override(
     expands the inner PROC. Returns ``False`` when no step has that name or
     it runs a program (there is no inner PROC step to name).
     """
-    step = next((s for s in steps if s.name == qualified_outer), None)
+    outer_upper = qualified_outer.upper()
+    step = next((s for s in steps if s.name and s.name.upper() == outer_upper), None)
     if step is None or not step.is_procedure:
         return False
     two_part_key = f"{parts[1]}.{parts[2]}"
-    step.dd_overrides[two_part_key] = deepcopy(override_dd)
+    two_part_upper = two_part_key.upper()
+    existing_key = next(
+        (k for k in step.dd_overrides if k.upper() == two_part_upper), None
+    )
+    if existing_key is not None:
+        merged = _merge_dd_override(
+            step.dd_overrides[existing_key],
+            override_dd,
+            retain_nullifications=True,
+        )
+        merged.name = existing_key
+        step.dd_overrides[existing_key] = merged
+        key_for_members = existing_key
+    else:
+        step.dd_overrides[two_part_key] = deepcopy(override_dd)
+        key_for_members = two_part_key
     if members is not None:
-        step.dd_override_concatenations[two_part_key] = deepcopy(members)
+        step.dd_override_concatenations[key_for_members] = (
+            _merge_override_concatenation(
+                step.dd_override_concatenations.get(key_for_members), members
+            )
+        )
     return True
 
 
@@ -1813,24 +2011,33 @@ def apply_unqualified_dd_overrides(
         else:
             groups.append((override_dd, []))
 
+    retain = first_step.is_procedure
     dd_statements = first_step.dd_statements
     for override_dd, members in groups:
+        override_upper = override_dd.name.upper() if override_dd.name else ""
         existing = next(
             (
                 i
                 for i, dd in enumerate(dd_statements)
-                if override_dd.name and dd.name == override_dd.name
+                if override_upper and dd.name and dd.name.upper() == override_upper
             ),
             None,
         )
         if existing is not None:
             dd_statements[existing] = _merge_dd_override(
-                dd_statements[existing], override_dd
+                dd_statements[existing], override_dd, retain_nullifications=retain
             )
-            _override_concatenation_members(dd_statements, existing, members)
+            _override_concatenation_members(
+                dd_statements, existing, members, retain_nullifications=retain
+            )
         else:
-            dd_statements.append(deepcopy(override_dd))
-            dd_statements.extend(deepcopy(members))
+            dd_statements.append(
+                _clone_added_dd(override_dd, retain_nullifications=retain)
+            )
+            dd_statements.extend(
+                _clone_added_dd(member, retain_nullifications=retain)
+                for member in members
+            )
 
 
 def explode_job(
@@ -1926,8 +2133,9 @@ def explode_job(
         result: list[_Item] = []
         for step in steps_list:
             if isinstance(step, ConditionalBlock):
+                block_scope = _job_step_scope(job, step, base_scope)
                 new_block = _clone_conditional(step, _process_steps)
-                substitute_condition_symbols(new_block, base_scope)
+                substitute_condition_symbols(new_block, block_scope)
                 result.append(new_block)
                 continue
             step_scope = _job_step_scope(job, step, base_scope)
@@ -2005,7 +2213,9 @@ def explode_job(
     return exploded_job
 
 
-def _job_step_scope(job: Job, step: Step, base_scope: SymbolScope) -> SymbolScope:
+def _job_step_scope(
+    job: Job, step: Step | ConditionalBlock, base_scope: SymbolScope
+) -> SymbolScope:
     """The scope of job-level *step*: *base_scope* or the SETs in effect at it.
 
     A step read before a later SET redefined a symbol resolves it to the
@@ -2047,7 +2257,13 @@ class _IncludeExpandingLoader(ProcedureLoader):
         self._warnings: list[str] = []
         self._cache: dict[tuple[str, tuple[str, ...] | None], Procedure | None] = {}
         self._call_cache: dict[
-            tuple[str, tuple[str, ...] | None, tuple[tuple[str, str], ...]], Procedure
+            tuple[
+                str,
+                tuple[str, ...] | None,
+                tuple[tuple[str, str], ...],
+                tuple[tuple[str, str], ...],
+            ],
+            Procedure,
         ] = {}
 
     def load_procedure(
@@ -2081,14 +2297,21 @@ class _IncludeExpandingLoader(ProcedureLoader):
         text = proc.source_text
         if not text or not _has_symbolic_include(text):
             return proc
-        symbols = _flattened_caller_scope(scope).set_symbols
+        set_symbols = {k.upper(): v for k, v in scope.set_symbols.items()}
+        locked_symbols = {
+            **_symbolic_param_texts(scope.proc_params),
+            **_symbolic_param_texts(scope.exec_overrides),
+        }
         key = (
             (proc.name or "").upper(),
             tuple(libraries) if libraries else None,
-            tuple(sorted(symbols.items())),
+            tuple(sorted(set_symbols.items())),
+            tuple(sorted(locked_symbols.items())),
         )
         if key not in self._call_cache:
-            self._call_cache[key] = self._expanded(proc, libraries, symbols)
+            self._call_cache[key] = self._expanded(
+                proc, libraries, set_symbols, locked_symbols
+            )
         return self._call_cache[key]
 
     def record_on(self, job: Job) -> None:
@@ -2100,6 +2323,7 @@ class _IncludeExpandingLoader(ProcedureLoader):
         proc: Procedure,
         libraries: Sequence[str] | None,
         symbols: dict[str, str] | None = None,
+        locked_symbols: Mapping[str, str] | None = None,
     ) -> Procedure:
         """*proc* with the INCLUDEs of its text expanded.
 
@@ -2113,6 +2337,8 @@ class _IncludeExpandingLoader(ProcedureLoader):
         text = proc.source_text
         if not proc.is_external or not text or not _has_include_statement(text):
             return proc
+        if symbols is None and _has_symbolic_include(text):
+            return proc
         members: list[str] = []
         expanded_text = resolve_includes(
             text,
@@ -2120,22 +2346,33 @@ class _IncludeExpandingLoader(ProcedureLoader):
             list(libraries) if libraries else None,
             _collected=members,
             _symbols=dict(symbols) if symbols is not None else None,
+            _locked_symbols=locked_symbols,
         )
-        self._warn_missing(proc, expanded_text, symbols)
+        self._warn_missing(proc, expanded_text, symbols, locked_symbols)
         self._included.extend(m for m in members if m not in self._included)
-        if not members:
+        if not members and not (proc.set_statements and (symbols or locked_symbols)):
             return proc
-        rebuilt = _build_procedure_from_content(expanded_text, proc.name)
+        rebuilt = _build_procedure_from_content(
+            expanded_text,
+            proc.name,
+            set_symbols=symbols,
+            locked_symbols=locked_symbols,
+        )
         if rebuilt is None:
             return proc
         rebuilt.source_text = text
         return rebuilt
 
     def _warn_missing(
-        self, proc: Procedure, expanded_text: str, symbols: dict[str, str] | None
+        self,
+        proc: Procedure,
+        expanded_text: str,
+        symbols: dict[str, str] | None,
+        locked_symbols: Mapping[str, str] | None = None,
     ) -> None:
         """Warn once for each INCLUDE left in *expanded_text* (not found)."""
         from .include_loader import (
+            _excluded_record_indices,
             _extract_include_member,
             _record_set_symbols,
             _substitute_member_symbols,
@@ -2144,15 +2381,20 @@ class _IncludeExpandingLoader(ProcedureLoader):
 
         seen = dict(symbols) if symbols is not None else {}
         lines = split_source_lines(expanded_text)
+        data_indices = _excluded_record_indices(expanded_text)
         for index, line in enumerate(lines):
-            _record_set_symbols(line.rstrip(), seen, lines, index + 1)
-            missing = _extract_include_member(line.rstrip())
+            if index in data_indices:
+                continue
+            _record_set_symbols(
+                line.rstrip(), seen, lines, index + 1, locked_symbols=locked_symbols
+            )
+            missing = _extract_include_member(line.rstrip(), lines, index + 1)
             if not missing:
                 continue
             if "&" in missing:
                 if symbols is None:
                     continue
-                missing = _substitute_member_symbols(missing, seen)
+                missing = _substitute_member_symbols(missing, seen, locked_symbols)
             warning = (
                 f"INCLUDE member {missing} in PROC {proc.name} not found; "
                 "its statements are missing from the exploded job"
@@ -2163,12 +2405,15 @@ class _IncludeExpandingLoader(ProcedureLoader):
 
 def _has_symbolic_include(text: str) -> bool:
     """Whether an ``// INCLUDE`` statement of *text* names its member by symbol."""
-    from .include_loader import _extract_include_member
+    from .include_loader import _excluded_record_indices, _extract_include_member
     from .utils import split_source_lines
 
+    lines = split_source_lines(text)
+    data_indices = _excluded_record_indices(text)
     return any(
-        "&" in (_extract_include_member(line.rstrip()) or "")
-        for line in split_source_lines(text)
+        index not in data_indices
+        and "&" in (_extract_include_member(line.rstrip(), lines, index + 1) or "")
+        for index, line in enumerate(lines)
     )
 
 
@@ -2345,9 +2590,11 @@ def _load_called_procedure(
 ) -> Procedure:
     """The procedure PROC call *step* names, as that call sees it.
 
-    The call's still-unresolved overrides are resolved in the procedure's
-    scope when *call_scope* is given (see :func:`_explode_step`), then the
-    INCLUDEs naming their member by symbol are expanded in the call's scope.
+    INCLUDEs naming their member by symbol are expanded in the call's scope
+    first (so any SET statements or steps brought in by an INCLUDE are visible
+    to caller overrides), then the call's still-unresolved overrides are
+    resolved in the procedure's scope when *call_scope* is given (see
+    :func:`_explode_step`).
 
     Raises:
         ProcedureNotFoundError: If *proc_loader* cannot find the procedure.
@@ -2362,15 +2609,20 @@ def _load_called_procedure(
             libraries=searched_libs,
             searched_dirs=searched_dirs,
         )
-    if call_scope is not None:
-        _resolve_call_in_proc_scope(
-            step, procedure, call_scope, strict_symbols, warnings
-        )
     if isinstance(proc_loader, _IncludeExpandingLoader):
         procedure = proc_loader.for_call(
             procedure,
             libraries,
-            _expansion_scope(procedure, step.parameters, base_scope),
+            _expansion_scope(
+                procedure,
+                step.parameters,
+                base_scope,
+                include_proc_sets=False,
+            ),
+        )
+    if call_scope is not None:
+        _resolve_call_in_proc_scope(
+            step, procedure, call_scope, strict_symbols, warnings
         )
     return procedure
 

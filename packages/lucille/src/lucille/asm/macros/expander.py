@@ -585,7 +585,7 @@ class _Expansion(Environment):
                     )
                 except ExpressionError as exc:
                     raise _ExpansionError(str(exc)) from exc
-            elif op == "ANOP":
+            elif op in ("ANOP", "AEJECT", "ASPACE"):
                 pass
             elif op in ("MEXIT", "MEND"):
                 break

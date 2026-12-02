@@ -359,6 +359,33 @@ class _Flushed(Exception):
     """LASTCC or MAXCC reached 16: no further command runs."""
 
 
+def _split_top_level_else(words: list[str]) -> tuple[list[str], list[str] | None]:
+    """Split *words* (after THEN) at its matching top-level ELSE, respecting
+    parentheses and nested DO/IF blocks. Returns ``(then_words, else_words)``
+    where *else_words* is None if no top-level ELSE appears."""
+    paren = 0
+    do_depth = 0
+    if_depth = 0
+    for idx, word in enumerate(words):
+        if word == "(":
+            paren += 1
+        elif word == ")":
+            paren = max(0, paren - 1)
+        elif paren == 0:
+            if word == "DO":
+                do_depth += 1
+            elif word == "END" and do_depth > 0:
+                do_depth -= 1
+            elif word == "IF":
+                if_depth += 1
+            elif word == "ELSE" and do_depth == 0:
+                if if_depth > 0:
+                    if_depth -= 1
+                else:
+                    return words[:idx], words[idx + 1 :]
+    return words, None
+
+
 class Idcams:
     """One IDCAMS step over *catalog*."""
 
@@ -418,30 +445,42 @@ class Idcams:
             raise UtilityGap(f"IDCAMS: IF {' '.join(test)} is not emulated") from exc
         value = self.lastcc if test[0] == "LASTCC" else self.maxcc
         holds = _OPS[test[1]](value, limit)
-        rest = words[then + 1 :]
+        then_words, inline_else = _split_top_level_else(words[then + 1 :])
         j = i + 1
-        if rest == ["DO"]:
+        if then_words == ["DO"]:
             j = self._group(commands, j, run and holds)
-        elif rest:
+        elif then_words:
             if run and holds:
-                self._words(rest, commands, i)
-        else:
+                self._words(then_words, commands, i)
+        elif inline_else is None:
             j = self._statement(commands, j, run and holds) if j < len(commands) else j
+        if inline_else is not None:
+            return self._run_else_words(inline_else, commands, i, j, run and not holds)
         if j < len(commands) and tokens(commands[j])[:1] == ["ELSE"]:
             j = self._else_branch(commands, j, run and not holds)
         return j
 
-    def _else_branch(self, commands: list[str], j: int, run: bool) -> int:
-        else_words = [_ABBREVIATIONS.get(w, w) for w in tokens(commands[j])[1:]]
+    def _run_else_words(
+        self,
+        else_words: list[str],
+        commands: list[str],
+        i: int,
+        next_index: int,
+        run: bool,
+    ) -> int:
         if else_words == ["DO"]:
-            return self._group(commands, j + 1, run)
+            return self._group(commands, next_index, run)
         if else_words:
             if run:
-                self._words(else_words, commands, j)
-            return j + 1
-        if j + 1 >= len(commands):
+                self._words(else_words, commands, i)
+            return next_index
+        if next_index >= len(commands):
             raise UtilityGap("IDCAMS: ELSE with no command after it")
-        return self._statement(commands, j + 1, run)
+        return self._statement(commands, next_index, run)
+
+    def _else_branch(self, commands: list[str], j: int, run: bool) -> int:
+        else_words = [_ABBREVIATIONS.get(w, w) for w in tokens(commands[j])[1:]]
+        return self._run_else_words(else_words, commands, j, j + 1, run)
 
     def _words(self, words: list[str], commands: list[str], i: int) -> None:
         if words[0] in ("IF", "DO"):

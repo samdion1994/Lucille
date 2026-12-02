@@ -336,14 +336,15 @@ class LinkageChecker:
         if proc_div:
             # The parser stores PROCEDURE DIVISION USING params in metadata
             using_params = proc_div.get_metadata("using_parameters") or []
-            if using_params:
+            prog_name = (unit.program_name or "").upper()
+            if prog_name or using_params:
                 # Use the program name as key for the implicit entry interface
-                prog_name = (unit.program_name or "PROGRAM").upper()
-                self._entry_interfaces[prog_name] = [
+                key = prog_name or "PROGRAM"
+                self._entry_interfaces[key] = [
                     p if isinstance(p, str) else str(p) for p in using_params
                 ]
                 using_modes = proc_div.get_metadata("using_parameter_modes") or {}
-                self._entry_parameter_modes[prog_name] = dict(using_modes)
+                self._entry_parameter_modes[key] = dict(using_modes)
         for node in self._own_nodes(unit):
             if isinstance(node, EntryStatement):
                 entry_name = (node.entry_name or "").upper().strip()

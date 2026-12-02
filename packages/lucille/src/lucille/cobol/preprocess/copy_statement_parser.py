@@ -1278,9 +1278,11 @@ def _build_clause_pattern(clause: ReplacingClause) -> str | None:
     if clause.mode == "ALL":
         return start_boundary + body + end_boundary
     if clause.mode == "LEADING":
-        return start_boundary + body + (r"(?!\.[0-9])" if is_end_word else r"")
+        lead_start = start_boundary if is_start_word else r"(?<![A-Za-z0-9_-])"
+        return lead_start + body + (r"(?!\.[0-9])" if is_end_word else r"")
     if clause.mode == "TRAILING":
-        return decimal_start_guard + body + end_boundary
+        trail_end = end_boundary if is_end_word else r"(?![A-Za-z0-9_-])(?!\.[0-9])"
+        return decimal_start_guard + body + trail_end
     return None
 
 
@@ -1541,27 +1543,13 @@ def apply_replacing_clauses(
         start, end = chosen.start(), chosen.end()
         word_end = end
         if any(name == partial_name for partial_name, _, _ in partial_clauses):
-            # LEADING tests a word's start and TRAILING its end, so the
-            # leftmost hit is not the whole story: the standard compares the
-            # word against the clauses in order, the first that fits
-            # replaces it, and the word is then done. Without this,
-            # LEADING ==XX== ... TRAILING ==XX== rewrote both ends of
-            # XX-NAME-XX (#513), unlike REPLACE.
-            word_start = start
-            # Never reach back into text an earlier replacement emitted.
-            while word_start > pos and _is_word_char(text[word_start - 1]):
-                word_start -= 1
-            while word_end < len(text) and _is_word_char(text[word_end]):
-                word_end += 1
-            for partial_name, mode, pattern in partial_clauses:
-                hit = (
-                    pattern.match(text, word_start, word_end)
-                    if mode == "LEADING"
-                    else pattern.search(text, word_start, word_end)
-                )
-                if hit is not None:
-                    name, start, end = partial_name, hit.start(), hit.end()
-                    break
+            resolved = _resolve_partial_clause(
+                text, pos, start, word_end, partial_clauses
+            )
+            if resolved is None:
+                search_from = end
+                continue
+            name, start, end, word_end = resolved
         _copy(start)
         # Literal text, never an re template: a backslash in it
         # (`'C:\TEMP\1'`) must not be read as a group reference.
@@ -1577,6 +1565,82 @@ def apply_replacing_clauses(
     if line_origins is not None:
         line_origins[:] = origins
     return "".join(out)
+
+
+_COLON_TAG_RE = re.compile(r":[A-Za-z0-9_-]+:")
+
+
+def _expand_word_left(text: str, pos: int, word_start: int) -> int:
+    """Walk *word_start* left across word characters and ``:TAG:`` segments,
+    stopping at standalone ``:`` separators (reference modification / host vars)."""
+    while word_start > pos:
+        ch = text[word_start - 1]
+        if _is_word_char(ch):
+            word_start -= 1
+        elif ch == ":":
+            tag_start = word_start - 2
+            while tag_start >= pos and _is_word_char(text[tag_start]):
+                tag_start -= 1
+            if (
+                tag_start >= pos
+                and tag_start < word_start - 2
+                and text[tag_start] == ":"
+            ):
+                word_start = tag_start
+            else:
+                break
+        else:
+            break
+    return word_start
+
+
+def _expand_word_right(text: str, word_end: int) -> int:
+    """Walk *word_end* right across word characters and ``:TAG:`` segments,
+    stopping at standalone ``:`` separators."""
+    length = len(text)
+    while word_end < length:
+        ch = text[word_end]
+        if _is_word_char(ch):
+            word_end += 1
+        elif ch == ":":
+            tag = _COLON_TAG_RE.match(text, word_end)
+            if tag is not None:
+                word_end = tag.end()
+            else:
+                break
+        else:
+            break
+    return word_end
+
+
+def _resolve_partial_clause(
+    text: str,
+    pos: int,
+    start: int,
+    word_end: int,
+    partial_clauses: list[tuple[str, str, re.Pattern[str]]],
+) -> tuple[str, int, int, int] | None:
+    """Select the first LEADING/TRAILING clause that matches the full word
+    containing ``text[start:word_end]`` at its true leading/trailing edge."""
+    word_start = start
+    if word_start > pos and text[word_start - 1] == ":":
+        enclosing = _COLON_TAG_RE.match(text, word_start - 1)
+        if enclosing is not None and enclosing.end() >= word_end:
+            word_start = enclosing.start()
+            word_end = enclosing.end()
+    # Never reach back into text an earlier replacement emitted.
+    word_start = _expand_word_left(text, pos, word_start)
+    word_end = _expand_word_right(text, word_end)
+    for partial_name, mode, pattern in partial_clauses:
+        if mode == "LEADING":
+            hit = pattern.match(text, word_start, word_end)
+            if hit is not None and hit.start() == word_start:
+                return partial_name, hit.start(), hit.end(), word_end
+        else:
+            for candidate in pattern.finditer(text, word_start, word_end):
+                if candidate.end() == word_end:
+                    return partial_name, candidate.start(), candidate.end(), word_end
+    return None
 
 
 def _segment_offsets(line: str) -> list[tuple[int, str, bool]]:

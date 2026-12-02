@@ -1971,7 +1971,11 @@ def _range_constraints(
         return None
     start = _literal_value(str(sel.get("start", "")))
     end = _literal_value(str(sel.get("end", "")))
-    named_bounds = [bound for bound in (start, end) if index.resolve(bound) is not None]
+    named_bounds = [
+        bound
+        for bound, key in ((start, "start"), (end, "end"))
+        if not sel.get(f"{key}_quoted") and index.resolve(bound) is not None
+    ]
     if named_bounds:
         unsupported.append(
             f"{origin}: WHEN range bound names a data item rather than a "
@@ -3738,6 +3742,57 @@ def _status_tests(
     return {name: sorted(codes) for name, codes in found.items()}
 
 
+def _redefined_names(index: ProgramLayoutIndex) -> set[str]:
+    """Upper-cased names of every data item that carries a REDEFINES clause or
+    is the target of one."""
+    names: set[str] = set()
+    stack = list(index.records())
+    while stack:
+        item = stack.pop()
+        redef = getattr(item, "redefines", None)
+        if redef:
+            names.add(str(redef).upper())
+            if getattr(item, "name", None):
+                names.add(str(item.name).upper())
+        for child in getattr(item, "children", []):
+            if hasattr(child, "redefines"):
+                stack.append(child)
+    return names
+
+
+def _has_redefines_alias(resolved: ResolvedField, redefined: set[str]) -> bool:
+    """True when *resolved* or any ancestor up to its 01 record redefines
+    another item or is itself redefined by another item."""
+    if resolved.spec.redefines:
+        return True
+    names = {part.upper() for part in (*resolved.spec.path, resolved.spec.name)}
+    names.add(resolved.record.name.upper())
+    return bool(names & redefined)
+
+
+def _written_condition_parents(
+    index: ProgramLayoutIndex, changed: set[str]
+) -> set[str]:
+    """Upper-cased names of data items that own a level-88 condition name in
+    *changed* (e.g. via ``SET cond-name TO TRUE``)."""
+    parents: set[str] = set()
+    stack = list(index.records())
+    while stack:
+        item = stack.pop()
+        for child in getattr(item, "children", []):
+            is_cond = (
+                getattr(child, "node_type", None) == "ConditionNameItem"
+                or getattr(child, "level", None) == 88
+            )
+            if is_cond:
+                cond_name = str(getattr(child, "name", "") or "").upper()
+                if cond_name in changed and getattr(item, "name", None):
+                    parents.add(str(item.name).upper())
+            elif hasattr(child, "children"):
+                stack.append(child)
+    return parents
+
+
 def _named_constants(ctx: ProgramContext, index: ProgramLayoutIndex) -> dict[str, str]:
     """``{qualified name: VALUE literal}`` of every WORKING-STORAGE
     elementary item with a literal VALUE that nothing in the program writes,
@@ -3753,6 +3808,8 @@ def _named_constants(ctx: ProgramContext, index: ProgramLayoutIndex) -> dict[str
         for entry in entries
         if any(ref.role not in _READ_ONLY_ROLES for ref in entry.references)
     }
+    changed |= _written_condition_parents(index, changed)
+    redefined = _redefined_names(index)
     constants: dict[str, str] = {}
     for entry in entries:
         if entry.section != "WORKING-STORAGE" or entry.level in (None, 66, 88):
@@ -3761,7 +3818,11 @@ def _named_constants(ctx: ProgramContext, index: ProgramLayoutIndex) -> dict[str
         if resolved is None or resolved.section != "working_storage":
             continue
         spec = resolved.spec
-        if spec.redefines or spec.subscripts or not spec.value_clause:
+        if (
+            _has_redefines_alias(resolved, redefined)
+            or spec.subscripts
+            or not spec.value_clause
+        ):
             continue
         if any(part.upper() in changed for part in (*spec.path, spec.name)):
             continue
@@ -4276,6 +4337,7 @@ class _DerivedFlags:
                 writes.setdefault(resolved.spec.qualified_name.upper(), []).append(
                     (statement, str(target), tuple(enclosing))
                 )
+        redefined = _redefined_names(index)
         for qualified, sites in writes.items():
             if len(sites) != 1:
                 continue
@@ -4289,7 +4351,7 @@ class _DerivedFlags:
             spec = resolved.spec
             if (
                 _is_boundary_fed(resolved, fed_names)
-                or spec.redefines
+                or _has_redefines_alias(resolved, redefined)
                 or {part.upper() for part in spec.path[:-1]} & unresolved
             ):
                 continue

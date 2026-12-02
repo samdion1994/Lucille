@@ -170,7 +170,7 @@ def _program_access(
             row["access_from"] = "program"
 
 
-def _flow_instream_control(dd: Any) -> dict[str, Any] | None:
+def _flow_instream_control(dd: Any) -> tuple[dict[str, Any], list[str]] | None:
     lines = [ln.strip() for ln in dd.instream_lines if ln.strip()]
     if not lines:
         return None
@@ -180,7 +180,7 @@ def _flow_instream_control(dd: Any) -> dict[str, Any] | None:
     }
     if len(lines) > FLOW_CONTROL_LINES:
         entry["line_count"] = len(lines)
-    return entry
+    return entry, lines
 
 
 def _flow_dd_entries(
@@ -195,13 +195,16 @@ def _flow_dd_entries(
     writes: list[str],
     fed_by: dict[str, str],
     control: list[dict[str, Any]],
+    control_full: dict[str, list[str]],
 ) -> None:
     ddname = (dd.name or "").upper()
     if ddname in _FLOW_SKIPPED_DDS:
         return
     if dd.is_instream:
-        entry = _flow_instream_control(dd)
-        if entry is not None:
+        instream = _flow_instream_control(dd)
+        if instream is not None:
+            entry, lines = instream
+            control_full.setdefault(ddname, []).extend(lines)
             control.append(entry)
         return
     for member_dd, _path in locator.flattened(step, dd):
@@ -218,6 +221,7 @@ def _flow_dd_entries(
             path = members.find(found.group(1), jfile.display) if found else None
             if path is not None:
                 lines = _control_lines(Workspace.read_text(path))
+                control_full.setdefault(ddname, []).extend(lines)
                 control.append(
                     {
                         "dd": dd.name,
@@ -273,6 +277,7 @@ def _flow_step_row(
     writes: list[str] = []
     fed_by: dict[str, str] = {}
     control: list[dict[str, Any]] = []
+    control_full: dict[str, list[str]] = {}
     for dd in step.dd_statements:
         _flow_dd_entries(
             jfile,
@@ -286,6 +291,7 @@ def _flow_step_row(
             writes,
             fed_by,
             control,
+            control_full,
         )
     for named, access, command in _idcams_named(step):
         label = f"{command} {named}"
@@ -303,7 +309,7 @@ def _flow_step_row(
         if val:
             row[key] = val
     if layouts is not None:
-        sysin: list[str] = next((c["lines"] for c in control if c["dd"] == "SYSIN"), [])
+        sysin: list[str] = control_full.get("SYSIN", [])
         laid = _sort_layout(step, sysin, layouts, job)
         if laid is not None:
             row["sort_layout"] = laid

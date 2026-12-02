@@ -82,6 +82,7 @@ from ...layout.fields import (
     FieldCategory,
     FieldSpec,
     HiddenCounter,
+    OdoControl,
     VaryingLength,
     pictureless_field_caveats,
 )
@@ -452,9 +453,14 @@ def _decode_edited(
 def _render_decimal(number: Decimal, decimals: int) -> str:
     """*number* at *decimals* places when that loses nothing (the shape
     :func:`_render_number` gives), else every digit it has."""
-    exact = Context(prec=max(28, len(number.as_tuple().digits) + decimals + 2))
     if number == 0:
         number = Decimal(0)
+    prec = max(
+        28,
+        abs(number.adjusted()) + decimals + 4,
+        len(number.as_tuple().digits) + decimals + 4,
+    )
+    exact = Context(prec=prec)
     quantized = number.quantize(Decimal(1).scaleb(-decimals), context=exact)
     if quantized == number:
         number = quantized
@@ -772,9 +778,23 @@ def _absent_field(placed: PlacedField, offset: int) -> DecodedField:
 # ---------------------------------------------------------------------------
 
 
-def _counter_key(spec: FieldSpec, control_index: int) -> tuple[str, tuple[int, ...]]:
-    control = spec.odo_controls[control_index]
-    return (control.depending_on.upper(), spec.subscripts[: control.subscript_index])
+def _lookup_count(
+    counts: _Counts, control: OdoControl, outer: tuple[int, ...]
+) -> int | None:
+    """Resolve *control* at enclosing subscripts *outer* against decoded *counts*."""
+    entries = counts.get(control.depending_on.upper())
+    if not entries:
+        return None
+    qualifiers = frozenset(control.qualifiers)
+    exact: int | None = None
+    fallback: int | None = None
+    for ancestors, subscripts, value in entries:
+        if qualifiers and not qualifiers <= ancestors:
+            continue
+        if subscripts == outer:
+            exact = value
+        fallback = value
+    return exact if exact is not None else fallback
 
 
 def decode_record(
@@ -877,37 +897,39 @@ def _read_hidden_counters(
         )
 
 
-#: Decoded ODO counter values, keyed ``(name, subscripts)`` -- and also
-#: ``(name, None)`` for the latest value read under that name, which is the
-#: fallback :func:`.layout.present_indexes` uses on the writing side.
-_Counts = dict[tuple[str, tuple[int, ...] | None], int]
+#: Decoded ODO counter values, keyed by upper-cased counter name -> list of
+#: ``(ancestor_names, subscripts, value)`` so qualified counters (``CNT OF
+#: GRP-A`` vs ``CNT OF GRP-B``) and complex-ODO subscripted counters stay
+#: distinct.
+_CountEntry = tuple[frozenset[str], tuple[int, ...], int]
+_Counts = dict[str, list[_CountEntry]]
 
 
 def _store_count(counts: _Counts, spec: FieldSpec, value: int) -> None:
     name = spec.name.upper()
-    counts[(name, spec.subscripts)] = value
-    counts[(name, None)] = value
+    ancestors = frozenset(part.upper() for part in spec.path[:-1])
+    entries = counts.setdefault(name, [])
+    for idx, (ent_ancestors, ent_subscripts, _) in enumerate(entries):
+        if ent_ancestors == ancestors and ent_subscripts == spec.subscripts:
+            entries[idx] = (ancestors, spec.subscripts, value)
+            return
+    entries.append((ancestors, spec.subscripts, value))
 
 
 def _present(spec: FieldSpec, counts: _Counts) -> bool:
     """Whether this occurrence is in a record whose counters read *counts*."""
-    for index, control in enumerate(spec.odo_controls):
+    for control in spec.odo_controls:
         if control.subscript_index >= len(spec.subscripts):
             continue
-        key: tuple[str, tuple[int, ...] | None] = _counter_key(spec, index)
-        if key not in counts:
-            # A counter declared outside an enclosing fixed table
-            # (``05 N. 05 T OCCURS 2. 10 U OCCURS 1 TO 3 DEPENDING ON N``)
-            # carries no subscripts of its own, so the exact key misses;
-            # fall back to the name, exactly as the encoder does.
-            key = (key[0], None)
-        if key not in counts:
+        outer = spec.subscripts[: control.subscript_index]
+        count = _lookup_count(counts, control, outer)
+        if count is None:
             # The counter is not part of this record (it may live in
             # WORKING-STORAGE, which COBOL permits) or has not been read
             # yet. Reserving the whole table is the only answer that never
             # claims bytes the record does not have.
             continue
-        if spec.subscripts[control.subscript_index] > counts[key]:
+        if spec.subscripts[control.subscript_index] > count:
             return False
     return True
 

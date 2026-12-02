@@ -331,8 +331,15 @@ class IMSSegmentAnalyzer:
             key = node.name.upper()
             self._data_items[key] = node
             if node.value_clause is not None:
-                value = str(node.value_clause).strip("\"'")
-                self._variable_values.setdefault(key, set()).add(value)
+                raw = str(node.value_clause).strip()
+                if raw.upper() not in _FIGURATIVE_CONSTANTS and raw.upper() not in (
+                    "QUOTE",
+                    "QUOTES",
+                    "NULL",
+                    "NULLS",
+                ):
+                    value = raw.strip("\"'")
+                    self._variable_values.setdefault(key, set()).add(value)
 
         if hasattr(node, "children"):
             for child in node.children:

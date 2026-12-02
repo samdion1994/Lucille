@@ -222,8 +222,8 @@ def _detail(raw: str | None) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _load_programs(con: sqlite3.Connection) -> dict[str, _Program]:
-    programs: dict[str, _Program] = {}
+def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
+    programs: dict[int, _Program] = {}
     paths = dict(_rows(con, "SELECT id, path FROM files"))
     for file_id, name, target, raw in _rows(
         con,
@@ -234,7 +234,7 @@ def _load_programs(con: sqlite3.Connection) -> dict[str, _Program]:
         dataset, fd = dataset_name(target), _detail(raw).get("cobol_file_name")
         if dataset is None or not fd or file_id not in paths:
             continue
-        program = programs.setdefault(name, _Program(name, file_id, paths[file_id]))
+        program = programs.setdefault(file_id, _Program(name, file_id, paths[file_id]))
         program.datasets.setdefault(str(fd), set()).add(dataset)
     for program in programs.values():
         _load_items(con, program)
@@ -370,18 +370,20 @@ def _writing_steps(con: sqlite3.Connection) -> dict[str, list[str]]:
 
 
 def _candidates(
-    programs: dict[str, _Program], dataset: str, readers: list[str]
+    programs: dict[int, _Program], dataset: str, readers: list[str]
 ) -> Iterator[tuple[_Program, str, str]]:
-    for name in readers:
-        program = programs[name]
+    reader_names = set(readers)
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        if program.name not in reader_names:
+            continue
         for fd, datasets in sorted(program.datasets.items()):
             record = program.record_for(fd) if dataset in datasets else None
             if record is not None:
                 yield program, fd, record
 
 
-def _key(programs: dict[str, _Program], dataset: str) -> tuple[int, int] | None:
-    for program in sorted(programs.values(), key=lambda p: p.name):
+def _key(programs: dict[int, _Program], dataset: str) -> tuple[int, int] | None:
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
         for fd, datasets in sorted(program.datasets.items()):
             found = program.key(fd) if dataset in datasets else None
             if found is not None:
@@ -390,7 +392,7 @@ def _key(programs: dict[str, _Program], dataset: str) -> tuple[int, int] | None:
 
 
 def _layouts(
-    con: sqlite3.Connection, programs: dict[str, _Program], plan: Plan
+    con: sqlite3.Connection, programs: dict[int, _Program], plan: Plan
 ) -> None:
     dirs = _include_dirs(con)
     steps = _writing_steps(con)
@@ -399,7 +401,7 @@ def _layouts(
             continue
         found = sorted(
             _candidates(programs, dataset, readers),
-            key=lambda c: (-c[0].named_fields(c[2]), c[0].name, c[1]),
+            key=lambda c: (-c[0].named_fields(c[2]), c[0].name, c[0].path, c[1]),
         )
         if not found:
             plan.skipped.append(
@@ -476,10 +478,10 @@ def _program_links(program: _Program) -> Iterator[Link]:
                             )
 
 
-def _links(programs: dict[str, _Program], plan: Plan) -> None:
+def _links(programs: dict[int, _Program], plan: Plan) -> None:
     made = {layout.dataset for layout in plan.layouts}
     seen: set[tuple[Column, Column]] = set()
-    for program in sorted(programs.values(), key=lambda p: p.name):
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
         for link in _program_links(program):
             pair = (link.source, link.target)
             same = link.source.dataset == link.target.dataset
@@ -489,25 +491,81 @@ def _links(programs: dict[str, _Program], plan: Plan) -> None:
             plan.links.append(link)
 
 
+_JCL_JOB_CARD = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})\s+JOB(?:\s|$)", re.I)
+_JCL_EXEC_CARD = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})?\s+EXEC\b", re.I)
+
+
+def _step_texts(
+    text: str,
+) -> tuple[dict[tuple[str, str], str], dict[str, list[str]]]:
+    """Slice a JCL member into per-``(job, step)`` card blocks (cols 1-72)."""
+    by_job_step: dict[tuple[str, str], list[str]] = {}
+    by_step: dict[str, list[str]] = {}
+    cur_job = ""
+    cur_step: str | None = None
+    for raw in text.splitlines():
+        card = raw[:72]
+        if m := _JCL_JOB_CARD.match(card):
+            cur_job = m.group(1).upper()
+            cur_step = None
+            continue
+        if m := _JCL_EXEC_CARD.match(card):
+            cur_step = (m.group(1) or "").upper()
+        if cur_step is not None:
+            by_job_step.setdefault((cur_job, cur_step), []).append(card)
+            by_step.setdefault(cur_step, []).append(card)
+    return (
+        {k: "\n".join(lines) for k, lines in by_job_step.items()},
+        {k: ["\n".join(lines)] for k, lines in by_step.items()},
+    )
+
+
+def _step_code(
+    by_job_step: dict[tuple[str, str], str],
+    by_step: dict[str, list[str]],
+    job: str,
+    step: str,
+) -> str:
+    job_key, step_key = job.upper(), step.upper()
+    if (job_key, step_key) in by_job_step:
+        return by_job_step[(job_key, step_key)]
+    outer = step_key.split(".", 1)[0]
+    if (job_key, outer) in by_job_step:
+        return by_job_step[(job_key, outer)]
+    if step_key in by_step:
+        return by_step[step_key][0]
+    if outer in by_step:
+        return by_step[outer][0]
+    return ""
+
+
 def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str, str]]:
     """``(job, flat dataset, loaded dataset)`` for each REPRO a job's IDCAMS
     step runs between two of its DDs."""
-    touches: dict[tuple[int, str], dict[str, str]] = {}
-    for file_id, job, ddname, dataset in _rows(
+    touches: dict[tuple[int, str, str], dict[str, str]] = {}
+    for file_id, job, step, ddname, dataset in _rows(
         con,
-        "SELECT file_id, job, ddname, dataset FROM dataset_touches "
+        "SELECT file_id, job, step, ddname, dataset FROM dataset_touches "
         "WHERE program = 'IDCAMS' ORDER BY id",
     ):
         clean = dataset_name(dataset or "")
         if clean and ddname:
-            touches.setdefault((file_id, job), {})[str(ddname).upper()] = clean
+            touches.setdefault((file_id, str(job), str(step or "")), {})[
+                str(ddname).upper()
+            ] = clean
     paths = dict(_rows(con, "SELECT id, path FROM files"))
-    for (file_id, job), dds in sorted(touches.items()):
-        try:
-            text = (root / paths[file_id]).read_text("utf-8", errors="replace")
-        except (OSError, KeyError):
-            continue
-        code = "\n".join(line[:72] for line in text.splitlines())
+    parsed_files: dict[
+        int, tuple[dict[tuple[str, str], str], dict[str, list[str]]]
+    ] = {}
+    for (file_id, job, step), dds in sorted(touches.items()):
+        if file_id not in parsed_files:
+            try:
+                text = (root / paths[file_id]).read_text("utf-8", errors="replace")
+            except (OSError, KeyError):
+                continue
+            parsed_files[file_id] = _step_texts(text)
+        by_job_step, by_step = parsed_files[file_id]
+        code = _step_code(by_job_step, by_step, job, step)
         for infile, outfile in _REPRO.findall(code):
             source, target = dds.get(infile.upper()), dds.get(outfile.upper())
             if source and target and source != target:

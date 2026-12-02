@@ -160,7 +160,11 @@ class DirectoryMacroLibrary(MacroLibrary):
         for i, ext in enumerate(self._extensions):
             if ext and lower.endswith(ext):
                 return i
-        return 0
+        return (
+            self._extensions.index("")
+            if "" in self._extensions
+            else len(self._extensions)
+        )
 
     def load(self, name: str) -> str | None:
         key = normalize_member_name(name)

@@ -424,7 +424,7 @@ class _Splice:
             self.registry,
             self.file_status_fields,
             trace=self.trace,
-            statement_text=" ".join(own),
+            statement_text="\n".join(own),
             layout=self.surface.data_layout,
             # A nested site with clauses of its own reaches here only with a
             # span bounded by its own scope terminator (#258), so its bodies

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 # Backward-compatible re-exports: these helpers historically lived in this
@@ -186,13 +187,31 @@ class JobBuilder:
         "XMIT": "_on_xmit",
     }
 
-    def __init__(self, dialect: str = "standard", strict: bool = False) -> None:
+    def __init__(
+        self,
+        dialect: str = "standard",
+        strict: bool = False,
+        *,
+        initial_set_symbols: Mapping[str, str] | None = None,
+        locked_symbols: Mapping[str, str] | None = None,
+    ) -> None:
         #: ``ParserConfig.dialect``: decides which JES control statements are
         #: interpreted (see ``lucille.jcl.plugins.SUPPORTED_DIALECTS``).
         self.dialect = dialect
         #: Strict parsing: a SET value over ``MAX_SYMBOL_VALUE_LENGTH`` raises
         #: instead of being left unresolved with a warning.
         self.strict = strict
+        #: Active caller SET symbols and locked PROC/EXEC symbols when parsing
+        #: a procedure for one ``EXEC`` call; locked values take precedence over
+        #: SET definitions while resolving ``// SET`` values.
+        self.initial_set_symbols: dict[str, str] = (
+            {k.upper(): v for k, v in initial_set_symbols.items()}
+            if initial_set_symbols
+            else {}
+        )
+        self.locked_symbols: dict[str, str] = (
+            {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else {}
+        )
         self.job: Job | None = None
         #: tuples: (ConditionalBlock, active_branch)
         self.conditional_stack: list[tuple[ConditionalBlock, str]] = []
@@ -235,14 +254,15 @@ class JobBuilder:
         #: procedure, where no JOB statement ever arrives.  They used to be
         #: dropped on the floor; they are flushed onto the Job in finish().
         self.pending_sets: dict[str, str] = {}
-        #: Job-level steps, whose ``set_symbols`` snapshot finish() keeps
-        #: only if some SET symbol is redefined after it was first set.
-        self.job_level_steps: list[Step] = []
+        #: Job-level steps and IF blocks, whose ``set_symbols`` snapshot
+        #: finish() keeps only if some SET symbol is redefined after it was
+        #: first set.
+        self.job_level_steps: list[Step | ConditionalBlock] = []
         self.set_redefined = False
-        #: Steps of in-stream / cataloged procedures with the procedure they
-        #: belong to; finish() prunes their ``set_symbols`` snapshot the same
-        #: way (against the procedure's own final SET table).
-        self.procedure_steps: list[tuple[Procedure, Step]] = []
+        #: Steps and IF blocks of in-stream / cataloged procedures with the
+        #: procedure they belong to; finish() prunes their ``set_symbols``
+        #: snapshot the same way (against the procedure's own final SET table).
+        self.procedure_steps: list[tuple[Procedure, Step | ConditionalBlock]] = []
         self.pending_exported: set[str] = set()
         self.pending_jcllib: list[str] = []
         self.pending_includes: list[str] = []
@@ -742,6 +762,16 @@ class JobBuilder:
                 f"but no EXEC step to attach them to; discarded: {dd_names}"
             )
 
+    def _set_lookup(self, symbols: dict[str, str]) -> dict[str, str]:
+        """Lookup table for ``// SET`` RHS resolution: caller SETs < local SETs < locked PROC/EXEC symbols."""
+        if not self.initial_set_symbols and not self.locked_symbols:
+            return symbols
+        lookup = dict(self.initial_set_symbols)
+        for key, value in symbols.items():
+            lookup[key.upper()] = value
+        lookup.update(self.locked_symbols)
+        return lookup
+
     def _on_set(self, stmt: Statement, line_num: int) -> None:
         # SET symbol=value statement.  A SET before the JOB statement (or in a
         # JOB-less member) is buffered rather than dropped; finish() flushes it.
@@ -758,7 +788,7 @@ class JobBuilder:
             self._check_symbol_name(symbol, "SET", line_num)
             resolved = _resolve_set_value(
                 value,
-                symbols,
+                self._set_lookup(symbols),
                 symbol=symbol,
                 line_number=stmt.line_number,
                 strict=self.strict,
@@ -994,6 +1024,15 @@ class JobBuilder:
             condition_ast=parse_condition(condition),
             line_number=stmt.line_number,
         )
+        if self.current_procedure is not None:
+            conditional.set_symbols = dict(self.current_procedure.set_statements)
+            self.procedure_steps.append((self.current_procedure, conditional))
+        else:
+            conditional.set_symbols = {
+                **self.pending_sets,
+                **(self.job.set_statements if self.job is not None else {}),
+            }
+            self.job_level_steps.append(conditional)
         if self.job is not None:
             self.job.add_conditional(conditional)
         else:

@@ -72,7 +72,7 @@ from ...layout.fields import (
     unresolved_odo_counters,
     value_clause_hex_bytes,
 )
-from .editing import edit_numeric, is_float_picture
+from .editing import EditOverflowError, edit_numeric, is_float_picture
 
 
 class RecordEncodingError(CopybookLayoutError):
@@ -458,6 +458,22 @@ def _scaled_integer(text: str, spec: FieldSpec) -> int:
     return int(units.to_integral_value(rounding=ROUND_DOWN, context=_EXACT))
 
 
+def _is_zero_value(text: str, spec: FieldSpec) -> bool:
+    """Whether *text* represents zero for ``BLANK WHEN ZERO``."""
+    if is_float_picture(
+        spec.picture, decimal_point_is_comma=spec.decimal_point_is_comma
+    ):
+        stripped = (text or "").strip()
+        if not stripped:
+            return True
+        try:
+            value = Decimal(stripped)
+        except (InvalidOperation, ValueError):
+            return True
+        return not value.is_finite() or value == 0
+    return _scaled_integer(text, spec) == 0
+
+
 def _digits_string(magnitude: int, digits: int) -> str:
     """*magnitude* as exactly *digits* characters, high-order truncated.
 
@@ -630,19 +646,14 @@ def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
         spec.blank_when_zero
         and not is_initial_value(text)
         and spec.category in (FieldCategory.NUMERIC, FieldCategory.NUMERIC_EDITED)
-        and _scaled_integer(text, spec) == 0
+        and _is_zero_value(text, spec)
     ):
         # BLANK WHEN ZERO: a zero value is stored as spaces, not digits.
         return bytes([opts.space]) * width
     if spec.category is FieldCategory.NUMERIC:
         return _encode_zoned(text, spec, opts)
     if spec.category is FieldCategory.NUMERIC_EDITED:
-        edited = edit_numeric(
-            spec.picture,
-            text,
-            decimal_point_is_comma=spec.decimal_point_is_comma,
-            currency_signs=spec.currency_signs,
-        )
+        edited = _edit_numeric_field(spec, text)
         if edited is not None and len(edited) == width:
             return _encode_text(edited, width, opts)
     if isinstance(text, LiteralCell):
@@ -656,6 +667,26 @@ def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
             literal_cell_bytes(text, opts), width, opts, justified=justified
         )
     return _encode_text(text, width, opts, justified=justified)
+
+
+def _edit_numeric_field(spec: FieldSpec, text: str) -> str | None:
+    """Edit *text* for a numeric-edited *spec*, turning value overflow into
+    :class:`RecordEncodingError` while returning ``None`` for unsupported pictures."""
+    try:
+        return edit_numeric(
+            spec.picture,
+            text,
+            decimal_point_is_comma=spec.decimal_point_is_comma,
+            currency_signs=spec.currency_signs,
+            raise_on_overflow=True,
+        )
+    except EditOverflowError as exc:
+        shown = (text or "").strip()
+        if len(shown) > 40:
+            shown = shown[:37] + "..."
+        raise RecordEncodingError(
+            f"{spec.qualified_name}: value {shown} {exc}"
+        ) from exc
 
 
 def literal_cell_bytes(cell: LiteralCell, opts: EncodingOptions) -> bytes:

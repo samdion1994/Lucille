@@ -210,7 +210,15 @@ _SEVERITY: dict[str, str] = {
 #: Usages whose PICTURE does not bound the value the item holds at run time
 #: (binary under TRUNC(BIN), COMP-5) or that have no PICTURE digits at all.
 _BINARY_USAGES = frozenset(
-    {"BINARY", "COMP", "COMPUTATIONAL", "COMP-4", "COMPUTATIONAL-4", "COMP-5"}
+    {
+        "BINARY",
+        "COMP",
+        "COMPUTATIONAL",
+        "COMP-4",
+        "COMPUTATIONAL-4",
+        "COMP-5",
+        "COMPUTATIONAL-5",
+    }
 )
 _NO_PICTURE_USAGES = frozenset(
     {
@@ -711,7 +719,7 @@ class CompilerChecks:
         condition: ConditionNameItem | None,
     ) -> list[BugFinding]:
         negative, integer, decimal = literal
-        binary5 = _usage(item) == "COMP-5"
+        binary5 = _usage(item) in ("COMP-5", "COMPUTATIONAL-5")
         problems: list[tuple[str, str]] = []
         if len(integer) > int(clause.integer_digits) and not binary5:
             problems.append(
@@ -1365,18 +1373,7 @@ class CompilerChecks:
                 stmt, "is_corresponding", False
             ):
                 continue
-            givings = [str(g) for g in (getattr(stmt, "givings", None) or [])]
-            targets = [str(t) for t in (getattr(stmt, "targets", None) or [])]
-            if isinstance(stmt, ComputeStatement):
-                # A COMPUTE result may go to a numeric-edited item, like GIVING.
-                givings, targets = givings + targets, []
-                sources = _compute_names(str(stmt.expression or ""))
-            else:
-                sources = [
-                    str(o)
-                    for o in stmt.operands
-                    if str(o) not in givings and str(o) not in targets
-                ]
+            sources, targets, givings = _arithmetic_roles(stmt)
             reported: set[str] = set()
             for text in sources:
                 item = self._item(text)
@@ -1416,6 +1413,34 @@ class CompilerChecks:
                         )
                     )
         return findings
+
+
+def _arithmetic_roles(stmt: Any) -> tuple[list[str], list[str], list[str]]:
+    """Split an arithmetic statement's operands into ``(sources, targets, givings)``.
+
+    When ``GIVING`` is present on ``ADD``/``SUBTRACT``/``MULTIPLY``/``DIVIDE``,
+    the ``TO``/``FROM``/``BY``/``INTO`` operands stored in ``stmt.targets`` are
+    sending operands rather than receivers.
+    """
+    givings = [str(g) for g in (getattr(stmt, "givings", None) or [])]
+    targets = [str(t) for t in (getattr(stmt, "targets", None) or [])]
+    if isinstance(stmt, ComputeStatement):
+        # A COMPUTE result may go to a numeric-edited item, like GIVING.
+        return _compute_names(str(stmt.expression or "")), [], givings + targets
+    if givings:
+        raw_sources = getattr(stmt, "source_operands", None)
+        if raw_sources is not None:
+            sources = [str(o) for o in raw_sources]
+        else:
+            sources = [str(o) for o in stmt.operands if str(o) not in givings]
+        for text in targets:
+            if text not in sources:
+                sources.append(text)
+        return sources, [], givings
+    sources = [
+        str(o) for o in stmt.operands if str(o) not in givings and str(o) not in targets
+    ]
+    return sources, targets, givings
 
 
 def _file_names(ast: CobolProgram) -> set[str]:

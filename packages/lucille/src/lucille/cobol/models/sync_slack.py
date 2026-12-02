@@ -89,6 +89,8 @@ class _Walk:
     previous: CobolDataItem | None = None
     previous_in_slot: bool = False
     previous_in_table: bool = False
+    #: True after any OCCURS DEPENDING ON / UNBOUNDED table (elementary or group).
+    after_odo: bool = False
     #: Boundaries of the aligned items seen, for the OCCURS-group check.
     boundaries: list[int] = field(default_factory=list)
 
@@ -138,32 +140,50 @@ class _Walk:
             return
         times = occurs.max_times or occurs.min_times or 1
         self.offset = start + occurrence * times
+        if occurs.depending_on or occurs.is_unbounded:
+            self.after_odo = True
 
     def elementary(self, item: CobolDataItem, *, in_slot: bool, in_table: bool) -> None:
+        occurs = item.occurs_clause
+        has_occurs = occurs is not None
         boundary = item_sync_boundary(item, self.record_synchronized)
         if boundary:
             self.boundaries.append(boundary)
+            if self.after_odo:
+                self.plan.unmodelled = item
+                return
             remainder = self.offset % boundary
             if remainder:
-                previous = self.previous
-                if (
-                    previous is None
-                    or in_slot
-                    or in_table
-                    or self.previous_in_slot
-                    or self.previous_in_table
+                if not self._insert_slack(
+                    item, boundary - remainder, in_slot, in_table
                 ):
-                    self.plan.unmodelled = item
                     return
-                slack = boundary - remainder
-                self.plan.after[id(previous)] = (
-                    self.plan.after.get(id(previous), 0) + slack
-                )
-                self.offset += slack
+            if has_occurs and item._occurrence_size() % boundary:
+                self.plan.unmodelled = item
+                return
         self.offset += item.calculate_size()
         self.previous = item
         self.previous_in_slot = in_slot
-        self.previous_in_table = in_table
+        self.previous_in_table = in_table or has_occurs
+        if occurs is not None and (occurs.depending_on or occurs.is_unbounded):
+            self.after_odo = True
+
+    def _insert_slack(
+        self, item: CobolDataItem, slack: int, in_slot: bool, in_table: bool
+    ) -> bool:
+        previous = self.previous
+        if (
+            previous is None
+            or in_slot
+            or in_table
+            or self.previous_in_slot
+            or self.previous_in_table
+        ):
+            self.plan.unmodelled = item
+            return False
+        self.plan.after[id(previous)] = self.plan.after.get(id(previous), 0) + slack
+        self.offset += slack
+        return True
 
 
 def _first_aligned(group: CobolDataItem, record_synchronized: bool) -> CobolDataItem:

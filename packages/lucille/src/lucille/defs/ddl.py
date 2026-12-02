@@ -508,14 +508,25 @@ def _implicitly_not_null(data_type: str, words: list[str]) -> bool:
     return False
 
 
+_ALTER_ACTION_KEYWORDS = frozenset({"ADD", "ALTER", "DROP", "RENAME"})
+_ALTER_CLAUSE_STOP = _ALTER_ACTION_KEYWORDS | {","}
+
+
 def _default_value(tokens: list[_Tok]) -> str:
     """The value after DEFAULT: ``NULL``, a constant, or the type's default."""
     if tokens and tokens[0].upper == "NULL":
         return "NULL"
     value: list[_Tok] = []
+    depth = 0
     for nxt in tokens:
-        if nxt.upper in _COLUMN_STOP:
+        if depth == 0 and (
+            nxt.upper in _COLUMN_STOP or nxt.upper in _ALTER_CLAUSE_STOP
+        ):
             break
+        if nxt.text == "(":
+            depth += 1
+        elif nxt.text == ")" and depth > 0:
+            depth -= 1
         value.append(nxt)
     if not value:
         return SYSTEM_DEFAULT
@@ -645,6 +656,9 @@ class _DdlBuilder:
 
     def create(self, cursor: _Cursor, line: int, words: list[str]) -> None:
         unique = cursor.accept("UNIQUE")
+        if unique and cursor.accept("WHERE"):
+            cursor.accept("NOT")
+            cursor.accept("NULL")
         cursor.accept("GLOBAL", "AUXILIARY", "LOB")
         cursor.accept("TEMPORARY")
         kind = cursor.next()
@@ -688,8 +702,16 @@ class _DdlBuilder:
             for part in _split_commas(cursor.paren_group()):
                 self.table_element(table, part)
         while cursor.peek() is not None:
+            if cursor.peek_upper() == "(":
+                cursor.paren_group()
+                continue
             if cursor.accept("IN"):
-                table.tablespace = cursor.qualified_name()
+                if cursor.accept("DATABASE"):
+                    cursor.qualified_name()
+                elif cursor.peek_upper() != "(":
+                    ts = cursor.qualified_name()
+                    if ts is not None:
+                        table.tablespace = ts
                 continue
             cursor.next()
         self.result.tables.append(table)
@@ -739,6 +761,25 @@ class _DdlBuilder:
             }
         )
 
+    @staticmethod
+    def _collect_alter_add_clause(cursor: _Cursor) -> list[_Tok]:
+        """Collect tokens for one ``ALTER TABLE ... ADD`` clause up to ``,`` or next action."""
+        remainder: list[_Tok] = []
+        depth = 0
+        while cursor.peek() is not None:
+            word = cursor.peek_upper()
+            if depth == 0 and word in _ALTER_CLAUSE_STOP:
+                break
+            tok = cursor.next()
+            if tok is None:
+                break
+            if tok.text == "(":
+                depth += 1
+            elif tok.text == ")" and depth > 0:
+                depth -= 1
+            remainder.append(tok)
+        return remainder
+
     def alter_table(self, cursor: _Cursor, line: int) -> None:
         name = cursor.qualified_name()
         table = self.result.table(name) if name else None
@@ -750,11 +791,7 @@ class _DdlBuilder:
                 cursor.next()
                 continue
             explicit_column = cursor.accept("COLUMN")
-            remainder = []
-            while cursor.peek() is not None and cursor.peek_upper() != "ADD":
-                tok = cursor.next()
-                if tok is not None:
-                    remainder.append(tok)
+            remainder = self._collect_alter_add_clause(cursor)
             if remainder:
                 if not explicit_column and _is_non_column_alter_add(remainder):
                     continue

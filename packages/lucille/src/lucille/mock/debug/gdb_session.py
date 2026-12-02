@@ -657,12 +657,12 @@ def _require_payload_key(records: list[MIRecord], key: str, command: str) -> Any
 
 
 def evaluate(session: GdbSession, expression: str) -> str:
-    """`-data-evaluate-expression <expression>` -> its `value` string.
+    """`-data-evaluate-expression "<expression>"` -> its `value` string.
     Shared by variable_map.py and call_stack.py; both only ever need the
     raw value string, decoding it themselves."""
-    records = session.send(f"-data-evaluate-expression {expression}")
-    value = _require_payload_key(
-        records, "value", f"-data-evaluate-expression {expression}"
-    )
+    escaped = expression.replace("\\", "\\\\").replace('"', '\\"')
+    command = f'-data-evaluate-expression "{escaped}"'
+    records = session.send(command)
+    value = _require_payload_key(records, "value", command)
     assert isinstance(value, str)  # MI's "value" field is always a string
     return value

@@ -895,30 +895,52 @@ def jcllib_order(content: str) -> list[str]:
 _extract_jcllib_order = jcllib_order
 
 
+def _split_head(text: str) -> tuple[str, str]:
+    """Split *text* into its first whitespace-delimited token and remainder."""
+    parts = text.split(None, 1)
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return parts[0], ""
+
+
+def _extract_operation_operands(line: str, target_op: str) -> str | None:
+    """Return the operand text when *line* has JCL operation *target_op*.
+
+    Recognises ``// <OP>``, ``//<OP>`` (only when not followed by another
+    JCL operation keyword such as ``EXEC``, ``DD``, or ``PROC``), and
+    ``//LABEL <OP>``.
+    """
+    if not line.startswith("//") or line.startswith("//*"):
+        return None
+    statement = line[2:]
+    stripped = statement.lstrip()
+    if not stripped:
+        return None
+    first, rest = _split_head(stripped)
+    if first.upper() == target_op:
+        if len(stripped) == len(statement) and rest:
+            second, after = _split_head(rest)
+            second_upper = second.upper()
+            if second_upper == target_op:
+                return after
+            if second_upper in _STATEMENT_TYPES:
+                return None
+        return rest
+    if not rest:
+        return None
+    second, after = _split_head(rest)
+    if second.upper() == target_op:
+        return after
+    return None
+
+
 def _jcllib_operands(line: str) -> str | None:
     """Return the operand text of a ``JCLLIB`` record, or None if *line* is not one.
 
-    Recognises ``// JCLLIB``, ``//JCLLIB`` and ``//LABEL JCLLIB``.
+    Recognises ``// JCLLIB``, ``//JCLLIB`` (when not followed by another
+    statement keyword such as ``EXEC`` or ``PROC``) and ``//LABEL JCLLIB``.
     """
-    line = line.lstrip()
-    if not line.startswith("//") or line.startswith("//*"):
-        return None
-    # Detect JCLLIB operation token (same token-match approach as INCLUDE)
-    statement = line[2:]
-    stripped = statement.lstrip()
-    parts = stripped.split(None, 1)
-    if not parts:
-        return None
-    first_upper = parts[0].upper()
-    if first_upper == "JCLLIB":
-        return parts[1] if len(parts) > 1 else ""
-    # Try label + JCLLIB
-    if len(parts) < 2:
-        return None
-    rest_parts = parts[1].split(None, 1)
-    if not rest_parts or rest_parts[0].upper() != "JCLLIB":
-        return None
-    return rest_parts[1] if len(rest_parts) > 1 else ""
+    return _extract_operation_operands(line.lstrip(), "JCLLIB")
 
 
 def _follow_jcllib_order_list(rest: str, lines: list[str], follow: int) -> str:

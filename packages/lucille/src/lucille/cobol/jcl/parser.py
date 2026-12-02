@@ -503,14 +503,15 @@ def _drop_applied_overrides(invocation: JobStep, expanded: list[JobStep]) -> Non
     by_name = {step.name.upper(): step for step in expanded}
 
     def applied(dd: DDStatement) -> bool:
-        target = (
-            by_name.get(f"{invocation.name}.{dd.procstep}".upper())
-            if dd.procstep
-            else expanded[0]
-        )
+        if dd.procstep:
+            key = (
+                f"{invocation.name}.{dd.procstep}" if invocation.name else dd.procstep
+            ).upper()
+            target = by_name.get(key)
+        else:
+            target = expanded[0]
         return target is not None and any(
-            own.name.upper() == dd.name.upper() and own.dataset == dd.dataset
-            for own in target.dd_statements
+            own.name.upper() == dd.name.upper() for own in target.dd_statements
         )
 
     invocation.dd_statements = [

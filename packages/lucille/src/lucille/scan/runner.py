@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from lucille import __version__
 from lucille.core.isolated import iter_isolated
@@ -31,6 +32,7 @@ from lucille.scan import (
     defs,
     jcl,
     measures,
+    mock_results,
     pl1,
     results,
     rexx,
@@ -486,6 +488,24 @@ def _scan_all(
     return files, stats
 
 
+def _scan_detail(
+    stats: dict[str, int],
+    incremental: bool,
+    reason: str | None,
+    root: Path,
+) -> dict[str, Any]:
+    detail: dict[str, Any] = {
+        **stats,
+        "requested": INCREMENTAL if incremental else FULL,
+    }
+    if incremental and reason is not None:
+        detail["fallback"] = reason
+    auxiliary = mock_results.auxiliary_stamps(root)
+    if auxiliary:
+        detail["auxiliary"] = auxiliary
+    return detail
+
+
 def scan_repository(
     repo: str | Path,
     db_path: str | Path,
@@ -534,9 +554,7 @@ def scan_repository(
     report(RESOLVE, 0, 1)
     resolve(files)
     datasets.resolve_datasets(files)
-    detail = {**stats, "requested": INCREMENTAL if incremental else FULL}
-    if incremental and reason is not None:
-        detail["fallback"] = reason
+    detail = _scan_detail(stats, incremental, reason, root)
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
     flows = store.write_database(

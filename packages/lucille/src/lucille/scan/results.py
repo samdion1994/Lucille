@@ -29,13 +29,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from lucille.cobol.api import RESULTS_TABLE
 
@@ -191,11 +193,49 @@ def _has_table(con: sqlite3.Connection, schema: str, table: str) -> bool:
     return row is not None
 
 
+def _stale_paths(con: sqlite3.Connection) -> set[str]:
+    """Absolute paths of files whose content or context changed since *previous*."""
+    if not (_has_table(con, "previous", "files") and _has_table(con, "main", "scans")):
+        return set()
+    root_row = con.execute(
+        "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if root_row is None or not root_row[0]:
+        return set()
+    root = Path(root_row[0])
+    changed = con.execute(
+        "SELECT old.path FROM previous.files AS old"
+        " LEFT JOIN files AS new ON new.path = old.path"
+        " WHERE new.id IS NULL"
+        " OR new.sha256 != old.sha256 OR new.context != old.context"
+    ).fetchall()
+    return {str(root / rel) for (rel,) in changed}
+
+
+def _carry_file_results(con: sqlite3.Connection) -> None:
+    if not _has_table(con, "previous", "file_results"):
+        return
+    # The two newest per file and analysis: results stored by an
+    # older lucille or under settings no longer used do not pile up.
+    con.execute(
+        "INSERT OR IGNORE INTO file_results"
+        " SELECT digest, namespace, path, stamps, facts FROM ("
+        "SELECT *, rowid AS age, row_number() OVER (PARTITION BY namespace,"
+        " path ORDER BY rowid DESC) AS newest FROM previous.file_results"
+        ") WHERE newest <= 2 ORDER BY age"
+    )
+    stale = _stale_paths(con)
+    if stale:
+        con.executemany(
+            "DELETE FROM file_results WHERE path = ?", [(p,) for p in sorted(stale)]
+        )
+
+
 def carry(con: sqlite3.Connection, previous: Path) -> None:
     """Copy the stored results of the database at *previous* into the new
-    one *con* is writing: every ``file_results`` row (each proves itself
-    current by its stamps when read), and the ``data_items`` and
-    ``field_flows`` rows of the files whose content and inputs (``sha256``
+    one *con* is writing: ``file_results`` rows for unchanged files (each
+    proves itself current by its stamps when read), and the ``data_items``
+    and ``field_flows`` rows of the files whose content and inputs (``sha256``
     and ``context``) are the same in both."""
     if not previous.is_file():
         return
@@ -206,16 +246,7 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
         log.debug("results of %s not carried over", previous, exc_info=True)
         return
     try:
-        if _has_table(con, "previous", "file_results"):
-            # The two newest per file and analysis: results stored by an
-            # older lucille or under settings no longer used do not pile up.
-            con.execute(
-                "INSERT OR IGNORE INTO file_results"
-                " SELECT digest, namespace, path, stamps, facts FROM ("
-                "SELECT *, rowid AS age, row_number() OVER (PARTITION BY namespace,"
-                " path ORDER BY rowid DESC) AS newest FROM previous.file_results"
-                ") WHERE newest <= 2 ORDER BY age"
-            )
+        _carry_file_results(con)
         same = (
             " FROM previous.{table} AS t"
             " JOIN previous.files AS old ON old.id = t.file_id"
@@ -366,9 +397,31 @@ def _stored(facts: bytes) -> Any:
         return None
 
 
+def _stamps_current(raw: str, root: Path) -> bool:
+    """Whether every ``(mtime_ns, size)`` stamp in *raw* still holds on disk."""
+    try:
+        stamps = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(stamps, dict):
+        return False
+    for name, held in stamps.items():
+        target = Path(name)
+        if not target.is_absolute():
+            target = root / target
+        try:
+            info = os.stat(target)
+            current: list[int] | None = [info.st_mtime_ns, info.st_size]
+        except OSError:
+            current = None
+        if current != held:
+            return False
+    return True
+
+
 def write_tables(db: Path, root: Path) -> dict[str, int]:
     """Fill ``data_items`` and ``field_flows`` for the COBOL programs that
-    have a stored result and no rows yet; the rows each table then holds."""
+    have a current stored result and no rows yet; the rows each table then holds."""
     con = sqlite3.connect(db, timeout=30.0)
     try:
         done = {
@@ -384,13 +437,13 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
             if file_id in done:
                 continue
             row = con.execute(
-                "SELECT facts FROM file_results WHERE path = ? AND namespace = 'scan'"
+                "SELECT stamps, facts FROM file_results WHERE path = ? AND namespace = 'scan'"
                 " ORDER BY rowid DESC LIMIT 1",
                 (str(root / rel),),
             ).fetchone()
-            if row is None:
+            if row is None or not _stamps_current(row[0], root):
                 continue
-            for report in _lineage_reports(_stored(row[0])):
+            for report in _lineage_reports(_stored(row[1])):
                 items = _item_rows(file_id, report)
                 flows = _flow_rows(file_id, report)
                 con.executemany(
@@ -421,14 +474,34 @@ def _commands(db: Path) -> tuple[list[list[str]], list[list[str]]]:
     program's call-graph part as it goes, so ``copybook-impact`` after it
     parses only the programs whose part it could not keep."""
     cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
-    cache = ["--cache-dir", str(db)]
+    cache = ["--cache-dir", str(db.resolve())]
     return (
         [
             [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
-            [*cobol, "change-scope", FILL_FIELD, "--root", "."],
+            [*cobol, "change-scope", FILL_FIELD, "--root", ".", *cache],
         ],
         [[*cobol, "copybook-impact", FILL_FIELD, ".", *cache]],
     )
+
+
+def _read_stderr(handle: IO[bytes]) -> str:
+    try:
+        handle.seek(0)
+        return handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    finally:
+        handle.close()
+
+
+def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> bool:
+    """Whether *rc* is an expected exit status for a fill probe command."""
+    if rc == 0:
+        return True
+    sub = command[6] if len(command) > 6 else ""
+    if sub == "reach" and rc == 2 and FILL_FIELD in stderr_text:
+        return True
+    return sub == "change-scope" and rc == 1 and not stderr_text.strip()
 
 
 class _Fill:
@@ -442,32 +515,48 @@ class _Fill:
 
     def start(
         self, commands: list[list[str]]
-    ) -> list[tuple[list[str], subprocess.Popen[bytes]]]:
-        running = []
+    ) -> list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]]:
+        running: list[tuple[list[str], subprocess.Popen[bytes], IO[bytes]]] = []
         for command in commands:
+            err_file = tempfile.TemporaryFile()
             try:
                 process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
                     command,
                     cwd=self.root,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stderr=err_file,
                 )
             except OSError as exc:
+                err_file.close()
                 self.error = f"{' '.join(command[4:7])}: {exc}"
                 continue
-            running.append((command, process))
+            running.append((command, process, err_file))
         return running
 
-    def wait(self, command: list[str], process: subprocess.Popen[bytes]) -> None:
+    def wait(
+        self,
+        command: list[str],
+        process: subprocess.Popen[bytes],
+        err_file: IO[bytes],
+    ) -> None:
         try:
-            process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
+            rc = process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+            err_file.close()
             self.error = (
                 f"{' '.join(command[4:7])}: still running after {FILL_TIMEOUT:.0f} s"
             )
+            return
+        stderr_text = _read_stderr(err_file)
+        if not _is_expected_fill_exit(command, rc, stderr_text):
+            first_line = (
+                stderr_text.strip().splitlines()[0] if stderr_text.strip() else ""
+            )
+            suffix = f" ({first_line})" if first_line else ""
+            self.error = f"{' '.join(command[4:7])}: exited {rc}{suffix}"
 
 
 def fill(root: Path, db: Path) -> dict[str, Any]:
@@ -479,10 +568,10 @@ def fill(root: Path, db: Path) -> dict[str, Any]:
     run = _Fill(root)
     running = run.start(first)
     if running:
-        run.wait(*running[-1])
+        run.wait(*running.pop())
     running += run.start(then)
-    for command, process in running:
-        run.wait(command, process)
+    for command, process, err_file in running:
+        run.wait(command, process, err_file)
     error = run.error
     try:
         counts: dict[str, Any] = dict(write_tables(db, root))

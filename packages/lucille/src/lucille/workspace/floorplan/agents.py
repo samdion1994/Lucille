@@ -509,6 +509,24 @@ def write_batch(file: Path, line: str) -> None:
     file.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
 
 
+_UNSAFE_BATCH_CHARS = frozenset('"&|^<>\r\n')
+
+
+def _quote_batch_arg(arg: str) -> str:
+    """Quote and escape one argument for a Windows ``.cmd`` batch file.
+
+    ``cmd.exe`` expands ``%VAR%`` even inside double quotes, so ``%`` is
+    escaped as ``%%``. Dangerous metacharacters that can break out of quoting
+    or inject commands are rejected with :class:`ValueError`.
+    """
+    for ch in arg:
+        if ch in _UNSAFE_BATCH_CHARS:
+            raise ValueError(
+                f"Unsafe character {ch!r} in Windows batch argument: {arg!r}"
+            )
+    return f'"{arg.replace("%", "%%")}"'
+
+
 @dataclass
 class CopilotAgent(Agent):
     """GitHub Copilot: ``copilot --prompt`` with the instructions and the
@@ -528,9 +546,11 @@ class CopilotAgent(Agent):
         lucille = lucille_command(self.repo)
         db = str(self.db.resolve()) if self.db else None
         if os.name == "nt":
-            exe = " ".join(f'"{part}"' if " " in part else part for part in lucille)
-            scan = f'--db "{db}" ' if db else ""
-            write_batch(file, f'@{exe} floorplan query {scan}"{out}" %*\r\n')
+            exe = " ".join(_quote_batch_arg(part) for part in lucille)
+            scan = f"--db {_quote_batch_arg(db)} " if db else ""
+            write_batch(
+                file, f"@{exe} floorplan query {scan}{_quote_batch_arg(out)} %*\r\n"
+            )
             return
         scan = f"--db {shlex.quote(db)} " if db else ""
         file.write_text(

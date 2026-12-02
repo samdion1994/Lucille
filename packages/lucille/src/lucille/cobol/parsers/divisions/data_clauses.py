@@ -1089,7 +1089,10 @@ class DataItemClauseParser:
         # The target may sit on the next line (continuation).
         self._skip_newlines(token_stream)
         redef_token = token_stream.peek()
-        if redef_token and redef_token.type == TokenType.IDENTIFIER:
+        if redef_token and (
+            redef_token.type == TokenType.IDENTIFIER
+            or redef_token.type in UNRESERVED_KEYWORD_TYPES
+        ):
             data_item.set_redefines(redef_token.value)
             token_stream.consume()
 
@@ -1556,7 +1559,13 @@ class DataItemClauseParser:
             token_stream.consume()  # consume ON
         self._skip_clause_separators(token_stream)
         dep_token = token_stream.peek()
-        if not (dep_token and dep_token.type == TokenType.IDENTIFIER):
+        if not (
+            dep_token
+            and (
+                dep_token.type == TokenType.IDENTIFIER
+                or dep_token.type in UNRESERVED_KEYWORD_TYPES
+            )
+        ):
             return None
         token_stream.consume()
         # ``DEPENDING ON CNT OF CTL``: the qualifiers used to stop
@@ -1769,7 +1778,10 @@ class DataItemClauseParser:
                 break
             self._skip_newlines(token_stream)
             name = self._peek_next_meaningful(token_stream, offset=1)
-            if name is None or name.type != TokenType.IDENTIFIER:
+            if name is None or (
+                name.type != TokenType.IDENTIFIER
+                and name.type not in UNRESERVED_KEYWORD_TYPES
+            ):
                 break
             token_stream.consume()  # OF / IN
             self._skip_newlines(token_stream)

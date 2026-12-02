@@ -16,6 +16,7 @@ analyzer only looks at *ast* itself, not ``ast.contained_programs``. Call
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -614,6 +615,62 @@ def _redefines_targets(item: CobolDataItem, by_name: dict[str, list[Any]]) -> li
     return siblings or candidates
 
 
+def _collect_redefining_items(ast: CobolProgram) -> list[CobolDataItem]:
+    """Every data item in the in-scope DATA DIVISION sections that carries a
+    ``REDEFINES`` clause, including ``FILLER`` / anonymous items."""
+    data_div = ast.data_division
+    if data_div is None:
+        return []
+    redefining: list[CobolDataItem] = []
+    for section in data_div.sections:
+        if not isinstance(section, CobolSection):
+            continue
+        if (section.section_name or "").upper() not in _DATA_SECTION_NAMES:
+            continue
+        for top_item in section.data_items:
+            if top_item.redefines:
+                redefining.append(top_item)
+            for child in top_item.get_all_children():
+                if child.redefines:
+                    redefining.append(child)
+    return redefining
+
+
+def _is_redefiner_used(item: CobolDataItem, group_used: dict[int, bool]) -> bool:
+    """True when *item* or any of its subordinate data items is marked used."""
+    if group_used.get(id(item)):
+        return True
+    if any(group_used.get(id(child)) for child in item.get_all_children()):
+        group_used[id(item)] = True
+        return True
+    return False
+
+
+def _propagate_redefines(
+    ast: CobolProgram,
+    by_name: dict[str, list[Any]],
+    is_used: Callable[[CobolDataItem], bool],
+    group_used: dict[int, bool],
+) -> None:
+    """Propagate usage across REDEFINES chains (including FILLER REDEFINES)."""
+    redefining_items = _collect_redefining_items(ast)
+    for item in redefining_items:
+        is_used(item)
+    redefines_edges = [
+        (item, _redefines_targets(item, by_name)) for item in redefining_items
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for redefining_item, targets in redefines_edges:
+            if not _is_redefiner_used(redefining_item, group_used):
+                continue
+            for target in targets:
+                if not group_used.get(id(target)):
+                    group_used[id(target)] = True
+                    changed = True
+
+
 class _NameMatcher:
     """Resolves references (as ``_extract_identifiers`` spells them, with
     ``" OF "`` qualifiers) to the declared items they can mean.
@@ -904,21 +961,7 @@ class UnusedVariableAnalyzer:
         # be the preceding entry at the same level), which tells two
         # same-named targets in different records apart; a name with no
         # such sibling falls back to every item of that name.
-        redefines_edges = [
-            (item, _redefines_targets(item, by_name))
-            for item in declared_items
-            if item.redefines
-        ]
-        changed = True
-        while changed:
-            changed = False
-            for redefining_item, targets in redefines_edges:
-                if not group_used.get(id(redefining_item)):
-                    continue
-                for target in targets:
-                    if not group_used.get(id(target)):
-                        group_used[id(target)] = True
-                        changed = True
+        _propagate_redefines(ast, by_name, is_used, group_used)
 
         report = UnusedVariableReport()
         report.total_variables = len(declared_items)

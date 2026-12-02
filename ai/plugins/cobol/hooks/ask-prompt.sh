@@ -33,9 +33,11 @@ else
   exit 0
 fi
 
+event=$(cat)
+
 # uvx can fail where lu on PATH works (offline before its first build, a
 # proxy): try that one then.
-if ! "$@" ask --hook 2>/dev/null && [ "$1" = uvx ] && command -v lu >/dev/null 2>&1; then
-  lu ask --hook 2>/dev/null || true
+if ! printf '%s' "$event" | "$@" ask --hook 2>/dev/null && [ "$1" = uvx ] && command -v lu >/dev/null 2>&1; then
+  printf '%s' "$event" | lu ask --hook 2>/dev/null || true
 fi
 exit 0

@@ -105,7 +105,10 @@ class BmsMap:
         ]
         if not constants:
             return None
-        first = min(constants, key=lambda f: ((f.row or 0), (f.column or 0)))
+        first = min(
+            constants,
+            key=lambda f: (f.row is None, f.row or 0, f.column is None, f.column or 0),
+        )
         return first.initial.strip() if first.initial else None
 
 

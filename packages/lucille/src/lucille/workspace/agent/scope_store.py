@@ -767,7 +767,8 @@ def stored_graph_parts(
 def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
     """The scope tables of *workspace*'s scan database, or None when it has
     no scan database or one from before the tables as they are now."""
-    path = Path(workspace.root) / DEFAULT_DB
+    custom = getattr(workspace, "scan_db", None)
+    path = Path(custom) if custom is not None else Path(workspace.root) / DEFAULT_DB
     if not path.is_file():
         return None
     try:

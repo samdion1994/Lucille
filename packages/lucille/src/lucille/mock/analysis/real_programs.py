@@ -98,19 +98,44 @@ def real_directives(suite: MockTestSuite) -> list[MockDirective]:
     return list(seen.values())
 
 
+def _within_allowed_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    from lucille.core.paths import is_within_directory
+
+    return any(is_within_directory(candidate, root) for root in roots)
+
+
 def collect_real_specs(
-    suite: MockTestSuite, cut_path: Path
+    suite: MockTestSuite,
+    cut_path: Path,
+    *,
+    allowed_roots: tuple[Path, ...] | None = None,
 ) -> tuple[list[RealSpec], list[RefusalReason]]:
     """The real programs a suite links in, by CALL key (case-insensitive,
     as a program name is), each resolved against the `.cut` file's folder."""
+    roots = (
+        tuple(r.resolve() for r in allowed_roots)
+        if allowed_roots
+        else (cut_path.parent.resolve(),)
+    )
     specs: dict[str, RealSpec] = {}
     reasons: list[RefusalReason] = []
     for directive in real_directives(suite):
         assert directive.real_source is not None
-        path = Path(directive.real_source)
-        if not path.is_absolute():
-            path = cut_path.parent / path
-        path = path.resolve()
+        raw_path = Path(directive.real_source)
+        candidate = raw_path if raw_path.is_absolute() else cut_path.parent / raw_path
+        if raw_path.is_absolute() or not _within_allowed_roots(candidate, roots):
+            reasons.append(
+                RefusalReason(
+                    code="REAL_SOURCE_OUTSIDE_ROOT",
+                    message=(
+                        f".cut line {directive.real_line}: USE REAL CALL "
+                        f'"{directive.key}" FROM "{directive.real_source}": '
+                        f"path escapes allowed root ({roots[0]})"
+                    ),
+                )
+            )
+            continue
+        path = candidate.resolve()
         name = directive.key.upper()
         known = specs.get(name)
         if known is not None:

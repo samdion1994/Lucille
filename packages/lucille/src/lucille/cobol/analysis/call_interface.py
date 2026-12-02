@@ -1027,7 +1027,14 @@ class CalleeResolver:
         CallInterfaceChecker._absorb(path, ast, interfaces, calls)
         not_found: list[str] = []
         unparsed: list[str] = []
-        wanted = sorted({t for site in calls for t in site.targets} - set(interfaces))
+        wanted = sorted(
+            {
+                t
+                for site in calls
+                for t in site.targets
+                if dict(site.scoped).get(t, t) not in interfaces
+            }
+        )
         for name in wanted:
             found = find_callee_file(name, self.callee_paths)
             if found is None:

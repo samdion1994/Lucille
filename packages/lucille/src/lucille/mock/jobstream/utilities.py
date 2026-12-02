@@ -339,6 +339,41 @@ def _ignored_operand(operand: str, limits: dict[str, int]) -> bool:
     return operand in _IGNORED_SORT_OPERANDS or name in _IGNORED_SORT_KEYWORDS
 
 
+def _parse_sort_operands(
+    verb: str, operands: str, limits: dict[str, int]
+) -> tuple[Callable[[bytes], tuple[Any, ...]] | None, bool]:
+    """Parse SORT/MERGE operands with FIELDS= accepted at any position.
+    Returns ``(key_or_none, is_copy)``."""
+    parts = _split_top_level(operands)
+    fields_parts = [part for part in parts if part.upper().startswith("FIELDS=")]
+    if len(fields_parts) != 1:
+        raise UtilityGap(f"{verb} {operands} is not emulated")
+    fields_operand = fields_parts[0]
+    for extra in parts:
+        if extra is fields_operand:
+            continue
+        if not _record_limit(verb, extra, limits) and not _ignored_operand(
+            extra, limits
+        ):
+            raise UtilityGap(f"{verb} {operands}: {extra} is not emulated")
+    _no_semicolon_within(verb, fields_operand)
+    if fields_operand.upper() in ("FIELDS=COPY", "FIELDS=(COPY)"):
+        return None, True
+    match = re.match(r"^FIELDS=\((?P<spec>[^)]*)\)$", fields_operand, re.IGNORECASE)
+    if match is None:
+        raise UtilityGap(f"{verb} {operands} is not emulated")
+    spec = match.group("spec")
+    fields = _KEY_RE.findall(spec)
+    if not fields or ",".join(
+        ",".join(f) for f in fields
+    ).upper() != spec.upper().replace(" ", ""):
+        raise UtilityGap(
+            f"{verb} FIELDS=({spec}) uses a format other than CH, ZD or BI"
+        )
+    key = _record_key([(int(p), int(n), f.upper(), o.upper()) for p, n, f, o in fields])
+    return key, False
+
+
 def sort_plan(
     statements: list[tuple[str, str]],
 ) -> tuple[Callable[[bytes], tuple[Any, ...]] | None, int, int | None, dict[str, int]]:
@@ -369,37 +404,17 @@ def sort_plan(
             continue
         if verb in ("SORT", "MERGE"):
             seen_sort = True
-            parts = _split_top_level(operands)
-            fields_operand = parts[0] if parts else ""
-            for extra in parts[1:]:
-                if not _record_limit(verb, extra, limits) and not _ignored_operand(
-                    extra, limits
-                ):
-                    raise UtilityGap(f"{verb} {operands}: {extra} is not emulated")
-            _no_semicolon_within(verb, fields_operand)
-            if fields_operand in ("FIELDS=COPY", "FIELDS=(COPY)"):
+            parsed_key, is_copy = _parse_sort_operands(verb, operands, limits)
+            if is_copy:
                 copy = True
-                continue
-            match = re.match(r"^FIELDS=\((?P<spec>[^)]*)\)$", fields_operand)
-            if match is None:
-                raise UtilityGap(f"{verb} {operands} is not emulated")
-            spec = match.group("spec")
-            fields = _KEY_RE.findall(spec)
-            if not fields or ",".join(
-                ",".join(f) for f in fields
-            ).upper() != spec.upper().replace(" ", ""):
-                raise UtilityGap(
-                    f"{verb} FIELDS=({spec}) uses a format other than CH, ZD or BI"
-                )
-            key = _record_key(
-                [(int(p), int(n), f.upper(), o.upper()) for p, n, f, o in fields]
-            )
+            else:
+                key = parsed_key
             continue
         raise UtilityGap(f"{verb} is not emulated")
     if not seen_sort and not copy:
         raise UtilityGap("no SORT, MERGE or OPTION COPY statement")
     return (
-        None if copy and key is None else key,
+        None if copy else key,
         limits.get("SKIPREC", 0),
         limits.get("STOPAFT"),
         {name: limits[name] for name in _EXACT_COUNTS if name in limits},
@@ -483,6 +498,12 @@ def _field_value(record: bytes, position: int, length: int, form: str) -> Any:
     return _ch_value(raw, position, length)
 
 
+def _ch_field_padded(record: bytes, position: int, length: int, width: int) -> bytes:
+    """A CH field sliced to *length* and right-padded with blanks to *width*."""
+    raw = record[position - 1 : position - 1 + length].ljust(length, b" ")
+    return _ch_value(raw.ljust(width, b" "), position, length)
+
+
 def _record_key(
     fields: list[tuple[int, int, str, str]],
 ) -> Callable[[bytes], tuple[Any, ...]]:
@@ -536,6 +557,15 @@ def _comparison(items: list[str], i: int) -> tuple[_Test, int]:
     value: Any
     if _is_field(items, i + 4) and items[i + 6].upper() == form:
         at, size = int(other), int(items[i + 5])
+        if form == "CH" and length != size:
+            width = max(length, size)
+            return (
+                lambda record: compare(
+                    _ch_field_padded(record, position, length, width),
+                    _ch_field_padded(record, at, size, width),
+                ),
+                i + 7,
+            )
         return (
             lambda record: compare(
                 _field_value(record, position, length, form),
@@ -816,30 +846,26 @@ def _edited(start: int, length: int, pattern: str) -> Callable[[bytes], bytes]:
 
 def _outrec_field(
     start: int, length: int, following: list[str]
-) -> tuple[Callable[[bytes], bytes], int]:
-    """The piece for OUTREC's ``p,l`` and how many of the items after it
-    belong to it: a format (``p,l,ZD``, as a DFSORT symbol gives it) and,
-    for ZD, an ``EDIT=(...)``."""
+) -> tuple[Callable[[bytes], bytes], int, int]:
+    """The piece for OUTREC's ``p,l``, its byte width, and how many of the
+    items after it belong to it: a format (``p,l,ZD``, as a DFSORT symbol
+    gives it) and, for ZD, an ``EDIT=(...)``."""
     form = following[0].strip().upper() if following else ""
     if form not in _FORMATS:
-        return _field(start, length), 0
+        return _field(start, length), length, 0
     edit = _EDIT_RE.fullmatch(following[1].strip()) if len(following) > 1 else None
     if edit is None:
-        return _field(start, length), 1
+        return _field(start, length), length, 1
     if form != "ZD":
         raise UtilityGap(f"OUTREC {start},{length},{form},EDIT= is not emulated")
-    return _edited(start, length, edit.group(1)), 2
+    pattern = edit.group(1)
+    return _edited(start, length, pattern), len(pattern.encode("latin-1")), 2
 
 
-def outrec_plan(
+def _parse_outrec(
     statements: list[tuple[str, str]],
-) -> Callable[[bytes], bytes] | None:
-    """The record builder of an `OUTREC FIELDS=(...)` / `OUTREC BUILD=(...)`
-    statement, None without one.
-
-    Raises:
-        UtilityGap: An OUTREC item the emulation does not do.
-    """
+) -> list[tuple[int | None, int, Callable[[bytes], bytes]]] | None:
+    """Parse OUTREC into ``(column, byte_width, piece_fn)`` entries, or None."""
     found = [rest for verb, rest in statements if verb == "OUTREC"]
     if not found:
         return None
@@ -850,7 +876,7 @@ def outrec_plan(
     if match is None:
         raise UtilityGap(f"OUTREC {operand} is not emulated")
     _no_semicolon_within("OUTREC", operand)
-    pieces: list[tuple[int | None, Callable[[bytes], bytes]]] = []
+    pieces: list[tuple[int | None, int, Callable[[bytes], bytes]]] = []
     items = _split_top_level(match.group("items"), ",")
     i = 0
     while i < len(items):
@@ -862,7 +888,7 @@ def outrec_plan(
         item = raw.upper()
         if re.fullmatch(r"\d*X", item):
             count = int(item[:-1] or 1)
-            pieces.append((column, _constant(b" " * count)))
+            pieces.append((column, count, _constant(b" " * count)))
             i += 1
             continue
         constant = re.fullmatch(r"(\d*)C'((?:[^']|'')*)'", raw, re.IGNORECASE)
@@ -870,20 +896,50 @@ def outrec_plan(
             times = int(constant.group(1) or 1)
             text = constant.group(2).replace("''", "'")
             value = text.encode("latin-1") * times
-            pieces.append((column, _constant(value)))
+            pieces.append((column, len(value), _constant(value)))
             i += 1
             continue
         if item.isdigit() and i + 1 < len(items) and items[i + 1].strip().isdigit():
             start, length = int(item), int(items[i + 1])
-            piece, used = _outrec_field(start, length, items[i + 2 : i + 4])
-            pieces.append((column, piece))
+            piece, width, used = _outrec_field(start, length, items[i + 2 : i + 4])
+            pieces.append((column, width, piece))
             i += 2 + used
             continue
         raise UtilityGap(f"OUTREC item {items[i]!r} is not emulated")
+    return pieces
+
+
+def outrec_width(statements: list[tuple[str, str]]) -> int | None:
+    """Output byte width of an OUTREC statement, or None without one."""
+    pieces = _parse_outrec(statements)
+    if pieces is None:
+        return None
+    width = 0
+    for column, piece_width, _ in pieces:
+        if column is not None:
+            if column - 1 < width:
+                raise UtilityGap(f"OUTREC column {column} overlaps an earlier item")
+            width = column - 1
+        width += piece_width
+    return width
+
+
+def outrec_plan(
+    statements: list[tuple[str, str]],
+) -> Callable[[bytes], bytes] | None:
+    """The record builder of an `OUTREC FIELDS=(...)` / `OUTREC BUILD=(...)`
+    statement, None without one.
+
+    Raises:
+        UtilityGap: An OUTREC item the emulation does not do.
+    """
+    pieces = _parse_outrec(statements)
+    if pieces is None:
+        return None
 
     def build(record: bytes) -> bytes:
         out = b""
-        for column, piece in pieces:
+        for column, _, piece in pieces:
             if column is not None:
                 if column - 1 < len(out):
                     raise UtilityGap(f"OUTREC column {column} overlaps an earlier item")
@@ -892,6 +948,26 @@ def outrec_plan(
         return out
 
     return build
+
+
+def _fit_record(record: bytes, out_length: int | None) -> bytes:
+    return record[:out_length].ljust(out_length, b" ") if out_length else record
+
+
+def _apply_outrec(
+    records: list[bytes],
+    build: Callable[[bytes], bytes],
+    framed: bool,
+    out_length: int | None,
+) -> bytes:
+    out: list[bytes] = []
+    for record in records:
+        if framed:
+            built = _fit_record(build(record.rstrip(b"\n")), out_length)
+            out.append(built.rstrip(b" ") + b"\n")
+        else:
+            out.append(_fit_record(build(record), out_length))
+    return b"".join(out)
 
 
 def sort_data(
@@ -903,39 +979,39 @@ def sort_data(
     """The sorted (or copied) records; with an OUTREC, rebuilt and fitted to
     *out_length* (SORTOUT's LRECL) when known."""
     keep = include_plan(statements)
-    if keep is not None:
-        check_sort(statements)
-        data = _selected(data, keep, record_length)
-        statements = [st for st in statements if st[0] not in ("INCLUDE", "OMIT")]
     key, skip, stop, exact = sort_plan(statements)
     build = outrec_plan(statements)
-    if build is not None:
-        framed = bool(data) and line_framed(data, record_length)
-        ordered = sort_data(
-            data, [st for st in statements if st[0] != "OUTREC"], record_length
-        )
-        out: list[bytes] = []
-        for record in split_records(ordered, record_length):
-            if framed:
-                built = build(record.rstrip(b"\n"))
-                out.append(built.rstrip(b" ") + b"\n")
-            else:
-                built = build(record)
-                out.append(
-                    built[:out_length].ljust(out_length, b" ") if out_length else built
-                )
-        return b"".join(out)
-    if key is None and not skip and stop is None and not exact:
+    if keep is not None and (skip or stop is not None):
+        raise UtilityGap("INCLUDE or OMIT with SKIPREC= or STOPAFT= is not emulated")
+    if (
+        keep is None
+        and build is None
+        and key is None
+        and not skip
+        and stop is None
+        and not exact
+    ):
         return data
+    framed = bool(data) and line_framed(data, record_length)
     records = split_records(data, record_length)
     read = len(records) if stop is None else min(len(records), skip + stop)
+    # SIZE=n checks records read from SORTIN before INCLUDE/OMIT filtering.
     _check_exact_count("SIZE", exact, read)
     # SKIPREC= / STOPAFT= pick the input records before the sort (#463).
-    records = records[skip:] if stop is None else records[skip : skip + stop]
+    if skip or stop is not None:
+        records = records[skip:] if stop is None else records[skip : skip + stop]
+    if keep is not None:
+        records = [
+            record
+            for record in records
+            if keep(record[:-1] if framed and record.endswith(b"\n") else record)
+        ]
     _check_exact_count("FILSZ", exact, len(records))
-    if key is None:
-        return b"".join(records)
-    if records and line_framed(data, record_length):
-        key = _without_newline(key)
-    # A stable sort, as DFSORT's EQUALS: equal keys keep their input order.
-    return b"".join(sorted(records, key=key))  # type: ignore[arg-type]
+    if key is not None:
+        if records and framed:
+            key = _without_newline(key)
+        # A stable sort, as DFSORT's EQUALS: equal keys keep their input order.
+        records = sorted(records, key=key)
+    if build is not None:
+        return _apply_outrec(records, build, framed, out_length)
+    return b"".join(records)

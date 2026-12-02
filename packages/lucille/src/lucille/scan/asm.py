@@ -48,8 +48,10 @@ _VCON = re.compile(
 _VLITERAL = re.compile(
     rf"=VD?(?:L[348])?\(({_SYMBOL}(?:\s*,\s*{_SYMBOL})*)\)", re.IGNORECASE
 )
-#: A quoted constant (``C'...'``, ``=X'..'``, ``CL8'...'``): its text is data.
-_QUOTED = re.compile(r"(?<![A-Z0-9@#$_])[CXBG][A-Z]?(?:L\d+)?'(?:[^']|'')*'", re.I)
+#: A quoted constant (``C'...'``, ``=X'..'``, ``CL8'...'``, ``2C'...'``): its text is data.
+_QUOTED = re.compile(
+    r"(?<![A-Z0-9@#$_])(?:\d+)?[CXBG][A-Z]?(?:L\d+)?'(?:[^']|'')*'", re.I
+)
 _SYSTEM_DEPS = {"cics": "CICS", "ims": "IMS", "mq": "MQ"}
 
 

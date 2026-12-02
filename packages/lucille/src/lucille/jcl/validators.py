@@ -484,7 +484,8 @@ def validate_step_structure(step: Step) -> list[ValidationError]:
         # Duplicate DD names are reported as WARNING (not ERROR) because some
         # JES2 implementations accept them, treating the last definition as
         # authoritative.  They indicate a likely mistake but are not always fatal.
-        if dd.name and dd.name in dd_names:
+        dd_key = dd.name.upper() if dd.name else ""
+        if dd_key and dd_key in dd_names:
             errors.append(
                 ValidationError(
                     f"Duplicate DD name in step {step.name or '(unnamed)'}: {dd.name}",
@@ -493,8 +494,8 @@ def validate_step_structure(step: Step) -> list[ValidationError]:
                     severity=Severity.WARNING,
                 )
             )
-        elif dd.name:  # Only add non-empty names to the set
-            dd_names.add(dd.name)
+        elif dd_key:  # Only add non-empty names to the set
+            dd_names.add(dd_key)
 
     # Validate each DD statement
     for dd in step.dd_statements:
@@ -666,7 +667,8 @@ def _duplicate_step_names(flat_steps: list[Step]) -> list[ValidationError]:
             continue
         if not step.name:
             continue
-        if step.name in step_names:
+        step_key = step.name.upper()
+        if step_key in step_names:
             # A WARNING: z/OS runs the job, and only a reference to the
             # name (COND=, IF, a referback) is ambiguous (JCL Reference,
             # "Rules for names").
@@ -679,7 +681,7 @@ def _duplicate_step_names(flat_steps: list[Step]) -> list[ValidationError]:
                 )
             )
         else:
-            step_names.add(step.name)
+            step_names.add(step_key)
     return errors
 
 

@@ -335,6 +335,17 @@ class Lexer:
             self._advance()
         return Token(TokenType.NUMBER, self._src[start : self._pos], offset, line, col)
 
+    def _skip_percent_trivia(self) -> None:
+        """Advance over whitespace, newlines, and ``/* ... */`` comments."""
+        while self._pos < self._length:
+            ch = self._peek()
+            if ch == "\n" or _is_blank(ch):
+                self._advance()
+            elif ch == "/" and self._peek_at(1) == "*":
+                self._scan_block_comment()
+            else:
+                break
+
     def _scan_percent_directive(self) -> Token:
         """Scan %INCLUDE or %COPY as a single keyword token."""
         offset = self._pos
@@ -342,9 +353,8 @@ class Lexer:
         col = self._col
         self._advance()  # consume %
 
-        # Skip whitespace between % and directive name
-        while self._pos < self._length and self._peek() in " \t":
-            self._advance()
+        # Skip whitespace, newlines, and comments between % and directive name
+        self._skip_percent_trivia()
 
         # Read the directive keyword
         start = self._pos

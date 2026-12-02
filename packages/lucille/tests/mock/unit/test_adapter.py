@@ -77,13 +77,13 @@ class _FakeGdb:
     # Used by call_stack.synthesize_stack and variable_map.read_variable,
     # both via gdb_session.evaluate().
     def send(self, command):
-        if command == "-data-evaluate-expression frame_ptr-frame_stack":
+        if command == '-data-evaluate-expression "frame_ptr-frame_stack"':
             return [ResultRecord("done", {"value": "0"})]
-        if command == "-data-evaluate-expression (int)(b_17).attr->type":
+        if command == '-data-evaluate-expression "(int)(b_17).attr->type"':
             # b_17 is a plain PIC X buffer with no cob_field wrapper --
             # confirmed empirically (variable_map.py's module docstring).
             return [ResultRecord("error", {"msg": "There is no member named attr."})]
-        if command == "-data-evaluate-expression b_17":
+        if command == '-data-evaluate-expression "b_17"':
             return [ResultRecord("done", {"value": '"CUST00001 "'})]
         raise AssertionError(f"unexpected command: {command!r}")
 
@@ -810,7 +810,7 @@ class _SteppingGdb(_FakeGdb):
         return super().continue_()
 
     def send(self, command):
-        if command == "-data-evaluate-expression frame_ptr-frame_stack":
+        if command == '-data-evaluate-expression "frame_ptr-frame_stack"':
             return [ResultRecord("done", {"value": str(self.depth)})]
         return super().send(command)
 

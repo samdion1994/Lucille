@@ -144,12 +144,9 @@ def _statement_end(text: str, start: int) -> int:
 
 def sql_statements(text: str) -> list[tuple[str, int]]:
     """``(statement text, line)`` for each EXEC SQL in PL/I *text*."""
+    cleaned = _blank(text, strings=True)
     out = []
-    for match in _EXEC_SQL.finditer(text):
-        line_start = text.rfind("\n", 0, match.start()) + 1
-        prefix = text[line_start : match.start()]
-        if "/*" in prefix and "*/" not in prefix:
-            continue
+    for match in _EXEC_SQL.finditer(cleaned):
         end = _statement_end(text, match.end())
         out.append(
             (text[match.end() : end].strip(), text.count("\n", 0, match.start()) + 1)

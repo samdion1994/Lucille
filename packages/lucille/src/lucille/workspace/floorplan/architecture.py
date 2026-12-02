@@ -120,7 +120,11 @@ def compile_glob(pattern: str) -> Glob:
     body = _glob_body(pattern)
     if not re.search(r"[*?{\[]", pattern):
         body += "(?:/.*)?"
-    return Glob(pattern, re.compile(f"^{body}$"))
+    try:
+        regex = re.compile(f"^{body}$")
+    except re.error as exc:
+        raise ValueError(str(exc)) from exc
+    return Glob(pattern, regex)
 
 
 @dataclass
