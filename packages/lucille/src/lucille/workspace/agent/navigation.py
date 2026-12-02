@@ -162,12 +162,7 @@ def _statement_text(text: str, *, fixed: bool | None = None) -> str:
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
 
 
-def statement_rows(
-    parsed: ParsedProgram, lines: _Lines, response: Response
-) -> Iterator[StatementRow]:
-    """Every statement of every unit of *parsed*, with its operands."""
-    from lucille.cobol.api import own_statements
-
+def _replaced_name_map(parsed: ParsedProgram) -> dict[str, set[str]]:
     # A COPY ... REPLACING member's field answers to the name the member
     # spells it with too (``:P:-AMT`` for ``CURR-AMT``).
     written_as: dict[str, set[str]] = {}
@@ -175,21 +170,56 @@ def statement_rows(
     for word, words in replaced.items():
         for new in words:
             written_as.setdefault(new, set()).add(word)
+    return written_as
+
+
+def _unit_operands(
+    report: Any, written_as: dict[str, set[str]]
+) -> dict[tuple[int, str], dict[str, set[str]]]:
+    operands: dict[tuple[int, str], dict[str, set[str]]] = {}
+    for entry in report.entries:
+        if entry.kind not in ("data-item", "condition-name", "file", "index"):
+            continue
+        names = {entry.name.upper(), *written_as.get(entry.name.upper(), ())}
+        if entry.qualified_name:
+            names.add(entry.qualified_name.upper())
+        for ref in entry.references:
+            key = (ref.location.line, ref.statement)
+            held = operands.setdefault(key, {})
+            for n in names:
+                held.setdefault(n, set()).add(ref.role)
+    return operands
+
+
+def _enrich_sql_operands(
+    statement: Any,
+    cursors: dict[str, list[str]],
+    ops: dict[str, set[str]],
+    text: str,
+) -> tuple[dict[str, set[str]], str]:
+    tables = _sql_table_roles(statement, cursors)
+    if not tables:
+        return ops, text
+    ops = {k: set(v) for k, v in ops.items()}
+    for table, role in tables.items():
+        for qualified in {table, table.rsplit(".", 1)[-1]}:
+            ops.setdefault(qualified, set()).add(role)
+    if text.upper() == "EXEC SQL":
+        # The statement itself is on the lines that follow.
+        text = _statement_text("EXEC SQL " + str(getattr(statement, "sql_text", "")))
+    return ops, text
+
+
+def statement_rows(
+    parsed: ParsedProgram, lines: _Lines, response: Response
+) -> Iterator[StatementRow]:
+    """Every statement of every unit of *parsed*, with its operands."""
+    from lucille.cobol.api import own_statements
+
+    written_as = _replaced_name_map(parsed)
     for unit in parsed.ast.program_units():
         name = unit.program_name or "<unnamed>"
-        report = parsed.xref(unit)
-        operands: dict[tuple[int, str], dict[str, set[str]]] = {}
-        for entry in report.entries:
-            if entry.kind not in ("data-item", "condition-name", "file", "index"):
-                continue
-            names = {entry.name.upper(), *written_as.get(entry.name.upper(), ())}
-            if entry.qualified_name:
-                names.add(entry.qualified_name.upper())
-            for ref in entry.references:
-                key = (ref.location.line, ref.statement)
-                held = operands.setdefault(key, {})
-                for n in names:
-                    held.setdefault(n, set()).add(ref.role)
+        operands = _unit_operands(parsed.xref(unit), written_as)
         cursors = _cursor_tables(unit)
         for statement in own_statements(unit):
             location = getattr(statement, "location", None)
@@ -201,17 +231,7 @@ def statement_rows(
             paragraph, section = _procedure_of(statement)
             ops = operands.get((location.line, type(statement).__name__), {})
             text = lines.text(located["file"], located["line"])
-            tables = _sql_table_roles(statement, cursors)
-            if tables:
-                ops = {k: set(v) for k, v in ops.items()}
-                for table, role in tables.items():
-                    for qualified in {table, table.rsplit(".", 1)[-1]}:
-                        ops.setdefault(qualified, set()).add(role)
-                if text.upper() == "EXEC SQL":
-                    # The statement itself is on the lines that follow.
-                    text = _statement_text(
-                        "EXEC SQL " + str(getattr(statement, "sql_text", ""))
-                    )
+            ops, text = _enrich_sql_operands(statement, cursors, ops, text)
             yield StatementRow(
                 program=name,
                 file=located["file"],
@@ -429,6 +449,31 @@ def _matching(
     return matches, known_operands
 
 
+def _count_matches(
+    matches: list[dict[str, Any]],
+) -> tuple[dict[str, int], dict[str, int]]:
+    by_verb: dict[str, int] = {}
+    by_file: dict[str, int] = {}
+    for match in matches:
+        by_verb[match["verb"]] = by_verb.get(match["verb"], 0) + 1
+        file_of = match["location"]["file"]
+        by_file[file_of] = by_file.get(file_of, 0) + 1
+    return by_verb, by_file
+
+
+def _no_match_suggestions(
+    wanted_verb: str | None,
+    wanted_operand: str | None,
+    known_verbs: set[str],
+    known_operands: set[str],
+) -> list[str]:
+    if wanted_verb and not any(_verb_matches(v, wanted_verb) for v in known_verbs):
+        return difflib.get_close_matches(wanted_verb, sorted(known_verbs), n=5)
+    if wanted_operand and known_operands:
+        return difflib.get_close_matches(wanted_operand, sorted(known_operands), n=5)
+    return []
+
+
 def find_statements(
     workspace: Workspace,
     verb: str | None = None,
@@ -481,12 +526,7 @@ def find_statements(
         # every statement the other filters keep.
         _none, known_operands = _matching(source.rows(verb=wanted_verb), wanted)
     known_verbs = set() if matches else source.verbs()
-    by_verb: dict[str, int] = {}
-    by_file: dict[str, int] = {}
-    for match in matches:
-        by_verb[match["verb"]] = by_verb.get(match["verb"], 0) + 1
-        file_of = match["location"]["file"]
-        by_file[file_of] = by_file.get(file_of, 0) + 1
+    by_verb, by_file = _count_matches(matches)
     answer: dict[str, Any] = {
         "scope": scope,
         "filters": {
@@ -525,15 +565,9 @@ def find_statements(
             "lists them with the programs that change or only read the table"
         )
     if not matches:
-        suggestions: list[str] = []
-        if wanted_verb and not any(_verb_matches(v, wanted_verb) for v in known_verbs):
-            suggestions = difflib.get_close_matches(
-                wanted_verb, sorted(known_verbs), n=5
-            )
-        elif wanted_operand and known_operands:
-            suggestions = difflib.get_close_matches(
-                wanted_operand, sorted(known_operands), n=5
-            )
+        suggestions = _no_match_suggestions(
+            wanted_verb, wanted_operand, known_verbs, known_operands
+        )
         if suggestions:
             answer["suggestions"] = suggestions
     if literal:

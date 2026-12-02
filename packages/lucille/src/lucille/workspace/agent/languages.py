@@ -181,17 +181,7 @@ def read_facts(workspace: Workspace, path: Path) -> SourceFacts:
     return facts
 
 
-def _read_pli(facts: SourceFacts, text: str, path: Path) -> None:
-    from lucille.pl1 import api as pl1_api
-
-    result = pl1_api.parse_pl1(
-        text, filename=path.name, error_recovery=pl1_api.ErrorRecoveryMode.COLLECT_ALL
-    )
-    facts.errors = [str(e) for e in result.errors]
-    program = result.ast
-    if program is None:
-        facts.failed = "; ".join(facts.errors) or "the PL/I parse produced no program"
-        return
+def _pli_parse_caveats(facts: SourceFacts, result: Any) -> None:
     if facts.errors:
         facts.caveats.append(
             Caveat(
@@ -216,6 +206,9 @@ def _read_pli(facts: SourceFacts, text: str, path: Path) -> None:
                 "statements, so CALLs and %INCLUDEs there are missing",
             )
         )
+
+
+def _pli_procedures_and_entries(facts: SourceFacts, program: Any, path: Path) -> None:
     display = facts.display
     facts.program_id = (program.program_name or path.stem).upper()
     entries = {path.stem.upper()}
@@ -234,6 +227,8 @@ def _read_pli(facts: SourceFacts, text: str, path: Path) -> None:
             entries.update(str(n).upper() for n in procedure.entry_names or [])
     facts.entries = sorted(entries)
 
+
+def _pli_calls(program: Any, display: str, text: str) -> list[dict[str, Any]]:
     rows: dict[tuple[str, str], dict[str, Any]] = {}
     for via, statements in (("CALL", program.calls), ("FETCH", program.fetches)):
         for statement in statements:
@@ -267,11 +262,27 @@ def _read_pli(facts: SourceFacts, text: str, path: Path) -> None:
         if row["via"] == "CALL" and name in fetchable:
             # Linked dynamically: the module is fetched on the first CALL.
             row["fetchable"] = True
-    facts.calls = list(rows.values())
+    return list(rows.values())
+
+
+def _read_pli(facts: SourceFacts, text: str, path: Path) -> None:
+    from lucille.pl1 import api as pl1_api
+
+    result = pl1_api.parse_pl1(
+        text, filename=path.name, error_recovery=pl1_api.ErrorRecoveryMode.COLLECT_ALL
+    )
+    facts.errors = [str(e) for e in result.errors]
+    program = result.ast
+    if program is None:
+        facts.failed = "; ".join(facts.errors) or "the PL/I parse produced no program"
+        return
+    _pli_parse_caveats(facts, result)
+    _pli_procedures_and_entries(facts, program, path)
+    facts.calls = _pli_calls(program, facts.display, text)
     for include in program.includes:
         row = {
             "member": str(include.member_name).upper(),
-            "location": _location(display, include.location),
+            "location": _location(facts.display, include.location),
         }
         if include.library:
             row["library"] = include.library

@@ -77,6 +77,117 @@ def _source_lines(path: Path) -> Iterator[str]:
             yield text.rstrip("\r\n")
 
 
+def _explain_not_found(
+    parsed: ParsedProgram, unit: CobolProgram, report: Any, wanted: str
+) -> dict[str, Any]:
+    from lucille.cobol.api import is_special_register
+
+    undeclared = wanted in {u.upper() for u in report.undefined}
+    special = is_special_register(wanted)
+    names = sorted({e.name.upper() for e in report.entries})
+    not_found: dict[str, Any] = {
+        "name": wanted,
+        "found": False,
+        "referenced_but_undeclared": undeclared,
+        "special_register": special,
+        # A near-miss spelling is no help for RETURN-CODE or SQLCODE:
+        # the name is right, it is just never declared.
+        "suggestions": (
+            [] if special else difflib.get_close_matches(wanted, names, n=5)
+        ),
+    }
+    if special:
+        not_found["note"] = (
+            f"{wanted} is a special register or a precompiler/"
+            "translator-supplied item: the compiler provides it, so "
+            "the program never declares it"
+        )
+    _declared_elsewhere(
+        not_found,
+        parsed,
+        unit,
+        lambda other: any(
+            e.definition is not None for e in parsed.xref(other).entries_named(wanted)
+        ),
+    )
+    _degraded_declaration(not_found, parsed, wanted)
+    return not_found
+
+
+def _format_symbol_entry(
+    parsed: ParsedProgram,
+    entry: Any,
+    index: int,
+    layout: dict[str, list[dict[str, Any]]],
+    cap: int,
+    response: Response,
+) -> dict[str, Any]:
+    roles: dict[str, int] = {}
+    for ref in entry.references:
+        roles[ref.role] = roles.get(ref.role, 0) + 1
+    refs = response.cap(list(entry.references), cap, f"symbols[{index}].references")
+    symbol: dict[str, Any] = {
+        "name": entry.name,
+        "kind": entry.kind,
+        "qualified_name": entry.qualified_name,
+        "level": entry.level,
+        "section": entry.section,
+        "declared_at": (
+            parsed.locate(entry.definition.line, entry.definition.column, response)
+            if entry.definition
+            else None
+        ),
+        "declared": entry.definition is not None,
+        "reference_count": entry.reference_count,
+        "references_by_role": roles,
+        "references": [
+            {
+                # xref's column is the statement's, not the
+                # operand's: the line is exact, a column would mislead.
+                "location": parsed.locate(
+                    ref.location.line,
+                    None,
+                    response,
+                    column_known=False,
+                ),
+                "role": ref.role,
+                "statement": ref.statement,
+                "paragraph": ref.context,
+            }
+            for ref in refs
+        ],
+    }
+    # data-items places a level-66 RENAMES item itself (#563).
+    item = _layout_for(entry.name, entry.qualified_name, layout)
+    if item is None and entry.level == 66:
+        response.caveat(
+            "incomplete-analysis",
+            f"RENAMES item {entry.name}: the bytes it renames could not be placed",
+            "no layout is reported for it",
+        )
+    if item is not None:
+        _layout_caveats(item, layout, response)
+        symbol["layout"] = {
+            key: item.get(key)
+            for key in (
+                "qualified_name",
+                "picture",
+                "usage",
+                "byte_offset",
+                "byte_length",
+                "offset_ambiguous",
+                "redefines_chain",
+                "occurs",
+                "condition_values",
+                "condition_ranges",
+            )
+            if _worth_showing(item.get(key))
+        }
+    if entry.definition is None:
+        _degraded_declaration(symbol, parsed, entry.name.upper())
+    return symbol
+
+
 class StructureTools(BaseTools):
     """``read_source``, ``explain_symbol`` and ``record_layout``."""
 
@@ -140,8 +251,6 @@ class StructureTools(BaseTools):
         limit: int | None = None,
     ) -> dict[str, Any]:
         """What *name* is in *file*: declaration, layout, every reference."""
-        from lucille.cobol.api import is_special_register
-
         wanted = " ".join(name.split()).upper()
         if not wanted:
             raise ToolError("no symbol name given")
@@ -163,37 +272,9 @@ class StructureTools(BaseTools):
             if undeclared_asked or not caveat.startswith(_UNDECLARED_CAVEATS):
                 response.caveat("incomplete-analysis", caveat)
         if not matches:
-            undeclared = wanted in {u.upper() for u in report.undefined}
-            special = is_special_register(wanted)
-            names = sorted({e.name.upper() for e in report.entries})
-            not_found: dict[str, Any] = {
-                "name": wanted,
-                "found": False,
-                "referenced_but_undeclared": undeclared,
-                "special_register": special,
-                # A near-miss spelling is no help for RETURN-CODE or SQLCODE:
-                # the name is right, it is just never declared.
-                "suggestions": (
-                    [] if special else difflib.get_close_matches(wanted, names, n=5)
-                ),
-            }
-            if special:
-                not_found["note"] = (
-                    f"{wanted} is a special register or a precompiler/"
-                    "translator-supplied item: the compiler provides it, so "
-                    "the program never declares it"
-                )
-            _declared_elsewhere(
-                not_found,
-                parsed,
-                unit,
-                lambda other: any(
-                    e.definition is not None
-                    for e in parsed.xref(other).entries_named(wanted)
-                ),
+            return response.build(
+                _explain_not_found(parsed, unit, report, wanted), program_info
             )
-            _degraded_declaration(not_found, parsed, wanted)
-            return response.build(not_found, program_info)
 
         if len(matches) > 1:
             response.caveat(
@@ -210,77 +291,10 @@ class StructureTools(BaseTools):
 
         layout = _layout_index(unit, response)
         cap = clamp_limit(limit)
-        symbols: list[dict[str, Any]] = []
-        for index, entry in enumerate(matches):
-            roles: dict[str, int] = {}
-            for ref in entry.references:
-                roles[ref.role] = roles.get(ref.role, 0) + 1
-            refs = response.cap(
-                list(entry.references), cap, f"symbols[{index}].references"
-            )
-            symbol: dict[str, Any] = {
-                "name": entry.name,
-                "kind": entry.kind,
-                "qualified_name": entry.qualified_name,
-                "level": entry.level,
-                "section": entry.section,
-                "declared_at": (
-                    parsed.locate(
-                        entry.definition.line, entry.definition.column, response
-                    )
-                    if entry.definition
-                    else None
-                ),
-                "declared": entry.definition is not None,
-                "reference_count": entry.reference_count,
-                "references_by_role": roles,
-                "references": [
-                    {
-                        # xref's column is the statement's, not the
-                        # operand's: the line is exact, a column would mislead.
-                        "location": parsed.locate(
-                            ref.location.line,
-                            None,
-                            response,
-                            column_known=False,
-                        ),
-                        "role": ref.role,
-                        "statement": ref.statement,
-                        "paragraph": ref.context,
-                    }
-                    for ref in refs
-                ],
-            }
-            # data-items places a level-66 RENAMES item itself (#563).
-            item = _layout_for(entry.name, entry.qualified_name, layout)
-            if item is None and entry.level == 66:
-                response.caveat(
-                    "incomplete-analysis",
-                    f"RENAMES item {entry.name}: the bytes it renames "
-                    "could not be placed",
-                    "no layout is reported for it",
-                )
-            if item is not None:
-                _layout_caveats(item, layout, response)
-                symbol["layout"] = {
-                    key: item.get(key)
-                    for key in (
-                        "qualified_name",
-                        "picture",
-                        "usage",
-                        "byte_offset",
-                        "byte_length",
-                        "offset_ambiguous",
-                        "redefines_chain",
-                        "occurs",
-                        "condition_values",
-                        "condition_ranges",
-                    )
-                    if _worth_showing(item.get(key))
-                }
-            if entry.definition is None:
-                _degraded_declaration(symbol, parsed, entry.name.upper())
-            symbols.append(symbol)
+        symbols = [
+            _format_symbol_entry(parsed, entry, index, layout, cap, response)
+            for index, entry in enumerate(matches)
+        ]
 
         answer: dict[str, Any] = {"name": wanted, "found": True, "symbols": symbols}
         if parsed.is_copybook:

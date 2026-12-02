@@ -587,54 +587,69 @@ def _instream(step: JobStep, ddname: str) -> str:
     ).upper()
 
 
-def _utility_uses(step: JobStep) -> dict[str, str] | None:
-    """For a utility step, DD name (or ``DSN:`` + dataset name) -> read or
-    write, from what the utility does with each DD; None for a program
-    that is no utility this knows."""
+def _sort_utility_uses(step: JobStep) -> dict[str, str]:
+    uses: dict[str, str] = {}
+    for dd in step.dd_statements:
+        name = (dd.name or "").upper()
+        if name.startswith(("SORTIN", "SORTJNF")):
+            uses[name] = "read"
+        elif name == "SORTOUT" or name.startswith("SORTOF"):
+            uses[name] = "write"
+    for match in _OUTFIL_FNAMES_RE.finditer(_instream(step, "SYSIN")):
+        for name in match.group(1).replace(",", " ").split():
+            uses[name] = "write"
+    return uses
+
+
+def _icetool_utility_uses(step: JobStep) -> dict[str, str]:
+    uses: dict[str, str] = {}
+    toolin = _instream(step, "TOOLIN")
+    for match in _ICETOOL_FROM_RE.finditer(toolin):
+        uses[match.group(1)] = "read"
+    for match in _ICETOOL_TO_RE.finditer(toolin):
+        for name in match.group(1).replace(",", " ").split():
+            uses[name] = "write"
+    return uses
+
+
+def _idcams_utility_uses(step: JobStep) -> dict[str, str]:
     from lucille.cobol.api import REPRO_IN_RE as _REPRO_IN_RE
     from lucille.cobol.api import REPRO_OUT_RE as _REPRO_OUT_RE
     from lucille.cobol.api import repro_commands as _repro_commands
 
-    program = (step.program or "").upper()
     uses: dict[str, str] = {}
+    for command in _repro_commands(_instream(step, "SYSIN")):
+        for regex, use in ((_REPRO_IN_RE, "read"), (_REPRO_OUT_RE, "write")):
+            found = regex.search(command)
+            if found is None:
+                continue
+            if found.group(1) in ("INFILE", "IFILE", "OUTFILE", "OFILE"):
+                uses[found.group(2)] = use
+            else:
+                uses["DSN:" + found.group(2)] = use
+    return uses
+
+
+def _utility_uses(step: JobStep) -> dict[str, str] | None:
+    """For a utility step, DD name (or ``DSN:`` + dataset name) -> read or
+    write, from what the utility does with each DD; None for a program
+    that is no utility this knows."""
+    program = (step.program or "").upper()
     if program in _SORT_PROGRAMS:
-        for dd in step.dd_statements:
-            name = (dd.name or "").upper()
-            if name.startswith(("SORTIN", "SORTJNF")):
-                uses[name] = "read"
-            elif name == "SORTOUT" or name.startswith("SORTOF"):
-                uses[name] = "write"
-        for match in _OUTFIL_FNAMES_RE.finditer(_instream(step, "SYSIN")):
-            for name in match.group(1).replace(",", " ").split():
-                uses[name] = "write"
-        return uses
+        return _sort_utility_uses(step)
     if program in _COPY_PROGRAMS:
         return {"SYSUT1": "read", "SYSUT2": "write"}
     if program == "IEFBR14":
         # It opens nothing: DISP alone acts, so (MOD,DELETE) deletes.
-        for dd in step.dd_statements:
-            if _normal_disposition(dd.disposition) == "DELETE":
-                uses[(dd.name or "").upper()] = "delete"
-        return uses
+        return {
+            (dd.name or "").upper(): "delete"
+            for dd in step.dd_statements
+            if _normal_disposition(dd.disposition) == "DELETE"
+        }
     if program == "ICETOOL":
-        toolin = _instream(step, "TOOLIN")
-        for match in _ICETOOL_FROM_RE.finditer(toolin):
-            uses[match.group(1)] = "read"
-        for match in _ICETOOL_TO_RE.finditer(toolin):
-            for name in match.group(1).replace(",", " ").split():
-                uses[name] = "write"
-        return uses
+        return _icetool_utility_uses(step)
     if program == "IDCAMS":
-        for command in _repro_commands(_instream(step, "SYSIN")):
-            for regex, use in ((_REPRO_IN_RE, "read"), (_REPRO_OUT_RE, "write")):
-                found = regex.search(command)
-                if found is None:
-                    continue
-                if found.group(1) in ("INFILE", "IFILE", "OUTFILE", "OFILE"):
-                    uses[found.group(2)] = use
-                else:
-                    uses["DSN:" + found.group(2)] = use
-        return uses
+        return _idcams_utility_uses(step)
     return None
 
 
