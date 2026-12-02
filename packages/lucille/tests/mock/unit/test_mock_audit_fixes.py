@@ -1881,6 +1881,7 @@ def test_idcams_set_maxcc_16_flushes_following_unsupported_commands(
 def test_stub_gap_restores_recreated_temp_metadata_and_deleted_markers(
     tmp_path: Path,
 ) -> None:
+    missing_file = tmp_path / "missing.dat"
     run = JobRun(
         JobOptions(
             jcl=tmp_path / "J.jcl",
@@ -1892,7 +1893,7 @@ def test_stub_gap_restores_recreated_temp_metadata_and_deleted_markers(
                     rc=0,
                     outputs={
                         "OUT1": "empty",
-                        "OUT2": "file /nonexistent/missing.dat",
+                        "OUT2": f"file {missing_file}",
                     },
                     steps=frozenset({"JOB1.SSTEP"}),
                 ),

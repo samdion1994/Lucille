@@ -836,3 +836,134 @@ def test_missing_include_warning_ignores_dd_data_instream_payloads() -> None:
         "INCLUDE member REALMISS in PROC P2 not found" in w for w in exp2.warnings
     )
     assert not any("FAKE" in w for w in exp2.warnings)
+
+
+def test_instream_dd_override_strips_pending_empty_operands_on_final_merge() -> None:
+    """Composed in-stream DD override must drop pending empty operands (UNIT=, DCB=) on final merge."""
+    jcl = (
+        "//JOB1     JOB CLASS=A\n"
+        "//INNER    PROC\n"
+        "//S2       EXEC PGM=IEFBR14\n"
+        "//SYSIN    DD DSN=ORIG.DATA,UNIT=SYSDA,DISP=SHR\n"
+        "//         PEND\n"
+        "//OUTER    PROC\n"
+        "//S1       EXEC INNER\n"
+        "//S2.SYSIN DD *,UNIT=SYSDA,DCB=(RECFM=FB,BLKSIZE=800)\n"
+        "HELLO WORLD\n"
+        "/*\n"
+        "//         PEND\n"
+        "//RUN1     EXEC OUTER\n"
+        "//S1.S2.SYSIN DD UNIT=,DCB=(BLKSIZE=)\n"
+    )
+    job = parse_jcl(jcl, enable_external_procs=False)
+    exploded = explode_job(job)
+    assert len(exploded.steps) == 1
+    step = exploded.steps[0]
+    assert isinstance(step, Step)
+    sysin = step.get_dd("SYSIN")
+    assert sysin is not None
+    assert sysin.inline_data is not None
+    assert "HELLO WORLD" in sysin.inline_data
+    assert "UNIT" not in sysin.parameters
+    assert "DSN" not in sysin.parameters
+    assert "DISP" not in sysin.parameters
+    assert sysin.dataset_name is None
+    assert sysin.disposition is None
+    assert sysin.parameters.get("DCB") == ["RECFM=FB"]
+    assert "" not in sysin.parameters.values()
+
+
+def test_proc_symbolic_include_set_uses_locked_exec_and_proc_values() -> None:
+    """SET values referencing EXEC/PROC symbols in symbolic-INCLUDE PROCs use locked values for downstream DDs."""
+    members = {
+        "GOOD": (
+            "//PS1      EXEC PGM=IEFBR14\n"
+            "//D1       DD DSN=&TARGET..DATA,DISP=SHR\n"
+            "//D2       DD DSN=&MEM..DATA,DISP=SHR\n"
+            "//D3       DD DSN=&COMBO..DATA,DISP=SHR\n"
+        ),
+        "DEF": (
+            "//PS1      EXEC PGM=IEFBR14\n"
+            "//D1       DD DSN=&TARGET..DATA,DISP=SHR\n"
+            "//D2       DD DSN=&MEM..DATA,DISP=SHR\n"
+            "//D3       DD DSN=&COMBO..DATA,DISP=SHR\n"
+        ),
+    }
+
+    # Case 1: Explicit PROC/PEND with local SET shadowing a PROC/EXEC parameter.
+    proc_src = (
+        "//P1       PROC MEM=DEF\n"
+        "//         SET MEM=BAD\n"
+        "//         SET TARGET=&MEM\n"
+        "//         SET COMBO=&CALLER..&TARGET\n"
+        "//         INCLUDE MEMBER=&TARGET\n"
+        "//         PEND\n"
+    )
+    job = parse_jcl(
+        "//JOB1     JOB CLASS=A\n"
+        "//         SET CALLER=PROD\n"
+        "//C1       EXEC P1,MEM=GOOD\n"
+        "//C2       EXEC P1\n",
+        enable_external_procs=False,
+    )
+    exp = explode_job(
+        job,
+        proc_loader=DictProcedureLoader({"P1": proc_src}),
+        include_loader=DictMemberLoader(members),
+    )
+    c1, c2 = exp.steps
+    assert isinstance(c1, Step)
+    assert isinstance(c2, Step)
+    assert c1.get_dd("D1") is not None and c1.get_dd("D1").dataset_name == "GOOD.DATA"
+    assert c1.get_dd("D2") is not None and c1.get_dd("D2").dataset_name == "GOOD.DATA"
+    assert (
+        c1.get_dd("D3") is not None and c1.get_dd("D3").dataset_name == "PROD.GOOD.DATA"
+    )
+    assert c2.get_dd("D1") is not None and c2.get_dd("D1").dataset_name == "DEF.DATA"
+    assert c2.get_dd("D2") is not None and c2.get_dd("D2").dataset_name == "DEF.DATA"
+    assert (
+        c2.get_dd("D3") is not None and c2.get_dd("D3").dataset_name == "PROD.DEF.DATA"
+    )
+    assert exp.warnings == []
+
+    # Case 2: Headerless cataloged PROC (no PROC/PEND statement).
+    headerless_proc = (
+        "//         SET MEM=BAD\n"
+        "//         SET TARGET=&MEM\n"
+        "//         SET COMBO=&CALLER..&TARGET\n"
+        "//PS1      EXEC PGM=IEFBR14\n"
+        "//         INCLUDE MEMBER=&TARGET\n"
+    )
+    dd_only_members = {
+        "GOOD": (
+            "//D1       DD DSN=&TARGET..DATA,DISP=SHR\n"
+            "//D2       DD DSN=&MEM..DATA,DISP=SHR\n"
+            "//D3       DD DSN=&COMBO..DATA,DISP=SHR\n"
+        ),
+    }
+    job_hdr = parse_jcl(
+        "//JOB2     JOB CLASS=A\n"
+        "//         SET CALLER=PROD\n"
+        "//C1       EXEC P2,MEM=GOOD\n",
+        enable_external_procs=False,
+    )
+    exp_hdr = explode_job(
+        job_hdr,
+        proc_loader=DictProcedureLoader({"P2": headerless_proc}),
+        include_loader=DictMemberLoader(dd_only_members),
+    )
+    s_hdr = exp_hdr.steps[0]
+    assert isinstance(s_hdr, Step)
+    assert (
+        s_hdr.get_dd("D1") is not None
+        and s_hdr.get_dd("D1").dataset_name == "GOOD.DATA"
+    )
+    assert (
+        s_hdr.get_dd("D2") is not None
+        and s_hdr.get_dd("D2").dataset_name == "GOOD.DATA"
+    )
+    assert (
+        s_hdr.get_dd("D3") is not None
+        and s_hdr.get_dd("D3").dataset_name == "PROD.GOOD.DATA"
+    )
+    assert exp_hdr.warnings == []

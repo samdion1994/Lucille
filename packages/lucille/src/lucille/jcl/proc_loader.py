@@ -11,7 +11,7 @@ import dataclasses
 import logging
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -53,15 +53,24 @@ def _shift_line_numbers(root: object, delta: int) -> None:
             stack.extend(getattr(obj, f.name) for f in dataclasses.fields(obj))
 
 
-def _build_procedure_from_content(content: str, proc_name: str) -> Procedure | None:
+def _build_procedure_from_content(
+    content: str,
+    proc_name: str,
+    *,
+    set_symbols: Mapping[str, str] | None = None,
+    locked_symbols: Mapping[str, str] | None = None,
+) -> Procedure | None:
     """Parse JCL PROC *content* into a :class:`Procedure`.
 
     Returns ``None`` when the content is a full JOB file (not a PROC) or holds
     nothing usable. Underlying parse errors propagate so callers can add
-    context-specific logging.
+    context-specific logging. When *set_symbols* or *locked_symbols* are given
+    (rebuilding a PROC for one ``EXEC`` call after symbolic INCLUDE expansion),
+    ``// SET`` values inside the procedure resolve with those active caller SETs
+    and locked PROC/EXEC values taking precedence.
     """
     from .jcl_file_type import FileType, detect_file_type_from_content
-    from .parser import parse_jcl
+    from .parser import _proc_parse_options, parse_jcl
 
     source_text = content
     file_type = detect_file_type_from_content(content)
@@ -73,7 +82,12 @@ def _build_procedure_from_content(content: str, proc_name: str) -> Procedure | N
     if wrapped:
         content = f"//DUMMYJOB JOB\n{content}"
 
-    job = parse_jcl(content, strict_mode=False)
+    with _proc_parse_options(
+        initial_set_symbols=set_symbols,
+        locked_symbols=locked_symbols,
+        resolve_sets=not wrapped,
+    ):
+        job = parse_jcl(content, strict_mode=False)
     if wrapped:
         # The wrapper's JOB record is line 1; the member's own lines start
         # one later. Give every statement its line in the member (CMD-J3).

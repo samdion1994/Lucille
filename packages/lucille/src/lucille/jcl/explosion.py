@@ -1440,6 +1440,28 @@ def _apply_dcb_override(
     return retain_nullifications and reset
 
 
+def _finalize_instream_override(clone: DDStatement) -> DDStatement:
+    """Drop pending empty-value nullifications and internal markers from a
+    final in-stream DD override while preserving its inline payload."""
+    override_dcb_reset = bool(clone.parameters.pop(_DCB_RESET_KEY, False))
+    cleaned: dict[str, Any] = {}
+    for key, value in clone.parameters.items():
+        if key == "DCB":
+            _apply_dcb_override(
+                cleaned,
+                value,
+                False,
+                override_reset=override_dcb_reset,
+                retain_nullifications=False,
+            )
+        elif value != "":
+            cleaned[key] = value
+    clone.parameters = cleaned
+    clone.dataset_name = dd_dataset_name(cleaned)
+    clone.disposition = cleaned.get("DISP")
+    return clone
+
+
 def _merge_dd_override(
     base: DDStatement,
     override: DDStatement,
@@ -1460,7 +1482,7 @@ def _merge_dd_override(
     clone = deepcopy(override)
     if _is_instream_dd(override.parameters):
         if not retain_nullifications:
-            clone.parameters.pop(_DCB_RESET_KEY, None)
+            return _finalize_instream_override(clone)
         return clone
 
     params = deepcopy(base.parameters)
@@ -2328,9 +2350,14 @@ class _IncludeExpandingLoader(ProcedureLoader):
         )
         self._warn_missing(proc, expanded_text, symbols, locked_symbols)
         self._included.extend(m for m in members if m not in self._included)
-        if not members:
+        if not members and not (proc.set_statements and (symbols or locked_symbols)):
             return proc
-        rebuilt = _build_procedure_from_content(expanded_text, proc.name)
+        rebuilt = _build_procedure_from_content(
+            expanded_text,
+            proc.name,
+            set_symbols=symbols,
+            locked_symbols=locked_symbols,
+        )
         if rebuilt is None:
             return proc
         rebuilt.source_text = text

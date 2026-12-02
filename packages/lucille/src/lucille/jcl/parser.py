@@ -26,6 +26,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Literal, overload
 
@@ -115,6 +118,26 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_ProcParseOpts = tuple[Mapping[str, str] | None, Mapping[str, str] | None, bool]
+_PROC_PARSE_OPTIONS: ContextVar[_ProcParseOpts | None] = ContextVar(
+    "_PROC_PARSE_OPTIONS", default=None
+)
+
+
+@contextmanager
+def _proc_parse_options(
+    *,
+    initial_set_symbols: Mapping[str, str] | None = None,
+    locked_symbols: Mapping[str, str] | None = None,
+    resolve_sets: bool = True,
+) -> Iterator[None]:
+    """Scope call-time procedure SET options to the immediate ``parse_jcl`` call."""
+    token = _PROC_PARSE_OPTIONS.set((initial_set_symbols, locked_symbols, resolve_sets))
+    try:
+        yield
+    finally:
+        _PROC_PARSE_OPTIONS.reset(token)
+
 
 def _parse_jcl_core(
     source: str | Path | IO[Any],
@@ -132,6 +155,38 @@ def _parse_jcl_core(
     :func:`validate_jcl`, which reports those findings itself rather than
     losing them to a :class:`JCLValidationError` (#57).
     """
+    opts = _PROC_PARSE_OPTIONS.get()
+    opts_token = _PROC_PARSE_OPTIONS.set(None)
+    try:
+        return _parse_jcl_body(
+            source,
+            strict_mode=strict_mode,
+            config=config,
+            proc_base_path=proc_base_path,
+            enable_external_procs=enable_external_procs,
+            include_loader=include_loader,
+            validate_job=validate_job,
+            initial_set_symbols=opts[0] if opts is not None else None,
+            locked_symbols=opts[1] if opts is not None else None,
+            resolve_sets=opts[2] if opts is not None else True,
+        )
+    finally:
+        _PROC_PARSE_OPTIONS.reset(opts_token)
+
+
+def _parse_jcl_body(
+    source: str | Path | IO[Any],
+    *,
+    strict_mode: bool,
+    config: ParserConfig | None,
+    proc_base_path: ProcBasePath,
+    enable_external_procs: bool,
+    include_loader: IncludeMemberLoader | None,
+    validate_job: bool,
+    initial_set_symbols: Mapping[str, str] | None,
+    locked_symbols: Mapping[str, str] | None,
+    resolve_sets: bool,
+) -> Job:
     # The keyword and the config are two ways to ask for strict parsing;
     # either one turns it on.
     strict_mode = strict_mode or (config is not None and config.strict_mode)
@@ -152,8 +207,12 @@ def _parse_jcl_core(
             enable_external_procs=enable_external_procs,
             recursive_includes=recursive_includes,
             too_deep_includes=too_deep_includes,
+            initial_set_symbols=initial_set_symbols,
+            locked_symbols=locked_symbols,
         )
-        _resolve_references(job, expanded_includes, strict=strict_mode)
+        _resolve_references(
+            job, expanded_includes, strict=strict_mode, resolve_sets=resolve_sets
+        )
     except JCLParseError as exc:
         # Report the error against the main source, not the expanded text.
         if line_map is not None:
@@ -191,6 +250,8 @@ def _parse_expanded(
     enable_external_procs: bool,
     recursive_includes: set[str] | frozenset[str] = frozenset(),
     too_deep_includes: set[str] | frozenset[str] = frozenset(),
+    initial_set_symbols: Mapping[str, str] | None = None,
+    locked_symbols: Mapping[str, str] | None = None,
 ) -> tuple[Job, list[Procedure]]:
     """Parse the INCLUDE-expanded *content*: scan, build, load PROCs.
 
@@ -208,6 +269,8 @@ def _parse_expanded(
         strict=strict_mode,
         recursive_includes=recursive_includes,
         too_deep_includes=too_deep_includes,
+        initial_set_symbols=initial_set_symbols,
+        locked_symbols=locked_symbols,
     )
     own_procedures = list(job.procedures)
 
@@ -305,6 +368,8 @@ def _build_job(
     strict: bool = False,
     recursive_includes: set[str] | frozenset[str] = frozenset(),
     too_deep_includes: set[str] | frozenset[str] = frozenset(),
+    initial_set_symbols: Mapping[str, str] | None = None,
+    locked_symbols: Mapping[str, str] | None = None,
 ) -> tuple[Job, int | None]:
     """Run the parse loop over the scanned source lines.
 
@@ -313,7 +378,10 @@ def _build_job(
     statement that ended the job, if any.
     """
     builder = JobBuilder(
-        dialect=config.dialect if config is not None else "standard", strict=strict
+        dialect=config.dialect if config is not None else "standard",
+        strict=strict,
+        initial_set_symbols=initial_set_symbols,
+        locked_symbols=locked_symbols,
     )
     builder.recursive_includes = recursive_includes
     builder.too_deep_includes = too_deep_includes
@@ -363,7 +431,11 @@ def _build_job(
 
 
 def _resolve_references(
-    job: Job, expanded_includes: list[str], *, strict: bool = False
+    job: Job,
+    expanded_includes: list[str],
+    *,
+    strict: bool = False,
+    resolve_sets: bool = True,
 ) -> None:
     """Post-parse passes that need the whole job: INCLUDEs, OUTPUT=, SET."""
     # Record any INCLUDE members that were expanded during pre-processing.
@@ -380,7 +452,7 @@ def _resolve_references(
     # SET statements may appear before or after the DD statements that
     # reference them, so this substitution pass runs *after* the main parse
     # loop once all SET symbols are fully known (see resolve_set_symbols).
-    if job.set_statements:
+    if resolve_sets and job.set_statements:
         logger.debug(
             "resolving %d SET symbol(s) across DD statements",
             len(job.set_statements),

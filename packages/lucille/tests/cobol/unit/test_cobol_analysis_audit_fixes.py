@@ -1804,3 +1804,116 @@ def test_bug29_linkage_checker_zero_param_subprogram_too_many_args() -> None:
         v.kind == LinkageViolationKind.TOO_MANY_ARGS and v.call_target == "INNER0"
         for v in report.violations
     )
+
+
+def test_sql_cics_lint_exhaustive_goto_diamond_bounded_and_preserves_cycles() -> None:
+    # 1. Repeated identical sibling GO TO chain (2^25 paths): memoization makes
+    #    it linear and still reports KIND_NO_SQLCODE_CHECK accurately.
+    depth = 25
+    chain_lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. SQLGOC.",
+        "       DATA DIVISION.",
+        "       WORKING-STORAGE SECTION.",
+        "       01 WS-C PIC 9 VALUE 1.",
+        "       01 SQLCODE PIC S9(9) COMP.",
+        "       PROCEDURE DIVISION.",
+        "       MAIN-PARA.",
+        "           EXEC SQL UPDATE T SET X = 1 END-EXEC",
+        "           GO TO P-1.",
+    ]
+    for i in range(1, depth):
+        chain_lines.extend(
+            [
+                f"       P-{i}.",
+                "           IF WS-C = 1",
+                f"               GO TO P-{i + 1}",
+                "           ELSE",
+                f"               GO TO P-{i + 1}",
+                "           END-IF.",
+            ]
+        )
+    chain_lines.extend(
+        [
+            f"       P-{depth}.",
+            "           STOP RUN.",
+        ]
+    )
+    rep_same = SqlCicsAnalyzer().analyze(_parse("\n".join(chain_lines) + "\n"))
+    no_checks = [v for v in rep_same.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+    assert rep_same.unchecked == []
+
+    # 2. Asymmetric diamond chain (2^14 distinct visited sets > exploration budget):
+    #    bounded by exploration budget, recorded in report.unchecked, neither
+    #    marked checked nor falsely reported.
+    stages = 14
+    diamond_lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. SQLGOD.",
+        "       DATA DIVISION.",
+        "       WORKING-STORAGE SECTION.",
+        "       01 WS-C PIC 9 VALUE 1.",
+        "       01 SQLCODE PIC S9(9) COMP.",
+        "       PROCEDURE DIVISION.",
+        "       MAIN-PARA.",
+        "           EXEC SQL UPDATE T SET X = 1 END-EXEC",
+        "           GO TO D-1.",
+    ]
+    for i in range(1, stages):
+        diamond_lines.extend(
+            [
+                f"       D-{i}.",
+                "           IF WS-C = 1",
+                f"               GO TO A-{i}",
+                "           ELSE",
+                f"               GO TO B-{i}",
+                "           END-IF.",
+                f"       A-{i}.",
+                f"           GO TO D-{i + 1}.",
+                f"       B-{i}.",
+                f"           GO TO D-{i + 1}.",
+            ]
+        )
+    diamond_lines.extend(
+        [
+            f"       D-{stages}.",
+            "           STOP RUN.",
+        ]
+    )
+    rep_diamond = SqlCicsAnalyzer().analyze(_parse("\n".join(diamond_lines) + "\n"))
+    assert [v for v in rep_diamond.violations if v.kind == KIND_NO_SQLCODE_CHECK] == []
+    assert any("branch-exploration limit" in msg for msg in rep_diamond.unchecked)
+
+    # 3. Per-arm cycle detection preserved: GO TO B from within B inside
+    #    PERFORM A THRU B remains non-returning, so a post-PERFORM SQLCODE
+    #    check is not credited.
+    src_cycle = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLCYC.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-C PIC 9 VALUE 1.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM PARA-A THRU PARA-B
+           IF SQLCODE NOT = 0
+               DISPLAY 'UNREACHABLE'
+           END-IF
+           STOP RUN.
+       PARA-A.
+           CONTINUE.
+       PARA-B.
+           IF WS-C = 1
+               GO TO PARA-B
+           ELSE
+               GO TO PARA-B
+           END-IF.
+"""
+    rep_cycle = SqlCicsAnalyzer().analyze(_parse(src_cycle))
+    no_checks_cycle = [
+        v for v in rep_cycle.violations if v.kind == KIND_NO_SQLCODE_CHECK
+    ]
+    assert [v.symbol for v in no_checks_cycle] == ["UPDATE"]
