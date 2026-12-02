@@ -23,7 +23,7 @@ from lucille.mock.debug.variable_map import BufferLayout, read_variable
 from lucille.mock.dsl.parser import parse_cut
 from lucille.mock.engine.checks import run_static_checks
 from lucille.mock.engine.csv_rows import resolve_csv_rows
-from lucille.mock.jobstream.conditions import ConditionError, cond_bypasses
+from lucille.mock.jobstream.conditions import ConditionError, cond_bypasses, step_runs
 from lucille.mock.jobstream.idcams import Idcams
 from lucille.mock.jobstream.runner import JobOptions, JobRun, _StepCatalog
 from lucille.mock.jobstream.utilities import (
@@ -896,25 +896,25 @@ def test_debug_pointer_casts_use_unsigned_long_long_for_high_64bit_addresses() -
     # cob_field path
     s1 = _Session(
         {
-            "-data-evaluate-expression (int)(f_1).attr->type": ResultRecord(
+            '-data-evaluate-expression "(int)(f_1).attr->type"': ResultRecord(
                 "done", {"value": "17"}
             ),
-            "-data-evaluate-expression (int)(f_1).attr->digits": ResultRecord(
+            '-data-evaluate-expression "(int)(f_1).attr->digits"': ResultRecord(
                 "done", {"value": "4"}
             ),
-            "-data-evaluate-expression (int)(f_1).attr->scale": ResultRecord(
+            '-data-evaluate-expression "(int)(f_1).attr->scale"': ResultRecord(
                 "done", {"value": "0"}
             ),
-            "-data-evaluate-expression (int)(f_1).attr->flags": ResultRecord(
+            '-data-evaluate-expression "(int)(f_1).attr->flags"': ResultRecord(
                 "done", {"value": "2081"}
             ),
-            "-data-evaluate-expression (f_1).size": ResultRecord(
+            '-data-evaluate-expression "(f_1).size"': ResultRecord(
                 "done", {"value": "2"}
             ),
-            "-data-evaluate-expression (unsigned long long)(f_1).data": ResultRecord(
+            '-data-evaluate-expression "(unsigned long long)(f_1).data"': ResultRecord(
                 "done", {"value": str(high_addr)}
             ),
-            "-data-evaluate-expression f_1": ResultRecord("done", {"value": "{...}"}),
+            '-data-evaluate-expression "f_1"': ResultRecord("done", {"value": "{...}"}),
             f"-data-read-memory-bytes {high_addr} 2": ResultRecord(
                 "done", {"memory": [{"begin": "0x0", "contents": "0005"}]}
             ),
@@ -926,14 +926,14 @@ def test_debug_pointer_casts_use_unsigned_long_long_for_high_64bit_addresses() -
     # BufferLayout path
     s2 = _Session(
         {
-            "-data-evaluate-expression (int)(b_1).attr->type": ResultRecord(
+            '-data-evaluate-expression "(int)(b_1).attr->type"': ResultRecord(
                 "error", {"msg": "no attr"}
             ),
-            "-data-evaluate-expression b_1": ResultRecord("done", {"value": '""'}),
-            "-data-evaluate-expression sizeof(b_1)": ResultRecord(
+            '-data-evaluate-expression "b_1"': ResultRecord("done", {"value": '""'}),
+            '-data-evaluate-expression "sizeof(b_1)"': ResultRecord(
                 "done", {"value": "2"}
             ),
-            "-data-evaluate-expression (unsigned long long)(b_1)": ResultRecord(
+            '-data-evaluate-expression "(unsigned long long)(b_1)"': ResultRecord(
                 "done", {"value": str(high_addr)}
             ),
             f"-data-read-memory-bytes {high_addr} 2": ResultRecord(
@@ -948,10 +948,10 @@ def test_debug_pointer_casts_use_unsigned_long_long_for_high_64bit_addresses() -
     # call_stack path
     s3 = _Session(
         {
-            "-data-evaluate-expression frame_ptr-frame_stack": ResultRecord(
+            '-data-evaluate-expression "frame_ptr-frame_stack"': ResultRecord(
                 "done", {"value": "1"}
             ),
-            "-data-evaluate-expression (unsigned long long)frame_stack[1].return_address_ptr": ResultRecord(
+            '-data-evaluate-expression "(unsigned long long)frame_stack[1].return_address_ptr"': ResultRecord(
                 "done", {"value": str(high_addr)}
             ),
         }
@@ -1006,3 +1006,193 @@ def test_mutation_skips_on_size_error_deletion_and_decimal_boundary_mutation() -
     assert any(
         m.line == 17 and "UNTIL WS-I > 5." in m.mutated for m in boundary_mutants
     )
+
+
+# ---------------------------------------------------------------------------
+# PR #78 review follow-ups in lucille.mock
+# ---------------------------------------------------------------------------
+
+
+def test_line_framed_outrec_fits_to_out_length_and_preserves_absent_out_length() -> (
+    None
+):
+    stmts = control_statements(
+        [
+            "  SORT FIELDS=COPY",
+            "  OUTREC FIELDS=(1,5,C'12345')",
+        ]
+    )
+    data = b"ABCDE\nXY   \n"
+    # out_length truncates built records before stripping trailing blanks + '\n'.
+    assert (
+        sort_data(data, stmts, record_length=None, out_length=7)
+        == b"ABCDE12\nXY   12\n"
+    )
+    # Truncating into trailing blanks strips them before appending '\n'.
+    assert sort_data(data, stmts, record_length=None, out_length=4) == b"ABCD\nXY\n"
+    # When out_length is absent, full built width is preserved.
+    assert sort_data(data, stmts, record_length=None) == b"ABCDE12345\nXY   12345\n"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["       PROGRAM-ID.", "           MYPROG", "           IS INITIAL."],
+        ["       PROGRAM-ID.", "           MYPROG", "           IS RECURSIVE."],
+        [
+            "       PROGRAM-ID.",
+            "           MYPROG",
+            "           IS",
+            "           INITIAL PROGRAM.",
+        ],
+        ["       PROGRAM-ID. MYPROG", "           IS", "           INITIAL."],
+        ["       PROGRAM-ID. MYPROG", "           IS", "           RECURSIVE."],
+    ],
+)
+def test_mark_recursive_leaves_split_initial_or_recursive_declarations_unchanged(
+    lines: list[str],
+) -> None:
+    assert mark_recursive(lines) == lines
+
+
+def test_mark_recursive_stops_scanning_at_next_header() -> None:
+    same_line = ["       PROGRAM-ID. MYPROG", "       AUTHOR. INITIAL."]
+    assert mark_recursive(same_line) == [
+        "       PROGRAM-ID. MYPROG IS RECURSIVE",
+        "       AUTHOR. INITIAL.",
+    ]
+    split_name = ["       PROGRAM-ID.", "           MYPROG", "       AUTHOR. INITIAL."]
+    assert mark_recursive(split_name) == [
+        "       PROGRAM-ID.",
+        "           MYPROG IS RECURSIVE",
+        "       AUTHOR. INITIAL.",
+    ]
+
+
+def test_step_runs_allows_even_and_only_as_cond_step_names_and_keeps_flag_forms() -> (
+    None
+):
+    assert step_runs("(4,EQ,EVEN)", {"EVEN": 4}, abended=False) is False
+    assert step_runs("(4,EQ,EVEN)", {"EVEN": 0}, abended=False) is True
+    assert step_runs("(4,EQ,ONLY)", {"ONLY": 4}, abended=False) is False
+    assert step_runs("(4,EQ,ONLY)", {"ONLY": 0}, abended=False) is True
+    # Without a list-level EVEN/ONLY flag, an abend still bypasses the step.
+    assert step_runs("(4,EQ,EVEN)", {"EVEN": 0}, abended=True) is False
+    # Flag forms remain recognized alongside step names.
+    assert step_runs("((4,EQ,EVEN),ONLY)", {"EVEN": 0}, abended=True) is True
+    assert step_runs("(ONLY)", {}, abended=False) is False
+    assert step_runs("(ONLY)", {}, abended=True) is True
+    assert step_runs("(EVEN)", {}, abended=True) is True
+    assert step_runs("((4,EQ,S1),ONLY)", {"S1": 0}, abended=False) is False
+    assert step_runs("((4,EQ,S1),ONLY)", {"S1": 0}, abended=True) is True
+
+
+def test_sql_host_variables_strips_line_comments_in_single_pass_with_literals() -> None:
+    stmt = (
+        "EXEC SQL SELECT COL1 INTO :WS-OUT FROM ORDERS\n"
+        "  -- don't treat :WS-COMMENTED or \"unclosed as code\n"
+        "  WHERE NOTE = '-- :WS-IN-SINGLE' AND \"COL--NAME\" = :WS-KEY\n"
+        "    AND CODE = 'it''s -- still literal' AND REGION = :WS-REG -- :WS-TAIL"
+    )
+    assert sql_host_variables(stmt) == ["WS-KEY", "WS-REG"]
+
+
+def test_copybook_staging_root_verifies_before_chmod_and_never_chmods_unverified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "demo.copy").write_text("       01 A PIC X.\n", encoding="utf-8")
+
+    events: list[str] = []
+    real_verify = copybook_aliases._verify_safe_dir
+    real_chmod = os.chmod
+
+    def tracked_verify(path: Path) -> None:
+        events.append("verify")
+        real_verify(path)
+
+    def tracked_chmod(path: object, mode: int) -> None:
+        events.append("chmod")
+        real_chmod(path, mode)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(copybook_aliases, "_verify_safe_dir", tracked_verify)
+    monkeypatch.setattr(copybook_aliases.os, "chmod", tracked_chmod)
+
+    # Fresh root: verify must run before chmod.
+    fresh = tmp_path / "fresh"
+    monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", fresh)
+    copybook_aliases.stage_copybook_aliases([str(lib)])
+    assert events[:2] == ["verify", "chmod"]
+
+    # Pre-existing directory: verified, never chmodded.
+    events.clear()
+    copybook_aliases.stage_copybook_aliases([str(lib)])
+    assert "chmod" not in events
+
+    # Symlink root: rejected without calling chmod.
+    events.clear()
+    target = tmp_path / "real"
+    target.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", link)
+    with pytest.raises(OSError, match="unsafe staging directory"):
+        copybook_aliases.stage_copybook_aliases([str(lib)])
+    assert events == ["verify"]
+
+
+def test_gap_step_does_not_unlink_prior_temp_or_clear_deleted_markers(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run._write_output(
+        "S1",
+        "OUT",
+        [_make_dd("OUT", "&&TMP", "(NEW,PASS)")],
+        b"KEEP-ME\n",
+    )
+    run._write_output(
+        "S1",
+        "DS",
+        [_make_dd("DS", "A.DS", "(NEW,CATLG)")],
+        b"OLD\n",
+    )
+    run.delete_dataset("A.DS")
+    assert run.live("&&TMP")
+    assert "A.DS" in run.deleted
+
+    # Missing-program gap step must not reset recreated datasets.
+    missing_step = SimpleNamespace(
+        program="NOEXIST",
+        dd_statements=[
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)"),
+            _make_dd("OUT2", "A.DS", "(NEW,CATLG)"),
+        ],
+    )
+    gap1 = run._run_step("S2", missing_step)
+    assert gap1.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
+    assert "A.DS" in run.deleted
+
+    # UtilityGap step (IEBGENER with SYSIN control statements) must not reset either.
+    utility_gap_step = SimpleNamespace(
+        program="IEBGENER",
+        dd_statements=[
+            _make_dd("SYSUT1", "&&TMP", "SHR"),
+            _make_dd("SYSUT2", "&&TMP", "(NEW,PASS)"),
+            _make_dd("SYSIN", instream_lines=["  GENERATE MAXFLDS=1"]),
+        ],
+    )
+    gap2 = run._run_step("S3", utility_gap_step)
+    assert gap2.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"

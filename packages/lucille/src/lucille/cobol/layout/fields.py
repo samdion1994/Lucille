@@ -1936,13 +1936,19 @@ def unresolved_odo_counters(specs: list[FieldSpec]) -> list[str]:
     can be generated for it, so its table is written at full length; this
     reports which ones, so that is stated rather than assumed.
     """
+    resolved: dict[tuple[str, tuple[str, ...]], bool] = {}
     missing: set[str] = set()
     for spec in specs:
         for control in spec.odo_controls:
             name = control.depending_on.upper()
-            if not any(
-                _counter_matches(name, control.qualifiers, candidate)
-                for candidate in specs
-            ):
+            key = (name, control.qualifiers)
+            found = resolved.get(key)
+            if found is None:
+                found = any(
+                    _counter_matches(name, control.qualifiers, candidate)
+                    for candidate in specs
+                )
+                resolved[key] = found
+            if not found:
                 missing.add(name)
     return sorted(missing)

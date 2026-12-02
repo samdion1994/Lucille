@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -130,6 +131,18 @@ def test_carry_and_write_tables_do_not_repopulate_stale_rows_after_edit(
     runner.scan_repository(root, db, jobs=1, store_results=True)
 
     changed = root / "src" / "PROGB.cbl"
+    con = sqlite3.connect(db)
+    try:
+        orig_progb_row = con.execute(
+            "SELECT facts FROM file_results WHERE path = ? AND namespace = 'scan'"
+            " LIMIT 1",
+            (str(changed),),
+        ).fetchone()
+    finally:
+        con.close()
+    assert orig_progb_row is not None
+    progb_facts = orig_progb_row[0]
+
     changed.write_text(changed.read_text().replace("WS-COPY", "WS-UPDATED"))
     os.utime(changed, (2_000_000_000, 2_000_000_000))
 
@@ -155,19 +168,18 @@ def test_carry_and_write_tables_do_not_repopulate_stale_rows_after_edit(
     # write_tables() must verify stamps and refuse to insert stale rows.
     con = sqlite3.connect(db)
     try:
-        proga_row = con.execute(
-            "SELECT facts FROM file_results WHERE path = ? AND namespace = 'scan'"
-            " LIMIT 1",
-            (str(root / "src" / "PROGA.cbl"),),
+        progb_id_row = con.execute(
+            "SELECT id FROM files WHERE path = ?", ("src/PROGB.cbl",)
         ).fetchone()
-        assert proga_row is not None
+        assert progb_id_row is not None
+        progb_file_id = progb_id_row[0]
         con.execute(
             "INSERT INTO file_results VALUES (?, 'scan', ?, ?, ?)",
             (
                 "stale-digest",
                 str(changed),
                 json.dumps({str(changed): [1, 1]}),
-                proga_row[0],
+                progb_facts,
             ),
         )
         con.commit()
@@ -177,12 +189,39 @@ def test_carry_and_write_tables_do_not_repopulate_stale_rows_after_edit(
     results.write_tables(db, root)
     con = sqlite3.connect(db)
     try:
-        repopulated = con.execute(
+        repopulated_by_id = con.execute(
+            "SELECT count(*) FROM field_flows WHERE file_id = ?", (progb_file_id,)
+        ).fetchone()[0]
+        repopulated_by_prog = con.execute(
             "SELECT count(*) FROM field_flows WHERE program = 'PROGB'"
         ).fetchone()[0]
     finally:
         con.close()
-    assert repopulated == 0
+    assert repopulated_by_id == 0
+    assert repopulated_by_prog == 0
+
+    # Verify the assertion would fail if write_tables() accepted the row:
+    # once the stamp matches the file on disk, PROGB's rows are inserted.
+    st = changed.stat()
+    con = sqlite3.connect(db)
+    try:
+        con.execute(
+            "UPDATE file_results SET stamps = ? WHERE digest = 'stale-digest'",
+            (json.dumps({str(changed): [st.st_mtime_ns, st.st_size]}),),
+        )
+        con.commit()
+    finally:
+        con.close()
+    results.write_tables(db, root)
+    con = sqlite3.connect(db)
+    try:
+        would_populate = con.execute(
+            "SELECT count(*) FROM field_flows WHERE file_id = ? AND program = 'PROGB'",
+            (progb_file_id,),
+        ).fetchone()[0]
+    finally:
+        con.close()
+    assert would_populate > 0
 
 
 # -- Bug 6: CopybookFiles._candidates() dotted members in subdirs -------------
@@ -203,6 +242,52 @@ def test_copybook_candidates_finds_dotted_member_in_library_subdir(
     # Path traversal and dot directories are still rejected.
     assert files._candidates("..") == set()
     assert files._candidates("../FOO.CPY") == set()
+
+
+def test_copybook_candidates_rejects_escaping_symlinks(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "SECRET.CPY"
+    secret.write_text("       01  SECRET-REC PIC X(10).\n")
+    outside_lib = tmp_path / "outside_lib"
+    outside_lib.mkdir()
+    leaked = outside_lib / "LEAK.CPY"
+    leaked.write_text("       01  LEAK-REC PIC X(10).\n")
+
+    copy_dir = tmp_path / "copy"
+    lib_dir = copy_dir / "MYLIB"
+    lib_dir.mkdir(parents=True)
+    top_ok = copy_dir / "TOP.CPY"
+    top_ok.write_text("       01  TOP-REC PIC X(10).\n")
+    sub_ok = lib_dir / "FOO.CPY"
+    sub_ok.write_text("       01  FOO-REC PIC X(10).\n")
+
+    (copy_dir / "ESCAPE.CPY").symlink_to(secret)
+    (lib_dir / "SUBESCAPE.CPY").symlink_to(secret)
+    (copy_dir / "EXTLIB").symlink_to(outside_lib)
+
+    files = context.CopybookFiles([str(copy_dir)], {})
+    # Escaping symlinked files and directories are excluded for undotted,
+    # dotted, and path-qualified lookups alike.
+    for escaped in (
+        "ESCAPE",
+        "ESCAPE.CPY",
+        "SUBESCAPE",
+        "SUBESCAPE.CPY",
+        "MYLIB/SUBESCAPE.CPY",
+        "LEAK",
+        "LEAK.CPY",
+        "EXTLIB/LEAK.CPY",
+    ):
+        assert files._candidates(escaped) == set(), escaped
+    assert files.fingerprint(["ESCAPE", "ESCAPE.CPY", "LEAK", "LEAK.CPY"]) == (
+        files.fingerprint([])
+    )
+    # Ordinary files inside copy_dir and its subdirectories still resolve.
+    assert files._candidates("TOP") == {context.file_key(str(top_ok))}
+    assert files._candidates("TOP.CPY") == {context.file_key(str(top_ok))}
+    assert files._candidates("FOO") == {context.file_key(str(sub_ok))}
+    assert files._candidates("FOO.CPY") == {context.file_key(str(sub_ok))}
 
 
 # -- Bug 7: map_cli._up_to_date() auxiliary files -----------------------------
@@ -248,6 +333,57 @@ def test_up_to_date_invalidates_on_cut_artifacts_and_config(tmp_path: Path) -> N
 
     # Deleting a recorded .cut suite invalidates the DB.
     cut.unlink()
+    assert map_cli._up_to_date(db, root) is False
+
+
+def test_up_to_date_invalidates_on_deleted_artifacts_and_config_without_suites(
+    tmp_path: Path,
+) -> None:
+    root = _make_checkout(tmp_path)
+    db = root / "lucille-connections.db"
+
+    # With no .cut suites present, deleting a recorded .run.json or .lucille/
+    # directory must still invalidate _up_to_date().
+    art_dir = root / ".lucille"
+    art_dir.mkdir()
+    run_json = art_dir / "PROGA.run.json"
+    run_json.write_text(json.dumps({"summary": {"testsRun": 1, "casesFailed": 0}}))
+    runner.scan_repository(root, db, jobs=1, store_results=False)
+    assert map_cli._up_to_date(db, root) is True
+
+    run_json.unlink()
+    assert map_cli._up_to_date(db, root) is False
+
+    runner.scan_repository(root, db, jobs=1, store_results=False)
+    assert map_cli._up_to_date(db, root) is True
+
+    shutil.rmtree(art_dir)
+    assert map_cli._up_to_date(db, root) is False
+
+    # Deleting a previously present lucille.toml (with no .cut suites)
+    # invalidates _up_to_date().
+    toml = root / "lucille.toml"
+    toml.write_text("[cobol]\nversion = 1\n")
+    runner.scan_repository(root, db, jobs=1, store_results=False)
+    assert map_cli._up_to_date(db, root) is True
+
+    toml.unlink()
+    assert map_cli._up_to_date(db, root) is False
+
+    # Deleting a subdirectory's .lucille/ artifact directory while keeping the
+    # .cut suite also invalidates _up_to_date().
+    sub = root / "tests"
+    sub.mkdir()
+    (sub / "PROGA.cut").write_text("TESTCASE one\n")
+    sub_art = sub / ".lucille"
+    sub_art.mkdir()
+    (sub_art / "PROGA.run.json").write_text(
+        json.dumps({"summary": {"testsRun": 1, "casesFailed": 0}})
+    )
+    runner.scan_repository(root, db, jobs=1, store_results=False)
+    assert map_cli._up_to_date(db, root) is True
+
+    shutil.rmtree(sub_art)
     assert map_cli._up_to_date(db, root) is False
 
 

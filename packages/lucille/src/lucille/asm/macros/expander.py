@@ -739,10 +739,8 @@ class MacroExpander:
         return True
 
     # -- substitution ------------------------------------------------------
-    def substitute_text(
-        self, text: str, env: _Expansion, *, collapse_double_amp: bool = False
-    ) -> str:
-        """Replace variable symbols in a model statement or string field."""
+    def substitute_text(self, text: str, env: _Expansion) -> str:
+        """Replace variable symbols in a model statement field."""
         if "&" not in text:
             return text
         out: list[str] = []
@@ -754,7 +752,7 @@ class MacroExpander:
                 i += 1
                 continue
             if i + 1 < n and text[i + 1] == "&":
-                out.append("&" if collapse_double_amp else "&&")
+                out.append("&&")
                 i += 2
                 continue
             m = _SYMBOL_RE.match(text, i + 1)

@@ -182,6 +182,31 @@ def _rewrite_code_part(line: str, pattern: re.Pattern[str]) -> str | None:
     return f"{rewritten}{sep}{comment}"
 
 
+def _declaration_has_recursive_or_initial(
+    lines: list[str], start: int, first_code: str
+) -> bool:
+    """Whether the PROGRAM-ID declaration starting on `start` contains
+    `RECURSIVE` or `INITIAL` before its terminating period or the next
+    division/section/identification header."""
+    if _RECURSIVE_OR_INITIAL_RE.search(first_code):
+        return True
+    if first_code.rstrip().endswith("."):
+        return False
+    for line in lines[start + 1 :]:
+        code = line.split("*>", 1)[0]
+        if not code.strip() or (
+            is_fixed_comment_line(line) and not sequence_area(line).strip()
+        ):
+            continue
+        if _NON_PROGRAM_NAME_RE.search(code):
+            return False
+        if _RECURSIVE_OR_INITIAL_RE.search(code):
+            return True
+        if code.rstrip().endswith("."):
+            return False
+    return False
+
+
 def mark_recursive(lines: list[str]) -> list[str]:
     """`lines` with the first PROGRAM-ID marked `IS RECURSIVE`: a
     call-frame driver CALLs the program's own entry for every case
@@ -193,26 +218,22 @@ def mark_recursive(lines: list[str]) -> list[str]:
         code = line.split("*>", 1)[0]
         if "PROGRAM-ID" not in code.upper():
             continue
-        if _RECURSIVE_OR_INITIAL_RE.search(code):
-            return result
         if _PROGRAM_ID_HEADER_RE.match(code):
             # `PROGRAM-ID.` with the name on a line of its own (NIST IC222A).
             nxt = _next_code_line(lines, index + 1)
             if nxt is None:
                 return result
             after, following = nxt
-            if _RECURSIVE_OR_INITIAL_RE.search(
+            if _NON_PROGRAM_NAME_RE.search(
                 following
-            ) or _NON_PROGRAM_NAME_RE.search(following):
+            ) or _declaration_has_recursive_or_initial(lines, after, following):
                 return result
             rewritten = _rewrite_code_part(lines[after], _PROGRAM_ID_NAME_LINE_RE)
             if rewritten is not None:
                 result[after] = rewritten
             return result
-        if not code.rstrip().endswith("."):
-            nxt = _next_code_line(lines, index + 1)
-            if nxt is not None and _RECURSIVE_OR_INITIAL_RE.search(nxt[1]):
-                return result
+        if _declaration_has_recursive_or_initial(lines, index, code):
+            return result
         rewritten = _rewrite_code_part(line, _PROGRAM_ID_RE)
         if rewritten is not None:
             result[index] = rewritten

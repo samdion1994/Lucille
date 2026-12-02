@@ -1321,15 +1321,21 @@ def _dcb_subparameters(value: Any) -> list[str]:
     return [jcl_value_text(value)]
 
 
-def _merge_dcb_override(base_value: Any, override_value: Any) -> Any:
+def _merge_dcb_override(
+    base_value: Any,
+    override_value: Any,
+    *,
+    retain_nullifications: bool = False,
+) -> Any:
     """Merge an overriding ``DCB=`` onto the PROC DD's ``DCB=``.
 
     z/OS keeps every DCB subparameter the override does not code: overriding
     ``DCB=(RECFM=FB,LRECL=80,BLKSIZE=800)`` with ``DCB=BLKSIZE=0`` yields
     ``DCB=(RECFM=FB,LRECL=80,BLKSIZE=0)``. A subparameter coded with no value
-    (``BLKSIZE=``) is nullified. A positional model / referback
-    (``DCB=(A.B,...)`` / ``DCB=*.STEP.DD``) coded on the override replaces the
-    PROC DD's one.
+    (``BLKSIZE=``) is nullified (or kept as ``BLKSIZE=`` when
+    *retain_nullifications* is True for intermediate override composition).
+    A positional model / referback (``DCB=(A.B,...)`` / ``DCB=*.STEP.DD``)
+    coded on the override replaces the PROC DD's one.
     """
     base_items = _dcb_subparameters(base_value)
     override_items = _dcb_subparameters(override_value)
@@ -1345,7 +1351,10 @@ def _merge_dcb_override(base_value: Any, override_value: Any) -> Any:
         name, _, sub_value = item.partition("=")
         name = name.strip().upper()
         if sub_value == "":
-            keywords.pop(name, None)
+            if retain_nullifications:
+                keywords[name] = ""
+            else:
+                keywords.pop(name, None)
         else:
             keywords[name] = sub_value
 
@@ -1355,13 +1364,21 @@ def _merge_dcb_override(base_value: Any, override_value: Any) -> Any:
     return merged
 
 
-def _merge_dd_override(base: DDStatement, override: DDStatement) -> DDStatement:
+def _merge_dd_override(
+    base: DDStatement,
+    override: DDStatement,
+    *,
+    retain_nullifications: bool = False,
+) -> DDStatement:
     """Return *base* modified by *override* per z/OS DD-override semantics.
 
     An overriding DD statement changes only the parameters it codes: every
     other parameter of the PROC's DD is kept, and a parameter coded with no
-    value (``UNIT=``) is nullified. An in-stream override (``DD *`` /
-    ``DD DATA``) supplies its own data and replaces the DD outright.
+    value (``UNIT=``) is nullified. When *retain_nullifications* is True
+    (composing nested overrides before merging onto the final DD), empty-value
+    nullifications are preserved so they apply when the target DD is merged.
+    An in-stream override (``DD *`` / ``DD DATA``) supplies its own data and
+    replaces the DD outright.
     """
     clone = deepcopy(override)
     if _is_instream_dd(override.parameters):
@@ -1376,9 +1393,14 @@ def _merge_dd_override(base: DDStatement, override: DDStatement) -> DDStatement:
         clone.coded_dataset_name = base.coded_dataset_name
     for key, value in clone.parameters.items():
         if value == "":
-            params.pop(key, None)
-        elif key == "DCB" and "DCB" in params:
-            params[key] = _merge_dcb_override(params["DCB"], value)
+            if retain_nullifications:
+                params[key] = ""
+            else:
+                params.pop(key, None)
+        elif key == "DCB" and "DCB" in params and params["DCB"] != "":
+            params[key] = _merge_dcb_override(
+                params["DCB"], value, retain_nullifications=retain_nullifications
+            )
         else:
             params[key] = value
 
@@ -1651,6 +1673,8 @@ def _override_concatenation_members(
     dd_statements: list[DDStatement],
     index: int,
     member_overrides: Sequence[DDStatement],
+    *,
+    retain_nullifications: bool = False,
 ) -> None:
     """Apply *member_overrides* to the concatenation whose named DD is at *index*.
 
@@ -1666,7 +1690,9 @@ def _override_concatenation_members(
             dd_statements.insert(position, deepcopy(member_override))
         elif member_override.parameters:
             dd_statements[position] = _merge_dd_override(
-                dd_statements[position], member_override
+                dd_statements[position],
+                member_override,
+                retain_nullifications=retain_nullifications,
             )
         position += 1
 
@@ -1749,12 +1775,15 @@ def _apply_two_part_override(
     # override_dd.name is the raw statement name field, i.e. the *qualified*
     # key ("PROCSTEP.DDNAME") -- normalize it to the plain DD name so the
     # resulting DD looks the same as one coded directly on the step.
+    retain = step.is_procedure
     for i, dd in enumerate(step.dd_statements):
         if dd.name and dd.name.upper() == target_upper:
-            merged = _merge_dd_override(dd, override_dd)
+            merged = _merge_dd_override(dd, override_dd, retain_nullifications=retain)
             merged.name = dd.name
             step.dd_statements[i] = merged
-            _override_concatenation_members(step.dd_statements, i, members)
+            _override_concatenation_members(
+                step.dd_statements, i, members, retain_nullifications=retain
+            )
             return True
     # No DD named target_dd on this step -- per z/OS semantics a
     # PROCSTEP.DDNAME override with no matching DD *adds* one, same as the
@@ -1778,7 +1807,9 @@ def _merge_override_concatenation(
         if idx >= len(merged):
             merged.append(deepcopy(member_override))
         elif member_override.parameters:
-            merged[idx] = _merge_dd_override(merged[idx], member_override)
+            merged[idx] = _merge_dd_override(
+                merged[idx], member_override, retain_nullifications=True
+            )
     return merged
 
 
@@ -1808,7 +1839,11 @@ def _forward_three_part_override(
         (k for k in step.dd_overrides if k.upper() == two_part_upper), None
     )
     if existing_key is not None:
-        merged = _merge_dd_override(step.dd_overrides[existing_key], override_dd)
+        merged = _merge_dd_override(
+            step.dd_overrides[existing_key],
+            override_dd,
+            retain_nullifications=True,
+        )
         merged.name = existing_key
         step.dd_overrides[existing_key] = merged
         key_for_members = existing_key
@@ -1860,6 +1895,7 @@ def apply_unqualified_dd_overrides(
         else:
             groups.append((override_dd, []))
 
+    retain = first_step.is_procedure
     dd_statements = first_step.dd_statements
     for override_dd, members in groups:
         override_upper = override_dd.name.upper() if override_dd.name else ""
@@ -1873,9 +1909,11 @@ def apply_unqualified_dd_overrides(
         )
         if existing is not None:
             dd_statements[existing] = _merge_dd_override(
-                dd_statements[existing], override_dd
+                dd_statements[existing], override_dd, retain_nullifications=retain
             )
-            _override_concatenation_members(dd_statements, existing, members)
+            _override_concatenation_members(
+                dd_statements, existing, members, retain_nullifications=retain
+            )
         else:
             dd_statements.append(deepcopy(override_dd))
             dd_statements.extend(deepcopy(members))

@@ -551,6 +551,29 @@ class CallersTools(BaseTools):
         return bool(names.search(text))
 
 
+def _strip_inline_comment(line: str) -> str:
+    """Return *line* up to the first ``*>`` outside quoted string literals."""
+    if "*>" not in line:
+        return line
+    quote: str | None = None
+    i = 0
+    end = len(line)
+    while i < end:
+        ch = line[i]
+        if quote is not None:
+            if ch == quote:
+                if line.startswith(quote, i + 1):
+                    i += 2
+                    continue
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif line.startswith("*>", i):
+            return line[:i]
+        i += 1
+    return line
+
+
 def _text_holds_literal(
     text: str, literal: re.Pattern[str], target: re.Pattern[str]
 ) -> bool:
@@ -560,7 +583,7 @@ def _text_holds_literal(
     for line in split_source_lines(text):
         if is_fixed_comment_line(line):
             continue
-        code = line.split("*>", 1)[0]
+        code = _strip_inline_comment(line)
         found = len(literal.findall(code))
         if found and found > len(target.findall(code)):
             return True

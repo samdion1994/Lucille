@@ -402,7 +402,7 @@ def _resolve_proc_call_set_symbols(step: Step, scope: SymbolScope, job: Job) -> 
 
     _resolve_symbolic_values(step, scope)
     procedure = job.get_procedure(step.procedure or "")
-    if procedure is None:
+    if procedure is None or _proc_has_unexpanded_include(procedure):
         return
     proc_scope = _without_proc_symbols(scope, step, procedure)
     for dd in _step_dds_and_overrides(step):
@@ -417,6 +417,30 @@ def _resolve_proc_call_set_symbols(step: Step, scope: SymbolScope, job: Job) -> 
                 allow_undefined=True,
                 collapse_double_amp=False,
             )[key]
+
+
+def _proc_has_unexpanded_include(procedure: Procedure) -> bool:
+    """True when an external PROC's raw text still has an INCLUDE to expand.
+
+    Included members can define ``// SET`` statements that shadow job-level
+    ``SET`` symbols in caller overrides, so parse-time substitution must defer
+    those overrides to explosion where the INCLUDEs are expanded first.
+    """
+    text = procedure.source_text
+    if not text:
+        return False
+    from ._statement_parser import _has_include_statement
+
+    if not _has_include_statement(text):
+        return False
+    from .include_loader import _extract_include_member
+    from .utils import split_source_lines
+
+    lines = split_source_lines(text)
+    return any(
+        _extract_include_member(line.rstrip(), lines, index + 1) is not None
+        for index, line in enumerate(lines)
+    )
 
 
 def _without_proc_symbols(

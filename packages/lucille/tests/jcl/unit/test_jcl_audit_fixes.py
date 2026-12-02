@@ -368,3 +368,141 @@ def test_boolean_literals_in_condition_parser_and_rc_analysis() -> None:
     assert "LIVE1" not in report.always_skipped
     assert "LIVE2" not in report.unreachable_steps
     assert "LIVE2" not in report.always_skipped
+
+
+# ---------------------------------------------------------------------------
+# PR #78 Review Fixes: nested DD override nullifications, cataloged PROC
+# INCLUDE SET deferral, and case-insensitive Step DD accessors
+# ---------------------------------------------------------------------------
+
+
+def test_three_part_override_retains_nullifications_and_concatenation_nullifications() -> (
+    None
+):
+    """Empty-value nullifications (UNIT=, DCB=, DCB=(BLKSIZE=)) survive intermediate override merging."""
+    jcl = (
+        "//JOB1     JOB CLASS=A\n"
+        "//INNER    PROC\n"
+        "//ISTEP    EXEC PGM=IEFBR14\n"
+        "//IN       DD DSN=BASE.ONE,DISP=SHR,UNIT=SYSDA,\n"
+        "//            DCB=(RECFM=FB,LRECL=80,BLKSIZE=800)\n"
+        "//         DD DSN=BASE.TWO,DISP=SHR,UNIT=3390,DCB=(LRECL=80,BLKSIZE=800)\n"
+        "//         PEND\n"
+        "//OUTER    PROC\n"
+        "//OSTEP    EXEC INNER\n"
+        "//ISTEP.IN DD DSN=MID.ONE,DCB=(LRECL=120)\n"
+        "//         DD DSN=MID.TWO,DISP=OLD\n"
+        "//         PEND\n"
+        "//CALL1    EXEC OUTER\n"
+        "//OSTEP.ISTEP.IN DD UNIT=,DCB=(BLKSIZE=)\n"
+        "//         DD UNIT=,DCB=\n"
+    )
+    exploded = explode_job(parse_jcl(jcl))
+    step = exploded.steps[0]
+    assert isinstance(step, Step)
+    assert len(step.dd_statements) == 2
+
+    first_dd, second_dd = step.dd_statements
+    assert first_dd.dataset_name == "MID.ONE"
+    assert first_dd.disposition == "SHR"
+    assert "UNIT" not in first_dd.parameters
+    assert first_dd.dcb is not None
+    assert first_dd.dcb.recfm == "FB"
+    assert first_dd.dcb.lrecl == 120
+    assert first_dd.dcb.blksize is None
+
+    assert second_dd.dataset_name == "MID.TWO"
+    assert second_dd.disposition == "OLD"
+    assert "UNIT" not in second_dd.parameters
+    assert "DCB" not in second_dd.parameters
+
+
+def test_cataloged_proc_with_symbolic_include_defers_job_set_in_overrides(
+    tmp_path,
+) -> None:
+    """Parse-time job SET must not pre-bind &X in overrides when cataloged PROC has symbolic INCLUDE."""
+    proclib = tmp_path / "MY.PROCLIB"
+    proclib.mkdir()
+    (proclib / "MYPROC.jcl").write_text(
+        "//MYPROC   PROC MEM=INC1\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//PS1      EXEC PGM=IEFBR14,PARM='&X'\n"
+        "//IN       DD DSN=&X..BASE,DISP=SHR\n",
+        encoding="utf-8",
+    )
+    (proclib / "INC1.jcl").write_text(
+        "//         SET X=FROMINC\n",
+        encoding="utf-8",
+    )
+    (proclib / "INC2.jcl").write_text(
+        "//         SET OTHER=YES\n",
+        encoding="utf-8",
+    )
+
+    jcl = (
+        "//JOB1     JOB CLASS=A\n"
+        "//PL       JCLLIB ORDER=MY.PROCLIB\n"
+        "//         SET X=JOB\n"
+        "//CALL1    EXEC MYPROC,MEM=INC1,PARM.PS1='&X'\n"
+        "//PS1.IN   DD DSN=&X..OVER,DISP=SHR\n"
+        "//CALL2    EXEC MYPROC,MEM=INC2,PARM.PS1='&X'\n"
+        "//PS1.IN   DD DSN=&X..FALLBACK,DISP=SHR\n"
+    )
+    job = parse_jcl(jcl, proc_base_path=str(tmp_path))
+    call1, call2 = job.steps
+    assert isinstance(call1, Step)
+    assert isinstance(call2, Step)
+    # Parse-time must leave &X unresolved in overrides so explosion can resolve it.
+    assert call1.parameters["PARM.PS1"] == "&X"
+    assert call1.dd_overrides["PS1.IN"].dataset_name == "&X..OVER"
+
+    exploded = explode_job(job)
+    s1, s2 = exploded.steps
+    assert isinstance(s1, Step)
+    assert isinstance(s2, Step)
+    assert s1.parameters["PARM"] == "FROMINC"
+    assert s1.get_dd("IN") is not None
+    assert s1.get_dd("IN").dataset_name == "FROMINC.OVER"  # type: ignore[union-attr]
+    # When the included member does not redefine X, job SET still applies.
+    assert s2.parameters["PARM"] == "JOB"
+    assert s2.get_dd("IN") is not None
+    assert s2.get_dd("IN").dataset_name == "JOB.FALLBACK"  # type: ignore[union-attr]
+
+
+def test_step_get_dd_sysin_and_steplib_are_case_insensitive() -> None:
+    """Step.get_dd, Step.sysin, and Step.steplib match DD names regardless of casing."""
+    step = Step(
+        name="S1",
+        program="IEFBR14",
+        dd_statements=[
+            DDStatement(name="steplib", dataset_name="USER.LOAD1"),
+            DDStatement(name="", dataset_name="USER.LOAD2"),
+            DDStatement(name="sysin", inline_data="CONTROL CARD\n"),
+            DDStatement(name="InFile", dataset_name="DATA.IN"),
+        ],
+    )
+    assert step.get_dd("INFILE") is not None
+    assert step.get_dd("infile") is not None
+    assert step.get_dd("INFILE").dataset_name == "DATA.IN"  # type: ignore[union-attr]
+    assert step.sysin is not None
+    assert step.sysin.inline_data == "CONTROL CARD\n"
+    assert step.steplib == ["USER.LOAD1", "USER.LOAD2"]
+
+    # Also verify after case-insensitive PROC override preserves original lowercase DD name.
+    jcl = (
+        "//JOB1     JOB CLASS=A\n"
+        "//P1       PROC\n"
+        "//PS1      EXEC PGM=IEFBR14\n"
+        "//sysin    DD DSN=BASE.SYSIN,DISP=SHR\n"
+        "//steplib  DD DSN=BASE.LOAD,DISP=SHR\n"
+        "//         PEND\n"
+        "//CALL1    EXEC P1\n"
+        "//PS1.SYSIN DD DSN=OVER.SYSIN,DISP=SHR\n"
+        "//PS1.STEPLIB DD DSN=OVER.LOAD,DISP=SHR\n"
+    )
+    exploded = explode_job(parse_jcl(jcl))
+    exp_step = exploded.steps[0]
+    assert isinstance(exp_step, Step)
+    assert exp_step.sysin is not None
+    assert exp_step.sysin.dataset_name == "OVER.SYSIN"
+    assert exp_step.steplib == ["OVER.LOAD"]

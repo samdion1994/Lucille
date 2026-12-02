@@ -514,18 +514,12 @@ class _Parser:
             raise ExpressionError(f"bad substring ({start},{length})")
         return value[start - 1 : start - 1 + length]
 
-    def _substitute_string(self, text: str) -> str:
-        """Substitute symbols in a character string literal, collapsing ``&&`` to ``&``."""
-        if "&&" not in text:
-            return self.env.substitute(text)
-        return "&".join(self.env.substitute(part) for part in text.split("&&"))
-
     def primary(self) -> Value:
         tok = self.take()
         if tok.kind == "NUM":
             return int(tok.value)
         if tok.kind == "STR":
-            return self.substring(self._substitute_string(tok.value))
+            return self.substring(self.env.substitute(tok.value))
         if tok.kind == "VAR":
             subs = self.subscripts_for(tok.value)
             value = self.env.lookup(tok.value, subs)
@@ -544,7 +538,7 @@ class _Parser:
             if nxt is not None and nxt.kind == "STR":
                 # Duplication factor: (3)'AB'
                 self.take()
-                text = self.substring(self._substitute_string(nxt.value))
+                text = self.substring(self.env.substitute(nxt.value))
                 count = max(0, to_int(inner))
                 if text and count > MAX_SETC_LENGTH // len(text):
                     raise ExpressionError(_TOO_LONG)

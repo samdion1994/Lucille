@@ -113,6 +113,7 @@ from ..models.sql_statements import (
 )
 from ..models.statements import (
     GoStatement,
+    IfStatement,
     MoveStatement,
     PerformStatement,
     StringStatement,
@@ -1142,15 +1143,22 @@ def _scan_target_blocks(
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
     visited: set[int],
+    *,
+    return_indexes: frozenset[int] = frozenset(),
 ) -> str | None:
     for index in indexes:
         if index in visited:
             continue
         visited.add(index)
         outcome = _scan_statements(
-            blocks[index].root_statements, blocks, by_name, cache, visited
+            blocks[index].root_statements,
+            blocks,
+            by_name,
+            cache,
+            visited,
+            return_indexes=return_indexes,
         )
-        if outcome in ("checked", "overwritten"):
+        if outcome is not None:
             return outcome
     return None
 
@@ -1161,14 +1169,59 @@ def _scan_clause_bodies(
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
     visited: set[int],
-) -> bool:
+) -> str | None:
+    outcomes: list[str | None] = []
     for body in iter_clause_bodies(statement):
         outcome = _scan_statements(
-            body.statements, blocks, by_name, cache, visited, follow_goto=False
+            body.statements, blocks, by_name, cache, set(visited), follow_goto=False
         )
         if outcome == "checked":
-            return True
-    return False
+            return "checked"
+        outcomes.append(outcome)
+    if (
+        isinstance(statement, IfStatement)
+        and statement.then_statements
+        and statement.else_statements
+        and outcomes
+        and all(outcome == "overwritten" for outcome in outcomes)
+    ):
+        return "overwritten"
+    return None
+
+
+def _scan_goto(
+    statement: GoStatement,
+    blocks: list[_Block],
+    by_name: dict[str, list[int]],
+    cache: dict[int, bool],
+    visited: set[int],
+    return_indexes: frozenset[int],
+) -> str | None:
+    """Scan an unconditional single-target ``GO TO`` statement.
+
+    Returns ``"checked"`` / ``"overwritten"`` when the target decides status,
+    ``None`` when a ``GO TO`` inside a ``PERFORM ... THRU`` jumps forward to an
+    unvisited block within the performed range that can still return normally,
+    and ``"goto"`` otherwise (nothing after the ``GO TO`` or the enclosing
+    ``PERFORM`` executes).
+    """
+    go_indexes = _go_to_block_indexes(statement, by_name)
+    can_return = (
+        bool(go_indexes)
+        and set(go_indexes) <= return_indexes
+        and not (set(go_indexes) <= visited)
+    )
+    outcome = _scan_target_blocks(
+        go_indexes,
+        blocks,
+        by_name,
+        cache,
+        visited,
+        return_indexes=return_indexes,
+    )
+    if outcome is not None:
+        return outcome
+    return None if can_return else "goto"
 
 
 def _scan_statements(
@@ -1179,6 +1232,7 @@ def _scan_statements(
     visited: set[int],
     *,
     follow_goto: bool = True,
+    return_indexes: frozenset[int] = frozenset(),
 ) -> str | None:
     """``"checked"`` status checked, ``"overwritten"`` SQLCA overwritten first,
     ``"goto"`` unconditional GO TO ended this sequence, else ``None``."""
@@ -1191,15 +1245,18 @@ def _scan_statements(
             return "checked"
         if _resets_sqlca(statement):
             return "overwritten"
-        if _scan_clause_bodies(statement, blocks, by_name, cache, visited):
-            return "checked"
+        clause_outcome = _scan_clause_bodies(statement, blocks, by_name, cache, visited)
+        if clause_outcome is not None:
+            return clause_outcome
         if isinstance(statement, PerformStatement):
+            target_indexes = _perform_block_indexes(statement, by_name)
             outcome = _scan_target_blocks(
-                _perform_block_indexes(statement, by_name),
+                target_indexes,
                 blocks,
                 by_name,
                 cache,
                 visited,
+                return_indexes=frozenset(target_indexes),
             )
             if outcome is not None:
                 return outcome
@@ -1209,14 +1266,9 @@ def _scan_statements(
             # statement's check (#557). ``GO TO ... DEPENDING ON`` and an
             # ALTERable ``GO TO.`` are not followed (conservative). Either
             # way nothing after a GO TO in this sequence runs.
-            outcome = _scan_target_blocks(
-                _go_to_block_indexes(statement, by_name),
-                blocks,
-                by_name,
-                cache,
-                visited,
+            return _scan_goto(
+                statement, blocks, by_name, cache, visited, return_indexes
             )
-            return outcome if outcome is not None else "goto"
     return None
 
 

@@ -79,31 +79,36 @@ def test_conditional_assembly_col16_leading_space_preserved() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Bug 18: Collapse paired ampersands (&& -> &) in SETC / AIF string expressions
+# Bug 18: Paired ampersands (&&) remain doubled in SETC / AIF string expressions
 # ---------------------------------------------------------------------------
 
 
-def test_paired_ampersands_collapse_in_setc_and_aif_strings() -> None:
-    """SETC and AIF character strings collapse literal && to & while model DC keeps &&."""
+def test_paired_ampersands_remain_doubled_in_setc_and_aif_strings() -> None:
+    """Per HLASM rules, SETC and AIF character strings keep literal && doubled."""
     src = (
         "         MACRO\n"
-        "         AMPS\n"
-        "         LCLC  &S,&D\n"
+        "         AMPS  &V\n"
+        "         LCLC  &S,&D,&SUB,&MIX\n"
         "&S       SETC  'A&&B'\n"
         "&D       SETC  (2)'X&&Y'\n"
+        "&SUB     SETC  'A&&B'(2,2)\n"
+        "&MIX     SETC  'A&&&V'\n"
         "         AIF   ('&S' NE 'A&&B').BAD\n"
-        "         AIF   (K'&S NE 3).BAD\n"
+        "         AIF   (K'&S NE 4).BAD\n"
         "         AIF   ('&D' NE 'X&&YX&&Y').BAD\n"
+        "         AIF   (K'&D NE 8).BAD\n"
+        "         AIF   ('&SUB' NE '&&').BAD\n"
+        "         AIF   ('&MIX' NE 'A&&Z').BAD\n"
         "         DC    C'OK'\n"
-        "         DC    C'M&&N'\n"
+        "         DC    C'&S'\n"
         "         MEXIT\n"
         ".BAD     DC    C'BAD'\n"
         "         MEND\n"
-        "         AMPS\n"
+        "         AMPS  Z\n"
     )
     stmts = _expand(src)
     dcs = [ops for _, op, ops in stmts if op == "DC"]
-    assert dcs == ["C'OK'", "C'M&&N'"]
+    assert dcs == ["C'OK'", "C'A&&B'"]
 
 
 # ---------------------------------------------------------------------------

@@ -112,11 +112,11 @@ class _FakeGdbSession:
 
     def send(self, command: str):
         self.sent.append(command)
-        if command == "-data-evaluate-expression frame_ptr-frame_stack":
+        if command == '-data-evaluate-expression "frame_ptr-frame_stack"':
             return [_done("1")]
         if (
             command
-            == "-data-evaluate-expression (unsigned long long)frame_stack[1].return_address_ptr"
+            == '-data-evaluate-expression "(unsigned long long)frame_stack[1].return_address_ptr"'
         ):
             return [_done("94317603726646")]
         raise AssertionError(f"unexpected command: {command!r}")
@@ -170,18 +170,18 @@ def test_synthesize_stack_skips_an_unresolvable_frame_without_failing_the_rest()
 
         def send(self, command: str):
             self.sent.append(command)
-            if command == "-data-evaluate-expression frame_ptr-frame_stack":
+            if command == '-data-evaluate-expression "frame_ptr-frame_stack"':
                 return [_done("2")]
             if (
                 command
-                == "-data-evaluate-expression (unsigned long long)frame_stack[2]"
-                ".return_address_ptr"
+                == '-data-evaluate-expression "(unsigned long long)frame_stack[2]'
+                '.return_address_ptr"'
             ):
                 raise GdbCommandError("corrupted slot")
             if (
                 command
-                == "-data-evaluate-expression (unsigned long long)frame_stack[1]"
-                ".return_address_ptr"
+                == '-data-evaluate-expression "(unsigned long long)frame_stack[1]'
+                '.return_address_ptr"'
             ):
                 return [_done("94317603726646")]
             raise AssertionError(f"unexpected command: {command!r}")
@@ -221,18 +221,18 @@ def test_synthesize_stack_skips_a_frame_whose_location_has_no_line():
 
         def send(self, command: str):
             self.sent.append(command)
-            if command == "-data-evaluate-expression frame_ptr-frame_stack":
+            if command == '-data-evaluate-expression "frame_ptr-frame_stack"':
                 return [_done("2")]
             if (
                 command
-                == "-data-evaluate-expression (unsigned long long)frame_stack[2]"
-                ".return_address_ptr"
+                == '-data-evaluate-expression "(unsigned long long)frame_stack[2]'
+                '.return_address_ptr"'
             ):
                 return [_done("140000000000000")]
             if (
                 command
-                == "-data-evaluate-expression (unsigned long long)frame_stack[1]"
-                ".return_address_ptr"
+                == '-data-evaluate-expression "(unsigned long long)frame_stack[1]'
+                '.return_address_ptr"'
             ):
                 return [_done("94317603726646")]
             raise AssertionError(f"unexpected command: {command!r}")
@@ -262,7 +262,7 @@ def test_synthesize_stack_stops_at_zero_depth_with_only_the_current_frame():
     class _NoCallerSession(_FakeGdbSession):
         def send(self, command: str):
             self.sent.append(command)
-            if command == "-data-evaluate-expression frame_ptr-frame_stack":
+            if command == '-data-evaluate-expression "frame_ptr-frame_stack"':
                 return [_done("0")]
             raise AssertionError(f"unexpected command: {command!r}")
 

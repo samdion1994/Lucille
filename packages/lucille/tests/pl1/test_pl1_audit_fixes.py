@@ -126,6 +126,49 @@ END MAIN;
     assert targets == ["RUNTIME_SUB"]
 
 
+def test_preprocessor_proc_assignments_are_not_skipped_as_procedures() -> None:
+    """%PROC=1; and %LBL: PROC(1)=2; are assignments, not preprocessor procedures."""
+    src = """\
+MAIN: PROC;
+  %PROC = 1;
+  %PROC(1) = 2;
+  %LBL: PROC = 3;
+  %LBL2: PROC(1) = 4;
+  %GEN: PROC(X) RETURNS(CHAR);
+    %PROC = 9;
+    %INNER: PROC(1) = 10;
+    CALL INSIDE_PP_PROC;
+    RETURN(X);
+  %END GEN;
+  CALL AFTER_PP_ASSIGN;
+END MAIN;
+"""
+    result = parse_pl1(src)
+    targets = [c.target for c in result.ast.calls]
+    assert targets == ["AFTER_PP_ASSIGN"]
+
+
+def test_function_reference_inside_preprocessor_proc_is_excluded() -> None:
+    """Function calls inside %GEN: PROC ... %END; are excluded while runtime ones stay."""
+    src = """\
+MAIN: PROC;
+  DCL PP_FUNC ENTRY RETURNS(FIXED BIN(31));
+  DCL REAL_FUNC ENTRY RETURNS(FIXED BIN(31));
+  DCL BEFORE_FUNC ENTRY RETURNS(FIXED BIN(31));
+  A = BEFORE_FUNC(0);
+  %GEN: PROC(X) RETURNS(CHAR);
+    X = PP_FUNC(1);
+    RETURN(X);
+  %END GEN;
+  Y = REAL_FUNC(1);
+END MAIN;
+"""
+    result = parse_pl1(src)
+    targets = [c.target for c in result.ast.calls]
+    assert targets == ["BEFORE_FUNC", "REAL_FUNC"]
+    assert all(c.statement_type == "FUNCTION" for c in result.ast.calls)
+
+
 # ---------------------------------------------------------------------------
 # Bug 14: Newlines and comments between % and INCLUDE / COPY
 # ---------------------------------------------------------------------------

@@ -157,6 +157,34 @@ def test_held_as_value_enforces_workspace_guards(tmp_path: Path) -> None:
     assert called is False
 
 
+def test_held_as_value_preserves_star_gt_inside_quoted_literals(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "CALLER.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. CALLER.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           MOVE '*>' TO WS-A  MOVE 'TGT1' TO WS-PGM.\n"
+        "           MOVE 'IT''S *>' TO WS-A  MOVE 'TGT2' TO WS-PGM.\n"
+        '           DISPLAY "A""*>" MOVE "TGT3" TO WS-PGM.\n'
+        "           MOVE '*>' TO WS-A *> 'INCOMM1'\n"
+        "           CALL 'ONLYCALL' *> 'ONLYCALL'\n"
+        "           *> MOVE 'INCOMM2' TO WS-PGM.\n"
+        "           GOBACK.\n"
+    )
+    ws = Workspace(root, ProjectConfig())
+    tools = CallersTools(ws)
+
+    assert tools._held_as_value("TGT1") is True
+    assert tools._held_as_value("TGT2") is True
+    assert tools._held_as_value("TGT3") is True
+    assert tools._held_as_value("INCOMM1") is False
+    assert tools._held_as_value("ONLYCALL") is False
+    assert tools._held_as_value("INCOMM2") is False
+
+
 # -- Bug 4: CopilotAgent.prepare() Windows batch escaping ---------------------
 
 

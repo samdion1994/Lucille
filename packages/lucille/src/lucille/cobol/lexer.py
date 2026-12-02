@@ -1600,10 +1600,12 @@ class CobolLexer:
         token.raw_value = text[start_pos:new_pos]
         token.location = location
 
-        # Hex-content validation for X'..'/NX'..' typed literals only
+        # Hex-content validation for X'..'/NX'..'/UX'..'/BX'..' typed literals
         # (G'..'/N'..' have different, codepage-dependent validity rules
         # that this parser does not attempt to decode -- M7 scopes this
-        # fix to the unambiguous hex case).
+        # fix to the unambiguous hex case). Boolean hex literals (BX) represent
+        # 4-bit nibbles rather than 8-bit bytes, so odd hex digit counts are
+        # valid in COBOL 2002 and only byte-oriented X/NX/UX require even length.
         is_hex_prefix = (first.upper() == "X" and prefix_len == 1) or prefix_len == 2
         if is_hex_prefix and not unterminated:
             hex_content = token.value or ""
@@ -1615,7 +1617,7 @@ class CobolLexer:
                         f"typed literal {token.raw_value} at line "
                         f"{location.line}, column {location.column}"
                     )
-                elif len(hex_content) % 2 != 0:
+                elif first.upper() != "B" and len(hex_content) % 2 != 0:
                     self.warnings.append(
                         f"Typed literal {token.raw_value} at line "
                         f"{location.line}, column {location.column} has an "
@@ -2501,12 +2503,17 @@ class CobolLexer:
             elif ttype == TokenType.END_EXEC:
                 in_exec = False
             end = index + 1
+            after_level = self._after_level_number(merged)
             if not in_exec and ttype not in self._RUN_STOP_TYPES:
                 while (
                     end < count
                     and tokens[end].type not in self._RUN_STOP_TYPES
                     and self._abuts(tokens[end - 1], tokens[end])
-                    and not self._breaks_template_run(tokens[end - 1], tokens[end])
+                    and not self._breaks_template_run(
+                        tokens[end - 1],
+                        tokens[end],
+                        allow_keyword_abut=after_level,
+                    )
                 ):
                     end += 1
             if end - index > 1 and not self._after_picture(merged):
@@ -2582,12 +2589,50 @@ class CobolLexer:
     )
 
     @classmethod
-    def _breaks_template_run(cls, prev: Token, curr: Token) -> bool:
+    def _breaks_template_run(
+        cls, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
+    ) -> bool:
         """True when a COBOL keyword abuts ``(`` or ``)`` so the pair must not
-        be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``)."""
+        be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``).
+
+        When *allow_keyword_abut* is True (data-description name position right
+        after a level number, e.g. ``05 (PFX)VALUE PIC X.``), reserved-word
+        suffixes stay attached so the full template name can be matched.
+        """
+        if allow_keyword_abut:
+            return False
         if prev.type == TokenType.RIGHT_PAREN and cls._is_reserved_word(curr):
             return True
         return curr.type == TokenType.LEFT_PAREN and cls._is_reserved_word(prev)
+
+    @staticmethod
+    def _after_level_number(merged: list[Token]) -> bool:
+        """Whether the next token sits in a data-description entry's name
+        position right after a level number (``05 (PFX)VALUE PIC X.``)."""
+        idx = len(merged) - 1
+        while idx >= 0 and merged[idx].type in (
+            TokenType.NEWLINE,
+            TokenType.COMMENT,
+        ):
+            idx -= 1
+        if idx < 0 or merged[idx].type not in (
+            TokenType.LEVEL_NUMBER,
+            TokenType.NUMERIC_LITERAL,
+        ):
+            return False
+        raw = merged[idx].value or ""
+        if not raw.isdigit():
+            return False
+        level = int(raw)
+        if not (1 <= level <= 49 or level in (66, 77, 88)):
+            return False
+        prev_idx = idx - 1
+        while prev_idx >= 0 and merged[prev_idx].type in (
+            TokenType.NEWLINE,
+            TokenType.COMMENT,
+        ):
+            prev_idx -= 1
+        return prev_idx < 0 or merged[prev_idx].type == TokenType.PERIOD
 
     @classmethod
     def _is_reserved_word(cls, token: Token) -> bool:

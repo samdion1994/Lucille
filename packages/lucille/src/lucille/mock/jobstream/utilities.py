@@ -950,6 +950,10 @@ def outrec_plan(
     return build
 
 
+def _fit_record(record: bytes, out_length: int | None) -> bytes:
+    return record[:out_length].ljust(out_length, b" ") if out_length else record
+
+
 def _apply_outrec(
     records: list[bytes],
     build: Callable[[bytes], bytes],
@@ -959,13 +963,10 @@ def _apply_outrec(
     out: list[bytes] = []
     for record in records:
         if framed:
-            built = build(record.rstrip(b"\n"))
+            built = _fit_record(build(record.rstrip(b"\n")), out_length)
             out.append(built.rstrip(b" ") + b"\n")
         else:
-            built = build(record)
-            out.append(
-                built[:out_length].ljust(out_length, b" ") if out_length else built
-            )
+            out.append(_fit_record(build(record), out_length))
     return b"".join(out)
 
 

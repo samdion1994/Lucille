@@ -126,46 +126,39 @@ def _stored_suites(con: sqlite3.Connection) -> set[str]:
     return suites
 
 
-def _newer_artifact(directory: Path, db_mtime_ns: int) -> bool:
-    """Whether *directory* or any JSON artifact inside it is newer than *db_mtime_ns*."""
-    if not directory.is_dir():
-        return False
-    if directory.stat().st_mtime_ns > db_mtime_ns:
-        return True
-    return any(
-        entry.is_file() and entry.stat().st_mtime_ns > db_mtime_ns
-        for entry in directory.glob("*.json")
-    )
+def _stored_auxiliary(detail_json: str) -> dict[str, list[int]] | None:
+    """The ``auxiliary`` stamp map recorded in ``scans.detail_json``, or None."""
+    try:
+        detail = json.loads(detail_json)
+    except ValueError:
+        return None
+    if not isinstance(detail, dict):
+        return None
+    aux = detail.get("auxiliary")
+    if aux is None:
+        return {}
+    if isinstance(aux, dict) and all(
+        isinstance(k, str)
+        and isinstance(v, list)
+        and all(isinstance(n, int) and not isinstance(n, bool) for n in v)
+        for k, v in aux.items()
+    ):
+        return aux
+    return None
 
 
 def _auxiliary_up_to_date(
-    db_mtime_ns: int, root: Path, stored_suites: set[str]
+    root: Path,
+    recorded: dict[str, list[int]],
+    stored_suites: set[str],
 ) -> bool:
-    """Whether ``lucille.toml``, ``.cut`` suites, and mock JSON artifacts
-    have not changed since the database was written."""
-    from lucille.scan.mock_results import ARTIFACT_DIRS, find_suites
+    """Whether ``lucille.toml``, ``.cut`` suites, and mock artifact
+    directories/JSON files match the snapshot recorded by the last scan."""
+    from lucille.scan.mock_results import auxiliary_stamps
 
-    config = root / "lucille.toml"
-    if config.is_file() and config.stat().st_mtime_ns > db_mtime_ns:
-        return False
     if any(not (root / rel).is_file() for rel in stored_suites):
         return False
-    checked_dirs: set[Path] = set()
-    for directory in ARTIFACT_DIRS:
-        top = root / directory
-        checked_dirs.add(top)
-        if _newer_artifact(top, db_mtime_ns):
-            return False
-    for cut in find_suites(root):
-        if cut.stat().st_mtime_ns > db_mtime_ns:
-            return False
-        for directory in ARTIFACT_DIRS:
-            art_dir = cut.parent / directory
-            if art_dir not in checked_dirs:
-                checked_dirs.add(art_dir)
-                if _newer_artifact(art_dir, db_mtime_ns):
-                    return False
-    return True
+    return auxiliary_stamps(root) == recorded
 
 
 def _up_to_date(path: Path, root: Path) -> bool:
@@ -178,13 +171,12 @@ def _up_to_date(path: Path, root: Path) -> bool:
     from lucille.scan.discover import discover
 
     try:
-        db_mtime_ns = path.stat().st_mtime_ns
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
             if con.execute("PRAGMA user_version").fetchone()[0] != store.SCHEMA_VERSION:
                 return False
             last = con.execute(
-                "SELECT lucille_version FROM scans ORDER BY id DESC LIMIT 1"
+                "SELECT lucille_version, detail_json FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
             stored = dict(con.execute("SELECT path, mtime FROM files"))
             stored_suites = _stored_suites(con)
@@ -192,10 +184,13 @@ def _up_to_date(path: Path, root: Path) -> bool:
             con.close()
         if last is None or last[0] != __version__:
             return False
+        recorded_aux = _stored_auxiliary(last[1])
+        if recorded_aux is None:
+            return False
         found = {source.rel: source.path.stat().st_mtime for source in discover(root)}
         if found != stored:
             return False
-        return _auxiliary_up_to_date(db_mtime_ns, root, stored_suites)
+        return _auxiliary_up_to_date(root, recorded_aux, stored_suites)
     except (OSError, sqlite3.Error):
         return False
 

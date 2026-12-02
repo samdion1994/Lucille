@@ -77,15 +77,15 @@ def test_read_variable_decodes_packed_decimal_comp3():
     back as raw bytes 00 12 64 5F -- confirmed empirically."""
     session = _FakeSession(
         {
-            "-data-evaluate-expression (int)(f_18).attr->type": _done("18"),
-            "-data-evaluate-expression (int)(f_18).attr->digits": _done("7"),
-            "-data-evaluate-expression (int)(f_18).attr->scale": _done("2"),
-            "-data-evaluate-expression (int)(f_18).attr->flags": _done("0"),
-            "-data-evaluate-expression (f_18).size": _done("4"),
-            "-data-evaluate-expression (unsigned long long)(f_18).data": _done(
+            '-data-evaluate-expression "(int)(f_18).attr->type"': _done("18"),
+            '-data-evaluate-expression "(int)(f_18).attr->digits"': _done("7"),
+            '-data-evaluate-expression "(int)(f_18).attr->scale"': _done("2"),
+            '-data-evaluate-expression "(int)(f_18).attr->flags"': _done("0"),
+            '-data-evaluate-expression "(f_18).size"': _done("4"),
+            '-data-evaluate-expression "(unsigned long long)(f_18).data"': _done(
                 "94006575665424"
             ),
-            "-data-evaluate-expression f_18": _done(
+            '-data-evaluate-expression "f_18"': _done(
                 '{size = 4, data = 0x5389c8c9110 <b_18> "", attr = 0x5389c8c7020 <a_2>}'
             ),
             "-data-read-memory-bytes 94006575665424 4": _done(
@@ -105,15 +105,15 @@ def test_read_variable_decodes_binary_comp():
     (big-endian) -- confirmed empirically."""
     session = _FakeSession(
         {
-            "-data-evaluate-expression (int)(f_19).attr->type": _done("17"),
-            "-data-evaluate-expression (int)(f_19).attr->digits": _done("4"),
-            "-data-evaluate-expression (int)(f_19).attr->scale": _done("0"),
-            "-data-evaluate-expression (int)(f_19).attr->flags": _done("2081"),
-            "-data-evaluate-expression (f_19).size": _done("2"),
-            "-data-evaluate-expression (unsigned long long)(f_19).data": _done(
+            '-data-evaluate-expression "(int)(f_19).attr->type"': _done("17"),
+            '-data-evaluate-expression "(int)(f_19).attr->digits"': _done("4"),
+            '-data-evaluate-expression "(int)(f_19).attr->scale"': _done("0"),
+            '-data-evaluate-expression "(int)(f_19).attr->flags"': _done("2081"),
+            '-data-evaluate-expression "(f_19).size"': _done("2"),
+            '-data-evaluate-expression "(unsigned long long)(f_19).data"': _done(
                 "93937745629440"
             ),
-            "-data-evaluate-expression f_19": _done(
+            '-data-evaluate-expression "f_19"': _done(
                 '{size = 2, data = 0x5389c8c9100 <b_19> "", attr = 0x5389c8c7040 <a_4>}'
             ),
             "-data-read-memory-bytes 93937745629440 2": _done(
@@ -139,11 +139,11 @@ def test_read_variable_falls_back_to_unquoted_buffer_for_plain_display_items():
 
         def send(self, command: str):
             self.sent.append(command)
-            if command == "-data-evaluate-expression (int)(b_17).attr->type":
+            if command == '-data-evaluate-expression "(int)(b_17).attr->type"':
                 return [
                     ResultRecord("error", {"msg": "There is no member named attr."})
                 ]
-            if command == "-data-evaluate-expression b_17":
+            if command == '-data-evaluate-expression "b_17"':
                 return [_done('"CUST00001 "')]
             raise AssertionError(f"unexpected MI command: {command!r}")
 
@@ -168,11 +168,11 @@ def test_unquoted_buffer_decodes_gdbs_octal_byte_escapes():
 
         def send(self, command: str):
             self.sent.append(command)
-            if command == "-data-evaluate-expression (int)(b_17).attr->type":
+            if command == '-data-evaluate-expression "(int)(b_17).attr->type"':
                 return [
                     ResultRecord("error", {"msg": "There is no member named attr."})
                 ]
-            if command == "-data-evaluate-expression b_17":
+            if command == '-data-evaluate-expression "b_17"':
                 # A garbage byte (0x01) followed by ordinary text -- gdb's
                 # own quoted-string printing of a raw char buffer.
                 return [_done('"\\001ABC"')]
@@ -193,17 +193,19 @@ def _field_session(expr, type_code, digits, scale, flags, hex_bytes):
     size = len(hex_bytes) // 2
     return _FakeSession(
         {
-            f"-data-evaluate-expression (int)({expr}).attr->type": _done(
+            f'-data-evaluate-expression "(int)({expr}).attr->type"': _done(
                 str(type_code)
             ),
-            f"-data-evaluate-expression (int)({expr}).attr->digits": _done(str(digits)),
-            f"-data-evaluate-expression (int)({expr}).attr->scale": _done(str(scale)),
-            f"-data-evaluate-expression (int)({expr}).attr->flags": _done(str(flags)),
-            f"-data-evaluate-expression ({expr}).size": _done(str(size)),
-            f"-data-evaluate-expression (unsigned long long)({expr}).data": _done(
+            f'-data-evaluate-expression "(int)({expr}).attr->digits"': _done(
+                str(digits)
+            ),
+            f'-data-evaluate-expression "(int)({expr}).attr->scale"': _done(str(scale)),
+            f'-data-evaluate-expression "(int)({expr}).attr->flags"': _done(str(flags)),
+            f'-data-evaluate-expression "({expr}).size"': _done(str(size)),
+            f'-data-evaluate-expression "(unsigned long long)({expr}).data"': _done(
                 "4096"
             ),
-            f"-data-evaluate-expression {expr}": _done("{...}"),
+            f'-data-evaluate-expression "{expr}"': _done("{...}"),
             f"-data-read-memory-bytes 4096 {size}": _done(
                 memory=[{"begin": "0x1000", "contents": hex_bytes}]
             ),
@@ -297,12 +299,12 @@ def _buffer_session(expr, hex_bytes, size=None):
     size = len(hex_bytes) // 2 if size is None else size
     return _FakeSession(
         {
-            f"-data-evaluate-expression (int)({expr}).attr->type": ResultRecord(
+            f'-data-evaluate-expression "(int)({expr}).attr->type"': ResultRecord(
                 "error", {"msg": "Attempt to extract a component of a value"}
             ),
-            f"-data-evaluate-expression {expr}": _done('"garbage"'),
-            f"-data-evaluate-expression sizeof({expr})": _done(str(size)),
-            f"-data-evaluate-expression (unsigned long long)({expr})": _done("8192"),
+            f'-data-evaluate-expression "{expr}"': _done('"garbage"'),
+            f'-data-evaluate-expression "sizeof({expr})"': _done(str(size)),
+            f'-data-evaluate-expression "(unsigned long long)({expr})"': _done("8192"),
             f"-data-read-memory-bytes 8192 {size}": _done(
                 memory=[{"begin": "0x2000", "contents": hex_bytes}]
             ),
@@ -403,17 +405,17 @@ def _typed_field_session(
     address = "93937745629696"
     return _FakeSession(
         {
-            f"-data-evaluate-expression (int)({expr}).attr->type": _done(
+            f'-data-evaluate-expression "(int)({expr}).attr->type"': _done(
                 str(type_code)
             ),
-            f"-data-evaluate-expression (int)({expr}).attr->digits": _done("0"),
-            f"-data-evaluate-expression (int)({expr}).attr->scale": _done("0"),
-            f"-data-evaluate-expression (int)({expr}).attr->flags": _done("0"),
-            f"-data-evaluate-expression ({expr}).size": _done(str(size)),
-            f"-data-evaluate-expression (unsigned long long)({expr}).data": _done(
+            f'-data-evaluate-expression "(int)({expr}).attr->digits"': _done("0"),
+            f'-data-evaluate-expression "(int)({expr}).attr->scale"': _done("0"),
+            f'-data-evaluate-expression "(int)({expr}).attr->flags"': _done("0"),
+            f'-data-evaluate-expression "({expr}).size"': _done(str(size)),
+            f'-data-evaluate-expression "(unsigned long long)({expr}).data"': _done(
                 address
             ),
-            f"-data-evaluate-expression {expr}": _done(raw_repr),
+            f'-data-evaluate-expression "{expr}"': _done(raw_repr),
             f"-data-read-memory-bytes {address} {size}": _done(
                 memory=[{"begin": "0x0", "contents": contents}]
             ),
@@ -529,11 +531,11 @@ def test_truncated_gdb_string_is_not_decoded():
 def test_plain_pic_x_buffer_with_trailing_spaces_is_alphanumeric():
     class _Session:
         def send(self, command: str):
-            if command == "-data-evaluate-expression (int)(b_8).attr->type":
+            if command == '-data-evaluate-expression "(int)(b_8).attr->type"':
                 return [
                     ResultRecord("error", {"msg": "There is no member named attr."})
                 ]
-            if command == "-data-evaluate-expression b_8":
+            if command == '-data-evaluate-expression "b_8"':
                 return [
                     ResultRecord(
                         "done", {"value": "\"JANE SMITH\", ' ' <repeats 20 times>"}
@@ -553,13 +555,13 @@ def test_alphanumeric_field_memory_is_decoded_as_utf8():
     class _Session:
         def send(self, command: str):
             answers = {
-                "-data-evaluate-expression (int)(f_9).attr->type": "33",
-                "-data-evaluate-expression (int)(f_9).attr->digits": "0",
-                "-data-evaluate-expression (int)(f_9).attr->scale": "0",
-                "-data-evaluate-expression (int)(f_9).attr->flags": "0",
-                "-data-evaluate-expression (f_9).size": str(len(raw)),
-                "-data-evaluate-expression (unsigned long long)(f_9).data": "4096",
-                "-data-evaluate-expression f_9": "{size = 5, ...}",
+                '-data-evaluate-expression "(int)(f_9).attr->type"': "33",
+                '-data-evaluate-expression "(int)(f_9).attr->digits"': "0",
+                '-data-evaluate-expression "(int)(f_9).attr->scale"': "0",
+                '-data-evaluate-expression "(int)(f_9).attr->flags"': "0",
+                '-data-evaluate-expression "(f_9).size"': str(len(raw)),
+                '-data-evaluate-expression "(unsigned long long)(f_9).data"': "4096",
+                '-data-evaluate-expression "f_9"': "{size = 5, ...}",
             }
             if command in answers:
                 return [ResultRecord("done", {"value": answers[command]})]

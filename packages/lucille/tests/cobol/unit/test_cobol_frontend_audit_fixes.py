@@ -13,6 +13,7 @@ from lucille.cobol.generators.data.editing import deedit_numeric, edit_numeric
 from lucille.cobol.generators.data.encoding import (
     Charset,
     EncodingOptions,
+    RecordEncodingError,
     RecordFormat,
     encode_field,
     encode_record,
@@ -204,16 +205,31 @@ def test_bug4_qualified_odo_counters_do_not_collide() -> None:
     }
 
 
-def test_bug4_unresolved_qualified_odo_counter() -> None:
+def test_bug4_unresolved_qualified_odo_counter(monkeypatch: pytest.MonkeyPatch) -> None:
+    import lucille.cobol.layout.fields as layout_fields
+
     record = _parse_data_record(
         "       01  REC.\n"
         "           05  GRP-A.\n"
         "               10  CNT PIC 9(2).\n"
         "           05  TBL OCCURS 0 TO 3 DEPENDING ON CNT OF OUTSIDE.\n"
-        "               10  V PIC X(2).\n"
+        "               10  V1 PIC X(2).\n"
+        "               10  V2 PIC X(2).\n"
     )
     specs = flatten_record(record, DataGeneratorOptions().for_record_image())
+    calls = 0
+    real_matches = layout_fields._counter_matches
+
+    def counting_matches(name, qualifiers, spec):
+        nonlocal calls
+        calls += 1
+        return real_matches(name, qualifiers, spec)
+
+    monkeypatch.setattr(layout_fields, "_counter_matches", counting_matches)
     assert unresolved_odo_counters(specs) == ["CNT"]
+    # 6 table occurrences share one distinct (name, qualifiers) reference, so
+    # specs is scanned at most once rather than once per occurrence.
+    assert calls == len(specs)
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +359,18 @@ def test_bug7_template_placeholder_inside_parens_still_merges_with_adjacent_keyw
     assert values == ["IF", "(", "FLG-(T)-OK", ")", "AND", "(", "FLG-(T)-BLANK", ")"]
 
 
+def test_bug7_template_declaration_name_with_reserved_word_suffix() -> None:
+    record = _parse_data_record(
+        "       01  (PFX)RECORD.\n"
+        "           05  (PFX)VALUE PIC X(4).\n"
+        "           05  (PFX)END   PIC X(2).\n"
+        "           05  (PFX)NOT   PIC 9.\n"
+    )
+    assert record.name == "(PFX)RECORD"
+    child_names = [c.name for c in record.children if isinstance(c, CobolDataItem)]
+    assert child_names == ["(PFX)VALUE", "(PFX)END", "(PFX)NOT"]
+
+
 # ---------------------------------------------------------------------------
 # Bug 8: _skip_to_identification_division blanks sequence-numbered >>DEFINE
 # ---------------------------------------------------------------------------
@@ -407,6 +435,36 @@ def test_bug9_edit_numeric_huge_exponent_does_not_crash(
 
 def test_bug9_edit_numeric_tiny_exponent_edits_as_zero() -> None:
     assert edit_numeric("ZZ9.99", "1E-2000000") == "  0.00"
+
+
+@pytest.mark.parametrize(
+    "pic, cell",
+    [
+        ("ZZ9.99", "1E1000"),
+        ("ZZ9.99", "1E2000000"),
+        ("+9.99E+99", "1E2000000"),
+    ],
+)
+def test_bug9_encode_field_oversized_numeric_edited_raises_record_encoding_error(
+    pic: str, cell: str
+) -> None:
+    record = _parse_data_record(f"       01  REC.\n           05  AMT PIC {pic}.\n")
+    spec = flatten_record(record, DataGeneratorOptions().for_record_image())[0]
+    opts = EncodingOptions(charset=Charset.ASCII)
+    with pytest.raises(RecordEncodingError):
+        encode_field(spec, cell, opts)
+
+
+def test_bug9_encode_field_unsupported_numeric_edited_picture_keeps_text_fallback() -> (
+    None
+):
+    from dataclasses import replace
+
+    record = _parse_data_record("       01  REC.\n           05  AMT PIC ZZ9.99.\n")
+    spec = flatten_record(record, DataGeneratorOptions().for_record_image())[0]
+    unsupported = replace(spec, picture="Z9P9", size=4)
+    opts = EncodingOptions(charset=Charset.ASCII)
+    assert encode_field(unsupported, "12", opts) == b"12  "
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +614,38 @@ def test_bug14_leading_trailing_replacing_with_colon_tag_delimiters() -> None:
         == "05 FOO-:TAG:-BAR PIC X."
     )
 
+    # Interior colon tags and abutting words must not be treated as word edges.
+    assert (
+        apply_replacing_clauses(
+            "05 A:TAG:-X PIC X.", [ReplacingClause("A", "Z", mode="TRAILING")]
+        )
+        == "05 A:TAG:-X PIC X."
+    )
+    assert (
+        apply_replacing_clauses(
+            "05 :TAG:FOO PIC X.", [ReplacingClause("FOO", "Z", mode="LEADING")]
+        )
+        == "05 :TAG:FOO PIC X."
+    )
+    assert (
+        apply_replacing_clauses("05 :A::TAG:-X PIC X.", lead) == "05 :A::TAG:-X PIC X."
+    )
+    assert apply_replacing_clauses("05 :TAG::B: PIC X.", trail) == "05 :TAG::B: PIC X."
+    assert (
+        apply_replacing_clauses(
+            "05 FOO-:TAG:-BAR PIC X.", [ReplacingClause("TAG", "Z", mode="LEADING")]
+        )
+        == "05 FOO-:TAG:-BAR PIC X."
+    )
+    # Standalone reference-modification colons still separate words.
+    assert (
+        apply_replacing_clauses(
+            "MOVE WS-FIELD(WS-START:WS-LEN) TO WS-OUT.",
+            [ReplacingClause("WS-", "LS-", mode="LEADING")],
+        )
+        == "MOVE LS-FIELD(LS-START:LS-LEN) TO LS-OUT."
+    )
+
 
 # ---------------------------------------------------------------------------
 # Bug 15: data_clauses.py REDEFINES and OCCURS DEPENDING ON accept GOTO
@@ -657,6 +747,29 @@ def test_bug17_declare_table_with_cursor_column_and_char_varying_and_quoted_comm
     assert db2_type_to_cobol_pic("CHARACTER VARYING", length=25) == "X(25)"
 
 
+def test_bug17_declare_cursor_and_table_with_db2_delimited_identifiers() -> None:
+    loc = SourceLocation(1, 1)
+
+    cur = parse_exec_sql('DECLARE "MY CURSOR" CURSOR FOR SELECT 1 FROM T', loc)
+    assert isinstance(cur, DeclareCursorStatement)
+    assert cur.sql_type == SQLStatementType.DECLARE_CURSOR
+    assert cur.cursor_name == '"MY CURSOR"'
+
+    tbl = parse_exec_sql(
+        'DECLARE "MY SCHEMA"."MY TABLE" TABLE (CURSOR CHAR(4) NOT NULL)', loc
+    )
+    assert isinstance(tbl, DeclareTableStatement)
+    assert not isinstance(tbl, DeclareCursorStatement)
+    assert tbl.sql_type == SQLStatementType.DECLARE_TABLE
+    assert tbl.table_name == '"MY SCHEMA"."MY TABLE"'
+
+    # Anchored to the declaration header: CURSOR/TABLE inside a literal must
+    # not classify a non-cursor/non-table DECLARE statement.
+    other = parse_exec_sql("DECLARE S1 STATEMENT", loc)
+    assert not isinstance(other, (DeclareCursorStatement, DeclareTableStatement))
+    assert other.sql_type == SQLStatementType.UNKNOWN
+
+
 # ---------------------------------------------------------------------------
 # Bug 18: CobolProgram.validate() division-order check
 # ---------------------------------------------------------------------------
@@ -725,6 +838,7 @@ def test_bug19_unknown_usage_does_not_mark_enclosing_groups_offset_ambiguous() -
     [
         ('MOVE BX"FF" TO WS-X.', "FF", 'BX"FF"'),
         ("MOVE bx'0F' TO WS-X.", "0F", "bx'0F'"),
+        ('MOVE BX"F" TO WS-X.', "F", 'BX"F"'),
     ],
 )
 def test_bug20_lexer_bx_boolean_hex_literal(
@@ -737,9 +851,21 @@ def test_bug20_lexer_bx_boolean_hex_literal(
     lit = next(t for t in tokens if t.type == TokenType.STRING_LITERAL)
     assert lit.value == expected_val
     assert lit.raw_value == expected_raw
+    assert lexer.warnings == []
     assert all(
         t.value.upper() != "BX" for t in tokens if t.type == TokenType.IDENTIFIER
     )
+
+
+def test_bug20_lexer_bx_validates_hex_digits_while_byte_hex_keeps_even_check() -> None:
+    bx_bad = CobolLexer('MOVE BX"G" TO WS-X.', free_form=True)
+    bx_bad.tokenize()
+    assert any("Invalid hex digit" in w for w in bx_bad.warnings)
+
+    for prefix in ("X", "NX", "UX"):
+        odd_byte = CobolLexer(f'MOVE {prefix}"F" TO WS-X.', free_form=True)
+        odd_byte.tokenize()
+        assert any("odd number of hex digits" in w for w in odd_byte.warnings)
 
 
 # ---------------------------------------------------------------------------

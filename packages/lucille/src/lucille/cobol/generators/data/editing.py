@@ -178,7 +178,17 @@ def _sign_char(symbol: str, negative: bool) -> str:
     return "+" if symbol == "+" else " "
 
 
-def _edit_float(layout: tuple[str, int, int, bool, str], number: Decimal) -> str | None:
+class EditOverflowError(OverflowError):
+    """Raised by :func:`edit_numeric` (when ``raise_on_overflow=True``) if a
+    supported numeric-edited picture cannot represent an oversized value."""
+
+
+def _edit_float(
+    layout: tuple[str, int, int, bool, str],
+    number: Decimal,
+    *,
+    raise_on_overflow: bool = False,
+) -> str | None:
     """*number* in an external floating-point picture, normalized so the
     mantissa's leading digit is significant (``+1.23450E+02``)."""
     mantissa_sign, integer_positions, fraction_positions, has_point, exp_sign = layout
@@ -188,6 +198,10 @@ def _edit_float(layout: tuple[str, int, int, bool, str], number: Decimal) -> str
     if magnitude:
         exponent = magnitude.adjusted() - (integer_positions - 1)
     if abs(exponent) > 99:
+        if raise_on_overflow:
+            raise EditOverflowError(
+                f"exponent {exponent} exceeds external floating-point range"
+            )
         return None
     scaled = int(
         magnitude.scaleb(
@@ -287,7 +301,9 @@ def _currency_spelling(
     return picture.replace(used[0], "$"), sign
 
 
-def _scale_for_layout(number: Decimal, layout: _Layout) -> int | None:
+def _scale_for_layout(
+    number: Decimal, layout: _Layout, *, raise_on_overflow: bool = False
+) -> int | None:
     """Scale *number* to an integer of *layout*'s digit positions, or ``None``
     when the scaled exponent exceeds ``_MAX_SCALED_DIGITS``."""
     scaling_shift = 0
@@ -306,6 +322,8 @@ def _scale_for_layout(number: Decimal, layout: _Layout) -> int | None:
     if adjusted < 0:
         return 0
     if adjusted >= _MAX_SCALED_DIGITS:
+        if raise_on_overflow:
+            raise EditOverflowError(f"has more than {_MAX_SCALED_DIGITS} digits")
         return None
     # Truncated, not rounded: a MOVE drops the places the picture has no
     # room for (``9.999`` into ``ZZ9.99`` edits as ``  9.99``).
@@ -322,6 +340,7 @@ def edit_numeric(
     *,
     decimal_point_is_comma: bool = False,
     currency_signs: Mapping[str, str | None] | None = None,
+    raise_on_overflow: bool = False,
 ) -> str | None:
     """*value* (a logical number, ``-1234.56``) as *picture* displays it.
 
@@ -340,7 +359,10 @@ def edit_numeric(
             return None
         picture, sign = spelled
         edited = edit_numeric(
-            picture, value, decimal_point_is_comma=decimal_point_is_comma
+            picture,
+            value,
+            decimal_point_is_comma=decimal_point_is_comma,
+            raise_on_overflow=raise_on_overflow,
         )
         if edited is None or sign is None:
             return edited
@@ -355,7 +377,11 @@ def edit_numeric(
     if decimal_point_is_comma:
         if picture is None:
             return None
-        edited = edit_numeric(picture.translate(_SWAP_DECIMAL), value)
+        edited = edit_numeric(
+            picture.translate(_SWAP_DECIMAL),
+            value,
+            raise_on_overflow=raise_on_overflow,
+        )
         return None if edited is None else edited.translate(_SWAP_DECIMAL)
     float_layout = _float_layout(picture)
     layout = _layout(picture) if float_layout is None else None
@@ -368,9 +394,9 @@ def edit_numeric(
     if not number.is_finite():
         number = Decimal(0)
     if float_layout is not None:
-        return _edit_float(float_layout, number)
+        return _edit_float(float_layout, number, raise_on_overflow=raise_on_overflow)
     assert layout is not None
-    scaled = _scale_for_layout(number, layout)
+    scaled = _scale_for_layout(number, layout, raise_on_overflow=raise_on_overflow)
     if scaled is None:
         return None
     negative = bool(number < 0)

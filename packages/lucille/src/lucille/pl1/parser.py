@@ -331,6 +331,7 @@ class PL1Parser:
                     is_internal,
                     scopes,
                     walk.source,
+                    walk.pp_proc_spans,
                 ),
                 [],
             )
@@ -507,6 +508,7 @@ class PL1Parser:
         is_internal: Any,
         scopes: dict[int, tuple[int, ...]],
         source: str,
+        pp_proc_spans: list[tuple[int, int]] | None = None,
     ) -> list[CallStatement]:
         """Function references to declared entries (``X = Q(1)``, #36).
 
@@ -514,14 +516,15 @@ class PL1Parser:
         builtin) in a visible block, that is not an internal procedure, used
         as ``NAME(...)`` -- or as ``NAME`` alone when it is declared with
         ``RETURNS`` -- invokes it. Each becomes a CALL-like statement with
-        ``statement_type`` ``"FUNCTION"``. DECLARE statements, CALL / FETCH /
-        ATTACH targets, labels and qualified names are not references.
+        ``statement_type`` ``"FUNCTION"``. DECLARE statements, preprocessor
+        procedure bodies, CALL / FETCH / ATTACH targets, labels and qualified
+        names are not references.
         """
         refs: list[CallStatement] = []
         if not entry_decls:
             return refs
         positions = [c[0] for c in checkpoints]
-        spans = iter(sorted(declare_spans))
+        spans = iter(_merged_excluded_spans(declare_spans, pp_proc_spans))
         span = next(spans, None)
         length = len(tokens)
         for k, tok in enumerate(tokens):
@@ -775,23 +778,28 @@ class PL1Parser:
 
     @staticmethod
     def _is_preprocessor_proc(tokens: list[Token], pos: int) -> bool:
-        """True when *pos* starts ``%NAME: PROC ...`` or ``%PROC``."""
+        """True when *pos* starts ``%NAME: PROC ...`` or ``%PROC ...``."""
         directive = tokens[pos].value.upper()
         if directive in ("%PROC", "%PROCEDURE"):
-            return True
+            return not _is_assignment_target(tokens, pos)
         after = PL1Parser._after_pp_labels(tokens, pos)
-        return after is not None and tokens[after].type in (
-            TokenType.PROC,
-            TokenType.PROCEDURE,
+        return (
+            after is not None
+            and tokens[after].type in (TokenType.PROC, TokenType.PROCEDURE)
+            and not _is_assignment_target(tokens, after)
         )
 
     @staticmethod
     def _is_preprocessor_do(tokens: list[Token], pos: int) -> bool:
         """True when *pos* starts ``%DO`` or ``%LABEL: DO``."""
         if tokens[pos].value.upper() == "%DO":
-            return True
+            return not _is_assignment_target(tokens, pos)
         after = PL1Parser._after_pp_labels(tokens, pos)
-        return after is not None and tokens[after].type == TokenType.DO
+        return (
+            after is not None
+            and tokens[after].type == TokenType.DO
+            and not _is_assignment_target(tokens, after)
+        )
 
     @staticmethod
     def _advance_past_semicolon(tokens: list[Token], pos: int) -> int:
@@ -805,15 +813,20 @@ class PL1Parser:
         return pos
 
     @staticmethod
-    def _skip_preprocessor_proc(tokens: list[Token], pos: int) -> int:
+    def _skip_preprocessor_proc(
+        tokens: list[Token],
+        pos: int,
+        skipped_spans: list[tuple[int, int]] | None = None,
+    ) -> int:
         """Skip a preprocessor procedure from ``%NAME: PROC`` through its matching ``%END;``."""
+        start = pos
         pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
         depth = 1
         length = len(tokens)
         while pos < length and depth > 0:
             if tokens[pos].type == TokenType.PERCENT:
                 directive = tokens[pos].value.upper()
-                if directive == "%END":
+                if directive == "%END" and not _is_assignment_target(tokens, pos):
                     depth -= 1
                     pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
                     continue
@@ -824,10 +837,16 @@ class PL1Parser:
                     pos = PL1Parser._advance_past_semicolon(tokens, pos + 1)
                     continue
             pos += 1
+        if skipped_spans is not None:
+            skipped_spans.append((start, pos))
         return pos
 
     @staticmethod
-    def _skip_preprocessor_statement(tokens: list[Token], pos: int) -> int:
+    def _skip_preprocessor_statement(
+        tokens: list[Token],
+        pos: int,
+        skipped_spans: list[tuple[int, int]] | None = None,
+    ) -> int:
         """Return the position after the preprocessor statement at *pos*.
 
         For ``%IF cond %THEN <stmt>;`` and ``%ELSE <stmt>;``, stops right
@@ -844,7 +863,7 @@ class PL1Parser:
         if directive == "%IF":
             return PL1Parser._skip_preprocessor_if(tokens, pos + 1)
         if PL1Parser._is_preprocessor_proc(tokens, pos):
-            return PL1Parser._skip_preprocessor_proc(tokens, pos)
+            return PL1Parser._skip_preprocessor_proc(tokens, pos, skipped_spans)
         pos += 1
         length = len(tokens)
         while pos < length:
@@ -1055,6 +1074,32 @@ def _is_assignment_target(tokens: list[Token], pos: int) -> bool:
     if had_parens and tokens[pos].type == TokenType.IF:
         return not _has_top_level_then(tokens, nxt)
     return True
+
+
+def _merged_excluded_spans(
+    declare_spans: list[tuple[int, int]],
+    pp_proc_spans: list[tuple[int, int]] | None,
+) -> list[tuple[int, int]]:
+    """Return sorted, non-overlapping inclusive ``(start, end)`` token spans.
+
+    *declare_spans* are inclusive ``[start, end]`` intervals; *pp_proc_spans*
+    are half-open ``[start, end)`` intervals skipped for preprocessor
+    procedures.
+    """
+    raw = list(declare_spans)
+    if pp_proc_spans:
+        raw.extend((start, end - 1) for start, end in pp_proc_spans if end > start)
+    if not raw:
+        return []
+    raw.sort()
+    merged: list[tuple[int, int]] = [raw[0]]
+    for start, end in raw[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + 1:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 @dataclass
@@ -1390,6 +1435,7 @@ class _TokenWalk:
         # the token spans of DECLARE statements -- for function references.
         self.checkpoints: list[tuple[int, tuple[int, ...], list[NestingContext]]] = []
         self.declare_spans: list[tuple[int, int]] = []
+        self.pp_proc_spans: list[tuple[int, int]] = []
         self.checkpoint_depth = -1
         self.next_scope = 0
         # Label prefixes waiting for the statement they label: (pos, labels).
@@ -1551,7 +1597,9 @@ class _TokenWalk:
     def _preprocessor(self, tok: Token, i: int) -> int:
         """Handle a preprocessor ``%`` directive and return the next index."""
         directive = tok.value.upper()
-        nxt = self.parser._skip_preprocessor_statement(self.tokens, i)
+        nxt = self.parser._skip_preprocessor_statement(
+            self.tokens, i, self.pp_proc_spans
+        )
         if directive == "%IF":
             closed = self.last_closed_ifs
             self.last_closed_ifs = []

@@ -54,18 +54,22 @@ _SQL_HV_LIST = rf"({_SQL_HV_ITEM}(?:\s*,\s*{_SQL_HV_ITEM})*)"
 _SQL_INTO_VARS_RE = re.compile(r"\bINTO\s*" + _SQL_HV_LIST, re.IGNORECASE)
 # ``DECLARE C1 [ASENSITIVE|INSENSITIVE|SENSITIVE {STATIC|DYNAMIC}]
 # [NO SCROLL|SCROLL] CURSOR``: the sensitivity / scrollability words stand
-# between the name and CURSOR.
+# between the name and CURSOR. Accepts bare and Db2 delimited identifiers.
+_SQL_DELIMITED_IDENT = r'"(?:[^"]|"")+"'
+_SQL_CURSOR_IDENT = rf"(?:{_SQL_DELIMITED_IDENT}|[A-Za-z_][A-Za-z0-9_-]*)"
+_SQL_TABLE_IDENT = rf"(?:{_SQL_DELIMITED_IDENT}|[A-Za-z_][A-Za-z0-9_]*)"
 _SQL_DECLARE_CURSOR_RE = re.compile(
-    r"DECLARE\s+([A-Za-z_][A-Za-z0-9_-]*)\s+"
+    rf"DECLARE\s+({_SQL_CURSOR_IDENT})\s+"
     r"(?:(?:ASENSITIVE|INSENSITIVE|SENSITIVE|STATIC|DYNAMIC|NO|SCROLL)\s+)*"
     r"CURSOR\b",
     re.IGNORECASE,
 )
 # The table may be qualified (``DECLARE SCHEMA.TABLE TABLE`` -- every DCLGEN
-# member is), and the token-joined SQL text may carry spaces around the
-# period (``BANK. ACCOUNT``); the name is normalized to ``SCHEMA.TABLE``.
+# member is) and may use Db2 delimited identifiers (``"MY SCHEMA"."MY TABLE"``);
+# the token-joined SQL text may carry spaces around the period
+# (``BANK. ACCOUNT``), which is normalized outside quotes.
 _SQL_DECLARE_TABLE_RE = re.compile(
-    r"DECLARE\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)\s+TABLE\b",
+    rf"DECLARE\s+({_SQL_TABLE_IDENT}(?:\s*\.\s*{_SQL_TABLE_IDENT})*)\s+TABLE\b",
     re.IGNORECASE,
 )
 # Matches a single column definition: NAME  TYPE[(len[,scale])]  [NOT NULL]
@@ -1191,7 +1195,7 @@ class ExecSQLStatement(CobolStatement):
     def _extract_cursor_info(self, sql: str) -> None:
         """Extract cursor name if this is a cursor-related statement."""
         if self._sql_type == SQLStatementType.DECLARE_CURSOR:
-            match = _SQL_DECLARE_CURSOR_RE.search(sql)
+            match = _SQL_DECLARE_CURSOR_RE.match(sql.lstrip())
             if match:
                 self.cursor_name = match.group(1)
 
@@ -1475,9 +1479,11 @@ class DeclareTableStatement(ExecSQLStatement):
         self.columns = []
         super().set_sql_text(sql_text)
         # Extract table name
-        m = _SQL_DECLARE_TABLE_RE.search(sql_text)
+        m = _SQL_DECLARE_TABLE_RE.match(sql_text.lstrip())
         if m:
-            self.table_name = re.sub(r"\s*\.\s*", ".", m.group(1)).upper()
+            self.table_name = re.sub(
+                r'\s*\.\s*(?=(?:[^"]*"[^"]*")*[^"]*$)', ".", m.group(1)
+            ).upper()
             if self.table_name not in self.tables:
                 self.tables.append(self.table_name)
         # Parse columns
@@ -1617,7 +1623,7 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
             declare_stmt = DeclareCursorStatement(location)
             declare_stmt.set_sql_text(sql_text)
             # Extract cursor name
-            match = _SQL_DECLARE_CURSOR_RE.search(sql_text)
+            match = _SQL_DECLARE_CURSOR_RE.match(sql_text.lstrip())
             if match:
                 declare_stmt.cursor_name = match.group(1)
             # Extract SELECT statement

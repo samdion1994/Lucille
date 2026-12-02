@@ -697,20 +697,21 @@ class JobRun:
     def _run_step(self, name: str, step: Any) -> StepResult:
         program = launched_program(step)
         bindings, _ = self._bindings(name, step)
-        self._reset_recreated_datasets(step)
         stub = self.options.stubs.get(program)
         if stub is not None and stub.steps and f"{self.job_name}.{name}" in stub.steps:
             # A stub that names the step stands for it even when the
             # program is a utility the run emulates or has a source.
+            self._reset_recreated_datasets(step)
             result = self._run_stub(name, program, step, bindings, stub)
             self._apply_dispositions(step, result.status == "ran")
             return result
         if program in NOOP_PROGRAMS:
+            self._reset_recreated_datasets(step)
             self._apply_dispositions(step, True)
             return StepResult(name, program, "utility", "ran", rc=0)
         if program in IDCAMS_PROGRAMS:
             try:
-                result = self._run_idcams(name, program, bindings)
+                result = self._run_idcams(name, program, step, bindings)
             except UtilityGap as exc:
                 return StepResult(name, program, "utility", "gap", detail=str(exc))
             self._apply_dispositions(step, True)
@@ -722,6 +723,7 @@ class JobRun:
                 return StepResult(name, program, "utility", "gap", detail=str(exc))
             except SortTerminated as exc:
                 # Nothing is written to SORTOUT; later steps see RC 16.
+                self._reset_recreated_datasets(step)
                 self._apply_dispositions(step, True)
                 return StepResult(
                     name,
@@ -735,6 +737,7 @@ class JobRun:
             return result
         source = self.source_of(program)
         if source is None and stub is not None and not stub.steps:
+            self._reset_recreated_datasets(step)
             result = self._run_stub(name, program, step, bindings, stub)
             self._apply_dispositions(step, result.status == "ran")
             return result
@@ -746,6 +749,7 @@ class JobRun:
                 "gap",
                 detail=f"no source for program {program} in --src, and it is not a utility the run emulates",
             )
+        self._reset_recreated_datasets(step)
         result = self._run_cobol(name, program, source, step, bindings)
         self._apply_dispositions(step, result.status == "ran")
         return result
@@ -858,6 +862,7 @@ class JobRun:
             for dd in bindings[source_dd]
             if not dd.is_dummy
         }
+        self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
             target_dd,
@@ -903,10 +908,12 @@ class JobRun:
         return lines
 
     def _run_idcams(
-        self, name: str, program: str, bindings: dict[str, list[Any]]
+        self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
     ) -> StepResult:
+        lines = self._control_lines(name, bindings)
+        self._reset_recreated_datasets(step)
         catalog = _StepCatalog(self, name, bindings)
-        rc = Idcams(catalog).run(self._control_lines(name, bindings))
+        rc = Idcams(catalog).run(lines)
         return StepResult(
             name,
             program,

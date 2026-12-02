@@ -1831,6 +1831,19 @@ def _decided_evaluate_arm(
     return list(chosen)
 
 
+def _quoted_selector_text(raw: str) -> _Known:
+    """Decode a ``quoted=True`` EVALUATE selector value to ``("text", str)``.
+
+    ``EvaluateStatementParser`` strips quotes from non-blank string literals
+    (``WHEN 'A'`` -> ``"A"``, ``WHEN "'"`` -> ``"'"``, ``WHEN '""'`` -> ``'""'``)
+    but re-quotes blank literals in single quotes (``WHEN ' '`` -> ``"' '"``) so
+    they survive empty-token filtering.
+    """
+    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'" and not raw[1:-1].strip():
+        return ("text", raw[1:-1])
+    return ("text", raw)
+
+
 def _selector_matches(
     subject: str,
     selector: Any,
@@ -1863,7 +1876,7 @@ def _selector_matches(
         "quoted",
     }:
         right: _Known | None = (
-            ("text", str(selector["value"]))
+            _quoted_selector_text(str(selector["value"]))
             if selector.get("quoted")
             else _condition_operand(str(selector["value"]), index, env)
         )
@@ -1876,12 +1889,12 @@ def _selector_matches(
         "end_quoted",
     }:
         start: _Known | None = (
-            ("text", str(selector["start"]))
+            _quoted_selector_text(str(selector["start"]))
             if selector.get("start_quoted")
             else _condition_operand(str(selector["start"]), index, env)
         )
         end: _Known | None = (
-            ("text", str(selector["end"]))
+            _quoted_selector_text(str(selector["end"]))
             if selector.get("end_quoted")
             else _condition_operand(str(selector["end"]), index, env)
         )

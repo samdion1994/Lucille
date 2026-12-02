@@ -72,7 +72,7 @@ from ...layout.fields import (
     unresolved_odo_counters,
     value_clause_hex_bytes,
 )
-from .editing import edit_numeric, is_float_picture
+from .editing import EditOverflowError, edit_numeric, is_float_picture
 
 
 class RecordEncodingError(CopybookLayoutError):
@@ -653,12 +653,7 @@ def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
     if spec.category is FieldCategory.NUMERIC:
         return _encode_zoned(text, spec, opts)
     if spec.category is FieldCategory.NUMERIC_EDITED:
-        edited = edit_numeric(
-            spec.picture,
-            text,
-            decimal_point_is_comma=spec.decimal_point_is_comma,
-            currency_signs=spec.currency_signs,
-        )
+        edited = _edit_numeric_field(spec, text)
         if edited is not None and len(edited) == width:
             return _encode_text(edited, width, opts)
     if isinstance(text, LiteralCell):
@@ -672,6 +667,26 @@ def encode_field(spec: FieldSpec, text: str, opts: EncodingOptions) -> bytes:
             literal_cell_bytes(text, opts), width, opts, justified=justified
         )
     return _encode_text(text, width, opts, justified=justified)
+
+
+def _edit_numeric_field(spec: FieldSpec, text: str) -> str | None:
+    """Edit *text* for a numeric-edited *spec*, turning value overflow into
+    :class:`RecordEncodingError` while returning ``None`` for unsupported pictures."""
+    try:
+        return edit_numeric(
+            spec.picture,
+            text,
+            decimal_point_is_comma=spec.decimal_point_is_comma,
+            currency_signs=spec.currency_signs,
+            raise_on_overflow=True,
+        )
+    except EditOverflowError as exc:
+        shown = (text or "").strip()
+        if len(shown) > 40:
+            shown = shown[:37] + "..."
+        raise RecordEncodingError(
+            f"{spec.qualified_name}: value {shown} {exc}"
+        ) from exc
 
 
 def literal_cell_bytes(cell: LiteralCell, opts: EncodingOptions) -> bytes:

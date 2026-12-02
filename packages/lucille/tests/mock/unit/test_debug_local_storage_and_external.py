@@ -19,13 +19,15 @@ def test_null_data_pointer_is_unreadable_not_an_error() -> None:
     expr = "f_14"
     session = _FakeSession(
         {
-            f"-data-evaluate-expression (int)({expr}).attr->type": _done("33"),
-            f"-data-evaluate-expression (int)({expr}).attr->digits": _done("0"),
-            f"-data-evaluate-expression (int)({expr}).attr->scale": _done("0"),
-            f"-data-evaluate-expression (int)({expr}).attr->flags": _done("0"),
-            f"-data-evaluate-expression ({expr}).size": _done("5"),
-            f"-data-evaluate-expression (unsigned long long)({expr}).data": _done("0"),
-            f"-data-evaluate-expression {expr}": _done("{...}"),
+            f'-data-evaluate-expression "(int)({expr}).attr->type"': _done("33"),
+            f'-data-evaluate-expression "(int)({expr}).attr->digits"': _done("0"),
+            f'-data-evaluate-expression "(int)({expr}).attr->scale"': _done("0"),
+            f'-data-evaluate-expression "(int)({expr}).attr->flags"': _done("0"),
+            f'-data-evaluate-expression "({expr}).size"': _done("5"),
+            f'-data-evaluate-expression "(unsigned long long)({expr}).data"': _done(
+                "0"
+            ),
+            f'-data-evaluate-expression "{expr}"': _done("{...}"),
         }
     )
     value = read_variable(session, "LS-NAME", expr)
@@ -35,10 +37,10 @@ def test_null_data_pointer_is_unreadable_not_an_error() -> None:
 def test_external_pointer_shows_its_text() -> None:
     session = _FakeSession(
         {
-            "-data-evaluate-expression (int)(b_9).attr->type": ResultRecord(
+            '-data-evaluate-expression "(int)(b_9).attr->type"': ResultRecord(
                 "error", {"msg": "There is no member named attr."}
             ),
-            "-data-evaluate-expression b_9": _done('0x55555557c420 "ZZZZZ"'),
+            '-data-evaluate-expression "b_9"': _done('0x55555557c420 "ZZZZZ"'),
         }
     )
     value = read_variable(session, "WS-EXT", "b_9")

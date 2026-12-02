@@ -56,6 +56,48 @@ def find_suites(repo_root: Path) -> list[Path]:
     return found
 
 
+def _file_stamp(path: Path) -> list[int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return [info.st_mtime_ns, info.st_size]
+
+
+def _record_artifact_dir(
+    root: Path,
+    directory: Path,
+    checked: set[Path],
+    stamps: dict[str, list[int]],
+) -> None:
+    if directory in checked or not directory.is_dir():
+        return
+    checked.add(directory)
+    stamps[directory.relative_to(root).as_posix() + "/"] = []
+    for entry in sorted(directory.glob("*.json")):
+        if entry.is_file() and (stamp := _file_stamp(entry)) is not None:
+            stamps[entry.relative_to(root).as_posix()] = stamp
+
+
+def auxiliary_stamps(root: Path) -> dict[str, list[int]]:
+    """Snapshot of ``lucille.toml``, ``.cut`` suites, and mock artifact
+    directories/JSON files under *root* (relative path -> ``[mtime_ns, size]``,
+    or ``[]`` for an artifact directory's presence)."""
+    stamps: dict[str, list[int]] = {}
+    config = root / "lucille.toml"
+    if config.is_file() and (stamp := _file_stamp(config)) is not None:
+        stamps["lucille.toml"] = stamp
+    checked: set[Path] = set()
+    for directory in ARTIFACT_DIRS:
+        _record_artifact_dir(root, root / directory, checked, stamps)
+    for cut in find_suites(root):
+        if (stamp := _file_stamp(cut)) is not None:
+            stamps[cut.relative_to(root).as_posix()] = stamp
+        for directory in ARTIFACT_DIRS:
+            _record_artifact_dir(root, cut.parent / directory, checked, stamps)
+    return stamps
+
+
 def _json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text("utf-8"))

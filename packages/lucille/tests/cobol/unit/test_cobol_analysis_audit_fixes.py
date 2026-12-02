@@ -176,6 +176,7 @@ def test_bug04_value_tracker_reaching_move_not_across_if_else() -> None:
     calls = list(ast.find_all_by_type("CallStatement"))
     assert len(calls) == 1
     assert "PGM-INIT" in calls[0].possible_values
+    assert calls[0].get_metadata("site_values") is None
 
 
 # ---------------------------------------------------------------------------
@@ -269,6 +270,108 @@ def test_bug05_sql_no_sqlcode_check_false_negatives() -> None:
 """
     rep = SqlCicsAnalyzer().analyze(_parse(src_lit))
     assert any(v.kind == KIND_NO_SQLCODE_CHECK for v in rep.violations)
+
+    # 5e: Exhaustive IF/ELSE where every branch overwrites SQLCA prevents a
+    # later SQLCODE check from satisfying the pre-IF EXEC SQL.
+    src_exhaustive_overwrite = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLEXH.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 WS-X PIC X(4).
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       P1.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           IF WS-A = 1
+               EXEC SQL SELECT X INTO :WS-X FROM T1 END-EXEC
+           ELSE
+               EXEC SQL SELECT X INTO :WS-X FROM T2 END-EXEC
+           END-IF
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_exhaustive_overwrite))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # 5f: Non-exhaustive IF (no ELSE) preserves the non-overwriting path so the
+    # post-IF SQLCODE check still reaches the pre-IF EXEC SQL.
+    src_non_exhaustive = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLNOELSE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 WS-X PIC X(4).
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       P1.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           IF WS-A = 1
+               EXEC SQL SELECT X INTO :WS-X FROM T1 END-EXEC
+           END-IF
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_non_exhaustive))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # 5g: PERFORM into a paragraph that unconditionally GO TOs out never returns
+    # to the caller's post-PERFORM SQLCODE check.
+    src_perform_goto = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLPGO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM HELPER-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       HELPER-PARA.
+           GO TO DONE-PARA.
+       DONE-PARA.
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_perform_goto))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # 5h: PERFORM A THRU A-EXIT where A jumps to A-EXIT can return normally, so
+    # the caller's post-PERFORM SQLCODE check still satisfies the EXEC SQL.
+    src_perform_thru_exit = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLPEXIT.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM WORK-PARA THRU WORK-EXIT
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       WORK-PARA.
+           GO TO WORK-EXIT.
+       WORK-EXIT.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_perform_thru_exit))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
 
 
 # ---------------------------------------------------------------------------
@@ -384,9 +487,10 @@ def test_bug09_boundary_inventory_dli_parenthesized_operands() -> None:
        DATA DIVISION.
        WORKING-STORAGE SECTION.
        01 WS-IO PIC X(80).
+       01 WS-SEG PIC X(8).
        PROCEDURE DIVISION.
        P1.
-           EXEC DLI GU USING PCB(1) SEGMENT(CUST) INTO(WS-IO) END-EXEC
+           EXEC DLI GU USING PCB(1) SEGMENT((WS-SEG)) INTO(WS-IO) END-EXEC
            STOP RUN.
 """
     ast = _parse(src)
@@ -395,7 +499,57 @@ def test_bug09_boundary_inventory_dli_parenthesized_operands() -> None:
     dli = [b for b in report.boundaries if b.ref.category == "DLI"]
     assert len(dli) == 1
     assert "WS-IO" in dli[0].record_names
+    assert "WS-SEG" in dli[0].record_names
     assert dli[0].unresolved == []
+
+
+def test_bug09_boundary_inventory_dli_subscripted_positional_preserves_base_item() -> (
+    None
+):
+    # Subscripted positional reference IO-AREA(IDX) must not unwrap to IDX;
+    # when IO-AREA is an unresolvable OCCURS table, the unresolved caveat stays.
+    src_unresolvable = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DLISUB.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 IDX PIC 9(2) VALUE 1.
+       01 IO-TBL.
+          05 IO-AREA OCCURS 5 PIC X(80).
+       PROCEDURE DIVISION.
+       P1.
+           EXEC IMS GU IO-PCB IO-AREA(IDX) END-EXEC
+           STOP RUN.
+"""
+    ast = _parse(src_unresolvable)
+    index = ProgramLayoutIndex.build(ast)
+    report = BoundaryInventoryAnalyzer().analyze(ast, index)
+    dli = [b for b in report.boundaries if b.ref.category == "DLI"]
+    assert len(dli) == 1
+    assert "IDX" not in dli[0].record_names
+    assert dli[0].record_names == []
+    assert dli[0].unresolved != []
+
+    # When the base item IS resolvable (e.g. reference modification), preserve it.
+    src_resolvable = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DLISUB2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 IDX PIC 9(2) VALUE 1.
+       01 WS-IO PIC X(80).
+       PROCEDURE DIVISION.
+       P1.
+           EXEC IMS GU IO-PCB WS-IO(IDX) END-EXEC
+           STOP RUN.
+"""
+    ast2 = _parse(src_resolvable)
+    index2 = ProgramLayoutIndex.build(ast2)
+    report2 = BoundaryInventoryAnalyzer().analyze(ast2, index2)
+    dli2 = [b for b in report2.boundaries if b.ref.category == "DLI"]
+    assert len(dli2) == 1
+    assert dli2[0].record_names == ["WS-IO"]
+    assert dli2[0].unresolved == []
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +808,73 @@ def test_bug17_const_fold_evaluate_quoted_when_selector() -> None:
     index = ProgramLayoutIndex.build(ast)
     res = ConstantFolder().fold(ast, index, seed_values={})
     assert res.known.get("WS-OUT") == "10"
+
+
+def test_bug17_const_fold_evaluate_blank_and_literal_quote_selectors() -> None:
+    # Blank literal WHEN ' ' arrives from EvaluateStatementParser with
+    # value="' '" and quoted=True; must match SPACES rather than falling
+    # through to WHEN OTHER.
+    src_blank = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CFBLANK.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-CODE PIC X(2).
+       01 WS-OUT PIC 9(2) VALUE 0.
+       PROCEDURE DIVISION.
+       P1.
+           MOVE ' ' TO WS-CODE
+           EVALUATE WS-CODE
+               WHEN ' '
+                   MOVE 10 TO WS-OUT
+               WHEN OTHER
+                   MOVE 20 TO WS-OUT
+           END-EVALUATE
+           DISPLAY WS-OUT
+           STOP RUN.
+"""
+    ast_blank = _parse(src_blank)
+    res_blank = ConstantFolder().fold(
+        ast_blank, ProgramLayoutIndex.build(ast_blank), seed_values={}
+    )
+    assert res_blank.known.get("WS-OUT") == "10"
+
+    # Literal quote characters in WHEN "'" and WHEN '""' must stay literal
+    # data (not be unquoted into empty string).
+    src_quotes = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CFQUOTE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-Q1 PIC X.
+       01 WS-Q2 PIC X(2).
+       01 WS-OUT1 PIC 9(2) VALUE 0.
+       01 WS-OUT2 PIC 9(2) VALUE 0.
+       PROCEDURE DIVISION.
+       P1.
+           MOVE "'" TO WS-Q1
+           EVALUATE WS-Q1
+               WHEN "'"
+                   MOVE 11 TO WS-OUT1
+               WHEN OTHER
+                   MOVE 99 TO WS-OUT1
+           END-EVALUATE
+           MOVE '""' TO WS-Q2
+           EVALUATE WS-Q2
+               WHEN '""'
+                   MOVE 22 TO WS-OUT2
+               WHEN OTHER
+                   MOVE 99 TO WS-OUT2
+           END-EVALUATE
+           DISPLAY WS-OUT1 WS-OUT2
+           STOP RUN.
+"""
+    ast_quotes = _parse(src_quotes)
+    res_quotes = ConstantFolder().fold(
+        ast_quotes, ProgramLayoutIndex.build(ast_quotes), seed_values={}
+    )
+    assert res_quotes.known.get("WS-OUT1") == "11"
+    assert res_quotes.known.get("WS-OUT2") == "22"
 
 
 # ---------------------------------------------------------------------------

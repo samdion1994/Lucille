@@ -146,6 +146,8 @@ def _parse_cond(text: str) -> tuple[list[str], str | None]:
     inner = text[1:-1].strip()
     if inner in ("EVEN", "ONLY"):
         return [], inner
+    if _COND_TEST_RE.match(text):
+        return [text], None
     items = _split_top_level_commas(inner)
     is_list = any(item.startswith("(") or item in ("EVEN", "ONLY") for item in items)
     if not is_list:

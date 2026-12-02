@@ -209,13 +209,15 @@ def _host_name(reference: str) -> str:
     return " OF ".join(reversed(parts))
 
 
-_SQL_LITERAL_RE = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"")
+_SQL_LITERAL_OR_COMMENT_RE = re.compile(
+    r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|--[^\r\n]*"
+)
 
 
 def sql_host_variables(statement_text: str) -> list[str]:
     """Host variables an EXEC SQL statement sends, in order, without
     duplicates; those in an INTO list are left out."""
-    unquoted = _SQL_LITERAL_RE.sub(" ", statement_text)
+    unquoted = _SQL_LITERAL_OR_COMMENT_RE.sub(" ", statement_text)
     sent = _INTO_LIST_RE.sub(" ", unquoted)
     names: list[str] = []
     for match in _HOST_VAR_RE.finditer(sent):

@@ -563,3 +563,28 @@ def test_exit_code_is_read_as_gdb_octal(raw, expected):
     event = _stop_event_from_payload({"reason": "exited", "exit-code": raw})
     assert event.reason == "exited"
     assert event.exit_code == expected
+
+
+def test_evaluate_mi_quotes_and_escapes_expressions():
+    from lucille.mock.debug.gdb_session import evaluate
+
+    sent: list[str] = []
+
+    class _FakeSession:
+        def send(self, command: str) -> list[ResultRecord]:
+            sent.append(command)
+            return [ResultRecord("done", {"value": "42"})]
+
+    assert (
+        evaluate(
+            _FakeSession(),  # type: ignore[arg-type]
+            "(unsigned long long)frame_stack[1].return_address_ptr",
+        )
+        == "42"
+    )
+    assert sent[-1] == (
+        '-data-evaluate-expression "(unsigned long long)frame_stack[1].return_address_ptr"'
+    )
+
+    assert evaluate(_FakeSession(), r"foo\"bar\baz") == "42"  # type: ignore[arg-type]
+    assert sent[-1] == r'-data-evaluate-expression "foo\\\"bar\\baz"'

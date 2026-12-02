@@ -1567,6 +1567,52 @@ def apply_replacing_clauses(
     return "".join(out)
 
 
+_COLON_TAG_RE = re.compile(r":[A-Za-z0-9_-]+:")
+
+
+def _expand_word_left(text: str, pos: int, word_start: int) -> int:
+    """Walk *word_start* left across word characters and ``:TAG:`` segments,
+    stopping at standalone ``:`` separators (reference modification / host vars)."""
+    while word_start > pos:
+        ch = text[word_start - 1]
+        if _is_word_char(ch):
+            word_start -= 1
+        elif ch == ":":
+            tag_start = word_start - 2
+            while tag_start >= pos and _is_word_char(text[tag_start]):
+                tag_start -= 1
+            if (
+                tag_start >= pos
+                and tag_start < word_start - 2
+                and text[tag_start] == ":"
+            ):
+                word_start = tag_start
+            else:
+                break
+        else:
+            break
+    return word_start
+
+
+def _expand_word_right(text: str, word_end: int) -> int:
+    """Walk *word_end* right across word characters and ``:TAG:`` segments,
+    stopping at standalone ``:`` separators."""
+    length = len(text)
+    while word_end < length:
+        ch = text[word_end]
+        if _is_word_char(ch):
+            word_end += 1
+        elif ch == ":":
+            tag = _COLON_TAG_RE.match(text, word_end)
+            if tag is not None:
+                word_end = tag.end()
+            else:
+                break
+        else:
+            break
+    return word_end
+
+
 def _resolve_partial_clause(
     text: str,
     pos: int,
@@ -1577,11 +1623,14 @@ def _resolve_partial_clause(
     """Select the first LEADING/TRAILING clause that matches the full word
     containing ``text[start:word_end]`` at its true leading/trailing edge."""
     word_start = start
+    if word_start > pos and text[word_start - 1] == ":":
+        enclosing = _COLON_TAG_RE.match(text, word_start - 1)
+        if enclosing is not None and enclosing.end() >= word_end:
+            word_start = enclosing.start()
+            word_end = enclosing.end()
     # Never reach back into text an earlier replacement emitted.
-    while word_start > pos and _is_word_char(text[word_start - 1]):
-        word_start -= 1
-    while word_end < len(text) and _is_word_char(text[word_end]):
-        word_end += 1
+    word_start = _expand_word_left(text, pos, word_start)
+    word_end = _expand_word_right(text, word_end)
     for partial_name, mode, pattern in partial_clauses:
         if mode == "LEADING":
             hit = pattern.match(text, word_start, word_end)

@@ -97,12 +97,15 @@ def _verify_safe_dir(path: Path) -> None:
 
 
 def _ensure_staging_root() -> None:
-    existed = STAGING_ROOT.exists() or STAGING_ROOT.is_symlink()
-    if not existed:
-        STAGING_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if hasattr(os, "chmod"):
-            os.chmod(STAGING_ROOT, 0o700)
+    created = False
+    try:
+        STAGING_ROOT.mkdir(parents=True, exist_ok=False, mode=0o700)
+        created = True
+    except FileExistsError:
+        pass
     _verify_safe_dir(STAGING_ROOT)
+    if created and hasattr(os, "chmod"):
+        os.chmod(STAGING_ROOT, 0o700)
 
 
 def manifest_path(staged: Path) -> Path:

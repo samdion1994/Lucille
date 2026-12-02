@@ -87,8 +87,13 @@ class CopybookFiles:
         self._order_keys: dict[tuple[str, ...], list[str]] = {}
         self._index: dict[str, set[str]] = {}
         for directory in self.dirs:
+            anchor = Path(directory)
             for sub in [directory, *_subdirs(directory)]:
+                if not is_within_directory(Path(sub), anchor):
+                    continue
                 for path in _files_in(sub):
+                    if not is_within_directory(Path(path), anchor):
+                        continue
                     for name in _names(path):
                         self._index.setdefault(name, set()).add(file_key(path))
 
