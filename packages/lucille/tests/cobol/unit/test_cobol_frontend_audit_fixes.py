@@ -496,6 +496,83 @@ def test_bug7_declared_template_condition_operator_split_before_lparen() -> None
     assert values[if3 : if3 + 8] == ["IF", "(", "A", ")", "NOT", "(", "B", ")"]
 
 
+def test_bug7_declared_template_operand_vs_condition_position() -> None:
+    source = (
+        _PROGRAM_HEADER
+        + "       01  (A)AND(B) PIC X(4).\n"
+        + "       01  (A)OR(B)  PIC X(4).\n"
+        + "       01  WS-X      PIC X(4).\n"
+        + "       01  A         PIC 9.\n"
+        + "       01  B         PIC 9.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "       MAIN-PARA.\n"
+        + "           MOVE (A)AND(B) TO WS-X\n"
+        + "           IF (A)AND(B)\n"
+        + "               MOVE (A)AND(B) TO WS-X\n"
+        + "           END-IF\n"
+        + "           EVALUATE TRUE\n"
+        + "               WHEN (A)OR(B)\n"
+        + "                   DISPLAY (A)OR(B)\n"
+        + "           END-EVALUATE\n"
+        + "           PERFORM UNTIL (A)AND(B)\n"
+        + "               DISPLAY (A)AND(B)\n"
+        + "           END-PERFORM\n"
+        + "           STOP RUN.\n"
+    )
+    tokens = [
+        t
+        for t in CobolLexer(source, free_form=False).tokenize()
+        if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    values = [t.value for t in tokens]
+
+    # Operand position: MOVE merges declared (A)AND(B) into one IDENTIFIER
+    move1 = values.index("MOVE")
+    assert values[move1 : move1 + 4] == ["MOVE", "(A)AND(B)", "TO", "WS-X"]
+    assert tokens[move1 + 1].type == TokenType.IDENTIFIER
+
+    # Condition position: IF keeps AND split even though (A)AND(B) is declared
+    if_idx = values.index("IF")
+    assert values[if_idx : if_idx + 8] == ["IF", "(", "A", ")", "AND", "(", "B", ")"]
+
+    # Statement inside IF body exits condition: MOVE merges (A)AND(B) again
+    move2 = values.index("MOVE", if_idx)
+    assert values[move2 : move2 + 4] == ["MOVE", "(A)AND(B)", "TO", "WS-X"]
+    assert tokens[move2 + 1].type == TokenType.IDENTIFIER
+
+    # WHEN condition splits (A)OR(B), while DISPLAY operand merges it
+    when_idx = values.index("WHEN")
+    assert values[when_idx : when_idx + 8] == [
+        "WHEN",
+        "(",
+        "A",
+        ")",
+        "OR",
+        "(",
+        "B",
+        ")",
+    ]
+    disp1 = values.index("DISPLAY", when_idx)
+    assert values[disp1 : disp1 + 2] == ["DISPLAY", "(A)OR(B)"]
+    assert tokens[disp1 + 1].type == TokenType.IDENTIFIER
+
+    # UNTIL condition splits (A)AND(B), while DISPLAY operand merges it
+    until_idx = values.index("UNTIL")
+    assert values[until_idx : until_idx + 8] == [
+        "UNTIL",
+        "(",
+        "A",
+        ")",
+        "AND",
+        "(",
+        "B",
+        ")",
+    ]
+    disp2 = values.index("DISPLAY", until_idx)
+    assert values[disp2 : disp2 + 2] == ["DISPLAY", "(A)AND(B)"]
+    assert tokens[disp2 + 1].type == TokenType.IDENTIFIER
+
+
 def test_bug7_scan_template_run_end_skips_declared_lookup_for_non_breaking_pairs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1138,6 +1215,64 @@ def test_bug17_declare_table_nullability_masks_quotes_and_comments() -> None:
     assert by_name["COL5"].nullable is True
     assert by_name["COL6"].nullable is False
     assert by_name["COL7"].nullable is False
+
+
+def test_bug17_where_current_of_ignores_string_literals_and_preserves_delimited_cursor() -> (
+    None
+):
+    loc = SourceLocation(1, 1)
+
+    lit_update = parse_exec_sql("UPDATE T SET MSG = 'WHERE CURRENT OF C1'", loc)
+    assert lit_update.sql_type == SQLStatementType.UPDATE
+    assert lit_update.cursor_name is None
+
+    escaped_lit = parse_exec_sql("UPDATE T SET MSG = 'IT''S WHERE CURRENT OF C1'", loc)
+    assert escaped_lit.cursor_name is None
+
+    lit_delete = parse_exec_sql("DELETE FROM T WHERE MSG = 'WHERE CURRENT OF C1'", loc)
+    assert lit_delete.sql_type == SQLStatementType.DELETE
+    assert lit_delete.cursor_name is None
+
+    delimited_tbl = parse_exec_sql('UPDATE "WHERE CURRENT OF C1" SET X = 1', loc)
+    assert delimited_tbl.cursor_name is None
+
+    delimited_cur = parse_exec_sql(
+        'UPDATE T SET X = 1 WHERE CURRENT OF "MY CURSOR"', loc
+    )
+    assert delimited_cur.cursor_name == '"MY CURSOR"'
+
+    both = parse_exec_sql(
+        "UPDATE T SET MSG = 'WHERE CURRENT OF C1' "
+        'WHERE /* WHERE CURRENT OF C2 */ CURRENT OF "MY CURSOR"',
+        loc,
+    )
+    assert both.cursor_name == '"MY CURSOR"'
+
+
+def test_bug17_declare_table_columns_strip_leading_and_inline_comments() -> None:
+    loc = SourceLocation(1, 1)
+    sql = (
+        "DECLARE T TABLE (\n"
+        "  /* id col */ ID INTEGER NOT NULL,\n"
+        "  -- name col\n"
+        "  NAME CHAR(10),\n"
+        "  /* amount */ AMT /* inline */ DECIMAL(9, 2),\n"
+        "  NOTE CHAR(20) WITH DEFAULT '/* keep */, -- literal'\n"
+        ")"
+    )
+    stmt = parse_exec_sql(sql, loc)
+    assert isinstance(stmt, DeclareTableStatement)
+    by_name = {c.name: c for c in stmt.columns}
+    assert list(by_name) == ["ID", "NAME", "AMT", "NOTE"]
+    assert by_name["ID"].db2_type == "INTEGER"
+    assert by_name["ID"].nullable is False
+    assert by_name["NAME"].db2_type == "CHAR"
+    assert by_name["NAME"].length == 10
+    assert by_name["AMT"].db2_type == "DECIMAL"
+    assert by_name["AMT"].precision == 9
+    assert by_name["AMT"].scale == 2
+    assert by_name["NOTE"].db2_type == "CHAR"
+    assert by_name["NOTE"].length == 20
 
 
 # ---------------------------------------------------------------------------

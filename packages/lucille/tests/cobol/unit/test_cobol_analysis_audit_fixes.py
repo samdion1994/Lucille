@@ -630,6 +630,220 @@ def test_bug05_evaluate_exhaustive_vs_non_exhaustive_sqlca_overwrite() -> None:
     assert no_checks == []
 
 
+def test_bug05_nested_contained_perform_in_range_goto_returns_normally() -> None:
+    # Outer PERFORM A THRU D visits C (via A -> GO TO C -> D) and then D
+    # invokes nested PERFORM B THRU C where B jumps forward to C. Outer
+    # invocation's visit to C must NOT make the nested in-range GO TO C appear
+    # non-returning, so MAIN-PARA's post-PERFORM SQLCODE check is still reached.
+    src_nested_after_visit = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLNESTP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU D-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       A-PARA.
+           GO TO C-PARA.
+       B-PARA.
+           GO TO C-PARA.
+       C-PARA.
+           CONTINUE.
+       D-PARA.
+           PERFORM B-PARA THRU C-PARA.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_nested_after_visit))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # Outer PERFORM A THRU D where A invokes PERFORM B THRU C (B -> GO TO C)
+    # must allow the nested range to return at C and then proceed through
+    # A THRU D cleanly.
+    src_nested_before_visit = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLNEST2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU D-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       A-PARA.
+           PERFORM B-PARA THRU C-PARA.
+       B-PARA.
+           GO TO C-PARA.
+       C-PARA.
+           EXIT.
+       D-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_nested_before_visit))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # A cycle within the nested PERFORM invocation itself (B -> GO TO B) must
+    # still be detected as non-returning so post-PERFORM SQLCODE is not credited.
+    src_nested_cycle = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLNESTC.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU D-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       A-PARA.
+           PERFORM B-PARA THRU C-PARA.
+       B-PARA.
+           GO TO B-PARA.
+       C-PARA.
+           EXIT.
+       D-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_nested_cycle))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+
+def test_bug05_exhaustive_branch_all_unconditional_transfers_block_post_branch_check() -> (
+    None
+):
+    # Exhaustive IF/ELSE where every arm transfers via GO TO: post-END-IF
+    # SQLCODE check is unreachable and must NOT be credited.
+    src_if_all_goto = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLIFGO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           IF WS-A = 1
+               GO TO DONE-1
+           ELSE
+               GO TO DONE-2
+           END-IF
+           IF SQLCODE NOT = 0
+               DISPLAY 'UNREACHABLE'
+           END-IF
+           STOP RUN.
+       DONE-1.
+           STOP RUN.
+       DONE-2.
+           GOBACK.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_if_all_goto))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # Exhaustive EVALUATE ... WHEN OTHER where every arm transfers unconditionally
+    # (GO TO / STOP RUN / GOBACK): post-END-EVALUATE SQLCODE check is unreachable.
+    src_eval_all_transfer = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLEVGO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           EVALUATE WS-A
+               WHEN 1
+                   GO TO DONE-1
+               WHEN 2
+                   STOP RUN
+               WHEN OTHER
+                   GOBACK
+           END-EVALUATE
+           IF SQLCODE NOT = 0
+               DISPLAY 'UNREACHABLE'
+           END-IF
+           STOP RUN.
+       DONE-1.
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_eval_all_transfer))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # Exhaustive IF/ELSE where one arm can fall through: post-END-IF SQLCODE
+    # check IS reachable and satisfies the EXEC SQL.
+    src_if_partial_goto = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLIFPG.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           IF WS-A = 1
+               GO TO DONE-1
+           ELSE
+               CONTINUE
+           END-IF
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       DONE-1.
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_if_partial_goto))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # Non-exhaustive EVALUATE (no WHEN OTHER) where all written arms GO TO:
+    # unmatched path falls through to the post-END-EVALUATE SQLCODE check.
+    src_eval_non_exhaustive_goto = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLEVNX.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           EVALUATE WS-A
+               WHEN 1
+                   GO TO DONE-1
+               WHEN 2
+                   STOP RUN
+           END-EVALUATE
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       DONE-1.
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_eval_non_exhaustive_goto))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+
 # ---------------------------------------------------------------------------
 # Bug 6: sql_cics_lint.py _build_blocks leading unnamed section paragraph
 # ---------------------------------------------------------------------------

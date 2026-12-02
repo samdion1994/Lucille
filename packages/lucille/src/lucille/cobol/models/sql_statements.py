@@ -347,10 +347,48 @@ def _match_declare_cursor(sql: str) -> tuple[str, int] | None:
     return sql[match.start(1) : match.end(1)], match.end()
 
 
+def _mask_sql_for_cursor_search(sql: str) -> str:
+    """Mask SQL comments, single-quoted string literals, and delimited
+    identifier interiors while preserving character offsets.
+
+    Comments become spaces, single-quoted literals (``'...'`` with ``''``)
+    become NUL placeholders so keywords inside them never match, and
+    double-quoted delimited identifiers keep their outer quotes with NUL
+    interiors so ``"MY CURSOR"`` still matches cursor patterns while
+    ``"WHERE CURRENT OF C1"`` never matches clause keywords.
+    """
+    if not any(tok in sql for tok in ("--", "/*", "'", '"')):
+        return sql
+    out = list(sql)
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            end = _consume_quoted_sql(sql, i)
+            out[i:end] = ["\x00"] * (end - i)
+            i = end
+            continue
+        if ch == '"':
+            end = _consume_quoted_sql(sql, i)
+            inner_end = end - 1 if end > i + 1 and sql[end - 1] == '"' else end
+            out[i + 1 : inner_end] = ["\x00"] * max(0, inner_end - i - 1)
+            i = end
+            continue
+        comment_end = _skip_sql_comment(sql, i)
+        if comment_end is not None:
+            out[i:comment_end] = [" "] * (comment_end - i)
+            i = comment_end
+            continue
+        i += 1
+    return "".join(out)
+
+
 def _match_cursor_operand(pattern: re.Pattern[str], sql: str) -> str | None:
-    """Search comment-masked *sql* with *pattern* and slice group(1) from
+    """Search *sql* with comments, single-quoted literals, and delimited
+    identifier interiors masked (preserving offsets) and slice group(1) from
     original *sql* so delimited cursor names preserve exact spelling."""
-    masked = _mask_sql_comments_preserve_offsets(sql)
+    masked = _mask_sql_for_cursor_search(sql)
     match = pattern.search(masked)
     return sql[match.start(1) : match.end(1)] if match else None
 
@@ -1458,31 +1496,40 @@ class DeclareCursorStatement(ExecSQLStatement):
 
 def _split_sql_columns(col_block: str) -> list[str]:
     """Split a DECLARE TABLE column block on top-level commas, respecting
-    nested parentheses (e.g. ``DECIMAL(10, 2)``), quoted literals
-    (e.g. ``DEFAULT 'A, B'``), and SQL comments."""
+    nested parentheses (e.g. ``DECIMAL(10, 2)``), quoted literals/identifiers
+    (e.g. ``DEFAULT 'A, B'``), and SQL comments (replaced by whitespace)."""
     col_defs: list[str] = []
+    buf: list[str] = []
     depth = 0
-    start = 0
     i = 0
     n = len(col_block)
     while i < n:
         ch = col_block[i]
         if ch in ("'", '"'):
-            i = _consume_quoted_sql(col_block, i)
+            end = _consume_quoted_sql(col_block, i)
+            buf.append(col_block[i:end])
+            i = end
             continue
         comment_end = _skip_sql_comment(col_block, i)
         if comment_end is not None:
+            buf.append(" ")
             i = comment_end
             continue
         if ch == "(":
             depth += 1
+            buf.append(ch)
         elif ch == ")":
             depth -= 1
+            buf.append(ch)
         elif ch == "," and depth == 0:
-            col_defs.append(col_block[start:i].strip())
-            start = i + 1
+            frag = "".join(buf).strip()
+            if frag:
+                col_defs.append(frag)
+            buf.clear()
+        else:
+            buf.append(ch)
         i += 1
-    tail = col_block[start:].strip()
+    tail = "".join(buf).strip()
     if tail:
         col_defs.append(tail)
     return col_defs

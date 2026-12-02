@@ -52,7 +52,6 @@ from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     Idcams,
     VsamCluster,
-    validate_commands,
 )
 from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
 from lucille.mock.jobstream.utilities import (
@@ -742,10 +741,7 @@ class JobRun:
         if stub is not None and stub.steps and f"{self.job_name}.{name}" in stub.steps:
             # A stub that names the step stands for it even when the
             # program is a utility the run emulates or has a source.
-            self._reset_recreated_datasets(step)
-            result = self._run_stub(name, program, step, bindings, stub)
-            self._apply_dispositions(step, result.status == "ran")
-            return result
+            return self._execute_stub(name, program, step, bindings, stub)
         if program in NOOP_PROGRAMS:
             self._reset_recreated_datasets(step, allocate_empty=True)
             self._apply_dispositions(step, True)
@@ -778,10 +774,7 @@ class JobRun:
             return result
         source = self.source_of(program)
         if source is None and stub is not None and not stub.steps:
-            self._reset_recreated_datasets(step)
-            result = self._run_stub(name, program, step, bindings, stub)
-            self._apply_dispositions(step, result.status == "ran")
-            return result
+            return self._execute_stub(name, program, step, bindings, stub)
         if source is None:
             return StepResult(
                 name,
@@ -966,18 +959,21 @@ class JobRun:
         self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
     ) -> StepResult:
         lines = self._control_lines(name, bindings)
-        validate_commands(lines)
         snapshot = _CatalogSnapshot(self, name)
+        restored_ok = True
         try:
             snapshot.backup_recreated(step)
             self._reset_recreated_datasets(step)
             catalog = _StepCatalog(self, name, bindings, on_mutate=snapshot.backup_key)
             rc = Idcams(catalog).run(lines)
-        except UtilityGap:
+        except BaseException:
+            restored_ok = False
             snapshot.restore()
+            restored_ok = True
             raise
         finally:
-            snapshot.cleanup()
+            if restored_ok:
+                snapshot.cleanup()
         return StepResult(
             name,
             program,
@@ -988,6 +984,54 @@ class JobRun:
             writes=sorted(catalog.writes),
         )
 
+    def _execute_stub(
+        self,
+        name: str,
+        program: str,
+        step: Any,
+        bindings: dict[str, list[Any]],
+        stub: StubSpec,
+    ) -> StepResult:
+        snapshot = _CatalogSnapshot(self, name)
+        restored_ok = True
+        try:
+            snapshot.backup_recreated(step)
+            self._reset_recreated_datasets(step)
+            result = self._run_stub(
+                name, program, step, bindings, stub, on_mutate=snapshot.backup_key
+            )
+        except BaseException:
+            restored_ok = False
+            snapshot.restore()
+            restored_ok = True
+            raise
+        else:
+            if result.status == "gap":
+                restored_ok = False
+                snapshot.restore()
+                restored_ok = True
+        finally:
+            if restored_ok:
+                snapshot.cleanup()
+        if result.status != "gap":
+            self._apply_dispositions(step, result.status == "ran")
+        return result
+
+    def _backup_output_target(
+        self,
+        on_mutate: Callable[[str], None] | None,
+        step_name: str,
+        ddname: str,
+        cards: list[Any],
+    ) -> None:
+        if on_mutate is None or not cards or cards[0].is_dummy:
+            return
+        dd = cards[0]
+        if dd.sysout is not None:
+            on_mutate(f"SYSOUT.{step_name}.{ddname}")
+        elif dd.dataset:
+            on_mutate(self.base_of(dataset_key(dd.dataset)))
+
     def _run_stub(
         self,
         name: str,
@@ -995,6 +1039,8 @@ class JobRun:
         step: Any,
         bindings: dict[str, list[Any]],
         stub: StubSpec,
+        *,
+        on_mutate: Callable[[str], None] | None = None,
     ) -> StepResult:
         """A program with no source, standing in as `stub` says."""
         result = StepResult(
@@ -1062,6 +1108,7 @@ class JobRun:
                     "gap",
                     detail=f"stub {program}: {ddname} = {action!r} (use copy DD, empty or file PATH)",
                 )
+            self._backup_output_target(on_mutate, name, ddname, cards)
             written = self._write_output(name, ddname, cards, data)
             if written:
                 result.writes.append(written)
@@ -1525,16 +1572,16 @@ CARRY_LAYOUTS = ".lucille-mock-layouts.json"
 
 
 class _CatalogSnapshot:
-    """Transactional snapshot of `JobRun` catalog state for an IDCAMS step.
+    """Transactional snapshot of `JobRun` catalog state for a mutating step.
 
     Backs up files before mutation or reset and restores all pre-step dataset
-    bytes and metadata if IDCAMS execution raises `UtilityGap`.
+    bytes and metadata if execution fails or returns a gap.
     """
 
     def __init__(self, run: JobRun, step_name: str) -> None:
         self._run = run
         self._backup_dir = Path(
-            tempfile.mkdtemp(prefix=f"idcams-backup-{_safe(step_name)}-", dir=run.work)
+            tempfile.mkdtemp(prefix=f"step-backup-{_safe(step_name)}-", dir=run.work)
         )
         self._datasets = dict(run.datasets)
         self._written = dict(run.written)

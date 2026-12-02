@@ -719,7 +719,7 @@ def test_proc_symbolic_include_uses_caller_set_and_source_order_local_sets() -> 
     assert exp2.includes == ["FIRST", "SECOND"]
     assert exp2.warnings == []
 
-    # Case 3: EXEC override > PROC default > caller SET before a later local SET.
+    # Case 3: EXEC override > PROC default > local SET > caller SET.
     proc_prec = (
         "//P3       PROC MEM=FROMPROC\n"
         "//PS1      EXEC PGM=IEFBR14\n"
@@ -743,9 +743,43 @@ def test_proc_symbolic_include_uses_caller_set_and_source_order_local_sets() -> 
     c1, c2 = exp3.steps
     assert isinstance(c1, Step)
     assert isinstance(c2, Step)
-    assert [dd.name for dd in c1.dd_statements] == ["DP", "D2"]
-    assert [dd.name for dd in c2.dd_statements] == ["DE", "D2"]
+    assert [dd.name for dd in c1.dd_statements] == ["DP", "DP"]
+    assert [dd.name for dd in c2.dd_statements] == ["DE", "DE"]
     assert exp3.warnings == []
+
+    # Case 4: Cache separation between caller SET vs EXEC override with same value,
+    # and missing-member warning reports locked value rather than shadowed local SET.
+    job4 = parse_jcl(
+        "//JOB4     JOB CLASS=A\n"
+        "//         SET MEM=FIRST\n"
+        "//C1       EXEC P1\n"
+        "//C2       EXEC P1,MEM=FIRST\n",
+        enable_external_procs=False,
+    )
+    exp4 = explode_job(
+        job4,
+        proc_loader=DictProcedureLoader({"P1": proc_caller_then_local}),
+        include_loader=DictMemberLoader(members),
+    )
+    s4_1, s4_2 = exp4.steps
+    assert isinstance(s4_1, Step)
+    assert isinstance(s4_2, Step)
+    assert [dd.name for dd in s4_1.dd_statements] == ["D1", "D2"]
+    assert [dd.name for dd in s4_2.dd_statements] == ["D1", "D1"]
+    assert exp4.warnings == []
+
+    exp5 = explode_job(
+        parse_jcl(
+            "//JOB5     JOB CLASS=A\n//C1       EXEC P3,MEM=NOEXIST\n",
+            enable_external_procs=False,
+        ),
+        proc_loader=DictProcedureLoader({"P3": proc_prec}),
+        include_loader=DictMemberLoader(members),
+    )
+    assert exp5.warnings == [
+        "INCLUDE member NOEXIST in PROC P3 not found; "
+        "its statements are missing from the exploded job"
+    ]
 
 
 def test_missing_include_warning_ignores_dd_data_instream_payloads() -> None:

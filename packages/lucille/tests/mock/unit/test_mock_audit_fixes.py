@@ -25,7 +25,13 @@ from lucille.mock.engine.checks import run_static_checks
 from lucille.mock.engine.csv_rows import resolve_csv_rows
 from lucille.mock.jobstream.conditions import ConditionError, cond_bypasses, step_runs
 from lucille.mock.jobstream.idcams import Idcams
-from lucille.mock.jobstream.runner import JobOptions, JobRun, _StepCatalog
+from lucille.mock.jobstream.runner import (
+    JobOptions,
+    JobRun,
+    StubSpec,
+    _CatalogSnapshot,
+    _StepCatalog,
+)
 from lucille.mock.jobstream.utilities import (
     SortTerminated,
     control_statements,
@@ -1823,3 +1829,267 @@ def test_idcams_execution_gap_restores_prior_temp_metadata_and_deleted_markers(
     assert run.records_of("&&TMP") == [b"NEW-ROW1  ", b"NEW-ROW2  "]
     assert run.lrecls["&&TMP"] == 10
     assert run.layouts["&&TMP"] is False
+
+
+def test_idcams_set_maxcc_16_flushes_following_unsupported_commands(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run._write_output(
+        "S0",
+        "TARGET",
+        [_make_dd("TARGET", "TARGET.DS", "(NEW,CATLG)")],
+        b"GONE\n",
+    )
+    run._write_output(
+        "S0",
+        "KEEP",
+        [_make_dd("KEEP", "KEEP.DS", "(NEW,CATLG)")],
+        b"KEEP\n",
+    )
+
+    step = SimpleNamespace(
+        program="IDCAMS",
+        dd_statements=[
+            _make_dd(
+                "SYSIN",
+                instream_lines=[
+                    "  DELETE TARGET.DS",
+                    "  SET MAXCC = 16",
+                    "  ALTER KEEP.DS NEWNAME(RENAMED.DS)",
+                    "  DELETE (UNBALANCED",
+                ],
+            )
+        ],
+    )
+    result = run._run_step("SIDC", step)
+    assert result.status == "ran"
+    assert result.rc == 16
+    assert not run.live("TARGET.DS")
+    assert run.live("KEEP.DS")
+    assert run.datasets["KEEP.DS"].read_bytes() == b"KEEP\n"
+    assert list(run.work.glob("step-backup-*")) == []
+
+
+def test_stub_gap_restores_recreated_temp_metadata_and_deleted_markers(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+            stubs={
+                "STEPSTUB": StubSpec(
+                    rc=0,
+                    outputs={
+                        "OUT1": "empty",
+                        "OUT2": "file /nonexistent/missing.dat",
+                    },
+                    steps=frozenset({"JOB1.SSTEP"}),
+                ),
+                "FALLBACK": StubSpec(
+                    rc=0,
+                    outputs={
+                        "OUT1": "empty",
+                        "OUT2": "copy NO_SUCH_DD",
+                    },
+                ),
+                "OKSTUB": StubSpec(
+                    rc=4,
+                    outputs={"OUT1": "copy SEED"},
+                ),
+            },
+        )
+    )
+    run.job_name = "JOB1"
+    run._write_output(
+        "S0",
+        "TMP",
+        [_make_dd("TMP", "&&TMP", "(NEW,PASS)", record_length=40)],
+        b"KEEP-TMP\n",
+        line_sequential=True,
+        lrecl=40,
+    )
+    run._write_output(
+        "S0",
+        "OTHER",
+        [_make_dd("OTHER", "OTHER.DS", "(NEW,CATLG)", record_length=20)],
+        b"KEEP-OTHER\n",
+        line_sequential=True,
+        lrecl=20,
+    )
+    run._write_output(
+        "S0",
+        "SEED",
+        [_make_dd("SEED", "SEED.DS", "(NEW,CATLG)", record_length=12)],
+        b"NEW-DATA\n",
+        line_sequential=True,
+        lrecl=12,
+    )
+    run._write_output(
+        "S0",
+        "DS",
+        [_make_dd("DS", "A.DS", "(NEW,CATLG)")],
+        b"OLD\n",
+    )
+    run.delete_dataset("A.DS")
+
+    # 1. Step-level stub returning gap restores &&TMP, OTHER.DS, and deleted A.DS.
+    step_stub = SimpleNamespace(
+        program="STEPSTUB",
+        dd_statements=[
+            _make_dd("OUT1", "OTHER.DS", "(OLD,KEEP)"),
+            _make_dd("OUT2", "&&TMP", "(NEW,PASS,DELETE)", record_length=10),
+            _make_dd("OUT3", "A.DS", "(NEW,CATLG,DELETE)"),
+        ],
+    )
+    gap1 = run._run_step("SSTEP", step_stub)
+    assert gap1.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-TMP\n"
+    assert run.lrecls["&&TMP"] == 40
+    assert run.layouts["&&TMP"] is True
+    assert run.live("OTHER.DS")
+    assert run.datasets["OTHER.DS"].read_bytes() == b"KEEP-OTHER\n"
+    assert run.lrecls["OTHER.DS"] == 20
+    assert run.layouts["OTHER.DS"] is True
+    assert "A.DS" in run.deleted
+    assert not run.live("A.DS")
+    assert list(run.work.glob("step-backup-*")) == []
+
+    # 2. Program fallback stub returning gap restores prior state the same way.
+    fallback_stub = SimpleNamespace(
+        program="FALLBACK",
+        dd_statements=[
+            _make_dd("OUT1", "OTHER.DS", "(OLD,KEEP)"),
+            _make_dd("OUT2", "&&TMP", "(NEW,PASS,DELETE)", record_length=10),
+            _make_dd("OUT3", "A.DS", "(NEW,CATLG,DELETE)"),
+        ],
+    )
+    gap2 = run._run_step("SFALL", fallback_stub)
+    assert gap2.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-TMP\n"
+    assert run.lrecls["&&TMP"] == 40
+    assert run.layouts["&&TMP"] is True
+    assert run.live("OTHER.DS")
+    assert run.datasets["OTHER.DS"].read_bytes() == b"KEEP-OTHER\n"
+    assert "A.DS" in run.deleted
+    assert list(run.work.glob("step-backup-*")) == []
+
+    # 3. Succeeding stub commits the recreated &&TMP replacement state.
+    ok_stub = SimpleNamespace(
+        program="OKSTUB",
+        dd_statements=[
+            _make_dd("SEED", "SEED.DS", "SHR"),
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)"),
+        ],
+    )
+    ok = run._run_step("SOK", ok_stub)
+    assert ok.status == "ran"
+    assert ok.rc == 4
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"NEW-DATA\n"
+    assert run.lrecls["&&TMP"] == 12
+    assert list(run.work.glob("step-backup-*")) == []
+
+
+def test_idcams_oserror_rolls_back_and_restore_failure_preserves_backup_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run._write_output(
+        "S0",
+        "TMP",
+        [_make_dd("TMP", "&&TMP", "(NEW,PASS)", record_length=40)],
+        b"KEEP-TMP\n",
+        line_sequential=True,
+        lrecl=40,
+    )
+    run._write_output(
+        "S0",
+        "OTHER",
+        [_make_dd("OTHER", "OTHER.DS", "(NEW,CATLG)", record_length=20)],
+        b"KEEP-OTHER\n",
+        line_sequential=True,
+        lrecl=20,
+    )
+    run._write_output(
+        "S0",
+        "SEED",
+        [_make_dd("SEED", "SEED.DS", "(NEW,CATLG)", record_length=10)],
+        b"NEW-ROW1\n",
+        line_sequential=True,
+        lrecl=10,
+    )
+    run._write_output(
+        "S0",
+        "DS",
+        [_make_dd("DS", "A.DS", "(NEW,CATLG)")],
+        b"OLD\n",
+    )
+    run.delete_dataset("A.DS")
+
+    def boom_dd_write(
+        self: _StepCatalog, ddname: str, records: list[bytes], replace: bool
+    ) -> str:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(_StepCatalog, "dd_write", boom_dd_write)
+
+    step = SimpleNamespace(
+        program="IDCAMS",
+        dd_statements=[
+            _make_dd("SEED", "SEED.DS", "SHR"),
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)", record_length=10),
+            _make_dd("OUT2", "A.DS", "(NEW,CATLG)"),
+            _make_dd(
+                "SYSIN",
+                instream_lines=[
+                    "  DELETE OTHER.DS",
+                    "  REPRO INFILE(SEED) OUTFILE(OUT1)",
+                ],
+            ),
+        ],
+    )
+
+    # 1. OSError during IDCAMS execution rolls back DELETE and DISP=NEW reset.
+    with pytest.raises(OSError, match="disk full"):
+        run._run_step("SIDC1", step)
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-TMP\n"
+    assert run.lrecls["&&TMP"] == 40
+    assert run.layouts["&&TMP"] is True
+    assert run.live("OTHER.DS")
+    assert run.datasets["OTHER.DS"].read_bytes() == b"KEEP-OTHER\n"
+    assert run.lrecls["OTHER.DS"] == 20
+    assert run.layouts["OTHER.DS"] is True
+    assert "A.DS" in run.deleted
+    assert list(run.work.glob("step-backup-*")) == []
+
+    # 2. If snapshot.restore() itself raises, cleanup() does not delete the backup dir.
+    def boom_restore(self: _CatalogSnapshot) -> None:
+        raise OSError("restore failed")
+
+    monkeypatch.setattr(_CatalogSnapshot, "restore", boom_restore)
+    with pytest.raises(OSError, match="restore failed"):
+        run._run_step("SIDC2", step)
+    backups = list(run.work.glob("step-backup-*"))
+    assert len(backups) == 1
+    assert any(backups[0].iterdir())

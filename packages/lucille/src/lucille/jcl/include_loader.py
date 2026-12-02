@@ -25,7 +25,7 @@ from __future__ import annotations
 import errno
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -224,6 +224,7 @@ def resolve_includes(
     _active: frozenset[str] = frozenset(),
     _budget: list[int] | None = None,
     _symbols: dict[str, str] | None = None,
+    _locked_symbols: Mapping[str, str] | None = None,
 ) -> str:
     """
     Expand ``// INCLUDE MEMBER=name`` statements by inlining member content.
@@ -257,6 +258,9 @@ def resolve_includes(
         _budget: Remaining line budget shared across levels (internal).
         _symbols: SET symbols seen so far, shared across levels (internal).
             ``// INCLUDE MEMBER=&M`` after ``// SET M=MEMA`` includes MEMA.
+        _locked_symbols: Higher-precedence symbols (PROC defaults and EXEC
+            overrides) shared across levels (internal). They take precedence
+            over ``_symbols`` and cannot be overwritten by ``// SET``.
 
     Returns:
         JCL text with all resolvable INCLUDE statements expanded.
@@ -272,6 +276,7 @@ def resolve_includes(
         _collected,
         [max_lines] if _budget is None else _budget,
         {} if _symbols is None else _symbols,
+        locked_symbols=_locked_symbols,
     )
     return "".join(text for text, _ in expander.expand(content, _depth, _active))
 
@@ -325,6 +330,7 @@ class _IncludeExpander:
         collected: list[str] | None,
         budget: list[int],
         symbols: dict[str, str],
+        locked_symbols: Mapping[str, str] | None = None,
     ) -> None:
         self.loader = loader
         self.libraries = libraries
@@ -333,6 +339,9 @@ class _IncludeExpander:
         self.collected = collected
         self.budget = budget
         self.symbols = symbols
+        self.locked_symbols: dict[str, str] = (
+            {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else {}
+        )
         #: Members an INCLUDE was left intact for because it is recursive.
         self.recursive: set[str] = set()
         #: Members an INCLUDE was left intact for because it is nested
@@ -354,7 +363,9 @@ class _IncludeExpander:
                 member = _extract_include_member(line.rstrip("\r\n"), lines, index + 1)
                 if member is not None:
                     self.too_deep.add(
-                        _substitute_member_symbols(member, self.symbols)
+                        _substitute_member_symbols(
+                            member, self.symbols, self.locked_symbols
+                        )
                         if "&" in member
                         else member
                     )
@@ -384,13 +395,21 @@ class _IncludeExpander:
         # in-stream data lines (which may contain '//' after leading spaces)
         # are never mistaken for JCL statements.
         statement_line = lines[index].rstrip("\r\n")
-        _record_set_symbols(statement_line, self.symbols, lines, index + 1)
+        _record_set_symbols(
+            statement_line,
+            self.symbols,
+            lines,
+            index + 1,
+            locked_symbols=self.locked_symbols,
+        )
         extracted = _extract_include_with_span(statement_line, lines, index + 1)
         if extracted is None:
             return None
         member, next_index = extracted
         if "&" in member:
-            member = _substitute_member_symbols(member, self.symbols)
+            member = _substitute_member_symbols(
+                member, self.symbols, self.locked_symbols
+            )
         if member in active:
             logger.warning(
                 "INCLUDE member %r is recursive; leaving statement intact", member
@@ -475,14 +494,17 @@ def _record_set_symbols(
     symbols: dict[str, str],
     lines: Sequence[str] = (),
     follow: int = 0,
+    locked_symbols: Mapping[str, str] | None = None,
 ) -> None:
     """Record the assignments of a ``// SET`` statement *line* into *symbols*.
 
-    Values are resolved against the symbols already recorded, mirroring the
-    parser's left-to-right SET evaluation. Lines that are not a SET statement
-    are ignored. A SET whose operand field ends in a comma is continued on the
-    following ``//`` records: *lines* from index *follow* on (the record after
-    *line*) are read for its remaining assignments (#180).
+    Values are resolved against the symbols already recorded (with any
+    *locked_symbols* taking precedence and remaining protected from
+    redefinition), mirroring the parser's left-to-right SET evaluation. Lines
+    that are not a SET statement are ignored. A SET whose operand field ends
+    in a comma is continued on the following ``//`` records: *lines* from
+    index *follow* on (the record after *line*) are read for its remaining
+    assignments (#180).
     """
     if not line.startswith("//") or line.startswith("//*"):
         return
@@ -507,10 +529,18 @@ def _record_set_symbols(
     stmt = parse_statement(statement)
     if stmt is None or stmt.type != "SET":
         return
+    locked = (
+        {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else None
+    )
+    lookup = {**symbols, **locked} if locked else symbols
     for key, value in stmt.parameters.items():
         if value is True or is_positional_key(key):
             continue
-        symbols[key.upper()] = _resolve_set_value(jcl_value_text(value), symbols)
+        upper_key = key.upper()
+        resolved = _resolve_set_value(jcl_value_text(value), lookup)
+        symbols[upper_key] = resolved
+        if locked and upper_key not in locked:
+            lookup[upper_key] = resolved
 
 
 def _append_continuation_line(
@@ -587,15 +617,26 @@ def _continue_operands(statement: str, lines: Sequence[str], follow: int) -> str
     return joined
 
 
-def _substitute_member_symbols(member: str, symbols: dict[str, str]) -> str:
+def _substitute_member_symbols(
+    member: str,
+    symbols: dict[str, str],
+    locked_symbols: Mapping[str, str] | None = None,
+) -> str:
     """Resolve ``&SYMBOL`` references in an INCLUDE member name.
 
-    Symbols with no recorded SET value are left as written.
+    Symbols with no recorded value are left as written. Higher-precedence
+    *locked_symbols* (such as PROC defaults and EXEC overrides) take
+    precedence over SET *symbols*.
     """
     from .explosion import SymbolScope, substitute_symbols
 
+    overrides = (
+        {k.upper(): v for k, v in locked_symbols.items()} if locked_symbols else {}
+    )
     return substitute_symbols(
-        member, SymbolScope(set_symbols=symbols), allow_undefined=True
+        member,
+        SymbolScope(set_symbols=symbols, exec_overrides=overrides),
+        allow_undefined=True,
     ).upper()
 
 

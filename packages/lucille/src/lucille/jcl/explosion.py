@@ -7,7 +7,7 @@ support for nested procedures, circular dependency detection, and audit logging.
 
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
@@ -742,6 +742,15 @@ def _substitute_proc_body_step(
         substitute_dd_statement(dd, scope, strict=strict, warnings=warnings)
 
 
+def _symbolic_param_texts(values: Mapping[str, Any]) -> dict[str, str]:
+    """Return uppercased text values for symbolic parameters, skipping EXEC keywords."""
+    return {
+        k.upper(): jcl_value_text(v)
+        for k, v in values.items()
+        if v is not None and not is_exec_override_keyword(k)
+    }
+
+
 def _flattened_caller_scope(scope: SymbolScope) -> SymbolScope:
     """*scope* of a PROC step as the fallback for a call coded in it.
 
@@ -749,19 +758,11 @@ def _flattened_caller_scope(scope: SymbolScope) -> SymbolScope:
     procedure's text, so the calling procedure's symbols (EXEC values, PROC
     defaults, SETs) back up the called PROC's own, ranked below them.
     """
-
-    def _texts(values: dict[str, Any]) -> dict[str, str]:
-        return {
-            k: jcl_value_text(v)
-            for k, v in values.items()
-            if v is not None and not is_exec_override_keyword(k)
-        }
-
     return SymbolScope(
         set_symbols={
             **scope.set_symbols,
-            **_texts(scope.proc_params),
-            **_texts(scope.exec_overrides),
+            **_symbolic_param_texts(scope.proc_params),
+            **_symbolic_param_texts(scope.exec_overrides),
         },
         system_provider=scope.system_provider,
     )
@@ -2234,7 +2235,13 @@ class _IncludeExpandingLoader(ProcedureLoader):
         self._warnings: list[str] = []
         self._cache: dict[tuple[str, tuple[str, ...] | None], Procedure | None] = {}
         self._call_cache: dict[
-            tuple[str, tuple[str, ...] | None, tuple[tuple[str, str], ...]], Procedure
+            tuple[
+                str,
+                tuple[str, ...] | None,
+                tuple[tuple[str, str], ...],
+                tuple[tuple[str, str], ...],
+            ],
+            Procedure,
         ] = {}
 
     def load_procedure(
@@ -2268,14 +2275,21 @@ class _IncludeExpandingLoader(ProcedureLoader):
         text = proc.source_text
         if not text or not _has_symbolic_include(text):
             return proc
-        symbols = _flattened_caller_scope(scope).set_symbols
+        set_symbols = {k.upper(): v for k, v in scope.set_symbols.items()}
+        locked_symbols = {
+            **_symbolic_param_texts(scope.proc_params),
+            **_symbolic_param_texts(scope.exec_overrides),
+        }
         key = (
             (proc.name or "").upper(),
             tuple(libraries) if libraries else None,
-            tuple(sorted(symbols.items())),
+            tuple(sorted(set_symbols.items())),
+            tuple(sorted(locked_symbols.items())),
         )
         if key not in self._call_cache:
-            self._call_cache[key] = self._expanded(proc, libraries, symbols)
+            self._call_cache[key] = self._expanded(
+                proc, libraries, set_symbols, locked_symbols
+            )
         return self._call_cache[key]
 
     def record_on(self, job: Job) -> None:
@@ -2287,6 +2301,7 @@ class _IncludeExpandingLoader(ProcedureLoader):
         proc: Procedure,
         libraries: Sequence[str] | None,
         symbols: dict[str, str] | None = None,
+        locked_symbols: Mapping[str, str] | None = None,
     ) -> Procedure:
         """*proc* with the INCLUDEs of its text expanded.
 
@@ -2309,8 +2324,9 @@ class _IncludeExpandingLoader(ProcedureLoader):
             list(libraries) if libraries else None,
             _collected=members,
             _symbols=dict(symbols) if symbols is not None else None,
+            _locked_symbols=locked_symbols,
         )
-        self._warn_missing(proc, expanded_text, symbols)
+        self._warn_missing(proc, expanded_text, symbols, locked_symbols)
         self._included.extend(m for m in members if m not in self._included)
         if not members:
             return proc
@@ -2321,7 +2337,11 @@ class _IncludeExpandingLoader(ProcedureLoader):
         return rebuilt
 
     def _warn_missing(
-        self, proc: Procedure, expanded_text: str, symbols: dict[str, str] | None
+        self,
+        proc: Procedure,
+        expanded_text: str,
+        symbols: dict[str, str] | None,
+        locked_symbols: Mapping[str, str] | None = None,
     ) -> None:
         """Warn once for each INCLUDE left in *expanded_text* (not found)."""
         from .include_loader import (
@@ -2338,14 +2358,16 @@ class _IncludeExpandingLoader(ProcedureLoader):
         for index, line in enumerate(lines):
             if index in data_indices:
                 continue
-            _record_set_symbols(line.rstrip(), seen, lines, index + 1)
+            _record_set_symbols(
+                line.rstrip(), seen, lines, index + 1, locked_symbols=locked_symbols
+            )
             missing = _extract_include_member(line.rstrip(), lines, index + 1)
             if not missing:
                 continue
             if "&" in missing:
                 if symbols is None:
                     continue
-                missing = _substitute_member_symbols(missing, seen)
+                missing = _substitute_member_symbols(missing, seen, locked_symbols)
             warning = (
                 f"INCLUDE member {missing} in PROC {proc.name} not found; "
                 "its statements are missing from the exploded job"

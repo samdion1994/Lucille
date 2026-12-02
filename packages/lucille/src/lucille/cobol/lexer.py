@@ -2474,6 +2474,106 @@ class CobolLexer:
         }
     )
 
+    #: Tokens that begin a COBOL condition or selection expression where
+    #: ``(A)AND(B)``, ``(A)OR(B)``, ``(A)NOT(B)`` represent boolean operators
+    #: rather than a single declared template data name.
+    _CONDITION_START_TYPES = frozenset(
+        {
+            TokenType.IF,
+            TokenType.WHEN,
+            TokenType.UNTIL,
+            TokenType.EVALUATE,
+        }
+    )
+
+    #: Tokens that end a condition header and enter a statement/operand context.
+    _CONDITION_END_TYPES = frozenset(
+        {
+            TokenType.PERIOD,
+            TokenType.THEN,
+            TokenType.ELSE,
+            TokenType.OTHERWISE,
+            TokenType.END_IF,
+            TokenType.END_EVALUATE,
+            TokenType.END_PERFORM,
+            TokenType.EXEC,
+            TokenType.END_EXEC,
+            TokenType.AFTER,
+            TokenType.VARYING,
+            TokenType.MOVE,
+            TokenType.ADD,
+            TokenType.SUBTRACT,
+            TokenType.MULTIPLY,
+            TokenType.DIVIDE,
+            TokenType.COMPUTE,
+            TokenType.PERFORM,
+            TokenType.CALL,
+            TokenType.RETURN,
+            TokenType.GO,
+            TokenType.GOTO,
+            TokenType.STOP,
+            TokenType.EXIT,
+            TokenType.CONTINUE,
+            TokenType.DISPLAY,
+            TokenType.ACCEPT,
+            TokenType.READ,
+            TokenType.WRITE,
+            TokenType.REWRITE,
+            TokenType.DELETE,
+            TokenType.OPEN,
+            TokenType.CLOSE,
+            TokenType.START,
+            TokenType.INITIALIZE,
+            TokenType.INSPECT,
+            TokenType.STRING,
+            TokenType.UNSTRING,
+            TokenType.SET,
+            TokenType.SEARCH,
+            TokenType.SORT,
+            TokenType.MERGE,
+            TokenType.RELEASE,
+            TokenType.CANCEL,
+            TokenType.ALTER,
+            TokenType.COMMIT,
+            TokenType.ROLLBACK,
+            TokenType.ENABLE,
+            TokenType.DISABLE,
+            TokenType.SEND,
+            TokenType.RECEIVE,
+            TokenType.INVOKE,
+            TokenType.UNLOCK,
+            TokenType.NEXT,
+            TokenType.GOBACK,
+            TokenType.INITIATE,
+            TokenType.GENERATE,
+            TokenType.TERMINATE,
+            TokenType.SUPPRESS,
+            TokenType.TRANSFORM,
+            TokenType.EXAMINE,
+            TokenType.EXHIBIT,
+            TokenType.ENTRY,
+            TokenType.ENTER,
+            TokenType.CHAIN,
+            TokenType.USE,
+            TokenType.READY,
+            TokenType.RESET,
+            TokenType.RECOVER,
+            TokenType.SERVICE,
+        }
+    )
+
+    @classmethod
+    def _update_condition_state(cls, in_condition: bool, token: Token) -> bool:
+        """Update whether subsequent tokens lie inside a condition clause."""
+        ttype = token.type
+        if ttype in cls._CONDITION_START_TYPES or (
+            ttype == TokenType.IDENTIFIER and (token.value or "").upper() == "WHILE"
+        ):
+            return True
+        if ttype in cls._CONDITION_END_TYPES:
+            return False
+        return in_condition
+
     def _merge_template_placeholders(self) -> None:
         """Outside ``EXEC ... END-EXEC``, glue a data or procedure name that
         holds a COPY REPLACING placeholder into one IDENTIFIER.
@@ -2494,6 +2594,7 @@ class CobolLexer:
         merged: list[Token] = []
         declared_templates: set[str] = set()
         in_exec = False
+        in_condition = False
         count = len(tokens)
         index = 0
         while index < count:
@@ -2511,6 +2612,7 @@ class CobolLexer:
                     count,
                     allow_keyword_abut=after_level,
                     declared_templates=declared_templates,
+                    in_condition=in_condition,
                 )
             else:
                 end = index + 1
@@ -2526,9 +2628,19 @@ class CobolLexer:
                         Token(TokenType.IDENTIFIER, text, tokens[start].location)
                     )
                     merged.extend(tokens[stop:end])
+                    for emitted in tokens[index:start]:
+                        in_condition = self._update_condition_state(
+                            in_condition, emitted
+                        )
+                    for emitted in tokens[stop:end]:
+                        in_condition = self._update_condition_state(
+                            in_condition, emitted
+                        )
                     index = end
                     continue
             merged.extend(tokens[index:end])
+            for emitted in tokens[index:end]:
+                in_condition = self._update_condition_state(in_condition, emitted)
             index = end
         tokens[:] = merged
 
@@ -2543,6 +2655,24 @@ class CobolLexer:
         }
     )
 
+    @classmethod
+    def _is_condition_operator_split(
+        cls,
+        tokens: list[Token],
+        end: int,
+        count: int,
+        *,
+        in_condition: bool,
+    ) -> bool:
+        """True when ``tokens[end]`` is a condition operator (``AND``/``OR``/
+        ``NOT``) in condition position immediately followed by ``(``."""
+        return (
+            in_condition
+            and tokens[end].type in cls._CONDITION_OPERATOR_TYPES
+            and end + 1 < count
+            and tokens[end + 1].type == TokenType.LEFT_PAREN
+        )
+
     def _scan_template_run_end(
         self,
         tokens: list[Token],
@@ -2551,6 +2681,7 @@ class CobolLexer:
         *,
         allow_keyword_abut: bool,
         declared_templates: set[str],
+        in_condition: bool = False,
     ) -> int:
         """Advance *end* past abutting tokens that may form a template name."""
         end = index + 1
@@ -2563,8 +2694,13 @@ class CobolLexer:
                 tokens[end - 1],
                 tokens[end],
                 allow_keyword_abut=allow_keyword_abut,
-            ) and not self._continues_declared_template(
-                tokens, index, end, declared_templates
+            ) and (
+                self._is_condition_operator_split(
+                    tokens, end, count, in_condition=in_condition
+                )
+                or not self._continues_declared_template(
+                    tokens, index, end, declared_templates
+                )
             ):
                 break
             end += 1
@@ -2580,20 +2716,8 @@ class CobolLexer:
     ) -> bool:
         """True when attaching ``tokens[end]`` matches or continues a template
         name already declared after a level number (e.g. ``05 (PFX)NOT``
-        referenced in ``MOVE (PFX)NOT TO WS-X`` or ``IF ((PFX)NOT) = 0``).
-
-        A condition operator (``AND``/``OR``/``NOT``) immediately followed by
-        ``(`` starts the next parenthesised condition (e.g. ``(A)AND(B)``), so
-        it does not override the run break.
-        """
+        referenced in ``MOVE (PFX)NOT TO WS-X`` or ``IF ((PFX)NOT) = 0``)."""
         if not declared_templates:
-            return False
-        curr = tokens[end]
-        if (
-            curr.type in cls._CONDITION_OPERATOR_TYPES
-            and end + 1 < len(tokens)
-            and tokens[end + 1].type == TokenType.LEFT_PAREN
-        ):
             return False
         for start in range(index, end):
             candidate = "".join(t.value or "" for t in tokens[start : end + 1]).upper()
