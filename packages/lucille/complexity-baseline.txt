@@ -157,7 +157,6 @@ src/lucille/cobol/models/data_items.py::PictureClause._validate_pattern 13
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements 17
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements.<locals>.traverse 13
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._determine_sql_type 19
-src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_cursor_info 14
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_tables 14
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._parse_sql_statement 16
 src/lucille/cobol/models/sql_statements.py::_extract_tables_tokenized 19
@@ -284,11 +283,9 @@ src/lucille/mock/jobstream/app.py::run_application 15
 src/lucille/mock/jobstream/app.py::write_app_toml 14
 src/lucille/mock/jobstream/conditions.py::_IfParser.atom 15
 src/lucille/mock/jobstream/idcams.py::Idcams._repro 14
-src/lucille/mock/jobstream/runner.py::JobRun._carry 13
 src/lucille/mock/jobstream/runner.py::JobRun._run 19
 src/lucille/mock/jobstream/runner.py::JobRun._run_cobol 16
 src/lucille/mock/jobstream/runner.py::JobRun._run_stub 16
-src/lucille/mock/jobstream/runner.py::JobRun._step_files 15
 src/lucille/mock/jobstream/runner.py::step_suite 18
 src/lucille/mock/mutation/operators.py::generate_mutants 14
 src/lucille/mock/mutation/report.py::format_console 17

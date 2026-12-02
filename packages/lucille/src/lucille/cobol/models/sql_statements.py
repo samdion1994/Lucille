@@ -57,7 +57,9 @@ _SQL_INTO_VARS_RE = re.compile(r"\bINTO\s*" + _SQL_HV_LIST, re.IGNORECASE)
 # between the name and CURSOR. Accepts bare and Db2 delimited identifiers.
 _SQL_DELIMITED_IDENT = r'"(?:[^"]|"")+"'
 _SQL_CURSOR_IDENT = rf"(?:{_SQL_DELIMITED_IDENT}|[A-Za-z_][A-Za-z0-9_-]*)"
+_SQL_CURSOR_IDENT_RE = re.compile(_SQL_CURSOR_IDENT)
 _SQL_TABLE_IDENT = rf"(?:{_SQL_DELIMITED_IDENT}|[A-Za-z_][A-Za-z0-9_]*)"
+_SQL_TABLE_NAME_PART_RE = re.compile(rf'({_SQL_DELIMITED_IDENT})|\s*\.\s*|([^"\s.]+)')
 _SQL_DECLARE_CURSOR_RE = re.compile(
     rf"DECLARE\s+({_SQL_CURSOR_IDENT})\s+"
     r"(?:(?:ASENSITIVE|INSENSITIVE|SENSITIVE|STATIC|DYNAMIC|NO|SCROLL)\s+)*"
@@ -81,18 +83,26 @@ _SQL_COLUMN_DEF_RE = re.compile(
     re.IGNORECASE,
 )
 _SQL_NOT_NULL_RE = re.compile(r"\bNOT\s+NULL\b", re.IGNORECASE)
-_SQL_FETCH_WORD_RE = re.compile(r":?[A-Za-z_][A-Za-z0-9_-]*|[+-]?\d+")
+_SQL_WITH_HOLD_RE = re.compile(r"\bWITH\s+HOLD\b", re.IGNORECASE)
+_SQL_FOR_UPDATE_RE = re.compile(r"\bFOR\s+UPDATE\b", re.IGNORECASE)
+_SQL_FETCH_WORD_RE = re.compile(
+    rf"{_SQL_DELIMITED_IDENT}"
+    r"|:[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*"
+    r"|[A-Za-z_][A-Za-z0-9_-]*"
+    r"|[+-]?\d+"
+)
 _SQL_FETCH_ROWS_RE = re.compile(r"\bFOR\s+(\d+)\s+ROWS?\b", re.IGNORECASE)
 #: Words that may stand between FETCH and the cursor name (DB2 for z/OS:
-#: sensitivity, WITH CONTINUE, and the scroll / rowset orientations).
+#: sensitivity, WITH CONTINUE, FROM, and the scroll / rowset orientations).
 _SQL_FETCH_SKIP_WORDS = frozenset(
-    {"INSENSITIVE", "SENSITIVE", "WITH", "CONTINUE", "ROWSET", "STARTING", "AT"}
+    {"INSENSITIVE", "SENSITIVE", "WITH", "CONTINUE", "ROWSET", "STARTING", "AT", "FROM"}
 )
 _SQL_FETCH_ORIENTATIONS = frozenset(
     {"NEXT", "PRIOR", "FIRST", "LAST", "CURRENT", "BEFORE", "AFTER"}
 )
 #: Orientations followed by a position operand (an integer or a host variable).
 _SQL_FETCH_POSITIONED = frozenset({"ABSOLUTE", "RELATIVE"})
+_SQL_FETCH_NON_CURSOR_KEYWORDS = frozenset({"INTO", "FOR", "USING"})
 
 
 def _parse_fetch_clause(sql: str) -> tuple[str | None, str | None, int | None]:
@@ -103,16 +113,18 @@ def _parse_fetch_clause(sql: str) -> tuple[str | None, str | None, int | None]:
     words that may precede it; a regex taking "the word after FETCH [NEXT]
     [FROM]" read ``FETCH NEXT ROWSET FROM C1`` as cursor ``ROWSET``,
     ``FETCH ABSOLUTE 5 FROM C1`` as ``ABSOLUTE`` and ``FETCH PRIOR FROM C1``
-    as no cursor at all.
+    as no cursor at all. Delimited identifiers (e.g. ``"NEXT"`` or
+    ``"MY CURSOR"``) keep their quotes so they are never mistaken for
+    unquoted orientation keywords.
     """
-    words = _SQL_FETCH_WORD_RE.findall(sql)
+    words = _SQL_FETCH_WORD_RE.findall(_mask_sql_comments_preserve_offsets(sql))
     if not words or words[0].upper() != "FETCH":
         return None, None, None
     orientation: str | None = None
     i = 1
     while i < len(words):
         word = words[i].upper()
-        if word in _SQL_FETCH_SKIP_WORDS or word == "FROM":
+        if word in _SQL_FETCH_SKIP_WORDS:
             i += 1
         elif word in _SQL_FETCH_ORIENTATIONS:
             orientation = orientation or word
@@ -125,22 +137,21 @@ def _parse_fetch_clause(sql: str) -> tuple[str | None, str | None, int | None]:
     cursor: str | None = None
     if i < len(words):
         candidate = words[i]
-        if not candidate.startswith(":") and candidate.upper() not in {
-            "INTO",
-            "FOR",
-            "USING",
-        }:
+        if (
+            _SQL_CURSOR_IDENT_RE.fullmatch(candidate)
+            and candidate.upper() not in _SQL_FETCH_NON_CURSOR_KEYWORDS
+        ):
             cursor = candidate
-    rows = _SQL_FETCH_ROWS_RE.search(sql)
+    rows = _SQL_FETCH_ROWS_RE.search(_mask_sql_quotes_and_comments(sql))
     return orientation, cursor, int(rows.group(1)) if rows else None
 
 
-_SQL_OPEN_RE = re.compile(r"OPEN\s+([A-Za-z_][A-Za-z0-9_-]*)", re.IGNORECASE)
-_SQL_CLOSE_RE = re.compile(r"CLOSE\s+([A-Za-z_][A-Za-z0-9_-]*)", re.IGNORECASE)
+_SQL_OPEN_RE = re.compile(rf"\bOPEN\s+({_SQL_CURSOR_IDENT})", re.IGNORECASE)
+_SQL_CLOSE_RE = re.compile(rf"\bCLOSE\s+({_SQL_CURSOR_IDENT})", re.IGNORECASE)
 # Positioned UPDATE/DELETE: ``... WHERE CURRENT OF C1`` names the cursor whose
 # current row is changed.
 _SQL_CURRENT_OF_RE = re.compile(
-    r"\bWHERE\s+CURRENT\s+OF\s+([A-Za-z_][A-Za-z0-9_-]*)", re.IGNORECASE
+    rf"\bWHERE\s+CURRENT\s+OF\s+({_SQL_CURSOR_IDENT})", re.IGNORECASE
 )
 _SQL_PREPARE_RE = re.compile(
     r"PREPARE\s+([A-Za-z_][A-Za-z0-9_-]*)\s+FROM", re.IGNORECASE
@@ -231,6 +242,135 @@ def _holds_opaque_name(name: str) -> bool:
     return _OPAQUE_NAME in name.upper()
 
 
+def _consume_quoted_sql(text: str, pos: int) -> int:
+    """Return index just past the quoted SQL literal opening at *pos*."""
+    quote = text[pos]
+    n = len(text)
+    i = pos + 1
+    while i < n:
+        if text[i] == quote:
+            if i + 1 < n and text[i + 1] == quote:
+                i += 2
+                continue
+            return i + 1
+        i += 1
+    return i
+
+
+def _is_line_comment_start(sql: str, pos: int) -> bool:
+    """True when ``--`` at *pos* starts a SQL line comment (not COBOL hyphens)."""
+    if not sql.startswith("--", pos):
+        return False
+    if pos == 0:
+        return True
+    prev = sql[pos - 1]
+    return not (prev.isalnum() or prev in "_-:")
+
+
+def _skip_sql_comment(sql: str, pos: int) -> int | None:
+    """If a SQL ``--`` or ``/* ... */`` comment starts at *pos*, return the
+    index just past it; otherwise return ``None``."""
+    if _is_line_comment_start(sql, pos):
+        newline = sql.find("\n", pos)
+        return len(sql) if newline == -1 else newline
+    if sql.startswith("/*", pos):
+        end = sql.find("*/", pos + 2)
+        return len(sql) if end == -1 else end + 2
+    return None
+
+
+def _mask_sql_comments_preserve_offsets(sql: str) -> str:
+    """Replace ``-- ...`` and ``/* ... */`` SQL comments with spaces of the
+    same length so character offsets into *sql* are preserved.
+
+    Single-quoted literals (``'...'``) and double-quoted delimited identifiers
+    (``"..."``) are skipped untouched so comment markers inside quotes are
+    never altered.
+    """
+    if "--" not in sql and "/*" not in sql:
+        return sql
+    out = list(sql)
+    i = 0
+    n = len(sql)
+    while i < n:
+        if sql[i] in ("'", '"'):
+            i = _consume_quoted_sql(sql, i)
+            continue
+        comment_end = _skip_sql_comment(sql, i)
+        if comment_end is not None:
+            out[i:comment_end] = [" "] * (comment_end - i)
+            i = comment_end
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _mask_sql_quotes_and_comments(sql: str) -> str:
+    """Mask quoted SQL string literals (``'...'``), delimited identifiers
+    (``"..."``), and SQL comments (``/* ... */``, ``-- ...``) so clause
+    keyword searches match only unquoted SQL keywords.
+
+    Quoted runs are replaced by a non-keyword placeholder token so adjacent
+    unquoted words on either side of a quoted run are never glued together,
+    while SQL comments become whitespace separators.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        if sql[i] in ("'", '"'):
+            i = _consume_quoted_sql(sql, i)
+            out.append(" \x00 ")
+            continue
+        comment_end = _skip_sql_comment(sql, i)
+        if comment_end is not None:
+            i = comment_end
+            out.append(" ")
+            continue
+        out.append(sql[i])
+        i += 1
+    return "".join(out)
+
+
+def _match_declare_cursor(sql: str) -> tuple[str, int] | None:
+    """Match a ``DECLARE <cursor> [...] CURSOR`` header at the start of *sql*,
+    accepting ``/* ... */`` and ``-- ...\\n`` comments between header tokens.
+
+    Returns ``(cursor_name, body_start_offset)`` with exact offsets into *sql*,
+    preserving the original spelling of both the cursor name and query body.
+    """
+    masked = _mask_sql_comments_preserve_offsets(sql)
+    leading = len(masked) - len(masked.lstrip())
+    match = _SQL_DECLARE_CURSOR_RE.match(masked, leading)
+    if not match:
+        return None
+    return sql[match.start(1) : match.end(1)], match.end()
+
+
+def _match_cursor_operand(pattern: re.Pattern[str], sql: str) -> str | None:
+    """Search comment-masked *sql* with *pattern* and slice group(1) from
+    original *sql* so delimited cursor names preserve exact spelling."""
+    masked = _mask_sql_comments_preserve_offsets(sql)
+    match = pattern.search(masked)
+    return sql[match.start(1) : match.end(1)] if match else None
+
+
+def _normalize_sql_table_name(raw: str) -> str:
+    """Normalize a (possibly qualified) SQL table name: collapse spaces around
+    unquoted dots and fold only unquoted identifier components to uppercase,
+    preserving original case inside ``"..."`` delimited identifiers."""
+    parts: list[str] = []
+    for match in _SQL_TABLE_NAME_PART_RE.finditer(raw):
+        quoted, unquoted = match.group(1), match.group(2)
+        if quoted is not None:
+            parts.append(quoted)
+        elif unquoted is not None:
+            parts.append(unquoted.upper())
+        else:
+            parts.append(".")
+    return "".join(parts)
+
+
 def _strip_sql_literals_and_comments(sql: str, opaque: str = " ") -> str:
     """Blank out string literals and SQL comments from *sql*.
 
@@ -255,18 +395,9 @@ def _strip_sql_literals_and_comments(sql: str, opaque: str = " ") -> str:
     while i < n:
         ch = sql[i]
         if ch in ("'", '"'):
-            quote = ch
             start = i + 1
-            i += 1
-            while i < n:
-                if sql[i] == quote:
-                    if i + 1 < n and sql[i + 1] == quote:
-                        i += 2
-                        continue
-                    i += 1
-                    break
-                i += 1
-            if quote == '"':
+            i = _consume_quoted_sql(sql, i)
+            if ch == '"':
                 inner = sql[start : i - 1].replace('""', '"')
                 out.append(
                     inner if _SQL_DELIMITED_IDENT_RE.fullmatch(inner) else opaque
@@ -274,19 +405,9 @@ def _strip_sql_literals_and_comments(sql: str, opaque: str = " ") -> str:
                 continue
             out.append(" ")
             continue
-        if (
-            ch == "-"
-            and i + 1 < n
-            and sql[i + 1] == "-"
-            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_-:"))
-        ):
-            newline = sql.find("\n", i)
-            i = n if newline == -1 else newline
-            out.append(" ")
-            continue
-        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
-            end = sql.find("*/", i + 2)
-            i = n if end == -1 else end + 2
+        comment_end = _skip_sql_comment(sql, i)
+        if comment_end is not None:
+            i = comment_end
             out.append(" ")
             continue
         out.append(ch)
@@ -962,16 +1083,12 @@ class ExecSQLStatement(CobolStatement):
         if not self.sql_text:
             return
 
-        # Normalize whitespace for easier parsing
-        normalized = " ".join(self.sql_text.split())
-        upper_sql = normalized.upper()
-
-        # Determine SQL type
-        self._sql_type = self._determine_sql_type(upper_sql)
+        # Determine SQL type (preserve newlines so ``--`` comments terminate)
+        self._sql_type = self._determine_sql_type(self.sql_text.upper())
 
         # Scans below must never match inside string literals, comments, or
         # a delimited cursor name in a DECLARE CURSOR header.
-        scan_sql = _body_sql_for_scan(normalized, self._sql_type)
+        scan_sql = _body_sql_for_scan(self.sql_text, self._sql_type)
         scrubbed = _strip_sql_literals_and_comments(scan_sql)
 
         # Extract host variables (:variable_name)
@@ -1048,7 +1165,7 @@ class ExecSQLStatement(CobolStatement):
         self._extract_into_variables(scrubbed)
 
         # Extract cursor name if applicable
-        self._extract_cursor_info(normalized)
+        self._extract_cursor_info(self.sql_text)
 
     def _drop_opaque_names(self) -> None:
         """Drop every table, data-change table and SELECT column that holds
@@ -1067,7 +1184,7 @@ class ExecSQLStatement(CobolStatement):
         """Determine the type of SQL statement."""
         # Check for cursor operations first
         if upper_sql.startswith("DECLARE"):
-            if _SQL_DECLARE_CURSOR_RE.match(upper_sql):
+            if _match_declare_cursor(upper_sql) is not None:
                 return SQLStatementType.DECLARE_CURSOR
             if _SQL_DECLARE_TABLE_RE.match(upper_sql):
                 return SQLStatementType.DECLARE_TABLE
@@ -1197,27 +1314,21 @@ class ExecSQLStatement(CobolStatement):
     def _extract_cursor_info(self, sql: str) -> None:
         """Extract cursor name if this is a cursor-related statement."""
         if self._sql_type == SQLStatementType.DECLARE_CURSOR:
-            match = _SQL_DECLARE_CURSOR_RE.match(sql.lstrip())
-            if match:
-                self.cursor_name = match.group(1)
+            header = _match_declare_cursor(sql)
+            if header:
+                self.cursor_name = header[0]
 
         elif self._sql_type == SQLStatementType.FETCH:
             self.cursor_name = _parse_fetch_clause(sql)[1]
 
         elif self._sql_type == SQLStatementType.OPEN_CURSOR:
-            match = _SQL_OPEN_RE.search(sql)
-            if match:
-                self.cursor_name = match.group(1)
+            self.cursor_name = _match_cursor_operand(_SQL_OPEN_RE, sql)
 
         elif self._sql_type == SQLStatementType.CLOSE_CURSOR:
-            match = _SQL_CLOSE_RE.search(sql)
-            if match:
-                self.cursor_name = match.group(1)
+            self.cursor_name = _match_cursor_operand(_SQL_CLOSE_RE, sql)
 
         elif self._sql_type in (SQLStatementType.UPDATE, SQLStatementType.DELETE):
-            match = _SQL_CURRENT_OF_RE.search(sql)
-            if match:
-                self.cursor_name = match.group(1)
+            self.cursor_name = _match_cursor_operand(_SQL_CURRENT_OF_RE, sql)
 
         # Check for PREPARE statement
         if self._sql_type == SQLStatementType.PREPARE:
@@ -1252,10 +1363,12 @@ class ExecSQLStatement(CobolStatement):
         elif self._sql_type == SQLStatementType.DECLARE_CURSOR:
             # For DECLARE CURSOR, both query and cursor are relevant
             result.cursor = f"DECLARE {self.cursor_name} CURSOR"
-            # Extract the SELECT portion
-            match = _SQL_FOR_SELECT_RE.search(self.sql_text)
+            # Extract the SELECT portion from the body after the header
+            body = _cursor_body_sql(self.sql_text)
+            masked_body = _mask_sql_comments_preserve_offsets(body)
+            match = _SQL_FOR_SELECT_RE.search(masked_body)
             if match:
-                result.query = match.group(1).strip()
+                result.query = body[match.start(1) : match.end(1)].strip()
         else:
             # For regular DML statements, output goes to query field
             result.query = self.sql_text
@@ -1343,25 +1456,10 @@ class DeclareCursorStatement(ExecSQLStatement):
         return result
 
 
-def _consume_quoted_sql(text: str, pos: int) -> int:
-    """Return index just past the quoted SQL literal opening at *pos*."""
-    quote = text[pos]
-    n = len(text)
-    i = pos + 1
-    while i < n:
-        if text[i] == quote:
-            if i + 1 < n and text[i + 1] == quote:
-                i += 2
-                continue
-            return i + 1
-        i += 1
-    return i
-
-
 def _split_sql_columns(col_block: str) -> list[str]:
     """Split a DECLARE TABLE column block on top-level commas, respecting
-    nested parentheses (e.g. ``DECIMAL(10, 2)``) and quoted literals
-    (e.g. ``DEFAULT 'A, B'``)."""
+    nested parentheses (e.g. ``DECIMAL(10, 2)``), quoted literals
+    (e.g. ``DEFAULT 'A, B'``), and SQL comments."""
     col_defs: list[str] = []
     depth = 0
     start = 0
@@ -1371,6 +1469,10 @@ def _split_sql_columns(col_block: str) -> list[str]:
         ch = col_block[i]
         if ch in ("'", '"'):
             i = _consume_quoted_sql(col_block, i)
+            continue
+        comment_end = _skip_sql_comment(col_block, i)
+        if comment_end is not None:
+            i = comment_end
             continue
         if ch == "(":
             depth += 1
@@ -1391,9 +1493,8 @@ def _cursor_body_sql(sql: str) -> str:
     matched declaration header so keywords inside a delimited cursor name
     (e.g. ``DECLARE "SELECT" CURSOR`` or ``DECLARE "FROM" CURSOR``) are never
     scanned as query syntax."""
-    stripped = sql.lstrip()
-    match = _SQL_DECLARE_CURSOR_RE.match(stripped)
-    return stripped[match.end() :] if match else stripped
+    header = _match_declare_cursor(sql)
+    return sql[header[1] :] if header else sql.lstrip()
 
 
 def _body_sql_for_scan(sql: str, sql_type: str) -> str:
@@ -1427,7 +1528,8 @@ class DeclareTableStatement(ExecSQLStatement):
     column type.
 
     Attributes:
-        table_name: DB2 table name as declared (upper-cased).
+        table_name: DB2 table name as declared (unquoted parts upper-cased;
+            delimited identifiers preserve original case).
         columns: Ordered list of :class:`DB2ColumnDefinition` objects.
     """
 
@@ -1485,9 +1587,12 @@ class DeclareTableStatement(ExecSQLStatement):
 
             # NOT NULL need not follow the type directly: DOUBLE PRECISION,
             # FOR BIT DATA, CCSID EBCDIC, ... may stand between them, and the
-            # regex's optional group then simply matches nothing.
+            # regex's optional group then simply matches nothing. Mask quoted
+            # literals/identifiers and SQL comments so e.g. DEFAULT 'NOT NULL'
+            # is not mistaken for an unquoted NOT NULL constraint.
             nullable = not (
-                not_null_flag is not None or _SQL_NOT_NULL_RE.search(col_text)
+                not_null_flag is not None
+                or _SQL_NOT_NULL_RE.search(_mask_sql_quotes_and_comments(col_text))
             )
 
             self.columns.append(
@@ -1510,9 +1615,7 @@ class DeclareTableStatement(ExecSQLStatement):
         # Extract table name
         m = _SQL_DECLARE_TABLE_RE.match(sql_text.lstrip())
         if m:
-            self.table_name = re.sub(
-                r'\s*\.\s*(?=(?:[^"]*"[^"]*")*[^"]*$)', ".", m.group(1)
-            ).upper()
+            self.table_name = _normalize_sql_table_name(m.group(1))
             if self.table_name not in self.tables:
                 self.tables.append(self.table_name)
         # Parse columns
@@ -1640,20 +1743,22 @@ def _build_declare_cursor(
     cursor options only after the matched ``DECLARE ... CURSOR`` header."""
     declare_stmt = DeclareCursorStatement(location)
     declare_stmt.set_sql_text(sql_text)
-    stripped = sql_text.lstrip()
-    header = _SQL_DECLARE_CURSOR_RE.match(stripped)
+    header = _match_declare_cursor(sql_text)
     if header:
-        declare_stmt.cursor_name = header.group(1)
-        tail = stripped[header.end() :]
+        declare_stmt.cursor_name, body_start = header
+        tail = sql_text[body_start:]
     else:
-        tail = stripped
-    select_match = _SQL_FOR_SELECT_RE.search(tail)
+        tail = sql_text.lstrip()
+    masked_tail_offsets = _mask_sql_comments_preserve_offsets(tail)
+    select_match = _SQL_FOR_SELECT_RE.search(masked_tail_offsets)
     if select_match:
-        declare_stmt.set_select_statement(select_match.group(1))
-    tail_upper = " ".join(_strip_sql_literals_and_comments(tail).split()).upper()
-    if "WITH HOLD" in tail_upper:
+        declare_stmt.set_select_statement(
+            tail[select_match.start(1) : select_match.end(1)]
+        )
+    masked_tail = _mask_sql_quotes_and_comments(tail)
+    if _SQL_WITH_HOLD_RE.search(masked_tail):
         declare_stmt.add_cursor_option("WITH HOLD")
-    if "FOR UPDATE" in tail_upper:
+    if _SQL_FOR_UPDATE_RE.search(masked_tail):
         declare_stmt.add_cursor_option("FOR UPDATE")
     return declare_stmt
 
@@ -1673,7 +1778,7 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
 
     # Determine statement type and create appropriate node
     if upper_sql.startswith("DECLARE"):
-        if _SQL_DECLARE_CURSOR_RE.match(upper_sql):
+        if _match_declare_cursor(sql_text) is not None:
             return _build_declare_cursor(sql_text, location)
 
         if _SQL_DECLARE_TABLE_RE.match(upper_sql):
@@ -1687,7 +1792,7 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
         fetch_stmt.set_sql_text(sql_text)
         # Orientation and rowset size, read positionally: a substring test
         # took ``FETCH C1 INTO :WS-LAST-NAME`` for a FETCH LAST.
-        direction, _cursor, rows = _parse_fetch_clause(normalized)
+        direction, _cursor, rows = _parse_fetch_clause(sql_text)
         if direction:
             fetch_stmt.set_fetch_direction(direction)
         fetch_stmt.fetch_count = rows

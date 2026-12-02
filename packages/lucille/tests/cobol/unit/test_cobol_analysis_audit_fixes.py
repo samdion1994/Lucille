@@ -430,6 +430,120 @@ def test_bug05_perform_thru_goto_does_not_scan_skipped_paragraph() -> None:
     assert no_checks == []
 
 
+def test_bug05_completed_perform_does_not_block_later_perform_or_mask_cycles() -> None:
+    # 1. PERFORM C followed by PERFORM A THRU C (where A jumps to C) must still
+    # classify PERFORM A THRU C as returning so the post-PERFORM SQLCODE check
+    # satisfies the EXEC SQL.
+    src_perform_c_then_thru = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLPCAT.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM C-PARA
+           PERFORM A-PARA THRU C-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       A-PARA.
+           GO TO C-PARA.
+       B-PARA.
+           CONTINUE.
+       C-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_perform_c_then_thru))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # 2. Calling PERFORM A THRU C twice must still continue to the subsequent
+    # SQLCODE check in MAIN-PARA.
+    src_perform_thru_twice = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLPT2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU C-PARA
+           PERFORM A-PARA THRU C-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       A-PARA.
+           GO TO C-PARA.
+       B-PARA.
+           CONTINUE.
+       C-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_perform_thru_twice))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # 3. Calling PERFORM A THRU C twice when A jumps over B (which holds the
+    # only SQLCODE check) must still flag the unchecked EXEC SQL -- the second
+    # PERFORM must not skip A and fall into B.
+    src_perform_thru_twice_skipped_check = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLPT2S.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU C-PARA
+           PERFORM A-PARA THRU C-PARA
+           STOP RUN.
+       A-PARA.
+           GO TO C-PARA.
+       B-PARA.
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF.
+       C-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_perform_thru_twice_skipped_check))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # 4. A backward GO TO cycle within an active PERFORM A THRU C must NOT be
+    # treated as returning, so a post-PERFORM SQLCODE check is unreachable.
+    src_active_cycle = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLPCYC.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU C-PARA
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+       A-PARA.
+           CONTINUE.
+       B-PARA.
+           GO TO A-PARA.
+       C-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_active_cycle))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+
 def test_bug05_evaluate_exhaustive_vs_non_exhaustive_sqlca_overwrite() -> None:
     # Exhaustive EVALUATE (with WHEN OTHER) where every arm overwrites SQLCA
     # must propagate "overwritten", so a later SQLCODE check does not satisfy

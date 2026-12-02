@@ -1130,9 +1130,10 @@ def _status_checked(
     tails = _continuation_tails(block.root_statements, target)
     if tails is None:
         return False
-    seen = visited if visited is not None else set()
+    active = set(visited) if visited is not None else set()
+    completed: set[tuple[int, ...]] = set()
     for tail in tails:
-        outcome = _scan_statements(tail, blocks, by_name, cache, seen)
+        outcome = _scan_statements(tail, blocks, by_name, cache, active, completed)
         if outcome is not None:
             return outcome == "checked"
     return False
@@ -1143,25 +1144,32 @@ def _scan_target_blocks(
     blocks: list[_Block],
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
-    visited: set[int],
+    active: set[int],
+    completed: set[tuple[int, ...]],
     *,
     return_range: tuple[int, ...] = (),
 ) -> str | None:
-    for index in indexes:
-        if index in visited:
-            continue
-        visited.add(index)
-        outcome = _scan_statements(
-            blocks[index].root_statements,
-            blocks,
-            by_name,
-            cache,
-            visited,
-            return_range=return_range,
-        )
-        if outcome is not None:
-            return outcome
-    return None
+    entered: list[int] = []
+    try:
+        for index in indexes:
+            if index in active:
+                continue
+            active.add(index)
+            entered.append(index)
+            outcome = _scan_statements(
+                blocks[index].root_statements,
+                blocks,
+                by_name,
+                cache,
+                active,
+                completed,
+                return_range=return_range,
+            )
+            if outcome is not None:
+                return outcome
+        return None
+    finally:
+        active.difference_update(entered)
 
 
 def _is_exhaustive_branch(statement: ASTNode) -> bool:
@@ -1184,12 +1192,19 @@ def _scan_clause_bodies(
     blocks: list[_Block],
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
-    visited: set[int],
+    active: set[int],
+    completed: set[tuple[int, ...]],
 ) -> str | None:
     outcomes: list[str | None] = []
     for body in iter_clause_bodies(statement):
         outcome = _scan_statements(
-            body.statements, blocks, by_name, cache, set(visited), follow_goto=False
+            body.statements,
+            blocks,
+            by_name,
+            cache,
+            set(active),
+            completed,
+            follow_goto=False,
         )
         if outcome == "checked":
             return "checked"
@@ -1203,19 +1218,54 @@ def _scan_clause_bodies(
     return None
 
 
+def _scan_perform(
+    statement: PerformStatement,
+    blocks: list[_Block],
+    by_name: dict[str, list[int]],
+    cache: dict[int, bool],
+    active: set[int],
+    completed: set[tuple[int, ...]],
+) -> str | None:
+    """Scan a ``PERFORM`` target paragraph or range.
+
+    Returns ``"checked"``, ``"overwritten"``, or ``"goto"`` when the performed
+    range terminates the caller's status search, or ``None`` when the range
+    returns normally so analysis continues after the ``PERFORM``.
+    """
+    target_indexes = _perform_block_indexes(statement, by_name)
+    range_key = tuple(target_indexes)
+    if not range_key or range_key in completed:
+        return None
+    outcome = _scan_target_blocks(
+        target_indexes,
+        blocks,
+        by_name,
+        cache,
+        active,
+        completed,
+        return_range=range_key,
+    )
+    if outcome is not None and outcome != "returned":
+        return outcome
+    if not active:
+        completed.add(range_key)
+    return None
+
+
 def _scan_goto(
     statement: GoStatement,
     blocks: list[_Block],
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
-    visited: set[int],
+    active: set[int],
+    completed: set[tuple[int, ...]],
     return_range: tuple[int, ...],
 ) -> str | None:
     """Scan an unconditional single-target ``GO TO`` statement.
 
     Returns ``"checked"`` / ``"overwritten"`` when the target decides status,
     ``"returned"`` when a ``GO TO`` inside a ``PERFORM ... THRU`` jumps
-    forward to an unvisited block within the performed range whose remaining
+    forward to an inactive block within the performed range whose remaining
     range completes and returns normally (stopping the enclosing loop from
     scanning skipped paragraphs), and ``"goto"`` otherwise (nothing after
     the ``GO TO`` or the enclosing ``PERFORM`` executes).
@@ -1224,7 +1274,7 @@ def _scan_goto(
     can_return = (
         bool(go_indexes)
         and set(go_indexes) <= set(return_range)
-        and not (set(go_indexes) <= visited)
+        and active.isdisjoint(go_indexes)
     )
     if can_return:
         first_pos = min(return_range.index(idx) for idx in go_indexes)
@@ -1236,7 +1286,8 @@ def _scan_goto(
         blocks,
         by_name,
         cache,
-        visited,
+        active,
+        completed,
         return_range=return_range,
     )
     if outcome is not None:
@@ -1249,7 +1300,8 @@ def _scan_statements(
     blocks: list[_Block],
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
-    visited: set[int],
+    active: set[int],
+    completed: set[tuple[int, ...]],
     *,
     follow_goto: bool = True,
     return_range: tuple[int, ...] = (),
@@ -1266,20 +1318,16 @@ def _scan_statements(
             return "checked"
         if _resets_sqlca(statement):
             return "overwritten"
-        clause_outcome = _scan_clause_bodies(statement, blocks, by_name, cache, visited)
+        clause_outcome = _scan_clause_bodies(
+            statement, blocks, by_name, cache, active, completed
+        )
         if clause_outcome is not None:
             return clause_outcome
         if isinstance(statement, PerformStatement):
-            target_indexes = _perform_block_indexes(statement, by_name)
-            outcome = _scan_target_blocks(
-                target_indexes,
-                blocks,
-                by_name,
-                cache,
-                visited,
-                return_range=tuple(target_indexes),
+            outcome = _scan_perform(
+                statement, blocks, by_name, cache, active, completed
             )
-            if outcome is not None and outcome != "returned":
+            if outcome is not None:
                 return outcome
         elif follow_goto and isinstance(statement, GoStatement):
             # An unconditional single-target ``GO TO para`` hands control to
@@ -1287,7 +1335,9 @@ def _scan_statements(
             # statement's check (#557). ``GO TO ... DEPENDING ON`` and an
             # ALTERable ``GO TO.`` are not followed (conservative). Either
             # way nothing after a GO TO in this sequence runs.
-            return _scan_goto(statement, blocks, by_name, cache, visited, return_range)
+            return _scan_goto(
+                statement, blocks, by_name, cache, active, completed, return_range
+            )
     return None
 
 

@@ -768,17 +768,29 @@ def _flattened_caller_scope(scope: SymbolScope) -> SymbolScope:
 
 
 def _expansion_scope(
-    procedure: Procedure, overrides: dict[str, Any], scope: SymbolScope
+    procedure: Procedure,
+    overrides: dict[str, Any],
+    scope: SymbolScope,
+    *,
+    include_proc_sets: bool = True,
 ) -> SymbolScope:
     """The symbol scope of one expansion of *procedure* called from *scope*.
 
     SETs coded inside the procedure body apply to this expansion only,
     overriding same-named job-level SETs; they rank as SET symbols, so -- as
     for job-level SETs -- EXEC-statement overrides and PROC-statement
-    defaults still take precedence over them.
+    defaults still take precedence over them. When *include_proc_sets* is
+    False (seeding the top-to-bottom symbolic INCLUDE scan), only the caller's
+    active SETs are seeded so local ``// SET`` statements inside the procedure
+    apply in source order.
     """
+    set_symbols = (
+        {**scope.set_symbols, **procedure.set_statements}
+        if include_proc_sets
+        else scope.set_symbols.copy()
+    )
     return SymbolScope(
-        set_symbols={**scope.set_symbols, **procedure.set_statements},
+        set_symbols=set_symbols,
         proc_params=procedure.parameters.copy(),
         exec_overrides=overrides.copy(),
         system_provider=scope.system_provider,
@@ -1372,11 +1384,26 @@ _DCB_RESET_KEY = "_dcb_reset"
 
 def _clone_added_dd(dd: DDStatement, *, retain_nullifications: bool) -> DDStatement:
     """Clone *dd* for appending to a step, dropping internal override markers
-    once applied to a final (non-PROC) step."""
-    clone = deepcopy(dd)
-    if not retain_nullifications:
-        clone.parameters.pop(_DCB_RESET_KEY, None)
-    return clone
+    and nullified operands once applied to a final (non-PROC) step."""
+    if retain_nullifications or not dd.parameters:
+        return deepcopy(dd)
+    merged = _merge_dd_override(
+        DDStatement(name=dd.name), dd, retain_nullifications=False
+    )
+    if (
+        merged.dataset_name is None
+        and dd.dataset_name is not None
+        and not _DD_SOURCE_KEYS.intersection(dd.parameters)
+    ):
+        merged.dataset_name = dd.dataset_name
+        merged.coded_dataset_name = dd.coded_dataset_name
+    if (
+        merged.disposition is None
+        and dd.disposition is not None
+        and "DISP" not in dd.parameters
+    ):
+        merged.disposition = deepcopy(dd.disposition)
+    return merged
 
 
 def _apply_dcb_override(
@@ -2273,6 +2300,8 @@ class _IncludeExpandingLoader(ProcedureLoader):
         text = proc.source_text
         if not proc.is_external or not text or not _has_include_statement(text):
             return proc
+        if symbols is None and _has_symbolic_include(text):
+            return proc
         members: list[str] = []
         expanded_text = resolve_includes(
             text,
@@ -2296,6 +2325,7 @@ class _IncludeExpandingLoader(ProcedureLoader):
     ) -> None:
         """Warn once for each INCLUDE left in *expanded_text* (not found)."""
         from .include_loader import (
+            _excluded_record_indices,
             _extract_include_member,
             _record_set_symbols,
             _substitute_member_symbols,
@@ -2304,7 +2334,10 @@ class _IncludeExpandingLoader(ProcedureLoader):
 
         seen = dict(symbols) if symbols is not None else {}
         lines = split_source_lines(expanded_text)
+        data_indices = _excluded_record_indices(expanded_text)
         for index, line in enumerate(lines):
+            if index in data_indices:
+                continue
             _record_set_symbols(line.rstrip(), seen, lines, index + 1)
             missing = _extract_include_member(line.rstrip(), lines, index + 1)
             if not missing:
@@ -2323,12 +2356,14 @@ class _IncludeExpandingLoader(ProcedureLoader):
 
 def _has_symbolic_include(text: str) -> bool:
     """Whether an ``// INCLUDE`` statement of *text* names its member by symbol."""
-    from .include_loader import _extract_include_member
+    from .include_loader import _excluded_record_indices, _extract_include_member
     from .utils import split_source_lines
 
     lines = split_source_lines(text)
+    data_indices = _excluded_record_indices(text)
     return any(
-        "&" in (_extract_include_member(line.rstrip(), lines, index + 1) or "")
+        index not in data_indices
+        and "&" in (_extract_include_member(line.rstrip(), lines, index + 1) or "")
         for index, line in enumerate(lines)
     )
 
@@ -2529,7 +2564,12 @@ def _load_called_procedure(
         procedure = proc_loader.for_call(
             procedure,
             libraries,
-            _expansion_scope(procedure, step.parameters, base_scope),
+            _expansion_scope(
+                procedure,
+                step.parameters,
+                base_scope,
+                include_proc_sets=False,
+            ),
         )
     if call_scope is not None:
         _resolve_call_in_proc_scope(

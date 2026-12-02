@@ -33,6 +33,8 @@ from lucille.cobol.models.program import CobolDivision, CobolProgram
 from lucille.cobol.models.sql_statements import (
     DeclareCursorStatement,
     DeclareTableStatement,
+    ExecSQLStatement,
+    FetchStatement,
     SQLStatementType,
     db2_type_to_cobol_pic,
     parse_exec_sql,
@@ -450,6 +452,100 @@ def test_bug7_declared_template_keyword_names_referenced_in_procedure() -> None:
     ]
     idx2 = values.index("IF", idx + 1)
     assert values[idx2 : idx2 + 7] == ["IF", "(", "WS-A", ")", "NOT", "=", "0"]
+
+
+def test_bug7_declared_template_condition_operator_split_before_lparen() -> None:
+    source = (
+        _PROGRAM_HEADER
+        + "       01  (A)AND PIC X(4).\n"
+        + "       01  (A)OR  PIC X(4).\n"
+        + "       01  (A)NOT PIC X(4).\n"
+        + "       01  WS-X   PIC X(4).\n"
+        + "       01  A      PIC 9.\n"
+        + "       01  B      PIC 9.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "       MAIN-PARA.\n"
+        + "           MOVE (A)AND TO WS-X\n"
+        + "           IF (A)AND(B)\n"
+        + "               DISPLAY WS-X\n"
+        + "           END-IF\n"
+        + "           IF (A)OR(B)\n"
+        + "               DISPLAY WS-X\n"
+        + "           END-IF\n"
+        + "           IF (A)NOT(B)\n"
+        + "               DISPLAY WS-X\n"
+        + "           END-IF\n"
+        + "           STOP RUN.\n"
+    )
+    tokens = [
+        t
+        for t in CobolLexer(source, free_form=False).tokenize()
+        if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    values = [t.value for t in tokens]
+
+    move_idx = values.index("MOVE")
+    assert values[move_idx : move_idx + 4] == ["MOVE", "(A)AND", "TO", "WS-X"]
+    assert tokens[move_idx + 1].type == TokenType.IDENTIFIER
+
+    if1 = values.index("IF")
+    assert values[if1 : if1 + 8] == ["IF", "(", "A", ")", "AND", "(", "B", ")"]
+    if2 = values.index("IF", if1 + 1)
+    assert values[if2 : if2 + 8] == ["IF", "(", "A", ")", "OR", "(", "B", ")"]
+    if3 = values.index("IF", if2 + 1)
+    assert values[if3 : if3 + 8] == ["IF", "(", "A", ")", "NOT", "(", "B", ")"]
+
+
+def test_bug7_scan_template_run_end_skips_declared_lookup_for_non_breaking_pairs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    real_continues = CobolLexer._continues_declared_template
+
+    def counting_continues(tokens, index, end, declared_templates):
+        nonlocal calls
+        calls += 1
+        return real_continues(tokens, index, end, declared_templates)
+
+    monkeypatch.setattr(
+        CobolLexer, "_continues_declared_template", staticmethod(counting_continues)
+    )
+
+    # Non-breaking abutting runs like (WS-A) must not invoke declared-template
+    # lookup even after a template has been declared.
+    no_break_source = (
+        _PROGRAM_HEADER
+        + "       01  (PFX)NOT PIC 9.\n"
+        + "       01  WS-A     PIC 9.\n"
+        + "       01  WS-B     PIC 9.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "           IF (WS-A) = (WS-B)\n"
+        + "               DISPLAY WS-A\n"
+        + "           END-IF\n"
+        + "           STOP RUN.\n"
+    )
+    CobolLexer(no_break_source, free_form=False).tokenize()
+    assert calls == 0
+
+    # A breaking pair (keyword abutting ')') still consults declared templates
+    # so the declared template reference merges.
+    with_break_source = (
+        _PROGRAM_HEADER
+        + "       01  (PFX)NOT PIC 9.\n"
+        + "       01  WS-X     PIC 9.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "           MOVE (PFX)NOT TO WS-X\n"
+        + "           STOP RUN.\n"
+    )
+    tokens = [
+        t
+        for t in CobolLexer(with_break_source, free_form=False).tokenize()
+        if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    assert calls == 1
+    move_idx = [t.value for t in tokens].index("MOVE")
+    assert tokens[move_idx + 1].value == "(PFX)NOT"
+    assert tokens[move_idx + 1].type == TokenType.IDENTIFIER
 
 
 # ---------------------------------------------------------------------------
@@ -893,6 +989,155 @@ def test_bug17_declare_cursor_and_table_with_db2_delimited_identifiers() -> None
     assert isinstance(qual_paren_tbl, DeclareTableStatement)
     assert qual_paren_tbl.table_name == '"A(B"."C(D"'
     assert [c.name for c in qual_paren_tbl.columns] == ["COL1", "COL2"]
+
+
+def test_bug17_cursor_options_mask_delimited_identifiers_and_literals() -> None:
+    loc = SourceLocation(1, 1)
+
+    alias_cur = parse_exec_sql('DECLARE C1 CURSOR FOR SELECT A AS "UPDATE" FROM T', loc)
+    assert isinstance(alias_cur, DeclareCursorStatement)
+    assert alias_cur.cursor_options == []
+
+    for_quoted_cur = parse_exec_sql(
+        'DECLARE C1 CURSOR FOR SELECT A FROM T FOR "UPDATE"', loc
+    )
+    assert isinstance(for_quoted_cur, DeclareCursorStatement)
+    assert for_quoted_cur.cursor_options == []
+
+    with_quoted_cur = parse_exec_sql(
+        'DECLARE C1 CURSOR WITH "HOLD" FOR SELECT A FROM T', loc
+    )
+    assert isinstance(with_quoted_cur, DeclareCursorStatement)
+    assert with_quoted_cur.cursor_options == []
+
+    lit_cur = parse_exec_sql(
+        "DECLARE C1 CURSOR FOR SELECT 'WITH HOLD' AS A, 'FOR UPDATE' AS B FROM T",
+        loc,
+    )
+    assert isinstance(lit_cur, DeclareCursorStatement)
+    assert lit_cur.cursor_options == []
+
+    both_cur = parse_exec_sql(
+        'DECLARE C1 CURSOR WITH HOLD FOR SELECT A AS "UPDATE" FROM T FOR UPDATE',
+        loc,
+    )
+    assert isinstance(both_cur, DeclareCursorStatement)
+    assert both_cur.cursor_options == ["WITH HOLD", "FOR UPDATE"]
+
+
+def test_bug17_declare_cursor_accepts_sql_comments_preserving_offsets() -> None:
+    loc = SourceLocation(1, 1)
+
+    block_sql = "DECLARE \"My C\" /* comment */ CURSOR FOR SELECT a, 'Keep Case' FROM T"
+    block_cur = parse_exec_sql(block_sql, loc)
+    assert isinstance(block_cur, DeclareCursorStatement)
+    assert block_cur.sql_type == SQLStatementType.DECLARE_CURSOR
+    assert block_cur.cursor_name == '"My C"'
+    assert block_cur.select_statement == "SELECT a, 'Keep Case' FROM T"
+    assert block_cur.tables == ["T"]
+
+    line_sql = (
+        'DECLARE /* c1 */ "My C" -- line comment\n'
+        "  INSENSITIVE /* c2 */ CURSOR WITH HOLD FOR SELECT a FROM T"
+    )
+    line_cur = parse_exec_sql(line_sql, loc)
+    assert isinstance(line_cur, DeclareCursorStatement)
+    assert line_cur.sql_type == SQLStatementType.DECLARE_CURSOR
+    assert line_cur.cursor_name == '"My C"'
+    assert line_cur.select_statement == "SELECT a FROM T"
+    assert line_cur.cursor_options == ["WITH HOLD"]
+    assert line_cur.tables == ["T"]
+
+    # Direct ExecSQLStatement path (_determine_sql_type + _extract_cursor_info)
+    direct = ExecSQLStatement(loc)
+    direct.set_sql_text(line_sql)
+    assert direct.sql_type == SQLStatementType.DECLARE_CURSOR
+    assert direct.cursor_name == '"My C"'
+    assert direct.tables == ["T"]
+    assert direct.get_structured_output().query == "SELECT a FROM T"
+
+
+def test_bug17_declare_table_preserves_case_in_delimited_identifiers() -> None:
+    loc = SourceLocation(1, 1)
+
+    t1 = parse_exec_sql('DECLARE "MySchema"."MyTable" TABLE (C INTEGER)', loc)
+    assert isinstance(t1, DeclareTableStatement)
+    assert t1.table_name == '"MySchema"."MyTable"'
+    assert t1.tables == ['"MySchema"."MyTable"']
+
+    t2 = parse_exec_sql('DECLARE prod."MyTable" TABLE (C INTEGER)', loc)
+    assert isinstance(t2, DeclareTableStatement)
+    assert t2.table_name == 'PROD."MyTable"'
+
+    t3 = parse_exec_sql('DECLARE "MySchema" . my_table TABLE (C INTEGER)', loc)
+    assert isinstance(t3, DeclareTableStatement)
+    assert t3.table_name == '"MySchema".MY_TABLE'
+
+
+def test_bug17_open_close_fetch_delimited_cursor_names() -> None:
+    loc = SourceLocation(1, 1)
+
+    open_stmt = parse_exec_sql('OPEN "MY CURSOR"', loc)
+    assert open_stmt.sql_type == SQLStatementType.OPEN_CURSOR
+    assert open_stmt.cursor_name == '"MY CURSOR"'
+
+    close_stmt = parse_exec_sql('CLOSE "MY CURSOR"', loc)
+    assert close_stmt.sql_type == SQLStatementType.CLOSE_CURSOR
+    assert close_stmt.cursor_name == '"MY CURSOR"'
+
+    fetch_direct = parse_exec_sql('FETCH "MY CURSOR" INTO :WS-X', loc)
+    assert isinstance(fetch_direct, FetchStatement)
+    assert fetch_direct.cursor_name == '"MY CURSOR"'
+    assert fetch_direct.fetch_direction == "NEXT"
+
+    fetch_next_from = parse_exec_sql('FETCH NEXT FROM "MY CURSOR" INTO :WS-X', loc)
+    assert isinstance(fetch_next_from, FetchStatement)
+    assert fetch_next_from.cursor_name == '"MY CURSOR"'
+    assert fetch_next_from.fetch_direction == "NEXT"
+
+    # Delimited cursor named after an orientation keyword stays the cursor name
+    fetch_quoted_next = parse_exec_sql('FETCH "NEXT" INTO :WS-X', loc)
+    assert isinstance(fetch_quoted_next, FetchStatement)
+    assert fetch_quoted_next.cursor_name == '"NEXT"'
+    assert fetch_quoted_next.fetch_direction == "NEXT"
+
+    fetch_quoted_prior = parse_exec_sql('FETCH "PRIOR" INTO :WS-X', loc)
+    assert isinstance(fetch_quoted_prior, FetchStatement)
+    assert fetch_quoted_prior.cursor_name == '"PRIOR"'
+    assert fetch_quoted_prior.fetch_direction == "NEXT"
+
+    fetch_abs_quoted = parse_exec_sql(
+        'FETCH ABSOLUTE 5 FROM "ABSOLUTE" INTO :WS-X', loc
+    )
+    assert isinstance(fetch_abs_quoted, FetchStatement)
+    assert fetch_abs_quoted.cursor_name == '"ABSOLUTE"'
+    assert fetch_abs_quoted.fetch_direction == "ABSOLUTE"
+
+
+def test_bug17_declare_table_nullability_masks_quotes_and_comments() -> None:
+    loc = SourceLocation(1, 1)
+    sql = (
+        "DECLARE AUTH.NULLTEST TABLE (\n"
+        "  COL1 CHAR(10) WITH DEFAULT 'NOT NULL',\n"
+        "  COL2 CHAR(10) WITH DEFAULT 'IT''S NOT NULL',\n"
+        '  COL3 CHAR(10) WITH DEFAULT "NOT NULL",\n'
+        "  COL4 CHAR(10) /* NOT NULL */,\n"
+        "  COL5 CHAR(10) -- NOT NULL\n"
+        "  ,\n"
+        "  COL6 CHAR(10) FOR BIT DATA NOT NULL,\n"
+        "  COL7 CHAR(10) WITH DEFAULT 'NOT NULL' NOT NULL\n"
+        ")"
+    )
+    stmt = parse_exec_sql(sql, loc)
+    assert isinstance(stmt, DeclareTableStatement)
+    by_name = {c.name: c for c in stmt.columns}
+    assert by_name["COL1"].nullable is True
+    assert by_name["COL2"].nullable is True
+    assert by_name["COL3"].nullable is True
+    assert by_name["COL4"].nullable is True
+    assert by_name["COL5"].nullable is True
+    assert by_name["COL6"].nullable is False
+    assert by_name["COL7"].nullable is False
 
 
 # ---------------------------------------------------------------------------

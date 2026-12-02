@@ -290,6 +290,9 @@ class JobRun:
         #: Alternate index or path -> the dataset it stands for (its base
         #: cluster, or the alternate index a path enters), carried job to job.
         self.paths: dict[str, str] = {}
+        #: Datasets whose metadata was replaced without writing records
+        #: (e.g. IEFBR14 DISP=NEW empty allocation) and must refresh carry sidecars.
+        self._metadata_dirty: set[str] = set()
         self._source_index = (
             self.options.source_index
             if self.options.source_index is not None
@@ -682,6 +685,17 @@ class JobRun:
                 path.unlink()
             self.deleted.add(name)
 
+    def _allocate_empty_dataset(self, key: str, record_length: int | None) -> None:
+        path = self._dataset_path(key)
+        path.write_bytes(b"")
+        self.deleted.discard(key)
+        self.lrecls.pop(key, None)
+        self.layouts.pop(key, None)
+        self.vsam.pop(key, None)
+        if record_length:
+            self.lrecls[key] = record_length
+        self._metadata_dirty.add(key)
+
     def _reset_recreated_datasets(
         self, step: Any, *, allocate_empty: bool = False
     ) -> None:
@@ -694,13 +708,7 @@ class JobRun:
                     continue
                 key = dataset_key(card.dataset)
                 if allocate_empty:
-                    path = self._dataset_path(key)
-                    path.write_bytes(b"")
-                    self.deleted.discard(key)
-                    self.lrecls.pop(key, None)
-                    self.layouts.pop(key, None)
-                    if card.record_length:
-                        self.lrecls[key] = card.record_length
+                    self._allocate_empty_dataset(key, card.record_length)
                     continue
                 if key in self.deleted or _is_temporary(card.dataset):
                     existing = self.datasets.get(key)
@@ -709,6 +717,23 @@ class JobRun:
                     self.deleted.discard(key)
                     self.lrecls.pop(key, None)
                     self.layouts.pop(key, None)
+
+    def _clear_unwritten_new_temps(self, step: Any, written: set[str]) -> None:
+        for dd in step.dd_statements:
+            for card in self._dd_cards(dd):
+                if not card.dataset or card.is_dummy:
+                    continue
+                if _disposition(card)[0] != "NEW" or not _is_temporary(card.dataset):
+                    continue
+                key = dataset_key(card.dataset)
+                if key in written:
+                    continue
+                existing = self.datasets.get(key)
+                if existing is not None and existing.exists():
+                    existing.unlink()
+                self.deleted.discard(key)
+                self.lrecls.pop(key, None)
+                self.layouts.pop(key, None)
 
     def _run_step(self, name: str, step: Any) -> StepResult:
         program = launched_program(step)
@@ -809,17 +834,31 @@ class JobRun:
         path.write_bytes(data)
         self.deleted.discard(key)
         self.written[key] = None
+        self._record_output_metadata(
+            key, status, dd.record_length, lrecl, line_sequential
+        )
+        return key
+
+    def _record_output_metadata(
+        self,
+        key: str,
+        status: str,
+        dd_lrecl: int | None,
+        lrecl: int | None,
+        line_sequential: bool | None,
+    ) -> None:
         if line_sequential is None:
             self.layouts.pop(key, None)
         else:
             self.layouts[key] = line_sequential
-        if dd.record_length:
-            self.lrecls[key] = dd.record_length
+        if dd_lrecl:
+            self.lrecls[key] = dd_lrecl
         elif lrecl:
             # No LRECL coded (a temporary passed to a SORT): the writing
             # program's record length is the dataset's.
             self.lrecls[key] = lrecl
-        return key
+        elif status == "NEW":
+            self.lrecls.pop(key, None)
 
     def _run_utility(
         self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
@@ -928,9 +967,17 @@ class JobRun:
     ) -> StepResult:
         lines = self._control_lines(name, bindings)
         validate_commands(lines)
-        self._reset_recreated_datasets(step)
-        catalog = _StepCatalog(self, name, bindings)
-        rc = Idcams(catalog).run(lines)
+        snapshot = _CatalogSnapshot(self, name)
+        try:
+            snapshot.backup_recreated(step)
+            self._reset_recreated_datasets(step)
+            catalog = _StepCatalog(self, name, bindings, on_mutate=snapshot.backup_key)
+            rc = Idcams(catalog).run(lines)
+        except UtilityGap:
+            snapshot.restore()
+            raise
+        finally:
+            snapshot.cleanup()
         return StepResult(
             name,
             program,
@@ -1154,7 +1201,6 @@ class JobRun:
             result.status = "gap"
             result.detail = "the step's suite has no case"
             return result
-        self._reset_recreated_datasets(step)
         case = cases[0]
         status = case.get("status")
         if status == "crashed":
@@ -1190,6 +1236,7 @@ class JobRun:
                 )
                 if key:
                     result.writes.append(key)
+        self._clear_unwritten_new_temps(step, set(result.writes))
         return result
 
     def _trace_files(self, name: str, program: str) -> tuple[Path | None, Path | None]:
@@ -1248,11 +1295,10 @@ class JobRun:
                     f"step {name}: {plan.file} (ASSIGN {assigns.get(plan.file)}) has no DD in the step and stays mocked"
                 )
                 continue
-            cards = bindings[ddname]
             spec = StepFile(
                 plan.file,
                 ddname,
-                cards,
+                bindings[ddname],
                 plan.reads,
                 plan.writes,
                 names=set(plan.names),
@@ -1262,53 +1308,80 @@ class JobRun:
                 record_length=_record_length(plan),
                 keyed=plan.keyed,
             )
-            # OPEN EXTEND appends after the records already there, whatever
-            # the DISP, and OPEN I-O rewrites them: both start from the
-            # dataset's current contents, READ or not.
-            if plan.keyed and not plan.reads and not plan.opens_existing:
-                # A VSAM file the step only loads (OPEN OUTPUT): it starts
-                # from the records already there when the cluster has some.
-                staged, _ = self._keyed_input(name, ddname, cards, spec.record_length)
-                spec.source = staged
-                files.append(spec)
-                continue
-            if plan.reads or plan.opens_existing:
-                if plan.keyed:
-                    staged, why = self._keyed_input(
-                        name, ddname, cards, spec.record_length
-                    )
-                else:
-                    staged, why = self._input_file(
-                        name,
-                        ddname,
-                        cards,
-                        plan.line_sequential,
-                        spec.record_length,
-                    )
-                # Only a file the program reads gets generated records: an
-                # EXTEND / I-O file with no dataset yet starts empty.
-                can_generate = (
-                    plan.reads
-                    and self.options.generate_inputs
-                    and len(cards) == 1
-                    and bool(cards[0].dataset)
-                    and not _is_temporary(cards[0].dataset)
-                )
-                if staged is None and can_generate:
-                    staged = self._generate_input(dataset_key(cards[0].dataset), plan)
-                    why = None
-                if staged is None and not plan.writes:
-                    return [], why
-                probe = self.options.probes.get(program.upper(), {}).get(ddname)
-                if staged is not None and plan.reads and probe is not None:
-                    if probe.is_file():
-                        probed = self.steps_dir / f"{name}.{ddname}.probed"
-                        probed.write_bytes(staged.read_bytes() + probe.read_bytes())
-                        staged = probed
-                # An I-O / EXTEND file with no dataset yet starts empty.
-                spec.source = staged
+            problem = self._stage_step_file(name, program, plan, spec)
+            if problem is not None:
+                return [], problem
             files.append(spec)
         return files, None
+
+    def _stage_step_file(
+        self, name: str, program: str, plan: Any, spec: StepFile
+    ) -> str | None:
+        # OPEN EXTEND appends after the records already there, whatever
+        # the DISP, and OPEN I-O rewrites them: both start from the
+        # dataset's current contents, READ or not -- except DISP=NEW, which
+        # allocates a fresh dataset and must never stage stale pre-step bytes.
+        cards = spec.cards
+        if _is_new_dataset_dd(cards):
+            if plan.writes:
+                return None
+            if _has_temp_dataset(cards):
+                return f"input dataset {cards[0].dataset} (DD {spec.ddname}) does not exist"
+        if plan.keyed and not plan.reads and not plan.opens_existing:
+            # A VSAM file the step only loads (OPEN OUTPUT): it starts
+            # from the records already there when the cluster has some.
+            spec.source, _ = self._keyed_input(
+                name, spec.ddname, cards, spec.record_length
+            )
+            return None
+        if plan.reads or plan.opens_existing:
+            return self._stage_existing_input(name, program, plan, spec)
+        return None
+
+    def _stage_existing_input(
+        self, name: str, program: str, plan: Any, spec: StepFile
+    ) -> str | None:
+        cards = spec.cards
+        ddname = spec.ddname
+        if plan.keyed:
+            staged, why = self._keyed_input(name, ddname, cards, spec.record_length)
+        else:
+            staged, why = self._input_file(
+                name, ddname, cards, plan.line_sequential, spec.record_length
+            )
+        # Only a file the program reads gets generated records: an
+        # EXTEND / I-O file with no dataset yet starts empty.
+        if staged is None and self._can_generate_input(plan, cards):
+            staged = self._generate_input(dataset_key(cards[0].dataset), plan)
+            why = None
+        if staged is None and not plan.writes:
+            return why
+        spec.source = self._with_probe(name, program, ddname, plan, staged)
+        return None
+
+    def _can_generate_input(self, plan: Any, cards: list[Any]) -> bool:
+        return (
+            bool(plan.reads)
+            and self.options.generate_inputs
+            and len(cards) == 1
+            and bool(cards[0].dataset)
+            and not _is_temporary(cards[0].dataset)
+        )
+
+    def _with_probe(
+        self,
+        name: str,
+        program: str,
+        ddname: str,
+        plan: Any,
+        staged: Path | None,
+    ) -> Path | None:
+        probe = self.options.probes.get(program.upper(), {}).get(ddname)
+        if staged is not None and plan.reads and probe is not None and probe.is_file():
+            probed = self.steps_dir / f"{name}.{ddname}.probed"
+            probed.write_bytes(staged.read_bytes() + probe.read_bytes())
+            return probed
+        return staged
 
     def _generate_input(self, dataset: str, plan: Any) -> Path:
         from lucille.mock.dsl.real_file_suite import encode_rows
@@ -1407,26 +1480,31 @@ class JobRun:
             if target is None:
                 continue
             if key in self.deleted or not path.exists():
-                if key in self.deleted and target.exists():
-                    target.unlink()
+                if key in self.deleted:
+                    if target.exists():
+                        target.unlink()
                     layouts.pop(key, None)
                 continue
             if path.resolve() != target.resolve():
                 shutil.copyfile(path, target)
-            if key in self.written:
-                entry: dict[str, Any] = {}
-                if key in self.layouts:
-                    entry["line_sequential"] = self.layouts[key]
-                if key in self.lrecls:
-                    entry["lrecl"] = self.lrecls[key]
-                if key in self.vsam:
-                    entry["vsam"] = self.vsam[key].to_dict()
-                if entry:
-                    layouts[key] = entry
-                else:
-                    layouts.pop(key, None)
+            self._update_carried_layout(layouts, key)
         _carry_paths(layouts, self.paths)
         meta.write_text(json.dumps(layouts, indent=1, sort_keys=True), encoding="utf-8")
+
+    def _update_carried_layout(self, layouts: dict[str, Any], key: str) -> None:
+        if key not in self.written and key not in self._metadata_dirty:
+            return
+        entry: dict[str, Any] = {}
+        if key in self.layouts:
+            entry["line_sequential"] = self.layouts[key]
+        if key in self.lrecls:
+            entry["lrecl"] = self.lrecls[key]
+        if key in self.vsam:
+            entry["vsam"] = self.vsam[key].to_dict()
+        if entry:
+            layouts[key] = entry
+        else:
+            layouts.pop(key, None)
 
 
 def _carry_paths(layouts: dict[str, Any], paths: dict[str, str]) -> None:
@@ -1446,10 +1524,86 @@ def _carry_paths(layouts: dict[str, Any], paths: dict[str, str]) -> None:
 CARRY_LAYOUTS = ".lucille-mock-layouts.json"
 
 
+class _CatalogSnapshot:
+    """Transactional snapshot of `JobRun` catalog state for an IDCAMS step.
+
+    Backs up files before mutation or reset and restores all pre-step dataset
+    bytes and metadata if IDCAMS execution raises `UtilityGap`.
+    """
+
+    def __init__(self, run: JobRun, step_name: str) -> None:
+        self._run = run
+        self._backup_dir = Path(
+            tempfile.mkdtemp(prefix=f"idcams-backup-{_safe(step_name)}-", dir=run.work)
+        )
+        self._datasets = dict(run.datasets)
+        self._written = dict(run.written)
+        self._deleted = set(run.deleted)
+        self._layouts = dict(run.layouts)
+        self._lrecls = dict(run.lrecls)
+        self._vsam = dict(run.vsam)
+        self._paths = dict(run.paths)
+        self._metadata_dirty = set(run._metadata_dirty)
+        self._saved: dict[str, Path | None] = {}
+
+    def backup_key(self, key: str) -> None:
+        if key in self._saved:
+            return
+        orig = self._datasets.get(key)
+        if orig is not None and orig.exists():
+            backup = self._backup_dir / f"{len(self._saved)}.bak"
+            shutil.copyfile(orig, backup)
+            self._saved[key] = backup
+        else:
+            self._saved[key] = None
+
+    def backup_recreated(self, step: Any) -> None:
+        for dd in step.dd_statements:
+            for card in self._run._dd_cards(dd):
+                if not card.dataset or card.is_dummy:
+                    continue
+                if _disposition(card)[0] != "NEW":
+                    continue
+                key = dataset_key(card.dataset)
+                if key in self._deleted or _is_temporary(card.dataset):
+                    self.backup_key(key)
+
+    def restore(self) -> None:
+        for key, path in self._run.datasets.items():
+            if key not in self._datasets and path.exists():
+                path.unlink()
+        for key, backup in self._saved.items():
+            orig = self._datasets.get(key)
+            if orig is None:
+                continue
+            if backup is not None:
+                backup.replace(orig)
+            elif orig.exists():
+                orig.unlink()
+        self._run.datasets = self._datasets
+        self._run.written = self._written
+        self._run.deleted = self._deleted
+        self._run.layouts = self._layouts
+        self._run.lrecls = self._lrecls
+        self._run.vsam = self._vsam
+        self._run.paths = self._paths
+        self._run._metadata_dirty = self._metadata_dirty
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self._backup_dir, ignore_errors=True)
+
+
 class _StepCatalog:
     """`idcams.Catalog` over one IDCAMS step of a `JobRun`."""
 
-    def __init__(self, run: JobRun, step: str, bindings: dict[str, list[Any]]) -> None:
+    def __init__(
+        self,
+        run: JobRun,
+        step: str,
+        bindings: dict[str, list[Any]],
+        *,
+        on_mutate: Callable[[str], None] | None = None,
+    ) -> None:
         self.run = run
         self.step = step
         self.bindings = bindings
@@ -1458,6 +1612,7 @@ class _StepCatalog:
         #: See `idcams.Catalog.input_lrecl`.
         self.input_lrecl: int | None = None
         self.writes: set[str] = set()
+        self._on_mutate = on_mutate
 
     def exists(self, dataset: str) -> bool:
         key = dataset_key(dataset)
@@ -1473,6 +1628,9 @@ class _StepCatalog:
 
     def delete(self, dataset: str) -> None:
         key = dataset_key(dataset)
+        if self._on_mutate is not None:
+            for name in [key, *self.run.members(key)]:
+                self._on_mutate(name)
         self.run.delete_dataset(key)
         self.run.vsam.pop(key, None)
         self.run.paths.pop(key, None)
@@ -1494,6 +1652,8 @@ class _StepCatalog:
 
     def store(self, dataset: str, records: list[bytes], cluster: VsamCluster) -> None:
         key = dataset_key(dataset)
+        if self._on_mutate is not None:
+            self._on_mutate(key)
         path = self.run._dataset_path(key)
         path.write_bytes(b"".join(records))
         self.run.deleted.discard(key)
@@ -1552,6 +1712,8 @@ class _StepCatalog:
 
     def dd_write(self, ddname: str, records: list[bytes], replace: bool) -> str:
         cards = self._cards(ddname)
+        if self._on_mutate is not None and not cards[0].is_dummy and cards[0].dataset:
+            self._on_mutate(self.run.base_of(dataset_key(cards[0].dataset)))
         lrecl = cards[0].record_length
         if not lrecl:
             lengths = {len(r) for r in records}
@@ -1568,6 +1730,18 @@ class _StepCatalog:
         if key:
             self.writes.add(key)
         return key or ""
+
+
+def _is_new_dataset_dd(cards: list[Any]) -> bool:
+    """Whether `cards` allocates a new dataset (DISP=NEW)."""
+    return bool(cards) and all(
+        bool(card.dataset) and not card.is_dummy and _disposition(card)[0] == "NEW"
+        for card in cards
+    )
+
+
+def _has_temp_dataset(cards: list[Any]) -> bool:
+    return any(_is_temporary(card.dataset) for card in cards if card.dataset)
 
 
 def is_output_dd(dd: Any) -> bool:

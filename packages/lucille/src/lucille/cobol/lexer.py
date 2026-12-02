@@ -2532,6 +2532,17 @@ class CobolLexer:
             index = end
         tokens[:] = merged
 
+    #: Condition operators that introduce a following parenthesised condition
+    #: (e.g. ``(A)AND(B)``, ``(A)OR(B)``, ``(A)NOT(B)``) rather than continuing
+    #: a declared template name when immediately followed by ``(``.
+    _CONDITION_OPERATOR_TYPES = frozenset(
+        {
+            TokenType.AND,
+            TokenType.OR,
+            TokenType.NOT,
+        }
+    )
+
     def _scan_template_run_end(
         self,
         tokens: list[Token],
@@ -2547,22 +2558,21 @@ class CobolLexer:
             end < count
             and tokens[end].type not in self._RUN_STOP_TYPES
             and self._abuts(tokens[end - 1], tokens[end])
-            and not self._breaks_template_run(
+        ):
+            if self._breaks_template_run(
                 tokens[end - 1],
                 tokens[end],
-                allow_keyword_abut=(
-                    allow_keyword_abut
-                    or self._continues_declared_template(
-                        tokens, index, end, declared_templates
-                    )
-                ),
-            )
-        ):
+                allow_keyword_abut=allow_keyword_abut,
+            ) and not self._continues_declared_template(
+                tokens, index, end, declared_templates
+            ):
+                break
             end += 1
         return end
 
-    @staticmethod
+    @classmethod
     def _continues_declared_template(
+        cls,
         tokens: list[Token],
         index: int,
         end: int,
@@ -2570,8 +2580,20 @@ class CobolLexer:
     ) -> bool:
         """True when attaching ``tokens[end]`` matches or continues a template
         name already declared after a level number (e.g. ``05 (PFX)NOT``
-        referenced in ``MOVE (PFX)NOT TO WS-X`` or ``IF ((PFX)NOT) = 0``)."""
+        referenced in ``MOVE (PFX)NOT TO WS-X`` or ``IF ((PFX)NOT) = 0``).
+
+        A condition operator (``AND``/``OR``/``NOT``) immediately followed by
+        ``(`` starts the next parenthesised condition (e.g. ``(A)AND(B)``), so
+        it does not override the run break.
+        """
         if not declared_templates:
+            return False
+        curr = tokens[end]
+        if (
+            curr.type in cls._CONDITION_OPERATOR_TYPES
+            and end + 1 < len(tokens)
+            and tokens[end + 1].type == TokenType.LEFT_PAREN
+        ):
             return False
         for start in range(index, end):
             candidate = "".join(t.value or "" for t in tokens[start : end + 1]).upper()

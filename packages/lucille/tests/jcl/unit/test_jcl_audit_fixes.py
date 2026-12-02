@@ -591,3 +591,214 @@ def test_nested_proc_whole_dcb_reset_followed_by_partial_dcb_override() -> None:
     assert in_dd.dcb.recfm is None
     assert in_dd.dcb.lrecl is None
     assert in_dd.dcb.blksize == 800
+
+
+def test_added_override_dd_strips_nullified_operands_on_final_step() -> None:
+    """Added override DDs strip empty nullifications on final steps while keeping DSN."""
+    jcl = (
+        "//JOB1     JOB CLASS=A\n"
+        "//INNER    PROC\n"
+        "//ISTEP    EXEC PGM=IEFBR14\n"
+        "//BASE     DD DSN=BASE.ONE,DISP=SHR\n"
+        "//         PEND\n"
+        "//OUTER    PROC\n"
+        "//OSTEP    EXEC INNER\n"
+        "//ISTEP.ADDED DD DSN=MID.DATA,DISP=SHR,DCB=\n"
+        "//         PEND\n"
+        "//CALL1    EXEC OUTER\n"
+        "//OSTEP.ISTEP.ADDED DD UNIT=,DCB=(BLKSIZE=800,LRECL=)\n"
+        "//OSTEP.ISTEP.DIRECT DD DSN=DIR.DATA,DISP=SHR,UNIT=,DCB=\n"
+        "//OSTEP.ISTEP.BASE DD DSN=BASE.OVER\n"
+        "//         DD DSN=CONCAT.ADD,DISP=SHR,UNIT=,DCB=(RECFM=FB,BLKSIZE=)\n"
+    )
+    exploded = explode_job(parse_jcl(jcl))
+    step = exploded.steps[0]
+    assert isinstance(step, Step)
+
+    added = step.get_dd("ADDED")
+    assert added is not None
+    assert added.dataset_name == "MID.DATA"
+    assert added.disposition == "SHR"
+    assert "UNIT" not in added.parameters
+    assert "_dcb_reset" not in added.parameters
+    assert added.dcb is not None
+    assert added.dcb.blksize == 800
+    assert added.dcb.lrecl is None
+
+    direct = step.get_dd("DIRECT")
+    assert direct is not None
+    assert direct.dataset_name == "DIR.DATA"
+    assert direct.disposition == "SHR"
+    assert "UNIT" not in direct.parameters
+    assert "DCB" not in direct.parameters
+    assert "_dcb_reset" not in direct.parameters
+
+    # Added concatenation member also strips nullifications while preserving DSN.
+    concat_dd = step.dd_statements[1]
+    assert concat_dd.name == ""
+    assert concat_dd.dataset_name == "CONCAT.ADD"
+    assert "UNIT" not in concat_dd.parameters
+    assert concat_dd.dcb is not None
+    assert concat_dd.dcb.recfm == "FB"
+    assert concat_dd.dcb.blksize is None
+
+    # Unqualified added DD on a direct PROC call also strips nullifications.
+    jcl_unq = (
+        "//JOB2     JOB CLASS=A\n"
+        "//P1       PROC\n"
+        "//PS1      EXEC PGM=IEFBR14\n"
+        "//         PEND\n"
+        "//CALL1    EXEC P1\n"
+        "//UNQADD   DD DSN=UNQ.DATA,DISP=SHR,UNIT=,DCB=(BLKSIZE=)\n"
+    )
+    exp2 = explode_job(parse_jcl(jcl_unq))
+    step2 = exp2.steps[0]
+    assert isinstance(step2, Step)
+    unq = step2.get_dd("UNQADD")
+    assert unq is not None
+    assert unq.dataset_name == "UNQ.DATA"
+    assert "UNIT" not in unq.parameters
+    assert "DCB" not in unq.parameters
+
+
+def test_proc_symbolic_include_uses_caller_set_and_source_order_local_sets() -> None:
+    """Symbolic INCLUDE scan seeds from caller SETs (not PROC final SETs) and applies local SETs in source order."""
+    members = {
+        "FIRST": "//D1       DD DSN=DATA.FIRST,DISP=SHR\n",
+        "SECOND": "//D2       DD DSN=DATA.SECOND,DISP=SHR\n",
+        "FROMPROC": "//DP       DD DSN=DATA.PROC,DISP=SHR\n",
+        "FROMEXEC": "//DE       DD DSN=DATA.EXEC,DISP=SHR\n",
+    }
+
+    # Case 1: Caller active SET applies to INCLUDE before a later PROC SET redefines &MEM.
+    proc_caller_then_local = (
+        "//P1       PROC\n"
+        "//PS1      EXEC PGM=IEFBR14\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//         SET MEM=SECOND\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//         PEND\n"
+    )
+    job1 = parse_jcl(
+        "//JOB1     JOB CLASS=A\n//         SET MEM=FIRST\n//CALL1    EXEC P1\n",
+        enable_external_procs=False,
+    )
+    exp1 = explode_job(
+        job1,
+        proc_loader=DictProcedureLoader({"P1": proc_caller_then_local}),
+        include_loader=DictMemberLoader(members),
+    )
+    s1 = exp1.steps[0]
+    assert isinstance(s1, Step)
+    assert [dd.name for dd in s1.dd_statements] == ["D1", "D2"]
+    assert exp1.includes == ["FIRST", "SECOND"]
+    assert exp1.warnings == []
+
+    # Case 2: Local SET transitions inside the PROC apply in source order.
+    proc_local_order = (
+        "//P2       PROC\n"
+        "//PS1      EXEC PGM=IEFBR14\n"
+        "//         SET MEM=FIRST\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//         SET MEM=SECOND\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//         PEND\n"
+    )
+    job2 = parse_jcl(
+        "//JOB2     JOB CLASS=A\n//CALL1    EXEC P2\n",
+        enable_external_procs=False,
+    )
+    exp2 = explode_job(
+        job2,
+        proc_loader=DictProcedureLoader({"P2": proc_local_order}),
+        include_loader=DictMemberLoader(members),
+    )
+    s2 = exp2.steps[0]
+    assert isinstance(s2, Step)
+    assert [dd.name for dd in s2.dd_statements] == ["D1", "D2"]
+    assert exp2.includes == ["FIRST", "SECOND"]
+    assert exp2.warnings == []
+
+    # Case 3: EXEC override > PROC default > caller SET before a later local SET.
+    proc_prec = (
+        "//P3       PROC MEM=FROMPROC\n"
+        "//PS1      EXEC PGM=IEFBR14\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//         SET MEM=SECOND\n"
+        "//         INCLUDE MEMBER=&MEM\n"
+        "//         PEND\n"
+    )
+    job3 = parse_jcl(
+        "//JOB3     JOB CLASS=A\n"
+        "//         SET MEM=FIRST\n"
+        "//C1       EXEC P3\n"
+        "//C2       EXEC P3,MEM=FROMEXEC\n",
+        enable_external_procs=False,
+    )
+    exp3 = explode_job(
+        job3,
+        proc_loader=DictProcedureLoader({"P3": proc_prec}),
+        include_loader=DictMemberLoader(members),
+    )
+    c1, c2 = exp3.steps
+    assert isinstance(c1, Step)
+    assert isinstance(c2, Step)
+    assert [dd.name for dd in c1.dd_statements] == ["DP", "D2"]
+    assert [dd.name for dd in c2.dd_statements] == ["DE", "D2"]
+    assert exp3.warnings == []
+
+
+def test_missing_include_warning_ignores_dd_data_instream_payloads() -> None:
+    """// INCLUDE inside DD DATA / DLM= in-stream payloads must not trigger missing-INCLUDE warnings."""
+    proc_clean = (
+        "//P1       PROC\n"
+        "//PS1      EXEC PGM=IEBGENER\n"
+        "//SYSUT1   DD DATA,DLM=@@\n"
+        "//         SET MEM=POISON\n"
+        "//         INCLUDE MEMBER=FAKE\n"
+        "//         INCLUDE MEMBER=&FAKESYM\n"
+        "@@\n"
+        "//SYSUT2   DD SYSOUT=*\n"
+        "//         PEND\n"
+    )
+    job1 = parse_jcl(
+        "//JOB1     JOB CLASS=A\n//CALL1    EXEC P1\n",
+        enable_external_procs=False,
+    )
+    exp1 = explode_job(
+        job1,
+        proc_loader=DictProcedureLoader({"P1": proc_clean}),
+        include_loader=DictMemberLoader({}),
+    )
+    assert exp1.warnings == []
+    s1 = exp1.steps[0]
+    assert isinstance(s1, Step)
+    sysut1 = s1.get_dd("SYSUT1")
+    assert sysut1 is not None
+    assert sysut1.inline_data is not None
+    assert "INCLUDE MEMBER=FAKE" in sysut1.inline_data
+
+    # Genuine unresolved INCLUDE outside the DD DATA payload still warns.
+    proc_with_real_missing = (
+        "//P2       PROC\n"
+        "//PS1      EXEC PGM=IEBGENER\n"
+        "//SYSUT1   DD DATA,DLM=@@\n"
+        "//         INCLUDE MEMBER=FAKE\n"
+        "@@\n"
+        "//         INCLUDE MEMBER=REALMISS\n"
+        "//SYSUT2   DD SYSOUT=*\n"
+        "//         PEND\n"
+    )
+    job2 = parse_jcl(
+        "//JOB2     JOB CLASS=A\n//CALL1    EXEC P2\n",
+        enable_external_procs=False,
+    )
+    exp2 = explode_job(
+        job2,
+        proc_loader=DictProcedureLoader({"P2": proc_with_real_missing}),
+        include_loader=DictMemberLoader({}),
+    )
+    assert any(
+        "INCLUDE member REALMISS in PROC P2 not found" in w for w in exp2.warnings
+    )
+    assert not any("FAKE" in w for w in exp2.warnings)

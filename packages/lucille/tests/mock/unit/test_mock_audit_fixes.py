@@ -1486,3 +1486,340 @@ def test_idcams_parse_gap_and_cobol_prep_gap_preserve_prior_temp_and_deleted(
     assert run.live("&&TMP")
     assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
     assert "A.DS" in run.deleted
+
+
+def test_cobol_crash_preserves_deleted_marker_and_disp_new_never_stages_stale_bytes(
+    tmp_path: Path,
+) -> None:
+    prog = tmp_path / "APPENDP.cbl"
+    prog.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. APPENDP.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT LOGF ASSIGN TO LOGDD\n"
+        "               ORGANIZATION IS SEQUENTIAL.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD  LOGF.\n"
+        "       01  LOG-REC PIC X(10).\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           OPEN EXTEND LOGF\n"
+        '           MOVE "FRESH12345" TO LOG-REC\n'
+        "           WRITE LOG-REC\n"
+        "           CLOSE LOGF\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+
+    carry = tmp_path / "carry"
+    carry.mkdir()
+    (carry / "A.DS").write_bytes(b"PRE-DELETE")
+
+    mode = {"outcome": "crashed"}
+
+    def fake_command(argv: list[str]) -> int:
+        if argv[0] == "generate":
+            cut = Path(argv[argv.index("-o") + 1])
+            cut.write_text(
+                'TESTSUITE "APPENDP"\n\nTESTCASE "c"\n    PERFORM MAIN-PARA\n',
+                encoding="utf-8",
+            )
+            return 0
+        report_path = Path(argv[argv.index("--json-report") + 1])
+        if mode["outcome"] == "crashed":
+            report_path.write_text(
+                json.dumps(
+                    {"cases": [{"status": "crashed", "crashDetail": "SIGSEGV"}]}
+                ),
+                encoding="utf-8",
+            )
+            return 1
+        out_dir = report_path.parent / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "LOGF").write_bytes(b"FRESH12345")
+        report_path.write_text(
+            json.dumps({"cases": [{"status": "passed"}]}),
+            encoding="utf-8",
+        )
+        return 0
+
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=carry,
+            carry=carry,
+            work_dir=tmp_path / "work",
+            command=fake_command,
+        )
+    )
+    run._load_inputs()
+    run._write_output(
+        "S0",
+        "TMP",
+        [_make_dd("TMP", "&&TMP", "(NEW,PASS)")],
+        b"STALE12345",
+        line_sequential=False,
+        lrecl=10,
+    )
+    run.delete_dataset("A.DS")
+    assert "A.DS" in run.deleted
+
+    # 1. Staging a DISP=NEW DD for OPEN EXTEND must never feed stale pre-step bytes.
+    files, problem = run._step_files(
+        "SCHK",
+        prog,
+        {"LOGDD": [_make_dd("LOGDD", "&&TMP", "(NEW,PASS)")]},
+        "APPENDP",
+    )
+    assert problem is None
+    assert len(files) == 1
+    assert files[0].source is None
+
+    # 2. A COBOL step that crashes before _write_output must preserve self.deleted
+    #    (even when abnormal disp is KEEP) and must not unlink prior &&TMP.
+    crash_step = SimpleNamespace(
+        program="APPENDP",
+        dd_statements=[
+            _make_dd("LOGDD", "A.DS", "(NEW,CATLG,KEEP)"),
+            _make_dd("WORK", "&&TMP", "(NEW,PASS,PASS)"),
+        ],
+    )
+    crashed = run._run_step("SCRASH", crash_step)
+    assert crashed.status == "abended"
+    assert "A.DS" in run.deleted
+    assert not run.live("A.DS")
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"STALE12345"
+
+    run._carry(carry)
+    assert not (carry / "A.DS").exists()
+
+    # 3. Once a COBOL step succeeds and writes output, _write_output clears
+    #    self.deleted and unwritten DISP=NEW temps are cleaned up.
+    mode["outcome"] = "passed"
+    ok_step = SimpleNamespace(
+        program="APPENDP",
+        dd_statements=[
+            _make_dd("LOGDD", "A.DS", "(NEW,CATLG)"),
+            _make_dd("WORK", "&&TMP", "(NEW,PASS)"),
+        ],
+    )
+    ok = run._run_step("SOK", ok_step)
+    assert ok.status == "ran"
+    assert "A.DS" not in run.deleted
+    assert run.live("A.DS")
+    assert run.datasets["A.DS"].read_bytes() == b"FRESH12345"
+    assert not run.live("&&TMP")
+
+
+def test_iefbr14_disp_new_persists_lrecl_and_clears_stale_sidecar_layout_in_carry(
+    tmp_path: Path,
+) -> None:
+    from lucille.mock.jobstream.idcams import VsamCluster
+    from lucille.mock.jobstream.runner import CARRY_LAYOUTS
+
+    carry = tmp_path / "carry"
+    carry.mkdir()
+
+    # Job 1 writes datasets with line_sequential=True / LRECL=80 and a VSAM cluster.
+    job1 = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J1.jcl",
+            sources=[tmp_path],
+            data=carry,
+            carry=carry,
+            work_dir=tmp_path / "work1",
+        )
+    )
+    for name, payload in (
+        ("REPLACE.LRECL", b"OLD1\n"),
+        ("REPLACE.NOLRECL", b"OLD2\n"),
+        ("KEEP.DS", b"KEEP\n"),
+    ):
+        job1._write_output(
+            "S1",
+            "OUT",
+            [_make_dd("OUT", name, "(NEW,CATLG)", record_length=80)],
+            payload,
+            line_sequential=True,
+            lrecl=80,
+        )
+    cat1 = _StepCatalog(job1, "S1", {})
+    cat1.store("VSAM.REPLACED", [b"0001DATA  "], VsamCluster("KSDS", 10, 0, 4))
+    job1._carry(carry)
+
+    meta_before = json.loads((carry / CARRY_LAYOUTS).read_text(encoding="utf-8"))
+    assert meta_before["REPLACE.LRECL"] == {"line_sequential": True, "lrecl": 80}
+    assert meta_before["REPLACE.NOLRECL"] == {"line_sequential": True, "lrecl": 80}
+    assert "vsam" in meta_before["VSAM.REPLACED"]
+
+    # Job 2 replaces datasets via IEFBR14 DISP=(NEW,CATLG) and carries to the same folder.
+    job2 = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J2.jcl",
+            sources=[tmp_path],
+            data=carry,
+            carry=carry,
+            work_dir=tmp_path / "work2",
+        )
+    )
+    job2._load_inputs()
+    alloc_step = SimpleNamespace(
+        program="IEFBR14",
+        dd_statements=[
+            _make_dd("A1", "REPLACE.LRECL", "(NEW,CATLG)", record_length=120),
+            _make_dd("A2", "REPLACE.NOLRECL", "(NEW,CATLG)", record_length=None),
+            _make_dd("A3", "VSAM.REPLACED", "(NEW,CATLG)", record_length=64),
+            _make_dd("A4", "BRAND.NEW", "(NEW,CATLG)", record_length=100),
+            _make_dd("K1", "KEEP.DS", "SHR"),
+        ],
+    )
+    assert job2._run_step("S1", alloc_step).status == "ran"
+    assert job2.written == {}
+    job2._carry(carry)
+
+    meta_after = json.loads((carry / CARRY_LAYOUTS).read_text(encoding="utf-8"))
+    assert meta_after["REPLACE.LRECL"] == {"lrecl": 120}
+    assert "REPLACE.NOLRECL" not in meta_after
+    assert meta_after["VSAM.REPLACED"] == {"lrecl": 64}
+    assert meta_after["BRAND.NEW"] == {"lrecl": 100}
+    assert meta_after["KEEP.DS"] == {"line_sequential": True, "lrecl": 80}
+
+    # Job 3 loads from carry and sees updated LRECLs and no stale sidecar layouts.
+    job3 = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J3.jcl",
+            sources=[tmp_path],
+            data=carry,
+            work_dir=tmp_path / "work3",
+        )
+    )
+    job3._load_inputs()
+    assert job3.datasets["REPLACE.LRECL"].read_bytes() == b""
+    assert job3.lrecls["REPLACE.LRECL"] == 120
+    assert "REPLACE.LRECL" not in job3.layouts
+    assert job3.datasets["REPLACE.NOLRECL"].read_bytes() == b""
+    assert "REPLACE.NOLRECL" not in job3.lrecls
+    assert "REPLACE.NOLRECL" not in job3.layouts
+    assert job3.datasets["VSAM.REPLACED"].read_bytes() == b""
+    assert job3.lrecls["VSAM.REPLACED"] == 64
+    assert "VSAM.REPLACED" not in job3.vsam
+    assert "VSAM.REPLACED" not in job3.layouts
+    assert job3.datasets["BRAND.NEW"].read_bytes() == b""
+    assert job3.lrecls["BRAND.NEW"] == 100
+    assert job3.datasets["KEEP.DS"].read_bytes() == b"KEEP\n"
+    assert job3.lrecls["KEEP.DS"] == 80
+    assert job3.layouts["KEEP.DS"] is True
+
+
+def test_idcams_execution_gap_restores_prior_temp_metadata_and_deleted_markers(
+    tmp_path: Path,
+) -> None:
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run._write_output(
+        "S0",
+        "TMP",
+        [_make_dd("TMP", "&&TMP", "(NEW,PASS)", record_length=40)],
+        b"KEEP-TMP\n",
+        line_sequential=True,
+        lrecl=40,
+    )
+    run._write_output(
+        "S0",
+        "OTHER",
+        [_make_dd("OTHER", "OTHER.DS", "(NEW,CATLG)", record_length=20)],
+        b"KEEP-OTHER\n",
+        line_sequential=True,
+        lrecl=20,
+    )
+    run._write_output(
+        "S0",
+        "SEED",
+        [_make_dd("SEED", "SEED.DS", "(NEW,CATLG)", record_length=10)],
+        b"NEW-ROW1\nNEW-ROW2\n",
+        line_sequential=True,
+        lrecl=10,
+    )
+    run._write_output(
+        "S0",
+        "DS",
+        [_make_dd("DS", "A.DS", "(NEW,CATLG)")],
+        b"OLD\n",
+    )
+    run.delete_dataset("A.DS")
+
+    # 1. Missing input dataset during REPRO execution raises UtilityGap and must
+    #    restore prior &&TMP bytes/layout/lrecl and A.DS deletion marker.
+    missing_in_step = SimpleNamespace(
+        program="IDCAMS",
+        dd_statements=[
+            _make_dd("INDD", "NO.SUCH.DS", "SHR"),
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)", record_length=10),
+            _make_dd("OUT2", "A.DS", "(NEW,CATLG)"),
+            _make_dd("SYSIN", instream_lines=["  REPRO INFILE(INDD) OUTFILE(OUT1)"]),
+        ],
+    )
+    gap1 = run._run_step("SIDC1", missing_in_step)
+    assert gap1.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-TMP\n"
+    assert run.lrecls["&&TMP"] == 40
+    assert run.layouts["&&TMP"] is True
+    assert "A.DS" in run.deleted
+
+    # 2. Unsupported runtime REPRO operand after an earlier DELETE rolls back both
+    #    the DELETE and the DISP=NEW reset.
+    partial_gap_step = SimpleNamespace(
+        program="IDCAMS",
+        dd_statements=[
+            _make_dd("SEED", "SEED.DS", "SHR"),
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)", record_length=10),
+            _make_dd("OUT2", "A.DS", "(NEW,CATLG)"),
+            _make_dd(
+                "SYSIN",
+                instream_lines=[
+                    "  DELETE OTHER.DS",
+                    "  REPRO INFILE(SEED) OUTFILE(OUT1) FROMKEY(A)",
+                ],
+            ),
+        ],
+    )
+    gap2 = run._run_step("SIDC2", partial_gap_step)
+    assert gap2.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-TMP\n"
+    assert run.lrecls["&&TMP"] == 40
+    assert run.layouts["&&TMP"] is True
+    assert run.live("OTHER.DS")
+    assert run.datasets["OTHER.DS"].read_bytes() == b"KEEP-OTHER\n"
+    assert run.lrecls["OTHER.DS"] == 20
+    assert run.layouts["OTHER.DS"] is True
+    assert "A.DS" in run.deleted
+
+    # 3. Normal IDCAMS REPRO into recreated &&TMP succeeds and updates metadata cleanly.
+    repro_ok_step = SimpleNamespace(
+        program="IDCAMS",
+        dd_statements=[
+            _make_dd("SEED", "SEED.DS", "SHR"),
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)", record_length=10),
+            _make_dd("SYSIN", instream_lines=["  REPRO INFILE(SEED) OUTFILE(OUT1)"]),
+        ],
+    )
+    ok = run._run_step("SIDC3", repro_ok_step)
+    assert ok.status == "ran"
+    assert ok.rc == 0
+    assert run.live("&&TMP")
+    assert run.records_of("&&TMP") == [b"NEW-ROW1  ", b"NEW-ROW2  "]
+    assert run.lrecls["&&TMP"] == 10
+    assert run.layouts["&&TMP"] is False

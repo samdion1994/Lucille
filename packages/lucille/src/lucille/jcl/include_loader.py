@@ -346,8 +346,11 @@ class _IncludeExpander:
         themselves, a member's lines to the INCLUDE line that brought them.
         """
         lines = split_source_lines(content, keepends=True)
+        data_indices = _excluded_record_indices(content)
         if depth >= self.max_depth:
             for index, line in enumerate(lines):
+                if index in data_indices:
+                    continue
                 member = _extract_include_member(line.rstrip("\r\n"), lines, index + 1)
                 if member is not None:
                     self.too_deep.add(
@@ -356,18 +359,6 @@ class _IncludeExpander:
                         else member
                     )
             return [(line, LineOrigin(None, i + 1)) for i, line in enumerate(lines)]
-
-        # Records of in-stream data (``DD *`` / ``DD DATA,DLM=``) and CNTL
-        # blocks are not JCL: a ``// INCLUDE`` among them is data and must
-        # stay as-is. They are located with the same scan the parser uses.
-        from ._source_scanner import merge_source_lines
-
-        scanned = merge_source_lines(content)
-        data_indices = (
-            scanned.inline_data_indices
-            | scanned.control_data_indices
-            | scanned.jes3_data_indices
-        )
 
         result: list[_Entry] = []
         index = 0
@@ -453,6 +444,23 @@ class _IncludeExpander:
         if not text.endswith("\n"):
             entries[-1] = (text + "\n", origin)
         return entries
+
+
+def _excluded_record_indices(content: str) -> set[int]:
+    """Return 0-based indices of non-JCL payload records in *content*.
+
+    Records of in-stream data (``DD *`` / ``DD DATA,DLM=``), CNTL blocks, and
+    JES3 data are not JCL: a ``// INCLUDE`` or ``// SET`` among them is data
+    and must stay as-is. They are located with the same scan the parser uses.
+    """
+    from ._source_scanner import merge_source_lines
+
+    scanned = merge_source_lines(content)
+    return (
+        scanned.inline_data_indices
+        | scanned.control_data_indices
+        | scanned.jes3_data_indices
+    )
 
 
 def _member_origin(origin: LineOrigin, member: str, include_line: int) -> LineOrigin:
