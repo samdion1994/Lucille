@@ -374,6 +374,148 @@ def test_bug05_sql_no_sqlcode_check_false_negatives() -> None:
     assert no_checks == []
 
 
+def test_bug05_perform_thru_goto_does_not_scan_skipped_paragraph() -> None:
+    # PERFORM A THRU C where A jumps straight to C skips B completely:
+    # B's SQLCODE check must NOT satisfy MAIN-PARA's EXEC SQL.
+    src_skipped = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLSKIP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU C-PARA
+           STOP RUN.
+       A-PARA.
+           GO TO C-PARA.
+       B-PARA.
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF.
+       C-PARA.
+           EXIT.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_skipped))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # When A jumps to C in PERFORM A THRU D, B is still skipped, while C
+    # falls through to D (which checks SQLCODE).
+    src_fallthrough_after_goto = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLFTD.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           PERFORM A-PARA THRU D-PARA
+           STOP RUN.
+       A-PARA.
+           GO TO C-PARA.
+       B-PARA.
+           CONTINUE.
+       C-PARA.
+           CONTINUE.
+       D-PARA.
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_fallthrough_after_goto))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+
+def test_bug05_evaluate_exhaustive_vs_non_exhaustive_sqlca_overwrite() -> None:
+    # Exhaustive EVALUATE (with WHEN OTHER) where every arm overwrites SQLCA
+    # must propagate "overwritten", so a later SQLCODE check does not satisfy
+    # the preceding EXEC SQL.
+    src_exhaustive = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLEVEXH.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 WS-X PIC X(4).
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       P1.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           EVALUATE WS-A
+               WHEN 1
+               WHEN 2
+                   EXEC SQL SELECT X INTO :WS-X FROM T1 END-EXEC
+               WHEN OTHER
+                   EXEC SQL SELECT X INTO :WS-X FROM T2 END-EXEC
+           END-EVALUATE
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_exhaustive))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert [v.symbol for v in no_checks] == ["UPDATE"]
+
+    # Non-exhaustive EVALUATE (without WHEN OTHER) retains an unmatched path
+    # preserving the preceding SQLCA, so the post-EVALUATE check satisfies it.
+    src_non_exhaustive = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLEVNO.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 WS-X PIC X(4).
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       P1.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           EVALUATE WS-A
+               WHEN 1
+                   EXEC SQL SELECT X INTO :WS-X FROM T1 END-EXEC
+               WHEN 2
+                   EXEC SQL SELECT X INTO :WS-X FROM T2 END-EXEC
+           END-EVALUATE
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_non_exhaustive))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+    # Empty WHEN OTHER does not overwrite SQLCA, preserving the preceding SQLCA.
+    src_empty_other = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLEVEMP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-A PIC 9 VALUE 1.
+       01 WS-X PIC X(4).
+       01 SQLCODE PIC S9(9) COMP.
+       PROCEDURE DIVISION.
+       P1.
+           EXEC SQL UPDATE T SET X = 1 END-EXEC
+           EVALUATE WS-A
+               WHEN 1
+                   EXEC SQL SELECT X INTO :WS-X FROM T1 END-EXEC
+               WHEN OTHER
+           END-EVALUATE
+           IF SQLCODE NOT = 0
+               DISPLAY 'ERR'
+           END-IF
+           STOP RUN.
+"""
+    rep = SqlCicsAnalyzer().analyze(_parse(src_empty_other))
+    no_checks = [v for v in rep.violations if v.kind == KIND_NO_SQLCODE_CHECK]
+    assert no_checks == []
+
+
 # ---------------------------------------------------------------------------
 # Bug 6: sql_cics_lint.py _build_blocks leading unnamed section paragraph
 # ---------------------------------------------------------------------------
@@ -875,6 +1017,64 @@ def test_bug17_const_fold_evaluate_blank_and_literal_quote_selectors() -> None:
     )
     assert res_quotes.known.get("WS-OUT1") == "11"
     assert res_quotes.known.get("WS-OUT2") == "22"
+
+
+def test_bug17_const_fold_evaluate_leading_space_literal_selector() -> None:
+    # Leading spaces in quoted WHEN selectors (WHEN ' A') must be preserved
+    # rather than stripped to 'A', so MOVE 'A' does not match WHEN ' A' while
+    # MOVE ' A' does, and WHEN ' ' still matches a blank value.
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CFLEADSP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-CODE1 PIC X(2).
+       01 WS-CODE2 PIC X(2).
+       01 WS-CODE3 PIC X(2).
+       01 WS-OUT1 PIC 9(2) VALUE 0.
+       01 WS-OUT2 PIC 9(2) VALUE 0.
+       01 WS-OUT3 PIC 9(2) VALUE 0.
+       PROCEDURE DIVISION.
+       P1.
+           MOVE 'A' TO WS-CODE1
+           EVALUATE WS-CODE1
+               WHEN ' A'
+                   MOVE 10 TO WS-OUT1
+               WHEN 'A'
+                   MOVE 20 TO WS-OUT1
+               WHEN OTHER
+                   MOVE 99 TO WS-OUT1
+           END-EVALUATE
+           MOVE ' A' TO WS-CODE2
+           EVALUATE WS-CODE2
+               WHEN ' A'
+                   MOVE 30 TO WS-OUT2
+               WHEN 'A'
+                   MOVE 40 TO WS-OUT2
+               WHEN OTHER
+                   MOVE 99 TO WS-OUT2
+           END-EVALUATE
+           MOVE ' ' TO WS-CODE3
+           EVALUATE WS-CODE3
+               WHEN ' A'
+                   MOVE 50 TO WS-OUT3
+               WHEN ' '
+                   MOVE 60 TO WS-OUT3
+               WHEN OTHER
+                   MOVE 99 TO WS-OUT3
+           END-EVALUATE
+           DISPLAY WS-OUT1 WS-OUT2 WS-OUT3
+           STOP RUN.
+"""
+    ast = _parse(src)
+    evals = ast.find_all_by_type("EvaluateStatement")
+    assert evals[0].when_clauses[0].selectors == [
+        {"type": "Literal", "value": " A", "quoted": True}
+    ]
+    res = ConstantFolder().fold(ast, ProgramLayoutIndex.build(ast), seed_values={})
+    assert res.known.get("WS-OUT1") == "20"
+    assert res.known.get("WS-OUT2") == "30"
+    assert res.known.get("WS-OUT3") == "60"
 
 
 # ---------------------------------------------------------------------------

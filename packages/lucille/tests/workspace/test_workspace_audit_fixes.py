@@ -603,6 +603,67 @@ def test_jobs_running_passes_full_sysin_beyond_12_lines_to_sort_layout(
     assert sort_step["sort_layout"]["sort_keys"][0]["fields"] == "CUST-ID"
 
 
+def test_jobs_running_accumulates_concatenated_sysin_control_members(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "ctl").mkdir()
+    (tmp_path / "src" / "PAYPGM.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PAYPGM.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT IN-F ASSIGN TO INDD.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD  IN-F.\n"
+        "       01  PAY-REC.\n"
+        "           05  CUST-ID   PIC X(6).\n"
+        "           05  CUST-AMT  PIC 9(6).\n"
+        "       PROCEDURE DIVISION.\n"
+        "           OPEN INPUT IN-F.\n"
+        "           READ IN-F.\n"
+        "           CLOSE IN-F.\n"
+        "           GOBACK.\n"
+    )
+    extra_opts = "\n".join(
+        f"  OPTION DYNALLOC=({i})" for i in range(1, FLOW_CONTROL_LINES + 3)
+    )
+    (tmp_path / "ctl" / "PART1.ctl").write_text(
+        f"{extra_opts}\n  INCLUDE COND=(7,6,ZD,GT,0)\n"
+    )
+    (tmp_path / "ctl" / "PART2.ctl").write_text("  SORT FIELDS=(1,6,CH,A)\n")
+    (tmp_path / "jcl" / "SORTJOB.jcl").write_text(
+        "//SORTJOB  JOB CLASS=A\n"
+        "//S1       EXEC PGM=SORT\n"
+        "//SORTIN   DD DSN=APP.PAY.DATA,DISP=SHR\n"
+        "//SORTOUT  DD DSN=APP.PAY.SORTED,DISP=(NEW,CATLG)\n"
+        "//SYSIN    DD DSN=APP.CNTL(PART1),DISP=SHR\n"
+        "//         DD DSN=APP.CNTL(PART2),DISP=SHR\n"
+        "//S2       EXEC PGM=PAYPGM\n"
+        "//INDD     DD DSN=APP.PAY.DATA,DISP=SHR\n"
+    )
+    ws = Workspace(tmp_path, ProjectConfig())
+    result = jobs_running(ws, "PAYPGM")
+    flow = result["answer"]["jobs"][0]
+    sort_step = next(s for s in flow["steps"] if s["step"] == "S1")
+    # Each concatenated member's displayed control entry is capped separately.
+    assert len(sort_step["control"]) == 2
+    assert sort_step["control"][0]["member"] == "APP.CNTL(PART1)"
+    assert len(sort_step["control"][0]["lines"]) == FLOW_CONTROL_LINES
+    assert sort_step["control"][1]["member"] == "APP.CNTL(PART2)"
+    assert sort_step["control"][1]["lines"] == ["SORT FIELDS=(1,6,CH,A)"]
+    # _sort_layout receives accumulated lines from BOTH members in order.
+    assert "sort_layout" in sort_step
+    assert sort_step["sort_layout"]["sort_keys"][0]["fields"] == "CUST-ID"
+    assert any(
+        "CUST-AMT" in t.get("fields", "")
+        for t in sort_step["sort_layout"]["record_tests"]
+    )
+
+
 # -- Bug 19: architecture.compile_glob() re.error -> ValueError ---------------
 
 

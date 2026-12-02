@@ -1835,9 +1835,10 @@ def _quoted_selector_text(raw: str) -> _Known:
     """Decode a ``quoted=True`` EVALUATE selector value to ``("text", str)``.
 
     ``EvaluateStatementParser`` strips quotes from non-blank string literals
-    (``WHEN 'A'`` -> ``"A"``, ``WHEN "'"`` -> ``"'"``, ``WHEN '""'`` -> ``'""'``)
-    but re-quotes blank literals in single quotes (``WHEN ' '`` -> ``"' '"``) so
-    they survive empty-token filtering.
+    while preserving leading/trailing spaces (``WHEN 'A'`` -> ``"A"``,
+    ``WHEN ' A'`` -> ``" A"``, ``WHEN "'"`` -> ``"'"``,
+    ``WHEN '""'`` -> ``'""'``), and re-quotes blank literals in single quotes
+    (``WHEN ' '`` -> ``"' '"``) so they survive empty-token filtering.
     """
     if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'" and not raw[1:-1].strip():
         return ("text", raw[1:-1])

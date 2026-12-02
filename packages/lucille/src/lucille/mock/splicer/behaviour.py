@@ -231,7 +231,7 @@ def cics_data_items(statement_text: str) -> list[str]:
     """Data items an EXEC CICS command sends (FROM, COMMAREA)."""
     names: list[str] = []
     for match in _CICS_DATA_RE.finditer(statement_text):
-        name = match.group(2).strip()
+        name = " ".join(match.group(2).split())
         if _is_data_name(name) and name.upper() not in names:
             names.append(name.upper())
     return names
@@ -243,19 +243,23 @@ def cics_target_lines(statement_text: str, indent: str) -> list[str]:
     A literal resource name is in the label; a data-name is dumped."""
     lines: list[str] = []
     key = _CICS_KEY_RE.search(statement_text)
-    if key and _is_data_name(key.group(1)):
-        lines.append(f'{indent}DISPLAY "__LUCILLE__ EVENT: {CICS_KEY_EVENT}"')
-        lines.extend(dump_lines(key.group(1).strip().upper(), indent))
+    if key:
+        key_name = " ".join(key.group(1).split())
+        if _is_data_name(key_name):
+            lines.append(f'{indent}DISPLAY "__LUCILLE__ EVENT: {CICS_KEY_EVENT}"')
+            lines.extend(dump_lines(key_name.upper(), indent))
     for match in _CICS_RESOURCE_RE.finditer(statement_text):
         option, operand = match.group(1).upper(), match.group(2).strip()
         if operand[:1] in "\"'":
             name = operand.strip("\"'").strip()
             lines.append(event_line(f"{CICS_RESOURCE_EVENT} {option}", name, indent))
-        elif _is_data_name(operand):
-            lines.append(
-                f'{indent}DISPLAY "__LUCILLE__ EVENT: {CICS_RESOURCE_EVENT} {option}"'
-            )
-            lines.extend(dump_lines(operand.upper(), indent))
+        else:
+            collapsed = " ".join(operand.split())
+            if _is_data_name(collapsed):
+                lines.append(
+                    f'{indent}DISPLAY "__LUCILLE__ EVENT: {CICS_RESOURCE_EVENT} {option}"'
+                )
+                lines.extend(dump_lines(collapsed.upper(), indent))
     return lines
 
 

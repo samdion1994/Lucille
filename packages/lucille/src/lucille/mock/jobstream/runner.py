@@ -48,7 +48,12 @@ from lucille.core.paths import is_within_directory
 from lucille.core.source_io import read_source
 from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
-from lucille.mock.jobstream.idcams import IDCAMS_PROGRAMS, Idcams, VsamCluster
+from lucille.mock.jobstream.idcams import (
+    IDCAMS_PROGRAMS,
+    Idcams,
+    VsamCluster,
+    validate_commands,
+)
 from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
@@ -677,19 +682,30 @@ class JobRun:
                 path.unlink()
             self.deleted.add(name)
 
-    def _reset_recreated_datasets(self, step: Any) -> None:
+    def _reset_recreated_datasets(
+        self, step: Any, *, allocate_empty: bool = False
+    ) -> None:
         for dd in step.dd_statements:
             for card in self._dd_cards(dd):
                 if not card.dataset or card.is_dummy:
                     continue
                 status, _, _ = _disposition(card)
+                if status != "NEW":
+                    continue
                 key = dataset_key(card.dataset)
-                if status == "NEW" and (
-                    key in self.deleted or _is_temporary(card.dataset)
-                ):
-                    path = self.datasets.get(key)
-                    if path is not None and path.exists():
-                        path.unlink()
+                if allocate_empty:
+                    path = self._dataset_path(key)
+                    path.write_bytes(b"")
+                    self.deleted.discard(key)
+                    self.lrecls.pop(key, None)
+                    self.layouts.pop(key, None)
+                    if card.record_length:
+                        self.lrecls[key] = card.record_length
+                    continue
+                if key in self.deleted or _is_temporary(card.dataset):
+                    existing = self.datasets.get(key)
+                    if existing is not None and existing.exists():
+                        existing.unlink()
                     self.deleted.discard(key)
                     self.lrecls.pop(key, None)
                     self.layouts.pop(key, None)
@@ -706,7 +722,7 @@ class JobRun:
             self._apply_dispositions(step, result.status == "ran")
             return result
         if program in NOOP_PROGRAMS:
-            self._reset_recreated_datasets(step)
+            self._reset_recreated_datasets(step, allocate_empty=True)
             self._apply_dispositions(step, True)
             return StepResult(name, program, "utility", "ran", rc=0)
         if program in IDCAMS_PROGRAMS:
@@ -749,9 +765,9 @@ class JobRun:
                 "gap",
                 detail=f"no source for program {program} in --src, and it is not a utility the run emulates",
             )
-        self._reset_recreated_datasets(step)
         result = self._run_cobol(name, program, source, step, bindings)
-        self._apply_dispositions(step, result.status == "ran")
+        if result.status != "gap":
+            self._apply_dispositions(step, result.status == "ran")
         return result
 
     def _write_output(
@@ -911,6 +927,7 @@ class JobRun:
         self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
     ) -> StepResult:
         lines = self._control_lines(name, bindings)
+        validate_commands(lines)
         self._reset_recreated_datasets(step)
         catalog = _StepCatalog(self, name, bindings)
         rc = Idcams(catalog).run(lines)
@@ -1137,6 +1154,7 @@ class JobRun:
             result.status = "gap"
             result.detail = "the step's suite has no case"
             return result
+        self._reset_recreated_datasets(step)
         case = cases[0]
         status = case.get("status")
         if status == "crashed":

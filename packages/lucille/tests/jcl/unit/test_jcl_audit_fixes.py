@@ -506,3 +506,88 @@ def test_step_get_dd_sysin_and_steplib_are_case_insensitive() -> None:
     assert exp_step.sysin is not None
     assert exp_step.sysin.dataset_name == "OVER.SYSIN"
     assert exp_step.steplib == ["OVER.LOAD"]
+
+
+def test_nested_proc_whole_dcb_reset_followed_by_partial_dcb_override() -> None:
+    """Composing DCB= followed by partial DCB=(...) clears base DCB subparams."""
+    jcl = (
+        "//JOB1     JOB CLASS=A\n"
+        "//L3       PROC\n"
+        "//S3       EXEC PGM=IEFBR14\n"
+        "//D1       DD DSN=BASE.ONE,DISP=SHR,DCB=(RECFM=FB,LRECL=80,BLKSIZE=400)\n"
+        "//D2       DD DSN=BASE.TWO,DISP=SHR,DCB=(RECFM=FB,LRECL=80,BLKSIZE=400)\n"
+        "//D3       DD DSN=BASE.THREE,DISP=SHR,DCB=(RECFM=FB,LRECL=80,BLKSIZE=400)\n"
+        "//         PEND\n"
+        "//L2       PROC\n"
+        "//S2       EXEC L3\n"
+        "//D1       DD DCB=(LRECL=120)\n"
+        "//D2       DD DCB=\n"
+        "//D3       DD DCB=(LRECL=120)\n"
+        "//         PEND\n"
+        "//L1       PROC\n"
+        "//S1       EXEC L2\n"
+        "//D1       DD DCB=\n"
+        "//D2       DD DCB=(LRECL=160)\n"
+        "//D3       DD DCB=(BLKSIZE=800)\n"
+        "//         PEND\n"
+        "//CALL1    EXEC L1\n"
+        "//D1       DD DCB=(BLKSIZE=800)\n"
+        "//D2       DD DCB=(BLKSIZE=1600)\n"
+        "//D3       DD UNIT=SYSDA\n"
+    )
+    exploded = explode_job(parse_jcl(jcl))
+    step = exploded.steps[0]
+    assert isinstance(step, Step)
+
+    # D1: L1 reset DCB= wipes both L3 base (RECFM/LRECL/BLKSIZE) and L2 LRECL=120;
+    # JOB then sets BLKSIZE=800 only.
+    d1 = step.get_dd("D1")
+    assert d1 is not None
+    assert "_dcb_reset" not in d1.parameters
+    assert d1.dcb is not None
+    assert d1.dcb.recfm is None
+    assert d1.dcb.lrecl is None
+    assert d1.dcb.blksize == 800
+
+    # D2: L2 reset DCB= wipes L3 base; L1 sets LRECL=160 and JOB adds BLKSIZE=1600.
+    d2 = step.get_dd("D2")
+    assert d2 is not None
+    assert "_dcb_reset" not in d2.parameters
+    assert d2.dcb is not None
+    assert d2.dcb.recfm is None
+    assert d2.dcb.lrecl == 160
+    assert d2.dcb.blksize == 1600
+
+    # D3: No whole-DCB reset occurred; normal subparameter merging preserves RECFM=FB.
+    d3 = step.get_dd("D3")
+    assert d3 is not None
+    assert "_dcb_reset" not in d3.parameters
+    assert d3.dcb is not None
+    assert d3.dcb.recfm == "FB"
+    assert d3.dcb.lrecl == 120
+    assert d3.dcb.blksize == 800
+
+    # Also verify 3-part qualified override (JOB -> OUTER -> INNER) with DCB= then DCB=(BLKSIZE=800).
+    jcl_three_part = (
+        "//JOB2     JOB CLASS=A\n"
+        "//INNER    PROC\n"
+        "//ISTEP    EXEC PGM=IEFBR14\n"
+        "//IN       DD DSN=BASE.DATA,DISP=SHR,DCB=(RECFM=FB,LRECL=80,BLKSIZE=400)\n"
+        "//         PEND\n"
+        "//OUTER    PROC\n"
+        "//OSTEP    EXEC INNER\n"
+        "//ISTEP.IN DD DCB=\n"
+        "//         PEND\n"
+        "//CALL1    EXEC OUTER\n"
+        "//OSTEP.ISTEP.IN DD DCB=(BLKSIZE=800)\n"
+    )
+    exploded2 = explode_job(parse_jcl(jcl_three_part))
+    step2 = exploded2.steps[0]
+    assert isinstance(step2, Step)
+    in_dd = step2.get_dd("IN")
+    assert in_dd is not None
+    assert "_dcb_reset" not in in_dd.parameters
+    assert in_dd.dcb is not None
+    assert in_dd.dcb.recfm is None
+    assert in_dd.dcb.lrecl is None
+    assert in_dd.dcb.blksize == 800

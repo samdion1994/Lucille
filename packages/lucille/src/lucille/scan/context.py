@@ -85,7 +85,8 @@ class CopybookFiles:
         #: in the scan database, so a rebuild parses only changed members.
         self.members_by_sha: dict[str, list[str]] = {}
         self._order_keys: dict[tuple[str, ...], list[str]] = {}
-        self._index: dict[str, set[str]] = {}
+        self._anchors: dict[str, set[Path]] = {}
+        self._index: dict[str, set[tuple[str, Path]]] = {}
         for directory in self.dirs:
             anchor = Path(directory)
             for sub in [directory, *_subdirs(directory)]:
@@ -94,15 +95,21 @@ class CopybookFiles:
                 for path in _files_in(sub):
                     if not is_within_directory(Path(path), anchor):
                         continue
+                    key = file_key(path)
+                    self._anchors.setdefault(key, set()).add(anchor)
                     for name in _names(path):
-                        self._index.setdefault(name, set()).add(file_key(path))
+                        self._index.setdefault(name, set()).add((key, anchor))
 
     def _candidates(self, member: str) -> set[str]:
         member = member.strip().strip("'\"")
         if not member:
             return set()
         if not any(ch in member for ch in "/\\") and member not in (".", ".."):
-            return set(self._index.get(member.casefold(), ()))
+            return {
+                key
+                for key, anchor in self._index.get(member.casefold(), ())
+                if is_within_directory(Path(key), anchor)
+            }
         found: set[str] = set()
         for directory in self.dirs:
             anchor = Path(directory)
@@ -114,22 +121,48 @@ class CopybookFiles:
             want = target.name.casefold()
             for path in _files_in(target.parent):
                 if want in _names(path) and is_within_directory(Path(path), anchor):
-                    found.add(file_key(path))
+                    key = file_key(path)
+                    self._anchors.setdefault(key, set()).add(anchor)
+                    found.add(key)
         return found
 
+    def _resolve_contained(self, path: str) -> Path | None:
+        """Return *path*'s resolved canonical path when it still lies within its
+        originating configured directory."""
+        anchors = self._anchors.get(path)
+        check_anchors = tuple(anchors) if anchors else tuple(Path(d) for d in self.dirs)
+        candidate = Path(path)
+        for anchor in check_anchors:
+            if not is_within_directory(candidate, anchor):
+                continue
+            try:
+                resolved = candidate.resolve()
+                if resolved.is_relative_to(anchor.resolve()):
+                    return resolved
+            except (OSError, RuntimeError, ValueError):
+                return None
+        return None
+
     def _read(self, path: str) -> bytes | None:
+        resolved = self._resolve_contained(path)
+        if resolved is None:
+            return None
         try:
-            return Path(path).read_bytes()
+            return resolved.read_bytes()
         except OSError:
             return None
 
     def sha(self, path: str) -> str:
+        if self._resolve_contained(path) is None:
+            return ""
         if path not in self._sha:
             data = self._read(path)
             self._sha[path] = "" if data is None else hashlib.sha256(data).hexdigest()
         return self._sha[path]
 
     def nested(self, path: str) -> list[str]:
+        if self._resolve_contained(path) is None:
+            return []
         if path not in self._nested:
             sha = self.sha(path)
             found = self.members_by_sha.get(sha) if sha else None

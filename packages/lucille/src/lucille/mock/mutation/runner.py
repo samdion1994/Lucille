@@ -115,6 +115,7 @@ def _run_suite_once(
     collect_coverage: bool = False,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    source_origin: Path | None = None,
 ) -> SuiteRun:
     """Run one full splice/compile/run pass over `source_text` and reduce
     it to a `SuiteRun`.
@@ -145,7 +146,12 @@ def _run_suite_once(
         source_path = tmp / source_name
         source_path.write_text(source_text, encoding="utf-8", newline="\n")
 
-        checked = run_static_checks(source_path, cut_path, copybook_paths)
+        checked = run_static_checks(
+            source_path,
+            cut_path,
+            copybook_paths,
+            source_origin=source_origin,
+        )
         if checked.problems:
             return SuiteRun("stillborn", checked.problems[0], phase="checks")
         if checked.real_programs:
@@ -497,6 +503,7 @@ def run_mutation(
         copybook_paths,
         timeout_seconds,
         collect_coverage=coverage_gate,
+        source_origin=source_path,
     )
     if coverage_gate and _coverage_build_could_be_to_blame(baseline):
         # A `--coverage` build is a different compile, and a slower
@@ -509,6 +516,7 @@ def run_mutation(
             cut_path,
             copybook_paths,
             timeout_seconds,
+            source_origin=source_path,
         )
         # A plain run that reaches its cases (green, or red in some of
         # them, which is scored without those) is the baseline: a cobc

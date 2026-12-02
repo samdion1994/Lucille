@@ -204,7 +204,7 @@ def _flow_dd_entries(
         instream = _flow_instream_control(dd)
         if instream is not None:
             entry, lines = instream
-            control_full.setdefault(ddname, lines)
+            control_full.setdefault(ddname, []).extend(lines)
             control.append(entry)
         return
     for member_dd, _path in locator.flattened(step, dd):
@@ -221,7 +221,7 @@ def _flow_dd_entries(
             path = members.find(found.group(1), jfile.display) if found else None
             if path is not None:
                 lines = _control_lines(Workspace.read_text(path))
-                control_full.setdefault(ddname, lines)
+                control_full.setdefault(ddname, []).extend(lines)
                 control.append(
                     {
                         "dd": dd.name,

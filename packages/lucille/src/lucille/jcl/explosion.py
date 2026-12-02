@@ -1364,6 +1364,54 @@ def _merge_dcb_override(
     return merged
 
 
+# Internal marker placed on an intermediate composed DD override when a whole-DCB
+# reset (``DCB=``) was followed by partial DCB subparameters (e.g.
+# ``DCB=(BLKSIZE=800)``). Cleared once the override is applied to a final DD.
+_DCB_RESET_KEY = "_dcb_reset"
+
+
+def _clone_added_dd(dd: DDStatement, *, retain_nullifications: bool) -> DDStatement:
+    """Clone *dd* for appending to a step, dropping internal override markers
+    once applied to a final (non-PROC) step."""
+    clone = deepcopy(dd)
+    if not retain_nullifications:
+        clone.parameters.pop(_DCB_RESET_KEY, None)
+    return clone
+
+
+def _apply_dcb_override(
+    params: dict[str, Any],
+    value: Any,
+    base_reset: bool,
+    *,
+    override_reset: bool,
+    retain_nullifications: bool,
+) -> bool:
+    """Apply overriding ``DCB`` *value* into *params* and return whether a
+    whole-DCB reset must still be carried forward."""
+    if value == "":
+        if retain_nullifications:
+            params["DCB"] = ""
+        else:
+            params.pop("DCB", None)
+        return False
+
+    prior = params.get("DCB")
+    reset = override_reset or prior == "" or base_reset
+    effective_base: Any = [] if (override_reset or prior in (None, "")) else prior
+    merged = _merge_dcb_override(
+        effective_base, value, retain_nullifications=retain_nullifications
+    )
+    if merged == []:
+        if retain_nullifications and reset:
+            params["DCB"] = ""
+        else:
+            params.pop("DCB", None)
+        return False
+    params["DCB"] = merged
+    return retain_nullifications and reset
+
+
 def _merge_dd_override(
     base: DDStatement,
     override: DDStatement,
@@ -1376,15 +1424,20 @@ def _merge_dd_override(
     other parameter of the PROC's DD is kept, and a parameter coded with no
     value (``UNIT=``) is nullified. When *retain_nullifications* is True
     (composing nested overrides before merging onto the final DD), empty-value
-    nullifications are preserved so they apply when the target DD is merged.
+    nullifications (including a whole-DCB reset followed by partial DCB
+    subparameters) are preserved so they apply when the target DD is merged.
     An in-stream override (``DD *`` / ``DD DATA``) supplies its own data and
     replaces the DD outright.
     """
     clone = deepcopy(override)
     if _is_instream_dd(override.parameters):
+        if not retain_nullifications:
+            clone.parameters.pop(_DCB_RESET_KEY, None)
         return clone
 
     params = deepcopy(base.parameters)
+    dcb_reset = bool(params.pop(_DCB_RESET_KEY, False))
+    override_dcb_reset = bool(clone.parameters.pop(_DCB_RESET_KEY, False))
     if _DD_SOURCE_KEYS.intersection(override.parameters):
         for key in _DD_SOURCE_KEYS:
             params.pop(key, None)
@@ -1392,17 +1445,23 @@ def _merge_dd_override(
         # The data source (and so the coded dataset name) is the PROC DD's.
         clone.coded_dataset_name = base.coded_dataset_name
     for key, value in clone.parameters.items():
-        if value == "":
+        if key == "DCB":
+            dcb_reset = _apply_dcb_override(
+                params,
+                value,
+                dcb_reset,
+                override_reset=override_dcb_reset,
+                retain_nullifications=retain_nullifications,
+            )
+        elif value == "":
             if retain_nullifications:
                 params[key] = ""
             else:
                 params.pop(key, None)
-        elif key == "DCB" and "DCB" in params and params["DCB"] != "":
-            params[key] = _merge_dcb_override(
-                params["DCB"], value, retain_nullifications=retain_nullifications
-            )
         else:
             params[key] = value
+    if retain_nullifications and dcb_reset:
+        params[_DCB_RESET_KEY] = True
 
     clone.parameters = params
     # A list DSN (``DSN=(A.B)``) is kept as text, as on a plain DD (#72).
@@ -1687,7 +1746,12 @@ def _override_concatenation_members(
     for member_override in member_overrides:
         is_member = position < len(dd_statements) and not dd_statements[position].name
         if not is_member:
-            dd_statements.insert(position, deepcopy(member_override))
+            dd_statements.insert(
+                position,
+                _clone_added_dd(
+                    member_override, retain_nullifications=retain_nullifications
+                ),
+            )
         elif member_override.parameters:
             dd_statements[position] = _merge_dd_override(
                 dd_statements[position],
@@ -1788,10 +1852,12 @@ def _apply_two_part_override(
     # No DD named target_dd on this step -- per z/OS semantics a
     # PROCSTEP.DDNAME override with no matching DD *adds* one, same as the
     # unqualified form (apply_unqualified_dd_overrides).
-    clone = deepcopy(override_dd)
+    clone = _clone_added_dd(override_dd, retain_nullifications=retain)
     clone.name = target_dd
     step.dd_statements.append(clone)
-    step.dd_statements.extend(deepcopy(members))
+    step.dd_statements.extend(
+        _clone_added_dd(member, retain_nullifications=retain) for member in members
+    )
     return True
 
 
@@ -1915,8 +1981,13 @@ def apply_unqualified_dd_overrides(
                 dd_statements, existing, members, retain_nullifications=retain
             )
         else:
-            dd_statements.append(deepcopy(override_dd))
-            dd_statements.extend(deepcopy(members))
+            dd_statements.append(
+                _clone_added_dd(override_dd, retain_nullifications=retain)
+            )
+            dd_statements.extend(
+                _clone_added_dd(member, retain_nullifications=retain)
+                for member in members
+            )
 
 
 def explode_job(

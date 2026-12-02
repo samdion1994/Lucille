@@ -386,6 +386,72 @@ def _split_top_level_else(words: list[str]) -> tuple[list[str], list[str] | None
     return words, None
 
 
+_KNOWN_VERBS = frozenset(
+    {"SET", "DELETE", "DEFINE", "REPRO", "PRINT", "LISTCAT", "VERIFY", "BLDINDEX"}
+)
+
+
+def _validate_if_condition(words: list[str], raw: str) -> int:
+    try:
+        then = words.index("THEN")
+    except ValueError as exc:
+        raise UtilityGap(f"IDCAMS: IF with no THEN: {raw}") from exc
+    test = words[1:then]
+    if len(test) != 3 or test[0] not in ("LASTCC", "MAXCC") or test[1] not in _OPS:
+        raise UtilityGap(f"IDCAMS: IF {' '.join(test)} is not emulated")
+    try:
+        int(test[2])
+    except ValueError as exc:
+        raise UtilityGap(f"IDCAMS: IF {' '.join(test)} is not emulated") from exc
+    return then
+
+
+def _validate_command_words(words: list[str], raw: str) -> None:
+    if not words:
+        return
+    verb = words[0]
+    if verb in ("IF", "DO"):
+        raise UtilityGap(f"IDCAMS: nested {verb} on one line: {raw}")
+    if verb == "SET":
+        if len(words) != 4 or words[1] not in ("MAXCC", "LASTCC") or words[2] != "=":
+            raise UtilityGap(f"IDCAMS: {' '.join(words)} is not emulated")
+        _set_value(words)
+        return
+    if verb not in _KNOWN_VERBS:
+        raise UtilityGap(f"IDCAMS {verb} is not emulated")
+    operands(words[1:])
+
+
+def validate_commands(lines: list[str]) -> list[str]:
+    """Parse and validate IDCAMS SYSIN control cards before mutating datasets."""
+    commands = join_commands(lines)
+    if not commands:
+        raise UtilityGap("IDCAMS with no commands in SYSIN")
+    for idx, cmd in enumerate(commands):
+        words = [_ABBREVIATIONS.get(w, w) for w in tokens(cmd)]
+        if not words:
+            continue
+        verb = words[0]
+        if verb == "IF":
+            then = _validate_if_condition(words, cmd)
+            then_words, inline_else = _split_top_level_else(words[then + 1 :])
+            if then_words and then_words != ["DO"]:
+                _validate_command_words(then_words, cmd)
+            if inline_else and inline_else != ["DO"]:
+                _validate_command_words(inline_else, cmd)
+        elif verb in ("DO", "END"):
+            continue
+        elif verb == "ELSE":
+            if idx == 0:
+                raise UtilityGap("IDCAMS: ELSE with no IF before it")
+            rest = words[1:]
+            if rest and rest != ["DO"]:
+                _validate_command_words(rest, cmd)
+        else:
+            _validate_command_words(words, cmd)
+    return commands
+
+
 class Idcams:
     """One IDCAMS step over *catalog*."""
 

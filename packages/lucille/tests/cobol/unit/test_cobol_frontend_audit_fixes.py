@@ -227,9 +227,23 @@ def test_bug4_unresolved_qualified_odo_counter(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(layout_fields, "_counter_matches", counting_matches)
     assert unresolved_odo_counters(specs) == ["CNT"]
-    # 6 table occurrences share one distinct (name, qualifiers) reference, so
-    # specs is scanned at most once rather than once per occurrence.
-    assert calls == len(specs)
+    # 6 table occurrences share one distinct (name, qualifiers) reference, and
+    # specs are indexed by upper-cased name once, so only the single matching
+    # CNT candidate is checked rather than scanning all specs.
+    assert calls == 1
+
+    # A counter whose name does not appear in specs at all needs zero checks.
+    record2 = _parse_data_record(
+        "       01  REC.\n"
+        "           05  GRP-A.\n"
+        "               10  CNT PIC 9(2).\n"
+        "           05  TBL OCCURS 0 TO 3 DEPENDING ON MISSING-CNT.\n"
+        "               10  V1 PIC X(2).\n"
+    )
+    specs2 = flatten_record(record2, DataGeneratorOptions().for_record_image())
+    calls = 0
+    assert unresolved_odo_counters(specs2) == ["MISSING-CNT"]
+    assert calls == 0
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +383,73 @@ def test_bug7_template_declaration_name_with_reserved_word_suffix() -> None:
     assert record.name == "(PFX)RECORD"
     child_names = [c.name for c in record.children if isinstance(c, CobolDataItem)]
     assert child_names == ["(PFX)VALUE", "(PFX)END", "(PFX)NOT"]
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("MOVE (PFX)VALUE TO WS-X", ["MOVE", "(PFX)VALUE", "TO", "WS-X"]),
+        ("DISPLAY (PFX)VALUE", ["DISPLAY", "(PFX)VALUE"]),
+        ("MOVE (PFX)RECORD TO WS-X", ["MOVE", "(PFX)RECORD", "TO", "WS-X"]),
+    ],
+)
+def test_bug7_template_reference_with_data_keyword_suffix_stays_identifier(
+    line: str, expected: list[str]
+) -> None:
+    lexer = CobolLexer(line, free_form=True)
+    tokens = [
+        t for t in lexer.tokenize() if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    assert [t.value for t in tokens] == expected
+    assert tokens[1].type == TokenType.IDENTIFIER
+
+
+def test_bug7_declared_template_keyword_names_referenced_in_procedure() -> None:
+    source = (
+        _PROGRAM_HEADER
+        + "       01  (PFX)RECORD.\n"
+        + "           05  (PFX)VALUE PIC X(4).\n"
+        + "           05  (PFX)END   PIC X(2).\n"
+        + "           05  (PFX)NOT   PIC 9.\n"
+        + "       01  WS-X PIC X(4).\n"
+        + "       01  WS-A PIC 9.\n"
+        + "       PROCEDURE DIVISION.\n"
+        + "       MAIN-PARA.\n"
+        + "           MOVE (PFX)VALUE TO WS-X\n"
+        + "           DISPLAY (PFX)END\n"
+        + "           IF ((PFX)NOT)AND((PFX)VALUE = 'ABCD')\n"
+        + "               IF (WS-A)NOT = 0\n"
+        + "                   DISPLAY (PFX)VALUE\n"
+        + "               END-IF\n"
+        + "           END-IF\n"
+        + "           STOP RUN.\n"
+    )
+    result = parse(source, recovery=FAIL_FAST)
+    assert result.errors == []
+    assert result.ast is not None
+    moves = result.ast.find_all_by_type("MoveStatement")
+    assert len(moves) == 1
+    assert moves[0].source == "(PFX)VALUE"
+    tokens = [
+        t
+        for t in CobolLexer(source, free_form=False).tokenize()
+        if t.type not in (TokenType.NEWLINE, TokenType.EOF)
+    ]
+    values = [t.value for t in tokens]
+    # Declared (PFX)NOT merges inside condition parens, while )AND( and
+    # undeclared (WS-A)NOT still preserve their boundaries.
+    idx = values.index("IF")
+    assert values[idx : idx + 7] == [
+        "IF",
+        "(",
+        "(PFX)NOT",
+        ")",
+        "AND",
+        "(",
+        "(PFX)VALUE",
+    ]
+    idx2 = values.index("IF", idx + 1)
+    assert values[idx2 : idx2 + 7] == ["IF", "(", "WS-A", ")", "NOT", "=", "0"]
 
 
 # ---------------------------------------------------------------------------
@@ -768,6 +849,50 @@ def test_bug17_declare_cursor_and_table_with_db2_delimited_identifiers() -> None
     other = parse_exec_sql("DECLARE S1 STATEMENT", loc)
     assert not isinstance(other, (DeclareCursorStatement, DeclareTableStatement))
     assert other.sql_type == SQLStatementType.UNKNOWN
+
+    # Quoted cursor names containing SQL keywords must not confuse query,
+    # option, table, or WHERE extraction.
+    kw_cur = parse_exec_sql('DECLARE "SELECT" CURSOR FOR SELECT A FROM T', loc)
+    assert isinstance(kw_cur, DeclareCursorStatement)
+    assert kw_cur.cursor_name == '"SELECT"'
+    assert kw_cur.select_statement == "SELECT A FROM T"
+    assert kw_cur.tables == ["T"]
+    assert kw_cur.cursor_options == []
+
+    for_sel_cur = parse_exec_sql(
+        'DECLARE "FOR SELECT X" CURSOR WITH HOLD FOR SELECT A FROM T FOR UPDATE', loc
+    )
+    assert isinstance(for_sel_cur, DeclareCursorStatement)
+    assert for_sel_cur.cursor_name == '"FOR SELECT X"'
+    assert for_sel_cur.select_statement == "SELECT A FROM T FOR UPDATE"
+    assert for_sel_cur.tables == ["T"]
+    assert for_sel_cur.cursor_options == ["WITH HOLD", "FOR UPDATE"]
+
+    opt_cur = parse_exec_sql('DECLARE "WITH HOLD" CURSOR FOR SELECT A FROM T', loc)
+    assert isinstance(opt_cur, DeclareCursorStatement)
+    assert opt_cur.cursor_options == []
+
+    from_cur = parse_exec_sql('DECLARE "FROM" CURSOR FOR SELECT A FROM T', loc)
+    assert isinstance(from_cur, DeclareCursorStatement)
+    assert from_cur.tables == ["T"]
+
+    where_cur = parse_exec_sql('DECLARE "WHERE" CURSOR FOR SELECT A FROM T', loc)
+    assert isinstance(where_cur, DeclareCursorStatement)
+    assert where_cur.where_present is False
+
+    # Delimited table names containing '(' must not truncate column parsing.
+    paren_tbl = parse_exec_sql('DECLARE "A(B" TABLE (C INTEGER)', loc)
+    assert isinstance(paren_tbl, DeclareTableStatement)
+    assert paren_tbl.table_name == '"A(B"'
+    assert [(c.name, c.db2_type) for c in paren_tbl.columns] == [("C", "INTEGER")]
+
+    qual_paren_tbl = parse_exec_sql(
+        'DECLARE "A(B"."C(D" TABLE (COL1 CHAR(4) NOT NULL, COL2 DECIMAL(5, 2))',
+        loc,
+    )
+    assert isinstance(qual_paren_tbl, DeclareTableStatement)
+    assert qual_paren_tbl.table_name == '"A(B"."C(D"'
+    assert [c.name for c in qual_paren_tbl.columns] == ["COL1", "COL2"]
 
 
 # ---------------------------------------------------------------------------

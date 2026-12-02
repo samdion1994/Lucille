@@ -2492,6 +2492,7 @@ class CobolLexer:
         if not any(t.type in (TokenType.LEFT_PAREN, TokenType.COLON) for t in tokens):
             return
         merged: list[Token] = []
+        declared_templates: set[str] = set()
         in_exec = False
         count = len(tokens)
         index = 0
@@ -2502,25 +2503,24 @@ class CobolLexer:
                 in_exec = True
             elif ttype == TokenType.END_EXEC:
                 in_exec = False
-            end = index + 1
             after_level = self._after_level_number(merged)
             if not in_exec and ttype not in self._RUN_STOP_TYPES:
-                while (
-                    end < count
-                    and tokens[end].type not in self._RUN_STOP_TYPES
-                    and self._abuts(tokens[end - 1], tokens[end])
-                    and not self._breaks_template_run(
-                        tokens[end - 1],
-                        tokens[end],
-                        allow_keyword_abut=after_level,
-                    )
-                ):
-                    end += 1
+                end = self._scan_template_run_end(
+                    tokens,
+                    index,
+                    count,
+                    allow_keyword_abut=after_level,
+                    declared_templates=declared_templates,
+                )
+            else:
+                end = index + 1
             if end - index > 1 and not self._after_picture(merged):
                 span = self._template_name_span(tokens, index, end)
                 if span is not None:
                     start, stop = span
                     text = "".join(t.value or "" for t in tokens[start:stop])
+                    if after_level:
+                        declared_templates.add(text.upper())
                     merged.extend(tokens[index:start])
                     merged.append(
                         Token(TokenType.IDENTIFIER, text, tokens[start].location)
@@ -2531,6 +2531,53 @@ class CobolLexer:
             merged.extend(tokens[index:end])
             index = end
         tokens[:] = merged
+
+    def _scan_template_run_end(
+        self,
+        tokens: list[Token],
+        index: int,
+        count: int,
+        *,
+        allow_keyword_abut: bool,
+        declared_templates: set[str],
+    ) -> int:
+        """Advance *end* past abutting tokens that may form a template name."""
+        end = index + 1
+        while (
+            end < count
+            and tokens[end].type not in self._RUN_STOP_TYPES
+            and self._abuts(tokens[end - 1], tokens[end])
+            and not self._breaks_template_run(
+                tokens[end - 1],
+                tokens[end],
+                allow_keyword_abut=(
+                    allow_keyword_abut
+                    or self._continues_declared_template(
+                        tokens, index, end, declared_templates
+                    )
+                ),
+            )
+        ):
+            end += 1
+        return end
+
+    @staticmethod
+    def _continues_declared_template(
+        tokens: list[Token],
+        index: int,
+        end: int,
+        declared_templates: set[str],
+    ) -> bool:
+        """True when attaching ``tokens[end]`` matches or continues a template
+        name already declared after a level number (e.g. ``05 (PFX)NOT``
+        referenced in ``MOVE (PFX)NOT TO WS-X`` or ``IF ((PFX)NOT) = 0``)."""
+        if not declared_templates:
+            return False
+        for start in range(index, end):
+            candidate = "".join(t.value or "" for t in tokens[start : end + 1]).upper()
+            if any(name.startswith(candidate) for name in declared_templates):
+                return True
+        return False
 
     def _template_name_span(
         self, tokens: list[Token], index: int, end: int
@@ -2588,6 +2635,77 @@ class CobolLexer:
         }
     )
 
+    #: DATA/ENVIRONMENT/IDENTIFICATION DIVISION reserved words that never
+    #: legitimately abut a closing ``)`` of a parenthesised condition or
+    #: expression, so references like ``MOVE (PFX)VALUE TO WS-X`` or
+    #: ``DISPLAY (PFX)VALUE`` remain a single template identifier even when
+    #: lexed without a preceding DATA DIVISION declaration.
+    _TEMPLATE_SUFFIX_KEYWORDS = frozenset(
+        {
+            "VALUE",
+            "RECORD",
+            "RECORDS",
+            "DATA",
+            "FILE",
+            "MODE",
+            "AREA",
+            "AREAS",
+            "LABEL",
+            "BLOCK",
+            "POSITION",
+            "ACCESS",
+            "CHARACTER",
+            "CHARACTERS",
+            "PASSWORD",
+            "USAGE",
+            "SYNC",
+            "SYNCHRONIZED",
+            "OCCURS",
+            "REDEFINES",
+            "DEPENDING",
+            "EXTERNAL",
+            "GLOBAL",
+            "STANDARD",
+            "STANDARD-1",
+            "OPTIONAL",
+            "DYNAMIC",
+            "RANDOM",
+            "SEQUENTIAL",
+            "INDEXED",
+            "RELATIVE",
+            "RECORDING",
+            "LINAGE",
+            "FOOTING",
+            "PADDING",
+            "RESERVE",
+            "CONTAINS",
+            "SHARING",
+            "ORGANIZATION",
+            "ALTERNATE",
+            "DUPLICATES",
+            "CODE-SET",
+            "COMP",
+            "COMP-1",
+            "COMP-2",
+            "COMP-3",
+            "COMP-4",
+            "COMP-5",
+            "COMPUTATIONAL",
+            "DISPLAY-1",
+            "AUTHOR",
+            "DATE-WRITTEN",
+            "PROGRAM-ID",
+            "CONFIGURATION",
+            "INPUT-OUTPUT",
+            "WORKING-STORAGE",
+            "LOCAL-STORAGE",
+            "LINKAGE",
+            "FD",
+            "SD",
+            "ASSIGN",
+        }
+    )
+
     @classmethod
     def _breaks_template_run(
         cls, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
@@ -2596,13 +2714,16 @@ class CobolLexer:
         be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``).
 
         When *allow_keyword_abut* is True (data-description name position right
-        after a level number, e.g. ``05 (PFX)VALUE PIC X.``), reserved-word
-        suffixes stay attached so the full template name can be matched.
+        after a level number, or a reference to a declared template name),
+        reserved-word suffixes stay attached so the full template name can be
+        matched. Reserved words that never follow ``)`` in expressions or
+        conditions (e.g. ``VALUE`` in ``MOVE (PFX)VALUE TO WS-X``) also stay
+        attached after ``)``.
         """
         if allow_keyword_abut:
             return False
         if prev.type == TokenType.RIGHT_PAREN and cls._is_reserved_word(curr):
-            return True
+            return (curr.value or "").upper() not in cls._TEMPLATE_SUFFIX_KEYWORDS
         return curr.type == TokenType.LEFT_PAREN and cls._is_reserved_word(prev)
 
     @staticmethod

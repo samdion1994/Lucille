@@ -384,18 +384,19 @@ def test_copybook_staging_root_is_per_user_and_rejects_symlink_or_foreign_owner(
     if hasattr(os, "getuid"):
         owned_root = tmp_path / "foreign-staging"
         owned_root.mkdir()
+        owned_stat = owned_root.lstat()
         monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", owned_root)
-        real_lstat = Path.lstat
+        real_fstat = os.fstat
 
-        def fake_lstat(self: Path) -> os.stat_result:
-            st = real_lstat(self)
-            if self == owned_root:
+        def fake_fstat(fd: int) -> os.stat_result:
+            st = real_fstat(fd)
+            if st.st_ino == owned_stat.st_ino and st.st_dev == owned_stat.st_dev:
                 vals = list(st)
                 vals[stat.ST_UID] = os.getuid() + 1
                 return os.stat_result(vals)
             return st
 
-        monkeypatch.setattr(Path, "lstat", fake_lstat)
+        monkeypatch.setattr(copybook_aliases.os, "fstat", fake_fstat)
         with pytest.raises(OSError, match="not owned by current user"):
             copybook_aliases.stage_copybook_aliases([str(lib)])
 
@@ -1097,40 +1098,69 @@ def test_sql_host_variables_strips_line_comments_in_single_pass_with_literals() 
     assert sql_host_variables(stmt) == ["WS-KEY", "WS-REG"]
 
 
-def test_copybook_staging_root_verifies_before_chmod_and_never_chmods_unverified(
+def test_copybook_staging_root_verifies_before_fchmod_and_never_uses_path_chmod(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lib = tmp_path / "lib"
     lib.mkdir()
     (lib / "demo.copy").write_text("       01 A PIC X.\n", encoding="utf-8")
 
-    events: list[str] = []
-    real_verify = copybook_aliases._verify_safe_dir
-    real_chmod = os.chmod
+    events: list[tuple[str, object]] = []
+    real_open = os.open
+    real_fstat = os.fstat
+    real_close = os.close
+    real_fchmod = getattr(os, "fchmod", None)
 
-    def tracked_verify(path: Path) -> None:
-        events.append("verify")
-        real_verify(path)
+    def forbidden_chmod(path: object, mode: int) -> None:
+        raise AssertionError(f"pathname os.chmod must not be called: {path!r}")
 
-    def tracked_chmod(path: object, mode: int) -> None:
-        events.append("chmod")
-        real_chmod(path, mode)  # type: ignore[arg-type]
+    def tracked_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        fd = real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+        if Path(str(path)) == copybook_aliases.STAGING_ROOT:
+            events.append(("open", (fd, flags)))
+        return fd
 
-    monkeypatch.setattr(copybook_aliases, "_verify_safe_dir", tracked_verify)
-    monkeypatch.setattr(copybook_aliases.os, "chmod", tracked_chmod)
+    def tracked_fstat(fd: int) -> os.stat_result:
+        if any(e[0] == "open" and e[1][0] == fd for e in events):  # type: ignore[index]
+            events.append(("fstat", fd))
+        return real_fstat(fd)
 
-    # Fresh root: verify must run before chmod.
+    def tracked_fchmod(fd: int, mode: int) -> None:
+        events.append(("fchmod", (fd, mode)))
+        assert real_fchmod is not None
+        real_fchmod(fd, mode)
+
+    def tracked_close(fd: int) -> None:
+        if any(e[0] == "open" and e[1][0] == fd for e in events):  # type: ignore[index]
+            events.append(("close", fd))
+        real_close(fd)
+
+    monkeypatch.setattr(copybook_aliases.os, "chmod", forbidden_chmod)
+    if real_fchmod is None:
+        return
+    monkeypatch.setattr(copybook_aliases.os, "open", tracked_open)
+    monkeypatch.setattr(copybook_aliases.os, "fstat", tracked_fstat)
+    monkeypatch.setattr(copybook_aliases.os, "fchmod", tracked_fchmod)
+    monkeypatch.setattr(copybook_aliases.os, "close", tracked_close)
+
+    # Fresh root: open(O_NOFOLLOW|O_DIRECTORY) -> fstat -> fchmod(fd, 0o700) -> close.
     fresh = tmp_path / "fresh"
     monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", fresh)
     copybook_aliases.stage_copybook_aliases([str(lib)])
-    assert events[:2] == ["verify", "chmod"]
+    assert [name for name, _ in events] == ["open", "fstat", "fchmod", "close"]
+    opened_fd, opened_flags = events[0][1]  # type: ignore[misc]
+    assert opened_flags & getattr(os, "O_NOFOLLOW", 0) == getattr(os, "O_NOFOLLOW", 0)
+    assert opened_flags & getattr(os, "O_DIRECTORY", 0) == getattr(os, "O_DIRECTORY", 0)
+    assert events[1][1] == opened_fd
+    assert events[2][1] == (opened_fd, 0o700)
+    assert events[3][1] == opened_fd
 
-    # Pre-existing directory: verified, never chmodded.
+    # Pre-existing directory: verified via fstat, never fchmodded.
     events.clear()
     copybook_aliases.stage_copybook_aliases([str(lib)])
-    assert "chmod" not in events
+    assert [name for name, _ in events] == ["open", "fstat", "close"]
 
-    # Symlink root: rejected without calling chmod.
+    # Symlink root: rejected at open without calling fchmod.
     events.clear()
     target = tmp_path / "real"
     target.mkdir()
@@ -1139,7 +1169,7 @@ def test_copybook_staging_root_verifies_before_chmod_and_never_chmods_unverified
     monkeypatch.setattr(copybook_aliases, "STAGING_ROOT", link)
     with pytest.raises(OSError, match="unsafe staging directory"):
         copybook_aliases.stage_copybook_aliases([str(lib)])
-    assert events == ["verify"]
+    assert not any(name == "fchmod" for name, _ in events)
 
 
 def test_gap_step_does_not_unlink_prior_temp_or_clear_deleted_markers(
@@ -1196,3 +1226,263 @@ def test_gap_step_does_not_unlink_prior_temp_or_clear_deleted_markers(
     assert gap2.status == "gap"
     assert run.live("&&TMP")
     assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
+
+
+def test_real_call_from_tests_subdir_allowed_and_mutate_reports_unsupported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
+    from lucille.mock.mutation.runner import run_mutation
+    from lucille.mock.runtime import toolchain as tc_mod
+
+    outside = tmp_path / "OUTSIDE.cbl"
+    outside.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. OUTSIDE.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       P.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    project = tmp_path / "proj"
+    (project / "tests").mkdir(parents=True)
+    paymain = project / "PAYMAIN.cbl"
+    paymain.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PAYMAIN.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        '           CALL "PAYCALC"\n'
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    paycalc = project / "PAYCALC.cbl"
+    paycalc.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PAYCALC.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       CALC-PARA.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    module_cut = project / "tests" / "PAYMAIN.module.cut"
+    module_cut.write_text(
+        'TESTSUITE "PAYMAIN"\nTESTCASE "c"\n'
+        '    USE REAL CALL "PAYCALC" FROM "../PAYCALC.cbl"\n'
+        "    PERFORM MAIN-PARA\n",
+        encoding="utf-8",
+    )
+
+    checked = run_static_checks(paymain, module_cut, None)
+    assert checked.problems == []
+    assert [p.program_id for p in checked.real_programs] == ["PAYCALC"]
+
+    # Simulate mutate's sandbox under a separate WORK_ROOT (like ~/.lucille/toolchains/work).
+    work_root = tmp_path / "separate-work-root"
+    work_root.mkdir()
+    fake_tc = SimpleNamespace(
+        WORK_ROOT=work_root,
+        ToolchainNotAvailableError=RuntimeError,
+        ensure_toolchain=lambda: None,
+    )
+    monkeypatch.setattr(tc_mod, "active", lambda: fake_tc)
+
+    problems, outcome, _ = run_mutation(paymain, module_cut, None)
+    assert outcome is None
+    assert problems == [REAL_CALL_UNSUPPORTED]
+
+    # Traversal above project root and absolute paths remain blocked.
+    for bad_from in ("../../OUTSIDE.cbl", str(paycalc)):
+        bad_cut = project / "tests" / "BAD.cut"
+        bad_cut.write_text(
+            'TESTSUITE "PAYMAIN"\nTESTCASE "c"\n'
+            f'    USE REAL CALL "PAYCALC" FROM "{bad_from}"\n'
+            "    PERFORM MAIN-PARA\n",
+            encoding="utf-8",
+        )
+        checked_bad = run_static_checks(paymain, bad_cut, None)
+        assert any("REAL_SOURCE_OUTSIDE_ROOT" in p for p in checked_bad.problems)
+        bad_problems, bad_outcome, _ = run_mutation(paymain, bad_cut, None)
+        assert bad_outcome is None
+        assert any("REAL_SOURCE_OUTSIDE_ROOT" in p for p in bad_problems)
+
+
+def test_orchestrator_preserves_sql_newlines_for_line_comments_in_behaviour_mode() -> (
+    None
+):
+    from lucille.mock.analysis.mock_surface import analyze
+    from lucille.mock.analysis.source_map import collect_boundaries
+    from lucille.mock.splicer.orchestrator import splice_program
+
+    source = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. SQLCMT.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-KEY  PIC X(4).\n"
+        "       01  WS-OUT  PIC X(4).\n"
+        "       01  WS-COMMENTED PIC X(4).\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           EXEC SQL\n"
+        "               SELECT COL1\n"
+        "                 INTO :WS-OUT\n"
+        "                 FROM ORDERS\n"
+        "                 -- ignore :WS-COMMENTED on this comment line\n"
+        "                WHERE ID = :WS-KEY\n"
+        "           END-EXEC.\n"
+        "           GOBACK.\n"
+    )
+    parsed = parse(source, recovery=FAIL_FAST)
+    assert parsed.ast is not None
+    lines = source.splitlines()
+    surface = analyze(parsed.ast)
+    boundaries = collect_boundaries(parsed.ast)
+    suite = parse_cut(
+        'TESTSUITE "s"\nTESTCASE "c"\n'
+        '    MOCK SQL "SELECT COL1"\n'
+        "    END-MOCK\n"
+        "    PERFORM MAIN-PARA\n"
+    )
+    spliced = splice_program(
+        lines,
+        boundaries,
+        surface,
+        suite,
+        TallyRegistry(suite),
+        behaviour=True,
+    )
+    joined = "\n".join(spliced)
+    assert 'CALL "UTHEXDMP" USING WS-KEY UT-BT-LEN' in joined
+    assert 'CALL "UTHEXDMP" USING WS-COMMENTED UT-BT-LEN' not in joined
+
+
+def test_noop_disp_new_allocates_empty_file_for_carry_and_preserves_old_shr_mod(
+    tmp_path: Path,
+) -> None:
+    carry = tmp_path / "carry"
+    carry.mkdir()
+    for name, content in (
+        ("DEL.RECREATE", b"ORIG-DEL\n"),
+        ("DIRECT.NEW", b"ORIG-DIRECT\n"),
+        ("DEL.NEW", b"ORIG-DELNEW\n"),
+        ("KEEP.OLD", b"ORIG-OLD\n"),
+        ("KEEP.SHR", b"ORIG-SHR\n"),
+        ("KEEP.MOD", b"ORIG-MOD\n"),
+    ):
+        (carry / name).write_bytes(content)
+
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=carry,
+            carry=carry,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run._load_inputs()
+
+    # Step 1: delete DEL.RECREATE via IEFBR14.
+    del_step = SimpleNamespace(
+        program="IEFBR14",
+        dd_statements=[_make_dd("D1", "DEL.RECREATE", "(OLD,DELETE)")],
+    )
+    assert run._run_step("S1", del_step).status == "ran"
+    assert not run.live("DEL.RECREATE")
+
+    # Step 2: recreate DEL.RECREATE and DIRECT.NEW via DISP=(NEW,CATLG),
+    # delete DEL.NEW via DISP=(NEW,DELETE), and reference OLD/SHR/MOD datasets.
+    alloc_step = SimpleNamespace(
+        program="IEFBR14",
+        dd_statements=[
+            _make_dd("A1", "DEL.RECREATE", "(NEW,CATLG)"),
+            _make_dd("A2", "DIRECT.NEW", "(NEW,CATLG)"),
+            _make_dd("A3", "DEL.NEW", "(NEW,DELETE)"),
+            _make_dd("K1", "KEEP.OLD", "(OLD,KEEP)"),
+            _make_dd("K2", "KEEP.SHR", "SHR"),
+            _make_dd("K3", "KEEP.MOD", "(MOD,KEEP)"),
+        ],
+    )
+    assert run._run_step("S2", alloc_step).status == "ran"
+    assert run.live("DEL.RECREATE")
+    assert run.live("DIRECT.NEW")
+    assert not run.live("DEL.NEW")
+
+    run._carry(carry)
+    assert (carry / "DEL.RECREATE").read_bytes() == b""
+    assert (carry / "DIRECT.NEW").read_bytes() == b""
+    assert not (carry / "DEL.NEW").exists()
+    assert (carry / "KEEP.OLD").read_bytes() == b"ORIG-OLD\n"
+    assert (carry / "KEEP.SHR").read_bytes() == b"ORIG-SHR\n"
+    assert (carry / "KEEP.MOD").read_bytes() == b"ORIG-MOD\n"
+
+
+def test_idcams_parse_gap_and_cobol_prep_gap_preserve_prior_temp_and_deleted(
+    tmp_path: Path,
+) -> None:
+    prog = tmp_path / "MYPROG.cbl"
+    prog.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. MYPROG.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+
+    def failing_command(argv: list[str]) -> int:
+        return 1
+
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[tmp_path],
+            data=tmp_path,
+            work_dir=tmp_path / "work",
+            command=failing_command,
+        )
+    )
+    run._write_output(
+        "S0",
+        "OUT",
+        [_make_dd("OUT", "&&TMP", "(NEW,PASS)")],
+        b"KEEP-ME\n",
+    )
+    run._write_output(
+        "S0",
+        "DS",
+        [_make_dd("DS", "A.DS", "(NEW,CATLG)")],
+        b"OLD\n",
+    )
+    run.delete_dataset("A.DS")
+
+    # IDCAMS control-card parsing gaps must not unlink &&TMP or clear deleted.
+    for bad_sysin in ([], ["  ALTER X NEWNAME(Y)"], ["  DELETE (UNBALANCED"]):
+        idcams_step = SimpleNamespace(
+            program="IDCAMS",
+            dd_statements=[
+                _make_dd("OUT1", "&&TMP", "(NEW,PASS)"),
+                _make_dd("OUT2", "A.DS", "(NEW,CATLG)"),
+                _make_dd("SYSIN", instream_lines=bad_sysin),
+            ],
+        )
+        res = run._run_step("SIDC", idcams_step)
+        assert res.status == "gap"
+        assert run.live("&&TMP")
+        assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
+        assert "A.DS" in run.deleted
+
+    # COBOL suite preparation gap (generate fails) must not unlink &&TMP or clear deleted.
+    cobol_step = SimpleNamespace(
+        program="MYPROG",
+        dd_statements=[
+            _make_dd("OUT1", "&&TMP", "(NEW,PASS)"),
+            _make_dd("OUT2", "A.DS", "(NEW,CATLG)"),
+        ],
+    )
+    res_cobol = run._run_step("SCOB", cobol_step)
+    assert res_cobol.status == "gap"
+    assert run.live("&&TMP")
+    assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
+    assert "A.DS" in run.deleted

@@ -290,6 +290,58 @@ def test_copybook_candidates_rejects_escaping_symlinks(tmp_path: Path) -> None:
     assert files._candidates("FOO.CPY") == {context.file_key(str(sub_ok))}
 
 
+def test_copybook_files_rejects_toctou_escaping_symlink_after_construction(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "SECRET.CPY"
+    secret.write_text("       COPY LEAKED.\n       01  SECRET-REC PIC X(10).\n")
+
+    copy_dir = tmp_path / "copy"
+    lib_dir = copy_dir / "MYLIB"
+    lib_dir.mkdir(parents=True)
+    top_file = copy_dir / "TOP.CPY"
+    top_file.write_text("       COPY SAFE.\n       01  TOP-REC PIC X(10).\n")
+    sub_file = lib_dir / "SUB.CPY"
+    sub_file.write_text("       01  SUB-REC PIC X(10).\n")
+    ok_file = lib_dir / "STILLOK.CPY"
+    ok_file.write_text("       01  OK-REC PIC X(10).\n")
+
+    top_key = context.file_key(str(top_file))
+    sub_key = context.file_key(str(sub_file))
+    ok_key = context.file_key(str(ok_file))
+    files = context.CopybookFiles([str(copy_dir)], {top_key: "cached-sha"})
+
+    # Before the swap, all members resolve normally.
+    assert files._candidates("TOP") == {top_key}
+    assert files._candidates("TOP.CPY") == {top_key}
+    assert files._candidates("SUB") == {sub_key}
+    assert files._candidates("SUB.CPY") == {sub_key}
+    assert files.sha(top_key) == "cached-sha"
+
+    # Simulate TOCTOU: replace indexed files with escaping symlinks after __init__.
+    top_file.unlink()
+    top_file.symlink_to(secret)
+    sub_file.unlink()
+    sub_file.symlink_to(secret)
+
+    for escaped in ("TOP", "TOP.CPY", "SUB", "SUB.CPY", "MYLIB/SUB.CPY"):
+        assert files._candidates(escaped) == set(), escaped
+    assert files.sha(top_key) == ""
+    assert files.sha(sub_key) == ""
+    assert files.nested(top_key) == []
+    assert files.nested(sub_key) == []
+    assert files.fingerprint(["TOP", "TOP.CPY", "SUB", "SUB.CPY"]) == (
+        files.fingerprint([])
+    )
+
+    # Untouched ordinary files still resolve and hash normally.
+    assert files._candidates("STILLOK") == {ok_key}
+    assert files._candidates("STILLOK.CPY") == {ok_key}
+    assert files.sha(ok_key) != ""
+
+
 # -- Bug 7: map_cli._up_to_date() auxiliary files -----------------------------
 
 

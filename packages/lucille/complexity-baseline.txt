@@ -161,7 +161,6 @@ src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_cursor_inf
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_tables 14
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._parse_sql_statement 16
 src/lucille/cobol/models/sql_statements.py::_extract_tables_tokenized 19
-src/lucille/cobol/models/sql_statements.py::parse_exec_sql 16
 src/lucille/cobol/parser.py::CobolParser.parse_program 20
 src/lucille/cobol/parsers/divisions/base.py::BaseDivisionParser.parse 18
 src/lucille/cobol/parsers/divisions/data.py::DataDivisionParser._parse_section 38

@@ -969,15 +969,17 @@ class ExecSQLStatement(CobolStatement):
         # Determine SQL type
         self._sql_type = self._determine_sql_type(upper_sql)
 
-        # Scans below must never match inside string literals or comments.
-        scrubbed = _strip_sql_literals_and_comments(normalized)
+        # Scans below must never match inside string literals, comments, or
+        # a delimited cursor name in a DECLARE CURSOR header.
+        scan_sql = _body_sql_for_scan(normalized, self._sql_type)
+        scrubbed = _strip_sql_literals_and_comments(scan_sql)
 
         # Extract host variables (:variable_name)
         self._extract_host_variables(scrubbed)
 
         # ``FROM FINAL TABLE (INSERT INTO T ...)``: FINAL is not a table.
         table_sql = _blank_data_change_markers(
-            _strip_sql_literals_and_comments(normalized, opaque=_OPAQUE_NAME)
+            _strip_sql_literals_and_comments(scan_sql, opaque=_OPAQUE_NAME)
         )
         tokens = _scan_sql_tokens(table_sql)
         self.data_change_tables = _extract_data_change_tables(tokens)
@@ -1384,6 +1386,37 @@ def _split_sql_columns(col_block: str) -> list[str]:
     return col_defs
 
 
+def _cursor_body_sql(sql: str) -> str:
+    """Return the portion of a ``DECLARE ... CURSOR`` statement after its
+    matched declaration header so keywords inside a delimited cursor name
+    (e.g. ``DECLARE "SELECT" CURSOR`` or ``DECLARE "FROM" CURSOR``) are never
+    scanned as query syntax."""
+    stripped = sql.lstrip()
+    match = _SQL_DECLARE_CURSOR_RE.match(stripped)
+    return stripped[match.end() :] if match else stripped
+
+
+def _body_sql_for_scan(sql: str, sql_type: str) -> str:
+    """Return the slice of *sql* to scan for query tables, host variables,
+    and clauses (excluding the ``DECLARE ... CURSOR`` header)."""
+    if sql_type != SQLStatementType.DECLARE_CURSOR:
+        return sql
+    return _cursor_body_sql(sql)
+
+
+def _extract_declare_table_column_block(sql_text: str) -> str | None:
+    """Return the column-list text inside ``(...)`` after the matched
+    ``DECLARE <table> TABLE`` header, or ``None`` if absent."""
+    stripped = sql_text.lstrip()
+    header = _SQL_DECLARE_TABLE_RE.match(stripped)
+    search_from = header.end() if header else 0
+    paren_start = stripped.find("(", search_from)
+    paren_end = stripped.rfind(")")
+    if paren_start == -1 or paren_end <= paren_start:
+        return None
+    return stripped[paren_start + 1 : paren_end]
+
+
 class DeclareTableStatement(ExecSQLStatement):
     """AST node for EXEC SQL DECLARE tablename TABLE (...) END-EXEC.
 
@@ -1414,13 +1447,9 @@ class DeclareTableStatement(ExecSQLStatement):
         Expects the normalized SQL text of a DECLARE TABLE statement.
         The column block is the parenthesised list after TABLE.
         """
-        # Extract everything inside the outermost parentheses
-        paren_start = sql_text.find("(")
-        paren_end = sql_text.rfind(")")
-        if paren_start == -1 or paren_end == -1:
+        col_block = _extract_declare_table_column_block(sql_text)
+        if col_block is None:
             return
-
-        col_block = sql_text[paren_start + 1 : paren_end]
         col_defs = _split_sql_columns(col_block)
 
         for col_text in col_defs:
@@ -1604,6 +1633,31 @@ class TransactionControlStatement(ExecSQLStatement):
         return result
 
 
+def _build_declare_cursor(
+    sql_text: str, location: SourceLocation
+) -> DeclareCursorStatement:
+    """Build a :class:`DeclareCursorStatement`, extracting the query and
+    cursor options only after the matched ``DECLARE ... CURSOR`` header."""
+    declare_stmt = DeclareCursorStatement(location)
+    declare_stmt.set_sql_text(sql_text)
+    stripped = sql_text.lstrip()
+    header = _SQL_DECLARE_CURSOR_RE.match(stripped)
+    if header:
+        declare_stmt.cursor_name = header.group(1)
+        tail = stripped[header.end() :]
+    else:
+        tail = stripped
+    select_match = _SQL_FOR_SELECT_RE.search(tail)
+    if select_match:
+        declare_stmt.set_select_statement(select_match.group(1))
+    tail_upper = " ".join(_strip_sql_literals_and_comments(tail).split()).upper()
+    if "WITH HOLD" in tail_upper:
+        declare_stmt.add_cursor_option("WITH HOLD")
+    if "FOR UPDATE" in tail_upper:
+        declare_stmt.add_cursor_option("FOR UPDATE")
+    return declare_stmt
+
+
 def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
     """Factory function to parse EXEC SQL and return the appropriate statement type.
 
@@ -1620,22 +1674,7 @@ def parse_exec_sql(sql_text: str, location: SourceLocation) -> ExecSQLStatement:
     # Determine statement type and create appropriate node
     if upper_sql.startswith("DECLARE"):
         if _SQL_DECLARE_CURSOR_RE.match(upper_sql):
-            declare_stmt = DeclareCursorStatement(location)
-            declare_stmt.set_sql_text(sql_text)
-            # Extract cursor name
-            match = _SQL_DECLARE_CURSOR_RE.match(sql_text.lstrip())
-            if match:
-                declare_stmt.cursor_name = match.group(1)
-            # Extract SELECT statement
-            match = _SQL_FOR_SELECT_RE.search(sql_text)
-            if match:
-                declare_stmt.set_select_statement(match.group(1))
-            # Extract cursor options
-            if "WITH HOLD" in upper_sql:
-                declare_stmt.add_cursor_option("WITH HOLD")
-            if "FOR UPDATE" in upper_sql:
-                declare_stmt.add_cursor_option("FOR UPDATE")
-            return declare_stmt
+            return _build_declare_cursor(sql_text, location)
 
         if _SQL_DECLARE_TABLE_RE.match(upper_sql):
             # DCLGEN-generated DECLARE TABLE statement

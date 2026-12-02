@@ -406,6 +406,8 @@ def run_static_checks(
     preserve_compiler_directives: bool = False,
     model_rebinds: bool = True,
     case_positions: list[int] | None = None,
+    *,
+    source_origin: Path | None = None,
 ) -> StaticCheckResult:
     """Faithful transcription of `_cmd_run`'s pre-toolchain check sequence,
     including its short-circuit behavior: each numbered stage stops the
@@ -423,6 +425,7 @@ def run_static_checks(
         preserve_compiler_directives,
         model_rebinds,
         case_positions,
+        source_origin=source_origin,
     )
     relabel = source_line_relabeler(out.source_location_map)
     out.problems = [
@@ -462,6 +465,7 @@ class _StaticChecks:
     preserve_compiler_directives: bool
     model_rebinds: bool
     case_positions: list[int] | None
+    source_origin: Path | None = None
     out: StaticCheckResult = field(default_factory=StaticCheckResult)
     raw_source: str = ""
     program_source: str = ""
@@ -970,7 +974,7 @@ class _StaticChecks:
                 self.surface,
                 self.cut_path,
                 self.copybook_paths,
-                source_path=self.source_path,
+                source_path=self.source_origin or self.source_path,
             )
         # 7b. Every data-name the .cut writes into the driver must exist in
         # the program, or cobc rejects it at a line of a deleted sandbox copy
@@ -1285,6 +1289,8 @@ def _run_static_checks(
     preserve_compiler_directives: bool,
     model_rebinds: bool = True,
     case_positions: list[int] | None = None,
+    *,
+    source_origin: Path | None = None,
 ) -> StaticCheckResult:
     run = _StaticChecks(
         source_path,
@@ -1295,6 +1301,7 @@ def _run_static_checks(
         preserve_compiler_directives,
         model_rebinds,
         case_positions,
+        source_origin=source_origin,
     )
     stages = (
         run.stage_read_source,

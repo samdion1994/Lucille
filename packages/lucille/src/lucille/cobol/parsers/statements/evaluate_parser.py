@@ -138,6 +138,14 @@ def _selector_tree(
         return None
 
 
+def _selector_value(kept: list[tuple[str, TokenType | None, str]]) -> str:
+    """Join a selector or range-bound slice without stripping a single string
+    literal's leading or trailing spaces (e.g. ``WHEN ' A'``)."""
+    if len(kept) == 1 and kept[0][1] == TokenType.STRING_LITERAL:
+        return kept[0][0]
+    return join_operand([token for token, _, _ in kept])
+
+
 class EvaluateStatementParser(IStatementParser):
     """Parser for EVALUATE statements using IStatementParser interface."""
 
@@ -528,14 +536,13 @@ class EvaluateStatementParser(IStatementParser):
         # A Condition's text keeps string literals quoted: ``WHEN A = "B"``
         # stored as ``A = B`` read the literal as the data name ``B``.
         condition_text = join_operand([text for _, _, text in kept])
-        normalized_tokens = [token for token, _ in pairs]
         single_type = (
             token_types[0]
             if token_types and len(token_types) == len(selector_tokens) == 1
             else None
         )
 
-        selector_text = join_operand(normalized_tokens)
+        selector_text = _selector_value(kept)
 
         # Keywords and operators are recognized only as *words*: the lexer
         # strips a string literal's quotes, so WHEN "ANY" / "THRU" / "AND"
@@ -555,8 +562,8 @@ class EvaluateStatementParser(IStatementParser):
             if token_words[:1] in (["THRU"], ["THROUGH"]):
                 negated = words[0] == ["NOT"] and index > 1
                 first = 1 if negated else 0
-                start_value = join_operand(normalized_tokens[first:index])
-                end_value = join_operand(normalized_tokens[index + 1 :])
+                start_value = _selector_value(kept[first:index])
+                end_value = _selector_value(kept[index + 1 :])
                 if negated:
                     # ``WHEN NOT 1 THRU 5`` selects everything *outside* the
                     # range. As a plain Range it read as ``start="NOT 1"``,

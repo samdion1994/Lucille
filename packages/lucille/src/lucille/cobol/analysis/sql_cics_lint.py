@@ -112,6 +112,7 @@ from ..models.sql_statements import (
     _strip_sql_literals_and_comments,
 )
 from ..models.statements import (
+    EvaluateStatement,
     GoStatement,
     IfStatement,
     MoveStatement,
@@ -1144,7 +1145,7 @@ def _scan_target_blocks(
     cache: dict[int, bool],
     visited: set[int],
     *,
-    return_indexes: frozenset[int] = frozenset(),
+    return_range: tuple[int, ...] = (),
 ) -> str | None:
     for index in indexes:
         if index in visited:
@@ -1156,11 +1157,26 @@ def _scan_target_blocks(
             by_name,
             cache,
             visited,
-            return_indexes=return_indexes,
+            return_range=return_range,
         )
         if outcome is not None:
             return outcome
     return None
+
+
+def _is_exhaustive_branch(statement: ASTNode) -> bool:
+    """True when *statement* is a multi-arm branch with no fallthrough path
+    and every executable arm has a non-empty body scanned by
+    :func:`iter_clause_bodies`."""
+    if isinstance(statement, IfStatement):
+        return bool(statement.then_statements and statement.else_statements)
+    if isinstance(statement, EvaluateStatement):
+        return (
+            statement.default_when is not None
+            and bool(statement.default_when.statements)
+            and all(bool(group[-1].statements) for group in statement.when_groups())
+        )
+    return False
 
 
 def _scan_clause_bodies(
@@ -1179,9 +1195,7 @@ def _scan_clause_bodies(
             return "checked"
         outcomes.append(outcome)
     if (
-        isinstance(statement, IfStatement)
-        and statement.then_statements
-        and statement.else_statements
+        _is_exhaustive_branch(statement)
         and outcomes
         and all(outcome == "overwritten" for outcome in outcomes)
     ):
@@ -1195,33 +1209,39 @@ def _scan_goto(
     by_name: dict[str, list[int]],
     cache: dict[int, bool],
     visited: set[int],
-    return_indexes: frozenset[int],
+    return_range: tuple[int, ...],
 ) -> str | None:
     """Scan an unconditional single-target ``GO TO`` statement.
 
     Returns ``"checked"`` / ``"overwritten"`` when the target decides status,
-    ``None`` when a ``GO TO`` inside a ``PERFORM ... THRU`` jumps forward to an
-    unvisited block within the performed range that can still return normally,
-    and ``"goto"`` otherwise (nothing after the ``GO TO`` or the enclosing
-    ``PERFORM`` executes).
+    ``"returned"`` when a ``GO TO`` inside a ``PERFORM ... THRU`` jumps
+    forward to an unvisited block within the performed range whose remaining
+    range completes and returns normally (stopping the enclosing loop from
+    scanning skipped paragraphs), and ``"goto"`` otherwise (nothing after
+    the ``GO TO`` or the enclosing ``PERFORM`` executes).
     """
     go_indexes = _go_to_block_indexes(statement, by_name)
     can_return = (
         bool(go_indexes)
-        and set(go_indexes) <= return_indexes
+        and set(go_indexes) <= set(return_range)
         and not (set(go_indexes) <= visited)
     )
+    if can_return:
+        first_pos = min(return_range.index(idx) for idx in go_indexes)
+        scan_indexes = list(return_range[first_pos:])
+    else:
+        scan_indexes = go_indexes
     outcome = _scan_target_blocks(
-        go_indexes,
+        scan_indexes,
         blocks,
         by_name,
         cache,
         visited,
-        return_indexes=return_indexes,
+        return_range=return_range,
     )
     if outcome is not None:
         return outcome
-    return None if can_return else "goto"
+    return "returned" if can_return else "goto"
 
 
 def _scan_statements(
@@ -1232,9 +1252,10 @@ def _scan_statements(
     visited: set[int],
     *,
     follow_goto: bool = True,
-    return_indexes: frozenset[int] = frozenset(),
+    return_range: tuple[int, ...] = (),
 ) -> str | None:
     """``"checked"`` status checked, ``"overwritten"`` SQLCA overwritten first,
+    ``"returned"`` performed range returned after an in-range GO TO,
     ``"goto"`` unconditional GO TO ended this sequence, else ``None``."""
     for statement in statements:
         checked = cache.get(id(statement))
@@ -1256,9 +1277,9 @@ def _scan_statements(
                 by_name,
                 cache,
                 visited,
-                return_indexes=frozenset(target_indexes),
+                return_range=tuple(target_indexes),
             )
-            if outcome is not None:
+            if outcome is not None and outcome != "returned":
                 return outcome
         elif follow_goto and isinstance(statement, GoStatement):
             # An unconditional single-target ``GO TO para`` hands control to
@@ -1266,9 +1287,7 @@ def _scan_statements(
             # statement's check (#557). ``GO TO ... DEPENDING ON`` and an
             # ALTERable ``GO TO.`` are not followed (conservative). Either
             # way nothing after a GO TO in this sequence runs.
-            return _scan_goto(
-                statement, blocks, by_name, cache, visited, return_indexes
-            )
+            return _scan_goto(statement, blocks, by_name, cache, visited, return_range)
     return None
 
 

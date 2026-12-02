@@ -103,9 +103,26 @@ def _ensure_staging_root() -> None:
         created = True
     except FileExistsError:
         pass
-    _verify_safe_dir(STAGING_ROOT)
-    if created and hasattr(os, "chmod"):
-        os.chmod(STAGING_ROOT, 0o700)
+    if not (hasattr(os, "fchmod") and hasattr(os, "fstat")):
+        _verify_safe_dir(STAGING_ROOT)
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(STAGING_ROOT, flags)
+    except OSError as exc:
+        raise OSError(f"refusing unsafe staging directory: {STAGING_ROOT}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode):
+            raise OSError(f"refusing unsafe staging directory: {STAGING_ROOT}")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise OSError(
+                f"staging directory is not owned by current user: {STAGING_ROOT}"
+            )
+        if created:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
 
 
 def manifest_path(staged: Path) -> Path:
