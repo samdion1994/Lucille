@@ -437,6 +437,21 @@ class _Parser:
             )
         return _plain_scalar(raw), end
 
+    def _parse_flow_map_entry(
+        self, text: str, i: int, line: _Line, key: Any, pairs: dict[str, Any]
+    ) -> int:
+        i = _skip_flow_ws(text, i)
+        if i >= len(text) or text[i] != ":":
+            raise self._error("expected 'key: value' in flow mapping", line)
+        if not isinstance(key, str):
+            raise self._error("flow mapping key must be a string", line)
+        if key in pairs:
+            raise self._error(f"duplicate key {key!r}", line)
+        i = _skip_flow_ws(text, i + 1)
+        entry, i = self._parse_flow(text, i, line)
+        pairs[key] = entry
+        return i
+
     def _parse_flow_collection(
         self, text: str, start: int, line: _Line, closer: str, is_map: bool
     ) -> tuple[Any, int]:
@@ -444,8 +459,7 @@ class _Parser:
         pairs: dict[str, Any] = {}
         i = start + 1
         while True:
-            while i < len(text) and text[i] in " \t":
-                i += 1
+            i = _skip_flow_ws(text, i)
             if i >= len(text):
                 raise self._error(
                     f"unterminated flow collection (missing {closer})", line
@@ -457,24 +471,11 @@ class _Parser:
 
             value, i = self._parse_flow(text, i, line)
             if is_map:
-                while i < len(text) and text[i] in " \t":
-                    i += 1
-                if i >= len(text) or text[i] != ":":
-                    raise self._error("expected 'key: value' in flow mapping", line)
-                if not isinstance(value, str):
-                    raise self._error("flow mapping key must be a string", line)
-                if value in pairs:
-                    raise self._error(f"duplicate key {value!r}", line)
-                i += 1
-                while i < len(text) and text[i] in " \t":
-                    i += 1
-                entry, i = self._parse_flow(text, i, line)
-                pairs[value] = entry
+                i = self._parse_flow_map_entry(text, i, line, value, pairs)
             else:
                 items.append(value)
 
-            while i < len(text) and text[i] in " \t":
-                i += 1
+            i = _skip_flow_ws(text, i)
             if i >= len(text):
                 raise self._error(
                     f"unterminated flow collection (missing {closer})", line
@@ -530,6 +531,12 @@ class _Parser:
             out.append(char)
             i += 1
         raise self._error("unterminated quoted string", line)
+
+
+def _skip_flow_ws(text: str, i: int) -> int:
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    return i
 
 
 def _step_in_quote(text: str, i: int, quote: str) -> tuple[int, str | None]:

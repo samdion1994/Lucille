@@ -31,6 +31,262 @@ from .common import (
 )
 
 
+def _procedure_callers_row(
+    node: Any,
+    index: int,
+    flow: Any,
+    reach: Any,
+    start: str | None,
+    range_ends: set[str],
+    unreachable: set[str],
+    parsed: ParsedProgram,
+    cap: int,
+    response: Response,
+) -> dict[str, Any]:
+    key = node.key.upper()
+    # A THRU statement is two edges: the opener (to the first
+    # paragraph, carrying the whole range) and a ``*_THRU`` closer to
+    # the last. One statement is one caller, so only openers count;
+    # a paragraph inside the range is run without being named.
+    callers = []
+    for edge in flow.edges:
+        kind = edge.edge_type.value
+        if kind not in _CONTROL_EDGES or kind.endswith("_THRU"):
+            continue
+        if (
+            kind == "FALL_THROUGH"
+            and reach is not None
+            and edge.source.upper() != start
+            and (edge.source.upper(), edge.target.upper()) not in reach.fall_throughs
+        ):
+            # Out of a procedure only ever PERFORMed (its end returns
+            # to the performer), or out of one never reached: control
+            # never runs on along this edge.
+            continue
+        if edge.target.upper() == key:
+            caller = _edge_caller(edge, parsed, response)
+            if kind == "FALL_THROUGH" and edge.source.upper() in range_ends:
+                _note_range_end_run_on(caller, edge, flow, parsed, response)
+            callers.append(caller)
+        elif key in (m.upper() for m in edge.range_members):
+            caller = _edge_caller(edge, parsed, response)
+            caller["via_range"] = [edge.target, edge.thru_target]
+            callers.append(caller)
+    by_type: dict[str, int] = {}
+    for caller in callers:
+        by_type[caller["type"]] = by_type.get(caller["type"], 0) + 1
+    procedure: dict[str, Any] = {
+        "name": node.name,
+        "kind": node.procedure_type.lower(),
+        "declared_at": parsed.locate(
+            node.location.line, node.location.column, response
+        ),
+        "is_entry_point": node.is_entry_point,
+        "reachable": key not in unreachable,
+        "caller_count": len(callers),
+        "callers_by_type": by_type,
+        "callers": response.cap(callers, cap, f"procedures[{index}].callers"),
+    }
+    if node.qualified_name:
+        procedure["qualified_name"] = node.qualified_name
+    if node.is_declarative:
+        procedure["is_declarative"] = True
+        procedure["note"] = (
+            "a DECLARATIVES procedure is run by the runtime when its "
+            "USE condition occurs, not by the program's own flow"
+        )
+    return procedure
+
+
+def _match_call_row(
+    row: dict[str, Any],
+    unit: Any,
+    wanted: str,
+    names: set[str],
+    entries: set[str],
+    unresolved: list[dict[str, Any]],
+) -> tuple[str | None, bool, str | None] | None:
+    target = str(row.get("program") or "").upper()
+    candidates = [str(c).upper() for c in row.get("candidates") or []]
+    if not row.get("dynamic") and target in names:
+        return None, bool(row.get("nested")), target if target in entries else None
+    if row.get("dynamic") and names & set(candidates):
+        reaches_nested = wanted in {
+            str(c).upper() for c in row.get("nested_candidates") or []
+        }
+        via_entry = None if wanted in candidates else sorted(names & set(candidates))[0]
+        return row.get("program"), reaches_nested, via_entry
+    if row.get("dynamic") and not row.get("candidates_complete"):
+        for site in row.get("sites") or []:
+            unresolved.append(
+                {
+                    "program": unit.program_id,
+                    "via": row.get("via"),
+                    "target_from": row.get("program"),
+                    "location": site.get("location"),
+                }
+            )
+    return None
+
+
+def _build_caller_sites(
+    index: Any,
+    unit: Any,
+    row: dict[str, Any],
+    resolved_from: str | None,
+    reaches_nested: bool,
+    via_entry: str | None,
+) -> list[dict[str, Any]]:
+    sites: list[dict[str, Any]] = []
+    for site in row.get("sites") or []:
+        caller: dict[str, Any] = {
+            "program": unit.program_id,
+            "via": row.get("via"),
+            "location": site.get("location"),
+        }
+        copied = _copied_at(index, unit.file, site.get("location"))
+        if copied is not None:
+            caller["copied_at"] = copied
+        if unit.language != "COBOL":
+            caller["language"] = unit.language
+        if reaches_nested:
+            caller["nested"] = True
+        if site.get("paragraph"):
+            # "from", as a paragraph-level caller names its own.
+            caller["from"] = site["paragraph"]
+        if via_entry is not None:
+            caller["entry"] = via_entry
+        if resolved_from is not None:
+            caller["dynamic"] = True
+            caller["target_from"] = resolved_from
+        linkage = _call_type(unit.language, row, resolved_from)
+        if linkage:
+            caller["call_type"] = linkage
+        sites.append(caller)
+    return sites
+
+
+def _collect_program_callers(
+    index: Any, wanted: str, only_nested: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
+    # A CALL to one of the program's alternate ENTRY names reaches it
+    # too (#521); a PROGRAM-ID of that spelling would win instead.
+    # A FACTORY / OBJECT / METHOD-ID unit is neither (#500).
+    program_ids = {u.program_id.upper() for u in index.units if u.is_call_target}
+    entries = {
+        entry
+        for u in index.units
+        if u.is_call_target and u.program_id.upper() == wanted
+        for entry in u.entries
+        if entry not in program_ids
+    }
+    names = {wanted} | entries
+    callers: list[dict[str, Any]] = []
+    unresolved: list[dict[str, Any]] = []
+    out_of_scope: set[str] = set()
+    for unit in index.units:
+        for row in _per_site(unit.calls):
+            matched = _match_call_row(row, unit, wanted, names, entries, unresolved)
+            if matched is None:
+                continue
+            resolved_from, reaches_nested, via_entry = matched
+            if only_nested and not reaches_nested:
+                out_of_scope.add(unit.program_id)
+                continue
+            callers.extend(
+                _build_caller_sites(
+                    index, unit, row, resolved_from, reaches_nested, via_entry
+                )
+            )
+    return callers, unresolved, out_of_scope
+
+
+def _format_declared_units(
+    declared_units: list[Any], wanted: str
+) -> list[dict[str, Any]]:
+    declared = []
+    for unit in declared_units:
+        where: dict[str, Any] = {"file": unit.file}
+        if unit.program_id.upper() != wanted:
+            # Found through an ENTRY name it declares (#521).
+            where["program"] = unit.program_id
+        if unit.depth:
+            where["contained"] = True
+        if unit.unit_kind != "PROGRAM":
+            where["unit_kind"] = unit.unit_kind
+        if unit.language != "COBOL":
+            where["language"] = unit.language
+        declared.append(where)
+    return declared
+
+
+def _program_callers_not_found(
+    index: Any, wanted: str, procedures: list[str]
+) -> dict[str, Any]:
+    known = sorted(
+        {u.program_id.upper() for u in index.units if u.program_id}
+        | {
+            str(row.get("program") or "").upper()
+            for u in index.units
+            for row in u.calls
+            if not row.get("dynamic")
+        }
+    )
+    return {
+        "name": wanted,
+        "found": False,
+        "suggestions": difflib.get_close_matches(
+            wanted, sorted(set(procedures) | set(known)), n=5
+        ),
+    }
+
+
+def _program_callers_note(
+    workspace: Any,
+    wanted: str,
+    declared: list[dict[str, Any]],
+    callers: list[dict[str, Any]],
+    out_of_scope: set[str],
+    bound: Any,
+    other: Any,
+) -> str | None:
+    if other and not declared:
+        return (
+            f"no COBOL program under the root has PROGRAM-ID {wanted}, but "
+            f"its source is here in {other[0][1]} "
+            f"({workspace.display(other[0][0])}), which these tools "
+            "do not parse: read it with read_source"
+        )
+    if not declared:
+        return (
+            f"no program under the root has PROGRAM-ID {wanted}: it is "
+            "external to this workspace (a vendor or system program, or "
+            "one kept elsewhere)"
+        )
+    if not callers and out_of_scope:
+        return (
+            f"every {wanted} under the root is a nested program, which "
+            "only its own compilation unit can CALL; the CALLs from "
+            "out_of_scope_callers reach a separately compiled program "
+            "of that name"
+        )
+    if not callers and bound:
+        return (
+            "no CALL, LINK or XCTL under the root names it as a literal, but "
+            "a link-edit deck binds it into "
+            + ", ".join(sorted({b["load_module"] for b in bound}))
+            + " (link_edited_into): it runs as part of that load module, "
+            "CALLed from it statically or through a data item"
+        )
+    if not callers:
+        return (
+            "no program under the root CALLs, LINKs or XCTLs to it: it is "
+            "started some other way (a JCL EXEC PGM=, a CICS transaction, "
+            "a scheduler) or is no longer used"
+        )
+    return None
+
+
 class CallersTools(BaseTools):
     """``callers_of``."""
 
@@ -108,68 +364,27 @@ class CallersTools(BaseTools):
         # sentences before it (``PROCEDURE DIVISION``, a node of the flow
         # graph only).
         start = flow.entry_points[0].upper() if flow.entry_points else None
-        procedures: list[dict[str, Any]] = []
-        for index, node in enumerate(matches):
-            key = node.key.upper()
-            # A THRU statement is two edges: the opener (to the first
-            # paragraph, carrying the whole range) and a ``*_THRU`` closer to
-            # the last. One statement is one caller, so only openers count;
-            # a paragraph inside the range is run without being named.
-            # Each THRU range end, for the note on a fall-through out of one.
-            range_ends = {
-                edge.target.upper()
-                for edge in flow.edges
-                if edge.edge_type.value.endswith("_THRU")
-            }
-            callers = []
-            for edge in flow.edges:
-                kind = edge.edge_type.value
-                if kind not in _CONTROL_EDGES or kind.endswith("_THRU"):
-                    continue
-                if (
-                    kind == "FALL_THROUGH"
-                    and reach is not None
-                    and edge.source.upper() != start
-                    and (edge.source.upper(), edge.target.upper())
-                    not in reach.fall_throughs
-                ):
-                    # Out of a procedure only ever PERFORMed (its end returns
-                    # to the performer), or out of one never reached: control
-                    # never runs on along this edge.
-                    continue
-                if edge.target.upper() == key:
-                    caller = _edge_caller(edge, parsed, response)
-                    if kind == "FALL_THROUGH" and edge.source.upper() in range_ends:
-                        _note_range_end_run_on(caller, edge, flow, parsed, response)
-                    callers.append(caller)
-                elif key in (m.upper() for m in edge.range_members):
-                    caller = _edge_caller(edge, parsed, response)
-                    caller["via_range"] = [edge.target, edge.thru_target]
-                    callers.append(caller)
-            by_type: dict[str, int] = {}
-            for caller in callers:
-                by_type[caller["type"]] = by_type.get(caller["type"], 0) + 1
-            procedure: dict[str, Any] = {
-                "name": node.name,
-                "kind": node.procedure_type.lower(),
-                "declared_at": parsed.locate(
-                    node.location.line, node.location.column, response
-                ),
-                "is_entry_point": node.is_entry_point,
-                "reachable": key not in unreachable,
-                "caller_count": len(callers),
-                "callers_by_type": by_type,
-                "callers": response.cap(callers, cap, f"procedures[{index}].callers"),
-            }
-            if node.qualified_name:
-                procedure["qualified_name"] = node.qualified_name
-            if node.is_declarative:
-                procedure["is_declarative"] = True
-                procedure["note"] = (
-                    "a DECLARATIVES procedure is run by the runtime when its "
-                    "USE condition occurs, not by the program's own flow"
-                )
-            procedures.append(procedure)
+        # Each THRU range end, for the note on a fall-through out of one.
+        range_ends = {
+            edge.target.upper()
+            for edge in flow.edges
+            if edge.edge_type.value.endswith("_THRU")
+        }
+        procedures = [
+            _procedure_callers_row(
+                node,
+                index,
+                flow,
+                reach,
+                start,
+                range_ends,
+                unreachable,
+                parsed,
+                cap,
+                response,
+            )
+            for index, node in enumerate(matches)
+        ]
         return response.build(
             {"name": wanted, "found": True, "procedures": procedures}, program_info
         )
@@ -189,117 +404,19 @@ class CallersTools(BaseTools):
 
         index = programs_index(self.workspace)
         _carry_index_caveats(index, response, "CALL statements")
-        callers: list[dict[str, Any]] = []
-        unresolved: list[dict[str, Any]] = []
         # A nested program can only be CALLed from its own compilation unit
         # (#532): when every declaration of *wanted* is nested, a CALL that
         # COBOL scope does not send to one reaches a separately compiled
         # program of the same name, not any declared here.
         declared_units = index.units_named(wanted)
         only_nested = bool(declared_units) and all(u.depth for u in declared_units)
-        out_of_scope: set[str] = set()
-        # A CALL to one of the program's alternate ENTRY names reaches it
-        # too (#521); a PROGRAM-ID of that spelling would win instead.
-        # A FACTORY / OBJECT / METHOD-ID unit is neither (#500).
-        program_ids = {u.program_id.upper() for u in index.units if u.is_call_target}
-        entries = {
-            entry
-            for u in index.units
-            if u.is_call_target and u.program_id.upper() == wanted
-            for entry in u.entries
-            if entry not in program_ids
-        }
-        names = {wanted} | entries
-        for unit in index.units:
-            for row in _per_site(unit.calls):
-                target = str(row.get("program") or "").upper()
-                candidates = [str(c).upper() for c in row.get("candidates") or []]
-                via_entry: str | None = None
-                if not row.get("dynamic") and target in names:
-                    resolved_from = None
-                    reaches_nested = bool(row.get("nested"))
-                    via_entry = target if target in entries else None
-                elif row.get("dynamic") and names & set(candidates):
-                    resolved_from = row.get("program")
-                    reaches_nested = wanted in {
-                        str(c).upper() for c in row.get("nested_candidates") or []
-                    }
-                    if wanted not in candidates:
-                        via_entry = sorted(names & set(candidates))[0]
-                elif row.get("dynamic") and not row.get("candidates_complete"):
-                    for site in row.get("sites") or []:
-                        unresolved.append(
-                            {
-                                "program": unit.program_id,
-                                "via": row.get("via"),
-                                "target_from": row.get("program"),
-                                "location": site.get("location"),
-                            }
-                        )
-                    continue
-                else:
-                    continue
-                if only_nested and not reaches_nested:
-                    out_of_scope.add(unit.program_id)
-                    continue
-                for site in row.get("sites") or []:
-                    caller: dict[str, Any] = {
-                        "program": unit.program_id,
-                        "via": row.get("via"),
-                        "location": site.get("location"),
-                    }
-                    copied = _copied_at(index, unit.file, site.get("location"))
-                    if copied is not None:
-                        caller["copied_at"] = copied
-                    if unit.language != "COBOL":
-                        caller["language"] = unit.language
-                    if reaches_nested:
-                        caller["nested"] = True
-                    if site.get("paragraph"):
-                        # "from", as a paragraph-level caller names its own.
-                        caller["from"] = site["paragraph"]
-                    if via_entry is not None:
-                        caller["entry"] = via_entry
-                    if resolved_from is not None:
-                        caller["dynamic"] = True
-                        caller["target_from"] = resolved_from
-                    linkage = _call_type(unit.language, row, resolved_from)
-                    if linkage:
-                        caller["call_type"] = linkage
-                    callers.append(caller)
-
-        declared = []
-        for unit in declared_units:
-            where: dict[str, Any] = {"file": unit.file}
-            if unit.program_id.upper() != wanted:
-                # Found through an ENTRY name it declares (#521).
-                where["program"] = unit.program_id
-            if unit.depth:
-                where["contained"] = True
-            if unit.unit_kind != "PROGRAM":
-                where["unit_kind"] = unit.unit_kind
-            if unit.language != "COBOL":
-                where["language"] = unit.language
-            declared.append(where)
+        callers, unresolved, out_of_scope = _collect_program_callers(
+            index, wanted, only_nested
+        )
+        declared = _format_declared_units(declared_units, wanted)
         if not callers and not declared:
-            known = sorted(
-                {u.program_id.upper() for u in index.units if u.program_id}
-                | {
-                    str(row.get("program") or "").upper()
-                    for u in index.units
-                    for row in u.calls
-                    if not row.get("dynamic")
-                }
-            )
             return response.build(
-                {
-                    "name": wanted,
-                    "found": False,
-                    "suggestions": difflib.get_close_matches(
-                        wanted, sorted(set(procedures) | set(known)), n=5
-                    ),
-                },
-                program_info,
+                _program_callers_not_found(index, wanted, procedures), program_info
             )
 
         answer: dict[str, Any] = {
@@ -342,40 +459,11 @@ class CallersTools(BaseTools):
                 {"file": self.workspace.display(path), "language": language}
                 for path, language in other
             ]
-        if other and not declared:
-            answer["note"] = (
-                f"no COBOL program under the root has PROGRAM-ID {wanted}, but "
-                f"its source is here in {other[0][1]} "
-                f"({self.workspace.display(other[0][0])}), which these tools "
-                "do not parse: read it with read_source"
-            )
-        elif not declared:
-            answer["note"] = (
-                f"no program under the root has PROGRAM-ID {wanted}: it is "
-                "external to this workspace (a vendor or system program, or "
-                "one kept elsewhere)"
-            )
-        elif not callers and out_of_scope:
-            answer["note"] = (
-                f"every {wanted} under the root is a nested program, which "
-                "only its own compilation unit can CALL; the CALLs from "
-                "out_of_scope_callers reach a separately compiled program "
-                "of that name"
-            )
-        elif not callers and bound:
-            answer["note"] = (
-                "no CALL, LINK or XCTL under the root names it as a literal, but "
-                "a link-edit deck binds it into "
-                + ", ".join(sorted({b["load_module"] for b in bound}))
-                + " (link_edited_into): it runs as part of that load module, "
-                "CALLed from it statically or through a data item"
-            )
-        elif not callers:
-            answer["note"] = (
-                "no program under the root CALLs, LINKs or XCTLs to it: it is "
-                "started some other way (a JCL EXEC PGM=, a CICS transaction, "
-                "a scheduler) or is no longer used"
-            )
+        note = _program_callers_note(
+            self.workspace, wanted, declared, callers, out_of_scope, bound, other
+        )
+        if note:
+            answer["note"] = note
         if unresolved:
             self._unresolved_near(answer, response, cap, wanted, unresolved)
         return response.build(answer, program_info)

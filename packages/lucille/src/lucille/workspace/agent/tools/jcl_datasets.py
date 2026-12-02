@@ -380,20 +380,15 @@ def _sql_programs(workspace: Workspace, table: str) -> dict[str, Any] | None:
 CSD_SUFFIXES = (".csd",)
 
 
-def _cics_programs(
-    workspace: Workspace, matches: Callable[[str], bool], response: Response
-) -> dict[str, Any] | None:
-    """The CICS programs reaching the dataset through EXEC CICS file control:
-    the CSD decks under the root (``CSD_SUFFIXES``) say which CICS FILE is
-    the dataset (``DSNAME``), the ``programs`` index which commands name that
-    file, split like ``sql_programs``. None when no CSD file is the dataset;
-    a caveat when CICS programs issue file commands but no CSD is here."""
+def _csd_file_definitions(
+    workspace: Workspace,
+    decks: list[Any],
+    matches: Callable[[str], bool],
+    response: Response,
+) -> dict[str, list[dict[str, Any]]]:
     from lucille.defs.api import parse_csd
 
-    from ..codebase_index import programs_index
-
     defined: dict[str, list[dict[str, Any]]] = {}
-    decks = workspace.files_named(CSD_SUFFIXES)
     for path in decks:
         try:
             deck = parse_csd(workspace.read_text(path))
@@ -419,21 +414,12 @@ def _cics_programs(
                         },
                     }
                 )
-    index = programs_index(workspace)
-    issuing = [u for u in index.units if u.cics_files]
-    if not decks:
-        if issuing:
-            response.caveat(
-                "incomplete-analysis",
-                f"{len(issuing)} program(s) issue EXEC CICS file commands, but "
-                "no CSD deck (" + ", ".join(CSD_SUFFIXES) + ") under the root "
-                "says which dataset each CICS file is",
-                "CICS programs reaching this dataset through a CICS file are "
-                "not listed",
-            )
-        return None
-    if not defined:
-        return None
+    return defined
+
+
+def _collect_cics_file_access(
+    issuing: list[Any], defined: dict[str, list[dict[str, Any]]]
+) -> tuple[dict[str, list[str]], dict[str, list[str]], list[str]]:
     changed: dict[str, list[str]] = {}
     read: dict[str, list[str]] = {}
     unresolved: list[str] = []
@@ -454,6 +440,37 @@ def _cics_programs(
             held = bucket.setdefault(unit.program_id, [])
             if said not in held:
                 held.append(said)
+    return changed, read, unresolved
+
+
+def _cics_programs(
+    workspace: Workspace, matches: Callable[[str], bool], response: Response
+) -> dict[str, Any] | None:
+    """The CICS programs reaching the dataset through EXEC CICS file control:
+    the CSD decks under the root (``CSD_SUFFIXES``) say which CICS FILE is
+    the dataset (``DSNAME``), the ``programs`` index which commands name that
+    file, split like ``sql_programs``. None when no CSD file is the dataset;
+    a caveat when CICS programs issue file commands but no CSD is here."""
+    from ..codebase_index import programs_index
+
+    decks = workspace.files_named(CSD_SUFFIXES)
+    defined = _csd_file_definitions(workspace, decks, matches, response)
+    index = programs_index(workspace)
+    issuing = [u for u in index.units if u.cics_files]
+    if not decks:
+        if issuing:
+            response.caveat(
+                "incomplete-analysis",
+                f"{len(issuing)} program(s) issue EXEC CICS file commands, but "
+                "no CSD deck (" + ", ".join(CSD_SUFFIXES) + ") under the root "
+                "says which dataset each CICS file is",
+                "CICS programs reaching this dataset through a CICS file are "
+                "not listed",
+            )
+        return None
+    if not defined:
+        return None
+    changed, read, unresolved = _collect_cics_file_access(issuing, defined)
     if unresolved:
         response.caveat(
             "incomplete-analysis",
@@ -550,6 +567,112 @@ def _remember_dataset(
         dd_datasets.setdefault(dd.name.upper(), set()).add(upper)
 
 
+def _dd_use_row(
+    jfile: Any,
+    job: Any,
+    step: Any,
+    dd: Any,
+    path: Any,
+    locator: _Locator,
+    programs: _ProgramUses,
+) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "dataset": dd.dataset,
+        "file": jfile.display,
+        "job": job.name,
+        "step": None if step is None else step.name,
+        "programs": [] if step is None else step.effective_programs(),
+        "ddname": dd.name,
+        "disposition": dd.disposition,
+        "location": locator.at(path, dd.line),
+    }
+    access, source = _step_access(step, dd, _access(dd.disposition), programs)
+    row["access"] = access
+    row["access_from"] = source
+    if source != "disp":
+        row["disposition_access"] = _access(dd.disposition)
+    if source == "program" and step is not None:
+        row["access_because"] = programs.because(step, dd.name or "", dd.disposition)
+    if source == "utility" and step is not None:
+        if access in _WRITES:
+            inputs = _utility_datasets(step, "read")
+            if inputs:
+                row["copied_from"] = inputs
+        elif access == "read":
+            outputs = _utility_datasets(step, "write")
+            if outputs:
+                row["copied_to"] = outputs
+    if dd.dataset.startswith("&&"):
+        row["temporary"] = True
+    return row
+
+
+def _collect_step_non_dd_uses(
+    jfile: Any,
+    job: Any,
+    step: Any,
+    locator: _Locator,
+    members: _ControlMembers,
+    workspace: Workspace,
+    matches: Callable[[str], bool],
+    found: list[dict[str, Any]],
+) -> None:
+    for use in _db2_utility_uses(step, members, jfile, workspace):
+        table = str(use["table"])
+        if not (matches(table) or matches(table.rsplit(".", 1)[-1])):
+            continue
+        access = str(use["access"])
+        verb = str(use["sql"]).split(" ", 1)[0]
+        command = f"{use['program']} " + (verb if access == "read" else access.upper())
+        row: dict[str, Any] = {
+            "dataset": table,
+            "file": jfile.display,
+            "job": job.name,
+            "step": step.name,
+            "programs": [use["program"]],
+            "ddname": None,
+            "command": command,
+            "access": use["access"],
+            "access_from": "db2 sql",
+            "location": locator.step(step),
+            **{
+                k: use[k]
+                for k in ("runs_as", "sql_from", "sql_location", "sql")
+                if k in use
+            },
+        }
+        if "unloaded_to" in use:
+            row["copied_to"] = [use["unloaded_to"]]
+        found.append(row)
+    for named, access, command in _idcams_named(step):
+        if not matches(named.upper()):
+            continue
+        found.append(
+            {
+                "dataset": named,
+                "file": jfile.display,
+                "job": job.name,
+                "step": step.name,
+                "programs": ["IDCAMS"],
+                "ddname": None,
+                "command": command,
+                "access": access,
+                "access_from": "idcams command",
+                "location": locator.step(step),
+            }
+        )
+
+
+def _group_by_access(found: list[dict[str, Any]]) -> dict[str, list[str]]:
+    by_access: dict[str, list[str]] = {}
+    for row in found:
+        bucket = by_access.setdefault(row["access"], [])
+        for name in row["programs"] or [f"{row['job']}.{row['step'] or 'JOB'}"]:
+            if name not in bucket:
+                bucket.append(name)
+    return by_access
+
+
 def dataset_users(
     workspace: Workspace, dataset: str, limit: int | None = None
 ) -> dict[str, Any]:
@@ -574,86 +697,13 @@ def dataset_users(
             _remember_dataset(dd_datasets, all_datasets, dd)
             if dd.dataset is None or not matches(dd.dataset.upper()):
                 continue
-            row: dict[str, Any] = {
-                "dataset": dd.dataset,
-                "file": jfile.display,
-                "job": job.name,
-                "step": None if step is None else step.name,
-                "programs": [] if step is None else step.effective_programs(),
-                "ddname": dd.name,
-                "disposition": dd.disposition,
-                "location": locator.at(path, dd.line),
-            }
-            access, source = _step_access(step, dd, _access(dd.disposition), programs)
-            row["access"] = access
-            row["access_from"] = source
-            if source != "disp":
-                row["disposition_access"] = _access(dd.disposition)
-            if source == "program" and step is not None:
-                row["access_because"] = programs.because(
-                    step, dd.name or "", dd.disposition
-                )
-            if source == "utility" and step is not None:
-                if access in _WRITES:
-                    inputs = _utility_datasets(step, "read")
-                    if inputs:
-                        row["copied_from"] = inputs
-                elif access == "read":
-                    outputs = _utility_datasets(step, "write")
-                    if outputs:
-                        row["copied_to"] = outputs
-            if dd.dataset.startswith("&&"):
-                row["temporary"] = True
-            found.append(row)
+            found.append(_dd_use_row(jfile, job, step, dd, path, locator, programs))
 
         for job in jfile.result.jobs:
             for step in job.steps:
-                for use in _db2_utility_uses(step, members, jfile, workspace):
-                    table = str(use["table"])
-                    if not (matches(table) or matches(table.rsplit(".", 1)[-1])):
-                        continue
-                    access = str(use["access"])
-                    verb = str(use["sql"]).split(" ", 1)[0]
-                    command = f"{use['program']} " + (
-                        verb if access == "read" else access.upper()
-                    )
-                    row = {
-                        "dataset": table,
-                        "file": jfile.display,
-                        "job": job.name,
-                        "step": step.name,
-                        "programs": [use["program"]],
-                        "ddname": None,
-                        "command": command,
-                        "access": use["access"],
-                        "access_from": "db2 sql",
-                        "location": locator.step(step),
-                        **{
-                            k: use[k]
-                            for k in ("runs_as", "sql_from", "sql_location", "sql")
-                            if k in use
-                        },
-                    }
-                    if "unloaded_to" in use:
-                        row["copied_to"] = [use["unloaded_to"]]
-                    found.append(row)
-                for named, access, command in _idcams_named(step):
-                    if not matches(named.upper()):
-                        continue
-                    found.append(
-                        {
-                            "dataset": named,
-                            "file": jfile.display,
-                            "job": job.name,
-                            "step": step.name,
-                            "programs": ["IDCAMS"],
-                            "ddname": None,
-                            "command": command,
-                            "access": access,
-                            "access_from": "idcams command",
-                            "location": locator.step(step),
-                        }
-                    )
+                _collect_step_non_dd_uses(
+                    jfile, job, step, locator, members, workspace, matches, found
+                )
 
     wanted = dataset.strip().strip("'").upper()
     _carry_index(
@@ -662,16 +712,10 @@ def dataset_users(
         None if any(c in wanted for c in "*%") else _base(wanted),
         {row["file"] for row in found},
     )
-    by_access: dict[str, list[str]] = {}
-    for row in found:
-        bucket = by_access.setdefault(row["access"], [])
-        for name in row["programs"] or [f"{row['job']}.{row['step'] or 'JOB'}"]:
-            if name not in bucket:
-                bucket.append(name)
     answer: dict[str, Any] = {
-        "dataset": dataset.strip().strip("'").upper(),
+        "dataset": wanted,
         "use_count": len(found),
-        "by_access": by_access,
+        "by_access": _group_by_access(found),
         "jobs": sorted({row["job"] for row in found}),
         "jobs_by_effect": _jobs_by_effect(found),
         "uses": response.cap(found, clamp_limit(limit), "uses"),

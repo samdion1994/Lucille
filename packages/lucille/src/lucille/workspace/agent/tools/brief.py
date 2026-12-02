@@ -47,176 +47,154 @@ BRIEF_IMPLEMENTATIONS = 4
 BRIEF_LINT = 5
 
 
+def _add_brief_flow(
+    parsed: ParsedProgram,
+    unit: CobolProgram,
+    answer: dict[str, Any],
+    response: Response,
+    cap: int,
+) -> Any:
+    flow = _attempt(response, "control flow", lambda: _flow(parsed, unit))
+    if flow is None:
+        return None
+    nodes = flow.nodes
+    answer["size"] = {
+        "sections": sum(1 for n in nodes if n.procedure_type == "SECTION"),
+        "paragraphs": sum(1 for n in nodes if n.procedure_type == "PARAGRAPH"),
+        "statements": len(own_statements(unit)),
+    }
+    answer["entry_points"] = list(flow.entry_points)
+    reach = _reachability(parsed, unit, response)
+    answer["unreachable_procedures"] = (
+        list(flow.unreachable_nodes) if reach is None else reach.unreachable
+    )
+    if reach is not None and reach.unreachable:
+        answer["unreachable_reasons"] = response.cap(
+            _unreachable_reasons(flow, reach, parsed, response),
+            cap,
+            "unreachable_reasons",
+        )
+    answer["perform_cycles"] = len(flow.cycles)
+    flow_notes = _control_flow_notes(nodes)
+    if flow_notes:
+        answer["control_flow_notes"] = flow_notes
+    return flow
+
+
+def _add_brief_interface(
+    parsed: ParsedProgram,
+    unit: CobolProgram,
+    answer: dict[str, Any],
+    response: Response,
+) -> None:
+    signature = _attempt(
+        response,
+        "calling interface",
+        lambda: _signature(parsed, unit),
+    )
+    if signature is None:
+        return
+    answer["interface"] = [
+        {
+            "name": entry.name,
+            "kind": entry.kind,
+            "call_example": entry.call_example(),
+            "returning": entry.returning,
+            "parameters": [
+                {
+                    "name": p.name,
+                    "position": p.position,
+                    "direction": p.direction,
+                    "by": p.by_clause,
+                    "declaration": p.declaration(),
+                    "declared_at": (
+                        parsed.locate(p.location.line, p.location.column, response)
+                        if p.location
+                        else None
+                    ),
+                }
+                for p in entry.parameters
+            ],
+        }
+        for entry in signature.entry_points
+    ]
+    notes = (
+        list(signature.unchecked)
+        + [
+            f"USING names {name}, which LINKAGE does not declare"
+            for name in signature.undeclared_parameters
+        ]
+        + [
+            f"LINKAGE item {name} is named by no USING clause"
+            for name in signature.unreferenced_linkage
+        ]
+    )
+    if notes:
+        answer["interface_notes"] = notes
+
+
+def _add_brief_crud(
+    parsed: ParsedProgram,
+    unit: CobolProgram,
+    answer: dict[str, Any],
+    response: Response,
+    cap: int,
+) -> None:
+    crud = _attempt(response, "file and table use", lambda: _crud(parsed, unit))
+    if crud is None:
+        return
+    # An EXEC CICS file command naming its file through a data item
+    # has no row; say so rather than let ``files`` read as complete.
+    for caveat in crud.caveats:
+        response.caveat("incomplete-analysis", caveat)
+    facts = _attempt(response, "file descriptions", lambda: _file_facts(parsed, unit))
+    files = []
+    for entry in sorted(crud.file_entries, key=lambda e: e.file_name):
+        fact = (facts or {}).get(entry.file_name.upper())
+        row: dict[str, Any] = {
+            "name": entry.file_name,
+            "access": entry.crud.as_string(),
+            "open_modes": sorted(set(entry.open_modes)),
+            "organization": entry.organization,
+            "access_mode": entry.access_mode,
+        }
+        if fact is not None:
+            row["records"] = list(fact.record_names)
+            if fact.record_key:
+                row["record_key"] = fact.record_key
+            if fact.file_status_field:
+                row["status_field"] = fact.file_status_field
+        files.append({k: v for k, v in row.items() if _worth_showing(v)})
+    answer["files"] = response.cap(files, cap, "files")
+    notes = _file_open_close_notes(crud.file_entries, facts or {}, unit)
+    if notes:
+        answer.setdefault("control_flow_notes", []).extend(notes)
+    tables = [
+        {
+            "name": entry.table_name,
+            "access": entry.crud.as_string(),
+            **({"cursors": sorted(set(entry.cursors))} if entry.cursors else {}),
+        }
+        for entry in sorted(crud.table_entries, key=lambda e: e.table_name)
+    ]
+    answer["sql_tables"] = response.cap(tables, cap, "sql_tables")
+    if files or tables:
+        answer["access_legend"] = "C=create R=read U=update D=delete"
+
+
 class BriefTools(BaseTools):
     """``program_brief``."""
 
     # -- program_brief -------------------------------------------------------
 
-    def program_brief(
+    def _add_brief_health_and_lint(
         self,
-        file: str,
-        program: str | None = None,
-        limit: int | None = None,
-        follow_calls: bool = False,
-    ) -> dict[str, Any]:
-        """What *file* (or one program unit in it) is, on one page; with
-        *follow_calls*, also every program it runs in turn, each with the
-        files and SQL tables it uses (``call_tree``)."""
+        parsed: ParsedProgram,
+        unit: CobolProgram,
+        answer: dict[str, Any],
+        response: Response,
+    ) -> None:
         from lucille.cobol.api import LintAnalyzer
-
-        other = self._other_language_path(file)
-        if other is not None:
-            result = self._other_language_brief(other, clamp_limit(limit))
-            if follow_calls:
-                response = Response()
-                self._brief_call_tree(
-                    str(result["answer"].get("program_id") or other.stem),
-                    result["answer"],
-                    response,
-                    clamp_limit(limit),
-                )
-                result["caveats"] += [c.to_dict() for c in response.caveats]
-                result["truncated"] += response.truncated
-            return result
-        parsed = self.workspace.program(file)
-        response = Response()
-        _carry_parse_caveats(parsed, response)
-        unit = parsed.unit(program, response)
-        cap = clamp_limit(limit)
-        answer: dict[str, Any] = {"program_id": unit.program_name}
-        if unit.unit_kind != "PROGRAM":
-            answer["unit_kind"] = unit.unit_kind
-
-        flow = _attempt(response, "control flow", lambda: _flow(parsed, unit))
-        if flow is not None:
-            nodes = flow.nodes
-            answer["size"] = {
-                "sections": sum(1 for n in nodes if n.procedure_type == "SECTION"),
-                "paragraphs": sum(1 for n in nodes if n.procedure_type == "PARAGRAPH"),
-                "statements": len(own_statements(unit)),
-            }
-            answer["entry_points"] = list(flow.entry_points)
-            reach = _reachability(parsed, unit, response)
-            answer["unreachable_procedures"] = (
-                list(flow.unreachable_nodes) if reach is None else reach.unreachable
-            )
-            if reach is not None and reach.unreachable:
-                answer["unreachable_reasons"] = response.cap(
-                    _unreachable_reasons(flow, reach, parsed, response),
-                    cap,
-                    "unreachable_reasons",
-                )
-            answer["perform_cycles"] = len(flow.cycles)
-            flow_notes = _control_flow_notes(nodes)
-            if flow_notes:
-                answer["control_flow_notes"] = flow_notes
-
-        signature = _attempt(
-            response,
-            "calling interface",
-            lambda: _signature(parsed, unit),
-        )
-        if signature is not None:
-            answer["interface"] = [
-                {
-                    "name": entry.name,
-                    "kind": entry.kind,
-                    "call_example": entry.call_example(),
-                    "returning": entry.returning,
-                    "parameters": [
-                        {
-                            "name": p.name,
-                            "position": p.position,
-                            "direction": p.direction,
-                            "by": p.by_clause,
-                            "declaration": p.declaration(),
-                            "declared_at": (
-                                parsed.locate(
-                                    p.location.line, p.location.column, response
-                                )
-                                if p.location
-                                else None
-                            ),
-                        }
-                        for p in entry.parameters
-                    ],
-                }
-                for entry in signature.entry_points
-            ]
-            notes = (
-                list(signature.unchecked)
-                + [
-                    f"USING names {name}, which LINKAGE does not declare"
-                    for name in signature.undeclared_parameters
-                ]
-                + [
-                    f"LINKAGE item {name} is named by no USING clause"
-                    for name in signature.unreferenced_linkage
-                ]
-            )
-            if notes:
-                answer["interface_notes"] = notes
-
-        crud = _attempt(response, "file and table use", lambda: _crud(parsed, unit))
-        if crud is not None:
-            # An EXEC CICS file command naming its file through a data item
-            # has no row; say so rather than let ``files`` read as complete.
-            for caveat in crud.caveats:
-                response.caveat("incomplete-analysis", caveat)
-            facts = _attempt(
-                response, "file descriptions", lambda: _file_facts(parsed, unit)
-            )
-            files = []
-            for entry in sorted(crud.file_entries, key=lambda e: e.file_name):
-                fact = (facts or {}).get(entry.file_name.upper())
-                row: dict[str, Any] = {
-                    "name": entry.file_name,
-                    "access": entry.crud.as_string(),
-                    "open_modes": sorted(set(entry.open_modes)),
-                    "organization": entry.organization,
-                    "access_mode": entry.access_mode,
-                }
-                if fact is not None:
-                    row["records"] = list(fact.record_names)
-                    if fact.record_key:
-                        row["record_key"] = fact.record_key
-                    if fact.file_status_field:
-                        row["status_field"] = fact.file_status_field
-                files.append({k: v for k, v in row.items() if _worth_showing(v)})
-            answer["files"] = response.cap(files, cap, "files")
-            notes = _file_open_close_notes(crud.file_entries, facts or {}, unit)
-            if notes:
-                answer.setdefault("control_flow_notes", []).extend(notes)
-            tables = [
-                {
-                    "name": entry.table_name,
-                    "access": entry.crud.as_string(),
-                    **(
-                        {"cursors": sorted(set(entry.cursors))} if entry.cursors else {}
-                    ),
-                }
-                for entry in sorted(crud.table_entries, key=lambda e: e.table_name)
-            ]
-            answer["sql_tables"] = response.cap(tables, cap, "sql_tables")
-            if files or tables:
-                answer["access_legend"] = "C=create R=read U=update D=delete"
-
-        if flow is not None:
-            calls = _attempt(
-                response,
-                "called programs",
-                lambda: _calls(parsed, unit, flow, response),
-            )
-            if calls is not None:
-                answer["calls"] = response.cap(calls, cap, "calls")
-
-        statements = own_statements(unit)
-        cics = _verb_counts(statements, "EXEC_CICS", "cics_command")
-        if cics:
-            answer["cics_commands"] = cics
-        dli = _verb_counts(statements, "EXEC_IMS", "ims_command")
-        if dli:
-            answer["exec_dli_commands"] = dli
 
         debt = _attempt(response, "health score", lambda: _debt(parsed, unit))
         if debt is not None:
@@ -250,6 +228,78 @@ class BriefTools(BaseTools):
                         _finding(f, parsed, response) for f in ordered[:BRIEF_LINT]
                     ],
                 }
+
+    def _add_brief_link_edit(
+        self, unit: CobolProgram, answer: dict[str, Any], response: Response
+    ) -> None:
+        name = (unit.program_name or "").upper()
+        if not name:
+            return
+        decks = _attempt(
+            response, "link-edit decks", lambda: own_decks(self.workspace, name)
+        )
+        if decks:
+            answer["link_edit"] = decks
+        bound = _attempt(
+            response, "link-edit decks", lambda: bound_into(self.workspace, name)
+        )
+        if bound:
+            answer["link_edited_into"] = bound
+
+    def program_brief(
+        self,
+        file: str,
+        program: str | None = None,
+        limit: int | None = None,
+        follow_calls: bool = False,
+    ) -> dict[str, Any]:
+        """What *file* (or one program unit in it) is, on one page; with
+        *follow_calls*, also every program it runs in turn, each with the
+        files and SQL tables it uses (``call_tree``)."""
+        other = self._other_language_path(file)
+        if other is not None:
+            result = self._other_language_brief(other, clamp_limit(limit))
+            if follow_calls:
+                response = Response()
+                self._brief_call_tree(
+                    str(result["answer"].get("program_id") or other.stem),
+                    result["answer"],
+                    response,
+                    clamp_limit(limit),
+                )
+                result["caveats"] += [c.to_dict() for c in response.caveats]
+                result["truncated"] += response.truncated
+            return result
+        parsed = self.workspace.program(file)
+        response = Response()
+        _carry_parse_caveats(parsed, response)
+        unit = parsed.unit(program, response)
+        cap = clamp_limit(limit)
+        answer: dict[str, Any] = {"program_id": unit.program_name}
+        if unit.unit_kind != "PROGRAM":
+            answer["unit_kind"] = unit.unit_kind
+
+        flow = _add_brief_flow(parsed, unit, answer, response, cap)
+        _add_brief_interface(parsed, unit, answer, response)
+        _add_brief_crud(parsed, unit, answer, response, cap)
+        if flow is not None:
+            calls = _attempt(
+                response,
+                "called programs",
+                lambda: _calls(parsed, unit, flow, response),
+            )
+            if calls is not None:
+                answer["calls"] = response.cap(calls, cap, "calls")
+
+        statements = own_statements(unit)
+        cics = _verb_counts(statements, "EXEC_CICS", "cics_command")
+        if cics:
+            answer["cics_commands"] = cics
+        dli = _verb_counts(statements, "EXEC_IMS", "ims_command")
+        if dli:
+            answer["exec_dli_commands"] = dli
+
+        self._add_brief_health_and_lint(parsed, unit, answer, response)
         if unit is parsed.ast or not parsed.ast.contained_programs:
             names = {
                 (unit.program_name or "").upper(),
@@ -262,18 +312,7 @@ class BriefTools(BaseTools):
             "other declarations",
             lambda: self._brief_also_declared(parsed, unit, answer),
         )
-        name = (unit.program_name or "").upper()
-        if name:
-            decks = _attempt(
-                response, "link-edit decks", lambda: own_decks(self.workspace, name)
-            )
-            if decks:
-                answer["link_edit"] = decks
-            bound = _attempt(
-                response, "link-edit decks", lambda: bound_into(self.workspace, name)
-            )
-            if bound:
-                answer["link_edited_into"] = bound
+        self._add_brief_link_edit(unit, answer, response)
         if follow_calls:
             self._brief_call_tree(
                 unit.program_name or "",
@@ -532,6 +571,45 @@ class BriefTools(BaseTools):
         return response.build(answer)
 
 
+def _fall_through_reason(
+    before: Any,
+    key: str,
+    dead: set[str],
+    reach: _Reachability,
+    into: dict[str, list[Any]],
+    parsed: ParsedProgram,
+    response: Response,
+) -> str | None:
+    bkey = before.key.upper()
+    if (bkey, key) in reach.fall_throughs:
+        return None
+    if bkey in dead:
+        return f"the procedure before it, {before.key}, is unreachable too"
+    if any(e.edge_type.value.endswith("_THRU") for e in into.get(bkey, [])):
+        return (
+            f"the procedure before it, {before.key}, is reached only as "
+            "the end of a PERFORM ... THRU range, whose end returns to "
+            "the PERFORM"
+        )
+    if before.exit_statement_kind:
+        ends = before.exit_statement_location
+        line = ""
+        if ends is not None:
+            located = parsed.locate(ends.line, ends.column, response)
+            line = f" ({located['file']}:{located['line']})" if located else ""
+        return (
+            f"the procedure before it, {before.key}, ends with "
+            f"{before.exit_statement_kind}{line}, so control never "
+            "falls into it"
+        )
+    if into.get(bkey):
+        return (
+            f"the procedure before it, {before.key}, is only PERFORMed, "
+            "so its end returns to the PERFORM"
+        )
+    return f"control does not fall into it from {before.key}"
+
+
 def _unreachable_reasons(
     flow: Any, reach: _Reachability, parsed: ParsedProgram, response: Response
 ) -> list[dict[str, Any]]:
@@ -574,36 +652,11 @@ def _unreachable_reasons(
             )
             why = ["named only from unreachable code: " + "; ".join(sources[:3])]
         if position:
-            before = nodes[position - 1]
-            bkey = before.key.upper()
-            if (bkey, key) in reach.fall_throughs:
-                pass
-            elif bkey in dead:
-                why.append(f"the procedure before it, {before.key}, is unreachable too")
-            elif any(e.edge_type.value.endswith("_THRU") for e in into.get(bkey, [])):
-                why.append(
-                    f"the procedure before it, {before.key}, is reached only as "
-                    "the end of a PERFORM ... THRU range, whose end returns to "
-                    "the PERFORM"
-                )
-            elif before.exit_statement_kind:
-                ends = before.exit_statement_location
-                line = ""
-                if ends is not None:
-                    located = parsed.locate(ends.line, ends.column, response)
-                    line = f" ({located['file']}:{located['line']})" if located else ""
-                why.append(
-                    f"the procedure before it, {before.key}, ends with "
-                    f"{before.exit_statement_kind}{line}, so control never "
-                    "falls into it"
-                )
-            elif into.get(bkey):
-                why.append(
-                    f"the procedure before it, {before.key}, is only PERFORMed, "
-                    "so its end returns to the PERFORM"
-                )
-            else:
-                why.append(f"control does not fall into it from {before.key}")
+            reason = _fall_through_reason(
+                nodes[position - 1], key, dead, reach, into, parsed, response
+            )
+            if reason:
+                why.append(reason)
         row: dict[str, Any] = {"procedure": name, "reason": "; ".join(why)}
         if node is not None:
             row["location"] = parsed.locate(
@@ -687,14 +740,14 @@ def _drop_nodes(row: dict[str, Any]) -> None:
         site.pop("_node", None)
 
 
-def _calls(
-    parsed: ParsedProgram, unit: CobolProgram, flow: Any, response: Response
-) -> list[dict[str, Any]]:
-    """Every program *unit* CALLs (or LINKs/XCTLs to), one row per target."""
-    from lucille.cobol.api import DynamicCallAnalyzer
-
-    rows: dict[tuple[str, str], dict[str, Any]] = {}
-    tracker: DynamicCallAnalyzer | None = None
+def _collect_external_calls(
+    parsed: ParsedProgram,
+    unit: CobolProgram,
+    flow: Any,
+    rows: dict[tuple[str, str], dict[str, Any]],
+    resolve_dynamic: Any,
+    response: Response,
+) -> None:
     # The dynamic CALL statements by line: each site's own candidates are
     # read off its node once the tracker has run.
     dynamic_calls = {
@@ -711,13 +764,9 @@ def _calls(
         if row is None:
             row = {"program": target, "via": "CALL", "dynamic": dynamic, "sites": []}
             if dynamic:
-                if tracker is None:
-                    tracker = DynamicCallAnalyzer()
-                    tracker.analyze(unit)
-                values, incomplete = tracker.resolve_variable(target)
-                values = _call_targets(values)
+                values, complete = resolve_dynamic(target)
                 row["candidates"] = values
-                row["candidates_complete"] = bool(values) and not incomplete
+                row["candidates_complete"] = complete
                 nested = [v for v in values if unit.nested_program_called(v)]
                 if nested:
                     row["nested_candidates"] = nested
@@ -735,6 +784,15 @@ def _calls(
         if dynamic and line in dynamic_calls:
             site["_node"] = dynamic_calls[line]
         row["sites"].append(site)
+
+
+def _collect_cics_calls(
+    parsed: ParsedProgram,
+    unit: CobolProgram,
+    rows: dict[tuple[str, str], dict[str, Any]],
+    resolve_dynamic: Any,
+    response: Response,
+) -> None:
     for statement in own_statements(unit):
         if getattr(statement, "node_type", None) != "EXEC_CICS":
             continue
@@ -753,41 +811,71 @@ def _calls(
                 "sites": [],
             }
             if not literal:
-                if tracker is None:
-                    tracker = DynamicCallAnalyzer()
-                    tracker.analyze(unit)
-                values, incomplete = tracker.resolve_variable(linked)
-                values = _call_targets(values)
+                values, complete = resolve_dynamic(linked)
                 row["candidates"] = values
-                row["candidates_complete"] = bool(values) and not incomplete
+                row["candidates_complete"] = complete
             rows[(linked.upper(), command)] = row
-        site = {"location": parsed.locate(cics.location.line, None, response)}
+        site: dict[str, Any] = {
+            "location": parsed.locate(cics.location.line, None, response)
+        }
         if not literal:
             site["_node"] = cics
         row["sites"].append(site)
+
+
+def _collect_user_function_calls(
+    parsed: ParsedProgram,
+    unit: CobolProgram,
+    rows: dict[tuple[str, str], dict[str, Any]],
+    response: Response,
+) -> None:
+    declared = frozenset(unit.user_function_names())
+    if not declared:
+        return
+    # FUNCTION name(...) of a user-defined function the REPOSITORY
+    # paragraph declares: control passes to that FUNCTION-ID unit.
+    from lucille.cobol.api import function_references
+
+    for statement in own_statements(unit):
+        for name in function_references(statement, declared):
+            if name not in declared:
+                continue
+            row = rows.get((name, "FUNCTION"))
+            if row is None:
+                row = rows[(name, "FUNCTION")] = {
+                    "program": name,
+                    "via": "FUNCTION",
+                    "dynamic": False,
+                    "sites": [],
+                }
+            line = statement.location.line if statement.location else None
+            row["sites"].append({"location": parsed.locate(line, None, response)})
+
+
+def _calls(
+    parsed: ParsedProgram, unit: CobolProgram, flow: Any, response: Response
+) -> list[dict[str, Any]]:
+    """Every program *unit* CALLs (or LINKs/XCTLs to), one row per target."""
+    from lucille.cobol.api import DynamicCallAnalyzer
+
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    tracker: DynamicCallAnalyzer | None = None
+
+    def resolve_dynamic(target: str) -> tuple[list[str], bool]:
+        nonlocal tracker
+        if tracker is None:
+            tracker = DynamicCallAnalyzer()
+            tracker.analyze(unit)
+        values, incomplete = tracker.resolve_variable(target)
+        values = _call_targets(values)
+        return values, bool(values) and not incomplete
+
+    _collect_external_calls(parsed, unit, flow, rows, resolve_dynamic, response)
+    _collect_cics_calls(parsed, unit, rows, resolve_dynamic, response)
     for row in rows.values():
         if row.get("dynamic"):
             _site_candidates(row)
-    declared = frozenset(unit.user_function_names())
-    if declared:
-        # FUNCTION name(...) of a user-defined function the REPOSITORY
-        # paragraph declares: control passes to that FUNCTION-ID unit.
-        from lucille.cobol.api import function_references
-
-        for statement in own_statements(unit):
-            for name in function_references(statement, declared):
-                if name not in declared:
-                    continue
-                row = rows.get((name, "FUNCTION"))
-                if row is None:
-                    row = rows[(name, "FUNCTION")] = {
-                        "program": name,
-                        "via": "FUNCTION",
-                        "dynamic": False,
-                        "sites": [],
-                    }
-                line = statement.location.line if statement.location else None
-                row["sites"].append({"location": parsed.locate(line, None, response)})
+    _collect_user_function_calls(parsed, unit, rows, response)
     return list(rows.values())
 
 

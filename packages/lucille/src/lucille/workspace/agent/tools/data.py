@@ -39,6 +39,57 @@ DEFAULT_FIXTURE_ROWS = 3
 MAX_FIXTURE_ROWS = 100
 
 
+def _select_view_fields(
+    chosen: Any, fields: list[str] | None, response: Response
+) -> list[Any]:
+    placed = list(chosen.fields)
+    if not fields:
+        return placed
+    asked = {" ".join(f.split()).upper() for f in fields}
+    placed = [
+        p
+        for p in placed
+        if p.spec.column.upper() in asked or p.spec.name.upper() in asked
+    ]
+    missing = (
+        asked
+        - {p.spec.column.upper() for p in placed}
+        - {p.spec.name.upper() for p in placed}
+    )
+    if missing:
+        response.caveat(
+            "incomplete-analysis",
+            f"no field of view {chosen.name} is named {_listed(sorted(missing))}",
+            "those fields are not shown",
+        )
+    return placed
+
+
+def _format_decoded_records(
+    decoded_records: list[Any],
+    shown_fields: list[Any],
+    skip: int,
+    start: int,
+) -> list[dict[str, Any]]:
+    names = {p.spec.column for p in shown_fields}
+    records = []
+    for decoded in decoded_records:
+        values = {f.name: f.value for f in decoded.fields if f.name in names}
+        entry: dict[str, Any] = {
+            "index": decoded.index + (skip if start else 0),
+            "file_offset": decoded.file_offset + start,
+            "length": decoded.length,
+            "values": values,
+        }
+        absent = [f.name for f in decoded.fields if f.name in names and not f.present]
+        if absent:
+            entry["absent"] = absent
+        if decoded.errors:
+            entry["errors"] = decoded.errors
+        records.append(entry)
+    return records
+
+
 class DataTools(BaseTools):
     """``decode_record`` and ``gen_fixtures``."""
 
@@ -66,7 +117,6 @@ class DataTools(BaseTools):
             CopybookLayoutError,
             RecordDecoder,
             RecordDecodingError,
-            RecordFormat,
         )
 
         if skip < 0:
@@ -103,26 +153,7 @@ class DataTools(BaseTools):
             raise ToolError(str(exc)) from exc
         views = decoder.views
         cap = clamp_limit(limit)
-        placed = list(chosen.fields)
-        if fields:
-            asked = {" ".join(f.split()).upper() for f in fields}
-            placed = [
-                p
-                for p in placed
-                if p.spec.column.upper() in asked or p.spec.name.upper() in asked
-            ]
-            missing = (
-                asked
-                - {p.spec.column.upper() for p in placed}
-                - {p.spec.name.upper() for p in placed}
-            )
-            if missing:
-                response.caveat(
-                    "incomplete-analysis",
-                    f"no field of view {chosen.name} is named "
-                    f"{_listed(sorted(missing))}",
-                    "those fields are not shown",
-                )
+        placed = _select_view_fields(chosen, fields, response)
         shown_fields = response.cap(placed, cap, "fields")
         answer: dict[str, Any] = {
             "copybook": self.workspace.display(path),
@@ -157,6 +188,33 @@ class DataTools(BaseTools):
                 "the layout only: pass data_file to read records through it"
             )
             return response.build(answer)
+
+        self._decode_data_file(
+            answer,
+            decoder,
+            opts,
+            data_file,
+            view,
+            skip,
+            max_records,
+            shown_fields,
+            response,
+        )
+        return response.build(answer)
+
+    def _decode_data_file(
+        self,
+        answer: dict[str, Any],
+        decoder: Any,
+        opts: Any,
+        data_file: str,
+        view: str | None,
+        skip: int,
+        max_records: int | None,
+        shown_fields: list[Any],
+        response: Response,
+    ) -> None:
+        from lucille.cobol.api import RecordDecodingError, RecordFormat
 
         data_path = self.workspace.resolve(data_file)
         wanted_records = (
@@ -213,24 +271,7 @@ class DataTools(BaseTools):
                 "decode a smaller extract of the file, or read it as fixed-"
                 "length records with no separator if that is what it holds",
             )
-        names = {p.spec.column for p in shown_fields}
-        records = []
-        for decoded in result.records:
-            values = {f.name: f.value for f in decoded.fields if f.name in names}
-            entry: dict[str, Any] = {
-                "index": decoded.index + (skip if start else 0),
-                "file_offset": decoded.file_offset + start,
-                "length": decoded.length,
-                "values": values,
-            }
-            absent = [
-                f.name for f in decoded.fields if f.name in names and not f.present
-            ]
-            if absent:
-                entry["absent"] = absent
-            if decoded.errors:
-                entry["errors"] = decoded.errors
-            records.append(entry)
+        records = _format_decoded_records(result.records, shown_fields, skip, start)
         answer.update(
             {
                 "data_file": self.workspace.display(data_path),
@@ -246,7 +287,6 @@ class DataTools(BaseTools):
             answer["next"] = (
                 f"more records follow: ask again with skip={skip + len(records)}"
             )
-        return response.build(answer)
 
     def _encoding_options(
         self,

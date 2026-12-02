@@ -3,6 +3,7 @@ graph, copybooks, health, clones -- optionally scoped by language or path."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ..envelope import Response, ToolError, clamp_limit
@@ -18,92 +19,137 @@ OVERVIEW_TOP = 10
 OVERVIEW_CLONE_MEMBERS = 3
 
 
+def _overview_programs(
+    index: Any,
+    grades: dict[tuple[str, str], dict[str, Any]],
+    callers_of: dict[str, set[str]],
+    callees_of: dict[str, set[str]],
+    wanted_language: str | None,
+    path: str | None,
+) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+    programs: list[dict[str, Any]] = []
+    scope_ids: set[str] = set()
+    scope_files: set[str] = set()
+    for unit in index.units:
+        # The graph's id: a nested program's is qualified (#532). A
+        # FACTORY / OBJECT / METHOD-ID unit has no graph node of its
+        # own (its CALLs are its class's), so a graph id of the same
+        # spelling is a different program, never this unit (#500).
+        pid = (unit.graph_id or unit.program_id).upper() if unit.is_call_target else ""
+        graded = grades.get((unit.program_id, unit.file), {})
+        row: dict[str, Any] = {
+            "program": unit.program_id,
+            "file": unit.file,
+            "grade": graded.get("grade"),
+            "score": graded.get("score"),
+            # From the graph, like called_by: a dynamic CALL counts its
+            # resolved targets, not the data name it calls through.
+            "calls": len(callees_of.get(pid, set())),
+            "called_by": len(callers_of.get(pid, set())),
+        }
+        if unit.depth:
+            row["contained"] = True
+        if unit.unit_kind != "PROGRAM":
+            row["unit_kind"] = unit.unit_kind
+        if unit.language != "COBOL":
+            row["language"] = unit.language
+        if wanted_language is not None and unit.language != wanted_language:
+            continue
+        if path is not None and not _path_matches(unit.file, path):
+            continue
+        programs.append(row)
+        scope_ids.add(pid or unit.program_id.upper())
+        scope_files.add(unit.file)
+    return programs, scope_ids, scope_files
+
+
+def _carry_health_caveats(
+    health: Any, scoped: bool, scope_files: set[str], response: Response
+) -> None:
+    for file, caveats in health.file_caveats.items():
+        if scoped and file not in scope_files:
+            continue
+        for caveat in caveats:
+            if caveat.kind == "analyzer-failed":
+                response.caveat(caveat.kind, caveat.detail, caveat.effect)
+
+
+def _overview_copybooks(
+    graph: Any,
+    in_scope: Callable[[str], bool],
+    cap: int,
+    top: int,
+    response: Response,
+) -> dict[str, Any]:
+    usage = sorted(
+        (
+            (
+                m,
+                sum(1 for p in graph.programs_using(m) if in_scope(p)),
+                sum(
+                    1 for p in graph.programs_using(m, transitive=False) if in_scope(p)
+                ),
+            )
+            for m in graph.members
+        ),
+        key=lambda mu: (-mu[1], mu[0]),
+    )
+    usage = [u for u in usage if u[1]]
+    unresolved_members = sorted(
+        {
+            e.member
+            for e in graph.copy_edges
+            if e.path is None and not e.nested and in_scope(e.program)
+        }
+    )
+    return {
+        "members": len(usage),
+        "most_used": [
+            {"member": m, "programs": n, "copied_directly_by": d}
+            for m, n, d in usage[:top]
+        ],
+        "not_found": response.cap(unresolved_members, cap, "copybooks.not_found"),
+    }
+
+
+def _overview_health(
+    health: Any, scoped: bool, scope_files: set[str], top: int
+) -> dict[str, Any]:
+    graded_units = [u for u in health.units if not scoped or u["file"] in scope_files]
+    bands: dict[str, int] = {}
+    for graded_unit in graded_units:
+        grade = graded_unit["grade"] or "ungraded"
+        bands[grade] = bands.get(grade, 0) + 1
+    worst = sorted(
+        (u for u in graded_units if u["score"] is not None),
+        key=lambda u: (-u["score"], u["program"] or ""),
+    )
+    return {
+        "grades": dict(sorted(bands.items())),
+        "worst": [
+            {k: u[k] for k in ("program", "file", "grade", "score")}
+            for u in worst[:top]
+        ],
+        "scale": "score 0-100, higher is more technical debt; "
+        "A <= 10 < B <= 25 < C <= 45 < D <= 70 < F",
+    }
+
+
 class OverviewTools(BaseTools):
     """``codebase_overview``."""
 
-    # -- codebase_overview ---------------------------------------------------
-
-    def codebase_overview(
+    def _overview_call_graph(
         self,
-        limit: int | None = None,
-        language: str | None = None,
-        path: str | None = None,
-    ) -> dict[str, Any]:
-        """The programs under the root, how they call each other and share
-        copybooks, their health, and the code duplicated between them.
-        *language* (COBOL, PL/I, assembler) and *path* (a folder, or a glob
-        of root-relative paths) narrow the answer to those programs: the
-        call graph, copybooks, health and duplicated code are then counted
-        over them alone."""
-        from ..codebase_index import health_index, programs_index
-
-        wanted_language = _language_named(language) if language else None
-        cap = clamp_limit(limit)
-        top = min(cap, OVERVIEW_TOP)
-        members_shown = min(top, OVERVIEW_CLONE_MEMBERS)
-        response = Response()
-        index = programs_index(self.workspace)
-        health = health_index(self.workspace)
-        graph = index.graph
-
-        grades = {(u["program"] or "", u["file"]): u for u in health.units}
-        callers_of: dict[str, set[str]] = {}
-        callees_of: dict[str, set[str]] = {}
-        for edge in graph.call_edges:
-            callers_of.setdefault(edge.callee, set()).add(edge.caller)
-            callees_of.setdefault(edge.caller, set()).add(edge.callee)
-        programs = []
-        scoped = wanted_language is not None or path is not None
-        scope_ids: set[str] = set()
-        scope_files: set[str] = set()
-        for unit in index.units:
-            # The graph's id: a nested program's is qualified (#532). A
-            # FACTORY / OBJECT / METHOD-ID unit has no graph node of its
-            # own (its CALLs are its class's), so a graph id of the same
-            # spelling is a different program, never this unit (#500).
-            pid = (
-                (unit.graph_id or unit.program_id).upper()
-                if unit.is_call_target
-                else ""
-            )
-            graded = grades.get((unit.program_id, unit.file), {})
-            row: dict[str, Any] = {
-                "program": unit.program_id,
-                "file": unit.file,
-                "grade": graded.get("grade"),
-                "score": graded.get("score"),
-                # From the graph, like called_by: a dynamic CALL counts its
-                # resolved targets, not the data name it calls through.
-                "calls": len(callees_of.get(pid, set())),
-                "called_by": len(callers_of.get(pid, set())),
-            }
-            if unit.depth:
-                row["contained"] = True
-            if unit.unit_kind != "PROGRAM":
-                row["unit_kind"] = unit.unit_kind
-            if unit.language != "COBOL":
-                row["language"] = unit.language
-            if wanted_language is not None and unit.language != wanted_language:
-                continue
-            if path is not None and not _path_matches(unit.file, path):
-                continue
-            programs.append(row)
-            scope_ids.add(pid or unit.program_id.upper())
-            scope_files.add(unit.file)
-
-        def in_scope(program_id: str) -> bool:
-            return not scoped or program_id.upper() in scope_ids
-
-        _carry_index_caveats(
-            index, response, "programs", scope_files if scoped else None
-        )
-        for file, caveats in health.file_caveats.items():
-            if scoped and file not in scope_files:
-                continue
-            for caveat in caveats:
-                if caveat.kind == "analyzer-failed":
-                    response.caveat(caveat.kind, caveat.detail, caveat.effect)
-
+        index: Any,
+        graph: Any,
+        callers_of: dict[str, set[str]],
+        scoped: bool,
+        scope_files: set[str],
+        in_scope: Callable[[str], bool],
+        cap: int,
+        top: int,
+        response: Response,
+    ) -> tuple[dict[str, Any], dict[str, int]]:
         declared = {
             (u.graph_id or u.program_id).upper()
             for u in index.units
@@ -145,47 +191,103 @@ class OverviewTools(BaseTools):
             if row.get("dynamic") and not row.get("candidates_complete")
             for _ in row.get("sites") or []
         )
-
-        usage = sorted(
-            (
-                (
-                    m,
-                    sum(1 for p in graph.programs_using(m) if in_scope(p)),
-                    sum(
-                        1
-                        for p in graph.programs_using(m, transitive=False)
-                        if in_scope(p)
-                    ),
-                )
-                for m in graph.members
-            ),
-            key=lambda mu: (-mu[1], mu[0]),
-        )
-        usage = [u for u in usage if u[1]]
-        unresolved_members = sorted(
-            {
-                e.member
-                for e in graph.copy_edges
-                if e.path is None and not e.nested and in_scope(e.program)
-            }
-        )
-        graded_units = [
-            u for u in health.units if not scoped or u["file"] in scope_files
-        ]
-        clones = _scoped_clones(health.clones, scoped, scope_files)
         cycles = [c for c in graph.cycles() if any(in_scope(p) for p in c)]
+        return (
+            {
+                "edges": sum(
+                    1
+                    for e in graph.call_edges
+                    if in_scope(e.caller) or in_scope(e.callee)
+                ),
+                "entry_programs": response.cap(entry, cap, "call_graph.entry_programs"),
+                "most_called": [
+                    {"program": p, "called_by": n} for p, n in most_called[:top]
+                ],
+                "not_in_workspace": response.cap(
+                    [
+                        {"program": p, "called_by": sorted(c)}
+                        for p, c in sorted(external.items())
+                    ],
+                    cap,
+                    "call_graph.not_in_workspace",
+                ),
+                "in_workspace_not_analyzed": response.cap(
+                    [
+                        {
+                            "program": p,
+                            "called_by": sorted(c),
+                            "sources": [
+                                {
+                                    "file": self.workspace.display(src_path),
+                                    "language": lang,
+                                }
+                                for src_path, lang in other_sources[p.upper()]
+                            ],
+                        }
+                        for p, c in sorted(not_parsed.items())
+                    ],
+                    cap,
+                    "call_graph.in_workspace_not_analyzed",
+                ),
+                "cycles": response.cap(cycles, cap, "call_graph.cycles"),
+                "unresolved_dynamic_calls": dynamic,
+            },
+            languages,
+        )
+
+    # -- codebase_overview ---------------------------------------------------
+
+    def codebase_overview(
+        self,
+        limit: int | None = None,
+        language: str | None = None,
+        path: str | None = None,
+    ) -> dict[str, Any]:
+        """The programs under the root, how they call each other and share
+        copybooks, their health, and the code duplicated between them.
+        *language* (COBOL, PL/I, assembler) and *path* (a folder, or a glob
+        of root-relative paths) narrow the answer to those programs: the
+        call graph, copybooks, health and duplicated code are then counted
+        over them alone."""
+        from ..codebase_index import health_index, programs_index
+
+        wanted_language = _language_named(language) if language else None
+        cap = clamp_limit(limit)
+        top = min(cap, OVERVIEW_TOP)
+        members_shown = min(top, OVERVIEW_CLONE_MEMBERS)
+        response = Response()
+        index = programs_index(self.workspace)
+        health = health_index(self.workspace)
+        graph = index.graph
+
+        grades = {(u["program"] or "", u["file"]): u for u in health.units}
+        callers_of: dict[str, set[str]] = {}
+        callees_of: dict[str, set[str]] = {}
+        for edge in graph.call_edges:
+            callers_of.setdefault(edge.callee, set()).add(edge.caller)
+            callees_of.setdefault(edge.caller, set()).add(edge.callee)
+        scoped = wanted_language is not None or path is not None
+        programs, scope_ids, scope_files = _overview_programs(
+            index, grades, callers_of, callees_of, wanted_language, path
+        )
+
+        def in_scope(program_id: str) -> bool:
+            return not scoped or program_id.upper() in scope_ids
+
+        _carry_index_caveats(
+            index, response, "programs", scope_files if scoped else None
+        )
+        _carry_health_caveats(health, scoped, scope_files, response)
+
+        call_graph, languages = self._overview_call_graph(
+            index, graph, callers_of, scoped, scope_files, in_scope, cap, top, response
+        )
+        copybooks = _overview_copybooks(graph, in_scope, cap, top, response)
+        health_summary = _overview_health(health, scoped, scope_files, top)
+        clones = _scoped_clones(health.clones, scoped, scope_files)
         gaps = [self._relative(note) for note in graph.unresolved]
         if scoped:
             gaps = [g for g in gaps if g.split(":", 1)[0] in scope_files]
-
-        bands: dict[str, int] = {}
-        for graded_unit in graded_units:
-            grade = graded_unit["grade"] or "ungraded"
-            bands[grade] = bands.get(grade, 0) + 1
-        worst = sorted(
-            (u for u in graded_units if u["score"] is not None),
-            key=lambda u: (-u["score"], u["program"] or ""),
-        )
 
         by_language: dict[str, int] = {}
         for unit in index.units:
@@ -222,64 +324,9 @@ class OverviewTools(BaseTools):
                 cap,
                 "programs",
             ),
-            "call_graph": {
-                "edges": sum(
-                    1
-                    for e in graph.call_edges
-                    if in_scope(e.caller) or in_scope(e.callee)
-                ),
-                "entry_programs": response.cap(entry, cap, "call_graph.entry_programs"),
-                "most_called": [
-                    {"program": p, "called_by": n} for p, n in most_called[:top]
-                ],
-                "not_in_workspace": response.cap(
-                    [
-                        {"program": p, "called_by": sorted(c)}
-                        for p, c in sorted(external.items())
-                    ],
-                    cap,
-                    "call_graph.not_in_workspace",
-                ),
-                "in_workspace_not_analyzed": response.cap(
-                    [
-                        {
-                            "program": p,
-                            "called_by": sorted(c),
-                            "sources": [
-                                {
-                                    "file": self.workspace.display(path),
-                                    "language": language,
-                                }
-                                for path, language in other_sources[p.upper()]
-                            ],
-                        }
-                        for p, c in sorted(not_parsed.items())
-                    ],
-                    cap,
-                    "call_graph.in_workspace_not_analyzed",
-                ),
-                "cycles": response.cap(cycles, cap, "call_graph.cycles"),
-                "unresolved_dynamic_calls": dynamic,
-            },
-            "copybooks": {
-                "members": len(usage),
-                "most_used": [
-                    {"member": m, "programs": n, "copied_directly_by": d}
-                    for m, n, d in usage[:top]
-                ],
-                "not_found": response.cap(
-                    unresolved_members, cap, "copybooks.not_found"
-                ),
-            },
-            "health": {
-                "grades": dict(sorted(bands.items())),
-                "worst": [
-                    {k: u[k] for k in ("program", "file", "grade", "score")}
-                    for u in worst[:top]
-                ],
-                "scale": "score 0-100, higher is more technical debt; "
-                "A <= 10 < B <= 25 < C <= 45 < D <= 70 < F",
-            },
+            "call_graph": call_graph,
+            "copybooks": copybooks,
+            "health": health_summary,
             "duplicated_code": {
                 "group_count": len(clones),
                 "groups": [
@@ -316,6 +363,7 @@ class OverviewTools(BaseTools):
             "attributed",
             lead=f"{len(gaps)} gap(s) in the call and COPY graph",
         )
+        dynamic = call_graph["unresolved_dynamic_calls"]
         if dynamic:
             response.caveat(
                 "incomplete-analysis",

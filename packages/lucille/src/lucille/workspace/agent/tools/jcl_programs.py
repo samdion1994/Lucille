@@ -170,6 +170,152 @@ def _program_access(
             row["access_from"] = "program"
 
 
+def _flow_instream_control(dd: Any) -> tuple[dict[str, Any], list[str]] | None:
+    lines = [ln.strip() for ln in dd.instream_lines if ln.strip()]
+    if not lines:
+        return None
+    entry: dict[str, Any] = {
+        "dd": dd.name,
+        "lines": lines[:FLOW_CONTROL_LINES],
+    }
+    if len(lines) > FLOW_CONTROL_LINES:
+        entry["line_count"] = len(lines)
+    return entry, lines
+
+
+def _flow_dd_entries(
+    jfile: JclFile,
+    step: Any,
+    dd: Any,
+    locator: _Locator,
+    programs: _ProgramUses,
+    members: _ControlMembers,
+    written_by: dict[str, str],
+    reads: list[str],
+    writes: list[str],
+    fed_by: dict[str, str],
+    control: list[dict[str, Any]],
+    control_full: dict[str, list[str]],
+) -> None:
+    ddname = (dd.name or "").upper()
+    if ddname in _FLOW_SKIPPED_DDS:
+        return
+    if dd.is_instream:
+        instream = _flow_instream_control(dd)
+        if instream is not None:
+            entry, lines = instream
+            control_full.setdefault(ddname, lines)
+            control.append(entry)
+        return
+    for member_dd, _path in locator.flattened(step, dd):
+        dataset = member_dd.dataset
+        if (
+            not dataset
+            or member_dd.sysout is not None
+            or member_dd.is_dummy
+            or dataset.upper() == "NULLFILE"
+        ):
+            continue
+        if ddname in ("SYSIN", "SYMNAMES", "TOOLIN", "DFSPARM", "CTLCARD"):
+            found = _MEMBER_RE.search(dataset)
+            path = members.find(found.group(1), jfile.display) if found else None
+            if path is not None:
+                lines = _control_lines(Workspace.read_text(path))
+                control_full.setdefault(ddname, lines)
+                control.append(
+                    {
+                        "dd": dd.name,
+                        "member": dataset,
+                        "file": locator.workspace.display(path),
+                        "lines": lines[:FLOW_CONTROL_LINES],
+                    }
+                )
+                continue
+        access, _from = _step_access(
+            step, member_dd, _access(member_dd.disposition), programs
+        )
+        label = f"{dd.name}={dataset}"
+        base = _base(dataset).upper()
+        if access in _WRITES:
+            writes.append(f"{label} ({access})")
+            written_by[base] = step.name or ""
+        else:
+            reads.append(label)
+            if base in written_by:
+                fed_by[dataset] = written_by[base]
+
+
+def _flow_step_header(step: Any, running: set[int]) -> dict[str, Any]:
+    row: dict[str, Any] = {"step": step.name}
+    if step.program:
+        row["program"] = step.program
+        runs = step.effective_programs()
+        if runs != [step.program.upper()]:
+            row["runs"] = runs
+    if step.procedure:
+        key = "from_procedure" if "." in (step.name or "") else "invokes_procedure"
+        row[key] = step.procedure
+    add_condition(row, step)
+    if id(step) in running:
+        row["runs_the_program"] = True
+    return row
+
+
+def _flow_step_row(
+    jfile: JclFile,
+    job: JclJob,
+    step: Any,
+    locator: _Locator,
+    programs: _ProgramUses,
+    members: _ControlMembers,
+    running: set[int],
+    written_by: dict[str, str],
+    layouts: _Layouts | None,
+) -> dict[str, Any]:
+    row = _flow_step_header(step, running)
+    reads: list[str] = []
+    writes: list[str] = []
+    fed_by: dict[str, str] = {}
+    control: list[dict[str, Any]] = []
+    control_full: dict[str, list[str]] = {}
+    for dd in step.dd_statements:
+        _flow_dd_entries(
+            jfile,
+            step,
+            dd,
+            locator,
+            programs,
+            members,
+            written_by,
+            reads,
+            writes,
+            fed_by,
+            control,
+            control_full,
+        )
+    for named, access, command in _idcams_named(step):
+        label = f"{command} {named}"
+        if access == "read":
+            reads.append(label)
+        else:
+            writes.append(f"{label} ({access})")
+            written_by[_base(named).upper()] = step.name or ""
+    for key, val in (
+        ("reads", reads),
+        ("writes", writes),
+        ("fed_by", fed_by),
+        ("control", control),
+    ):
+        if val:
+            row[key] = val
+    if layouts is not None:
+        sysin: list[str] = control_full.get("SYSIN", [])
+        laid = _sort_layout(step, sysin, layouts, job)
+        if laid is not None:
+            row["sort_layout"] = laid
+    return row
+
+
 def _job_flow(
     jfile: JclFile,
     job: JclJob,
@@ -187,98 +333,12 @@ def _job_flow(
     So "where does this report's data come from" is one answer, not a read
     of the JCL and every procedure it expands."""
     written_by: dict[str, str] = {}
-    steps: list[dict[str, Any]] = []
-    for step in job.steps[:JOB_FLOW_STEPS]:
-        row: dict[str, Any] = {"step": step.name}
-        if step.program:
-            row["program"] = step.program
-            runs = step.effective_programs()
-            if runs != [step.program.upper()]:
-                row["runs"] = runs
-        if step.procedure:
-            key = "from_procedure" if "." in (step.name or "") else "invokes_procedure"
-            row[key] = step.procedure
-        add_condition(row, step)
-        if id(step) in running:
-            row["runs_the_program"] = True
-        reads: list[str] = []
-        writes: list[str] = []
-        fed_by: dict[str, str] = {}
-        control: list[dict[str, Any]] = []
-        control_full: dict[str, list[str]] = {}
-        for dd in step.dd_statements:
-            ddname = (dd.name or "").upper()
-            if ddname in _FLOW_SKIPPED_DDS:
-                continue
-            if dd.is_instream:
-                lines = [ln.strip() for ln in dd.instream_lines if ln.strip()]
-                if lines:
-                    control_full.setdefault(ddname, lines)
-                    entry: dict[str, Any] = {
-                        "dd": dd.name,
-                        "lines": lines[:FLOW_CONTROL_LINES],
-                    }
-                    if len(lines) > FLOW_CONTROL_LINES:
-                        entry["line_count"] = len(lines)
-                    control.append(entry)
-                continue
-            for member_dd, _path in locator.flattened(step, dd):
-                dataset = member_dd.dataset
-                if not dataset or member_dd.sysout is not None or member_dd.is_dummy:
-                    continue
-                if dataset.upper() == "NULLFILE":
-                    continue
-                if ddname in ("SYSIN", "SYMNAMES", "TOOLIN", "DFSPARM", "CTLCARD"):
-                    found = _MEMBER_RE.search(dataset)
-                    path = (
-                        members.find(found.group(1), jfile.display) if found else None
-                    )
-                    if path is not None:
-                        lines = _control_lines(Workspace.read_text(path))
-                        control_full.setdefault(ddname, lines)
-                        control.append(
-                            {
-                                "dd": dd.name,
-                                "member": dataset,
-                                "file": locator.workspace.display(path),
-                                "lines": lines[:FLOW_CONTROL_LINES],
-                            }
-                        )
-                        continue
-                access, _from = _step_access(
-                    step, member_dd, _access(member_dd.disposition), programs
-                )
-                label = f"{dd.name}={dataset}"
-                base = _base(dataset).upper()
-                if access in _WRITES:
-                    writes.append(f"{label} ({access})")
-                else:
-                    reads.append(label)
-                    if base in written_by:
-                        fed_by[dataset] = written_by[base]
-                if access in _WRITES:
-                    written_by[base] = step.name or ""
-        for named, access, command in _idcams_named(step):
-            label = f"{command} {named}"
-            if access == "read":
-                reads.append(label)
-            else:
-                writes.append(f"{label} ({access})")
-                written_by[_base(named).upper()] = step.name or ""
-        if reads:
-            row["reads"] = reads
-        if writes:
-            row["writes"] = writes
-        if fed_by:
-            row["fed_by"] = fed_by
-        if control:
-            row["control"] = control
-        if layouts is not None:
-            sysin: list[str] = control_full.get("SYSIN", [])
-            laid = _sort_layout(step, sysin, layouts, job)
-            if laid is not None:
-                row["sort_layout"] = laid
-        steps.append(row)
+    steps = [
+        _flow_step_row(
+            jfile, job, step, locator, programs, members, running, written_by, layouts
+        )
+        for step in job.steps[:JOB_FLOW_STEPS]
+    ]
     flow: dict[str, Any] = {
         "file": jfile.display,
         "job": job.name,

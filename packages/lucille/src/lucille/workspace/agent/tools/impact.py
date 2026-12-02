@@ -122,43 +122,9 @@ class ImpactTools(BaseTools):
                     ),
                 }
             )
-        # One PROGRAM-ID can be declared in several files: keep every file,
-        # so the COPY sites of one are never shown under the other.
-        files: dict[str, list[str]] = {}
-        for node in graph.programs:
-            shown = self.workspace.display(node.path)
-            if shown not in files.setdefault(node.program_id, []):
-                files[node.program_id].append(shown)
-
-        def declared(program_id: str) -> list[str | None]:
-            return [*files.get(program_id, [])] or [None]
-
-        sites_by_file: dict[str, list[dict[str, Any]]] = {}
-        for site in index.copy_sites.get(member, []):
-            row = {"file": site["file"], "line": site["line"]}
-            how = _include_statement(self.workspace, site["file"], site["line"])
-            if how is not None:
-                row["statement"] = how
-            sites_by_file.setdefault(site["file"], []).append(row)
-        direct = []
-        for program_id in report.direct_programs:
-            declared_in = declared(program_id)
-            for file in declared_in:
-                sites = sites_by_file.get(file or "", [])
-                if len(declared_in) > 1 and not sites:
-                    continue
-                direct.append(
-                    {"program": program_id, "file": file, "copy_sites": sites}
-                )
-        through: dict[str, list[list[str]]] = {}
-        for chain in report.chains:
-            if chain and chain[0] in report.transitive_programs:
-                through.setdefault(chain[0], []).append(chain)
-        nested = [
-            {"program": p, "file": file, "chains": through.get(p, [])}
-            for p in report.transitive_programs
-            for file in declared(p)
-        ]
+        files, direct, nested = self._copybook_direct_and_nested(
+            index, graph, report, member
+        )
         duplicated = sorted(
             p
             for p in {*report.direct_programs, *report.transitive_programs}
@@ -251,88 +217,90 @@ class ImpactTools(BaseTools):
             "line: they do not copy it and need no recompile",
         }
 
-    def _lineage(
-        self,
-        field: str,
-        file: str | None,
-        program: str | None,
-        depth: int | None,
-        cap: int,
-        direction: str,
-        full: bool = False,
-    ) -> dict[str, Any]:
-        from ..codebase_index import lineage_index
+    def _copybook_direct_and_nested(
+        self, index: Any, graph: Any, report: Any, member: str
+    ) -> tuple[dict[str, list[str]], list[dict[str, Any]], list[dict[str, Any]]]:
+        # One PROGRAM-ID can be declared in several files: keep every file,
+        # so the COPY sites of one are never shown under the other.
+        files: dict[str, list[str]] = {}
+        for node in graph.programs:
+            shown = self.workspace.display(node.path)
+            if shown not in files.setdefault(node.program_id, []):
+                files[node.program_id].append(shown)
 
-        if depth is not None and depth < 0:
-            raise ToolError("depth must be 0 or more")
-        response = Response()
-        program_info = None
-        programs: list[str] | None = None
-        parsed: ParsedProgram | None = None
-        if file is not None:
-            parsed = self.workspace.program(file)
-            program_info = parsed.program_info()
-            if program:
-                unit = parsed.unit(program, response)
-                programs = [unit.program_name or ""]
-                program_info = parsed.program_info(unit)
-            else:
-                programs = [u.program_name or "" for u in parsed.ast.program_units()]
-        index = lineage_index(self.workspace)
-        _carry_index_caveats(index, response, "field flows")
-        if file is None and program:
-            # No file, one program: the start is limited to that PROGRAM-ID
-            # wherever it is declared, never silently widened to every one.
-            chosen = " ".join(program.split()).upper()
-            known = {str(p).upper() for p in index.graph.reports}
-            if chosen not in known:
-                raise ToolError(
-                    f"no program under the root has PROGRAM-ID {chosen!r}"
-                    + _did_you_mean(chosen, sorted(known))
-                )
-            programs = [chosen]
-        wanted = field.upper().replace(" IN ", " OF ")
-        result = index.graph.impact(wanted, programs, direction, depth)
-        if not result.start_found:
-            names: set[str] = set()
-            for program_id, data in index.graph.reports.items():
-                if programs and program_id not in {p.upper() for p in programs}:
+        def declared(program_id: str) -> list[str | None]:
+            return [*files.get(program_id, [])] or [None]
+
+        sites_by_file: dict[str, list[dict[str, Any]]] = {}
+        for site in index.copy_sites.get(member, []):
+            row = {"file": site["file"], "line": site["line"]}
+            how = _include_statement(self.workspace, site["file"], site["line"])
+            if how is not None:
+                row["statement"] = how
+            sites_by_file.setdefault(site["file"], []).append(row)
+        direct = []
+        for program_id in report.direct_programs:
+            declared_in = declared(program_id)
+            for file in declared_in:
+                sites = sites_by_file.get(file or "", [])
+                if len(declared_in) > 1 and not sites:
                     continue
-                for item in data.get("items") or []:
-                    names.add(str(item.get("qualified_name", "")).split(".")[-1])
-            missing: dict[str, Any] = {
-                "field": wanted,
-                "kind": "field",
-                "direction": direction,
-                "found": False,
-                # Never the very name asked for (#546): it reads as "you
-                # meant this". A wrongly qualified name still gets its bare
-                # one suggested.
-                "suggestions": difflib.get_close_matches(
-                    wanted.split(" OF ")[0], sorted(names - {wanted}), n=5
-                ),
-            }
-            if direction == "forward" and self._is_member(wanted, parsed):
-                missing["hint"] = (
-                    f"{wanted} is a copybook member, not a field: ask "
-                    "impact_of_change with it and no file for the programs "
-                    "that copy it"
+                direct.append(
+                    {"program": program_id, "file": file, "copy_sites": sites}
                 )
-            return response.build(missing, program_info)
+        through: dict[str, list[list[str]]] = {}
+        for chain in report.chains:
+            if chain and chain[0] in report.transitive_programs:
+                through.setdefault(chain[0], []).append(chain)
+        nested = [
+            {"program": p, "file": file, "chains": through.get(p, [])}
+            for p in report.transitive_programs
+            for file in declared(p)
+        ]
+        return files, direct, nested
 
-        hits = [_hit(hit, index, self.workspace, response) for hit in result.hits]
-        hits.sort(
-            key=lambda h: (
-                _CONFIDENCE_RANK.get(h["confidence"], 9),
-                "may_be_overwritten" in h,
-                len(h["path"]),
+    def _lineage_not_found(
+        self,
+        index: Any,
+        programs: list[str] | None,
+        wanted: str,
+        direction: str,
+        parsed: ParsedProgram | None,
+    ) -> dict[str, Any]:
+        names: set[str] = set()
+        allowed = {p.upper() for p in programs} if programs else None
+        for program_id, data in index.graph.reports.items():
+            if allowed and program_id not in allowed:
+                continue
+            for item in data.get("items") or []:
+                names.add(str(item.get("qualified_name", "")).split(".")[-1])
+        missing: dict[str, Any] = {
+            "field": wanted,
+            "kind": "field",
+            "direction": direction,
+            "found": False,
+            # Never the very name asked for (#546): it reads as "you
+            # meant this". A wrongly qualified name still gets its bare
+            # one suggested.
+            "suggestions": difflib.get_close_matches(
+                wanted.split(" OF ")[0], sorted(names - {wanted}), n=5
+            ),
+        }
+        if direction == "forward" and self._is_member(wanted, parsed):
+            missing["hint"] = (
+                f"{wanted} is a copybook member, not a field: ask "
+                "impact_of_change with it and no file for the programs "
+                "that copy it"
             )
-        )
-        shown = response.cap(hits, cap, "hits")
-        ends = _trail_ends(hits)
-        if not full:
-            _share_paths(shown)
-        reached = set(result.programs) | {p.upper() for p in programs or []}
+        return missing
+
+    def _lineage_caveats(
+        self,
+        result: Any,
+        index: Any,
+        reached: set[str],
+        response: Response,
+    ) -> None:
         caveats, unrelated = _trail_caveats(
             result.caveats,
             index.graph.join_caveats,
@@ -377,6 +345,69 @@ class ImpactTools(BaseTools):
                 [f"{u} ({how})" for u in unjoined],
                 "a flow through these files stops at the program boundary",
             )
+
+    def _lineage(
+        self,
+        field: str,
+        file: str | None,
+        program: str | None,
+        depth: int | None,
+        cap: int,
+        direction: str,
+        full: bool = False,
+    ) -> dict[str, Any]:
+        from ..codebase_index import lineage_index
+
+        if depth is not None and depth < 0:
+            raise ToolError("depth must be 0 or more")
+        response = Response()
+        program_info = None
+        programs: list[str] | None = None
+        parsed: ParsedProgram | None = None
+        if file is not None:
+            parsed = self.workspace.program(file)
+            program_info = parsed.program_info()
+            if program:
+                unit = parsed.unit(program, response)
+                programs = [unit.program_name or ""]
+                program_info = parsed.program_info(unit)
+            else:
+                programs = [u.program_name or "" for u in parsed.ast.program_units()]
+        index = lineage_index(self.workspace)
+        _carry_index_caveats(index, response, "field flows")
+        if file is None and program:
+            # No file, one program: the start is limited to that PROGRAM-ID
+            # wherever it is declared, never silently widened to every one.
+            chosen = " ".join(program.split()).upper()
+            known = {str(p).upper() for p in index.graph.reports}
+            if chosen not in known:
+                raise ToolError(
+                    f"no program under the root has PROGRAM-ID {chosen!r}"
+                    + _did_you_mean(chosen, sorted(known))
+                )
+            programs = [chosen]
+        wanted = field.upper().replace(" IN ", " OF ")
+        result = index.graph.impact(wanted, programs, direction, depth)
+        if not result.start_found:
+            return response.build(
+                self._lineage_not_found(index, programs, wanted, direction, parsed),
+                program_info,
+            )
+
+        hits = [_hit(hit, index, self.workspace, response) for hit in result.hits]
+        hits.sort(
+            key=lambda h: (
+                _CONFIDENCE_RANK.get(h["confidence"], 9),
+                "may_be_overwritten" in h,
+                len(h["path"]),
+            )
+        )
+        shown = response.cap(hits, cap, "hits")
+        ends = _trail_ends(hits)
+        if not full:
+            _share_paths(shown)
+        reached = set(result.programs) | {p.upper() for p in programs or []}
+        self._lineage_caveats(result, index, reached, response)
         _notes(
             response,
             "incomplete-analysis",

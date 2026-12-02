@@ -77,40 +77,9 @@ def jcl_job(
                 f"{', '.join(j.name for j in result.jobs) or 'none'})"
             )
     cap = clamp_limit(limit)
-    sources = _source_files(workspace)
-    members = _ControlMembers(workspace)
-    layouts = _Layouts(workspace)
-    programs: dict[str, str | None] = {}
-    # Looked up once per program name: each lookup checks the languages
-    # index's stamps, a walk of the root.
-    others: dict[str, dict[str, Any] | None] = {}
-    rows = []
-    for each in jobs:
-        steps = each.steps
-        if step:
-            wanted = step.strip().upper()
-            steps = [
-                s
-                for s in steps
-                if s.name.upper() == wanted or s.name.upper().endswith(f".{wanted}")
-            ]
-        shown = response.cap(steps, cap, f"{each.name}.steps")
-        for s in shown:
-            for name in s.effective_programs():
-                found = sources.get(name)
-                if found is None:
-                    if name not in others:
-                        others[name] = _other_language_source(workspace, name)
-                    other = others[name]
-                    found = other["file"] if other else None
-                programs[name] = found
-        rows.append(_job_row(each, shown, locator))
-        for shown_step, step_row in zip(shown, rows[-1]["steps"], strict=True):
-            laid = _sort_layout(
-                shown_step, _sysin_lines(shown_step, members, jfile), layouts, each
-            )
-            if laid is not None:
-                step_row["sort_layout"] = laid
+    rows, programs = _build_job_rows(
+        workspace, jobs, step, cap, jfile, locator, response
+    )
     if step and not any(row["steps"] for row in rows):
         names = [s.name for j in jobs for s in j.steps]
         raise ToolError(
@@ -137,6 +106,64 @@ def jcl_job(
     if not result.jobs:
         answer["note"] = "no JOB or EXEC statement in this file"
     return response.build(answer)
+
+
+def _resolve_step_programs(
+    workspace: Workspace,
+    shown: list[JobStep],
+    sources: dict[str, str],
+    others: dict[str, dict[str, Any] | None],
+    programs: dict[str, str | None],
+) -> None:
+    for s in shown:
+        for name in s.effective_programs():
+            found = sources.get(name)
+            if found is None:
+                if name not in others:
+                    others[name] = _other_language_source(workspace, name)
+                other = others[name]
+                found = other["file"] if other else None
+            programs[name] = found
+
+
+def _build_job_rows(
+    workspace: Workspace,
+    jobs: list[JclJob],
+    step: str | None,
+    cap: int,
+    jfile: JclFile,
+    locator: _Locator,
+    response: Response,
+) -> tuple[list[dict[str, Any]], dict[str, str | None]]:
+    sources = _source_files(workspace)
+    members = _ControlMembers(workspace)
+    layouts = _Layouts(workspace)
+    programs: dict[str, str | None] = {}
+    # Looked up once per program name: each lookup checks the languages
+    # index's stamps, a walk of the root.
+    others: dict[str, dict[str, Any] | None] = {}
+    rows: list[dict[str, Any]] = []
+    wanted = step.strip().upper() if step else None
+    for each in jobs:
+        steps = (
+            [
+                s
+                for s in each.steps
+                if s.name.upper() == wanted or s.name.upper().endswith(f".{wanted}")
+            ]
+            if wanted
+            else each.steps
+        )
+        shown = response.cap(steps, cap, f"{each.name}.steps")
+        _resolve_step_programs(workspace, shown, sources, others, programs)
+        rows.append(_job_row(each, shown, locator))
+        for shown_step, step_row in zip(shown, rows[-1]["steps"], strict=True):
+            laid = _sort_layout(
+                shown_step, _sysin_lines(shown_step, members, jfile), layouts, each
+            )
+            if laid is not None:
+                step_row["sort_layout"] = laid
+    return rows, programs
 
 
 def _job_row(job: JclJob, steps: list[JobStep], locator: _Locator) -> dict[str, Any]:
@@ -260,28 +287,7 @@ class _Layouts:
         parsed = self.workspace.program(file)
         unit = parsed.ast.find_program_unit(program) or parsed.ast
         facts = _file_facts(parsed, unit)
-        candidates: dict[str, str] = {}
-        for file_name in file_names:
-            fact = facts.get(file_name)
-            records = {r.upper() for r in (fact.record_names if fact else [])}
-            for record in sorted(records):
-                candidates.setdefault(record, f"the FD record of {file_name}")
-            for node in unit.find_all_by_type("IOReadStatement"):
-                into = getattr(node, "into_target", None)
-                read = (getattr(node, "file_name", None) or "").upper()
-                if into and read == file_name:
-                    candidates[into.upper()] = f"READ {file_name} INTO {into.upper()}"
-            for kind, verb in (
-                ("IOWriteStatement", "WRITE"),
-                ("IORewriteStatement", "REWRITE"),
-            ):
-                for node in unit.find_all_by_type(kind):
-                    source = getattr(node, "from_clause", None)
-                    record = (getattr(node, "record_name", None) or "").upper()
-                    if source and record in records:
-                        candidates.setdefault(
-                            source.upper(), f"{verb} {record} FROM {source.upper()}"
-                        )
+        candidates = _record_candidates(unit, facts, file_names)
         tools = CobolTools(self.workspace)
         best: dict[str, Any] | None = None
         for record, how in candidates.items():
@@ -303,6 +309,34 @@ class _Layouts:
                     "fields": fields,
                 }
         return best
+
+
+def _record_candidates(
+    unit: Any, facts: dict[str, Any], file_names: list[str]
+) -> dict[str, str]:
+    candidates: dict[str, str] = {}
+    for file_name in file_names:
+        fact = facts.get(file_name)
+        records = {r.upper() for r in (fact.record_names if fact else [])}
+        for record in sorted(records):
+            candidates.setdefault(record, f"the FD record of {file_name}")
+        for node in unit.find_all_by_type("IOReadStatement"):
+            into = getattr(node, "into_target", None)
+            read = (getattr(node, "file_name", None) or "").upper()
+            if into and read == file_name:
+                candidates[into.upper()] = f"READ {file_name} INTO {into.upper()}"
+        for kind, verb in (
+            ("IOWriteStatement", "WRITE"),
+            ("IORewriteStatement", "REWRITE"),
+        ):
+            for node in unit.find_all_by_type(kind):
+                source = getattr(node, "from_clause", None)
+                record = (getattr(node, "record_name", None) or "").upper()
+                if source and record in records:
+                    candidates.setdefault(
+                        source.upper(), f"{verb} {record} FROM {source.upper()}"
+                    )
+    return candidates
 
 
 def _elementary(fields: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
