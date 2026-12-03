@@ -28,7 +28,7 @@ Knowledge bundle for the **lucille.asm** Python library — HLASM → dependency
 | Runtime deps | **None** |
 | License | AGPL-3.0-or-later (`LICENSE` at the repository root) |
 | CI | `.github/workflows/ci.yml`: lint, tests and coverage on push/PR. To check locally, run `pytest tests/asm --no-cov` before pushing |
-| Release | Ships inside the one `lucille` distribution (release-please at the repository root); not published to PyPI |
+| Release | Ships inside the one `lucille` distribution (release-please at the repository root); a release publishes it to PyPI |
 | Backend | Still installs the old `hlasm-parser` repository until the backend phase moves it onto lucille |
 
 ## Pipeline

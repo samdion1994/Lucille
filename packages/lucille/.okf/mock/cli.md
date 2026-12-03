@@ -27,7 +27,8 @@ lu mock run       -> engine.checks (static) -> splicer -> runtime -> report
 lu mock debug     -> engine.checks (static) -> splicer -> runtime (debug=True) -> debug.adapter (DAP over stdio)
 lu mock mutate    -> mutation.operators (no Docker with --list) -> mutation.runner (per-mutant: engine.checks -> splicer -> runtime) -> mutation.report
 lu mock lint      -> engine.checks only  (no Docker, structural guarantee)
-lu mock collect   -> dsl.parser only  (no Docker, no .cbl needed; --boundaries also parses program via analysis.mock_surface)
+lu mock suites --cases -> dsl.parser only  (no Docker, no .cbl needed; every suite's cases)
+lu mock collect   -> dsl.parser only  (hidden from help, still runs; a separate command, not a spelling of suites --cases: one suite by --cut, its own JSON, and --boundaries also parses program via analysis.mock_surface)
 lu mock dependencies -> parse -> analysis.mock_surface -> analysis.dependencies  (no Docker; the served floorplan map runs it)
 lu mock explain   -> analysis.refusal.REFUSAL_EXPLANATIONS only  (no Docker, no parsing at all)
 lu mock dashboard -> web.server (loopback HTTP) -> runtime.status.probe()  (read-only Docker)
