@@ -224,7 +224,10 @@ Statements out of place (a DFHMDF before any DFHMDI, ...) are warnings.
 `parse_ddl(source) -> DdlDefinitions(tables, views, aliases, indexes,
 other_objects, ignored_statements, warnings)`.
 
-Statements end at `;` outside quotes (`--#SET TERMINATOR x` changes it);
+Statements end at `;` outside quotes (`--#SET TERMINATOR x` changes it, and
+`_match_token` stops a word token before the active terminator so characters
+such as `@` end a statement cleanly instead of merging into the preceding
+identifier);
 a string constant may wrap onto later lines (`_OpenString`, #79): a card
 image's piece (sequence field, or padded to 72 / 80 columns) runs to column
 72 and goes on in column 1, a shorter line's pieces are joined by one

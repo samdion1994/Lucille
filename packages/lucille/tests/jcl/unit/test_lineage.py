@@ -193,8 +193,147 @@ class TestBuildLineage:
         assert report.datasets["D.ONE"].writer_jobs == ["A"]
         assert report.datasets["D.ONE"].reader_jobs == ["B"]
         assert report.run_order == ["A", "B"]
-        assert not report.datasets["D.WORK"].writers
-        assert not report.datasets["D.WORK"].readers
+        assert "D.WORK" not in report.datasets
+
+    def test_job_internal_pass_then_delete_is_not_external_input_or_cycle(self):
+        job_a = parse_jcl(
+            "//A JOB\n"
+            "//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=Y\n//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        job_b = parse_jcl(
+            "//B JOB\n"
+            "//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=Y\n//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        single = build_lineage({"A": job_a})
+        assert single.external_inputs == []
+        assert "WORK.TMP" not in single.datasets
+
+        both = build_lineage({"A": job_a, "B": job_b})
+        assert both.external_inputs == []
+        assert both.dependencies == []
+        assert both.cycles == []
+        assert both.run_order == ["A", "B"]
+        assert "WORK.TMP" not in both.datasets
+
+    def test_job_internal_pass_then_shr_unkept_is_not_external_input(self):
+        job = parse_jcl(
+            "//A JOB\n"
+            "//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=Y\n//I DD DSN=WORK.TMP,DISP=SHR\n"
+        )
+        report = build_lineage({"A": job})
+        assert report.external_inputs == []
+        assert "WORK.TMP" not in report.datasets
+
+    def test_scratch_in_then_does_not_mask_else_reader(self):
+        producer = parse_jcl(
+            "//PROD JOB\n//S1 EXEC PGM=X\n//O DD DSN=APP.DATA,DISP=(NEW,CATLG)\n"
+        )
+        consumer = parse_jcl(
+            "//CONS JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK\n"
+            "//O DD DSN=APP.DATA,DISP=(NEW,PASS)\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=RD\n"
+            "//I DD DSN=APP.DATA,DISP=SHR\n"
+            "// ENDIF\n"
+        )
+        solo = build_lineage({"CONS": consumer})
+        assert solo.external_inputs == ["APP.DATA"]
+        assert [(u.step, u.dd) for u in solo.datasets["APP.DATA"].readers] == [
+            ("S2", "I")
+        ]
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(consumer)] == [
+            ("O", "APP.DATA")
+        ]
+
+        both = build_lineage({"CONS": consumer, "PROD": producer})
+        assert [(d.producer, d.consumer, d.datasets) for d in both.dependencies] == [
+            ("PROD", "CONS", ("APP.DATA",))
+        ]
+        assert both.run_order == ["PROD", "CONS"]
+
+    def test_scratch_pass_then_delete_within_same_if_branch_stays_scratch(self):
+        job = parse_jcl(
+            "//A JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK\n"
+            "//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=CLN\n"
+            "//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+            "// ENDIF\n"
+        )
+        report = build_lineage({"A": job})
+        assert report.external_inputs == []
+        assert "WORK.TMP" not in report.datasets
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(job)] == [
+            ("O", "WORK.TMP"),
+            ("I", "WORK.TMP"),
+        ]
+
+    def test_scratch_complete_if_else_join_covers_post_endif_delete(self):
+        producer = parse_jcl(
+            "//PROD JOB\n//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,CATLG)\n"
+        )
+        consumer = parse_jcl(
+            "//A JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK1\n"
+            "//O1 DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=MK2\n"
+            "//O2 DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "// ENDIF\n"
+            "//S3 EXEC PGM=CLN\n"
+            "//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        report = build_lineage({"A": consumer})
+        assert report.external_inputs == []
+        assert "WORK.TMP" not in report.datasets
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(consumer)] == [
+            ("O1", "WORK.TMP"),
+            ("O2", "WORK.TMP"),
+            ("I", "WORK.TMP"),
+        ]
+
+        both = build_lineage({"A": consumer, "PROD": producer})
+        assert both.dependencies == []
+
+    def test_scratch_partial_if_branch_does_not_cover_post_endif_delete(self):
+        producer = parse_jcl(
+            "//PROD JOB\n//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,CATLG)\n"
+        )
+        consumer = parse_jcl(
+            "//A JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK1\n"
+            "//O1 DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=NOOP\n"
+            "// ENDIF\n"
+            "//S3 EXEC PGM=CLN\n"
+            "//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        report = build_lineage({"A": consumer})
+        assert report.external_inputs == ["WORK.TMP"]
+        assert [(u.step, u.dd) for u in report.datasets["WORK.TMP"].readers] == [
+            ("S3", "I")
+        ]
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(consumer)] == [
+            ("O1", "WORK.TMP")
+        ]
+
+        both = build_lineage({"A": consumer, "PROD": producer})
+        assert [(d.producer, d.consumer, d.datasets) for d in both.dependencies] == [
+            ("PROD", "A", ("WORK.TMP",))
+        ]
 
     @pytest.mark.parametrize(
         "disp",

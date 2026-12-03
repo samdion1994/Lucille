@@ -298,8 +298,16 @@ of one FD (and of one SAME RECORD AREA) share the root `FD:<file>`.
   JUSTIFIED); any other MOVE, COMPUTE and GIVING replace (whole target,
   dependent iff an operand byte is); ADD/SUBTRACT/MULTIPLY/DIVIDE without
   GIVING keep the target's own dependence; `ON SIZE ERROR` keeps the old
-  bits. A literal clears. INITIALIZE clears named elementary items (FILLER
-  only `WITH FILLER`); SET cond TO TRUE and ACCEPT clear. `STRING ...
+  bits. A literal clears. INITIALIZE (`_clear_initialized`) walks only
+  elementary items in the target's own declaration subtree
+  (`_Storage.initialize_leaves`, excluding subordinate `REDEFINES` so an
+  overlapping `REDEFINES` cannot clear a `FILLER` item without `WITH FILLER`),
+  and when `REPLACING` or `... TO VALUE` is coded without `TO DEFAULT`, filters
+  cleared leaves by COBOL category and `VALUE` clause (`_initialize_filter` /
+  `_leaf_initialized` / `_initialize_category`; `ALL TO VALUE` clears any leaf
+  with a `VALUE` clause, category `TO VALUE` only matching leaves with one, and
+  unclassifiable leaves stay uncleared and are noted coarse); SET cond TO TRUE
+  and ACCEPT clear. `STRING ...
   DELIMITED BY SIZE INTO` an exactly placed text item without POINTER
   fills byte by byte (`_string`); other STRING / UNSTRING / INSPECT add,
   never clear.
@@ -321,6 +329,10 @@ of one FD (and of one SAME RECORD AREA) share the root `FD:<file>`.
   strides from `_occurs_chain`) and a reference modifier exactly when each
   subscript is a literal, `name +/- n`, or a tracked constant; otherwise it
   widens to every occurrence (or the whole item) and the write adds.
+  `_Storage.leaves` and `_Storage.initialize_leaves` keep elementary items
+  inside OCCURS tables too, with `leaf_mask` repeating each leaf's byte mask
+  across all occurrences (`_repeat_mask`) so `fields_of` and `INITIALIZE`
+  resolve and clear table elements rather than dropping them.
 - Constants (`_init_consts`): elementary WORKING-/LOCAL-STORAGE items up to
   `_CONST_MAX` bytes with a known VALUE are carried in the state as
   `"=NAME"` keys. A literal MOVE or SET cond TO TRUE sets one, any other

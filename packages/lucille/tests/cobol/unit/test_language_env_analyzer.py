@@ -773,3 +773,19 @@ class TestA3FunctionInsideLiteralIsProse:
         result = LanguageEnvironmentAnalyzer().analyze(ast)
         names = {u.function_name.upper() for u in result.intrinsic_usages}
         assert "UPPER-CASE" in names
+
+    def test_embedded_quoted_literals_in_compute_and_perform_until(self):
+        body = """\
+           COMPUTE N = FUNCTION LENGTH('FUNCTION ABS(1)').
+           PERFORM UNTIL A = 'FUNCTION LENGTH(A)'
+               CONTINUE
+           END-PERFORM.
+           PERFORM UNTIL A = "FUNCTION UPPER-CASE(A)"
+               AND N = FUNCTION MOD(N 2)
+               CONTINUE
+           END-PERFORM.
+"""
+        assert _functions(body) == [
+            ("LENGTH", "COMPUTE"),
+            ("MOD", "PERFORM"),
+        ]

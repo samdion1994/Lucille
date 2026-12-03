@@ -460,3 +460,18 @@ def test_yaml_unclosed_flow_collection_still_rejected() -> None:
         parse_yaml("a:\n  rules: [a,\nb: 1\n")
     with pytest.raises(YamlError, match="unterminated flow collection"):
         parse_yaml("rules: [a,\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: {k:\n",
+        "a: {k:   \n",
+        "a: {x: 1, k:\n",
+        "a: {x: {k:\n",
+    ],
+)
+def test_yaml_unterminated_flow_mapping_entry_raises_yaml_error(text: str) -> None:
+    """Unterminated flow map entry after ':' raises YamlError, not IndexError."""
+    with pytest.raises(YamlError, match="unterminated flow collection"):
+        parse_yaml(text)

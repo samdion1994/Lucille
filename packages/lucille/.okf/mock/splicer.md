@@ -356,7 +356,10 @@ reached its CALL assert against the previous case's value — and in
 `mutate` that stale value can "kill" a mutant, inflating the score.
 An alphanumeric-edited argument (`PIC XX/XX/XX`) is not mirrored: its
 target is declared `PIC X(<byte length>)`, since a MOVE into the same
-editing PICTURE edits the captured value again (#277).
+editing PICTURE edits the captured value again (#277). Likewise,
+`_declaration_for` treats any picture containing `X`/`A`/`N`/`G` as
+alphanumeric even when combined with `9` (e.g. `PIC X(2)9(4)`), resetting it
+with `MOVE SPACES` rather than `MOVE ZERO`.
 Anything unmirrorable (a table, a PICTURE-less `COMP-1`/`POINTER`, a group
 holding non-DISPLAY bytes, or one directive matching two sites whose
 argument `n` names different items of different layouts) fails closed as
@@ -795,7 +798,7 @@ comma spelling too (`injector`, read from the site's text).
 | Elementary, numeric or numeric-edited `DISPLAY` PIC, `VALUE` that is not a number or `ZERO` (`PIC ZZ,ZZ9.99 VALUE SPACES`, `VALUE ALL "*"`) | `MOVE <value> TO <name>(1:)` | cobc rejects a figurative SPACE / alphanumeric literal moved to a numeric item (`move-figurative-space-to-numeric: error`), which broke the driver's compile for every suite (issue #218); the reference-modified byte move stores what VALUE stored |
 | Elementary, alphanumeric- or national-edited PIC with a `VALUE` (`PIC XX/XX/XX VALUE "12/31/99"`) | `MOVE <value> TO <name>(1:)` | VALUE stores the literal's bytes; a MOVE re-applies the editing mask (`12//3/1/`), so the reset is a byte copy (`reset.is_text_edited`, issue #277) |
 | Elementary, `JUSTIFIED`, quoted-literal `VALUE` | `MOVE "<literal padded to the item's size>" TO <name>` | VALUE ignores JUSTIFIED (`PIC X(6) JUST RIGHT VALUE "AB"` starts as `"AB    "`), a MOVE right-justifies; padding to full length makes the two agree. Reference modification does not: GnuCOBOL 3.1 still justified `WS-J(1:)` (issue #218) |
-| Elementary, no `VALUE`, numeric or numeric-edited PIC | `MOVE 0 TO <name>` | numeric-edited PICs (e.g. `PIC ZZZ9`) reject `MOVE SPACES` — `_is_numeric` treats any of `9 V P Z * $ + -` in the (repeat-group-stripped) picture as numeric, not just `9`/`V`/`P` |
+| Elementary, no `VALUE`, numeric or numeric-edited PIC | `MOVE 0 TO <name>` | numeric-edited PICs (e.g. `PIC ZZZ9`) reject `MOVE SPACES` — `_is_numeric` checks `_ALPHA_CATEGORY_CHARS` (`X`/`A`/`N`/`G`) first (so mixed pictures like `PIC X(2)9(4)` or `PIC A999` stay alphanumeric and reset with `MOVE SPACES`), then treats any of `9 V P Z * $ + -` in the (repeat-group-stripped) picture as numeric, not just `9`/`V`/`P` |
 | Elementary, no `VALUE`, alphanumeric PIC | `MOVE SPACES TO <name>` | COBOL's conventional type default, a deliberate divergence from "truly undefined" memory in exchange for deterministic tests |
 | Elementary, no `PICTURE` (usage-typed), `USAGE POINTER`/`PROCEDURE-POINTER`/`FUNCTION-POINTER`/`PROGRAM-POINTER` | `SET <name> TO NULL` | pointers can only be assigned with `SET`; `NULL` is their only legal literal value — `MOVE SPACES` (the old picture-blind fallback) is rejected by cobc |
 | Elementary, no `PICTURE`, `USAGE COMP-1`/`COMP-2` (or `COMPUTATIONAL-1`/`-2`), or (issue #333) `BINARY-CHAR`/`-SHORT`/`-LONG`/`-DOUBLE`/`BINARY-C-LONG`/`FLOAT-SHORT`/`-LONG`/`-EXTENDED` (`_PICLESS_NUMERIC_USAGES`) | `MOVE 0 TO <name>` | floats have no `PICTURE`, so the old numeric test (`item.picture_clause is None → False`) misclassified them alphanumeric and emitted an illegal `MOVE SPACES` |
@@ -1608,7 +1611,7 @@ Overview — this file previously and incorrectly said "before"):
 | `EXEC SQL BEGIN/END DECLARE SECTION END-EXEC` | commented out; host variables between the markers are plain COBOL and stay |
 | `EXEC SQL DECLARE ... TABLE ... END-EXEC` | commented out (declarative only, no runtime effect) |
 | `EXEC SQL DECLARE <cursor> CURSOR FOR SELECT ... END-EXEC` | commented out (declarative only; the standard `PERFORM ... UNTIL SQLCODE = 100` fetch-loop idiom's OPEN/FETCH/CLOSE are separate PROCEDURE DIVISION EXEC SQL statements the boundary-mocking machinery already handles) |
-| `EXEC SQL INCLUDE <member>` (anything else) | resolved via `--copybook-path` — a synthetic `COPY <member>.` snippet is expanded through lucille.cobol's public `expand_copybooks` (not `path_resolver` internals, which aren't in `lucille.cobol.preprocess`'s `__all__`) and the normalized result is spliced in and re-scanned in place, so an embedded `DECLARE ... TABLE` stanza (DCLGEN-style) gets commented out by the branch above with no new recursion. No `--copybook-path`, or member not found → `UNRESOLVED_COPYBOOK` (same code plain unresolved `COPY` uses). A second live `EXEC SQL INCLUDE` found while re-scanning already-spliced content → `UNSUPPORTED_DATA_DIVISION_EXEC` (only one level of resolution supported) |
+| `EXEC SQL INCLUDE <member>` (anything else) | resolved via `--copybook-path` — a synthetic `COPY <member>.` snippet is expanded through lucille.cobol's public `expand_copybooks` (not `path_resolver` internals, which aren't in `lucille.cobol.preprocess`'s `__all__`) and the normalized result is spliced in and re-scanned in place, so an embedded `DECLARE ... TABLE` stanza (DCLGEN-style) gets commented out by the branch above with no new recursion; `_next_splice_end` shifts the active `include_splice_end` boundary by any line-count delta (e.g. `INCLUDE SQLCA` expanding inside a copybook) so the splice boundary stays aligned. No `--copybook-path`, or member not found → `UNRESOLVED_COPYBOOK` (same code plain unresolved `COPY` uses). A second live `EXEC SQL INCLUDE` found while re-scanning already-spliced content → `UNSUPPORTED_DATA_DIVISION_EXEC` (only one level of resolution supported) |
 | anything unrecognized | `UNSUPPORTED_DATA_DIVISION_EXEC`, fail closed |
 
 **EXEC SQL INCLUDE member resolution**: unlike SQLCA (a hardcoded field
@@ -1835,6 +1838,8 @@ defensive check; the refusal gate is expected to have already refused
 `splicer/behaviour.py`. With `behaviour=True` (`splice_program`,
 `build_site_dispatch`, `instrument_real_program`, `build_driver`), every
 mocked branch of a dispatch prints `EVENT: <site.label> <directive.key>`
+(`event_lines` wraps markers over 120 chars across 80-char `DISPLAY` operands
+so lines stay under `cobc -free`'s 512-byte limit)
 after the FROM copy and before the body, then one `DATA` marker per value
 the statement sends (`payload_names`): CALL USING arguments (non-data
 arguments print `DATA: -`), the WRITE/REWRITE/RELEASE record, EXEC SQL host

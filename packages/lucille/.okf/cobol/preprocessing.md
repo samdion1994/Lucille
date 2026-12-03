@@ -863,7 +863,8 @@ recorded for that COPY rather than a guess. Rules of the scan:
   'MEMBER'` strips them (pinned by
   `tests/cobol/regression/test_copy_replacing_literal_operand.py`). `:ABC:`
   pseudo-text has its delimiters stripped, so `REPLACING :ABC: BY :XYZ:`
-  substitutes `ABC`→`XYZ`.
+  substitutes `ABC`→`XYZ`; `parse_replacing_clause` also permits single `=`
+  inside `==...==` pseudo-text (stopping only at `==`).
 * **Text-word comparison.** Pseudo-text is stripped at the operand and
   compiled through `_PSEUDO_TEXT_WORD_RE`: blanks between words match a run of
   blanks; a parenthesis is a word with optional blanks beside it (`X (10)`
@@ -1185,7 +1186,8 @@ no-ops when their keyword is absent.
   **text-word** stream (`_tokenize_text_words`):
   * space / comma / semicolon are equivalent separators, not words (`MOVE;
     "FAIL" , TO` matches `MOVE , "FAIL"; TO`);
-  * a **separator period** is its own word (find `MOVE WS-A TO WS-B` matches
+  * a **separator period** is its own word unless followed by a digit (`.5`
+    starts a numeric literal; find `MOVE WS-A TO WS-B` still matches
     `MOVE WS-A TO WS-B.` and keeps the period);
   * `(` and `)` are words of their own, so `==WS-A==` reaches `WS-A(1)` and
     `WS-A(1:2)`; a replacement's parentheses stay attached (`WS-B(2)`);
@@ -1223,7 +1225,9 @@ no-ops when their keyword is absent.
   / `TestReplacePartialWord`.
 
 * **EXEC blocks are not scanned for REPLACE.** `_ReplaceScanner` masks every
-  `EXEC ... END-EXEC` block (`_mask_exec_blocks`, same length) before looking
+  `EXEC ... END-EXEC` block (`_mask_exec_blocks`, same length, skipping
+  literals, `*>` comments, and `==...==` pseudo-text via `_skip_pseudo_text`
+  so `EXEC` inside `REPLACE ==EXEC== BY ...` is not masked) before looking
   for the keyword: `SELECT REPLACE('a', ',', '.')` is the SQL function, and
   was reported as an unparseable REPLACE statement (harness META-C7). Active
   substitutions are still applied inside the block.

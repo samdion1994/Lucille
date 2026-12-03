@@ -903,11 +903,20 @@ generators (`_run_paragraph`, `_process_statement`, `_run_perform`,
 them off an explicit stack, so a PERFORM chain hundreds deep cannot raise
 `RecursionError`. The first run of a range from a given entry state is stored
 as a `_RangeSummary` (exit state, violations, queued conditional GO TO
-targets, whether it terminated) and replayed at later call sites with the same
+targets, whether it terminated, and `write_exits` — per-written-variable
+fork-arm exit states finalized against files touched later in the range by
+`_finalize_write_exits`) and replayed at later call sites with the same
 state, which keeps a paragraph PERFORMed twice per nesting level from costing
-2**depth walks. A summary is only reused when the re-entrancy guard would
-decide the same way: none of the ranges it `entered` is on the PERFORM stack,
-and every enclosing range it skipped (`guarded`) still is. Violations are
+2**depth walks. A summary is reused whenever the re-entrancy guard would
+decide the same way: none of the ranges it `entered` is on the PERFORM stack
+and every enclosing range it skipped (`guarded`) still is (`_find_summary`,
+deduplicated per `(entered, guarded)`). `_run_tracked_arm` captures arm-exit
+states for variables written inside forks and propagates them through nested
+recordings (`_merge_recording`); `_replay` replays `written`, `touched`, and
+`write_exits` into enclosing recordings (`_replay_into_recording`) and active
+`PERFORM ... UNTIL` loop frames (`_replay_into_loops`), so fan-out inside a
+`PERFORM ... UNTIL` still summarizes in linear time while preserving branch
+exit states. Violations are
 emitted once per (kind, file, location, message), not once per call path.
 Pinned by `tests/cobol/unit/analysis/test_io_sequence_perform_summaries.py`.
 

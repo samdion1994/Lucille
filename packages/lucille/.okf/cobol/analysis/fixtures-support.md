@@ -625,7 +625,10 @@ reporting `Unsatisfiable` for a perfectly reachable branch. `_apply_numeric`
 handles `in_set`/`not_in_set` explicitly for that fallback path (excluding
 every listed value, or narrowing to the first admissible member) rather than
 no-op'ing them, so a witness can never silently violate a set op it was
-solved against. A genuine contradiction (`in_set ("A")` AND
+solved against, and snaps strict `gt`/`lt` bounds to the nearest representable
+grid point (`_next_grid_above` / `_prev_grid_below`, so `< 0.5` on `PIC 9(3)`
+yields `hi = 0` rather than `-0.5`; `tests/cobol/unit/analysis/test_domains.py`).
+A genuine contradiction (`in_set ("A")` AND
 `not_in_set ("A")`) is still `Unsatisfiable`.
 
 **An enum pick is re-checked against every conjunct** (see #244).

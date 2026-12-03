@@ -229,7 +229,8 @@ class MaintenanceTools(BaseTools):
             argv += ["--since", since]
         if report_all:
             argv.append("--all")
-        argv += [self._rooted(f) for f in files or []]
+        if files:
+            argv += ["--", *(self._rooted(f) for f in files)]
         report = self._json_of(argv, ok=(0, 3))
         response = Response()
         self._dropped_caveats(response)
@@ -248,12 +249,13 @@ class MaintenanceTools(BaseTools):
         folder = (
             self.workspace.display(self.workspace.resolve_dir(path)) if path else "."
         )
-        argv = ["unused", folder, "--format", "json", *self._copybook_args()]
+        argv = ["unused", "--format", "json", *self._copybook_args()]
         jobs, procs = self._jcl_folders(folder)
         for directory in jobs:
             argv += ["--jcl", directory]
         for directory in procs if jobs else []:
             argv += ["--proc-path", directory]
+        argv += ["--", folder]
         report = self._json_of(argv, ok=(0, 1))
         response = Response()
         self._dropped_caveats(response)

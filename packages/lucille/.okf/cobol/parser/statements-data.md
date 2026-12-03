@@ -132,9 +132,11 @@ verb token's location first); there is no node factory (removed in R15).
   ("COMPUTE statement has unbalanced parentheses in expression") -- a depth that
   never returns to zero must not swallow the rest of the program. Bare
   separators outside parentheses are skipped; the H9 dedent check applies.
-- **`expression` text.** NEWLINE tokens are consumed without entering the text
-  (a two-line COMPUTE serializes like the one-line form, which keeps clone
-  detection exact); `**`'s two lexed `*` tokens are re-merged (`2 ** 3`).
+- **`expression` text.** `_format_compute_expr_token` drops NEWLINE tokens (a
+  two-line COMPUTE serializes like the one-line form, which keeps clone
+  detection exact) and re-quotes `STRING_LITERAL` tokens (doubling embedded
+  `'`), so literals inside `COMPUTE` expressions stay quoted; `**`'s two lexed
+  `*` tokens are re-merged (`2 ** 3`).
 - **Targets.** `COMPUTE id-1 [ROUNDED], id-2 [ROUNDED] = expr`: commas between
   targets are skipped (stopping there left the comma for the `=` check and failed
   the whole statement). A ROUNDED belongs to the target just before it

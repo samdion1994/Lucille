@@ -149,7 +149,9 @@ def _declaration_for(target: str, item: dict[str, Any]) -> tuple[str, str] | Non
     # Repeat counts are not symbols: `X(9)` is alphanumeric, and treating
     # its `9` as a digit reset the capture to "000000000", not spaces.
     symbols = re.sub(r"\(\d+\)", "", picture.upper())
-    numeric = any(char in symbols for char in "9VPZ*$+-")
+    numeric = not any(char in symbols for char in "XANG") and any(
+        char in symbols for char in "9VPZ*$+-"
+    )
     reset = f"MOVE {'ZERO' if numeric else 'SPACES'} TO {target}"
     return declaration, reset
 

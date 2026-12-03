@@ -409,6 +409,8 @@ class _Parser:
     def _parse_flow(self, text: str, start: int, line: _Line) -> tuple[Any, int]:
         """Parse a flow collection or scalar beginning at ``text[start]``.
         Returns the value and the index just past it."""
+        if start >= len(text):
+            raise self._error("unexpected end of flow value", line)
         if text[start] == "[":
             return self._parse_flow_collection(text, start, line, "]", is_map=False)
         if text[start] == "{":
@@ -448,6 +450,8 @@ class _Parser:
         if key in pairs:
             raise self._error(f"duplicate key {key!r}", line)
         i = _skip_flow_ws(text, i + 1)
+        if i >= len(text):
+            raise self._error("unterminated flow collection (missing })", line)
         entry, i = self._parse_flow(text, i, line)
         pairs[key] = entry
         return i

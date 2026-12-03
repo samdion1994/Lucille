@@ -559,15 +559,20 @@ def _is_numeric(item: Any) -> bool:
     rejected by cobc."""
     if item.picture_clause is None:
         return False
-    stripped = _REPEAT_GROUP_RE.sub("", item.picture_clause.pattern or "")
-    if any(c in _NUMERIC_PIC_CHARS for c in stripped.upper()):
+    stripped = _REPEAT_GROUP_RE.sub("", item.picture_clause.pattern or "").upper()
+    if any(c in _ALPHA_CATEGORY_CHARS for c in stripped):
+        return False
+    if any(c in _NUMERIC_PIC_CHARS for c in stripped):
         return True
     # Any symbol an alphanumeric(-edited) picture cannot hold is a
     # CURRENCY SIGN the program chose (NIST NC107A's `PIC WWWWW` under
     # `CURRENCY SIGN IS "W"`): numeric-edited.
-    return any(c not in _ALPHANUMERIC_PIC_CHARS for c in stripped.upper())
+    return any(c not in _ALPHANUMERIC_PIC_CHARS for c in stripped)
 
 
+#: Symbols that always place a PICTURE in an alphanumeric/alphabetic/national/DBCS
+#: category, even when combined with `9` (e.g. `PIC X(2)9(4)`, `PIC A999`).
+_ALPHA_CATEGORY_CHARS = frozenset("XANG")
 #: The symbols of an alphanumeric or alphanumeric-edited (or national) PIC.
 _ALPHANUMERIC_PIC_CHARS = frozenset("AXBNGU0/")
 

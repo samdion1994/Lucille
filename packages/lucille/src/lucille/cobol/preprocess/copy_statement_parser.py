@@ -1115,9 +1115,9 @@ def parse_replacing_clause(replacing_text: str) -> list[ReplacingClause]:
     # Supports both == and : delimiters, and allows empty replacement text
     pattern = re.compile(
         r"(LEADING|TRAILING)?\s*"  # Optional modifier (group 1)
-        r"(?:==([^=]+)==|:([^:]+):)"  # Find text (groups 2, 3)
+        r"(?:==((?:[^=]|=(?!=))+)==|:([^:]+):)"  # Find text (groups 2, 3)
         r"\s+BY\s+"
-        r"(?:==([^=]*)==|:([^:]*):)",  # Replace text (groups 4, 5) - allow empty
+        r"(?:==((?:[^=]|=(?!=))*)==|:([^:]*):)",  # Replace text (groups 4, 5)
         re.IGNORECASE | re.DOTALL,
     )
 

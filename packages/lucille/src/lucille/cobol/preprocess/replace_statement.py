@@ -98,8 +98,10 @@ def _tokenize_text_words(text: str) -> list[tuple[str, int, int]]:
             words.append((text[i:j], i, j))
             i = j
             continue
-        if c == ".":
-            # A bare period is a separator period (its own text word).
+        if c == "." and not (i + 1 < n and text[i + 1].isdigit()):
+            # A bare period is a separator period (its own text word); a
+            # leading decimal point followed by a digit (``.5``) starts a
+            # numeric literal.
             words.append((".", i, i + 1))
             i += 1
             continue
@@ -291,9 +293,30 @@ def _find_exec_end(source: str, start: int) -> int | None:
     return None
 
 
+def _skip_pseudo_text(source: str, pos: int) -> int:
+    """Return index just past the closing ``==`` for pseudo-text opening at
+    *pos*, or ``pos + 2`` when no closing ``==`` exists."""
+    n = len(source)
+    i = pos + 2
+    while i < n:
+        if source.startswith("==", i):
+            return i + 2
+        ch = source[i]
+        if ch in _QUOTES:
+            i = _skip_quoted(source, i)
+            continue
+        if source.startswith("*>", i):
+            nl = source.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        i += 1
+    return pos + 2
+
+
 def _mask_exec_blocks(source: str) -> str:
     """*source* with every EXEC ... END-EXEC block blanked (same length,
-    same line breaks), ignoring ``EXEC`` inside literals and ``*>`` comments."""
+    same line breaks), ignoring ``EXEC`` inside literals, ``*>`` comments,
+    and ``==...==`` pseudo-text delimiters."""
     if "EXEC" not in source.upper():
         return source
     out: list[str] = []
@@ -308,6 +331,9 @@ def _mask_exec_blocks(source: str) -> str:
         if source.startswith("*>", i):
             nl = source.find("\n", i)
             i = n if nl == -1 else nl + 1
+            continue
+        if source.startswith("==", i):
+            i = _skip_pseudo_text(source, i)
             continue
         if ch in ("E", "e"):
             m = _EXEC_START_RE.match(source, i)

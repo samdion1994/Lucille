@@ -995,3 +995,150 @@ def test_jcl_problems_of_members_outside_the_answer_are_counted(
     assert kept[:2] == ["jcl/NEAR.jcl: EXEC before JOB", "jcl/GONE.jcl: unreadable"]
     assert kept[2].startswith("2 other JCL members with problems left out")
     assert _related_jcl_problems(problems[:1], report) == problems[:1]
+
+
+def test_occurs_table_fields_are_reported_in_mixed_record() -> None:
+    source = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. T.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT IN-FILE ASSIGN TO INDD.\n"
+        "           SELECT OUT-FILE ASSIGN TO OUTDD.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD IN-FILE.\n"
+        "       01 IN-REC.\n"
+        "          05 IN-A PIC X(4).\n"
+        "       FD OUT-FILE.\n"
+        "       01 OUT-REC.\n"
+        "          05 OUT-HDR PIC X(4).\n"
+        "          05 OUT-ROW OCCURS 3 TIMES.\n"
+        "             10 OUT-CODE PIC X(4).\n"
+        "             10 OUT-AMT  PIC 9(4).\n"
+        "       PROCEDURE DIVISION.\n"
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO OUT-CODE(1)\n"
+        "           MOVE IN-A TO OUT-CODE(3)\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n"
+    )
+    report = ValueReachAnalyzer().analyze(parse(source, recovery=FAIL_FAST).ast, "IN-A")
+    assert len(report.writes) == 1
+    assert [(f.name, f.partial) for f in report.writes[0].fields] == [
+        ("OUT-CODE", True)
+    ]
+
+
+def test_initialize_clears_occurs_table_elements_and_respects_filler() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-T.\n"
+        "          05 WS-HDR PIC X(4).\n"
+        "          05 WS-ROW OCCURS 3 TIMES.\n"
+        "             10 FILLER PIC X(2).\n"
+        "             10 WS-VAL PIC X(4).\n"
+        "       01 WS-T2.\n"
+        "          05 WS-ROW2 OCCURS 2 TIMES.\n"
+        "             10 WS-V2 PIC X(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-VAL(2)\n"
+        "           INITIALIZE WS-T\n"
+        "           MOVE WS-VAL(2) TO OUT-A\n"
+        "           MOVE IN-A TO WS-V2(1)\n"
+        "           MOVE IN-A TO WS-V2(2)\n"
+        "           INITIALIZE WS-ROW2(1)\n"
+        "           MOVE WS-V2(1) TO OUT-A\n"
+        "           MOVE WS-V2(2) TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    assert _reached(parse(source, recovery=FAIL_FAST).ast, "IN-A") == {"OUT-B": False}
+
+
+def test_initialize_replacing_only_clears_matching_category_on_table_leaves() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-A PIC X(4).\n"
+        "          05 WS-N OCCURS 2 TIMES PIC 9(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-A\n"
+        "           MOVE IN-B TO WS-N(2)\n"
+        "           INITIALIZE WS-G REPLACING ALPHANUMERIC BY 'X'\n"
+        "           MOVE WS-A TO OUT-A\n"
+        "           MOVE WS-N(2) TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    ast = parse(source, recovery=FAIL_FAST).ast
+    assert _reached(ast, "IN-A") == {}
+    assert _reached(ast, "IN-B") == {"OUT-B": False}
+
+
+def test_initialize_does_not_clear_filler_through_overlapping_redefines() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-S.\n"
+        "             10 FILLER PIC X(4).\n"
+        "             10 WS-NAMED PIC X(4).\n"
+        "             10 WS-TBL OCCURS 2 TIMES PIC X(4).\n"
+        "       01 WS-RAW REDEFINES WS-G PIC X(16).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-S\n"
+        "           INITIALIZE WS-S\n"
+        "           MOVE WS-S TO OUT-A\n"
+        "           MOVE WS-NAMED TO OUT-B\n"
+        "           MOVE WS-TBL(2) TO OUT-C\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    assert _reached(parse(source, recovery=FAIL_FAST).ast, "IN-A") == {"OUT-A": False}
+
+
+def test_initialize_alphanumeric_to_value_preserves_numeric_table_entries() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-A PIC X(4) VALUE 'INIT'.\n"
+        "          05 WS-N OCCURS 2 TIMES PIC 9(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-A\n"
+        "           MOVE IN-B TO WS-N(2)\n"
+        "           INITIALIZE WS-G ALPHANUMERIC TO VALUE\n"
+        "           MOVE WS-A TO OUT-A\n"
+        "           MOVE WS-N(2) TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    ast = parse(source, recovery=FAIL_FAST).ast
+    assert _reached(ast, "IN-A") == {}
+    assert _reached(ast, "IN-B") == {"OUT-B": False}
+
+
+def test_initialize_all_to_value_only_clears_items_with_value_clause() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-WITH-VAL PIC 9(4) VALUE 0.\n"
+        "          05 WS-NO-VAL PIC X(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-WITH-VAL\n"
+        "           MOVE IN-B TO WS-NO-VAL\n"
+        "           INITIALIZE WS-G ALL TO VALUE\n"
+        "           MOVE WS-WITH-VAL TO OUT-A\n"
+        "           MOVE WS-NO-VAL TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    ast = parse(source, recovery=FAIL_FAST).ast
+    assert _reached(ast, "IN-A") == {}
+    assert _reached(ast, "IN-B") == {"OUT-B": False}

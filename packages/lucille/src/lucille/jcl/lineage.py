@@ -50,6 +50,8 @@ from typing import Any
 from .dataset_lifecycle import (
     _UNNAMED_STEP,
     DatasetEvent,
+    _on_one_path,
+    _Path,
     analyze_dataset_lifecycle,
 )
 from .errors import JCLParseError
@@ -321,8 +323,16 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
         if dsn.startswith("&&"):
             continue
         key = dataset_key(dsn)
-        lineage = datasets.setdefault(key, DatasetLineage(key))
+        scratch_indices = _scratch_event_indices(events)
         for index, evt in enumerate(events):
+            if index in scratch_indices:
+                continue
+            role = _role(
+                evt.disp_status, evt.disp_normal, kept=_kept_later(events, index)
+            )
+            if role not in ("write", "read"):
+                continue
+            lineage = datasets.setdefault(key, DatasetLineage(key))
             use = DatasetUse(
                 job=job_id,
                 step=evt.step_name,
@@ -333,12 +343,9 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 deletes=evt.disp_normal == "DELETE" and evt.disp_status != "NEW",
                 step_order=orders.get(evt.step_name, evt.line_number),
             )
-            role = _role(
-                evt.disp_status, evt.disp_normal, kept=_kept_later(events, index)
-            )
             if role == "write":
                 lineage.writers.append(use)
-            elif role == "read":
+            else:
                 lineage.readers.append(use)
     _record_idcams_uses(job_id, job, datasets)
 
@@ -402,8 +409,12 @@ def _coded_status(dd: DDStatement | None, dd_name: str) -> str:
 
 
 def _kept_later(events: Sequence[DatasetEvent], index: int) -> bool:
-    """True when a DD after *index* in the job keeps or catalogs the dataset."""
-    return any(evt.disp_normal in _KEEPING_DISPOSITIONS for evt in events[index + 1 :])
+    """True when a DD after *index* on a compatible path keeps or catalogs the dataset."""
+    origin = events[index].path
+    return any(
+        evt.disp_normal in _KEEPING_DISPOSITIONS and _on_one_path(origin, evt.path)
+        for evt in events[index + 1 :]
+    )
 
 
 def _role(status: str, normal: str, *, kept: bool = False) -> str | None:
@@ -478,6 +489,83 @@ def _is_dummy(dd: DDStatement) -> bool:
     )
 
 
+def _dominates(prefix: _Path, path: _Path) -> bool:
+    """True when every execution reaching *path* also passed through *prefix*."""
+    return len(prefix) <= len(path) and path[: len(prefix)] == prefix
+
+
+def _closes_scratch(evt: DatasetEvent) -> bool:
+    """True when *evt* deletes the dataset by the end of its step."""
+    return evt.disp_normal == "DELETE" or (
+        evt.disp_status == "NEW" and not evt.disp_normal
+    )
+
+
+def _is_covered_by_scratch(open_paths: set[_Path], path: _Path) -> bool:
+    """True when every execution reaching *path* has an open scratch allocation."""
+    return any(_dominates(existing, path) for existing in open_paths)
+
+
+def _open_scratch_path(open_paths: set[_Path], path: _Path) -> None:
+    """Record *path* as having an open scratch allocation, collapsing complete
+    ``IF``/``ELSE`` sibling pairs into their enclosing path."""
+    if _is_covered_by_scratch(open_paths, path):
+        return
+    open_paths.difference_update(
+        {existing for existing in open_paths if _dominates(path, existing)}
+    )
+    current = path
+    while current:
+        prefix = current[:-1]
+        if_id, is_then = current[-1]
+        sibling = (*prefix, (if_id, not is_then))
+        if sibling not in open_paths:
+            break
+        open_paths.remove(sibling)
+        open_paths.difference_update(
+            {existing for existing in open_paths if _dominates(prefix, existing)}
+        )
+        current = prefix
+    open_paths.add(current)
+
+
+def _close_scratch_path(open_paths: set[_Path], path: _Path) -> None:
+    """Remove *path* from *open_paths*, splitting any dominating open path so
+    untouched sibling branches remain open."""
+    for existing in list(open_paths):
+        if _dominates(path, existing):
+            open_paths.remove(existing)
+        elif _dominates(existing, path):
+            open_paths.remove(existing)
+            for idx, (if_id, is_then) in enumerate(path[len(existing) :]):
+                open_paths.add((*path[: len(existing) + idx], (if_id, not is_then)))
+
+
+def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
+    """Indices in *events* that belong to a job-internal scratch lifecycle:
+    from a scratch ``NEW`` on, until a ``DELETE`` (or the end of the creating
+    step, when z/OS deletes the dataset there), respecting ``IF`` branches."""
+    indices: set[int] = set()
+    open_paths: set[_Path] = set()
+    for index, evt in enumerate(events):
+        if evt.disp_status == "NEW":
+            kept = _kept_later(events, index)
+            if _role("NEW", evt.disp_normal, kept=kept) is None:
+                indices.add(index)
+                if _closes_scratch(evt):
+                    _close_scratch_path(open_paths, evt.path)
+                else:
+                    _open_scratch_path(open_paths, evt.path)
+            else:
+                _close_scratch_path(open_paths, evt.path)
+        else:
+            if _is_covered_by_scratch(open_paths, evt.path):
+                indices.add(index)
+            if evt.disp_normal == "DELETE":
+                _close_scratch_path(open_paths, evt.path)
+    return indices
+
+
 def _scratch_event_keys(job: Job) -> set[tuple[str, str, int]]:
     """``(step, dd, line)`` of the lifecycle events :func:`scratch_dds`
     returns: from a scratch ``NEW`` on, until a ``DELETE`` (or the end of
@@ -486,17 +574,9 @@ def _scratch_event_keys(job: Job) -> set[tuple[str, str, int]]:
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
-        scratch = False
-        for index, evt in enumerate(events):
-            if evt.disp_status == "NEW":
-                kept = _kept_later(events, index)
-                scratch = _role("NEW", evt.disp_normal, kept=kept) is None
-            if scratch:
-                keys.add((evt.step_name, evt.dd_name, evt.line_number))
-            if evt.disp_normal == "DELETE" or (
-                evt.disp_status == "NEW" and not evt.disp_normal
-            ):
-                scratch = False
+        for index in _scratch_event_indices(events):
+            evt = events[index]
+            keys.add((evt.step_name, evt.dd_name, evt.line_number))
     return keys
 
 

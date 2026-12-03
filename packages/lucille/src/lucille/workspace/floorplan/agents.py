@@ -102,6 +102,18 @@ _TRUST_ENV = re.compile(
     r"|^GITHUB_COPILOT_PROMPT_MODE_(REPO_HOOKS|WORKSPACE_MCP|EXTENSIONS)$",
     re.IGNORECASE,
 )
+_SESSION_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,255}$")
+
+
+def validate_session(session: Any) -> str:
+    """Validate an agent session identifier before passing it to ``--resume``.
+
+    Rejects non-strings, values starting with ``-`` (which would be parsed as
+    CLI flags), and any whitespace or control characters.
+    """
+    if not isinstance(session, str) or not _SESSION_RE.fullmatch(session):
+        raise ValueError(f"invalid session id: {session!r}")
+    return session
 
 
 def find_program(name: str, repo: Path | None = None) -> str | None:
@@ -444,7 +456,7 @@ class ClaudeAgent(Agent):
             str(self.max_turns),
         ]
         if ask.session:
-            args += ["--resume", ask.session]
+            args.append(f"--resume={validate_session(ask.session)}")
         if self.model:
             args += ["--model", self.model]
         return args
@@ -600,7 +612,7 @@ class CopilotAgent(Agent):
             *(f"--deny-tool=read({path})" for path in secret_paths()),
         ]
         if ask.session:
-            args.append(f"--resume={ask.session}")
+            args.append(f"--resume={validate_session(ask.session)}")
         if self.model:
             args.append(f"--model={self.model}")
         return args

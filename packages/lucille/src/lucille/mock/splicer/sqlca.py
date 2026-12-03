@@ -288,15 +288,30 @@ def transform_data_division_exec(
                 " ".join(result[i].upper().split()) for i in range(index, end + 1)
             )
             nested_include = include_splice_end is not None
+            prev_len = len(result)
             index, splice_end = _handle_block(
                 result, index, end, block, reasons, copybook_paths, nested_include
             )
-            if splice_end is not None:
-                include_splice_end = splice_end
+            include_splice_end = _next_splice_end(
+                include_splice_end, splice_end, len(result) - prev_len
+            )
             continue
         index += 1
 
     return result, reasons
+
+
+def _next_splice_end(
+    current: int | None, returned: int | None, delta: int
+) -> int | None:
+    """Update the active `EXEC SQL INCLUDE` splice boundary after one block
+    transform: adopt a newly started splice, or shift the active boundary by
+    any line-count delta (e.g. `INCLUDE SQLCA` expanding inside a copybook)."""
+    if returned is not None:
+        return returned
+    if current is not None:
+        return current + delta
+    return None
 
 
 def _shared_line_problem(

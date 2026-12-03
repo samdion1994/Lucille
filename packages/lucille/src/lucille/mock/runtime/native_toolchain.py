@@ -1053,8 +1053,8 @@ def facts() -> NativeFacts:
 
 
 def _prepared(source_path: Path, extra_sources: Sequence[Path]) -> str:
-    """Prepare every source cobc compiles (`prepare_free_source`); the
-    program's own text."""
-    for extra in extra_sources:
-        prepare_free_source(extra)
-    return prepare_free_source(source_path)
+    """Prepare every source cobc compiles (`prepare_free_source`) and return
+    their combined text so `not_reserved_flags` inspects all compiled sources."""
+    texts = [prepare_free_source(source_path)]
+    texts.extend(prepare_free_source(extra) for extra in extra_sources)
+    return "\n".join(texts)

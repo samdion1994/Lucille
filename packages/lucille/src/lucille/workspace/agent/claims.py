@@ -133,7 +133,7 @@ def _canonicalize(claim: dict[str, Any], kind: str) -> dict[str, Any]:
     fallback never overwrites a key the claim already carries."""
     out = dict(claim)
     if kind in ("reachable", "unreachable"):
-        if out.get("object") and not out.get("file"):
+        if out.get("object") and not out.get("file") and out.get("subject"):
             # {subject: FILE, object: PARA}: the natural reading of "in file,
             # procedure S"; the canonical claim puts the procedure in subject.
             out = {**out, "file": out["subject"], "subject": out["object"]}

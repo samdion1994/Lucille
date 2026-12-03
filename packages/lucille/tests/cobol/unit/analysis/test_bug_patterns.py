@@ -901,3 +901,27 @@ def test_comp5_receiver_is_judged_by_native_capacity():
     found = _findings(_program(data, procedure), "truncation")
     # C2 (plain COMP, TRUNC(STD)) keeps its PICTURE; P5 holds 4 digits, F5 9.
     assert [f.symbol for f in found] == ["C2", "P5", "F5"]
+
+
+def test_truncation_skips_length_of_and_address_of_in_compute():
+    data = """\
+    WORKING-STORAGE SECTION.
+    01  WS-LEN       PIC 9(4).
+    01  WS-GRP.
+        05  WS-BIG   PIC 9(9).
+    01  WS-OTHER     PIC 9(9).
+    """
+    procedure = """\
+    COMPUTE WS-LEN = LENGTH OF WS-BIG + 1
+    COMPUTE WS-LEN = LENGTH OF WS-BIG OF WS-GRP + 1
+    COMPUTE WS-LEN = ADDRESS OF WS-BIG + 1
+    GOBACK.
+    """
+    assert _findings(_program(data, procedure), "truncation") == []
+
+    mixed = """\
+    COMPUTE WS-LEN = LENGTH OF WS-BIG + WS-OTHER
+    GOBACK.
+    """
+    found = _findings(_program(data, mixed), "truncation")
+    assert [f.symbol for f in found] == ["WS-LEN"]

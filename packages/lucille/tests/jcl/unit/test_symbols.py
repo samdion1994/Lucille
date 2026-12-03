@@ -629,7 +629,126 @@ class TestInstreamSymbolsAtTheDD:
         from lucille.jcl.explosion import explode_job
 
         job = explode_job(parse_jcl(self.SRC))
-        assert "PROD.OLD" in self._sysin(job).inline_data
+        assert self._sysin(job).inline_data.strip() == "DELETE PROD.OLD CLUSTER &L..X"
+
+    def test_explode_proc_uses_step_set_and_proc_params(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "// SET H=PROD\n"
+            "//P PROC ENV=DEV\n"
+            "//PS1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &H..&ENV..KSDS\n"
+            "/*\n"
+            "// PEND\n"
+            "//S1 EXEC P,ENV=QA\n"
+            "// SET H=TEST\n"
+            "//S2 EXEC P\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.PS1", "SYSIN").inline_data.strip() == "DELETE PROD.QA.KSDS"
+        assert _dd(job, "S2.PS1", "SYSIN").inline_data.strip() == "DELETE TEST.DEV.KSDS"
+
+    def test_explode_proc_params_without_job_set_statements(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=(HLQ)\n"
+            "//P PROC HLQ=PROD\n"
+            "//PS1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DEFINE CLUSTER (NAME(&HLQ..KSDS))\n"
+            "/*\n"
+            "// PEND\n"
+            "//S1 EXEC P,HLQ=STAGE\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert (
+            _dd(job, "S1.PS1", "SYSIN").inline_data.strip()
+            == "DEFINE CLUSTER (NAME(STAGE.KSDS))"
+        )
+
+    def test_explode_proc_local_reassigned_set(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//P PROC\n"
+            "// SET A=ONE\n"
+            "//PS1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &A..X\n"
+            "/*\n"
+            "// SET A=TWO\n"
+            "//PS2 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &A..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//S1 EXEC P\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.PS1", "SYSIN").inline_data.strip() == "DELETE ONE.X"
+        assert _dd(job, "S1.PS2", "SYSIN").inline_data.strip() == "DELETE TWO.X"
+
+    def test_explode_proc_future_set_not_visible_to_earlier_step(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//P PROC\n"
+            "//PS1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// SET L=LATE\n"
+            "//PS2 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//S1 EXEC P\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.PS1", "SYSIN").inline_data.strip() == "DELETE &L..X"
+        assert _dd(job, "S1.PS2", "SYSIN").inline_data.strip() == "DELETE LATE.X"
+
+    def test_explode_nested_proc_future_set_not_visible_to_inner_sysin(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//INNER PROC\n"
+            "//IN1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "//CALL1 EXEC INNER\n"
+            "// SET L=LATE\n"
+            "// PEND\n"
+            "//S1 EXEC OUTER\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.CALL1.IN1", "SYSIN").inline_data.strip() == "DELETE &L..X"
+
+    def test_explode_nested_proc_earlier_set_visible_to_inner_sysin(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//INNER PROC\n"
+            "//IN1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "// SET L=EARLY\n"
+            "//CALL1 EXEC INNER\n"
+            "// SET L=LATE\n"
+            "// PEND\n"
+            "//S1 EXEC OUTER\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.CALL1.IN1", "SYSIN").inline_data.strip() == "DELETE EARLY.X"
 
 
 _PROC = """//P PROC HLQ=PROD

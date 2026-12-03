@@ -1364,7 +1364,9 @@ paragraph-grouped path described above, unchanged. A real
   `_split_top_level` treats a comma between two digits as a decimal comma,
   not a separator, so `ROW 100,5, 125,62` and `( F = 1,25, G = 2 )` hold
   the values the program means (a separator comma is always followed by a
-  space in COBOL).
+  space in COBOL). `dsl.pictures.display_numeric_value` checks
+  `set(whole + fraction) != {"0"}` before keeping `-`, so negative zero with
+  a decimal point (`-0.00`) renders as `0.00` (or `0,00`), never `-0.00`.
 - **A READ of a `RECORD VARYING ... DEPENDING ON` file sets the length
   item** (issue #214): `_row_move_lines` appends `MOVE <length> TO <item>`
   to every READ row (`_record_length_move`, cached per file on

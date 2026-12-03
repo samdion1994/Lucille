@@ -615,7 +615,8 @@ class _StaticChecks:
         except SourceEncodingError as exc:
             out.problems.append(str(exc))
             return False
-        if decimal_point_is_comma(self.parse_result.ast):
+        is_decimal_comma = decimal_point_is_comma(self.parse_result.ast)
+        if is_decimal_comma:
             # #499: a period-decimal literal the user wrote is spliced as
             # written, where `2.00` is `2` and a sentence period.
             out.problems.extend(
@@ -650,7 +651,12 @@ class _StaticChecks:
         from lucille.mock.engine.csv_rows import resolve_csv_rows
 
         return self._stop(
-            resolve_csv_rows(suite, cut_path.parent, self.parse_result.ast)
+            resolve_csv_rows(
+                suite,
+                cut_path.parent,
+                self.parse_result.ast,
+                decimal_comma=is_decimal_comma,
+            )
         )
 
     # 4b. Paragraph-scoped refusals held back by steps 2-3: refuse each one

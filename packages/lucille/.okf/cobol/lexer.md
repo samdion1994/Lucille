@@ -95,7 +95,7 @@ Major groups:
 |-------|---------|
 | Literals | `STRING_LITERAL`, `NUMERIC_LITERAL`, `FIGURATIVE_CONSTANT`, `LEVEL_NUMBER` |
 | Identifiers | `IDENTIFIER` |
-| Division keywords | `IDENTIFICATION_DIVISION`, `ENVIRONMENT_DIVISION`, `DATA_DIVISION`, `PROCEDURE_DIVISION` |
+| Division keywords | `IDENTIFICATION_DIVISION`, `ENVIRONMENT_DIVISION`, `DATA_DIVISION`, `PROCEDURE_DIVISION` (`check_division_header` requires a word boundary after `DIVISION` — not alphanumeric, `-`, or `_` — so identifiers like `DATA DIVISION-FLAG` stay `IDENTIFIER`) |
 | Paragraph / section keywords | `PROGRAM_ID`, `AUTHOR`, `CONFIGURATION_SECTION`, `FILE_SECTION`, `WORKING_STORAGE_SECTION`, `LOCAL_STORAGE_SECTION`, `LINKAGE_SECTION`, … |
 | File description | `FD`, `SD` |
 | FILE-CONTROL | `ASSIGN_TO`, `ORGANIZATION`, `ACCESS`, `RECORD`, `KEY`, `ALTERNATE`, `DUPLICATES`, … |

@@ -217,6 +217,13 @@ def _is_cee_prefixed(name: str) -> bool:
     return name.upper().startswith("CEE")
 
 
+def _strip_embedded_literals(text: str | None) -> str | None:
+    """Replace embedded quoted literals with empty quotes so prose is not scanned."""
+    if not isinstance(text, str):
+        return None
+    return _EMBEDDED_LITERAL_RE.sub("''", text)
+
+
 def _collect_text_fields(stmt: CobolStatement) -> list[str]:
     """Collect all text fields from a statement that may contain FUNCTION refs.
 
@@ -236,6 +243,9 @@ def _collect_text_fields(stmt: CobolStatement) -> list[str]:
             return
         seen.add(text)
         fields.append(text)
+
+    def _add_unquoted(text: str | None) -> None:
+        _add(_strip_embedded_literals(text))
 
     # Base operands list present on every statement. Some parsers (STRING)
     # split `FUNCTION UPPER-CASE(X)` into a bare "FUNCTION" operand and the
@@ -260,12 +270,12 @@ def _collect_text_fields(stmt: CobolStatement) -> list[str]:
             # repeats the same operands, so stop here.
             for text in raw:
                 if isinstance(text, str):
-                    _add(text)
+                    _add_unquoted(text)
             return
         for attr in ("left_operand", "right_operand"):
             value = getattr(node, attr, None)
             if isinstance(value, str):
-                _add(value)
+                _add_unquoted(value)
         for child in getattr(node, "children", None) or []:
             _add_condition(child)
 
@@ -275,7 +285,7 @@ def _collect_text_fields(stmt: CobolStatement) -> list[str]:
             _add_condition(condition)
 
     # ComputeStatement.expression (stored as space-joined token values)
-    _add(getattr(stmt, "expression", None))
+    _add_unquoted(getattr(stmt, "expression", None))
 
     # MoveStatement.source (stored as concatenated token values, no spaces).
     # Skip it when it is already present in operands to avoid double-counting
@@ -297,8 +307,6 @@ def _collect_text_fields(stmt: CobolStatement) -> list[str]:
     # prose (its quotes are stripped, so the flag is the only tell); a literal
     # inside a condition's text keeps its quotes and is blanked out, so
     # ``WHEN A = 'FUNCTION LENGTH(B)'`` names no function.
-    def _add_unquoted(text: str) -> None:
-        _add(_EMBEDDED_LITERAL_RE.sub("''", text))
 
     for clause in getattr(stmt, ClauseAttr.WHEN_CLAUSES, None) or []:
         if isinstance(clause, dict):
