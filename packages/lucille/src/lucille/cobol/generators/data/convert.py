@@ -21,13 +21,12 @@ from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec
 from .decoding import RecordDecoder, RecordDecodingError
 from .encoding import (
-    RDW_SIZE,
     EncodingOptions,
     RecordEncodingError,
     encode_record,
     record_length,
 )
-from .masking import classify_fields, mask_record_dicts
+from .masking import classify_view_fields, mask_record_dicts
 
 
 class ConvertFormat(StrEnum):
@@ -191,11 +190,17 @@ def _read_record_rows(
                         message=msg,
                     )
                 )
+        for rec_err in rec.record_errors:
+            errors.append(
+                FieldConversionError(
+                    record_index=rec.index,
+                    field="(record)",
+                    message=rec_err,
+                )
+            )
         rows.append(row)
-        if rec.rdw is not None:
-            lengths.append(max(0, rec.length - RDW_SIZE))
-        elif decoder.varying is not None:
-            lengths.append(rec.length)
+        if rec.rdw is not None or decoder.varying is not None:
+            lengths.append(len(rec.raw))
         else:
             lengths.append(None)
     return rows, lengths, len(decoded.trailing)
@@ -370,11 +375,8 @@ def convert_bytes(
     effective_out = out_opts or decoder.options
     errors: list[FieldConversionError] = []
     caveats: list[str] = []
-    masked_cols = (
-        {specs[idx].column: cat.value for idx, cat in classify_fields(specs).items()}
-        if mask_pii
-        else {}
-    )
+    classified = classify_view_fields(chosen, decoder.views) if mask_pii else {}
+    masked_cols = {specs[idx].column: cat.value for idx, cat in classified.items()}
 
     try:
         rows, data_lengths, trailing = _read_input_rows(
@@ -394,7 +396,7 @@ def convert_bytes(
 
     masked_map: dict[str, str] = {}
     if mask_pii:
-        rows, masked_map = mask_record_dicts(specs, rows)
+        rows, masked_map = mask_record_dicts(specs, rows, classified=classified)
 
     if target_format is ConvertFormat.RECORD:
         out_bytes, written = _encode_rows(

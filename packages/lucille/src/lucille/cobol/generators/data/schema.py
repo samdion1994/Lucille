@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any
 
-from ..._storage import FLOAT_USAGES, SINGLE_FLOAT_USAGES
+from ..._storage import BINARY_NATIVE_USAGES, FLOAT_USAGES, SINGLE_FLOAT_USAGES
 from ...analysis.pii import classify_field
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec
@@ -60,6 +60,18 @@ def _avro_name(raw: str) -> str:
     return f"f_{cleaned}" if cleaned[0].isdigit() else cleaned
 
 
+def _json_int_bounds(spec: FieldSpec) -> tuple[int, int]:
+    scale = 10 ** (spec.scaling_positions if spec.scaling_positions > 0 else 0)
+    usage = (spec.usage or "").upper()
+    if usage in BINARY_NATIVE_USAGES and spec.storage_size > 0:
+        bits = spec.storage_size * 8
+        if spec.is_signed:
+            return (-(1 << (bits - 1)) * scale, ((1 << (bits - 1)) - 1) * scale)
+        return (0, ((1 << bits) - 1) * scale)
+    limit = (10**spec.integer_digits - 1) * scale
+    return (-limit if spec.is_signed else 0, limit)
+
+
 def _json_schema_property(pf: PlacedField) -> dict[str, Any]:
     spec = pf.spec
     prop: dict[str, Any] = {}
@@ -68,9 +80,9 @@ def _json_schema_property(pf: PlacedField) -> dict[str, Any]:
     elif spec.category is FieldCategory.NUMERIC:
         if spec.decimal_digits == 0:
             prop["type"] = "integer"
-            limit = 10**spec.integer_digits - 1
-            prop["maximum"] = limit
-            prop["minimum"] = -limit if spec.is_signed else 0
+            lo, hi = _json_int_bounds(spec)
+            prop["minimum"] = lo
+            prop["maximum"] = hi
         else:
             prop["type"] = "number"
             prop["multipleOf"] = float(f"1e-{spec.decimal_digits}")
@@ -277,11 +289,23 @@ def generate_schema_from_view(
         return _emit_protobuf(record_name, placed, record_size)
     if fmt is SchemaFormat.SQL:
         return _emit_sql(record_name, placed, record_size, table_name=table_name)
-    if fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA) and view.offset_ambiguous:
-        raise CopybookLayoutError(
-            f"Cannot emit fixed-offset {fmt.value} codec for variable-offset "
-            f"view {record_name} (contains OCCURS ... DEPENDING ON)"
+    if fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA):
+        if view.offset_ambiguous:
+            raise CopybookLayoutError(
+                f"Cannot emit fixed-offset {fmt.value} codec for variable-offset "
+                f"view {record_name} (contains OCCURS ... DEPENDING ON)"
+            )
+        sync_unmodelled = sorted(
+            {pf.spec.qualified_name for pf in placed if pf.spec.sync_unmodelled}
         )
+        if sync_unmodelled:
+            raise CopybookLayoutError(
+                f"Cannot emit fixed-offset {fmt.value} codec for {record_name}: "
+                "SYNCHRONIZED slack bytes in or next to a REDEFINES or an OCCURS "
+                "group are not modelled -- these items may sit at a higher offset "
+                "under a real compiler, shifting everything after them: "
+                f"{', '.join(sync_unmodelled)}"
+            )
     if fmt is SchemaFormat.PYTHON:
         return emit_python_record(
             record_name, placed, record_size, charset=charset, endian=endian

@@ -166,3 +166,36 @@ def test_pii_postal_zip_write_from_qualified_operands_and_lint_caveats() -> None
 
     lint_report = LintAnalyzer(rules=["pii-exposure"]).analyze(ast)
     assert any("MISSING-GRP" in c for c in lint_report.caveats)
+
+    # Unqualified ambiguous operand emits caveat instead of guessing;
+    # distinct group operands keep both qualified findings after lint deduplication.
+    ambig_prog = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PIIAMBIG.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  REC-A.
+           05  CUST-SSN            PIC X(11).
+       01  REC-B.
+           05  CUST-SSN            PIC X(11).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           DISPLAY CUST-SSN
+           DISPLAY REC-A REC-B
+           STOP RUN.
+"""
+    ambig_ast = parse_cobol(ambig_prog).ast
+    assert ambig_ast is not None
+    ambig_rep = PiiAnalyzer().analyze(ambig_ast)
+    assert any("Unqualified operand" in c for c in ambig_rep.caveats)
+    assert len(ambig_rep.exposures) == 2
+    assert {e.qualified_name for e in ambig_rep.exposures} == {
+        "REC-A.CUST-SSN",
+        "REC-B.CUST-SSN",
+    }
+    ambig_lint = LintAnalyzer(rules=["pii-exposure"]).analyze(ambig_ast)
+    assert len(ambig_lint.findings) == 2
+    assert {f.symbol for f in ambig_lint.findings} == {
+        "REC-A.CUST-SSN",
+        "REC-B.CUST-SSN",
+    }

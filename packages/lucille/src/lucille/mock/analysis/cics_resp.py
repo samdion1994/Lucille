@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from lucille.core.lines import split_source_lines
 from lucille.mock._source_edits import replace_columns
 from lucille.mock.analysis._cics_cvda import DFHVALUE_VALUES
 
@@ -278,7 +279,7 @@ def expand_dfhvalue_source(source: str) -> str:
     if "DFHVALUE" not in source.upper():
         return source
     out_lines: list[str] = []
-    for raw_line in source.splitlines(keepends=True):
+    for raw_line in split_source_lines(source, keepends=True):
         stripped = raw_line.rstrip("\r\n")
         ending = raw_line[len(stripped) :]
         if (

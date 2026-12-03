@@ -345,6 +345,7 @@ def test_convert_jsonl_csv_errors_and_strict_cli(tmp_path: Path) -> None:
         ]
     )
     assert rc == 1
+    assert not out_file.exists()
     assert json.loads(rep_file.read_text(encoding="utf-8"))["trailing_bytes"] == 3
 
 
@@ -621,3 +622,52 @@ def test_convert_alias_masking_jsonl_u2028_redacted_errors_and_rdw() -> None:
         ),
     )
     assert short_out == rdw_short
+
+    # Short RDW record followed by newline separator must preserve 4-byte body (len(rec.raw)).
+    sep_opts = EncodingOptions(
+        charset=Charset.ASCII,
+        record_format=RecordFormat.AUTO,
+        record_separator=b"\n",
+    )
+    sep_out, _ = convert_bytes(
+        var_dec,
+        rdw_short + b"\n",
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.RECORD,
+        in_opts=sep_opts,
+        out_opts=sep_opts,
+    )
+    assert sep_out == rdw_short + b"\n"
+
+    # Extra RDW body bytes beyond layout must propagate rec.record_errors.
+    rdw_over = b"\x00\x10\x00\x00ABCD123456XX"  # RDW len=16 -> 12 body bytes (>10)
+    _, over_rep = convert_bytes(
+        var_dec,
+        rdw_over,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.JSON,
+        in_opts=EncodingOptions(charset=Charset.ASCII, record_format=RecordFormat.AUTO),
+    )
+    assert not over_rep.ok
+    assert any(err.field == "(record)" for err in over_rep.errors)
+
+    # Masking & redaction must propagate across REDEFINES byte spans.
+    redef_cpy = """\
+       01  REDEF-REC.
+           05  CUST-SSN            PIC X(11).
+           05  RAW-VIEW REDEFINES CUST-SSN PIC X(11).
+    """
+    redef_dec = RecordDecoder.from_copybook_source(
+        redef_cpy, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    redef_json, redef_rep = convert_bytes(
+        redef_dec,
+        b"123-45-6789",
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.JSON,
+        view="RAW-VIEW",
+        mask_pii=True,
+    )
+    assert redef_rep.ok
+    assert b"123-45-6789" not in redef_json
+    assert "RAW-VIEW" in redef_rep.masked_fields

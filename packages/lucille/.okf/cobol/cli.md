@@ -78,7 +78,7 @@ plus a `_cmd_<name>()` in one module of `cli/commands/`:
 | Module | Subcommands |
 |---|---|
 | `commands/source.py` | `parse` (and its AST `path` resolution), `batch`, `tokenize`, `preprocess`, `expand` |
-| `commands/data.py` | `gen-data`, `decode`, `compare`, `gen-fixtures` |
+| `commands/data.py` | `gen-data` (`--mask`), `decode` (`--redact`, REDEFINES-aware), `compare`, `gen-fixtures` (`--emit-test` / `--format cut`, resolving `PROGRAM` relative to `-o`), `gen-schema`, `convert` (`--strict` gates output write before exit 1 while still writing `--report`) |
 | `commands/analyze.py` | the single-file analyzers: the `ANALYZERS` table (flag set **A**) plus `unused-variables`, `program-flow`, `redundancy`, `business-rules`, `le-info` |
 | `commands/lint.py` | `lint` (single/many files, baselines, GitHub/SARIF/summary output) |
 | `commands/lineage.py` | `lineage`, `field-impact`, `widen-check`, `reach` |

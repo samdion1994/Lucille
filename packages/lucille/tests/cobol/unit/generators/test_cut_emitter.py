@@ -219,7 +219,11 @@ def test_emit_cut_suite_covers_call_sql_cics_accept_and_expectations() -> None:
     assert "*> STUB EXPECT WS-TOTAL -- computed in CALC" in cut
 
 
-def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs() -> None:
+def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs(
+    tmp_path: Path,
+) -> None:
+    import os
+
     from lucille.cobol.analysis.boundary_inventory import BoundaryRef
     from lucille.cobol.generators.data.bundle import (
         BoundaryFixture,
@@ -228,7 +232,6 @@ def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs() -> None:
         Scenario,
     )
     from lucille.cobol.layout.fields import FieldCategory, FieldSpec
-    from lucille.mock.dsl.parser import parse_cut
 
     def _fspec(
         name: str,
@@ -273,16 +276,16 @@ def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs() -> None:
         BoundaryFixture(
             ref=BoundaryRef(category="CALL", key="taxCalc", paragraph="MAIN", line=30),
             direction="OUT",
-            layout=[],
-            sequence=[],
+            layout=[_fspec("RETURN-CODE", parent="CALL@30", cat=FieldCategory.NUMERIC)],
+            sequence=[{"CALL@30_RETURN-CODE": "0"}],
         ),
         BoundaryFixture(
             ref=BoundaryRef(
                 category="DYNCALL", key="WS-PGM", paragraph="MAIN", line=40
             ),
             direction="OUT",
-            layout=[],
-            sequence=[],
+            layout=[_fspec("RETURN-CODE", parent="CALL@40", cat=FieldCategory.NUMERIC)],
+            sequence=[{"CALL@40_RETURN-CODE": "4"}],
         ),
     ]
     bundle = FixtureBundle(
@@ -308,12 +311,29 @@ def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs() -> None:
     assert "( AMT OF REC-A(1) = 42 )" in cut
     assert "( AMT OF REC-B = 99, SQLCODE = -1 )" in cut
     assert 'MOCK CALL "taxCalc"' in cut
+    assert "MOVE 0 TO RETURN-CODE\n" in cut
+    assert "RETURN-CODE OF CALL@" not in cut
     assert 'VERIFY CALL "taxCalc" WAS CALLED 1 TIMES' in cut
     assert "MOCK CALL WS-PGM" in cut
     assert "VERIFY CALL WS-PGM WAS CALLED 1 TIMES" in cut
     assert "MOCK WRITE OUTREC" in cut
     assert "VERIFY WRITE OUTREC WAS CALLED 1 TIMES" in cut
 
-    parsed = parse_cut(cut)
-    assert parsed.program_path == "EDGE.cbl"
-    assert len(parsed.test_cases) == 1
+    src_file = tmp_path / "src" / "EDGE.cbl"
+    src_file.parent.mkdir()
+    src_file.write_text("", encoding="utf-8")
+    out_cut = tmp_path / "tests" / "EDGE.cut"
+    abs_cut = emit_cut_suite(
+        bundle, program_path=str(src_file), output_path=str(out_cut)
+    )
+    assert f'PROGRAM "{src_file}"' in abs_cut
+
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(tmp_path)
+        rel_cut = emit_cut_suite(
+            bundle, program_path="src/EDGE.cbl", output_path="tests/EDGE.cut"
+        )
+    finally:
+        os.chdir(old_cwd)
+    assert 'PROGRAM "../src/EDGE.cbl"' in rel_cut

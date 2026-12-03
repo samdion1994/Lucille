@@ -293,3 +293,9 @@ def test_dfhvalue_in_value_clause_and_omitted_detail_type_and_section_generate(
     assert rchecked.ok, rchecked.problems
     inst = build_instrumented(rchecked, BuildOptions())
     assert "PERFORM PREP-DETAIL" in "\n".join(inst.source())
+
+    # Literal containing U+2028 must not split the scanner and expand DFHVALUE inside quotes.
+    from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
+
+    lit_src = "           DISPLAY 'A\u2028DFHVALUE(OPEN)'\n"
+    assert expand_dfhvalue_source(lit_src) == lit_src

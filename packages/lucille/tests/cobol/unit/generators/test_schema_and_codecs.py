@@ -300,3 +300,61 @@ def test_python_and_java_codecs_edge_cases_and_odo_rejection(tmp_path: Path) -> 
     for fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA):
         with pytest.raises(CopybookLayoutError, match="OCCURS.*DEPENDING ON"):
             generate_schema_from_source(odo_cpy, fmt=fmt)
+
+    # JSON Schema uses native storage bounds for COMP-5.
+    edge_js = json.loads(
+        generate_schema_from_source(edge_cpy, fmt=SchemaFormat.JSON_SCHEMA)
+    )
+    assert edge_js["properties"]["U-COMP5"]["maximum"] == (1 << 32) - 1
+
+    # Record named DECIMAL must not shadow decimal.Decimal; UTF-16 supplementary char
+    # in NATIONAL JUSTIFIED RIGHT must not split surrogate pair.
+    shadow_cpy = """\
+       01  DECIMAL.
+           05  AMT                 PIC 9V9.
+           05  EMOJI               PIC N(4) USAGE NATIONAL JUSTIFIED RIGHT.
+    """
+    shadow_py = generate_schema_from_source(shadow_cpy, fmt=SchemaFormat.PYTHON)
+    ns_s: dict[str, Any] = {}
+    exec(compile(shadow_py, "<shadow>", "exec"), ns_s)  # noqa: S102
+    dec_cls = ns_s["Decimal"]
+    inst = dec_cls(amt=Decimal("1.2"), emoji="\U0001f600")
+    roundtrip = dec_cls.decode(inst.encode())
+    assert roundtrip.amt == Decimal("1.2")
+    assert isinstance(roundtrip.amt, Decimal)
+    assert roundtrip.emoji == "\U0001f600"
+
+    # Record named BYTE-ORDER with scaled 8-byte binary and tab-bearing text compiles
+    # and uses java.math.BigInteger without colliding with java.nio.ByteOrder.
+    java_edge_cpy = """\
+       01  BYTE-ORDER.
+           05  SCALED-BIG          PIC S9(18)P COMP-5.
+           05  RAW-TXT             PIC X(2).
+    """
+    bo_java = generate_schema_from_source(
+        java_edge_cpy, fmt=SchemaFormat.JAVA, charset=Charset.ASCII
+    )
+    assert "public record ByteOrder(" in bo_java
+    assert "java.math.BigInteger scaledBig" in bo_java
+    assert "stripSpacePadding" in bo_java
+    if shutil.which("javac"):
+        bo_file = tmp_path / "ByteOrder.java"
+        bo_file.write_text(bo_java, encoding="utf-8")
+        proc_bo = subprocess.run(
+            ["javac", str(bo_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc_bo.returncode == 0, proc_bo.stderr
+
+    # Unmodelled SYNCHRONIZED slack inside fixed OCCURS must be refused for codecs.
+    sync_cpy = """\
+       01  SYNC-REC.
+           05  GRP OCCURS 2 TIMES.
+               10  FLAG            PIC X.
+               10  NUM             PIC S9(9) COMP SYNC.
+    """
+    for fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA):
+        with pytest.raises(CopybookLayoutError, match="SYNCHRONIZED"):
+            generate_schema_from_source(sync_cpy, fmt=fmt)

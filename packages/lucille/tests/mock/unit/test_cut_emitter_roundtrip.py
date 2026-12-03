@@ -73,3 +73,35 @@ def test_emitted_cut_parses_cleanly_in_mock_dsl(tmp_path: Path) -> None:
         for tc in suite.test_cases
         for mock in tc.mocks
     )
+
+
+def test_parse_cut_accepts_qualified_subscripted_rows_and_dyncall() -> None:
+    cut = """\
+TESTSUITE "EDGE"
+PROGRAM "../src/EDGE.cbl"
+
+TESTCASE "edge case"
+    MOCK READ INFILE ROWS
+        ( AMT OF REC-A(1) = 42 )
+    END-MOCK
+    MOCK SQL "SELECT X" ROWS
+        ( AMT OF REC-B = 99, SQLCODE = -1 )
+    END-MOCK
+    MOCK CALL "taxCalc"
+        MOVE 0 TO RETURN-CODE
+    END-MOCK
+    MOCK CALL WS-PGM
+        CONTINUE
+    END-MOCK
+    MOCK WRITE OUTREC
+        CONTINUE
+    END-MOCK
+    PERFORM MAIN
+    VERIFY CALL "taxCalc" WAS CALLED 1 TIMES
+    VERIFY CALL WS-PGM WAS CALLED 1 TIMES
+    VERIFY WRITE OUTREC WAS CALLED 1 TIMES
+"""
+    parsed = parse_cut(cut)
+    assert parsed.program_path == "../src/EDGE.cbl"
+    assert len(parsed.test_cases) == 1
+    assert len(parsed.test_cases[0].mocks) == 5

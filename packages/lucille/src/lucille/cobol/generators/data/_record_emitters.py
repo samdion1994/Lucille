@@ -184,8 +184,20 @@ def _py_type(spec: FieldSpec) -> str:
     if kind in ("float32", "float64"):
         return "float"
     if kind in ("comp3", "binary", "zoned"):
-        return "Decimal" if spec.decimal_digits > 0 else "int"
+        return "_Decimal" if spec.decimal_digits > 0 else "int"
     return "str"
+
+
+def _java_binary_type(length: int, is_signed: bool, scaling: int) -> str:
+    bits = length * 8
+    scale = 10**scaling
+    lo = (-(1 << (bits - 1)) if is_signed else 0) * scale
+    hi = (((1 << (bits - 1)) - 1) if is_signed else ((1 << bits) - 1)) * scale
+    if lo >= -(1 << 31) and hi <= (1 << 31) - 1:
+        return "int"
+    if lo >= -(1 << 63) and hi <= (1 << 63) - 1:
+        return "long"
+    return "java.math.BigInteger"
 
 
 def _java_type(pf: PlacedField) -> str:
@@ -197,23 +209,15 @@ def _java_type(pf: PlacedField) -> str:
         return "double"
     if kind in ("comp3", "binary", "zoned"):
         if spec.decimal_digits > 0:
-            return "BigDecimal"
+            return "java.math.BigDecimal"
         if kind == "binary":
-            if pf.length <= 2 and spec.is_signed:
-                return "int"
-            if pf.length <= 2:
-                return "int"
-            if pf.length <= 4 and spec.is_signed:
-                return "int"
-            if pf.length <= 4:
-                return "long"
-            return "long" if spec.is_signed else "BigInteger"
+            return _java_binary_type(pf.length, spec.is_signed, _trailing_p(spec))
         total_int = spec.integer_digits + _trailing_p(spec)
         if total_int <= 9:
             return "int"
         if total_int <= 18:
             return "long"
-        return "BigInteger"
+        return "java.math.BigInteger"
     return "String"
 
 
@@ -231,21 +235,21 @@ _PYTHON_CODEC_HELPERS = """\
 _EBCDIC = CHARSET == "cp037"
 
 
-def _from_stored_int(num: int, decimals: int, scaling: int = 0) -> int | Decimal:
+def _from_stored_int(num: int, decimals: int, scaling: int = 0) -> int | _Decimal:
     if scaling > 0:
         num *= 10 ** scaling
     if decimals == 0:
         return num
     neg = num < 0
     digits = str(abs(num)).zfill(decimals + 1)
-    return Decimal(f"{'-' if neg else ''}{digits[:-decimals]}.{digits[-decimals:]}")
+    return _Decimal(f"{'-' if neg else ''}{digits[:-decimals]}.{digits[-decimals:]}")
 
 
-def _to_stored_int(value: int | Decimal, decimals: int, scaling: int = 0) -> int:
+def _to_stored_int(value: int | _Decimal, decimals: int, scaling: int = 0) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         scaled = value * (10 ** decimals)
     else:
-        d = Decimal(value)
+        d = _Decimal(value)
         t = d.as_tuple()
         if not isinstance(t.exponent, int):
             raise ValueError(f"Non-finite decimal value: {value}")
@@ -279,13 +283,22 @@ def _decode_national(buf: bytes, justified: bool = False) -> str:
 
 
 def _encode_national(value: str, width: int, justified: bool = False) -> bytes:
-    chars = width // 2
-    text = value[-chars:] if (justified and len(value) > chars) else value[:chars]
-    padded = text.rjust(chars, " ") if justified else text.ljust(chars, " ")
-    return padded.encode("utf-16-be")[:width]
+    chunks: list[bytes] = []
+    used = 0
+    for ch in (reversed(value) if justified else value):
+        encoded = ch.encode("utf-16-be")
+        if used + len(encoded) > width:
+            break
+        chunks.append(encoded)
+        used += len(encoded)
+    if justified:
+        chunks.reverse()
+    body = b"".join(chunks)
+    pad = b"\\x00\\x20" * ((width - len(body)) // 2)
+    return (pad + body) if justified else (body + pad)
 
 
-def _decode_comp3(buf: bytes, decimals: int, scaling: int = 0) -> int | Decimal:
+def _decode_comp3(buf: bytes, decimals: int, scaling: int = 0) -> int | _Decimal:
     digits: list[str] = []
     for byte in buf[:-1]:
         digits.append(str((byte >> 4) & 0x0F))
@@ -300,7 +313,7 @@ def _decode_comp3(buf: bytes, decimals: int, scaling: int = 0) -> int | Decimal:
 
 
 def _encode_comp3(
-    value: int | Decimal,
+    value: int | _Decimal,
     width: int,
     decimals: int,
     signed: bool,
@@ -320,13 +333,13 @@ def _encode_comp3(
 
 def _decode_binary(
     buf: bytes, decimals: int, signed: bool, order: str, scaling: int = 0
-) -> int | Decimal:
+) -> int | _Decimal:
     num = int.from_bytes(buf, order, signed=signed)
     return _from_stored_int(num, decimals, scaling)
 
 
 def _encode_binary(
-    value: int | Decimal,
+    value: int | _Decimal,
     width: int,
     decimals: int,
     signed: bool,
@@ -358,7 +371,7 @@ def _decode_zoned(
     sign_leading: bool = False,
     blank_when_zero: bool = False,
     scaling: int = 0,
-) -> int | Decimal:
+) -> int | _Decimal:
     pad = 0x40 if _EBCDIC else 0x20
     if blank_when_zero and all(b == pad for b in buf):
         return _from_stored_int(0, decimals, scaling)
@@ -383,7 +396,7 @@ def _decode_zoned(
 
 
 def _encode_zoned(
-    value: int | Decimal,
+    value: int | _Decimal,
     width: int,
     decimals: int,
     signed: bool,
@@ -413,11 +426,11 @@ def _encode_zoned(
 
 
 def _decode_float(buf: bytes, fmt: str) -> float:
-    return float(struct.unpack(fmt, buf)[0])
+    return float(_struct.unpack(fmt, buf)[0])
 
 
 def _encode_float(value: float, fmt: str) -> bytes:
-    return struct.pack(fmt, float(value))
+    return _struct.pack(fmt, float(value))
 """
 
 
@@ -493,16 +506,16 @@ def emit_python_record(
         "",
         "from __future__ import annotations",
         "",
-        "import struct",
-        "from dataclasses import dataclass",
-        "from decimal import Decimal",
+        "import struct as _struct",
+        "from dataclasses import dataclass as _dataclass",
+        "from decimal import Decimal as _Decimal",
         "",
         f"RECORD_LENGTH = {record_size}",
         f'CHARSET = "{py_charset}"',
         "",
         _PYTHON_CODEC_HELPERS,
         "",
-        "@dataclass",
+        "@_dataclass",
         f"class {cls_name}:",
         f'    """Typed representation of COBOL record ``{record_name}``."""',
         "",
@@ -539,8 +552,8 @@ def emit_python_record(
 
 
 def _java_bigint_cast(expr: str, jtype: str, decimals: int) -> str:
-    if jtype == "BigDecimal":
-        return f"new BigDecimal({expr}, {decimals})"
+    if jtype == "java.math.BigDecimal":
+        return f"new java.math.BigDecimal({expr}, {decimals})"
     if jtype == "int":
         return f"({expr}).intValueExact()"
     if jtype == "long":
@@ -549,11 +562,11 @@ def _java_bigint_cast(expr: str, jtype: str, decimals: int) -> str:
 
 
 def _java_to_bigint(ident: str, jtype: str, decimals: int) -> str:
-    if jtype == "BigDecimal":
+    if jtype == "java.math.BigDecimal":
         return f"this.{ident}.movePointRight({decimals}).toBigInteger()"
-    if jtype == "BigInteger":
+    if jtype == "java.math.BigInteger":
         return f"this.{ident}"
-    return f"BigInteger.valueOf(this.{ident})"
+    return f"java.math.BigInteger.valueOf(this.{ident})"
 
 
 def _java_decode_expr(pf: PlacedField, byteorder: str) -> str:
@@ -564,7 +577,11 @@ def _java_decode_expr(pf: PlacedField, byteorder: str) -> str:
     little = byteorder == "little" and (s.usage or "").upper() in (
         BINARY_NATIVE_USAGES | FLOAT_USAGES
     )
-    order_lit = "ByteOrder.LITTLE_ENDIAN" if little else "ByteOrder.BIG_ENDIAN"
+    order_lit = (
+        "java.nio.ByteOrder.LITTLE_ENDIAN"
+        if little
+        else "java.nio.ByteOrder.BIG_ENDIAN"
+    )
     if kind == "comp3":
         raw_expr = f"decodeComp3BigInt(data, {pf.offset}, {pf.length}, {scale_p})"
         return _java_bigint_cast(raw_expr, jtype, s.decimal_digits)
@@ -575,9 +592,9 @@ def _java_decode_expr(pf: PlacedField, byteorder: str) -> str:
         )
         return _java_bigint_cast(raw_expr, jtype, s.decimal_digits)
     if kind == "float32":
-        return f"ByteBuffer.wrap(data, {pf.offset}, {pf.length}).order({order_lit}).getFloat()"
+        return f"java.nio.ByteBuffer.wrap(data, {pf.offset}, {pf.length}).order({order_lit}).getFloat()"
     if kind == "float64":
-        return f"ByteBuffer.wrap(data, {pf.offset}, {pf.length}).order({order_lit}).getDouble()"
+        return f"java.nio.ByteBuffer.wrap(data, {pf.offset}, {pf.length}).order({order_lit}).getDouble()"
     if kind == "zoned":
         sep, lead = _sign_flags(s)
         raw_expr = (
@@ -599,7 +616,11 @@ def _java_encode_stmt(pf: PlacedField, ident: str, byteorder: str) -> str:
     little = byteorder == "little" and (s.usage or "").upper() in (
         BINARY_NATIVE_USAGES | FLOAT_USAGES
     )
-    order_lit = "ByteOrder.LITTLE_ENDIAN" if little else "ByteOrder.BIG_ENDIAN"
+    order_lit = (
+        "java.nio.ByteOrder.LITTLE_ENDIAN"
+        if little
+        else "java.nio.ByteOrder.BIG_ENDIAN"
+    )
     if kind == "comp3":
         bi = _java_to_bigint(ident, jtype, s.decimal_digits)
         return f"        encodeComp3(buf, {pf.offset}, {pf.length}, {bi}, {str(s.is_signed).lower()}, {scale_p});"
@@ -607,9 +628,9 @@ def _java_encode_stmt(pf: PlacedField, ident: str, byteorder: str) -> str:
         bi = _java_to_bigint(ident, jtype, s.decimal_digits)
         return f"        encodeBinary(buf, {pf.offset}, {pf.length}, {bi}, {str(little).lower()}, {scale_p});"
     if kind == "float32":
-        return f"        ByteBuffer.wrap(buf, {pf.offset}, {pf.length}).order({order_lit}).putFloat(this.{ident});"
+        return f"        java.nio.ByteBuffer.wrap(buf, {pf.offset}, {pf.length}).order({order_lit}).putFloat(this.{ident});"
     if kind == "float64":
-        return f"        ByteBuffer.wrap(buf, {pf.offset}, {pf.length}).order({order_lit}).putDouble(this.{ident});"
+        return f"        java.nio.ByteBuffer.wrap(buf, {pf.offset}, {pf.length}).order({order_lit}).putDouble(this.{ident});"
     if kind == "zoned":
         sep, lead = _sign_flags(s)
         bi = _java_to_bigint(ident, jtype, s.decimal_digits)
@@ -626,23 +647,38 @@ def _java_encode_stmt(pf: PlacedField, ident: str, byteorder: str) -> str:
 _JAVA_CODEC_HELPERS = """\
     private static final boolean IS_EBCDIC = "IBM037".equals(CHARSET.name());
 
-    private static BigInteger applyTrailingPDecode(BigInteger value, int scalingP) {
-        return scalingP > 0 ? value.multiply(BigInteger.TEN.pow(scalingP)) : value;
+    private static java.math.BigInteger applyTrailingPDecode(java.math.BigInteger value, int scalingP) {
+        return scalingP > 0 ? value.multiply(java.math.BigInteger.TEN.pow(scalingP)) : value;
     }
 
-    private static BigInteger applyTrailingPEncode(BigInteger value, int scalingP) {
-        return scalingP > 0 ? value.divide(BigInteger.TEN.pow(scalingP)) : value;
+    private static java.math.BigInteger applyTrailingPEncode(java.math.BigInteger value, int scalingP) {
+        return scalingP > 0 ? value.divide(java.math.BigInteger.TEN.pow(scalingP)) : value;
+    }
+
+    private static String stripSpacePadding(String s, boolean leading) {
+        if (leading) {
+            int i = 0;
+            while (i < s.length() && s.charAt(i) == ' ') {
+                i++;
+            }
+            return s.substring(i);
+        }
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == ' ') {
+            end--;
+        }
+        return s.substring(0, end);
     }
 
     private static String decodeText(byte[] data, int offset, int length, boolean justified) {
         String s = new String(data, offset, length, CHARSET);
-        return justified ? s.stripLeading() : s.stripTrailing();
+        return stripSpacePadding(s, justified);
     }
 
     private static void encodeText(byte[] buf, int offset, int length, String value, boolean justified) {
         byte[] src = (value == null ? "" : value).getBytes(CHARSET);
         byte pad = (byte) (IS_EBCDIC ? 0x40 : 0x20);
-        Arrays.fill(buf, offset, offset + length, pad);
+        java.util.Arrays.fill(buf, offset, offset + length, pad);
         if (src.length >= length) {
             int srcPos = justified ? (src.length - length) : 0;
             System.arraycopy(src, srcPos, buf, offset, length);
@@ -653,24 +689,49 @@ _JAVA_CODEC_HELPERS = """\
     }
 
     private static String decodeNational(byte[] data, int offset, int length, boolean justified) {
-        String s = new String(data, offset, length, StandardCharsets.UTF_16BE);
-        return justified ? s.stripLeading() : s.stripTrailing();
+        String s = new String(data, offset, length, java.nio.charset.StandardCharsets.UTF_16BE);
+        return stripSpacePadding(s, justified);
     }
 
     private static void encodeNational(byte[] buf, int offset, int length, String value, boolean justified) {
-        int chars = length / 2;
+        int units = length / 2;
         String text = value == null ? "" : value;
-        if (text.length() > chars) {
-            text = justified ? text.substring(text.length() - chars) : text.substring(0, chars);
-        } else if (text.length() < chars) {
-            String spaces = " ".repeat(chars - text.length());
+        if (text.length() > units) {
+            if (justified) {
+                int idx = text.length();
+                int kept = 0;
+                while (idx > 0) {
+                    int cp = text.codePointBefore(idx);
+                    int w = Character.charCount(cp);
+                    if (kept + w > units) {
+                        break;
+                    }
+                    kept += w;
+                    idx -= w;
+                }
+                text = text.substring(idx);
+            } else {
+                int idx = 0;
+                while (idx < text.length()) {
+                    int cp = text.codePointAt(idx);
+                    int w = Character.charCount(cp);
+                    if (idx + w > units) {
+                        break;
+                    }
+                    idx += w;
+                }
+                text = text.substring(0, idx);
+            }
+        }
+        if (text.length() < units) {
+            String spaces = " ".repeat(units - text.length());
             text = justified ? (spaces + text) : (text + spaces);
         }
-        byte[] src = text.getBytes(StandardCharsets.UTF_16BE);
+        byte[] src = text.getBytes(java.nio.charset.StandardCharsets.UTF_16BE);
         System.arraycopy(src, 0, buf, offset, Math.min(src.length, length));
     }
 
-    private static BigInteger decodeComp3BigInt(byte[] data, int offset, int length, int scalingP) {
+    private static java.math.BigInteger decodeComp3BigInt(byte[] data, int offset, int length, int scalingP) {
         StringBuilder sb = new StringBuilder(length * 2);
         boolean neg = false;
         for (int i = 0; i < length; i++) {
@@ -683,15 +744,15 @@ _JAVA_CODEC_HELPERS = """\
                 neg = true;
             }
         }
-        BigInteger val = new BigInteger(sb.length() == 0 ? "0" : sb.toString());
+        java.math.BigInteger val = new java.math.BigInteger(sb.length() == 0 ? "0" : sb.toString());
         if (neg) {
             val = val.negate();
         }
         return applyTrailingPDecode(val, scalingP);
     }
 
-    private static void encodeComp3(byte[] buf, int offset, int length, BigInteger value, boolean signed, int scalingP) {
-        BigInteger scaled = applyTrailingPEncode(value, scalingP);
+    private static void encodeComp3(byte[] buf, int offset, int length, java.math.BigInteger value, boolean signed, int scalingP) {
+        java.math.BigInteger scaled = applyTrailingPEncode(value, scalingP);
         boolean neg = scaled.signum() < 0;
         String raw = scaled.abs().toString();
         int totalDigits = length * 2 - 1;
@@ -708,25 +769,25 @@ _JAVA_CODEC_HELPERS = """\
         buf[offset + length - 1] = (byte) ((last << 4) | signNibble);
     }
 
-    private static BigInteger decodeBinaryBigInt(
+    private static java.math.BigInteger decodeBinaryBigInt(
         byte[] data, int offset, int length, boolean signed, boolean littleEndian, int scalingP
     ) {
         byte[] slice = new byte[length];
         for (int i = 0; i < length; i++) {
             slice[i] = littleEndian ? data[offset + length - 1 - i] : data[offset + i];
         }
-        BigInteger val = signed ? new BigInteger(slice) : new BigInteger(1, slice);
+        java.math.BigInteger val = signed ? new java.math.BigInteger(slice) : new java.math.BigInteger(1, slice);
         return applyTrailingPDecode(val, scalingP);
     }
 
     private static void encodeBinary(
-        byte[] buf, int offset, int length, BigInteger value, boolean littleEndian, int scalingP
+        byte[] buf, int offset, int length, java.math.BigInteger value, boolean littleEndian, int scalingP
     ) {
-        BigInteger scaled = applyTrailingPEncode(value, scalingP);
+        java.math.BigInteger scaled = applyTrailingPEncode(value, scalingP);
         byte[] raw = scaled.toByteArray();
         byte fill = (byte) (scaled.signum() < 0 ? 0xFF : 0x00);
         byte[] big = new byte[length];
-        Arrays.fill(big, fill);
+        java.util.Arrays.fill(big, fill);
         int copyLen = Math.min(raw.length, length);
         System.arraycopy(raw, raw.length - copyLen, big, length - copyLen, copyLen);
         for (int i = 0; i < length; i++) {
@@ -734,7 +795,7 @@ _JAVA_CODEC_HELPERS = """\
         }
     }
 
-    private static BigInteger decodeZonedBigInt(
+    private static java.math.BigInteger decodeZonedBigInt(
         byte[] data, int offset, int length, boolean signed,
         boolean signSeparate, boolean signLeading, boolean blankWhenZero, int scalingP
     ) {
@@ -747,19 +808,19 @@ _JAVA_CODEC_HELPERS = """\
             }
         }
         if (blankWhenZero && allPad) {
-            return BigInteger.ZERO;
+            return java.math.BigInteger.ZERO;
         }
         if (!signed) {
             String t = new String(data, offset, length, CHARSET).trim();
-            return applyTrailingPDecode(new BigInteger(t.isEmpty() ? "0" : t), scalingP);
+            return applyTrailingPDecode(new java.math.BigInteger(t.isEmpty() ? "0" : t), scalingP);
         }
         if (signSeparate) {
             String t = new String(data, offset, length, CHARSET).trim();
             if (signLeading) {
-                return applyTrailingPDecode(new BigInteger(t), scalingP);
+                return applyTrailingPDecode(new java.math.BigInteger(t), scalingP);
             }
             char signCh = t.charAt(t.length() - 1);
-            BigInteger v = new BigInteger(t.substring(0, t.length() - 1));
+            java.math.BigInteger v = new java.math.BigInteger(t.substring(0, t.length() - 1));
             return applyTrailingPDecode(signCh == '-' ? v.negate() : v, scalingP);
         }
         int signIdx = signLeading ? offset : (offset + length - 1);
@@ -773,18 +834,18 @@ _JAVA_CODEC_HELPERS = """\
         String digits = signLeading
             ? (signDigit + new String(data, offset + 1, length - 1, CHARSET))
             : (new String(data, offset, length - 1, CHARSET) + signDigit);
-        BigInteger val = new BigInteger(digits.trim());
+        java.math.BigInteger val = new java.math.BigInteger(digits.trim());
         return applyTrailingPDecode(neg ? val.negate() : val, scalingP);
     }
 
     private static void encodeZoned(
-        byte[] buf, int offset, int length, BigInteger value, boolean signed,
+        byte[] buf, int offset, int length, java.math.BigInteger value, boolean signed,
         boolean signSeparate, boolean signLeading, boolean blankWhenZero, int scalingP
     ) {
-        BigInteger scaled = applyTrailingPEncode(value, scalingP);
+        java.math.BigInteger scaled = applyTrailingPEncode(value, scalingP);
         byte pad = (byte) (IS_EBCDIC ? 0x40 : 0x20);
         if (blankWhenZero && scaled.signum() == 0) {
-            Arrays.fill(buf, offset, offset + length, pad);
+            java.util.Arrays.fill(buf, offset, offset + length, pad);
             return;
         }
         boolean neg = scaled.signum() < 0;
@@ -831,13 +892,6 @@ def emit_java_record(
 
     lines: list[str] = [
         f"// Generated COBOL record codec for {record_name} (LRECL={record_size})",
-        "import java.math.BigDecimal;",
-        "import java.math.BigInteger;",
-        "import java.nio.ByteBuffer;",
-        "import java.nio.ByteOrder;",
-        "import java.nio.charset.Charset;",
-        "import java.nio.charset.StandardCharsets;",
-        "import java.util.Arrays;",
         "",
         f"public record {cls_name}(",
     ]
@@ -851,7 +905,7 @@ def emit_java_record(
         [
             ") {",
             f"    public static final int RECORD_LENGTH = {record_size};",
-            f'    public static final Charset CHARSET = Charset.forName("{java_charset}");',
+            f'    public static final java.nio.charset.Charset CHARSET = java.nio.charset.Charset.forName("{java_charset}");',
             "",
             f"    public static {cls_name} decode(byte[] data) {{",
             "        if (data.length < RECORD_LENGTH) {",
@@ -870,7 +924,7 @@ def emit_java_record(
             "",
             "    public byte[] encode() {",
             "        byte[] buf = new byte[RECORD_LENGTH];",
-            f"        Arrays.fill(buf, (byte) {pad_byte});",
+            f"        java.util.Arrays.fill(buf, (byte) {pad_byte});",
         ]
     )
     for pf, ident in entries:

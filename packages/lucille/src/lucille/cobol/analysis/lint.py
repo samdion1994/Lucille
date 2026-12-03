@@ -1890,7 +1890,7 @@ class LintAnalyzer:
                 severity=exposure.severity.lower(),
                 message=exposure.message,
                 location=exposure.location,
-                symbol=exposure.field_name,
+                symbol=exposure.qualified_name or exposure.field_name,
                 kind=exposure.category.value,
             )
             for exposure in result.exposures

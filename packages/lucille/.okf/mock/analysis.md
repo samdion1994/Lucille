@@ -116,7 +116,9 @@ statement reachable-in-fact but invisible to the gate: `GO TO`, `PERFORM
 DEBUGGING`, non-`DETAIL` `USE BEFORE REPORTING` groups, and `USE BEFORE
 REPORTING` sections containing `SUPPRESS`) remain refused, while `USE AFTER
 STANDARD EXCEPTION/ERROR` and eligible `DETAIL`-group `USE BEFORE REPORTING`
-procedures are modeled by `analysis/declaratives.py`. The
+procedures are modeled by `analysis/declaratives.py`, and `analysis/cics_resp.py`
+pre-expands known `DFHVALUE(...)` calls via `expand_dfhvalue_source` (using
+`split_source_lines` so U+2028 inside string literals never splits the scanner). The
 splicer's top-level "owns its line" guard (`UNSUPPORTED_MOCK_TARGET_LAYOUT`
 / `UNSPLICEABLE_EXEC`) and `collect_boundaries`'s SECTION-header omission
 are splicer-side companions to this remediation — see

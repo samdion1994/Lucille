@@ -632,13 +632,23 @@ def _resolve_operand(
     if qualifiers:
         return _resolve_qualified(target, qualifiers, index, raw_name, line, caveats)
     if target in index.by_name:
-        return list(index.by_name[target])
+        matches = index.by_name[target]
+        if len(matches) == 1:
+            return list(matches)
+        caveats.append(
+            f"Unqualified operand '{raw_name}' (line {line}) matched {len(matches)} "
+            "classified items; exposure skipped rather than guessing"
+        )
+        return []
     if target in index.groups_by_name:
-        return [
-            entry
-            for grp_path in index.groups_by_name[target]
-            for entry in index.group_paths[grp_path]
-        ]
+        groups = index.groups_by_name[target]
+        if len(groups) == 1:
+            return list(index.group_paths[groups[0]])
+        caveats.append(
+            f"Unqualified group operand '{raw_name}' (line {line}) matched "
+            f"{len(groups)} groups; exposure skipped rather than guessing"
+        )
+        return []
     return []
 
 
@@ -665,6 +675,7 @@ def _exposures_for_statement(
                 or base_severity == "WARNING"
                 else "INFO"
             )
+            display_name = hit.qualified_name or hit.field_name
             exposures.append(
                 PiiExposure(
                     field_name=hit.field_name,
@@ -673,7 +684,7 @@ def _exposures_for_statement(
                     sink=sink,
                     severity=sev,
                     message=(
-                        f"PII field {hit.field_name} ({hit.category.value}) "
+                        f"PII field {display_name} ({hit.category.value}) "
                         f"output via {sink} without masking"
                     ),
                     line=line,

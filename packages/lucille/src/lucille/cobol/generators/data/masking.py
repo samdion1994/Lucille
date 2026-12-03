@@ -111,16 +111,50 @@ def _matching_record_keys(copied: dict[str, str], spec: FieldSpec) -> list[str]:
     return [k for k in copied if k == spec.column or k.upper() in aliases]
 
 
+def classify_view_fields(
+    view: Any, all_views: Any | None = None
+) -> dict[int, PiiCategory]:
+    """Classify *view*'s fields, propagating sensitive byte spans across REDEFINES."""
+    placed = list(view.fields)
+    classified = classify_fields([pf.spec for pf in placed])
+    if all_views is None:
+        return classified
+    sensitive_spans: list[tuple[int, int, PiiCategory]] = []
+    other_views = [all_views.base, *getattr(all_views, "overlays", ())]
+    for other in other_views:
+        for pf in other.fields:
+            if pf.spec.is_filler or pf.length <= 0:
+                continue
+            hit = classify_field(
+                pf.spec.name, picture=pf.spec.picture, size=pf.spec.size
+            )
+            if hit is not None:
+                sensitive_spans.append((pf.offset, pf.offset + pf.length, hit[0]))
+    if not sensitive_spans:
+        return classified
+    for idx, pf in enumerate(placed):
+        if idx in classified or pf.spec.is_filler or pf.length <= 0:
+            continue
+        end = pf.offset + pf.length
+        for span_start, span_end, cat in sensitive_spans:
+            if pf.offset < span_end and span_start < end:
+                classified[idx] = cat
+                break
+    return classified
+
+
 def mask_record_dicts(
     fields: Sequence[FieldSpec],
     records: list[dict[str, str]],
     *,
     skip_columns: Collection[str] = (),
+    classified: dict[int, PiiCategory] | None = None,
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     """Mask PII keys in dict-shaped *records*, returning ``(records, masked_map)``."""
     skip = {c.upper() for c in skip_columns}
+    effective = classify_fields(fields) if classified is None else classified
     by_col: dict[str, tuple[FieldSpec, PiiCategory]] = {}
-    for idx, cat in classify_fields(fields).items():
+    for idx, cat in effective.items():
         spec = fields[idx]
         if spec.column.upper() in skip or spec.name.upper() in skip:
             continue
@@ -140,15 +174,20 @@ def mask_record_dicts(
     return out, actually_masked
 
 
-def redact_decode_result(result: Any, specs: Sequence[FieldSpec]) -> dict[str, str]:
+def redact_decode_result(
+    result: Any,
+    specs: Sequence[FieldSpec],
+    *,
+    classified: dict[int, PiiCategory] | None = None,
+) -> dict[str, str]:
     """Redact PII fields in-place on a :class:`DecodeResult` (value, raw bytes, and error text).
 
     Returns ``{column_name: category_value}`` for the redacted fields.
     """
-    classified = classify_fields(specs)
-    if not classified:
+    effective = classify_fields(specs) if classified is None else classified
+    if not effective:
         return {}
-    by_col = {specs[idx].column: (specs[idx], cat) for idx, cat in classified.items()}
+    by_col = {specs[idx].column: (specs[idx], cat) for idx, cat in effective.items()}
     new_records = []
     for record in result.records:
         new_fields = []

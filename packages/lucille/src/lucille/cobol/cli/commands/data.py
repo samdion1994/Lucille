@@ -1193,8 +1193,9 @@ def _write_fixture_output(args: argparse.Namespace, ast: Any, bundle: Any) -> No
     if getattr(args, "emit_test", False) or args.format == "cut":
         from ...generators.data.cut_emitter import emit_cut_suite
 
-        cut_text = emit_cut_suite(bundle, program_path=args.file)
-        _verbatim_out(cut_text, getattr(args, "output", None))
+        out_path = getattr(args, "output", None)
+        cut_text = emit_cut_suite(bundle, program_path=args.file, output_path=out_path)
+        _verbatim_out(cut_text, out_path)
         return
 
     if args.format == "csv-dir":
@@ -1261,11 +1262,12 @@ def _apply_gen_data_mask(dataset: Any, args: argparse.Namespace) -> None:
 def _apply_decode_redact(result: Any, decoder: Any, args: argparse.Namespace) -> None:
     if not getattr(args, "redact", False):
         return
-    from ...generators.data.masking import redact_decode_result
+    from ...generators.data.masking import classify_view_fields, redact_decode_result
 
     chosen = decoder.resolve_view(args.view)
     specs = [pf.spec for pf in chosen.fields]
-    redacted = redact_decode_result(result, specs)
+    classified = classify_view_fields(chosen, decoder.views)
+    redacted = redact_decode_result(result, specs, classified=classified)
     if redacted:
         names = ", ".join(sorted(redacted))
         print(
@@ -1525,11 +1527,6 @@ def _cmd_convert(args: argparse.Namespace) -> None:
         _fail(f"Cannot read copybook {args.copybook}: {exc}")
 
     _warn_layout(decoder.layout_warnings)
-    _write_convert_bytes(
-        out_bytes,
-        getattr(args, "output", None),
-        is_binary=(tgt_fmt is ConvertFormat.RECORD),
-    )
     if args.report:
         _json_out(report.to_dict(), args.compact, args.report)
     if report.errors:
@@ -1539,3 +1536,8 @@ def _cmd_convert(args: argparse.Namespace) -> None:
         )
     if args.strict and not report.ok:
         sys.exit(1)
+    _write_convert_bytes(
+        out_bytes,
+        getattr(args, "output", None),
+        is_binary=(tgt_fmt is ConvertFormat.RECORD),
+    )
