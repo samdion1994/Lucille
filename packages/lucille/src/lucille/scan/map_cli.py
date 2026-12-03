@@ -83,9 +83,19 @@ def _scan_first(db: str, repo: str) -> str | None:
         return f"no database at {db}, and --repo {repo} is not a directory"
     print(f"no database at {db}: scanning {repo} into it first", file=sys.stderr)
     try:
-        scan_repository(Path(repo), db, store_results=True)
+        summary = scan_repository(Path(repo), db, store_results=True)
     except (OSError, sqlite3.Error) as exc:
         return f"cannot write {db}: {exc}"
+    if summary.results and summary.results.get("error"):
+        error = summary.results["error"]
+        try:
+            Path(db).unlink(missing_ok=True)
+        except OSError as exc:
+            return (
+                f"scan stored incomplete results in {db}: {error} "
+                f"(could not remove {db}: {exc})"
+            )
+        return f"scan stored incomplete results in {db}: {error}"
     return None
 
 
