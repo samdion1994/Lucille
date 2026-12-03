@@ -45,7 +45,7 @@ def test_claude_follow_up_loads_only_the_users_settings(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
     follow_up = Ask(question="q", instructions="i", schema={}, session="s1")
     args = ClaudeAgent(["claude"], repo, repo / "floorplan").args(follow_up)
-    assert "--resume" in args
+    assert "--resume=s1" in args
     assert args[args.index("--setting-sources") + 1] == "user"
 
 

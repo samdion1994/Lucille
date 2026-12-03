@@ -992,3 +992,52 @@ class TestFinding10TruncatedTextWitness:
         assert isinstance(solve(spec, branch.arms["ELSE"]), Witness)
         fits = FieldConstraint(branch.arms["THEN"][0].field, "eq", ("A",), "t")
         assert solve(spec, [fits]) == Witness("A")
+
+
+class TestStrictOffGridBounds:
+    """Strict inequalities against off-grid decimals snap to the nearest grid point."""
+
+    def test_unsigned_integer_strict_off_grid_bounds(self):
+        spec = _numeric_spec_3(3)
+        assert solve(spec, [_constraint_3(spec, "lt", ("0.5",))]) == Witness("0")
+        assert solve(spec, [_constraint_3(spec, "gt", ("998.5",))]) == Witness("999")
+        assert solve(
+            spec,
+            [
+                _constraint_3(spec, "gt", ("4.5",)),
+                _constraint_3(spec, "lt", ("5.5",)),
+            ],
+        ) == Witness("5")
+        assert isinstance(
+            solve(spec, [_constraint_3(spec, "lt", ("0",))]), Unsatisfiable
+        )
+        assert isinstance(
+            solve(spec, [_constraint_3(spec, "gt", ("999",))]), Unsatisfiable
+        )
+
+    def test_signed_integer_strict_negative_off_grid_bounds(self):
+        spec = _numeric_spec_3(3, is_signed=True)
+        assert solve(
+            spec,
+            [
+                _constraint_3(spec, "gt", ("-0.5",)),
+                _constraint_3(spec, "le", ("0",)),
+            ],
+        ) == Witness("0")
+        assert solve(
+            spec,
+            [
+                _constraint_3(spec, "lt", ("-0.5",)),
+                _constraint_3(spec, "ge", ("-1",)),
+            ],
+        ) == Witness("-1")
+
+    def test_decimal_grid_strict_off_grid_bounds(self):
+        spec = _numeric_spec_3(2, decimal_digits=2)
+        assert solve(
+            spec,
+            [
+                _constraint_3(spec, "gt", ("1.234",)),
+                _constraint_3(spec, "lt", ("1.245",)),
+            ],
+        ) == Witness("1.24")

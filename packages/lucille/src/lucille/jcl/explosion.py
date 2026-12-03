@@ -260,6 +260,7 @@ def _clone_step_for_explosion(step: Step) -> Step:
             k: [_clone_dd_statement(dd) for dd in v]
             for k, v in step.dd_override_concatenations.items()
         },
+        set_symbols=dict(step.set_symbols) if step.set_symbols is not None else None,
     )
 
 
@@ -646,7 +647,7 @@ def expand_proc_invocation(
                 # Clone the step
                 new_step = _clone_step_for_explosion(proc_step)
                 step_scope = _proc_step_scope(expansion_scope, proc_step)
-                new_step.set_symbols = None
+                new_step.set_symbols = _flattened_caller_scope(step_scope).set_symbols
 
                 # Generate qualified step name
                 if new_step.name:
@@ -2189,7 +2190,7 @@ def explode_job(
         substitute_dd_statement(dd, base_scope, allow_undefined=True)
     from ._instream_symbols import substitute_instream_symbols
 
-    substitute_instream_symbols(exploded_job)
+    substitute_instream_symbols(exploded_job, at_each_step=True)
 
     # Diagnostics raised while substituting symbols during explosion itself
     # (as opposed to during parse_jcl(), already covered by the warnings

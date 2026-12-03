@@ -178,10 +178,29 @@ def returned_lines(names: list[str], indent: str) -> list[str]:
     return lines
 
 
+_LONG_EVENT_LITERAL = 120
+_EVENT_LITERAL_CHUNK = 80
+
+
+def event_lines(label: str, key: str, indent: str) -> list[str]:
+    """The EVENT marker for one firing of a mocked boundary, wrapped onto
+    multiple DISPLAY operands when long so lines stay under cobc -free's
+    512-byte limit."""
+    text = f"__LUCILLE__ EVENT: {label} {key}".replace('"', "'")
+    if len(text) <= _LONG_EVENT_LITERAL:
+        return [f'{indent}DISPLAY "{text}"']
+    chunks = [
+        f'"{text[start : start + _EVENT_LITERAL_CHUNK]}"'
+        for start in range(0, len(text), _EVENT_LITERAL_CHUNK)
+    ]
+    lines = [f"{indent}DISPLAY {chunks[0]}"]
+    lines.extend(f"{indent}    {chunk}" for chunk in chunks[1:])
+    return lines
+
+
 def event_line(label: str, key: str, indent: str) -> str:
     """The EVENT marker for one firing of a mocked boundary."""
-    safe = f"{label} {key}".replace('"', "'")
-    return f'{indent}DISPLAY "__LUCILLE__ EVENT: {safe}"'
+    return "\n".join(event_lines(label, key, indent))
 
 
 def dump_lines(name: str, indent: str) -> list[str]:
@@ -252,7 +271,7 @@ def cics_target_lines(statement_text: str, indent: str) -> list[str]:
         option, operand = match.group(1).upper(), match.group(2).strip()
         if operand[:1] in "\"'":
             name = operand.strip("\"'").strip()
-            lines.append(event_line(f"{CICS_RESOURCE_EVENT} {option}", name, indent))
+            lines.extend(event_lines(f"{CICS_RESOURCE_EVENT} {option}", name, indent))
         else:
             collapsed = " ".join(operand.split())
             if _is_data_name(collapsed):
@@ -300,7 +319,7 @@ def site_lines(
     `cursor_hosts` (`cursor_host_variables`): an `OPEN` of a cursor whose
     DECLARE names host variables is followed by a `SQL CURSOR <name>`
     event carrying them, since DB2 reads them at OPEN."""
-    lines = [event_line(label, key, indent)]
+    lines = event_lines(label, key, indent)
     for name in payload_names(statement, statement_text, category_value):
         if name is None:
             lines.append(f'{indent}DISPLAY "__LUCILLE__ DATA: -"')
@@ -312,7 +331,7 @@ def site_lines(
         cursor = opened_cursor(statement_text)
         hosts = cursor_hosts.get(cursor or "")
         if cursor and hosts:
-            lines.append(event_line(CURSOR_EVENT, cursor, indent))
+            lines.extend(event_lines(CURSOR_EVENT, cursor, indent))
             for name in hosts:
                 lines.extend(dump_lines(name, indent))
     return lines

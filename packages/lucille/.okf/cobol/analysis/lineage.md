@@ -321,6 +321,10 @@ of one FD (and of one SAME RECORD AREA) share the root `FD:<file>`.
   strides from `_occurs_chain`) and a reference modifier exactly when each
   subscript is a literal, `name +/- n`, or a tracked constant; otherwise it
   widens to every occurrence (or the whole item) and the write adds.
+  `_Storage.leaves` keeps elementary items inside OCCURS tables too, with
+  `leaf_mask` repeating each leaf's byte mask across all occurrences
+  (`_repeat_mask`) so `fields_of` and `INITIALIZE` resolve and clear table
+  elements rather than dropping them.
 - Constants (`_init_consts`): elementary WORKING-/LOCAL-STORAGE items up to
   `_CONST_MAX` bytes with a known VALUE are carried in the state as
   `"=NAME"` keys. A literal MOVE or SET cond TO TRUE sets one, any other

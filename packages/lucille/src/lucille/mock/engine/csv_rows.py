@@ -56,6 +56,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lucille.mock._decimal import decimal_point_is_comma, localize_numeric
 from lucille.mock.dsl.call_arguments import _FIGURATIVES
 from lucille.mock.dsl.pictures import _PICTURE_REPEAT_RE
 
@@ -168,7 +169,7 @@ def _quoted(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _float_value(field: str, text: str, usage: str) -> str:
+def _float_value(field: str, text: str, usage: str, decimal_comma: bool = False) -> str:
     """A COMP-1 / COMP-2 cell: any number (an exponent form such as `1.5E3`
     too) written as a plain decimal literal; empty is 0. A float holds no
     fixed digit count, so no capacity is checked."""
@@ -192,7 +193,7 @@ def _float_value(field: str, text: str, usage: str) -> str:
             f"{text} has more digits than a COBOL numeric literal holds "
             f"({_MAX_LITERAL_DIGITS})"
         )
-    return literal
+    return localize_numeric(literal, decimal_comma)
 
 
 def _check_capacity(
@@ -253,6 +254,7 @@ def cobol_value(
     picture: str | None,
     condition: bool,
     float_usage: str | None = None,
+    decimal_comma: bool = False,
 ) -> str:
     """The COBOL value a ROWS row sets `field` to for CSV cell `cell`;
     raises CsvRowsError for a cell the field cannot hold as written.
@@ -274,7 +276,7 @@ def cobol_value(
             f"FALSE, not {cell!r}"
         )
     if picture is None and float_usage is not None:
-        return _float_value(field, text, float_usage)
+        return _float_value(field, text, float_usage, decimal_comma=decimal_comma)
     if picture is None:
         raise CsvRowsError(
             f"the program declares no field {field} (or declares it more than "
@@ -320,7 +322,7 @@ def cobol_value(
     digits = number.group("int") or "0"
     if number.group("frac"):
         digits += "." + number.group("frac")
-    return sign + digits
+    return localize_numeric(sign + digits, decimal_comma)
 
 
 def read_csv_rows(
@@ -455,6 +457,7 @@ def _directive_rows(
     conditions: set[str],
     program: Any = None,
     floats: dict[str, str] | None = None,
+    decimal_comma: bool = False,
 ) -> None:
     """Read each of `directive.csv_rows` into `directive.rows` in place."""
     from lucille.core.paths import is_within_directory
@@ -503,6 +506,7 @@ def _directive_rows(
                                     ),
                                     name in conditions,
                                     field_floats.get(name),
+                                    decimal_comma=decimal_comma,
                                 ),
                             )
                             for name, cell in zip(header, cells, strict=True)
@@ -520,7 +524,12 @@ def _directive_rows(
     directive.csv_rows = []
 
 
-def resolve_csv_rows(suite: MockTestSuite, cut_dir: Path, program: Any) -> list[str]:
+def resolve_csv_rows(
+    suite: MockTestSuite,
+    cut_dir: Path,
+    program: Any,
+    decimal_comma: bool | None = None,
+) -> list[str]:
     """Read every `FROM CSV` line of `suite` into its directive's rows,
     typed against `program`'s PICTUREs; one `refused (CSV_ROWS_INVALID)`
     problem per line that cannot be used. A directive shared by several
@@ -540,10 +549,21 @@ def resolve_csv_rows(suite: MockTestSuite, cut_dir: Path, program: Any) -> list[
     pictures = field_pictures(program)
     conditions = condition_names(program)
     floats = float_fields(program)
+    use_comma = (
+        decimal_point_is_comma(program) if decimal_comma is None else decimal_comma
+    )
     problems: list[str] = []
     for directive in directives.values():
         try:
-            _directive_rows(directive, cut_dir, pictures, conditions, program, floats)
+            _directive_rows(
+                directive,
+                cut_dir,
+                pictures,
+                conditions,
+                program,
+                floats,
+                decimal_comma=use_comma,
+            )
         except CsvRowsError as exc:
             problems.append(f"refused ({CODE}): {exc}")
     return problems

@@ -391,9 +391,10 @@ class _Storage:
             self.length.pop(r, None)
         #: storage root -> [(field, qualified name)] of elementary items.
         self.leaves: dict[str, list[tuple[_Field, str]]] = {}
+        self._leaf_masks: dict[int, int] = {}
         for f in self.layout.fields.values():
             root = self.canon(f.root)
-            if root in self.untracked or f.in_table:
+            if root in self.untracked:
                 continue
             if any(
                 isinstance(c, CobolDataItem) and c.level != 77 for c in f.item.children
@@ -587,6 +588,20 @@ class _Storage:
             length, kind = size, _TEXT
         return offsets, length, kind, exact
 
+    def leaf_mask(self, f: _Field) -> int:
+        """Byte mask of *f* across all its OCCURS occurrences."""
+        cached = self._leaf_masks.get(id(f))
+        if cached is not None:
+            return cached
+        mask = ((1 << f.length) - 1) << f.offset
+        if f.in_table:
+            chain = self._occurs_chain(f)
+            if chain:
+                for stride, times in chain:
+                    mask = _repeat_mask(mask, stride, times)
+        self._leaf_masks[id(f)] = mask
+        return mask
+
     def fields_of(self, root: str, bits: int, within: int) -> list[ReachedField]:
         """The items of *root* inside *within* whose bytes meet *bits*."""
         bits &= within
@@ -597,7 +612,7 @@ class _Storage:
             return [ReachedField(label, label, None, None)]
         out: list[ReachedField] = []
         for f, qname in self.leaves[root]:
-            mask = ((1 << f.length) - 1) << f.offset
+            mask = self.leaf_mask(f)
             if not mask & within:
                 continue
             hit = bits & mask
@@ -612,6 +627,22 @@ class _Storage:
                     )
                 )
         return out
+
+
+def _repeat_mask(mask: int, stride: int, times: int) -> int:
+    """Repeat bitmask *mask* *times* times at step *stride* bits."""
+    acc = 0
+    cur = mask
+    step = stride
+    n = times
+    while n > 0:
+        if n & 1:
+            acc = (acc << step) | cur if acc else cur
+        n >>= 1
+        if n:
+            cur |= cur << step
+            step <<= 1
+    return acc
 
 
 def _selector_text(sel: dict[str, Any], key: str) -> str:
@@ -1663,15 +1694,12 @@ class _Pass:
             if not exact or len(spans) != 1 or spans[0].field is None:
                 continue
             span = spans[0]
-            f = span.field
-            assert f is not None
-            clear = 0
-            for leaf, _qname in st.leaves.get(span.root, []):
-                inside = f.offset <= leaf.offset < f.offset + f.length
-                if inside and (stmt.with_filler or not leaf.item.is_filler):
-                    clear |= ((1 << leaf.length) - 1) << leaf.offset
             if span.root not in st.leaves:
                 continue
+            clear = 0
+            for leaf, _qname in st.leaves[span.root]:
+                if stmt.with_filler or not leaf.item.is_filler:
+                    clear |= st.leaf_mask(leaf) & span.mask
             self._set(state, span.root, state.get(span.root, 0) & ~clear)
 
     def _set_statement(self, stmt: SetStatement, state: State, node: int) -> None:

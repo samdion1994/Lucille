@@ -275,7 +275,7 @@ _QUOTED_RE = re.compile(r"""^(['"])(.*)\1$""", re.DOTALL)
 _HEX_RE = re.compile(r"""^[Xx](['"])([0-9A-Fa-f]*)\1$""")
 _ZERO_LITERAL_RE = re.compile(r"^[+-]?0*(?:[.,]0*)?$")
 _BARE_ZERO_DENOM_RE = re.compile(
-    r"^(?:[+-]?0+(?:[.,]0*)?(?![\w.,])|(?:ZERO|ZEROS|ZEROES)(?![A-Za-z0-9-]))",
+    r"^(?:[+-]?0+(?:[.,]0*)?(?![\w.,-])|(?:ZERO|ZEROS|ZEROES)(?![A-Za-z0-9-]))",
     re.IGNORECASE,
 )
 _NAME = r"[A-Za-z0-9][A-Za-z0-9-]*"

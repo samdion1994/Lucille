@@ -802,13 +802,34 @@ class _Context:
             )
         return out
 
+    @staticmethod
+    def _strip_special_register_tokens(tokens: list[str]) -> list[str]:
+        """Drop ``LENGTH OF <name>`` and ``ADDRESS OF <name>`` special registers."""
+        out: list[str] = []
+        i = 0
+        while i < len(tokens):
+            if (
+                tokens[i].upper() in ("LENGTH", "ADDRESS")
+                and i + 2 < len(tokens)
+                and tokens[i + 1].upper() == "OF"
+            ):
+                i += 3
+                while i + 1 < len(tokens) and tokens[i].upper() in ("OF", "IN"):
+                    i += 2
+                continue
+            out.append(tokens[i])
+            i += 1
+        return out
+
     @classmethod
     def _compute_sum_operands(cls, stmt: ComputeStatement) -> list[str]:
         """The operands of a COMPUTE built only of + and -, else []."""
         expression = stmt.expression
         if not isinstance(expression, str):
             return []
-        tokens = cls._strip_subscript_tokens(_COMPUTE_TOKEN_RE.findall(expression))
+        tokens = cls._strip_special_register_tokens(
+            cls._strip_subscript_tokens(_COMPUTE_TOKEN_RE.findall(expression))
+        )
         operands: list[str] = []
         for token in tokens:
             if token in "+-()":

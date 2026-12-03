@@ -287,7 +287,7 @@ def test_served_flows_dismissals_and_export(server: serve.MapServer) -> None:
 
 def test_served_asks(server: serve.MapServer) -> None:
     args = server.ask_args({"question": "q", "session": "s0"})
-    assert "--resume" in args and args[args.index("--model") + 1] == "m1"
+    assert "--resume=s0" in args and args[args.index("--model") + 1] == "m1"
     assert any(a.startswith("Bash(") and "floorplan query floorplan" in a for a in args)
     # credentials under the home folder stay unreadable whatever the repo says
     denied = args[

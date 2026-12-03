@@ -193,8 +193,39 @@ class TestBuildLineage:
         assert report.datasets["D.ONE"].writer_jobs == ["A"]
         assert report.datasets["D.ONE"].reader_jobs == ["B"]
         assert report.run_order == ["A", "B"]
-        assert not report.datasets["D.WORK"].writers
-        assert not report.datasets["D.WORK"].readers
+        assert "D.WORK" not in report.datasets
+
+    def test_job_internal_pass_then_delete_is_not_external_input_or_cycle(self):
+        job_a = parse_jcl(
+            "//A JOB\n"
+            "//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=Y\n//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        job_b = parse_jcl(
+            "//B JOB\n"
+            "//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=Y\n//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        single = build_lineage({"A": job_a})
+        assert single.external_inputs == []
+        assert "WORK.TMP" not in single.datasets
+
+        both = build_lineage({"A": job_a, "B": job_b})
+        assert both.external_inputs == []
+        assert both.dependencies == []
+        assert both.cycles == []
+        assert both.run_order == ["A", "B"]
+        assert "WORK.TMP" not in both.datasets
+
+    def test_job_internal_pass_then_shr_unkept_is_not_external_input(self):
+        job = parse_jcl(
+            "//A JOB\n"
+            "//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=Y\n//I DD DSN=WORK.TMP,DISP=SHR\n"
+        )
+        report = build_lineage({"A": job})
+        assert report.external_inputs == []
+        assert "WORK.TMP" not in report.datasets
 
     @pytest.mark.parametrize(
         "disp",

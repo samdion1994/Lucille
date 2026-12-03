@@ -126,6 +126,9 @@ tests/
                                #     ending in `,`/`.` before the period, SYNCHRONIZED slack bytes
                                #   test_headerless_program_id.py: PROGRAM-ID / FUNCTION-ID with no
                                #     IDENTIFICATION DIVISION header opens a unit (corpus finding)
+                               #   test_cobol_core_preprocess_bugs.py: division-header word boundary,
+                               #     FD record-start guard, COMPUTE literal quoting, REPLACING ==...==
+                               #     single `=`, REPLACE `.5` decimal and `EXEC` in pseudo-text
                                # The swallow sweep (one period-less snippet per registered statement parser
                                # x a DISPLAY 'MARKER'. sentinel; fails if a new parser is registered
                                # without a fixture, see parser.md) and the statement-coverage and

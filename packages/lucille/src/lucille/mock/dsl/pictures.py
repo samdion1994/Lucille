@@ -191,7 +191,7 @@ def display_numeric_value(
             whole, fraction = digits, ""
     whole = whole.lstrip("0") or "0"
     value = f"{whole}.{fraction}" if fraction else whole
-    if "-" in (m.group("lead"), m.group("trail")) and set(digits) != {"0"}:
+    if "-" in (m.group("lead"), m.group("trail")) and set(whole + fraction) != {"0"}:
         value = f"-{value}"
     return localize_numeric(value, decimal_comma)
 

@@ -353,14 +353,16 @@ the no-blank form (`FUNCTIONLENGTH`) is accepted only for a known intrinsic.
 helper returning the names in order; a name in *user_functions* (a REPOSITORY-
 declared user-defined function) is accepted in the no-blank form too. The
 codebase graph uses it for `function` edges.
-IF / PERFORM UNTIL conditions (their operands live on the condition tree) and
-STRING's split `"FUNCTION"`, `"UPPER-CASE ( X )"` operands are scanned too,
-and so are EVALUATE WHEN selectors (`text`, `value`, range `start`/`end`; a
-quoted selector literal is skipped by its `quoted` flag), SEARCH WHEN
-`condition` text (in both, a literal embedded in the text, `A = 'FUNCTION
-LENGTH(B)'`, is blanked out first: the text keeps its quotes), and every
+IF / PERFORM UNTIL conditions (their operands live on the condition tree),
+`COMPUTE` expressions, and STRING's split `"FUNCTION"`, `"UPPER-CASE ( X )"`
+operands are scanned too, with embedded quoted literals blanked first
+(`_strip_embedded_literals`) so `'FUNCTION LENGTH(B)'` inside a condition or
+expression names no intrinsic. EVALUATE WHEN selectors (`text`, `value`, range
+`start`/`end`; a quoted selector literal is skipped by its `quoted` flag),
+SEARCH WHEN `condition` text (likewise unquoted first), and every
 INSPECT TALLYING / REPLACING / CONVERTING operand and BEFORE / AFTER delimiter (#506,
-`tests/cobol/unit/test_language_env_analyzer.py` / `tests/cobol/unit/test_initialize_inspect_parsers.py`).
+`tests/cobol/unit/test_language_env_analyzer.py` / `tests/cobol/unit/test_initialize_inspect_parsers.py`)
+are scanned as well.
 SEARCH WHEN conditions are read through `ClauseAttr.WHEN_CLAUSES`. The
 SQL/CICS lint's `_iter_statements` walks AST children plus
 `iter_clause_bodies()` (it kept a copy of `NESTED_BODY_ATTRS` before

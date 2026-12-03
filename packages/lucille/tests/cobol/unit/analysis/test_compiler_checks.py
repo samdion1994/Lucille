@@ -596,3 +596,34 @@ def test_data_rules_run_without_procedure_division():
         "DATA DIVISION.\nWORKING-STORAGE SECTION.\n01 A PIC 9 VALUE 12.\n"
     )
     assert kinds(source) == ["VALUE_TOO_MANY_DIGITS"]
+
+
+def test_divide_by_zero_ignores_digit_prefixed_data_names():
+    data = (
+        "01 A PIC 9(4).\n"
+        "01 B PIC 9(4).\n"
+        "01 00-COUNT PIC 9(4).\n"
+        "01 0-DIV PIC 9(4).\n"
+        "01 000-DENOM PIC 9(4).\n"
+    )
+    clean = program(
+        data,
+        "COMPUTE A = B / 00-COUNT\n"
+        "    COMPUTE A = B / 0-DIV\n"
+        "    COMPUTE A = B / 000-DENOM\n"
+        "    GOBACK.",
+    )
+    assert kinds(clean, "divide-by-zero") == []
+
+    bad = program(
+        data,
+        "COMPUTE A = B / 0\n"
+        "    COMPUTE A = B / 0.0\n"
+        "    COMPUTE A = B / 0 - 1\n"
+        "    GOBACK.",
+    )
+    assert kinds(bad, "divide-by-zero") == [
+        "DIVIDE_BY_ZERO",
+        "DIVIDE_BY_ZERO",
+        "DIVIDE_BY_ZERO",
+    ]

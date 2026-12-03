@@ -56,13 +56,17 @@ class FileDescriptionClauseParser:
     def _level_starts_record(token_stream: ITokenStream) -> bool:
         """Return True if the LEVEL_NUMBER at the cursor begins a record entry.
 
-        A record description is a level number immediately followed by a
-        data-name (an IDENTIFIER, or FILLER), e.g. ``01 IN-REC``. A bare
-        integer that is merely a clause operand (``RECORD CONTAINS 77``) is
-        followed by a keyword or another number instead, so it must not be
-        mistaken for the start of a record. NEWLINE tokens between the level
-        and the name are skipped.
+        A record description under an FD/SD starts with level ``01`` (or ``1``)
+        immediately followed by a data-name (an IDENTIFIER that is not an FD
+        clause keyword such as ``REPORT``/``REPORTS``, or ``FILLER``), e.g.
+        ``01 IN-REC``. A bare integer that is merely a clause operand
+        (``RECORD CONTAINS 80 REPORT IS RPT`` or ``BLOCK CONTAINS 1 REPORT``)
+        must not be mistaken for the start of a record. NEWLINE tokens between
+        the level and the name are skipped.
         """
+        cur = token_stream.peek(0)
+        if cur is None or not cur.value or cur.value not in ("01", "1"):
+            return False
         offset = 1
         while True:
             nxt = token_stream.peek(offset)
@@ -71,9 +75,12 @@ class FileDescriptionClauseParser:
             if nxt.type == TokenType.NEWLINE:
                 offset += 1
                 continue
+            nxt_upper = nxt.value.upper() if nxt.value else ""
+            if nxt_upper in _FD_CLAUSE_STARTS:
+                return False
             if nxt.type == TokenType.IDENTIFIER:
                 return True
-            return bool(nxt.value and nxt.value.upper() == "FILLER")
+            return nxt_upper == "FILLER"
 
     def parse_fd_clauses(self, token_stream: ITokenStream) -> dict[str, Any]:
         """Parse the clauses of an FD/SD file description entry.

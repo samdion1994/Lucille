@@ -65,7 +65,9 @@ dependencies. It was `lucille.cobol.config._yaml` until 2.0.0, when
   optional trailing `...` (anything significant after it is a second document,
   rejected); a leading UTF-8 BOM (ignored).
 * **Rejected with a line number**: anchors, aliases, tags, block scalars,
-  merge keys, multiple documents, tabs in indentation, duplicate keys.
+  merge keys, multiple documents, tabs in indentation, duplicate keys, and
+  truncated/unterminated flow collections (`_parse_flow` / `_parse_flow_pair`
+  raise `YamlError` rather than `IndexError` on EOF).
   Deliberate YAML 1.2-core departures from 1.1: `yes`/`no`/`on`/`off` stay
   strings; a duplicate key is an error, not last-one-wins.
 * **Comment stripping tracks quote state, and a backslash escape consumes the

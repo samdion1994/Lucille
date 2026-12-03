@@ -155,3 +155,69 @@ class TestSharedPerformTargets:
             ("FILE_LEFT_OPEN", "F-FILE"),
             ("FILE_LEFT_OPEN", "G-FILE"),
         ]
+
+    def test_perform_until_does_not_replay_cached_summary_writing_loop_flag(self):
+        # Priming READ-P caches a summary from F-FILE=OPEN. The subsequent
+        # PERFORM READ-P UNTIL EOF-SW = 'Y' starts from the same file state,
+        # so replaying the cached summary would skip _LoopFrame exit capture
+        # and miss that AT END closed F-FILE.
+        src = (
+            _HEADER.replace(
+                "       PROCEDURE DIVISION.\n",
+                "       WORKING-STORAGE SECTION.\n"
+                "       01 EOF-SW PIC X VALUE 'N'.\n"
+                "       PROCEDURE DIVISION.\n",
+            )
+            + "       MAIN-P.\n"
+            + "           OPEN INPUT F-FILE.\n"
+            + "           PERFORM READ-P.\n"
+            + "           PERFORM READ-P UNTIL EOF-SW = 'Y'.\n"
+            + "           STOP RUN.\n"
+            + "       READ-P.\n"
+            + "           READ F-FILE\n"
+            + "               AT END\n"
+            + "                   CLOSE F-FILE\n"
+            + "                   MOVE 'Y' TO EOF-SW\n"
+            + "           END-READ.\n"
+        )
+        result = parse(src, recovery=FAIL_FAST)
+        assert result.ast is not None
+        report = IOSequenceAnalyzer().analyze(result.ast)
+        assert [(v.kind.name, v.file_name) for v in report.violations] == []
+
+    def test_fan_out_inside_perform_until_still_summarizes_unrelated_helpers(
+        self, monkeypatch
+    ):
+        calls = _count_paragraph_runs(monkeypatch)
+        depth = 30
+        body = (
+            "       MAIN-P.\n"
+            "           OPEN OUTPUT F-FILE.\n"
+            "           PERFORM UNTIL EOF-SW = 'Y'\n"
+            "               PERFORM L1\n"
+            "               MOVE 'Y' TO EOF-SW\n"
+            "           END-PERFORM.\n"
+            "           CLOSE F-FILE.\n"
+            "           STOP RUN.\n"
+        )
+        for i in range(1, depth):
+            body += (
+                f"       L{i}.\n"
+                f"           PERFORM L{i + 1}.\n"
+                f"           PERFORM L{i + 1}.\n"
+            )
+        body += f"       L{depth}.\n           WRITE F-REC.\n"
+        src = (
+            _HEADER.replace(
+                "       PROCEDURE DIVISION.\n",
+                "       WORKING-STORAGE SECTION.\n"
+                "       01 EOF-SW PIC X VALUE 'N'.\n"
+                "       PROCEDURE DIVISION.\n",
+            )
+            + body
+        )
+        result = parse(src, recovery=FAIL_FAST)
+        assert result.ast is not None
+        report = IOSequenceAnalyzer().analyze(result.ast)
+        assert report.violations == []
+        assert calls[0] == depth + 1

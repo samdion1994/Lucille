@@ -907,7 +907,11 @@ targets, whether it terminated) and replayed at later call sites with the same
 state, which keeps a paragraph PERFORMed twice per nesting level from costing
 2**depth walks. A summary is only reused when the re-entrancy guard would
 decide the same way: none of the ranges it `entered` is on the PERFORM stack,
-and every enclosing range it skipped (`guarded`) still is. Violations are
+every enclosing range it skipped (`guarded`) still is, and its `written`
+names are disjoint from any active `PERFORM ... UNTIL` loop's tested variables
+(`_find_summary`, so `_walk_loop` observes branch exits rather than replaying
+a merged end state; `_replay` also propagates `touched` files to armed loop
+frames, and summaries deduplicate per `(entered, guarded)`). Violations are
 emitted once per (kind, file, location, message), not once per call path.
 Pinned by `tests/cobol/unit/analysis/test_io_sequence_perform_summaries.py`.
 

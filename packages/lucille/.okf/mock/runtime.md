@@ -387,7 +387,10 @@ re-mounted per run. Consequences:
 further sources in the same sandbox, compiled into the same executable
 (`cobc -x main.cbl real_X.cbl ...`) by both backends; `run` passes the
 instrumented real programs only when a suite has some, so a monkeypatched
-`compile_source` without the parameter keeps working.
+`compile_source` without the parameter keeps working. In both
+`docker_toolchain.py` and `native_toolchain.py`, `_prepared` returns the
+combined text of `source_path` and every `extra_sources` file so
+`not_reserved_flags` inspects all compiled sources.
 
 # What compiler.py / executor.py still hold
 

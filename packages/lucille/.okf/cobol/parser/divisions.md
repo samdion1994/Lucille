@@ -314,6 +314,11 @@ source after it. Pinned by
   clause has captured nothing yet; any later `RECORD` starts its own clause, so
   `LABEL RECORDS ARE STANDARD RECORD CONTAINS 30` keeps the record length.
   Pinned by `tests/cobol/regression/test_fd_record_after_label_data.py` (#401).
+- **Record-start guard (`_level_starts_record`).** Only level `01`/`1` followed
+  by a data-name (or `FILLER`) that is not an FD clause keyword in
+  `_FD_CLAUSE_STARTS` (e.g. `REPORT`/`REPORTS`) ends FD clauses and starts a
+  record, so `RECORD CONTAINS 80 REPORT IS RPT` or `BLOCK CONTAINS 1 REPORT`
+  is not mistaken for a record entry.
 
 ### REPORT SECTION
 

@@ -282,22 +282,34 @@ def _lex(
                 open_string = _OpenString(quote, line_no, position)
                 open_string.parts.append((text[position + 1 :], full))
                 break
-            token = _TOKEN.match(text, position)
-            if (
-                token is None
-            ):  # pragma: no cover - _TOKEN matches any non-blank character
+            tok = _match_token(text, position, line_no, terminator)
+            if tok is None:  # pragma: no cover - _TOKEN matches any non-blank character
                 position += 1
                 continue
-            kind = token.lastgroup or "other"
-            current.append(
-                _Tok(token.group(0), kind, line_no, position, line_no, token.end())
-            )
-            position = token.end()
+            current.append(tok)
+            position = tok.end_column
     if open_string is not None:
         return statements, (open_string.line, open_string.column)
     if current:
         statements.append(current)
     return statements, None
+
+
+def _match_token(
+    text: str, position: int, line_no: int, terminator: str
+) -> _Tok | None:
+    """Match the next token at *position*, stopping a word before *terminator*."""
+    token = _TOKEN.match(text, position)
+    if token is None:  # pragma: no cover - _TOKEN matches any non-blank character
+        return None
+    kind = token.lastgroup or "other"
+    matched = token.group(0)
+    end = token.end()
+    if kind == "word" and terminator in matched:
+        cut = matched.find(terminator)
+        matched = matched[:cut]
+        end = position + cut
+    return _Tok(matched, kind, line_no, position, line_no, end)
 
 
 def _name_text(tok: _Tok) -> str:

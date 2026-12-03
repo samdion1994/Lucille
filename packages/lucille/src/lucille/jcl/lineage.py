@@ -321,8 +321,16 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
         if dsn.startswith("&&"):
             continue
         key = dataset_key(dsn)
-        lineage = datasets.setdefault(key, DatasetLineage(key))
+        scratch_indices = _scratch_event_indices(events)
         for index, evt in enumerate(events):
+            if index in scratch_indices:
+                continue
+            role = _role(
+                evt.disp_status, evt.disp_normal, kept=_kept_later(events, index)
+            )
+            if role not in ("write", "read"):
+                continue
+            lineage = datasets.setdefault(key, DatasetLineage(key))
             use = DatasetUse(
                 job=job_id,
                 step=evt.step_name,
@@ -333,12 +341,9 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 deletes=evt.disp_normal == "DELETE" and evt.disp_status != "NEW",
                 step_order=orders.get(evt.step_name, evt.line_number),
             )
-            role = _role(
-                evt.disp_status, evt.disp_normal, kept=_kept_later(events, index)
-            )
             if role == "write":
                 lineage.writers.append(use)
-            elif role == "read":
+            else:
                 lineage.readers.append(use)
     _record_idcams_uses(job_id, job, datasets)
 
@@ -478,6 +483,25 @@ def _is_dummy(dd: DDStatement) -> bool:
     )
 
 
+def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
+    """Indices in *events* that belong to a job-internal scratch lifecycle:
+    from a scratch ``NEW`` on, until a ``DELETE`` (or the end of the creating
+    step, when z/OS deletes the dataset there)."""
+    indices: set[int] = set()
+    scratch = False
+    for index, evt in enumerate(events):
+        if evt.disp_status == "NEW":
+            kept = _kept_later(events, index)
+            scratch = _role("NEW", evt.disp_normal, kept=kept) is None
+        if scratch:
+            indices.add(index)
+        if evt.disp_normal == "DELETE" or (
+            evt.disp_status == "NEW" and not evt.disp_normal
+        ):
+            scratch = False
+    return indices
+
+
 def _scratch_event_keys(job: Job) -> set[tuple[str, str, int]]:
     """``(step, dd, line)`` of the lifecycle events :func:`scratch_dds`
     returns: from a scratch ``NEW`` on, until a ``DELETE`` (or the end of
@@ -486,17 +510,9 @@ def _scratch_event_keys(job: Job) -> set[tuple[str, str, int]]:
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
-        scratch = False
-        for index, evt in enumerate(events):
-            if evt.disp_status == "NEW":
-                kept = _kept_later(events, index)
-                scratch = _role("NEW", evt.disp_normal, kept=kept) is None
-            if scratch:
-                keys.add((evt.step_name, evt.dd_name, evt.line_number))
-            if evt.disp_normal == "DELETE" or (
-                evt.disp_status == "NEW" and not evt.disp_normal
-            ):
-                scratch = False
+        for index in _scratch_event_indices(events):
+            evt = events[index]
+            keys.add((evt.step_name, evt.dd_name, evt.line_number))
     return keys
 
 

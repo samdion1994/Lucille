@@ -568,25 +568,42 @@ def _apply_numeric(domain: NumericDomain, c: FieldConstraint) -> str | None:
             if domain.lo < domain.hi or domain.lo not in domain.excluded
             else _EMPTY
         )
-    # Same wide-precision reasoning as NumericDomain.pick(): a strict bound
-    # nudged by one grid epsilon must stay exact for the widest PICTUREs.
+    # Same wide-precision reasoning as NumericDomain.pick(): snap strict
+    # bounds to the exact nearest representable grid point (so e.g. `< 0.5`
+    # on PIC 9(3) yields hi=0, not hi=-0.5).
     if c.op == "gt":
-        with localcontext() as ctx:
-            ctx.prec = 80
-            domain.lo = max(domain.lo, value + _epsilon(domain.decimals))
+        domain.lo = max(domain.lo, _next_grid_above(value, domain.decimals))
         return None if domain.lo <= domain.hi else _EMPTY
     if c.op == "ge":
         domain.lo = max(domain.lo, value)
         return None if domain.lo <= domain.hi else _EMPTY
     if c.op == "lt":
-        with localcontext() as ctx:
-            ctx.prec = 80
-            domain.hi = min(domain.hi, value - _epsilon(domain.decimals))
+        domain.hi = min(domain.hi, _prev_grid_below(value, domain.decimals))
         return None if domain.lo <= domain.hi else _EMPTY
     if c.op == "le":
         domain.hi = min(domain.hi, value)
         return None if domain.lo <= domain.hi else _EMPTY
     return None
+
+
+def _next_grid_above(value: Decimal, decimals: int) -> Decimal:
+    """Smallest grid point (multiple of ``10**-decimals``) strictly > *value*."""
+    with localcontext() as ctx:
+        ctx.prec = 80
+        units = (
+            int((value.scaleb(decimals)).to_integral_value(rounding=ROUND_FLOOR)) + 1
+        )
+        return Decimal(units).scaleb(-decimals)
+
+
+def _prev_grid_below(value: Decimal, decimals: int) -> Decimal:
+    """Largest grid point (multiple of ``10**-decimals``) strictly < *value*."""
+    with localcontext() as ctx:
+        ctx.prec = 80
+        units = (
+            int((value.scaleb(decimals)).to_integral_value(rounding=ROUND_CEILING)) - 1
+        )
+        return Decimal(units).scaleb(-decimals)
 
 
 def _numeric_literal_text(raw: str) -> str:

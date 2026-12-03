@@ -263,3 +263,26 @@ def test_inline_unique_and_inline_on_delete() -> None:
     ).to_dict()["tables"][0]
     assert table["unique_keys"] == [["A"]]
     assert [fk["on_delete"] for fk in table["foreign_keys"]] == ["SET NULL", "CASCADE"]
+
+
+@pytest.mark.parametrize("term", ["@", "#", "$"])
+def test_custom_terminator_attached_to_word_token(term: str) -> None:
+    source = (
+        f"--#SET TERMINATOR {term}\n"
+        f"CREATE TABLE APP.T1 (A INT) IN DB1.TS1{term}\n"
+        f"CREATE TABLE APP.T2 (B CHAR(4) DEFAULT 'X{term}Y') IN DB1.TS2{term}\n"
+    )
+    report = parse_ddl(source)
+    assert [t.name for t in report.tables] == ["APP.T1", "APP.T2"]
+    assert report.table("APP.T1").tablespace == "DB1.TS1"  # type: ignore[union-attr]
+    assert report.table("APP.T2").tablespace == "DB1.TS2"  # type: ignore[union-attr]
+    col_b = report.table("APP.T2").column("B")  # type: ignore[union-attr]
+    assert col_b is not None and col_b.default == f"X{term}Y"
+
+
+def test_national_chars_in_identifiers_preserved_with_default_terminator() -> None:
+    report = parse_ddl("CREATE TABLE APP.T#1 (A$1 INT, B@2 CHAR(1)) IN DB@1.TS#1;\n")
+    table = report.table("APP.T#1")
+    assert table is not None
+    assert table.tablespace == "DB@1.TS#1"
+    assert [c.name for c in table.columns] == ["A$1", "B@2"]

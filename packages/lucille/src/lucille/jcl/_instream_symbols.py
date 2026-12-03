@@ -41,12 +41,13 @@ def _exported_table(job: Job, values: dict[str, str] | None = None) -> dict[str,
 def substitute_instream_symbols(job: Job, at_each_step: bool = False) -> None:
     """Substitute exported symbols into every ``SYMBOLS=`` in-stream DD of *job*.
 
-    With *at_each_step* (``parse_jcl``, whose steps carry the SET values in
-    effect where each was coded), a DD gets the values in effect at its step,
-    as its step's DD operands do; a symbol first set after it is left as
-    coded (#197). Otherwise the job's final SET table is used.
+    With *at_each_step* (``parse_jcl`` and ``explode_job``, whose steps carry
+    the active symbol values in effect where each was coded), a DD gets the
+    values in effect at its step, as its step's DD operands do; a symbol first
+    set after it is left as coded (#197). Otherwise the job's final SET table
+    is used.
     """
-    if not _exported_table(job):
+    if not job.exported_symbols:
         return
     from ._post_parse import _scope_for_table
     from .explosion import substitute_symbols
@@ -55,6 +56,8 @@ def substitute_instream_symbols(job: Job, at_each_step: bool = False) -> None:
     for step in iter_execution_steps(job.steps):
         snapshot = step.set_symbols if at_each_step else None
         table = _exported_table(job, snapshot)
+        if not table:
+            continue
         for dd in step.dd_statements:
             if not dd.inline_data or "&" not in dd.inline_data:
                 continue

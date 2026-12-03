@@ -43,7 +43,11 @@ the 2026-08-04 record-expectations design note (removed)),
 "garbage input never surfaces an untyped exception" contract check for
 `dsl.parser.parse_cut`/`report.results.parse_stdout`, distinct from the
 many shape-specific tests already covering each parser elsewhere -- see
-[log.md](log.md)'s 2026-08-13 entry). The `_v2` files
+[log.md](log.md)'s 2026-08-13 entry), and
+`test_mock_runner_regressions.py` (negative-zero `display_numeric_value`,
+CSV `DECIMAL-POINT IS COMMA`, `_prepared` extra-sources reserved-word flags,
+mixed `X`/`9` picture resets in `captures`/`reset`, `sqlca` splice-end delta,
+and long `behaviour` event wrapping). The `_v2` files
 track a second generation of the DSL/mock-surface grammar living alongside the
 original -- both are still exercised, implying the surface is mid-migration
 rather than the v1 files being dead weight.

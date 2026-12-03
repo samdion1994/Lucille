@@ -85,6 +85,14 @@ class TestIncludeListCli:
         ("%INCLUDE LIB('M1'), 'M2';", [("M1", "LIB"), ("M2", None)]),
         ("%COPY X, Y;", [("X", None), ("Y", None)]),
         ("%INCLUDE ONLY;", [("ONLY", None)]),
+        (
+            "%INCLUDE OPTIONS, ENTRY, SELECT;",
+            [("OPTIONS", None), ("ENTRY", None), ("SELECT", None)],
+        ),
+        ("%INCLUDE SYSLIB(SELECT);", [("SELECT", "SYSLIB")]),
+        ("%COPY SYSLIB(OPTIONS), ENTRY;", [("OPTIONS", "SYSLIB"), ("ENTRY", None)]),
+        ("%INCLUDE SYSLIB();", []),
+        ("%INCLUDE SYSLIB(123);", []),
     ],
 )
 def test_include_forms(stmt, expected):

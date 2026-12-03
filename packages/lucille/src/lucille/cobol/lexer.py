@@ -1836,25 +1836,40 @@ class CobolLexer:
             )
         return Token(TokenType.NUMERIC_LITERAL, value, location), pos
 
+    _DIVISION_HEADERS: tuple[tuple[str, TokenType, int], ...] = (
+        (
+            "IDENTIFICATION DIVISION",
+            TokenType.IDENTIFICATION_DIVISION,
+            len("IDENTIFICATION"),
+        ),
+        ("ID DIVISION", TokenType.IDENTIFICATION_DIVISION, len("ID")),
+        (
+            "ENVIRONMENT DIVISION",
+            TokenType.ENVIRONMENT_DIVISION,
+            len("ENVIRONMENT"),
+        ),
+        ("DATA DIVISION", TokenType.DATA_DIVISION, len("DATA")),
+        ("PROCEDURE DIVISION", TokenType.PROCEDURE_DIVISION, len("PROCEDURE")),
+    )
+
     def check_division_header(
         self, text: str, start_pos: int
     ) -> tuple[TokenType | None, int]:
         """Check if text at position starts a division header and return appropriate token type."""
-        if start_pos >= len(text) or text[start_pos] not in _DIVISION_FIRST:
+        text_len = len(text)
+        if start_pos >= text_len or text[start_pos] not in _DIVISION_FIRST:
             return None, start_pos
         remaining = text[start_pos : start_pos + 24].upper()
 
-        # Check for complete division headers
-        if remaining.startswith("IDENTIFICATION DIVISION"):
-            return TokenType.IDENTIFICATION_DIVISION, start_pos + len("IDENTIFICATION")
-        elif remaining.startswith("ID DIVISION"):
-            return TokenType.IDENTIFICATION_DIVISION, start_pos + len("ID")
-        elif remaining.startswith("ENVIRONMENT DIVISION"):
-            return TokenType.ENVIRONMENT_DIVISION, start_pos + len("ENVIRONMENT")
-        elif remaining.startswith("DATA DIVISION"):
-            return TokenType.DATA_DIVISION, start_pos + len("DATA")
-        elif remaining.startswith("PROCEDURE DIVISION"):
-            return TokenType.PROCEDURE_DIVISION, start_pos + len("PROCEDURE")
+        # Check for complete division headers followed by a word boundary
+        for header, token_type, word_len in self._DIVISION_HEADERS:
+            if remaining.startswith(header):
+                after_pos = start_pos + len(header)
+                if after_pos < text_len:
+                    nxt = text[after_pos]
+                    if nxt.isalnum() or nxt in "-_":
+                        return None, start_pos
+                return token_type, start_pos + word_len
 
         return None, start_pos
 

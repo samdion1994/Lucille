@@ -944,6 +944,17 @@ def build_compute_expression_tree(
         return None
 
 
+def _format_compute_expr_token(token: Any) -> str | None:
+    """Serialize one token inside a COMPUTE expression, skipping NEWLINE."""
+    tok_type = token.type
+    if tok_type == TokenType.NEWLINE:
+        return None
+    if tok_type == TokenType.STRING_LITERAL:
+        quoted = (token.value or "").replace("'", "''")
+        return f"'{quoted}'"
+    return str(token.value) if token.value else ""
+
+
 class ComputeStatementParser(IStatementParser):
     """Parser for COMPUTE statements using IStatementParser interface."""
 
@@ -1079,8 +1090,9 @@ class ComputeStatementParser(IStatementParser):
             # A line break inside the expression is layout, not a term: keep
             # it out of the expression text so ``Y`` / ``+ 1`` on two lines
             # serializes the same as ``Y + 1`` on one (#391).
-            if tok_type != TokenType.NEWLINE:
-                expr_tokens.append(token.value if token.value else "")
+            formatted = _format_compute_expr_token(token)
+            if formatted is not None:
+                expr_tokens.append(formatted)
             token_stream.consume()
 
         if expr_tokens:

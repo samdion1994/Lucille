@@ -45,7 +45,7 @@ Coverage: the jcl floor is 90% (`[tool.lucille.coverage-floors]`), branch covera
 
 A name added to `lucille.jcl.api.__all__` is added to `EXPECTED` in `tests/jcl/unit/test_public_api.py` too: `test_api_surface_is_pinned` compares the two (and `tests/jcl/unit/test_lint_ci.py` pins what `lu jcl lint` reports, `JCL-VALID-000` included, with its `--proc-path` and `jcl-lint: disable` behaviour) (so a renamed export, as `idcams_dataset_uses` to `idcams_command_uses`, changes both).
 
-Layout: `tests/jcl/unit/` (124 `test_*.py` files), `tests/jcl/integration/` (16), `tests/jcl/benchmarks/` (pytest-benchmark, not collected by default), `tests/jcl/fixtures/`. Markers (strict): `unit`, `integration`, `contract`, `performance`, `slow`, `benchmark`.
+Layout: `tests/jcl/unit/` (124 `test_*.py` files; `test_lineage.py` pins scratch-lifecycle exclusion in cross-job lineage and `test_symbols.py` pins per-step `SYMBOLS=` in-stream substitution across `explode_job`), `tests/jcl/integration/` (16), `tests/jcl/benchmarks/` (pytest-benchmark, not collected by default), `tests/jcl/fixtures/`. Markers (strict): `unit`, `integration`, `contract`, `performance`, `slow`, `benchmark`.
 
 # Lint / Format / Type-check
 

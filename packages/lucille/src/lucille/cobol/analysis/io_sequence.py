@@ -335,6 +335,8 @@ class _Recording:
     violations: dict[_ViolationKey, IOSequenceViolation] = field(default_factory=dict)
     # Conditional GO TO target -> the file states at the GO TO(s).
     gotos: dict[str, _Status] = field(default_factory=dict)
+    written: set[str] = field(default_factory=set)
+    touched: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -353,6 +355,8 @@ class _RangeSummary:
     gotos: tuple[tuple[str, _FrozenStatus], ...]
     entered: frozenset[_PerformKey]
     guarded: frozenset[_PerformKey]
+    written: frozenset[str] = frozenset()
+    touched: frozenset[str] = frozenset()
 
 
 def _written_names(node: ASTNode) -> list[str]:
@@ -793,6 +797,10 @@ class IOSequenceAnalyzer:
             for name in (target, self._condition_parents.get(target))
             if name
         }
+        if self._recordings:
+            rec = self._recordings[-1]
+            rec.written |= written
+            rec.touched |= changed
         for frame in self._loops:
             if written & frame.names:
                 frame.writes += 1
@@ -912,7 +920,7 @@ class IOSequenceAnalyzer:
                 and not getattr(node, "varying_clause", None)
             ):
                 return (yield self._walk_loop(node, _visit))
-            before = dict(self._status) if self._loops else None
+            before = dict(self._status) if (self._loops or self._recordings) else None
             self._dispatch(node)
             if before is not None:
                 self._note_loop_effects(node, before)
@@ -1142,12 +1150,10 @@ class IOSequenceAnalyzer:
             frozenset(self._status.items()),
             self._fork_depth > 0,
         )
-        for summary in self._summaries.get(state, ()):
-            if summary.entered.isdisjoint(self._perform_set) and (
-                summary.guarded <= self._perform_set
-            ):
-                self._replay(summary)
-                return
+        summary = self._find_summary(state)
+        if summary is not None:
+            self._replay(summary)
+            return
 
         rec = _Recording(entered={key})
         self._recordings.append(rec)
@@ -1166,25 +1172,50 @@ class IOSequenceAnalyzer:
             outer = self._recordings[-1]
             outer.entered |= rec.entered
             outer.guarded |= rec.guarded
+            outer.written |= rec.written
+            outer.touched |= rec.touched
             for vkey, violation in rec.violations.items():
                 outer.violations.setdefault(vkey, violation)
             for name, at_goto in rec.gotos.items():
                 _merge_into(outer.gotos, name, at_goto)
-        self._summaries.setdefault(state, []).append(
-            _RangeSummary(
-                status_out=frozenset(self._status.items()),
-                terminated=self._terminated,
-                violations=tuple(rec.violations.values()),
-                gotos=tuple(
-                    (name, frozenset(at_goto.items()))
-                    for name, at_goto in rec.gotos.items()
-                ),
-                entered=frozenset(rec.entered),
-                # A guard hit on a range this run itself entered is internal
-                # to it; only the enclosing frames' ranges are a dependency.
-                guarded=frozenset(rec.guarded - rec.entered),
-            )
+        new_summary = _RangeSummary(
+            status_out=frozenset(self._status.items()),
+            terminated=self._terminated,
+            violations=tuple(rec.violations.values()),
+            gotos=tuple(
+                (name, frozenset(at_goto.items()))
+                for name, at_goto in rec.gotos.items()
+            ),
+            entered=frozenset(rec.entered),
+            # A guard hit on a range this run itself entered is internal
+            # to it; only the enclosing frames' ranges are a dependency.
+            guarded=frozenset(rec.guarded - rec.entered),
+            written=frozenset(rec.written),
+            touched=frozenset(rec.touched),
         )
+        bucket = self._summaries.setdefault(state, [])
+        if not any(
+            s.entered == new_summary.entered and s.guarded == new_summary.guarded
+            for s in bucket
+        ):
+            bucket.append(new_summary)
+
+    def _find_summary(self, state: _StateKey) -> _RangeSummary | None:
+        """Return a cached summary for *state* reusable in the current context.
+
+        Skip any summary that writes a variable tested by an active
+        ``PERFORM ... UNTIL`` loop so ``_walk_loop`` observes its branch
+        exits instead of replaying the merged end state.
+        """
+        loop_names = {n for frame in self._loops for n in frame.names}
+        for summary in self._summaries.get(state, ()):
+            if (
+                summary.entered.isdisjoint(self._perform_set)
+                and summary.guarded <= self._perform_set
+                and summary.written.isdisjoint(loop_names)
+            ):
+                return summary
+        return None
 
     def _walk_range(self, start: int, end: int) -> _Step:
         """Run paragraphs *start*..*end*, following GO TOs inside the range.
@@ -1304,6 +1335,11 @@ class IOSequenceAnalyzer:
             rec = self._recordings[-1]
             rec.entered |= summary.entered
             rec.guarded |= summary.guarded
+            rec.written |= summary.written
+            rec.touched |= summary.touched
+        for frame in self._loops:
+            if frame.armed:
+                frame.touched_after |= summary.touched
         if summary.terminated:
             self._terminated = True
 

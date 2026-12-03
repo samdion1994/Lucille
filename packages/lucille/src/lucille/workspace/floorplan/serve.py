@@ -57,6 +57,7 @@ from lucille.workspace.floorplan.agents import (
     cli_env,
     fail_code,
     make_agent,
+    validate_session,
 )
 from lucille.workspace.floorplan.answers import AnswerCache, normalize, review
 from lucille.workspace.floorplan.page import render_page
@@ -355,12 +356,17 @@ class MapServer:
             instructions = ask_instructions(
                 graph, self.agent.query(), facts, str(body.get("audience") or "")
             )
-        session = body.get("session") if not flow else None
+        raw_session = body.get("session") if not flow else None
+        session = (
+            validate_session(raw_session)
+            if raw_session is not None and raw_session != ""
+            else None
+        )
         return Ask(
             question=question,
             instructions=instructions,
             schema=FLOW_SCHEMA if flow else ANSWER_SCHEMA,
-            session=str(session) if session else None,
+            session=session,
         )
 
     def ask_args(self, body: dict[str, Any]) -> list[str]:
@@ -879,8 +885,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def ask(self) -> None:
         body = self._body(_LIMITS["/api/ask"])
-        if body is not None:
-            self.server.map.ask(body, self._stream(), self._gone)
+        if body is None:
+            return
+        raw_session = body.get("session") if body.get("mode") != "flow" else None
+        if raw_session is not None and raw_session != "":
+            try:
+                validate_session(raw_session)
+            except ValueError:
+                self._json({"error": "invalid session"}, status=400)
+                return
+        self.server.map.ask(body, self._stream(), self._gone)
 
 
 _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
