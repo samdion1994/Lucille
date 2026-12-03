@@ -21,10 +21,18 @@ _CLOCK_RE = re.compile(
     r"\bFUNCTION\s+CURRENT-DATE\b|\bACCEPT\s+[A-Z0-9-]+\s+FROM\s+(?:DATE|DAY|TIME)\b",
     re.IGNORECASE,
 )
-_SORT_DATE_RE = re.compile(
-    r"\b(?:INCLUDE|OMIT)\b.*?(?:C'20\d{2}|C'19\d{2}|DATE)",
+#: One INCLUDE or OMIT statement, up to the next control statement.
+_FILTER_RE = re.compile(
+    r"\b(?:INCLUDE|OMIT)\b(.*?)(?=\b(?:SORT|MERGE|INCLUDE|OMIT|INREC|OUTREC|OUTFIL"
+    r"|OPTION|SUM|RECORD|END)\b|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
+#: A character constant that starts like a date: C'2020...' or C'1999...'.
+_DATE_LITERAL_RE = re.compile(r"C'(?:19|20)\d{2}", re.IGNORECASE)
+#: Any quoted constant (C'UPDATE', X'F0'): its text is data, not an operand.
+_LITERAL_RE = re.compile(r"[CX]'[^']*'", re.IGNORECASE)
+#: A DFSORT date operand: DATE1 to DATE4, DATE1P, &DATE1, Y'DATE1', DATE1-30.
+_DATE_OPERAND_RE = re.compile(r"(?<![A-Z0-9#$@])DATE[1-4]?P?(?![A-Z0-9])", re.I)
 
 
 def _source_uses_clock(source_path: Path | None) -> bool:
@@ -37,10 +45,23 @@ def _source_uses_clock(source_path: Path | None) -> bool:
     return bool(_CLOCK_RE.search(text))
 
 
+def _mask_literal(match: re.Match[str]) -> str:
+    return " C'9999' " if _DATE_LITERAL_RE.match(match.group(0)) else " "
+
+
 def _sort_filters_dates(sort_lines: Sequence[str] | None) -> bool:
+    """Whether an INCLUDE or OMIT of *sort_lines* compares with a date: a
+    constant that starts with a year, or a DFSORT date operand. Other text
+    inside a constant (C'UPDATE', C'SORT') is data and does not count."""
     if not sort_lines:
         return False
-    return bool(_SORT_DATE_RE.search(" ".join(sort_lines)))
+    # Constants go first, so their text is neither an operand nor the
+    # start of the next statement; one that starts with a year is kept.
+    text = _LITERAL_RE.sub(_mask_literal, " ".join(sort_lines))
+    return any(
+        "C'9999'" in condition or _DATE_OPERAND_RE.search(condition)
+        for condition in _FILTER_RE.findall(text)
+    )
 
 
 def clock_filter_notes(

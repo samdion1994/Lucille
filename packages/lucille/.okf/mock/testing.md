@@ -40,7 +40,12 @@ and `OF`-qualified/subscripted `ROWS` + `DYNCALL` parsing via `dsl.parser.parse_
 `test_phase1_truthful_data.py` (field-level semantic diffs for `COMP-3`/`COMP`/zoned/`LINE SEQUENTIAL`,
 layout-aware EBCDIC/`COMP-3` conversion, PII warnings/masking, fail-honest `REDEFINES`/decode
 refusals, key-preserving subsetting, auto mainframe-sign detection, scan-backed key-linked
-`app init` inputs, `app.toml` `view` round-trip, and clock/date empty-output diagnostics),
+`app init` inputs, `app.toml` `view` round-trip, and clock/date empty-output diagnostics; then
+the review fixes: a text file of lines kept or masked line by line, the record key kept out of
+the mask, `init --force` reading `view` and masking what an earlier init copied, native-signed
+files rewritten when `mainframe` is auto-selected, subsetting through two parents and a chain,
+no linked inputs against a real parent, `diff_specs` refusing variable layouts, and `DATE`
+inside a text constant),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,

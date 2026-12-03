@@ -1443,24 +1443,9 @@ def _file_layout(index: Any, file: str, organization: str, length: int | None) -
     """Build a :class:`FileLayout` carrying field specs when the FD has one
     unambiguous fixed-layout record (so ``compare_file`` can emit field-level
     semantic diffs without guessing across ``REDEFINES`` overlays)."""
-    from lucille.cobol.api import DataGeneratorOptions, build_record_views
-    from lucille.mock.splicer.real_files import FileLayout
+    from lucille.mock.splicer.real_files import FileLayout, diff_specs
 
-    specs: tuple[Any, ...] = ()
-    records = list(index.records_for_file(file)) if index is not None else []
-    if len(records) == 1:
-        opts = DataGeneratorOptions().for_record_image()
-        try:
-            views = build_record_views(records[0], opts)
-        except Exception:  # noqa: BLE001 - layout edge case falls back to raw byte diff
-            logger.debug("cannot build views for %s", file, exc_info=True)
-            views = None
-        if views is not None and len(views.views) == 1:
-            candidate = tuple(placed.spec for placed in views.views[0].fields)
-            total = sum(int(getattr(s, "storage_size", 0) or 0) for s in candidate)
-            if total > 0 and (length is None or total == length):
-                specs = candidate
-    return FileLayout(organization, length, specs=specs)
+    return FileLayout(organization, length, specs=diff_specs(index, file, length))
 
 
 def expand_real_files(

@@ -498,13 +498,17 @@ _JCL_EXEC_CARD = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})?\s+EXEC\b", re.I)
 def _step_texts(
     text: str,
 ) -> tuple[dict[tuple[str, str], str], dict[str, list[str]]]:
-    """Slice a JCL member into per-``(job, step)`` card blocks (cols 1-72)."""
+    """Slice a JCL member into per-``(job, step)`` card blocks (cols 1-72),
+    comment cards (``//*``) left out."""
     by_job_step: dict[tuple[str, str], list[str]] = {}
     by_step: dict[str, list[str]] = {}
     cur_job = ""
     cur_step: str | None = None
     for raw in text.splitlines():
         card = raw[:72]
+        if card.startswith("//*"):
+            # A comment card: a REPRO it mentions is not one the step runs.
+            continue
         if m := _JCL_JOB_CARD.match(card):
             cur_job = m.group(1).upper()
             cur_step = None

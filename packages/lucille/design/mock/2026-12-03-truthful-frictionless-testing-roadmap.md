@@ -153,6 +153,6 @@ flowchart TD
 Every phase must preserve all repository gates:
 * `lint-imports` and `tests/test_import_contracts.py` (no new baselines; `mock` and `workspace` stay decoupled).
 * `ruff check .`, `ruff format --check .`, `tools/mypy_ratchet.py`, `tools/complexity_ratchet.py`, `tools/silent_except_ratchet.py`.
-* `tests/cli/golden_commands.tsv` and `tests/cli/test_e2e_commands.py` updated for every new CLI verb/flag.
+* `tests/cli/golden_commands.tsv` and `tests/cli/test_e2e_commands.py` updated for every new command path the controller routes. A new flag of an existing command (`mock app init --subset`) is not in the TSV: it gets a behavior test and a line in `ai/skills/lucille-mock/reference/cli-flags.md` (`tests/mock/unit/test_cobol_testing_plugin.py` checks that).
 * `packages/lucille/.okf/` topic pages updated alongside touched source modules and verified via `python tools/okf_check.py`.
 * Cross-platform compatibility across Linux, macOS, Windows, and Docker (`LUCILLE_REQUIRE_TOOLCHAIN=1 pytest tests/mock/integration`).

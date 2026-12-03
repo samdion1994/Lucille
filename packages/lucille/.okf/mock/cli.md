@@ -2639,19 +2639,41 @@ via `classify_view_fields` (warning when `--mask-pii` is off; masking non-key PI
 when `--mask-pii` is on), and re-encodes to GnuCOBOL ASCII (`CONVERTED_LAYOUT`).
 Decode errors, trailing bytes (`REFUSED_DECODE`), or ambiguous `REDEFINES` overlays
 without an explicit `[[input]] view = "..."` (`REFUSED_VIEW`) fail honest and write
-nothing. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
+nothing. The view is read back by `app init --force`: `commands/app._replaced_inputs`
+loads the app.toml being replaced and hands `map_application` its views
+(`input_views`) and the datasets it brought in from `--data` (`reimport`). A dataset
+with a file in the inputs folder is otherwise left alone; with `--mask-pii`, the
+`reimport` ones are converted again, so the copy made before masking was asked for
+does not keep its PII (a file the user put there is in no app.toml as `"file"` and
+is never rewritten). The reader's `RECORD KEY` span (`resolve_reader_record`,
+`real_files.key_range`) is kept out of the mask, so a masked file still matches the
+files that look it up. An ASCII file of newline-ended records that does not decode
+as fixed-length records (`utilities.line_framed`) is a text file: copied as it is
+without `--mask-pii` (as before layouts were used; the run hands it to a
+fixed-length file record by record), decoded line by line and written back as lines
+with it. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
 conversion (`CONVERTED`) and refuses binary bytes (`holds_binary` / `REFUSED`).
 When `--signs` is omitted on `app init`, `signs.detect_mainframe_signs` and EBCDIC
 conversions auto-select `signs = "mainframe"` with a note (passing `--signs native`
-keeps native). `--subset N` (`real_data.subset_linked_inputs`, `linked_inputs.apply_real_subset`)
-referentially subsets linked real datasets to at most `N` anchor records. When outside
+keeps native); the files copied earlier as they were, in GnuCOBOL's form, are then
+rewritten in the mainframe's (`real_data.normalize_signs`, `app._signs_to_mainframe`),
+since one mode holds for the whole module. `--subset N` (`real_data.subset_linked_inputs`,
+`linked_inputs.apply_real_subset`) cuts every file a link looks up (and every file no
+link touches) to `N` records and keeps of a file that looks others up only the records
+every one of its targets still holds, each link checked until nothing more goes; only
+the datasets this run brought in are cut. When outside
 datasets remain unpopulated and share cross-file keys in the scan (`linked_inputs.write_linked_inputs`
 via `lucille.scan.api.build_testdata(charset=Charset.ASCII)`), `app init` writes
 key-linked synthetic inputs (`generate = "linked"`) before falling back to per-program
-scenarios. During `job` / `app run`, `jobstream/diagnostics.py` (`clock_filter_notes`)
+scenarios. Only a link with both ends still to generate counts: against a dataset that
+has its file already, generated keys would not be the keys it holds. The scan runs
+in a scratch database, closed before its folder is removed (Windows). During `job` / `app run`, `jobstream/diagnostics.py` (`clock_filter_notes`)
 flags RC=0 COBOL or `SORT` steps that read non-empty input and write 0 bytes while
 referencing `CURRENT-DATE` / `ACCEPT FROM DATE` or date `INCLUDE`/`OMIT` cards when
-`LUCILLE_MOCK_CURRENT_DATE` is unset. A converted file has no newlines and no LRECL;
+`LUCILLE_MOCK_CURRENT_DATE` is unset. A date card is an `INCLUDE`/`OMIT` with a
+constant that starts with a year (`C'2020...'`) or a DFSORT date operand (`DATE1`,
+`&DATE1`); `DATE` inside another constant (`C'UPDATE'`) is text. A SORT's input is
+counted as staged, `DD *` records included. A converted file has no newlines and no LRECL;
 `JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that is a whole
 number of the reader's records, in the reader's record length and keeps that length
 for later readers: the reader is the program's INDEXED file (`_keyed_input`) or the
