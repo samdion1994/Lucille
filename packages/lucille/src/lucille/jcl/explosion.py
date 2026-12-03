@@ -593,6 +593,8 @@ def expand_proc_invocation(
     strict: bool = False,
     warnings: list[str] | None = None,
     nested_call_scopes: dict[int, SymbolScope] | None = None,
+    active_set_symbols: dict[str, str] | None = None,
+    nested_active_sets: dict[int, dict[str, str]] | None = None,
 ) -> list[_Item]:
     """
     Expand a single procedure invocation into steps.
@@ -614,6 +616,12 @@ def expand_proc_invocation(
                   scope (:func:`_resolve_call_in_proc_scope`) and the scope
                   in effect at it is recorded here, keyed by ``id()`` of the
                   expanded step.
+        active_set_symbols: Active-only ``// SET`` snapshot from the caller
+                  (without future PROC/job ``SET`` statements) for in-stream
+                  ``SYMBOLS=`` substitution and nested PROC propagation.
+        nested_active_sets: When given, records the active-only ``// SET``
+                  snapshot for each nested ``EXEC procname`` step, keyed by
+                  ``id()`` of the expanded step.
 
     Returns:
         List of expanded steps with substituted parameters
@@ -648,7 +656,11 @@ def expand_proc_invocation(
                 new_step = _clone_step_for_explosion(proc_step)
                 step_scope = _proc_step_scope(expansion_scope, proc_step)
                 new_step.set_symbols = _active_proc_step_symbols(
-                    scope, procedure, expansion_scope, proc_step
+                    scope,
+                    procedure,
+                    expansion_scope,
+                    proc_step,
+                    active_set_symbols=active_set_symbols,
                 )
 
                 # Generate qualified step name
@@ -675,6 +687,15 @@ def expand_proc_invocation(
 
                 _substitute_proc_body_step(
                     new_step, step_scope, strict, warnings, nested_call_scopes
+                )
+                _record_nested_active_sets(
+                    new_step,
+                    nested_active_sets,
+                    scope,
+                    procedure,
+                    expansion_scope,
+                    proc_step,
+                    active_set_symbols,
                 )
                 if "COND" in new_step.parameters:
                     new_step.parameters["COND"] = _qualify_cond_parameter(
@@ -894,11 +915,74 @@ def _proc_step_scope(
     )
 
 
+def _active_proc_sets(
+    caller_scope: SymbolScope,
+    procedure: Procedure,
+    proc_step: Step,
+    active_set_symbols: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Active-only ``// SET`` table at *proc_step*, excluding future SETs."""
+    caller_sets = (
+        caller_scope.set_symbols if active_set_symbols is None else active_set_symbols
+    )
+    proc_sets = (
+        procedure.set_statements
+        if proc_step.set_symbols is None
+        else proc_step.set_symbols
+    )
+    return {**caller_sets, **proc_sets}
+
+
+def _resolve_set_values(
+    sets: Mapping[str, str], eval_scope: SymbolScope
+) -> dict[str, str]:
+    """Evaluate symbol references inside *sets* against *eval_scope*."""
+    resolved: dict[str, str] = {}
+    for name, value in sets.items():
+        if "&" in value:
+            try:
+                value = substitute_symbols(
+                    value,
+                    eval_scope,
+                    allow_undefined=True,
+                    collapse_double_amp=False,
+                )
+            except JCLParseError as exc:
+                logger.debug("leaving SET symbol %s unexpanded: %s", name, exc)
+        resolved[name] = value
+    return resolved
+
+
+def _record_nested_active_sets(
+    step: Step,
+    nested_active_sets: dict[int, dict[str, str]] | None,
+    caller_scope: SymbolScope,
+    procedure: Procedure,
+    expansion_scope: SymbolScope,
+    proc_step: Step,
+    active_set_symbols: dict[str, str] | None,
+) -> None:
+    """Record active-only ``// SET`` snapshot for a nested PROC call."""
+    if not step.is_procedure or nested_active_sets is None:
+        return
+    active_sets = _active_proc_sets(
+        caller_scope, procedure, proc_step, active_set_symbols
+    )
+    eval_scope = SymbolScope(
+        set_symbols=active_sets,
+        proc_params=expansion_scope.proc_params,
+        exec_overrides=expansion_scope.exec_overrides,
+        system_provider=expansion_scope.system_provider,
+    )
+    nested_active_sets[id(step)] = _resolve_set_values(active_sets, eval_scope)
+
+
 def _active_proc_step_symbols(
     caller_scope: SymbolScope,
     procedure: Procedure,
     expansion_scope: SymbolScope,
     proc_step: Step,
+    active_set_symbols: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Active symbols at *proc_step* for in-stream ``SYMBOLS=`` substitution.
 
@@ -906,14 +990,8 @@ def _active_proc_step_symbols(
     table so forward references in JCL operands still resolve, in-stream
     substitution only sees SETs coded before *proc_step*.
     """
-    proc_sets = (
-        procedure.set_statements
-        if proc_step.set_symbols is None
-        else proc_step.set_symbols
-    )
     return {
-        **caller_scope.set_symbols,
-        **proc_sets,
+        **_active_proc_sets(caller_scope, procedure, proc_step, active_set_symbols),
         **_symbolic_param_texts(expansion_scope.proc_params),
         **_symbolic_param_texts(expansion_scope.exec_overrides),
     }
@@ -2196,6 +2274,7 @@ def explode_job(
                     warnings=explosion_warnings,
                     on_step=_count_one_step,
                     call_scope=step_scope,
+                    active_set_symbols=step.set_symbols,
                 )
                 result.extend(expanded)
             else:
@@ -2662,21 +2741,8 @@ def _nested_base_scope(caller_scope: SymbolScope) -> SymbolScope:
     while the calling PROC's formal parameters and EXEC overrides stay local.
     Any symbol references inside a SET value are evaluated in *caller_scope*.
     """
-    resolved_sets: dict[str, str] = {}
-    for name, value in caller_scope.set_symbols.items():
-        if "&" in value:
-            try:
-                value = substitute_symbols(
-                    value,
-                    caller_scope,
-                    allow_undefined=True,
-                    collapse_double_amp=False,
-                )
-            except JCLParseError as exc:
-                logger.debug("leaving SET symbol %s unexpanded: %s", name, exc)
-        resolved_sets[name] = value
     return SymbolScope(
-        set_symbols=resolved_sets,
+        set_symbols=_resolve_set_values(caller_scope.set_symbols, caller_scope),
         system_provider=caller_scope.system_provider,
     )
 
@@ -2696,6 +2762,7 @@ def _explode_step(
     warnings: list[str] | None = None,
     on_step: Callable[[], None] | None = None,
     call_scope: SymbolScope | None = None,
+    active_set_symbols: dict[str, str] | None = None,
 ) -> list[_Item]:
     """
     Recursively explode a single step.
@@ -2725,6 +2792,9 @@ def _explode_step(
                  scope first, with *call_scope* -- the scope of the code
                  that calls it -- as the fallback
                  (:func:`_resolve_call_in_proc_scope`).
+        active_set_symbols: Active-only ``// SET`` snapshot from the caller
+                 (without future PROC/job ``SET`` statements) for in-stream
+                 ``SYMBOLS=`` substitution and nested PROC propagation.
 
     Returns:
         List of exploded steps
@@ -2771,6 +2841,7 @@ def _explode_step(
     # Expand this procedure. The overrides of a call nested in it are
     # resolved below, in the PROC that call names (nested_call_scopes).
     nested_call_scopes: dict[int, SymbolScope] = {}
+    nested_active_sets: dict[int, dict[str, str]] = {}
     expanded = expand_proc_invocation(
         step=step,
         procedure=procedure,
@@ -2780,6 +2851,8 @@ def _explode_step(
         strict=strict_symbols,
         warnings=warnings,
         nested_call_scopes=nested_call_scopes,
+        active_set_symbols=active_set_symbols,
+        nested_active_sets=nested_active_sets,
     )
 
     _apply_call_overrides(expanded, step, procedure.name or proc_name, warnings)
@@ -2820,6 +2893,7 @@ def _explode_step(
                     warnings=warnings,
                     on_step=on_step,
                     call_scope=_flattened_caller_scope(nested_caller_scope),
+                    active_set_symbols=nested_active_sets.get(id(s)),
                 )
                 result.extend(nested)
             else:

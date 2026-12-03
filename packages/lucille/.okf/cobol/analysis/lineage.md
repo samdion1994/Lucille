@@ -302,8 +302,10 @@ of one FD (and of one SAME RECORD AREA) share the root `FD:<file>`.
   elementary items in the target's own declaration subtree
   (`_Storage.initialize_leaves`, excluding subordinate `REDEFINES` so an
   overlapping `REDEFINES` cannot clear a `FILLER` item without `WITH FILLER`),
-  and when `REPLACING` is coded without `THEN TO DEFAULT`, filters cleared
-  leaves by COBOL category (`_replacing_categories` / `_initialize_category`;
+  and when `REPLACING` or `... TO VALUE` is coded without `TO DEFAULT`, filters
+  cleared leaves by COBOL category and `VALUE` clause (`_initialize_filter` /
+  `_leaf_initialized` / `_initialize_category`; `ALL TO VALUE` clears any leaf
+  with a `VALUE` clause, category `TO VALUE` only matching leaves with one, and
   unclassifiable leaves stay uncleared and are noted coarse); SET cond TO TRUE
   and ACCEPT clear. `STRING ...
   DELIMITED BY SIZE INTO` an exactly placed text item without POINTER

@@ -1100,3 +1100,45 @@ def test_initialize_does_not_clear_filler_through_overlapping_redefines() -> Non
         "           GOBACK.\n",
     )
     assert _reached(parse(source, recovery=FAIL_FAST).ast, "IN-A") == {"OUT-A": False}
+
+
+def test_initialize_alphanumeric_to_value_preserves_numeric_table_entries() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-A PIC X(4) VALUE 'INIT'.\n"
+        "          05 WS-N OCCURS 2 TIMES PIC 9(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-A\n"
+        "           MOVE IN-B TO WS-N(2)\n"
+        "           INITIALIZE WS-G ALPHANUMERIC TO VALUE\n"
+        "           MOVE WS-A TO OUT-A\n"
+        "           MOVE WS-N(2) TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    ast = parse(source, recovery=FAIL_FAST).ast
+    assert _reached(ast, "IN-A") == {}
+    assert _reached(ast, "IN-B") == {"OUT-B": False}
+
+
+def test_initialize_all_to_value_only_clears_items_with_value_clause() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-WITH-VAL PIC 9(4) VALUE 0.\n"
+        "          05 WS-NO-VAL PIC X(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-WITH-VAL\n"
+        "           MOVE IN-B TO WS-NO-VAL\n"
+        "           INITIALIZE WS-G ALL TO VALUE\n"
+        "           MOVE WS-WITH-VAL TO OUT-A\n"
+        "           MOVE WS-NO-VAL TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    ast = parse(source, recovery=FAIL_FAST).ast
+    assert _reached(ast, "IN-A") == {}
+    assert _reached(ast, "IN-B") == {"OUT-B": False}

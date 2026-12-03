@@ -276,6 +276,65 @@ class TestBuildLineage:
             ("I", "WORK.TMP"),
         ]
 
+    def test_scratch_complete_if_else_join_covers_post_endif_delete(self):
+        producer = parse_jcl(
+            "//PROD JOB\n//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,CATLG)\n"
+        )
+        consumer = parse_jcl(
+            "//A JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK1\n"
+            "//O1 DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=MK2\n"
+            "//O2 DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "// ENDIF\n"
+            "//S3 EXEC PGM=CLN\n"
+            "//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        report = build_lineage({"A": consumer})
+        assert report.external_inputs == []
+        assert "WORK.TMP" not in report.datasets
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(consumer)] == [
+            ("O1", "WORK.TMP"),
+            ("O2", "WORK.TMP"),
+            ("I", "WORK.TMP"),
+        ]
+
+        both = build_lineage({"A": consumer, "PROD": producer})
+        assert both.dependencies == []
+
+    def test_scratch_partial_if_branch_does_not_cover_post_endif_delete(self):
+        producer = parse_jcl(
+            "//PROD JOB\n//S1 EXEC PGM=X\n//O DD DSN=WORK.TMP,DISP=(NEW,CATLG)\n"
+        )
+        consumer = parse_jcl(
+            "//A JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK1\n"
+            "//O1 DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=NOOP\n"
+            "// ENDIF\n"
+            "//S3 EXEC PGM=CLN\n"
+            "//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+        )
+        report = build_lineage({"A": consumer})
+        assert report.external_inputs == ["WORK.TMP"]
+        assert [(u.step, u.dd) for u in report.datasets["WORK.TMP"].readers] == [
+            ("S3", "I")
+        ]
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(consumer)] == [
+            ("O1", "WORK.TMP")
+        ]
+
+        both = build_lineage({"A": consumer, "PROD": producer})
+        assert [(d.producer, d.consumer, d.datasets) for d in both.dependencies] == [
+            ("PROD", "A", ("WORK.TMP",))
+        ]
+
     @pytest.mark.parametrize(
         "disp",
         [

@@ -501,21 +501,44 @@ def _closes_scratch(evt: DatasetEvent) -> bool:
     )
 
 
-def _in_dominating_scratch(
-    events: Sequence[DatasetEvent], index: int, scratch_indices: set[int]
-) -> bool:
-    """True when *events[index]* is covered by an open scratch ``NEW`` on a
-    dominating execution path (no intervening dominating delete/recreate)."""
-    path = events[index].path
-    for prev in range(index - 1, -1, -1):
-        prior = events[prev]
-        if not _dominates(prior.path, path):
-            continue
-        if prior.disp_status == "NEW":
-            return prev in scratch_indices and not _closes_scratch(prior)
-        if prior.disp_normal == "DELETE":
-            return False
-    return False
+def _is_covered_by_scratch(open_paths: set[_Path], path: _Path) -> bool:
+    """True when every execution reaching *path* has an open scratch allocation."""
+    return any(_dominates(existing, path) for existing in open_paths)
+
+
+def _open_scratch_path(open_paths: set[_Path], path: _Path) -> None:
+    """Record *path* as having an open scratch allocation, collapsing complete
+    ``IF``/``ELSE`` sibling pairs into their enclosing path."""
+    if _is_covered_by_scratch(open_paths, path):
+        return
+    open_paths.difference_update(
+        {existing for existing in open_paths if _dominates(path, existing)}
+    )
+    current = path
+    while current:
+        prefix = current[:-1]
+        if_id, is_then = current[-1]
+        sibling = (*prefix, (if_id, not is_then))
+        if sibling not in open_paths:
+            break
+        open_paths.remove(sibling)
+        open_paths.difference_update(
+            {existing for existing in open_paths if _dominates(prefix, existing)}
+        )
+        current = prefix
+    open_paths.add(current)
+
+
+def _close_scratch_path(open_paths: set[_Path], path: _Path) -> None:
+    """Remove *path* from *open_paths*, splitting any dominating open path so
+    untouched sibling branches remain open."""
+    for existing in list(open_paths):
+        if _dominates(path, existing):
+            open_paths.remove(existing)
+        elif _dominates(existing, path):
+            open_paths.remove(existing)
+            for idx, (if_id, is_then) in enumerate(path[len(existing) :]):
+                open_paths.add((*path[: len(existing) + idx], (if_id, not is_then)))
 
 
 def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
@@ -523,13 +546,23 @@ def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
     from a scratch ``NEW`` on, until a ``DELETE`` (or the end of the creating
     step, when z/OS deletes the dataset there), respecting ``IF`` branches."""
     indices: set[int] = set()
+    open_paths: set[_Path] = set()
     for index, evt in enumerate(events):
         if evt.disp_status == "NEW":
             kept = _kept_later(events, index)
             if _role("NEW", evt.disp_normal, kept=kept) is None:
                 indices.add(index)
-        elif _in_dominating_scratch(events, index, indices):
-            indices.add(index)
+                if _closes_scratch(evt):
+                    _close_scratch_path(open_paths, evt.path)
+                else:
+                    _open_scratch_path(open_paths, evt.path)
+            else:
+                _close_scratch_path(open_paths, evt.path)
+        else:
+            if _is_covered_by_scratch(open_paths, evt.path):
+                indices.add(index)
+            if evt.disp_normal == "DELETE":
+                _close_scratch_path(open_paths, evt.path)
     return indices
 
 

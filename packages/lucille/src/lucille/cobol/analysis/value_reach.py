@@ -199,18 +199,49 @@ def _initialize_category(item: CobolDataItem) -> str | None:
     return _DATA_CATEGORY_TO_INITIALIZE.get(_classify_picture(pic))
 
 
-def _replacing_categories(stmt: InitializeStatement) -> frozenset[str] | None:
-    """Categories an ``INITIALIZE`` clears, or ``None`` when every eligible
-    category is cleared (plain ``INITIALIZE`` or ``... THEN TO DEFAULT``)."""
-    if not stmt.replacing_clauses or stmt.to_default:
+def _normalize_init_category(cat: str) -> str:
+    upper = cat.upper()
+    return "DBCS" if upper == "EGCS" else upper
+
+
+def _initialize_filter(
+    stmt: InitializeStatement,
+) -> tuple[frozenset[str], str | None] | None:
+    """Category filter for a selective ``INITIALIZE``, or ``None`` when every
+    eligible category is cleared (plain ``INITIALIZE`` or ``... TO DEFAULT``)."""
+    if stmt.to_default or (not stmt.replacing_clauses and not stmt.to_value_category):
         return None
-    cats = {
-        "DBCS" if cat == "EGCS" else cat
+    replacing = frozenset(
+        _normalize_init_category(cat)
         for clause in stmt.replacing_clauses
-        for cat in [str(clause.get("category") or "").upper()]
+        for cat in [str(clause.get("category") or "")]
         if cat
-    }
-    return frozenset(cats)
+    )
+    to_value = (
+        _normalize_init_category(stmt.to_value_category)
+        if stmt.to_value_category
+        else None
+    )
+    return replacing, to_value
+
+
+def _leaf_initialized(
+    item: CobolDataItem,
+    replacing: frozenset[str],
+    to_value: str | None,
+) -> bool | None:
+    """Whether *item* is cleared by a selective ``INITIALIZE``, or ``None``
+    when its category cannot be classified."""
+    has_value = item.value_clause is not None
+    if to_value == "ALL" and has_value:
+        return True
+    need_cat = bool(replacing) or (to_value is not None and has_value)
+    if not need_cat:
+        return False
+    cat = _initialize_category(item)
+    if cat is None:
+        return None
+    return cat in replacing or (to_value is not None and has_value and cat == to_value)
 
 
 # ---------------------------------------------------------------------------
@@ -1750,7 +1781,7 @@ class _Pass:
             for n, _ in operand_refs(str(clause.get("by_value") or ""))
         ]
         depends = self._depends(state, by_names) or self._ctl
-        categories = _replacing_categories(stmt)
+        filt = _initialize_filter(stmt)
         for target in stmt.targets:
             spans, exact = self._spans(state, target)
             for span in spans:
@@ -1762,7 +1793,7 @@ class _Pass:
                 continue
             if not exact or len(spans) != 1 or spans[0].field is None:
                 continue
-            self._clear_initialized(stmt, state, node, spans[0], categories)
+            self._clear_initialized(stmt, state, node, spans[0], filt)
 
     def _clear_initialized(
         self,
@@ -1770,7 +1801,7 @@ class _Pass:
         state: State,
         node: int,
         span: _Span,
-        categories: frozenset[str] | None,
+        filt: tuple[frozenset[str], str | None] | None,
     ) -> None:
         st = self.storage
         if span.root not in st.leaves or span.field is None:
@@ -1779,12 +1810,12 @@ class _Pass:
         for leaf in st.initialize_leaves(span.field):
             if not stmt.with_filler and leaf.item.is_filler:
                 continue
-            if categories is not None:
-                cat = _initialize_category(leaf.item)
-                if cat is None:
+            if filt is not None:
+                cleared = _leaf_initialized(leaf.item, filt[0], filt[1])
+                if cleared is None:
                     self._note_coarse(stmt, node)
                     continue
-                if cat not in categories:
+                if not cleared:
                     continue
             clear |= st.leaf_mask(leaf) & span.mask
         self._set(state, span.root, state.get(span.root, 0) & ~clear)

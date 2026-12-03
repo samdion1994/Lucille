@@ -156,11 +156,14 @@ class TestSharedPerformTargets:
             ("FILE_LEFT_OPEN", "G-FILE"),
         ]
 
-    def test_perform_until_does_not_replay_cached_summary_writing_loop_flag(self):
-        # Priming READ-P caches a summary from F-FILE=OPEN. The subsequent
-        # PERFORM READ-P UNTIL EOF-SW = 'Y' starts from the same file state,
-        # so replaying the cached summary would skip _LoopFrame exit capture
-        # and miss that AT END closed F-FILE.
+    def test_perform_until_does_not_replay_cached_summary_writing_loop_flag(
+        self, monkeypatch
+    ):
+        # Priming READ-P caches a summary from F-FILE=OPEN. Closing and
+        # reopening F-FILE returns it to the exact priming state so the
+        # subsequent PERFORM READ-P UNTIL EOF-SW = 'Y' replays the cached
+        # summary and must still capture the AT END loop exit closing F-FILE.
+        calls = _count_paragraph_runs(monkeypatch)
         src = (
             _HEADER.replace(
                 "       PROCEDURE DIVISION.\n",
@@ -171,6 +174,8 @@ class TestSharedPerformTargets:
             + "       MAIN-P.\n"
             + "           OPEN INPUT F-FILE.\n"
             + "           PERFORM READ-P.\n"
+            + "           CLOSE F-FILE.\n"
+            + "           OPEN INPUT F-FILE.\n"
             + "           PERFORM READ-P UNTIL EOF-SW = 'Y'.\n"
             + "           STOP RUN.\n"
             + "       READ-P.\n"
@@ -184,6 +189,7 @@ class TestSharedPerformTargets:
         assert result.ast is not None
         report = IOSequenceAnalyzer().analyze(result.ast)
         assert [(v.kind.name, v.file_name) for v in report.violations] == []
+        assert calls[0] == 2
 
     def test_fan_out_inside_perform_until_still_summarizes_unrelated_helpers(
         self, monkeypatch

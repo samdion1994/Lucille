@@ -711,6 +711,45 @@ class TestInstreamSymbolsAtTheDD:
         assert _dd(job, "S1.PS1", "SYSIN").inline_data.strip() == "DELETE &L..X"
         assert _dd(job, "S1.PS2", "SYSIN").inline_data.strip() == "DELETE LATE.X"
 
+    def test_explode_nested_proc_future_set_not_visible_to_inner_sysin(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//INNER PROC\n"
+            "//IN1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "//CALL1 EXEC INNER\n"
+            "// SET L=LATE\n"
+            "// PEND\n"
+            "//S1 EXEC OUTER\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.CALL1.IN1", "SYSIN").inline_data.strip() == "DELETE &L..X"
+
+    def test_explode_nested_proc_earlier_set_visible_to_inner_sysin(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//INNER PROC\n"
+            "//IN1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//OUTER PROC\n"
+            "// SET L=EARLY\n"
+            "//CALL1 EXEC INNER\n"
+            "// SET L=LATE\n"
+            "// PEND\n"
+            "//S1 EXEC OUTER\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.CALL1.IN1", "SYSIN").inline_data.strip() == "DELETE EARLY.X"
+
 
 _PROC = """//P PROC HLQ=PROD
 //S1 EXEC PGM=A,PARM=X
