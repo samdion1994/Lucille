@@ -180,7 +180,11 @@ def prepare_real_program(
         normalize_fixed_format,
         strip_compiler_directives,
     )
-    from lucille.mock.analysis.cics_resp import expand_dfhresp, expand_dfhvalue
+    from lucille.mock.analysis.cics_resp import (
+        expand_dfhresp,
+        expand_dfhvalue,
+        expand_dfhvalue_source,
+    )
     from lucille.mock.analysis.flow_targets import normalize_flow_targets
     from lucille.mock.analysis.mock_surface import analyze, analyze_file_status_fields
     from lucille.mock.analysis.refusal import check_nested_exec, check_whole_program
@@ -207,7 +211,7 @@ def prepare_real_program(
                 message=f"copybook expansion failed: {exc}",
             )
     raw = activate_debugging_lines(raw)
-    result = parse_cobol(raw, filename=spec.source.name)
+    result = parse_cobol(expand_dfhvalue_source(raw), filename=spec.source.name)
     if not result.success or result.ast is None:
         detail = "; ".join(str(error) for error in result.errors[:3])
         return refused(code="PARSE_ERROR", message=f"does not parse: {detail}")

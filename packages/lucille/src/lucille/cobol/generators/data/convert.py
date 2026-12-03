@@ -15,11 +15,19 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from lucille.core.lines import split_source_lines
+
 from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec
 from .decoding import RecordDecoder, RecordDecodingError
-from .encoding import EncodingOptions, RecordEncodingError, encode_record
-from .masking import mask_record_dicts
+from .encoding import (
+    RDW_SIZE,
+    EncodingOptions,
+    RecordEncodingError,
+    encode_record,
+    record_length,
+)
+from .masking import classify_fields, mask_record_dicts
 
 
 class ConvertFormat(StrEnum):
@@ -141,7 +149,7 @@ def _read_json_rows(raw: bytes) -> list[dict[str, str]]:
 def _read_jsonl_rows(raw: bytes) -> list[dict[str, str]]:
     text = raw.decode("utf-8-sig")
     rows: list[dict[str, str]] = []
-    for line_no, line in enumerate(text.splitlines(), start=1):
+    for line_no, line in enumerate(split_source_lines(text), start=1):
         stripped = line.strip()
         if not stripped:
             continue
@@ -163,24 +171,34 @@ def _read_record_rows(
     in_opts: EncodingOptions,
     errors: list[FieldConversionError],
     caveats: list[str],
-) -> tuple[list[dict[str, str]], int]:
+    masked_cols: dict[str, str],
+) -> tuple[list[dict[str, str]], list[int | None], int]:
     decoded = decoder.decode_bytes(raw, view=view, opts=in_opts)
     caveats.extend(decoded.caveats)
     rows: list[dict[str, str]] = []
+    lengths: list[int | None] = []
     for rec in decoded.records:
         row: dict[str, str] = {}
         for fld in rec.fields:
             row[fld.name] = fld.value
             if fld.error:
+                cat = masked_cols.get(fld.name)
+                msg = f"redacted decode error ({cat})" if cat else fld.error
                 errors.append(
                     FieldConversionError(
                         record_index=rec.index,
                         field=fld.name,
-                        message=fld.error,
+                        message=msg,
                     )
                 )
         rows.append(row)
-    return rows, len(decoded.trailing)
+        if rec.rdw is not None:
+            lengths.append(max(0, rec.length - RDW_SIZE))
+        elif decoder.varying is not None:
+            lengths.append(rec.length)
+        else:
+            lengths.append(None)
+    return rows, lengths, len(decoded.trailing)
 
 
 def _default_cell(spec: FieldSpec) -> str:
@@ -192,7 +210,11 @@ def _default_cell(spec: FieldSpec) -> str:
 
 
 def _lookup_cell(
-    row: dict[str, str], upper_map: dict[str, str], spec: FieldSpec
+    row: dict[str, str],
+    upper_map: dict[str, str],
+    spec: FieldSpec,
+    *,
+    default: str | None = None,
 ) -> str:
     if spec.column in row:
         return row[spec.column]
@@ -200,7 +222,34 @@ def _lookup_cell(
         key = candidate.upper()
         if key in upper_map:
             return upper_map[key]
-    return _default_cell(spec)
+    return _default_cell(spec) if default is None else default
+
+
+def _canonicalize_rows(
+    specs: list[FieldSpec], rows: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Resolve input field aliases into canonical ``spec.column`` keys once.
+
+    Exact-column keys win over case-insensitive / short-name / qualified-name
+    aliases so masking, record encoding, and text serialization all see the
+    exact same values.
+    """
+    non_filler = [spec for spec in specs if not spec.is_filler]
+    out: list[dict[str, str]] = []
+    for row in rows:
+        upper_map = {k.upper(): v for k, v in row.items()}
+        canonical: dict[str, str] = {}
+        for spec in non_filler:
+            val = _lookup_cell(row, upper_map, spec, default="")
+            if (
+                spec.column in row
+                or spec.column.upper() in upper_map
+                or spec.name.upper() in upper_map
+                or spec.qualified_name.upper() in upper_map
+            ):
+                canonical[spec.column] = val
+        out.append(canonical)
+    return out
 
 
 def _encode_rows(
@@ -209,22 +258,37 @@ def _encode_rows(
     out_opts: EncodingOptions,
     *,
     pad_to: int | None,
+    data_lengths: list[int | None],
+    varying: Any | None,
+    sanitize_errors: bool,
     errors: list[FieldConversionError],
 ) -> tuple[bytes, int]:
     chunks: list[bytes] = []
     written = 0
+    default_varying_len = record_length(specs) if varying is not None else None
     for idx, row in enumerate(rows):
         upper_map = {k.upper(): v for k, v in row.items()}
         cells = [_lookup_cell(row, upper_map, spec) for spec in specs]
+        rec_len = data_lengths[idx] if idx < len(data_lengths) else None
+        effective_len = rec_len if rec_len is not None else default_varying_len
         try:
-            chunks.append(encode_record(specs, cells, out_opts, pad_to=pad_to))
+            chunks.append(
+                encode_record(
+                    specs,
+                    cells,
+                    out_opts,
+                    data_length=effective_len,
+                    pad_to=pad_to,
+                )
+            )
             written += 1
         except RecordEncodingError as exc:
+            msg = "redacted record encoding error" if sanitize_errors else str(exc)
             errors.append(
                 FieldConversionError(
                     record_index=idx,
                     field="(record)",
-                    message=str(exc),
+                    message=msg,
                 )
             )
     sep = out_opts.record_separator
@@ -267,16 +331,23 @@ def _read_input_rows(
     in_opts: EncodingOptions,
     errors: list[FieldConversionError],
     caveats: list[str],
-) -> tuple[list[dict[str, str]], int]:
+    masked_cols: dict[str, str],
+) -> tuple[list[dict[str, str]], list[int | None], int]:
     if source_format is ConvertFormat.RECORD:
         return _read_record_rows(
-            decoder, raw, view=view, in_opts=in_opts, errors=errors, caveats=caveats
+            decoder,
+            raw,
+            view=view,
+            in_opts=in_opts,
+            errors=errors,
+            caveats=caveats,
+            masked_cols=masked_cols,
         )
     if source_format is ConvertFormat.CSV:
-        return _read_csv_rows(raw), 0
+        return _read_csv_rows(raw), [], 0
     if source_format is ConvertFormat.JSON:
-        return _read_json_rows(raw), 0
-    return _read_jsonl_rows(raw), 0
+        return _read_json_rows(raw), [], 0
+    return _read_jsonl_rows(raw), [], 0
 
 
 def convert_bytes(
@@ -299,9 +370,14 @@ def convert_bytes(
     effective_out = out_opts or decoder.options
     errors: list[FieldConversionError] = []
     caveats: list[str] = []
+    masked_cols = (
+        {specs[idx].column: cat.value for idx, cat in classify_fields(specs).items()}
+        if mask_pii
+        else {}
+    )
 
     try:
-        rows, trailing = _read_input_rows(
+        rows, data_lengths, trailing = _read_input_rows(
             decoder,
             raw,
             source_format,
@@ -309,9 +385,12 @@ def convert_bytes(
             in_opts=effective_in,
             errors=errors,
             caveats=caveats,
+            masked_cols=masked_cols,
         )
     except RecordDecodingError as exc:
         raise ConversionError(str(exc)) from exc
+
+    rows = _canonicalize_rows(specs, rows)
 
     masked_map: dict[str, str] = {}
     if mask_pii:
@@ -319,7 +398,14 @@ def convert_bytes(
 
     if target_format is ConvertFormat.RECORD:
         out_bytes, written = _encode_rows(
-            specs, rows, effective_out, pad_to=decoder.record_length, errors=errors
+            specs,
+            rows,
+            effective_out,
+            pad_to=decoder.record_length,
+            data_lengths=data_lengths,
+            varying=decoder.varying,
+            sanitize_errors=bool(masked_cols),
+            errors=errors,
         )
     elif target_format is ConvertFormat.CSV:
         out_bytes, written = _serialize_csv(columns, rows), len(rows)

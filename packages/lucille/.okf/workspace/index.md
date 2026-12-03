@@ -24,7 +24,7 @@ the 2026-11-24 workspace-layer note (removed)). Layers:
 | `floorplan/` | `lu floorplan build` and `describe` (its own parser, run by the `lucille` controller through `lucille.workspace.api.floorplan_main`; see "floorplan" below) |
 | `docs/` | `lu docs` (Markdown pages per program and per job plus an index, diagrams and two cross-reference pages, written from the scan database; run through `lucille.workspace.api.docs_main`; see "docs" below) |
 | `bench/` | `lu bench` (read-only, offline enterprise self-benchmark over scan, incremental, query, and floorplan latency, parse health, resolution gaps, and `--redact` scorecards; run through `lucille.workspace.api.bench_main`) |
-| `testdata/` | `lu testdata` (cohesive multi-file test-data generation across JCL/COBOL datasets; `--mask` applies format-preserving PII masking via `lucille.cobol.api.mask_rows` while preserving primary/foreign key columns, covered by `tests/workspace/test_testdata_mask.py`) |
+| `testdata/` | `lu testdata` (cohesive multi-file test-data generation across JCL/COBOL datasets; `--mask` applies format-preserving PII masking via `lucille.cobol.api.mask_rows` while preserving primary/foreign key columns including every subfield overlapping a composite `table.layout.key` span, verified at EBCDIC record offsets in `tests/workspace/test_testdata_mask.py`) |
 | `cli/jcl_programs.py` | `jcl`: `lu jcl analyze programs` (steps to COBOL programs and DD bindings through cobol's JCL adapter, `lucille.cobol.api.parse_jcl` / `resolve_dd_bindings`) |
 
 ## How they run

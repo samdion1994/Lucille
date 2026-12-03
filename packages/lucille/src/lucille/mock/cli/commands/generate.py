@@ -457,8 +457,10 @@ def _expand_and_parse(
             return None
         raw_source = expansion.expanded_source
         source_location_map = dict(expansion.source_location_map or {})
+    from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
+
     raw_source = activate_debugging_lines(raw_source)
-    result = parse_cobol(raw_source, filename=source_path.name)
+    result = parse_cobol(expand_dfhvalue_source(raw_source), filename=source_path.name)
     normalize_flow_targets(result.ast)
     if not result.success or result.ast is None:
         print(f"lu mock generate: {len(result.errors)} parse error(s):")

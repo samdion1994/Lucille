@@ -267,6 +267,32 @@ def expand_dfhvalue_text(text: str) -> tuple[str, list[str]]:
     return _expand_macro_text(text, _DFHVALUE_CALL_RE, DFHVALUE_VALUES)
 
 
+def expand_dfhvalue_source(source: str) -> str:
+    """Width-preserving pre-parse expansion of known ``DFHVALUE(...)`` calls.
+
+    Expands single-line ``DFHVALUE(<cvda>)`` calls (such as ``VALUE
+    DFHVALUE(OPEN)`` in DATA DIVISION) before COBOL parsing while skipping
+    fixed-format comment lines (column 7 ``*``/``/``) and ``*>`` comments and
+    leaving columns 73+ untouched. Line count and column positions never move.
+    """
+    if "DFHVALUE" not in source.upper():
+        return source
+    out_lines: list[str] = []
+    for raw_line in source.splitlines(keepends=True):
+        stripped = raw_line.rstrip("\r\n")
+        ending = raw_line[len(stripped) :]
+        if (
+            len(stripped) > 6 and stripped[6] in ("*", "/")
+        ) or stripped.lstrip().startswith("*>"):
+            out_lines.append(raw_line)
+            continue
+        code = stripped[:72]
+        tail = stripped[72:]
+        rewritten, _ = _expand_macro_lines([code], _DFHVALUE_CALL_RE, DFHVALUE_VALUES)
+        out_lines.append(rewritten[0] + tail + ending)
+    return "".join(out_lines)
+
+
 def expansion_note(expansions: list[RespExpansion]) -> str:
     """One transparency line naming every condition expanded (callers add
     their own `lu mock <command>:` prefix, as for every other note)."""

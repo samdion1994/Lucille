@@ -101,6 +101,16 @@ def mask_rows(
     return out, masked_map
 
 
+def _matching_record_keys(copied: dict[str, str], spec: FieldSpec) -> list[str]:
+    """Return all keys in *copied* that resolve to *spec* (exact or alias)."""
+    aliases = {
+        spec.column.upper(),
+        spec.name.upper(),
+        spec.qualified_name.upper(),
+    }
+    return [k for k in copied if k == spec.column or k.upper() in aliases]
+
+
 def mask_record_dicts(
     fields: Sequence[FieldSpec],
     records: list[dict[str, str]],
@@ -117,19 +127,21 @@ def mask_record_dicts(
         by_col[spec.column] = (spec, cat)
     if not by_col:
         return [dict(rec) for rec in records], {}
+    actually_masked: dict[str, str] = {}
     out: list[dict[str, str]] = []
     for rec in records:
         copied = dict(rec)
         for col, (spec, cat) in by_col.items():
-            if col in copied:
-                copied[col] = mask_value(spec, str(copied[col]), cat)
+            matched_keys = _matching_record_keys(copied, spec)
+            for key in matched_keys:
+                copied[key] = mask_value(spec, str(copied[key]), cat)
+                actually_masked[col] = cat.value
         out.append(copied)
-    masked_map = {col: cat.value for col, (_, cat) in by_col.items()}
-    return out, masked_map
+    return out, actually_masked
 
 
 def redact_decode_result(result: Any, specs: Sequence[FieldSpec]) -> dict[str, str]:
-    """Redact PII fields in-place on a :class:`DecodeResult` (value and raw bytes).
+    """Redact PII fields in-place on a :class:`DecodeResult` (value, raw bytes, and error text).
 
     Returns ``{column_name: category_value}`` for the redacted fields.
     """
@@ -145,8 +157,18 @@ def redact_decode_result(result: Any, specs: Sequence[FieldSpec]) -> dict[str, s
             if hit is not None:
                 spec, cat = hit
                 masked = mask_value(spec, fld.value, cat)
+                sanitized_error = (
+                    f"redacted decode error ({cat.value})"
+                    if fld.error is not None
+                    else None
+                )
                 new_fields.append(
-                    replace(fld, value=masked, raw=b"\x00" * len(fld.raw))
+                    replace(
+                        fld,
+                        value=masked,
+                        raw=b"\x00" * len(fld.raw),
+                        error=sanitized_error,
+                    )
                 )
             else:
                 new_fields.append(fld)

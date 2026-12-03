@@ -1508,7 +1508,7 @@ class LintAnalyzer:
             "complexity": lambda: self._complexity(ctx),
             "dclgen-check": lambda: self._dclgen_check(ast, report),
             "sql-cics-check": lambda: self._sql_cics(ast, report),
-            "pii-exposure": lambda: self._pii_exposure(ast),
+            "pii-exposure": lambda: self._pii_exposure(ast, report),
         }
         bug_context: list[Any] = []
 
@@ -1879,8 +1879,11 @@ class LintAnalyzer:
             for violation in result.violations
         ]
 
-    def _pii_exposure(self, ast: CobolProgram) -> list[LintFinding]:
+    def _pii_exposure(self, ast: CobolProgram, report: LintReport) -> list[LintFinding]:
         result = PiiAnalyzer().analyze(ast)
+        for caveat in result.caveats:
+            if caveat not in report.caveats:
+                report.caveats.append(caveat)
         return [
             LintFinding(
                 rule="pii-exposure",

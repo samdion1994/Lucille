@@ -112,8 +112,11 @@ the BFS previously traversed only `PerformStatement` edges and its name
 table held paragraphs only, so three idiomatic constructs made a boundary
 statement reachable-in-fact but invisible to the gate: `GO TO`, `PERFORM
 <section-name>`, and `SEARCH ... WHEN` bodies. All three are now modeled
-(see below); `DECLARATIVES` and `ALTER` (both modelled since 2026-11-03) are structurally unmodelable by
-any static edge-following BFS and are refused outright instead. The
+(see below); `ALTER` and unsupported `DECLARATIVES` forms (such as `USE FOR
+DEBUGGING`, non-`DETAIL` `USE BEFORE REPORTING` groups, and `USE BEFORE
+REPORTING` sections containing `SUPPRESS`) remain refused, while `USE AFTER
+STANDARD EXCEPTION/ERROR` and eligible `DETAIL`-group `USE BEFORE REPORTING`
+procedures are modeled by `analysis/declaratives.py`. The
 splicer's top-level "owns its line" guard (`UNSUPPORTED_MOCK_TARGET_LAYOUT`
 / `UNSPLICEABLE_EXEC`) and `collect_boundaries`'s SECTION-header omission
 are splicer-side companions to this remediation — see

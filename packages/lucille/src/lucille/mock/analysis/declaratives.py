@@ -61,6 +61,9 @@ class UseProcedures:
     #: statement there runs no USE procedure (the runtime does not re-enter
     #: a declarative from itself).
     declarative_names: frozenset[str] = frozenset()
+    #: AST node ids of every statement inside DECLARATIVES (immune to empty
+    #: paragraph_name collisions across non-declarative sections).
+    declarative_statement_ids: frozenset[int] = frozenset()
     by_report_group: dict[str, str] = field(default_factory=dict)
 
     def file_of(self, key: str) -> str:
@@ -152,7 +155,10 @@ def _select_files(program: Any) -> list[str]:
 
 
 def _report_group_types(program: Any) -> dict[str, str]:
-    """Uppercased REPORT SECTION 01 group name -> uppercased TYPE string."""
+    """Uppercased REPORT SECTION 01 group name -> uppercased TYPE string.
+
+    COBOL defaults an omitted ``TYPE`` clause on a level-01 report group to
+    ``DETAIL``."""
     data_div = program.get_division("DATA")
     section = getattr(data_div, "_sections", {}).get("REPORT") if data_div else None
     if section is None:
@@ -160,12 +166,31 @@ def _report_group_types(program: Any) -> dict[str, str]:
     types: dict[str, str] = {}
     for group in getattr(section, "data_items", ()):
         name = getattr(group, "name", None)
-        if not name:
+        if not name or getattr(group, "level", 1) != 1:
             continue
         clauses = group.get_metadata("report_clauses") or {}
-        group_type = str(clauses.get("type", "")).upper()
+        group_type = str(clauses.get("type", "")).upper() or "DETAIL"
         types[str(name).upper()] = group_type
     return types
+
+
+def _declarative_statement_ids(program: Any) -> frozenset[int]:
+    """AST node ids of every statement inside any DECLARATIVES section."""
+    procedure = program.get_division("PROCEDURE")
+    if procedure is None:
+        return frozenset()
+    ids: set[int] = set()
+    for section in getattr(procedure, "_sections", {}).values():
+        if not (
+            getattr(section, "is_declarative", False)
+            or section.get_metadata("declarative")
+        ):
+            continue
+        for paragraph in getattr(section, "paragraphs", ()):
+            for stmt in getattr(paragraph, "statements", ()):
+                for node in stmt.traverse_depth_first():
+                    ids.add(id(node))
+    return frozenset(ids)
 
 
 def _section_has_suppress(program: Any, section_name: str) -> bool:
@@ -219,6 +244,7 @@ def use_procedures(program: Any) -> UseProcedures | None:
         record_files=dict(_fd_records(program)),
         files=tuple(files),
         declarative_names=frozenset(declarative_paragraphs(program)),
+        declarative_statement_ids=_declarative_statement_ids(program),
         by_report_group=by_report_group,
     )
 

@@ -16,6 +16,7 @@ not misclassified as live PII. Used by:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -332,10 +333,12 @@ class PiiExposure:
     line: int
     paragraph: str | None = None
     location: SourceLocation | None = None
+    qualified_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "field_name": self.field_name,
+            "qualified_name": self.qualified_name or self.field_name,
             "category": self.category.value,
             "sink": self.sink,
             "severity": self.severity,
@@ -410,6 +413,11 @@ def _pic_width(picture: str | None, size: int | None) -> int | None:
     return total if total > 0 else None
 
 
+_ALLOWED_CODE_PREFIXES: frozenset[str] = frozenset({"POSTAL", "ZIP"})
+_SUBSCRIPT_RE = re.compile(r"\([^)]*\)")
+_QUAL_SPLIT_RE = re.compile(r"\s+(?:OF|IN)\s+")
+
+
 def classify_field(
     name: str,
     *,
@@ -424,7 +432,11 @@ def classify_field(
     tokens = _name_tokens(name)
     if not tokens or tokens[0] == "FILLER":
         return None
-    if tokens[-1] in _NON_PII_SUFFIXES:
+    if tokens[-1] in _NON_PII_SUFFIXES and not (
+        tokens[-1] == "CODE"
+        and len(tokens) >= 2
+        and tokens[-2] in _ALLOWED_CODE_PREFIXES
+    ):
         return None
     width = _pic_width(picture, size)
     for rule in _RULES:
@@ -448,25 +460,27 @@ def _item_picture(item: CobolDataItem) -> str | None:
     return str(raw) if raw else None
 
 
-def _collect_pii_items(
-    ast: CobolProgram,
-) -> tuple[
-    list[PiiClassification],
-    dict[str, PiiClassification],
-    dict[str, list[PiiClassification]],
-]:
+@dataclass
+class _PiiIndex:
+    classified: list[PiiClassification] = field(default_factory=list)
+    by_name: dict[str, list[PiiClassification]] = field(default_factory=dict)
+    group_paths: dict[tuple[str, ...], list[PiiClassification]] = field(
+        default_factory=dict
+    )
+    groups_by_name: dict[str, list[tuple[str, ...]]] = field(default_factory=dict)
+
+
+def _collect_pii_items(ast: CobolProgram) -> _PiiIndex:
     """Walk DATA DIVISION items and return classifications plus lookup maps.
 
-    Also maps group ancestors to the classified elementary items inside them so
-    ``WRITE CUSTOMER-REC`` flags PII contained in ``CUSTOMER-REC``.
+    Also maps group paths and bare group names to classified elementary items
+    inside them so ``WRITE CUSTOMER-REC`` and qualified ``OF``/``IN`` operands
+    resolve accurately.
     """
-    classified: list[PiiClassification] = []
-    by_name: dict[str, PiiClassification] = {}
-    group_members: dict[str, list[PiiClassification]] = {}
-
+    index = _PiiIndex()
     data_div = ast.get_division("DATA")
     if data_div is None:
-        return classified, by_name, group_members
+        return index
 
     def walk(item: CobolDataItem, ancestors: list[str]) -> None:
         name = (item.name or "").upper()
@@ -491,10 +505,16 @@ def _collect_pii_items(
                     usage=getattr(item, "usage", None),
                     line=item.location.line if item.location else 0,
                 )
-                classified.append(entry)
-                by_name.setdefault(name, entry)
-                for anc in ancestors:
-                    group_members.setdefault(anc, []).append(entry)
+                index.classified.append(entry)
+                index.by_name.setdefault(name, []).append(entry)
+                for depth in range(1, len(ancestors) + 1):
+                    grp_path = tuple(ancestors[:depth])
+                    if grp_path not in index.group_paths:
+                        index.group_paths[grp_path] = []
+                        index.groups_by_name.setdefault(grp_path[-1], []).append(
+                            grp_path
+                        )
+                    index.group_paths[grp_path].append(entry)
             return
         for child in children:
             walk(child, path)
@@ -503,7 +523,7 @@ def _collect_pii_items(
         for root_item in getattr(section, "data_items", ()):
             if isinstance(root_item, CobolDataItem):
                 walk(root_item, [])
-    return classified, by_name, group_members
+    return index
 
 
 def _statement_operands(stmt: Any) -> list[str]:
@@ -514,7 +534,7 @@ def _statement_operands(stmt: Any) -> list[str]:
             if text and not (text.startswith(("'", '"'))):
                 names.append(text.upper())
     elif isinstance(stmt, (IOWriteStatement, IORewriteStatement)):
-        for attr in ("record_name", "from_identifier"):
+        for attr in ("record_name", "from_clause"):
             val = getattr(stmt, attr, None)
             if val:
                 names.append(str(val).upper())
@@ -543,25 +563,98 @@ def _sink_info(stmt: Any) -> tuple[str, str]:
     return ("OUTPUT", "INFO")
 
 
+def _ancestors_match(ancestors: tuple[str, ...], qualifiers: list[str]) -> bool:
+    """True when *qualifiers* (innermost-first) appear as a subsequence of *ancestors*."""
+    pos = len(ancestors) - 1
+    for qual in qualifiers:
+        while pos >= 0 and ancestors[pos] != qual:
+            pos -= 1
+        if pos < 0:
+            return False
+        pos -= 1
+    return True
+
+
+def _resolve_qualified(
+    target: str,
+    qualifiers: list[str],
+    index: _PiiIndex,
+    raw_name: str,
+    line: int,
+    caveats: list[str],
+) -> list[PiiClassification]:
+    item_matches = [
+        entry
+        for entry in index.by_name.get(target, ())
+        if _ancestors_match(tuple(entry.qualified_name.split(".")[:-1]), qualifiers)
+    ]
+    if len(item_matches) == 1:
+        return item_matches
+    if len(item_matches) > 1:
+        caveats.append(
+            f"Qualified operand '{raw_name}' (line {line}) matched {len(item_matches)} "
+            "classified items; exposure skipped rather than guessing"
+        )
+        return []
+    group_matches = [
+        grp_path
+        for grp_path in index.groups_by_name.get(target, ())
+        if _ancestors_match(grp_path[:-1], qualifiers)
+    ]
+    if len(group_matches) == 1:
+        return list(index.group_paths[group_matches[0]])
+    if len(group_matches) > 1:
+        caveats.append(
+            f"Qualified group operand '{raw_name}' (line {line}) matched "
+            f"{len(group_matches)} groups; exposure skipped rather than guessing"
+        )
+        return []
+    if target in index.by_name or target in index.groups_by_name:
+        caveats.append(
+            f"Qualified operand '{raw_name}' (line {line}) did not match any "
+            "declared qualifier chain; exposure skipped rather than falling back to bare name"
+        )
+    return []
+
+
+def _resolve_operand(
+    raw_name: str,
+    line: int,
+    index: _PiiIndex,
+    caveats: list[str],
+) -> list[PiiClassification]:
+    cleaned = _SUBSCRIPT_RE.sub("", raw_name).strip()
+    parts = [p.strip() for p in _QUAL_SPLIT_RE.split(cleaned) if p.strip()]
+    if not parts:
+        return []
+    target = parts[0]
+    qualifiers = parts[1:]
+    if qualifiers:
+        return _resolve_qualified(target, qualifiers, index, raw_name, line, caveats)
+    if target in index.by_name:
+        return list(index.by_name[target])
+    if target in index.groups_by_name:
+        return [
+            entry
+            for grp_path in index.groups_by_name[target]
+            for entry in index.group_paths[grp_path]
+        ]
+    return []
+
+
 def _exposures_for_statement(
     stmt: Any,
     paragraph: str | None,
-    by_name: dict[str, PiiClassification],
-    group_members: dict[str, list[PiiClassification]],
+    index: _PiiIndex,
+    caveats: list[str],
 ) -> list[PiiExposure]:
     sink, base_severity = _sink_info(stmt)
     line = stmt.location.line if getattr(stmt, "location", None) else 0
     seen: set[tuple[str, str]] = set()
     exposures: list[PiiExposure] = []
     for raw_name in _statement_operands(stmt):
-        base = raw_name.split("(")[0].strip()
-        hits: list[PiiClassification] = []
-        if base in by_name:
-            hits.append(by_name[base])
-        elif base in group_members:
-            hits.extend(group_members[base])
-        for hit in hits:
-            key = (hit.field_name, sink)
+        for hit in _resolve_operand(raw_name, line, index, caveats):
+            key = (hit.qualified_name, sink)
             if key in seen:
                 continue
             seen.add(key)
@@ -575,6 +668,7 @@ def _exposures_for_statement(
             exposures.append(
                 PiiExposure(
                     field_name=hit.field_name,
+                    qualified_name=hit.qualified_name,
                     category=hit.category,
                     sink=sink,
                     severity=sev,
@@ -613,8 +707,8 @@ _SINK_TYPES = (
 
 def _scan_exposures(
     program: CobolProgram,
-    by_name: dict[str, PiiClassification],
-    group_members: dict[str, list[PiiClassification]],
+    index: _PiiIndex,
+    caveats: list[str],
 ) -> list[PiiExposure]:
     exposures: list[PiiExposure] = []
     seen_stmts: set[int] = set()
@@ -623,14 +717,12 @@ def _scan_exposures(
             if id(sub) in seen_stmts or not isinstance(sub, _SINK_TYPES):
                 continue
             seen_stmts.add(id(sub))
-            exposures.extend(
-                _exposures_for_statement(sub, para_name, by_name, group_members)
-            )
+            exposures.extend(_exposures_for_statement(sub, para_name, index, caveats))
     for sub in own_statements(program):
         if id(sub) in seen_stmts or not isinstance(sub, _SINK_TYPES):
             continue
         seen_stmts.add(id(sub))
-        exposures.extend(_exposures_for_statement(sub, None, by_name, group_members))
+        exposures.extend(_exposures_for_statement(sub, None, index, caveats))
     exposures.sort(key=lambda e: (e.line, e.field_name, e.sink))
     return exposures
 
@@ -640,12 +732,12 @@ class PiiAnalyzer:
 
     def analyze(self, ast: CobolProgram | ProgramContext) -> PiiReport:
         program = ast.ast if isinstance(ast, ProgramContext) else ast
-        classified, by_name, group_members = _collect_pii_items(program)
-        exposures = _scan_exposures(program, by_name, group_members) if by_name else []
-        caveats = input_caveats(program)
+        index = _collect_pii_items(program)
+        caveats = list(input_caveats(program))
+        exposures = _scan_exposures(program, index, caveats) if index.by_name else []
         return PiiReport(
             program_name=program.program_name,
-            classified_fields=classified,
+            classified_fields=index.classified,
             exposures=exposures,
             caveats=caveats,
         )

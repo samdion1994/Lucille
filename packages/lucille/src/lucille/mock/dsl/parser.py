@@ -254,7 +254,12 @@ _BRANCH_KEY_RE = re.compile(
 _ORDER_BRANCH_RE = re.compile(r'^(?P<order>BEFORE|AFTER)\s+BRANCH\s+"(?P<key>[^"]*)"$')
 _COMMENT_RE = re.compile(r"^\*>")
 _ROW_RE = re.compile(r"^\((?P<pairs>.+)\)$")
-_ROW_PAIR_RE = re.compile(r"^(?P<field>[A-Za-z][A-Za-z0-9-]*)\s*=\s*(?P<value>.+)$")
+_COBOL_DATA_WORD = r"[A-Za-z][A-Za-z0-9-]*"
+_ROW_FIELD_REF = (
+    rf"{_COBOL_DATA_WORD}(?:\s+(?:OF|IN)\s+{_COBOL_DATA_WORD})*"
+    r"(?:\s*\([^()]+\))?"
+)
+_ROW_PAIR_RE = re.compile(rf"^(?P<field>{_ROW_FIELD_REF})\s*=\s*(?P<value>.+)$")
 # TERMINAL ( F = v, ... ) -- READ-only, optional field assignments for the
 # rows-exhausted (WHEN OTHER) branch of a MOCK READ ... ROWS block. See
 # MockDirective.terminal_row.

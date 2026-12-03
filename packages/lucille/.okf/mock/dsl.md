@@ -22,7 +22,8 @@ MockSurface (static analysis) ──▶ generator/: scaffold_cut() ──▶ sta
 
 `model.py` holds no behavior beyond `describe()` and `all_mock_keys()` — it's
 the shared vocabulary between the parser (produces it, expanding `DFHRESP(...)`
-and `DFHVALUE(...)` CICS macros during `_prepare`), the generator
+and `DFHVALUE(...)` CICS macros during `_prepare`, and accepting `OF`/`IN`-qualified
+and subscripted COBOL field references in `ROWS`/`TERMINAL` pairs), the generator
 (also produces it, indirectly, as text), and the splicer (consumes it).
 
 # Grammar

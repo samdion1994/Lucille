@@ -78,8 +78,6 @@ def _json_schema_property(pf: PlacedField) -> dict[str, Any]:
         prop["type"] = "string"
         if spec.size > 0:
             prop["maxLength"] = spec.size
-        if spec.condition_values:
-            prop["enum"] = list(spec.condition_values)
 
     meta: dict[str, Any] = {
         "name": spec.name,
@@ -89,6 +87,8 @@ def _json_schema_property(pf: PlacedField) -> dict[str, Any]:
         "offset": pf.offset,
         "length": pf.length,
     }
+    if spec.condition_values:
+        meta["condition_values"] = list(spec.condition_values)
     pii = classify_field(spec.name, picture=spec.picture, size=spec.size)
     if pii is not None:
         meta["pii_category"] = pii[0].value
@@ -277,11 +277,18 @@ def generate_schema_from_view(
         return _emit_protobuf(record_name, placed, record_size)
     if fmt is SchemaFormat.SQL:
         return _emit_sql(record_name, placed, record_size, table_name=table_name)
+    if fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA) and view.offset_ambiguous:
+        raise CopybookLayoutError(
+            f"Cannot emit fixed-offset {fmt.value} codec for variable-offset "
+            f"view {record_name} (contains OCCURS ... DEPENDING ON)"
+        )
     if fmt is SchemaFormat.PYTHON:
         return emit_python_record(
             record_name, placed, record_size, charset=charset, endian=endian
         )
-    return emit_java_record(record_name, placed, record_size, charset=charset)
+    return emit_java_record(
+        record_name, placed, record_size, charset=charset, endian=endian
+    )
 
 
 def generate_schema_from_source(

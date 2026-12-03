@@ -252,8 +252,13 @@ def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) ->
                 protected.setdefault(col.dataset, set()).add(idx)
     for dataset, table in tables.items():
         skip = set(protected.get(dataset, ()))
-        for idx in range(len(table.spans)):
-            if table.is_key(idx):
+        key_span = table.layout.key
+        for idx, (off, length) in enumerate(table.spans):
+            if table.is_key(idx) or (
+                key_span is not None
+                and off < key_span[0] + key_span[1]
+                and key_span[0] < off + length
+            ):
                 skip.add(idx)
         masked_rows, masked_fields = cobol_api.mask_rows(
             table.data.fields, table.data.rows, skip_indices=skip

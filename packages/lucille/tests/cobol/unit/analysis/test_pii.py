@@ -119,3 +119,50 @@ def test_pii_exposure_lint_rule_and_cli(tmp_path: Path, capsys: object) -> None:
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["summary"]["classified_count"] >= 10
     assert payload["summary"]["exposure_count"] >= 4
+
+
+def test_pii_postal_zip_write_from_qualified_operands_and_lint_caveats() -> None:
+    assert classify_field("POSTAL-CODE", picture="X(10)")[0] is PiiCategory.ADDRESS  # type: ignore[index]
+    assert classify_field("CUST-ZIP-CODE", picture="X(10)")[0] is PiiCategory.ADDRESS  # type: ignore[index]
+    assert classify_field("WS-SSN-CODE", picture="X(10)") is None
+
+    prog = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PIIQUAL.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-FILE ASSIGN TO OUTDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-FILE.
+       01  OUT-REC                 PIC X(11).
+       WORKING-STORAGE SECTION.
+       01  REC-A.
+           05  CUST-SSN            PIC X(11).
+       01  REC-B.
+           05  CUST-SSN            PIC X(11).
+       01  WS-POSTAL-CODE          PIC X(10).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           DISPLAY CUST-SSN OF REC-A
+           DISPLAY CUST-SSN OF MISSING-GRP
+           DISPLAY WS-POSTAL-CODE
+           WRITE OUT-REC FROM CUST-SSN OF REC-B
+           STOP RUN.
+"""
+    ast = parse_cobol(prog).ast
+    assert ast is not None
+    report = PiiAnalyzer().analyze(ast)
+    exps = [(e.qualified_name, e.sink) for e in report.exposures]
+    assert ("REC-A.CUST-SSN", "DISPLAY") in exps
+    assert ("REC-B.CUST-SSN", "WRITE") in exps
+    assert ("WS-POSTAL-CODE", "DISPLAY") in exps
+    assert not any(
+        e.qualified_name == "REC-B.CUST-SSN" and e.sink == "DISPLAY"
+        for e in report.exposures
+    )
+    assert any("MISSING-GRP" in c for c in report.caveats)
+
+    lint_report = LintAnalyzer(rules=["pii-exposure"]).analyze(ast)
+    assert any("MISSING-GRP" in c for c in lint_report.caveats)

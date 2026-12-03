@@ -254,3 +254,42 @@ def test_non_detail_use_before_reporting_stays_refused() -> None:
     problem = unsupported_use(ast)
     assert problem is not None
     assert "non-DETAIL" in problem
+
+
+def test_dfhvalue_in_value_clause_and_omitted_detail_type_and_section_generate(
+    tmp_path: Path,
+) -> None:
+    cbl_val = CICS_CVDA_CBL.replace(
+        "01  WS-OPEN-STATUS      PIC S9(8) COMP VALUE 0.",
+        "01  WS-OPEN-STATUS      PIC S9(8) COMP VALUE DFHVALUE(OPEN).",
+    )
+    cbl = tmp_path / "CVDAVAL.cbl"
+    cut = tmp_path / "CVDAVAL.cut"
+    cbl.write_text(cbl_val, encoding="utf-8")
+    cut.write_text(CICS_CVDA_CUT, encoding="utf-8")
+    checked = run_static_checks(cbl, cut, None)
+    assert checked.ok, checked.problems
+    assert any("OPEN=18" in n for n in checked.notes)
+
+    # Omitted TYPE clause on 01 report group defaults to DETAIL, and GENERATE
+    # directly under a non-declarative SECTION (empty paragraph_name) must still
+    # be spliced with PERFORM PREP-DETAIL.
+    src_implicit_detail = DETAIL_REPORTING_CBL.replace(
+        "01  DETAIL-LINE TYPE IS DETAIL.",
+        "01  DETAIL-LINE.",
+    ).replace(
+        "       MAIN-SECTION SECTION.\n       0000-MAIN.\n",
+        "       MAIN-SECTION SECTION.\n",
+    )
+    cut_sec = DETAIL_REPORTING_CUT.replace(
+        "PERFORM 0000-MAIN",
+        "PERFORM MAIN-SECTION",
+    )
+    rcbl = tmp_path / "RPTIMP.cbl"
+    rcut = tmp_path / "RPTIMP.cut"
+    rcbl.write_text(src_implicit_detail, encoding="utf-8")
+    rcut.write_text(cut_sec, encoding="utf-8")
+    rchecked = run_static_checks(rcbl, rcut, None)
+    assert rchecked.ok, rchecked.problems
+    inst = build_instrumented(rchecked, BuildOptions())
+    assert "PERFORM PREP-DETAIL" in "\n".join(inst.source())

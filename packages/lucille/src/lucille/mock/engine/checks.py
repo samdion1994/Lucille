@@ -556,6 +556,7 @@ class _StaticChecks:
 
     def stage_parse(self) -> bool:
         from lucille.cobol import parse_cobol
+        from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
         from lucille.mock.analysis.flow_targets import normalize_flow_targets
         from lucille.mock.analysis.refusal import (
             check_source_format,
@@ -564,7 +565,8 @@ class _StaticChecks:
 
         # WITH DEBUGGING MODE: D lines are code, as the compiler reads them.
         self.raw_source = activate_debugging_lines(self.raw_source)
-        parse_result = parse_cobol(self.raw_source, filename=self.source_path.name)
+        parse_source = expand_dfhvalue_source(self.raw_source)
+        parse_result = parse_cobol(parse_source, filename=self.source_path.name)
         normalize_flow_targets(parse_result.ast)
         self.parse_result = parse_result
         self.out.parse_result = parse_result

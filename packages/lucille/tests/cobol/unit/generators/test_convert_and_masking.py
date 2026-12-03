@@ -509,3 +509,115 @@ def test_masking_all_categories_and_storage_shapes() -> None:
         ssn_spec, [{"CUST-SSN": "123-45-6789"}], skip_columns={"CUST-SSN"}
     )
     assert dicts_skip == [{"CUST-SSN": "123-45-6789"}] and m3 == {}
+
+
+def test_convert_alias_masking_jsonl_u2028_redacted_errors_and_rdw() -> None:
+    from lucille.cobol.generators.data.encoding import RecordFormat
+    from lucille.cobol.generators.data.masking import redact_decode_result
+
+    decoder = RecordDecoder.from_copybook_source(
+        PII_CPY, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    # Lowercase alias keys must be canonicalized, masked, and emitted cleanly.
+    alias_json = json.dumps(
+        [{"cust-id": "7", "cust-ssn": "123-45-6789", "cust-name": "ALICE\u2028SMITH"}]
+    ).encode("utf-8")
+    csv_out, rep = convert_bytes(
+        decoder,
+        alias_json,
+        source_format=ConvertFormat.JSON,
+        target_format=ConvertFormat.CSV,
+        mask_pii=True,
+    )
+    assert rep.ok
+    assert "CUST-SSN" in rep.masked_fields
+    assert b"XXX-XX-XXXX" in csv_out
+    assert b"123-45-6789" not in csv_out
+    assert b"\n7," in csv_out
+
+    # JSONL with literal U+2028 inside a string must not split the line.
+    jsonl_u2028 = '{"CUST-ID":"9","CUST-NAME":"A\u2028B"}\n'.encode("utf-8")
+    json_out, rep_u = convert_bytes(
+        decoder,
+        jsonl_u2028,
+        source_format=ConvertFormat.JSONL,
+        target_format=ConvertFormat.JSON,
+    )
+    assert rep_u.ok and rep_u.records_read == 1
+    assert json.loads(json_out.decode("utf-8"))[0]["CUST-NAME"] == "A\u2028B"
+
+    # Decode errors on PII fields must be sanitized under --redact and --mask.
+    bad_ssn_cpy = """\
+       01  CARD-REC.
+           05  CUST-CARD-NUM       PIC 9(16) COMP-3.
+    """
+    card_dec = RecordDecoder.from_copybook_source(
+        bad_ssn_cpy, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    bad_raw = b"\xab" * card_dec.views.base.length
+    decoded = card_dec.decode_bytes(bad_raw)
+    redact_decode_result(decoded, [pf.spec for pf in card_dec.views.base.fields])
+    assert decoded.records[0].fields[0].error is not None
+    assert "ab" not in decoded.records[0].fields[0].error.lower()
+    assert "redacted" in decoded.records[0].fields[0].error
+
+    _, masked_err_rep = convert_bytes(
+        card_dec,
+        bad_raw,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.JSON,
+        mask_pii=True,
+    )
+    assert masked_err_rep.errors
+    assert "ab" not in masked_err_rep.errors[0].message.lower()
+    assert "redacted" in masked_err_rep.errors[0].message
+
+    # FD RECORD VARYING without ODO preserves RDW framing under AUTO.
+    var_fd = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. VARFD.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT VFILE ASSIGN TO VDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  VFILE RECORD IS VARYING IN SIZE FROM 4 TO 10 CHARACTERS.
+       01  VREC.
+           05  V-ID                PIC X(4).
+           05  V-EXTRA             PIC X(6).
+       PROCEDURE DIVISION.
+           STOP RUN.
+    """
+    var_dec = RecordDecoder.from_copybook_source(
+        var_fd,
+        opts=EncodingOptions(charset=Charset.ASCII, record_format=RecordFormat.AUTO),
+    )
+    assert var_dec.varying
+    rdw_full = b"\x00\x0e\x00\x00ABCD123456"  # RDW len=14 -> 10 body bytes
+    rdw_out, rdw_rep = convert_bytes(
+        var_dec,
+        rdw_full,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.RECORD,
+        in_opts=EncodingOptions(charset=Charset.ASCII, record_format=RecordFormat.AUTO),
+        out_opts=EncodingOptions(
+            charset=Charset.ASCII, record_format=RecordFormat.AUTO
+        ),
+    )
+    assert rdw_rep.ok
+    assert rdw_out == rdw_full
+
+    # Short RDW record (4 body bytes) also preserves its 8-byte framed length.
+    rdw_short = b"\x00\x08\x00\x00ABCD"
+    short_out, _ = convert_bytes(
+        var_dec,
+        rdw_short,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.RECORD,
+        in_opts=EncodingOptions(charset=Charset.ASCII, record_format=RecordFormat.AUTO),
+        out_opts=EncodingOptions(
+            charset=Charset.ASCII, record_format=RecordFormat.AUTO
+        ),
+    )
+    assert short_out == rdw_short

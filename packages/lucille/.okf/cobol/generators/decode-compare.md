@@ -13,12 +13,7 @@ else wrote, plus a copybook, back into a table** ("open this VSAM extract /
 EBCDIC flat file with this copybook and show me the records"), then two such
 files compared field by field. `views.py` builds the offset-annotated byte map,
 `decoding.py` (`RecordDecoder`) reads records through it, `compare.py`
-(`compare_files`) pairs and diffs them, `convert.py` (`convert_bytes`,
-`ConvertFormat`, `ConversionReport`) provides bidirectional `record` <->
-`csv`/`json`/`jsonl` conversion (pure stdlib, with `--charset`/`--out-charset`,
-`--mask`, `--report`, `--strict`), and `masking.py` (`redact_decode_result`,
-`mask_record_dicts`) backs `decode --redact` and `convert --mask`. CLI: `decode`,
-`convert`, and `compare` ([cli.md](../cli.md)). Start with [Record views](#record-views).
+(`compare_files`) pairs and diffs them, `convert.py` (`convert_bytes`, `ConvertFormat`, `ConversionReport`) provides bidirectional `record` <-> `csv`/`json`/`jsonl` conversion (pure stdlib, with `--charset`/`--out-charset`, `--mask`, `--report`, `--strict`, canonicalizing input field aliases before masking/serialization, splitting JSONL via `split_source_lines`, preserving FD `RECORD VARYING` RDW lengths under `AUTO`, and sanitizing diagnostics for masked PII fields), and `masking.py` (`redact_decode_result`, `mask_record_dicts`) backs `decode --redact` and `convert --mask`. CLI: `decode`, `convert`, and `compare` ([cli.md](../cli.md)). Start with [Record views](#record-views).
 
 ## Contents
 

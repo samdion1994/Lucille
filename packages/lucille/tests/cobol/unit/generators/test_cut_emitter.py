@@ -217,3 +217,103 @@ def test_emit_cut_suite_covers_call_sql_cics_accept_and_expectations() -> None:
     assert 'EXPECT WS-CODE TO BE "OK"' in cut
     assert 'VERIFY CALL "CALLEE1" WAS CALLED 1 TIMES' in cut
     assert "*> STUB EXPECT WS-TOTAL -- computed in CALC" in cut
+
+
+def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs() -> None:
+    from lucille.cobol.analysis.boundary_inventory import BoundaryRef
+    from lucille.cobol.generators.data.bundle import (
+        BoundaryFixture,
+        Expectation,
+        FixtureBundle,
+        Scenario,
+    )
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+    from lucille.mock.dsl.parser import parse_cut
+
+    def _fspec(
+        name: str,
+        parent: str = "REC",
+        subscripts: tuple[int, ...] = (),
+        cat: FieldCategory = FieldCategory.ALPHANUMERIC,
+    ) -> FieldSpec:
+        return FieldSpec(
+            name=name,
+            path=(parent, name),
+            column=f"{parent}_{name}",
+            level=5,
+            picture="X(6)" if cat is FieldCategory.ALPHANUMERIC else "9(4)",
+            usage="DISPLAY",
+            category=cat,
+            size=6,
+            integer_digits=0 if cat is FieldCategory.ALPHANUMERIC else 4,
+            decimal_digits=0,
+            is_signed=False,
+            subscripts=subscripts,
+        )
+
+    fixtures = [
+        BoundaryFixture(
+            ref=BoundaryRef(category="READ", key="INFILE", paragraph="MAIN", line=10),
+            direction="IN",
+            layout=[
+                _fspec(
+                    "AMT", parent="REC-A", subscripts=(1,), cat=FieldCategory.NUMERIC
+                )
+            ],
+            sequence=[{"REC-A_AMT": "42"}],
+            terminal=None,
+        ),
+        BoundaryFixture(
+            ref=BoundaryRef(category="SQL", key="SELECT X", paragraph="MAIN", line=20),
+            direction="IN",
+            layout=[_fspec("AMT", parent="REC-B", cat=FieldCategory.NUMERIC)],
+            sequence=[{"REC-B_AMT": "99"}],
+            status={"SQLCODE": "-1"},
+        ),
+        BoundaryFixture(
+            ref=BoundaryRef(category="CALL", key="taxCalc", paragraph="MAIN", line=30),
+            direction="OUT",
+            layout=[],
+            sequence=[],
+        ),
+        BoundaryFixture(
+            ref=BoundaryRef(
+                category="DYNCALL", key="WS-PGM", paragraph="MAIN", line=40
+            ),
+            direction="OUT",
+            layout=[],
+            sequence=[],
+        ),
+    ]
+    bundle = FixtureBundle(
+        program_name="EDGE",
+        seed=1,
+        scenarios=[
+            Scenario(
+                name="edge case",
+                intent="happy",
+                entry="MAIN",
+                fixtures=fixtures,
+                expectations=[
+                    Expectation(kind="call_count", ref="CALL:taxCalc", value=1),
+                    Expectation(kind="call_count", ref="DYNCALL:WS-PGM", value=1),
+                    Expectation(kind="call_count", ref="WRITE:OUTREC", value=1),
+                ],
+            )
+        ],
+    )
+    cut = emit_cut_suite(bundle, program_path="EDGE.cbl")
+    assert 'PROGRAM "EDGE.cbl"' in cut
+    assert "MOCK READ INFILE ROWS" in cut
+    assert "( AMT OF REC-A(1) = 42 )" in cut
+    assert "( AMT OF REC-B = 99, SQLCODE = -1 )" in cut
+    assert 'MOCK CALL "taxCalc"' in cut
+    assert 'VERIFY CALL "taxCalc" WAS CALLED 1 TIMES' in cut
+    assert "MOCK CALL WS-PGM" in cut
+    assert "VERIFY CALL WS-PGM WAS CALLED 1 TIMES" in cut
+    assert "MOCK WRITE OUTREC" in cut
+    assert "VERIFY WRITE OUTREC WAS CALLED 1 TIMES" in cut
+
+    parsed = parse_cut(cut)
+    assert parsed.program_path == "EDGE.cbl"
+    assert len(parsed.test_cases) == 1

@@ -46,7 +46,8 @@ def test_json_schema_avro_protobuf_sql_java_generation() -> None:
     assert js["title"] == "CUSTOMER-REC"
     assert js["properties"]["CUST-ID"]["type"] == "integer"
     assert js["properties"]["CUST-SSN"]["x-cobol"]["pii_category"] == "ssn"
-    assert js["properties"]["CUST-STATUS"]["enum"] == ["A", "C"]
+    assert "enum" not in js["properties"]["CUST-STATUS"]
+    assert js["properties"]["CUST-STATUS"]["x-cobol"]["condition_values"] == ["A", "C"]
     assert "FILLER" not in js["properties"]
 
     avro_text = generate_schema_from_source(SAMPLE_CPY, fmt=SchemaFormat.AVRO)
@@ -75,7 +76,7 @@ def test_json_schema_avro_protobuf_sql_java_generation() -> None:
     )
     assert "public record CustomerRec(" in java_text
     assert 'Charset.forName("IBM037")' in java_text
-    assert "decodeComp3Decimal" in java_text
+    assert "decodeComp3" in java_text
 
 
 def test_generated_python_codec_round_trips_real_ebcdic_bytes() -> None:
@@ -176,3 +177,126 @@ def test_schema_handles_floats_comp5_and_unknown_view_error() -> None:
         generate_schema_from_source(
             float_cpy, fmt=SchemaFormat.JSON_SCHEMA, view="NO-SUCH-VIEW"
         )
+
+
+def test_python_and_java_codecs_edge_cases_and_odo_rejection(tmp_path: Path) -> None:
+    import decimal
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from lucille.cobol.generators.data.encoding import Endian
+    from lucille.cobol.layout.errors import CopybookLayoutError
+
+    edge_cpy = """\
+       01  EDGE-REC.
+           05  DEF                 PIC X(4).
+           05  ENCODE              PIC X(4).
+           05  A-B                 PIC X(3).
+           05  A--B                PIC X(3).
+           05  A-B-2               PIC X(3).
+           05  RIGHT-TXT           PIC X(6) JUSTIFIED RIGHT.
+           05  NAT-TXT             PIC N(4) USAGE NATIONAL.
+           05  SCALED-Z            PIC 9(3)PP.
+           05  SCALED-P            PIC S9(3)PP COMP-3.
+           05  BWZ-NUM             PIC 9(4) BLANK WHEN ZERO.
+           05  SIGN-TS             PIC S9(4) SIGN TRAILING SEPARATE.
+           05  SIGN-LD             PIC S9(4) SIGN LEADING.
+           05  WIDE-P              PIC S9(17)V99 COMP-3.
+           05  U-COMP5             PIC 9(9) COMP-5.
+           05  F32-VAL             USAGE COMP-1.
+    """
+    py_code = generate_schema_from_source(
+        edge_cpy,
+        fmt=SchemaFormat.PYTHON,
+        charset=Charset.EBCDIC,
+        endian=Endian.LITTLE,
+    )
+    ns: dict[str, Any] = {}
+    exec(compile(py_code, "<edge>", "exec"), ns)  # noqa: S102
+    cls = ns["EdgeRec"]
+
+    records = parse_copybook_records(edge_cpy)
+    view = build_record_views(
+        first_generatable_record(records, DataGeneratorOptions())
+    ).base
+    specs = [pf.spec for pf in view.fields]
+    opts = EncodingOptions(charset=Charset.EBCDIC, endian=Endian.LITTLE)
+    row = [
+        "D1",
+        "E1",
+        "ONE",
+        "TWO",
+        "THR",
+        "HI",
+        "ABCD",
+        "12300",
+        "-45600",
+        "0",
+        "-123",
+        "-456",
+        "-12345678901234567.89",
+        "4000000000",
+        "1.5",
+    ]
+    raw_ba = bytearray(encode_record(specs, row, opts))
+    # Generated codecs use true UTF-16BE for NATIONAL (unlike encode_record's
+    # single-byte fallback); populate NAT-TXT with genuine UTF-16BE bytes.
+    nat_pf = next(pf for pf in view.fields if pf.spec.name == "NAT-TXT")
+    raw_ba[nat_pf.offset : nat_pf.offset + nat_pf.length] = "ABCD".encode("utf-16-be")
+    raw = bytes(raw_ba)
+
+    # Low ambient decimal precision must not round WIDE-P.
+    with decimal.localcontext() as ctx:
+        ctx.prec = 6
+        obj = cls.decode(raw)
+        assert obj.def_ == "D1"
+        assert obj.encode_ == "E1"
+        assert obj.a_b == "ONE"
+        assert obj.a_b_2 == "TWO"
+        assert obj.a_b_2_2 == "THR"
+        assert obj.right_txt == "HI"
+        assert obj.nat_txt == "ABCD"
+        assert obj.scaled_z == 12300
+        assert obj.scaled_p == -45600
+        assert obj.bwz_num == 0
+        assert obj.sign_ts == -123
+        assert obj.sign_ld == -456
+        assert obj.wide_p == Decimal("-12345678901234567.89")
+        assert obj.u_comp5 == 4000000000
+        assert abs(obj.f32_val - 1.5) < 1e-5
+        assert obj.encode() == raw
+
+    java_code = generate_schema_from_source(
+        edge_cpy,
+        fmt=SchemaFormat.JAVA,
+        charset=Charset.EBCDIC,
+        endian=Endian.LITTLE,
+    )
+    assert "ByteOrder.LITTLE_ENDIAN" in java_code
+    assert "BigInteger" in java_code
+    assert "decodeNational" in java_code
+    assert "encodeNational" in java_code
+    assert "decodeBinaryBigInt(" in java_code
+    assert ", false, true, 0)" in java_code
+    if shutil.which("javac"):
+        java_file = tmp_path / "EdgeRec.java"
+        java_file.write_text(java_code, encoding="utf-8")
+        proc = subprocess.run(
+            ["javac", str(java_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+    odo_cpy = """\
+       01  ODO-REC.
+           05  CNT                 PIC 9(2).
+           05  ITEMS               PIC X(4) OCCURS 1 TO 5 DEPENDING ON CNT.
+           05  TAIL                PIC X(4).
+    """
+    for fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA):
+        with pytest.raises(CopybookLayoutError, match="OCCURS.*DEPENDING ON"):
+            generate_schema_from_source(odo_cpy, fmt=fmt)

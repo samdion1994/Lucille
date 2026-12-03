@@ -16,7 +16,10 @@ Phase 5 `ScenarioPlanner` turns Phase 4's constraints and the CFG into named
 scenarios; Phase 6 wires them together; Phase 7 adds expectations.
 `generators/data/cut_emitter.py` (`emit_cut_suite`) serializes a `FixtureBundle`
 directly into a runnable `lu mock` `.cut` test suite (pure `lucille.cobol`, no
-`lucille.mock` import) via `gen-fixtures --emit-test` or `--format cut`. CLI:
+`lucille.mock` import; emitting `PROGRAM "<path>"`, `ROWS` with non-default
+`status` overrides, placeholder mocks for expectation-only output boundaries,
+case-preserving static `CALL` keys, bare `DYNCALL` targets, and `OF`-qualified
+ambiguous field refs) via `gen-fixtures --emit-test` or `--format cut`. CLI:
 `gen-fixtures` ([cli.md](../cli.md)); JSON shape:
 [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md). Start
 with [Program fixtures](#program-fixtures).
