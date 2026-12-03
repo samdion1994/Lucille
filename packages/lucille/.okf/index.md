@@ -15,8 +15,8 @@ touching, then follow its index to the topic page.
 | `lucille.pl1` | PL/I parser with dependency extraction | [pl1/index.md](pl1/index.md) |
 | `lucille.asm` | HLASM parser with dependency extraction and macro expansion | [asm/index.md](asm/index.md) |
 | `lucille.defs` | CICS CSD and BMS maps, DB2 DDL, IMS DBD and PSB | [defs/index.md](defs/index.md) |
-| `lucille.scan` | `lu scan`: one pass over a repository that records its COBOL/JCL connections in SQLite | [scan/index.md](scan/index.md) |
-| `lucille.workspace` | The cross-language commands over a checkout: the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs` | [workspace/index.md](workspace/index.md) |
+| `lucille.scan` | `lu scan`: one pass over a repository that records its connections (COBOL, JCL, PL/I, HLASM, definitions) in SQLite; `lu entry-points`, `lu call-tree` and `lu metrics` read it | [scan/index.md](scan/index.md) |
+| `lucille.workspace` | The cross-language commands over a checkout: the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs`, and `floorplan`, `docs`, `testdata`, `bench` | [workspace/index.md](workspace/index.md) |
 | `lucille.mock` | COBOL unit-test runner that mocks a program's external boundaries | [mock/index.md](mock/index.md) |
 | `lucille.mcp` | The MCP server: the COBOL questions and the mock runners on one server | [cobol/mcp.md](cobol/mcp.md), [mock/cli.md](mock/cli.md) |
 | `lucille.core` | Code two or more languages share: config, severities and exit codes, discovery, output, SARIF | [core/index.md](core/index.md) |
@@ -24,7 +24,7 @@ touching, then follow its index to the topic page.
 ## Layers between languages
 
 `lucille.cobol` reads JCL through `lucille.jcl`, PL/I and HLASM through
-`lucille.pl1` and `lucille.asm`, and CICS/DB2/IMS definitions through `lucille.defs`; `lucille.scan` reads `lucille.cobol` and `lucille.jcl`; `lucille.mock` builds on `lucille.cobol`; `lucille.workspace` composes them all and is independent of `lucille.mock`; `lucille.mcp`
+`lucille.pl1` and `lucille.asm`, and CICS/DB2/IMS definitions through `lucille.defs`; `lucille.scan` reads `lucille.cobol` and the languages below it; `lucille.mock` builds on `lucille.cobol`; `lucille.workspace` composes them all and is independent of `lucille.mock`; `lucille.mcp`
 serves both and is the only package that imports the MCP SDK; `lucille.cli`
 (the `lu` command) sits on top. Nothing points the other way:
 `lucille.jcl`, `lucille.pl1`, `lucille.asm` and `lucille.defs` import no other language. All of

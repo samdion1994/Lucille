@@ -45,7 +45,7 @@ timestamp: 2026-10-29T00:00:00Z
 
 12. **`--version` reads from `lucille.jcl.__version__`.** It must equal `pyproject.toml:version`. release-please updates both (the `__init__.py` line carries `# x-release-please-version`), and `tests/jcl/unit/test_public_api.py::TestPackageMetadata` enforces the match.
 
-13. **Coverage must not drop below 90%.** `pytest` enforces `--cov-fail-under=90`. Add tests alongside any new module in the same commit.
+13. **Coverage must not drop below 90%** for lucille.jcl (`tools/coverage_floors.py`, after a full run); `pytest` enforces the global `--cov-fail-under=92` over all of `lucille`. Add tests alongside any new module in the same commit.
 
 14. **`builtin_procs.py` contains non-verbatim templates.** The built-in IBM utility PROCs are structural approximations for static analysis only and must not be submitted to a real mainframe.
 

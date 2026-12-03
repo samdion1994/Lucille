@@ -105,7 +105,7 @@ Also `cli/_project_config.py` (the `lucille.toml` → argv merge),
 argparse's flat `{parse,batch,...}` block), then a quick start, the exit
 codes and where defaults come from. `python -m lucille.cobol --help` prints
 `QUESTIONS` first ("Which command answers your question"), each command
-spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol check widen`,
+spelled as `lu` takes it (`lu cobol analyze reach`, `lu cobol analyze change-scope X --to PIC`,
 `lu jcl analyze`, `lu ask`), never cobol's own command names, since agents
 copy the line (`lu init` puts the same table in AGENTS.md); it names `lu
 metrics NAME` (the scan's stored summary, size, risk and reach) as the
