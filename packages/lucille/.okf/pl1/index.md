@@ -27,7 +27,7 @@ Knowledge bundle for the **lucille.pl1** Python library — PL/1 → AST with de
 | Runtime deps | **None** |
 | License | AGPL-3.0-or-later (`LICENSE` at the repository root) |
 | CI | `.github/workflows/ci.yml`: lint, tests and coverage on push/PR. To check locally, run `pytest tests/pl1 --no-cov` before pushing |
-| Release | Ships inside the one `lucille` distribution (release-please at the repository root); not published to PyPI |
+| Release | Ships inside the one `lucille` distribution (release-please at the repository root); a release publishes it to PyPI |
 | Backend | Still installs the old `pl1-parser` repository until the backend phase moves it onto lucille |
 
 ## Pipeline

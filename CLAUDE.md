@@ -15,8 +15,8 @@ language:
 | `lucille.pl1` | PL/I parser and dependency extraction | `packages/lucille/src/lucille/pl1/CLAUDE.md` | `packages/lucille/.okf/pl1/` |
 | `lucille.asm` | HLASM parser, dependency extraction, macros | `packages/lucille/src/lucille/asm/CLAUDE.md` | `packages/lucille/.okf/asm/` |
 | `lucille.defs` | CICS CSD and BMS maps, DB2 DDL, IMS DBD/PSB (formerly `lucille.cobol.definitions`) | | `packages/lucille/.okf/defs/` |
-| `lucille.scan` | `lu scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite | | `packages/lucille/.okf/scan/` |
-| `lucille.workspace` | Cross-language work over a checkout: the agent tools (`lucille.workspace.agent`), the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs` | | `packages/lucille/.okf/workspace/` |
+| `lucille.scan` | `lu scan`: repository connections (COBOL, JCL, PL/I, HLASM, definitions) into SQLite, and what reads it directly: `entry-points`, `call-tree`, `metrics` | | `packages/lucille/.okf/scan/` |
+| `lucille.workspace` | Cross-language work over a checkout: the agent tools (`lucille.workspace.agent`), the question subcommands, `ask`, `init`, `defs`, `jcl analyze programs`, `floorplan`, `docs`, `testdata`, `bench` | | `packages/lucille/.okf/workspace/` |
 | `lucille.mock` | COBOL unit tests with mocked boundaries (formerly mockymock) | the `lucille-mock-dev` skill (`.claude/skills/`) | `packages/lucille/.okf/mock/` |
 | `lucille.mcp` | The MCP server (the only package importing the MCP SDK) | | `packages/lucille/.okf/cobol/mcp.md` |
 | `lucille.core` | Code two or more languages share (config, severities, exit codes, discovery, output) | | `packages/lucille/.okf/core/` |
@@ -62,8 +62,15 @@ release-please-config.json one version for the whole distribution
                            macOS (3.11) and Linux (3.14)
 .github/workflows/release-please.yml   on push to main: keeps a release PR open
                            (version bump + packages/lucille/CHANGELOG.md from the
-                           Conventional Commits); merging it tags vX.Y.Z
-.githooks/pre-commit       OKF staleness + OKF content + ruff + lint-imports
+                           Conventional Commits); merging it tags vX.Y.Z, publishes
+                           to PyPI and builds the binaries
+.github/workflows/         the rest: binaries.yml (standalone `lu` executables, called by a
+                           release), ghcr.yml (the GnuCOBOL container image), gnucobol-trees.yml
+                           (on a `gnucobol-*` tag), pages.yml (site/ and the floorplan demo),
+                           codeql.yml, scorecard.yml
+.githooks/pre-commit       OKF staleness + OKF content + ruff + lint-imports + the
+                           complexity and silent-except ratchets
+site/, assets/             the GitHub Pages landing page, logo and benchmark images
 .pre-commit-hooks.yaml     cobol-lint, cobol-check, jcl-lint hooks for other repos
 actions/                   cobol-lint and jcl-lint GitHub Actions for other repos
 .claude/                   dev-time AI: settings.json (hooks), agents/, skills/
@@ -73,7 +80,7 @@ ai/skills/                 the shipped skills, the only copy in git (the wheel
 ai/plugins/<name>/hooks/   each plugin's hook scripts
 packages/lucille/
   pyproject.toml           the lucille distribution: build, pytest, ruff, mypy, coverage floors
-  mypy-baseline.txt        known strict-mypy errors (the ratchet's baseline)
+  mypy-baseline.txt        known strict-mypy errors (the ratchet's baseline; empty)
   complexity-baseline.txt  functions over McCabe 12 still allowed (the complexity ratchet's baseline)
   silent-except-baseline.txt  catch-all handlers that swallow the error, still allowed (per function)
   .importlinter            import contracts between subpackages (+ baseline)
@@ -126,7 +133,7 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
 ## Rules
 
 - **One ruff config** for everything (`[tool.ruff]`, line length 88, ruff
-  0.17.3 as pinned).
+  0.17.6 as pinned).
 - **Complexity**: McCabe 12 everywhere in `src/lucille`, gated by
   `tools/complexity_ratchet.py` (pre-commit and the CI lint job), not by
   `ruff check`. A new function over 12, or a baselined one that grows, fails;
@@ -141,9 +148,9 @@ python tools/okf_check.py [--write]        # cobol OKF claims vs. code + every b
   BLE001 is run by `tools/silent_except_ratchet.py` (pre-commit and the CI lint
   job), not by `ruff check`, and `# noqa: BLE001` hides nothing. The baseline,
   `silent-except-baseline.txt`, is empty, so any silent one fails; never grow it.
-- **mypy strict** over `src/lucille`, gated by the ratchet. Add annotations when
-  you touch a file; never widen the config or grow the baseline by hand.
-- **Coverage**: one global floor in pytest's `addopts`, plus a floor per
+- **mypy strict** over `src/lucille`, gated by the ratchet. `mypy-baseline.txt`
+  is empty, so any new error fails; never widen the config or grow the baseline.
+- **Coverage**: one global floor (92%) in pytest's `addopts`, plus a floor per
   language in `[tool.lucille.coverage-floors]`. Add tests with any new module.
 - **OKF**: a change to covered source must touch its `.okf` topic page. A
   bundle's `log.md` and `history/` are closed archives: add no entries, and

@@ -106,7 +106,7 @@ Set `JCL_PROCLIB_PATH` env var or pass `proc_base_path` (one directory or severa
 2. **Column 71 is the continuation boundary** — column 72 is the continuation indicator, 73-80 the sequence field; `normalize_jcl_line()` strips both from fixed-format records and `ContinuationLineHandler` merges what is left. Never pass pre-stripped lines.
 3. **`ConditionalBlock.condition` (raw string) is authoritative** — `condition_ast` may be `None` if the expression was unparseable; always use `condition` for display.
 4. **`&&` is an escaped ampersand in JCL** — symbol substitution replaces `&NAME` → value and `&&` → `&`, except in a dataset name, where `&&TEMP` is a temporary dataset and is kept. Handled in `explosion.py`.
-5. **mypy strict is not yet clean** — 77 known violations across 23 modules (most in `explosion.py` and `model.py`), listed in `mypy-baseline.txt`. Add annotations when touching a file; never widen the config. `tools/mypy_ratchet.py`, which fails only on errors missing from `mypy-baseline.txt`; after fixing errors, shrink it with `python tools/mypy_ratchet.py --update` (the mypy pinned in the dev dependency group).
+5. **mypy strict is clean** — `mypy-baseline.txt` is empty, so `tools/mypy_ratchet.py` fails on any new error (the mypy pinned in the dev dependency group). Annotate what you add; never widen the config or grow the baseline.
 6. **Coverage floor is 90%** for lucille.jcl — `tools/coverage_floors.py` checks it after a full run. Add tests alongside any new module.
 7. **A statement's operand field ends at the first blank** outside quotes/parens — the rest is a comment field, stripped before continuation merging (`split_comment_field()`). `IF`/`THEN`/`ELSE`/`ENDIF` are exempt.
 
@@ -125,7 +125,7 @@ Markers (enforced via `pyproject.toml`): `unit`, `integration`, `contract`, `per
 
 ## Release & Distribution
 
-lucille.jcl ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI (`.github/workflows/ci.yml`) runs lint, tests and coverage on every push to `main` and pull request (and by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). Run the commands above locally before pushing.
+lucille.jcl ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. A release publishes it to PyPI (Trusted Publishing, `.github/workflows/release-please.yml`). CI (`.github/workflows/ci.yml`) runs lint, tests and coverage on every push to `main` and pull request (and by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`). Run the commands above locally before pushing.
 
 - A few modules keep small Cython-compatibility idioms from the retired closed-source build (`utils.py` calls `builtins.open(...)`, `rc_analysis.py` avoids a mixed-size tuple ternary, `dataset_lifecycle.py` avoids a key-view union). They are harmless in pure Python; leave them unless you are rewriting that code anyway.
 
