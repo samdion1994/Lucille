@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
+from pathlib import Path
 from typing import Any, NoReturn
 
 from lucille.core.source_io import SourceDecodeError
@@ -1266,7 +1269,7 @@ def _apply_decode_redact(result: Any, decoder: Any, args: argparse.Namespace) ->
 
     chosen = decoder.resolve_view(args.view)
     specs = [pf.spec for pf in chosen.fields]
-    classified = classify_view_fields(chosen, decoder.views)
+    classified = classify_view_fields(chosen, decoder.views, include_filler=True)
     redacted = redact_decode_result(result, specs, classified=classified)
     if redacted:
         names = ", ".join(sorted(redacted))
@@ -1464,17 +1467,38 @@ def _resolve_convert_formats(args: argparse.Namespace) -> tuple[Any, Any]:
 
 def _write_convert_bytes(data: bytes, output_path: str | None, is_binary: bool) -> None:
     if output_path:
+        dest = Path(output_path)
+        tmp_path: str | None = None
         try:
-            with open(output_path, "wb") as handle:
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=f".{dest.name}.", dir=str(dest.parent or Path("."))
+            )
+            with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
+            os.replace(tmp_path, dest)
+            tmp_path = None
         except OSError as exc:
             _fail(f"Cannot write output file: {exc}")
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
         return
     if is_binary:
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
     else:
         print(data.decode("utf-8"), end="")
+
+
+def _check_distinct_report_path(
+    output_path: str | None, report_path: str | None
+) -> None:
+    if output_path and report_path:
+        if Path(output_path).resolve() == Path(report_path).resolve():
+            _fail("--output and --report must refer to different files")
 
 
 def _cmd_convert(args: argparse.Namespace) -> None:
@@ -1488,6 +1512,8 @@ def _cmd_convert(args: argparse.Namespace) -> None:
     )
     from ...layout.errors import CopybookLayoutError
 
+    output_path = getattr(args, "output", None)
+    _check_distinct_report_path(output_path, args.report)
     src_fmt, tgt_fmt = _resolve_convert_formats(args)
     in_opts = _decode_encoding_options(args)
     out_charset = Charset(args.out_charset or args.charset)
@@ -1527,17 +1553,20 @@ def _cmd_convert(args: argparse.Namespace) -> None:
         _fail(f"Cannot read copybook {args.copybook}: {exc}")
 
     _warn_layout(decoder.layout_warnings)
-    if args.report:
-        _json_out(report.to_dict(), args.compact, args.report)
     if report.errors:
         print(
             f"warning: {len(report.errors)} field conversion error(s)",
             file=sys.stderr,
         )
     if args.strict and not report.ok:
+        report.records_written = 0
+        if args.report:
+            _json_out(report.to_dict(), args.compact, args.report)
         sys.exit(1)
     _write_convert_bytes(
         out_bytes,
-        getattr(args, "output", None),
+        output_path,
         is_binary=(tgt_fmt is ConvertFormat.RECORD),
     )
+    if args.report:
+        _json_out(report.to_dict(), args.compact, args.report)

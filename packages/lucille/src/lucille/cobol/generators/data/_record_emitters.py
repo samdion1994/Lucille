@@ -101,6 +101,7 @@ _JAVA_RESERVED: frozenset[str] = frozenset(
         "notifyAll",
         "clone",
         "finalize",
+        "java",
     }
 )
 

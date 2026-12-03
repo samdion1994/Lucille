@@ -21,7 +21,7 @@ directly into a runnable `lu mock` `.cut` test suite (pure `lucille.cobol`, no
 placeholder mocks for expectation-only output boundaries, case-preserving
 static `CALL` keys, bare `DYNCALL` targets, bare COBOL special registers, and
 `OF`-qualified ambiguous record field refs) via `gen-fixtures --emit-test` or
-`--format cut`. CLI:
+`--format cut` (CLI `commands/data.py` passes `--output` to `emit_cut_suite`). CLI:
 `gen-fixtures` ([cli.md](../cli.md)); JSON shape:
 [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md). Start
 with [Program fixtures](#program-fixtures).

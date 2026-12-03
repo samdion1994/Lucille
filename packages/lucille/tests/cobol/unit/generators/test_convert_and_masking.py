@@ -346,7 +346,28 @@ def test_convert_jsonl_csv_errors_and_strict_cli(tmp_path: Path) -> None:
     )
     assert rc == 1
     assert not out_file.exists()
-    assert json.loads(rep_file.read_text(encoding="utf-8"))["trailing_bytes"] == 3
+    rep_data = json.loads(rep_file.read_text(encoding="utf-8"))
+    assert rep_data["trailing_bytes"] == 3
+    assert rep_data["records_written"] == 0
+
+    # Same --output and --report path is refused before touching the file.
+    rc_same = lu_main(
+        [
+            "cobol",
+            "convert",
+            str(bad_dat),
+            "--copybook",
+            str(cpy),
+            "--to",
+            "json",
+            "--report",
+            str(out_file),
+            "-o",
+            str(out_file),
+        ]
+    )
+    assert rc_same != 0
+    assert not out_file.exists()
 
 
 def test_masking_all_categories_and_storage_shapes() -> None:
@@ -671,3 +692,29 @@ def test_convert_alias_masking_jsonl_u2028_redacted_errors_and_rdw() -> None:
     assert redef_rep.ok
     assert b"123-45-6789" not in redef_json
     assert "RAW-VIEW" in redef_rep.masked_fields
+
+    # Shorter REDEFINES overlay generates padding FILLER overlapping CUST-SSN;
+    # decode --redact must redact that FILLER too.
+    short_redef_cpy = """\
+       01  SHORT-REDEF-REC.
+           05  CUST-SSN            PIC X(11).
+           05  SHORT-VIEW REDEFINES CUST-SSN PIC X(4).
+    """
+    from lucille.cobol.generators.data.masking import (
+        classify_view_fields,
+    )
+
+    short_dec = RecordDecoder.from_copybook_source(
+        short_redef_cpy, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    short_view = short_dec.resolve_view("SHORT-VIEW")
+    short_res = short_dec.decode_bytes(b"123-45-6789", view="SHORT-VIEW")
+    classified_all = classify_view_fields(
+        short_view, short_dec.views, include_filler=True
+    )
+    redact_decode_result(
+        short_res, [pf.spec for pf in short_view.fields], classified=classified_all
+    )
+    for fld in short_res.records[0].fields:
+        assert "6789" not in fld.value
+        assert fld.raw == b"\x00" * len(fld.raw)

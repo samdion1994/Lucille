@@ -301,11 +301,12 @@ def test_python_and_java_codecs_edge_cases_and_odo_rejection(tmp_path: Path) -> 
         with pytest.raises(CopybookLayoutError, match="OCCURS.*DEPENDING ON"):
             generate_schema_from_source(odo_cpy, fmt=fmt)
 
-    # JSON Schema uses native storage bounds for COMP-5.
+    # JSON Schema uses native storage bounds for COMP-5 and stored_digits for trailing P.
     edge_js = json.loads(
         generate_schema_from_source(edge_cpy, fmt=SchemaFormat.JSON_SCHEMA)
     )
     assert edge_js["properties"]["U-COMP5"]["maximum"] == (1 << 32) - 1
+    assert edge_js["properties"]["SCALED-Z"]["maximum"] == 99900
 
     # Record named DECIMAL must not shadow decimal.Decimal; UTF-16 supplementary char
     # in NATIONAL JUSTIFIED RIGHT must not split surrogate pair.
@@ -324,18 +325,20 @@ def test_python_and_java_codecs_edge_cases_and_odo_rejection(tmp_path: Path) -> 
     assert isinstance(roundtrip.amt, Decimal)
     assert roundtrip.emoji == "\U0001f600"
 
-    # Record named BYTE-ORDER with scaled 8-byte binary and tab-bearing text compiles
-    # and uses java.math.BigInteger without colliding with java.nio.ByteOrder.
+    # Record named BYTE-ORDER with scaled 8-byte binary, tab-bearing text, and a
+    # component named JAVA compiles cleanly without shadowing java.* packages.
     java_edge_cpy = """\
        01  BYTE-ORDER.
            05  SCALED-BIG          PIC S9(18)P COMP-5.
            05  RAW-TXT             PIC X(2).
+           05  JAVA                PIC X(2).
     """
     bo_java = generate_schema_from_source(
         java_edge_cpy, fmt=SchemaFormat.JAVA, charset=Charset.ASCII
     )
     assert "public record ByteOrder(" in bo_java
     assert "java.math.BigInteger scaledBig" in bo_java
+    assert "String java_" in bo_java
     assert "stripSpacePadding" in bo_java
     if shutil.which("javac"):
         bo_file = tmp_path / "ByteOrder.java"

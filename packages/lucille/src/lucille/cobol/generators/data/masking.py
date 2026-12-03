@@ -112,7 +112,10 @@ def _matching_record_keys(copied: dict[str, str], spec: FieldSpec) -> list[str]:
 
 
 def classify_view_fields(
-    view: Any, all_views: Any | None = None
+    view: Any,
+    all_views: Any | None = None,
+    *,
+    include_filler: bool = False,
 ) -> dict[int, PiiCategory]:
     """Classify *view*'s fields, propagating sensitive byte spans across REDEFINES."""
     placed = list(view.fields)
@@ -133,7 +136,9 @@ def classify_view_fields(
     if not sensitive_spans:
         return classified
     for idx, pf in enumerate(placed):
-        if idx in classified or pf.spec.is_filler or pf.length <= 0:
+        if idx in classified or pf.length <= 0:
+            continue
+        if pf.spec.is_filler and not include_filler:
             continue
         end = pf.offset + pf.length
         for span_start, span_end, cat in sensitive_spans:

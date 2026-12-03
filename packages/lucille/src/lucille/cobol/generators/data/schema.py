@@ -68,7 +68,8 @@ def _json_int_bounds(spec: FieldSpec) -> tuple[int, int]:
         if spec.is_signed:
             return (-(1 << (bits - 1)) * scale, ((1 << (bits - 1)) - 1) * scale)
         return (0, ((1 << bits) - 1) * scale)
-    limit = (10**spec.integer_digits - 1) * scale
+    digits = spec.stored_digits if spec.stored_digits > 0 else spec.integer_digits
+    limit = (10**digits - 1) * scale
     return (-limit if spec.is_signed else 0, limit)
 
 
