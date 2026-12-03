@@ -150,6 +150,11 @@ def format_summary(summary: ScanSummary) -> str:
         )
     if summary.results:
         lines.append(_results_line(summary.results))
+    if summary.detail.get("wrappers"):
+        names = ", ".join(summary.detail["wrappers"])
+        lines.append(f"wrappers: {names} (declared in lucille.toml)")
+    if summary.detail.get("wrappers_error"):
+        lines.append(f"wrappers: not read ({summary.detail['wrappers_error']})")
     ambiguous = summary.ambiguous
     if ambiguous:
         ties = sum(1 for c in ambiguous if c.detail.get("candidate_choice") == TIE)

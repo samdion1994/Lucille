@@ -14,6 +14,7 @@ library, for an assembler program the ``$HLASM_MACLIB_PATH`` library.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import pickle
 import time
@@ -24,7 +25,9 @@ from pathlib import Path
 from typing import Any
 
 from lucille import __version__
+from lucille.core.config import ConfigError
 from lucille.core.isolated import iter_isolated
+from lucille.core.wrappers import Wrapper, load_wrappers
 from lucille.scan import (
     asm,
     cobol,
@@ -59,6 +62,8 @@ from lucille.scan.progress import (
 )
 from lucille.scan.resolve import resolve
 
+logger = logging.getLogger(__name__)
+
 FULL = "rebuild"
 INCREMENTAL = "incremental"
 
@@ -78,6 +83,8 @@ class _Inputs:
     #: Program directory -> ``copybook_dirs`` nearest first, as they are
     #: worked out (``_copybook_dirs``).
     nearest: dict[str, list[str]] = field(default_factory=dict)
+    #: The site's wrapper programs (``[wrappers]`` in ``lucille.toml``).
+    wrappers: dict[str, Wrapper] = field(default_factory=dict)
 
 
 @dataclass
@@ -91,6 +98,8 @@ class _Context:
     copybooks: fingerprint.CopybookFiles | None = None
     jcl_library: str = ""
     asm_context: str = ""
+    #: The fingerprint of the declared wrappers; empty when there are none.
+    wrappers_tag: str = ""
 
 
 def _now() -> str:
@@ -214,7 +223,9 @@ def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> st
     if source.language == "cobol" and source.kind == "program":
         assert ctx.copybooks is not None
         order = _copybook_dirs(source, ctx.inputs)
-        return ctx.copybooks.fingerprint(reads, order)
+        found = ctx.copybooks.fingerprint(reads, order)
+        # Declaring, changing or removing a wrapper reads every program again.
+        return f"{found}|{ctx.wrappers_tag}" if ctx.wrappers_tag else found
     if source.language == "jcl":
         return _jcl_context(source, ctx, reads)
     if source.language == "asm":
@@ -248,7 +259,7 @@ def _extract_cobol(
         record.measures = {"fields": measures.copybook_fields(text)}
         return
     dirs = _copybook_dirs(source, inputs)
-    found = cobol.extract_program(text, source.rel, stem, dirs)
+    found = cobol.extract_program(text, source.rel, stem, dirs, inputs.wrappers)
     record.name, record.names = found.name, tuple(found.names)
     record.parse_status, record.error = found.status, found.error
     record.connections = found.connections
@@ -488,6 +499,22 @@ def _scan_all(
     return files, stats
 
 
+def _load_wrappers(root: Path, ctx: _Context) -> str | None:
+    """Read the wrapper programs the config at or above *root* declares into
+    *ctx*. A config that cannot be read costs only the wrappers: the scan
+    goes on without them and the reason is returned (and logged)."""
+    try:
+        ctx.inputs.wrappers = load_wrappers(root)
+    except ConfigError as exc:
+        logger.warning("wrappers not read: %s", exc)
+        return str(exc)[:1000]
+    if ctx.inputs.wrappers:
+        ctx.wrappers_tag = fingerprint.digest(
+            [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
+        )
+    return None
+
+
 def _scan_detail(
     stats: dict[str, int],
     incremental: bool,
@@ -538,6 +565,7 @@ def scan_repository(
     report(DISCOVER, 0, 1)
     sources = discover(root, sniff_extensionless=sniff_extensionless)
     ctx = _prepare(sources, report)
+    wrappers_error = _load_wrappers(root, ctx)
     previous, history, reason = (
         store.load_previous(db) if incremental else ({}, [], None)
     )
@@ -555,6 +583,10 @@ def scan_repository(
     resolve(files)
     datasets.resolve_datasets(files)
     detail = _scan_detail(stats, incremental, reason, root)
+    if ctx.inputs.wrappers:
+        detail["wrappers"] = sorted(ctx.inputs.wrappers)
+    if wrappers_error:
+        detail["wrappers_error"] = wrappers_error
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
     flows = store.write_database(

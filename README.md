@@ -76,6 +76,28 @@ lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 
 See [Getting started](packages/lucille/docs/getting-started.md) for the command line, the Python API, MCP setup and configuring your environment examples.
 
+### Your own wrapper programs
+
+Many shops never `CALL 'CBLTDLI'` directly: every program calls a home-grown front end instead, so the source no longer says which IMS segments it touches. Name those programs in `lucille.toml` and Lucille reads a call to one like the real DL/I call, in the scan database, the map and the AI answers:
+
+```toml
+[wrappers.DBIO]          # CALL 'DBIO' USING function, pcb, io-area, ssa...
+wraps = "dli"            # same argument order as CBLTDLI: nothing else to say
+
+[wrappers.DBACCESS]      # your arguments are in another order
+wraps = "dli"
+function_arg = 2         # 1 is the first CALL argument
+pcb_arg = 1
+ssa_arg = 4              # the first SSA; every later argument is one too
+
+[wrappers.GETCUST]       # a wrapper that always makes the same call
+wraps = "dli"
+function = "GU"
+segments = ["CUSTOMER"]
+```
+
+Run `lu scan` again and it lists the wrappers it read. More in [Wrapper programs](packages/lucille/docs/getting-started.md#wrapper-programs).
+
 ## Languages
 
 Each page has every command with a short example, a sample input and its real output.

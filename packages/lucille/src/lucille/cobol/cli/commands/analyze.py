@@ -7,7 +7,11 @@ import importlib
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+from lucille.core.config import ConfigError
+from lucille.core.wrappers import Wrapper, load_wrappers
 
 from ...parser import parse_cobol
 from .._common import (
@@ -401,11 +405,22 @@ def _cmd_language_env(args: argparse.Namespace) -> None:
 # -- Subcommand: ims-dli ------------------------------------------------------
 
 
+def _declared_wrappers(args: argparse.Namespace) -> dict[str, Wrapper]:
+    """The wrapper programs of the config nearest the program file, then
+    nearest the current directory (``[wrappers]`` in ``lucille.toml``)."""
+    file = getattr(args, "file", None)
+    try:
+        found = load_wrappers(Path(file).resolve().parent) if file else {}
+        return found or load_wrappers()
+    except ConfigError as exc:
+        _fail(str(exc))
+
+
 def _cmd_ims_dli(args: argparse.Namespace) -> None:
     from ...analysis.ims_segment_analyzer import IMSSegmentAnalyzer
 
     ast, _prof = _parse_or_fail(args)
-    report = IMSSegmentAnalyzer().report(ast)
+    report = IMSSegmentAnalyzer(_declared_wrappers(args)).report(ast)
     output = report.to_dict()
 
     psb_path = getattr(args, "psb", None)

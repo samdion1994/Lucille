@@ -97,6 +97,36 @@ lu config --json
 lu cobol lint PROG.cbl --no-config   # ignore the file for one run
 ```
 
+### Wrapper programs
+
+A site wrapper is a program of yours that stands in front of an IBM interface, so that application code calls `DBIO` and only `DBIO` calls `CBLTDLI`. Declare each one in a `[wrappers.NAME]` table, where `NAME` is the program your code CALLs:
+
+```toml
+[wrappers.DBIO]
+wraps = "dli"
+```
+
+`wraps = "dli"` is the only kind today. With nothing else, the CALL's arguments are read in `CBLTDLI`'s order: function code, PCB, I/O area, then the SSAs. When yours differ, say where each one is. As soon as you give one of these keys, only what you state is read:
+
+| Key | Meaning |
+| --- | --- |
+| `function_arg` | which CALL argument holds the function code (1 is the first) |
+| `pcb_arg` | which argument is the PCB |
+| `io_area_arg` | which argument is the I/O area |
+| `ssa_arg` | the first SSA; every argument after it is an SSA too |
+| `function` | a fixed function code (`"GU"`), for a wrapper that always makes the same call |
+| `segments` | fixed segment names (`["CUSTOMER"]`), for a wrapper that takes no SSA |
+
+What changes once a wrapper is declared:
+
+- `lu scan` stores a `uses_ims_segment` connection for each segment a call to the wrapper names, with the function code and whether it reads or writes, exactly as for `CALL 'CBLTDLI'`. The map, `lu docs`, `lu metrics` and the AI answers read those rows. The closing report lists the wrappers it read.
+- The call to the wrapper is marked as an IMS interface call. When the wrapper's own source is not in the checkout, it no longer counts as a missing program.
+- `lu cobol analyze ims-dli PROG.cbl` lists the calls to the wrapper too.
+- A `CALL WS-PGM` counts when the variable can hold the wrapper's name.
+- An incremental scan (`lu scan --incremental`) reads every COBOL program again after the tables change.
+
+A table with a typo (an unknown key, a position below 1) is reported with the file and table name. `lu scan` then goes on without wrappers and says so in its report.
+
 Coming from the old per-language `cobol.yml` files? `lu config migrate . --dry-run` prints the equivalent `lucille.toml`. Every key is documented in [project-config](../design/cobol/project-config.md).
 
 ### Let your AI do it
