@@ -159,6 +159,7 @@ if TYPE_CHECKING:
     )
     from .generators.data.decoding import RecordDecoder, RecordDecodingError
     from .generators.data.encoding import Endian, RecordFormat
+    from .generators.data.masking import mask_rows
     from .generators.data.views import build_record_views
     from .generators.program_fixtures import ProgramFixtureGenerator
     from .jcl import JclParseResult, parse_jcl, resolve_dd_bindings
@@ -375,6 +376,7 @@ _LAZY: dict[str, str] = {
     "set_site_abend_programs": ".analysis._abend",
     "site_abend_programs": ".analysis._abend",
     "widening_text": ".analysis.field_widening",
+    "mask_rows": ".generators.data.masking",
 }
 
 
@@ -571,4 +573,5 @@ __all__ = [
     "set_site_abend_programs",
     "site_abend_programs",
     "ProgramContext",
+    "mask_rows",
 ]

@@ -55,7 +55,9 @@ dataset.write_csv("customers.csv")
 - **`views.py`** / **`decoding.py`** / **`compare.py`** — the read side; see [decode-compare.md](decode-compare.md).
 - **`dataset.py`** — `GeneratedDataset`: rows, fields, seed; `to_csv()` / `write_csv()` / `to_dicts()`, the record-image trio `to_records()` / `write_records()` / `to_hex_dump()`, and the length quartet `record_length()` / `minimum_record_length()` / `record_lengths(opts)` / `is_variable_length`.
 - **`copybook.py`** — `parse_copybook_records()` and `CopybookDataGenerator`; also `select_record()` and `fd_record_length()` (see [decode-compare.md](decode-compare.md)).
-- **`program_layout.py`** / **`bundle.py`** — `ProgramLayoutIndex` and the `FixtureBundle` shapes (`BUNDLE_VERSION` 2, `SUPPORTED_BUNDLE_VERSIONS`, `expand_shared_fixtures`, re-exported from `generators.data`); see [fixtures.md](fixtures.md).
+- **`program_layout.py`** / **`bundle.py`** / **`cut_emitter.py`** — `ProgramLayoutIndex`, `FixtureBundle` (`BUNDLE_VERSION` 2, `SUPPORTED_BUNDLE_VERSIONS`, `expand_shared_fixtures`), and `emit_cut_suite()` (`gen-fixtures --emit-test` / `--format cut`); see [fixtures.md](fixtures.md).
+- **`schema.py`** / **`_record_emitters.py`** — `SchemaFormat`, `generate_schema_from_view()`, `generate_schema_from_source()` (`lu cobol generate schema` / `gen-schema`): emits JSON Schema Draft 2020-12 (with `x-cobol` and optional `pii_category`), Avro `.avsc`, Protobuf `proto3`, SQL `CREATE TABLE` DDL, self-contained Python `@dataclass` codecs, and Java `record` codecs from a `RecordView`.
+- **`masking.py`** — `classify_fields()`, `mask_value()`, `mask_rows()`, `mask_record_dicts()`, `redact_decode_result()`: format-preserving PII masking using `analysis/pii.classify_field`, backing `gen-data --mask`, `decode --redact`, `convert --mask`, and `lu testdata --mask`.
 - **`__init__.py`** — eager package exports of the above (its own `__all__`).
 
 `ValueFactory` + `flatten_record` work against any `CobolDataItem`, not just a

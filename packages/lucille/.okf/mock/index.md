@@ -43,7 +43,8 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 * Modules that only read source or the AST live in `analysis` even when the
   splicer is their main user: `analysis/source_map.py` (statement spans,
   scope maps), `analysis/io_copy.py` (data layout, the implicit INTO/FROM
-  MOVE), `analysis/cics_resp.py` (DFHRESP expansion).
+  MOVE), `analysis/cics_resp.py` + `analysis/_cics_cvda.py` (DFHRESP and
+  DFHVALUE expansion, invoked from `engine/checks.py`'s `stage_cics_eib`).
 * Modules that read a `.cut` file live in `dsl`: `dsl/cut_names.py`,
   `dsl/stub_expectations.py`, and `dsl/pictures.py` (how a recorded value is
   rendered, and the PICTURE facts behind it; split out of

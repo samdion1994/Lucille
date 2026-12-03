@@ -86,6 +86,11 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         "exist, and where the programs and copybooks are read",
     )
     parser.add_argument(
+        "--mask",
+        action="store_true",
+        help="mask non-key PII fields (SSN, card numbers, emails, DOB, names, ...)",
+    )
+    parser.add_argument(
         "--format", choices=("text", "json"), default="text", help="output format"
     )
     return parser
@@ -324,7 +329,7 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     else:
         root = None
     plan = plan_module.load(con, root)
-    result = build_module.build(plan, args.rows, args.seed)
+    result = build_module.build(plan, args.rows, args.seed, mask_pii=bool(args.mask))
     rep = report(out, plan, result, args)
     if not result.tables:
         print(

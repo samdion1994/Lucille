@@ -15,6 +15,8 @@ sequencing, the CRUD matrix, and the possible values of a dynamic CALL target.
 Most share one reference-collection machinery that lives in
 `unused_variables.py` and the name helpers in `_names.py`; start with [Data
 names and references](#data-names-and-references), then the analyzer you need.
+`cli/commands/analyze.py` also registers `pii` (`PiiAnalyzer` in `analysis/pii.py`;
+see [lint.md](lint.md)) alongside these single-program analyzers.
 Calling conventions shared by every analyzer are in
 [../analysis.md](../analysis.md).
 

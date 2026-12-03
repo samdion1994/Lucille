@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 
 from lucille.mock._source_edits import replace_columns
+from lucille.mock.analysis._cics_cvda import DFHVALUE_VALUES
 
 # EIBRESP decimal values, from IBM's "Response codes of EXEC CICS commands"
 # (CICS TS 6.x) cross-checked against the complete EIBRESP list. Values not
@@ -152,6 +153,9 @@ DFHRESP_VALUES: dict[str, int] = {
 _DFHRESP_CALL_RE = re.compile(
     r"(?<![A-Za-z0-9-])DFHRESP\s*\(\s*([A-Za-z0-9$@#-]+)\s*\)", re.IGNORECASE
 )
+_DFHVALUE_CALL_RE = re.compile(
+    r"(?<![A-Za-z0-9-])DFHVALUE\s*\(\s*([A-Za-z0-9$@#-]+)\s*\)", re.IGNORECASE
+)
 _STRING_RE = re.compile(r""""(?:[^"]|"")*"?|'(?:[^']|'')*'?""")
 
 
@@ -162,43 +166,44 @@ class RespExpansion:
     value: int
 
 
-def expand_dfhresp(lines: list[str]) -> tuple[list[str], list[RespExpansion]]:
-    """Every single-line `DFHRESP(<known condition>)` outside a string
-    literal, overwritten by its EIBRESP number. Returns the new lines and
-    what was expanded, in source order."""
-    expansions: list[RespExpansion] = []
+@dataclass(frozen=True)
+class ValueExpansion:
+    line: int  # 1-indexed into the normalized text
+    name: str
+    value: int
+
+
+def _expand_macro_lines(
+    lines: list[str],
+    pattern: re.Pattern[str],
+    table: dict[str, int],
+) -> tuple[list[str], list[tuple[int, str, int]]]:
+    """Rewrite every single-line macro call matched by *pattern* outside
+    string literals whose argument is in *table*, width-preserving."""
+    expanded: list[tuple[int, str, int]] = []
     for index, text in enumerate(lines, start=1):
         strings = [(m.start(), m.end()) for m in _STRING_RE.finditer(text)]
-        hits = []
-        for call in _DFHRESP_CALL_RE.finditer(text):
+        hits: list[tuple[int, int, str, int]] = []
+        for call in pattern.finditer(text):
             if any(start <= call.start() < end for start, end in strings):
                 continue
-            condition = call.group(1).upper()
-            value = DFHRESP_VALUES.get(condition)
+            key = call.group(1).upper()
+            value = table.get(key)
             if value is None:
                 continue
-            hits.append((call.start(), call.end(), condition, value))
-        # Right to left, so one rewrite cannot move the next one's columns
-        # (they cannot anyway -- the rewrite is width-preserving -- but this
-        # keeps the invariant local rather than inherited).
+            hits.append((call.start(), call.end(), key, value))
         for start, end, _, value in reversed(hits):
             lines = replace_columns(lines, index, start, end, str(value))
-        expansions.extend(
-            RespExpansion(line=index, condition=condition, value=value)
-            for _, _, condition, value in hits
-        )
-    return lines, expansions
+        expanded.extend((index, key, value) for _, _, key, value in hits)
+    return lines, expanded
 
 
-def expand_dfhresp_text(text: str) -> tuple[str, list[str]]:
-    """The `.cut` counterpart of `expand_dfhresp`, for one line of suite
-    text (mock bodies, ROWS/TERMINAL values, setup MOVEs, EXPECT values):
-    every `DFHRESP(<known condition>)` outside a string literal and before
-    an inline `*>` comment, replaced by its EIBRESP number. Not
-    width-preserving -- .cut text has no column contract. Returns the new
-    text and every condition name that is not in `DFHRESP_VALUES` (left
-    unexpanded; the caller refuses them, since the compile error they would
-    otherwise become names no .cut line)."""
+def _expand_macro_text(
+    text: str,
+    pattern: re.Pattern[str],
+    table: dict[str, int],
+) -> tuple[str, list[str]]:
+    """Rewrite macro calls in a single `.cut` line outside strings/comments."""
     strings = [(m.start(), m.end()) for m in _STRING_RE.finditer(text)]
 
     def in_string(pos: int) -> bool:
@@ -213,14 +218,53 @@ def expand_dfhresp_text(text: str) -> tuple[str, list[str]]:
     def repl(call: re.Match[str]) -> str:
         if call.start() >= comment or in_string(call.start()):
             return call.group(0)
-        condition = call.group(1).upper()
-        value = DFHRESP_VALUES.get(condition)
+        key = call.group(1).upper()
+        value = table.get(key)
         if value is None:
-            unknown.append(condition)
+            unknown.append(key)
             return call.group(0)
         return str(value)
 
-    return _DFHRESP_CALL_RE.sub(repl, text), unknown
+    return pattern.sub(repl, text), unknown
+
+
+def expand_dfhresp(lines: list[str]) -> tuple[list[str], list[RespExpansion]]:
+    """Every single-line `DFHRESP(<known condition>)` outside a string
+    literal, overwritten by its EIBRESP number. Returns the new lines and
+    what was expanded, in source order."""
+    lines, raw = _expand_macro_lines(lines, _DFHRESP_CALL_RE, DFHRESP_VALUES)
+    return lines, [
+        RespExpansion(line=line, condition=name, value=val) for line, name, val in raw
+    ]
+
+
+def expand_dfhvalue(lines: list[str]) -> tuple[list[str], list[ValueExpansion]]:
+    """Every single-line `DFHVALUE(<known CVDA>)` outside a string literal,
+    overwritten by its IBM CICS TS CVDA number. Returns the new lines and
+    what was expanded, in source order."""
+    lines, raw = _expand_macro_lines(lines, _DFHVALUE_CALL_RE, DFHVALUE_VALUES)
+    return lines, [
+        ValueExpansion(line=line, name=name, value=val) for line, name, val in raw
+    ]
+
+
+def expand_dfhresp_text(text: str) -> tuple[str, list[str]]:
+    """The `.cut` counterpart of `expand_dfhresp`, for one line of suite
+    text (mock bodies, ROWS/TERMINAL values, setup MOVEs, EXPECT values):
+    every `DFHRESP(<known condition>)` outside a string literal and before
+    an inline `*>` comment, replaced by its EIBRESP number. Not
+    width-preserving -- .cut text has no column contract. Returns the new
+    text and every condition name that is not in `DFHRESP_VALUES` (left
+    unexpanded; the caller refuses them, since the compile error they would
+    otherwise become names no .cut line)."""
+    return _expand_macro_text(text, _DFHRESP_CALL_RE, DFHRESP_VALUES)
+
+
+def expand_dfhvalue_text(text: str) -> tuple[str, list[str]]:
+    """The `.cut` counterpart of `expand_dfhvalue`: every `DFHVALUE(<CVDA>)`
+    outside strings and inline `*>` comments replaced by its CVDA integer.
+    Returns the new text and any unknown CVDA names."""
+    return _expand_macro_text(text, _DFHVALUE_CALL_RE, DFHVALUE_VALUES)
 
 
 def expansion_note(expansions: list[RespExpansion]) -> str:
@@ -231,6 +275,17 @@ def expansion_note(expansions: list[RespExpansion]) -> str:
     return (
         f"expanded {len(expansions)} DFHRESP(...) call(s) "
         f"to their EIBRESP values ({listed}), as the CICS translator would"
+    )
+
+
+def value_expansion_note(expansions: list[ValueExpansion]) -> str:
+    """One transparency line naming every CVDA expanded (callers add their
+    own `lu mock <command>:` prefix)."""
+    pairs = sorted({(e.name, e.value) for e in expansions}, key=lambda p: p[1])
+    listed = ", ".join(f"{name}={value}" for name, value in pairs)
+    return (
+        f"expanded {len(expansions)} DFHVALUE(...) call(s) "
+        f"to their CVDA values ({listed}), as the CICS translator would"
     )
 
 

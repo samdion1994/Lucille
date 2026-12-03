@@ -82,6 +82,7 @@ from .dead_code import DeadCodeAnalyzer
 from .io_sequence import IOSequenceAnalyzer
 from .linkage_checker import LinkageChecker
 from .move_type_checker import MoveTypeChecker
+from .pii import PiiAnalyzer
 from .program_flow import ProgramFlowReport
 from .program_signature import ProgramSignatureExtractor
 from .recursion_risk import RecursionRiskAnalyzer
@@ -105,6 +106,7 @@ RULES: tuple[str, ...] = (
     "complexity",
     "dclgen-check",
     "sql-cics-check",
+    "pii-exposure",
     # Bug patterns no analyzer above looks for (bug_patterns.py).
     "truncation",
     "subscript-range",
@@ -1506,6 +1508,7 @@ class LintAnalyzer:
             "complexity": lambda: self._complexity(ctx),
             "dclgen-check": lambda: self._dclgen_check(ast, report),
             "sql-cics-check": lambda: self._sql_cics(ast, report),
+            "pii-exposure": lambda: self._pii_exposure(ast),
         }
         bug_context: list[Any] = []
 
@@ -1874,4 +1877,18 @@ class LintAnalyzer:
                 kind=violation.kind,
             )
             for violation in result.violations
+        ]
+
+    def _pii_exposure(self, ast: CobolProgram) -> list[LintFinding]:
+        result = PiiAnalyzer().analyze(ast)
+        return [
+            LintFinding(
+                rule="pii-exposure",
+                severity=exposure.severity.lower(),
+                message=exposure.message,
+                location=exposure.location,
+                symbol=exposure.field_name,
+                kind=exposure.category.value,
+            )
+            for exposure in result.exposures
         ]

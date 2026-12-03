@@ -1,0 +1,155 @@
+"""Format-preserving PII masking and redaction for COBOL record layouts.
+
+Every masked value respects the target :class:`FieldSpec`'s category, byte
+width, integer/decimal precision, and sign so masked rows re-encode cleanly
+through :mod:`.encoding` (ASCII, EBCDIC cp037, COMP-3, COMP/COMP-5, floats).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+from dataclasses import replace
+from typing import Any
+
+from ...analysis.pii import PiiCategory, classify_field
+from ...layout.fields import FieldCategory, FieldSpec
+
+
+def classify_fields(fields: Sequence[FieldSpec]) -> dict[int, PiiCategory]:
+    """Map index -> :class:`PiiCategory` for every sensitive field in *fields*."""
+    result: dict[int, PiiCategory] = {}
+    for idx, spec in enumerate(fields):
+        if spec.is_filler:
+            continue
+        hit = classify_field(spec.name, picture=spec.picture, size=spec.size)
+        if hit is not None:
+            result[idx] = hit[0]
+    return result
+
+
+def _mask_numeric(spec: FieldSpec, category: PiiCategory) -> str:
+    if category is PiiCategory.DOB and spec.decimal_digits == 0:
+        if spec.integer_digits >= 8:
+            return "19000101".zfill(spec.integer_digits)
+        if spec.integer_digits >= 6:
+            return "000101".zfill(spec.integer_digits)
+    if spec.decimal_digits > 0:
+        return f"0.{'0' * spec.decimal_digits}"
+    if spec.integer_digits > 0:
+        return "0" * spec.integer_digits
+    return "0"
+
+
+def _mask_text(size: int, category: PiiCategory) -> str:
+    if size <= 0:
+        return ""
+    if category is PiiCategory.SSN:
+        return "XXX-XX-XXXX" if size >= 11 else "X" * size
+    if category is PiiCategory.PAYMENT_CARD:
+        return ("*" * (size - 4) + "0000") if size >= 8 else "X" * size
+    if category is PiiCategory.EMAIL:
+        token = "redacted@example.invalid"
+        return token[:size] if size >= 12 else "X" * size
+    if category is PiiCategory.DOB:
+        return "1900-01-01" if size >= 10 else "19000101"[:size]
+    if category is PiiCategory.PHONE:
+        return "555-000-0000"[:size] if size >= 10 else "0" * size
+    if size >= 8:
+        return "REDACTED"
+    return "X" * size
+
+
+def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
+    """Return a format-preserving masked replacement for *value*."""
+    if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
+        return ""
+    if spec.category is FieldCategory.NUMERIC:
+        return _mask_numeric(spec, category)
+    if spec.category is FieldCategory.FLOAT:
+        return "0.0"
+    if spec.category is FieldCategory.NUMERIC_EDITED:
+        return _mask_numeric(spec, category)
+    if spec.category is FieldCategory.ALPHABETIC:
+        return "REDACTED"[: spec.size] if spec.size >= 4 else "X" * spec.size
+    return _mask_text(spec.size, category)
+
+
+def mask_rows(
+    fields: Sequence[FieldSpec],
+    rows: list[list[str]],
+    *,
+    skip_indices: Collection[int] = (),
+) -> tuple[list[list[str]], dict[str, str]]:
+    """Mask PII columns in positional *rows*, skipping *skip_indices*.
+
+    Returns ``(masked_rows, {column_name: category_value})``.
+    """
+    skip = set(skip_indices)
+    classified = {
+        idx: cat for idx, cat in classify_fields(fields).items() if idx not in skip
+    }
+    if not classified:
+        return [list(r) for r in rows], {}
+    out: list[list[str]] = []
+    for row in rows:
+        copy_row = list(row)
+        for idx, cat in classified.items():
+            if idx < len(copy_row):
+                copy_row[idx] = mask_value(fields[idx], copy_row[idx], cat)
+        out.append(copy_row)
+    masked_map = {fields[idx].column: cat.value for idx, cat in classified.items()}
+    return out, masked_map
+
+
+def mask_record_dicts(
+    fields: Sequence[FieldSpec],
+    records: list[dict[str, str]],
+    *,
+    skip_columns: Collection[str] = (),
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """Mask PII keys in dict-shaped *records*, returning ``(records, masked_map)``."""
+    skip = {c.upper() for c in skip_columns}
+    by_col: dict[str, tuple[FieldSpec, PiiCategory]] = {}
+    for idx, cat in classify_fields(fields).items():
+        spec = fields[idx]
+        if spec.column.upper() in skip or spec.name.upper() in skip:
+            continue
+        by_col[spec.column] = (spec, cat)
+    if not by_col:
+        return [dict(rec) for rec in records], {}
+    out: list[dict[str, str]] = []
+    for rec in records:
+        copied = dict(rec)
+        for col, (spec, cat) in by_col.items():
+            if col in copied:
+                copied[col] = mask_value(spec, str(copied[col]), cat)
+        out.append(copied)
+    masked_map = {col: cat.value for col, (_, cat) in by_col.items()}
+    return out, masked_map
+
+
+def redact_decode_result(result: Any, specs: Sequence[FieldSpec]) -> dict[str, str]:
+    """Redact PII fields in-place on a :class:`DecodeResult` (value and raw bytes).
+
+    Returns ``{column_name: category_value}`` for the redacted fields.
+    """
+    classified = classify_fields(specs)
+    if not classified:
+        return {}
+    by_col = {specs[idx].column: (specs[idx], cat) for idx, cat in classified.items()}
+    new_records = []
+    for record in result.records:
+        new_fields = []
+        for fld in record.fields:
+            hit = by_col.get(fld.name)
+            if hit is not None:
+                spec, cat = hit
+                masked = mask_value(spec, fld.value, cat)
+                new_fields.append(
+                    replace(fld, value=masked, raw=b"\x00" * len(fld.raw))
+                )
+            else:
+                new_fields.append(fld)
+        new_records.append(replace(record, fields=new_fields))
+    result.records = new_records
+    return {col: cat.value for col, (_, cat) in by_col.items()}

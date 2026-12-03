@@ -64,6 +64,7 @@ ANALYZE: dict[str, str] = {
     "field-impact": "field-impact",
     "reach": "reach",
     "le-info": "le-info",
+    "pii": "pii",
 }
 
 #: ``check NAME`` -> the cobol command that runs check NAME.
@@ -133,6 +134,11 @@ VERBS: tuple[Verb, ...] = (
     _v("lint", "lint", "Lint rules, text/JSON/SARIF/GitHub output"),
     _v("deps", DEPS, "The program's CALL and COPY dependencies"),
     _v(
+        "convert",
+        "convert",
+        "Convert record data bidirectionally (record <-> csv/json/jsonl)",
+    ),
+    _v(
         "analyze",
         "health",
         "Health report; analyze NAME runs one analyzer, --tree DIR a whole tree",
@@ -148,6 +154,11 @@ VERBS: tuple[Verb, ...] = (
     _v("generate data", "gen-data", "Test data from a copybook"),
     _v("generate decode", "decode", "Record image to rows"),
     _v("generate fixtures", "gen-fixtures", "Fixture bundle for a program"),
+    _v(
+        "generate schema",
+        "gen-schema",
+        "Schema or typed record codec from a copybook",
+    ),
     _v(
         "config",
         "config",

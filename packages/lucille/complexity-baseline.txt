@@ -127,7 +127,6 @@ src/lucille/cobol/cli/commands/check.py::plan_check 19
 src/lucille/cobol/cli/commands/check.py::run_check 13
 src/lucille/cobol/cli/commands/data.py::_cmd_decode 18
 src/lucille/cobol/cli/commands/data.py::_cmd_gen_data 20
-src/lucille/cobol/cli/commands/data.py::_cmd_gen_fixtures 19
 src/lucille/cobol/cli/commands/lineage.py::_cmd_field_impact 14
 src/lucille/cobol/cli/commands/lint.py::_lint_many 24
 src/lucille/cobol/cli/commands/lint.py::_write_lint_summary 15

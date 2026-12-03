@@ -43,12 +43,15 @@ _EXCEPTION_KINDS = frozenset({"EXCEPTION", "ERROR"})
 
 @dataclass(frozen=True)
 class UseProcedures:
-    """The program's USE AFTER EXCEPTION/ERROR procedures.
+    """The program's USE AFTER EXCEPTION/ERROR and DETAIL USE BEFORE
+    REPORTING procedures.
 
     `by_file`: uppercased file name -> section, for a USE naming the file.
     `by_mode`: open mode -> section. `record_files`: uppercased FD record
     name -> its file (WRITE/REWRITE name the record). `files`: every
-    file name of a SELECT, sorted (the `UT-OPEN-MODE-<n>` numbering)."""
+    file name of a SELECT, sorted (the `UT-OPEN-MODE-<n>` numbering).
+    `by_report_group`: uppercased DETAIL report-group name -> section for
+    USE BEFORE REPORTING."""
 
     by_file: dict[str, str] = field(default_factory=dict)
     by_mode: dict[str, str] = field(default_factory=dict)
@@ -58,6 +61,7 @@ class UseProcedures:
     #: statement there runs no USE procedure (the runtime does not re-enter
     #: a declarative from itself).
     declarative_names: frozenset[str] = frozenset()
+    by_report_group: dict[str, str] = field(default_factory=dict)
 
     def file_of(self, key: str) -> str:
         """The file a site key names: the key itself, or a record's file."""
@@ -90,6 +94,17 @@ class UseProcedures:
         if file_name in self.by_file:
             return [self.by_file[file_name]]
         return list(dict.fromkeys(self.by_mode.values()))
+
+    def sections_for_report_group(self, group_name: str) -> list[str]:
+        """The USE BEFORE REPORTING section for a DETAIL *group_name*, if any."""
+        section = self.by_report_group.get(group_name.upper())
+        return [section] if section else []
+
+    def reporting_perform_lines(self, group_name: str) -> list[str]:
+        """Statements that run a DETAIL group's USE BEFORE REPORTING section
+        before a mocked GENERATE."""
+        section = self.by_report_group.get(group_name.upper())
+        return [f"PERFORM {section}"] if section else []
 
     def perform_lines(self, file_name: str, open_mode: str | None) -> list[str]:
         """The statements that run `file_name`'s USE procedure after a
@@ -136,24 +151,67 @@ def _select_files(program: Any) -> list[str]:
     return sorted(file_selects(program))
 
 
+def _report_group_types(program: Any) -> dict[str, str]:
+    """Uppercased REPORT SECTION 01 group name -> uppercased TYPE string."""
+    data_div = program.get_division("DATA")
+    section = getattr(data_div, "_sections", {}).get("REPORT") if data_div else None
+    if section is None:
+        return {}
+    types: dict[str, str] = {}
+    for group in getattr(section, "data_items", ()):
+        name = getattr(group, "name", None)
+        if not name:
+            continue
+        clauses = group.get_metadata("report_clauses") or {}
+        group_type = str(clauses.get("type", "")).upper()
+        types[str(name).upper()] = group_type
+    return types
+
+
+def _section_has_suppress(program: Any, section_name: str) -> bool:
+    """True when declarative *section_name* contains a SUPPRESS statement."""
+    procedure = program.get_division("PROCEDURE")
+    if procedure is None:
+        return False
+    section = getattr(procedure, "_sections", {}).get(section_name)
+    if section is None:
+        return False
+    for paragraph in getattr(section, "paragraphs", ()):
+        for node in paragraph.traverse_depth_first():
+            if type(node).__name__ == "SuppressStatement":
+                return True
+    return False
+
+
+def _is_detail_report_group(group_name: str, group_types: dict[str, str]) -> bool:
+    return group_types.get(group_name.upper(), "") in ("DETAIL", "DE")
+
+
 def use_procedures(program: Any) -> UseProcedures | None:
-    """The program's USE AFTER EXCEPTION/ERROR procedures, or None when it
-    has none."""
+    """The program's supported USE procedures (USE AFTER EXCEPTION/ERROR and
+    DETAIL-group USE BEFORE REPORTING), or None when it has none."""
     from lucille.mock.analysis._program_walk import _fd_records
 
     files = _select_files(program)
+    group_types = _report_group_types(program)
     by_file: dict[str, str] = {}
     by_mode: dict[str, str] = {}
+    by_report_group: dict[str, str] = {}
     for section, statement in _use_statements(program):
-        if (statement.use_type or "").upper() not in _EXCEPTION_KINDS:
-            continue
-        for name in statement.file_names:
-            word = str(name).upper()
-            if word in MODE_CODES:
-                by_mode.setdefault(word, section)
-            else:
-                by_file.setdefault(word, section)
-    if not by_file and not by_mode:
+        kind = (statement.use_type or "").upper()
+        if kind in _EXCEPTION_KINDS:
+            for name in statement.file_names:
+                word = str(name).upper()
+                if word in MODE_CODES:
+                    by_mode.setdefault(word, section)
+                else:
+                    by_file.setdefault(word, section)
+        elif kind == "REPORTING":
+            for group in getattr(statement, "report_groups", ()):
+                word = str(group).upper()
+                if _is_detail_report_group(word, group_types):
+                    by_report_group.setdefault(word, section)
+    if not by_file and not by_mode and not by_report_group:
         return None
     return UseProcedures(
         by_file=by_file,
@@ -161,40 +219,82 @@ def use_procedures(program: Any) -> UseProcedures | None:
         record_files=dict(_fd_records(program)),
         files=tuple(files),
         declarative_names=frozenset(declarative_paragraphs(program)),
+        by_report_group=by_report_group,
     )
+
+
+def _check_reporting_use(
+    program: Any,
+    section: str,
+    statement: Any,
+    line: Any,
+    group_types: dict[str, str],
+) -> str | None:
+    groups = [str(g).upper() for g in getattr(statement, "report_groups", ())]
+    if not groups:
+        return (
+            f"section '{section}' (line {line}) is a USE BEFORE REPORTING "
+            f"procedure naming no report group the parser could read"
+        )
+    non_detail = [g for g in groups if not _is_detail_report_group(g, group_types)]
+    if non_detail:
+        return (
+            f"section '{section}' (line {line}) is a USE BEFORE REPORTING "
+            f"procedure on non-DETAIL group '{non_detail[0]}'; Report Writer "
+            f"GENERATE is mocked whole, so control-break/heading/footing "
+            f"procedures would never run"
+        )
+    if _section_has_suppress(program, section):
+        return (
+            f"section '{section}' (line {line}) is a USE BEFORE REPORTING "
+            f"procedure containing SUPPRESS; Report Writer GENERATE is mocked "
+            f"whole, so SUPPRESS cannot skip presentation"
+        )
+    return None
+
+
+def _check_exception_use(
+    section: str, statement: Any, line: Any, files: set[str]
+) -> str | None:
+    names = [str(name).upper() for name in statement.file_names]
+    if not names:
+        return (
+            f"section '{section}' (line {line}): the USE AFTER "
+            f"EXCEPTION procedure names no file or open mode the "
+            f"parser could read"
+        )
+    unknown = [n for n in names if n not in MODE_CODES and n not in files]
+    if unknown:
+        return (
+            f"section '{section}' (line {line}): the USE AFTER "
+            f"EXCEPTION procedure names '{unknown[0]}', which is no "
+            f"file of a SELECT"
+        )
+    return None
 
 
 def unsupported_use(program: Any) -> str | None:
     """Why the program's DECLARATIVES cannot run under mocks, or None.
 
-    A USE BEFORE REPORTING runs before a Report Writer group is presented,
-    and GENERATE is mocked whole; a USE AFTER with no file or mode could
-    not be placed. Both stay refused (UNSUPPORTED_DECLARATIVES)."""
+    A USE BEFORE REPORTING on a non-DETAIL group (heading/footing/control
+    break) or containing SUPPRESS, and a USE AFTER with no file or mode,
+    stay refused (UNSUPPORTED_DECLARATIVES). DETAIL-group USE BEFORE
+    REPORTING without SUPPRESS runs before each mocked GENERATE."""
     files = set(_select_files(program))
+    group_types = _report_group_types(program)
     for section, statement in _use_statements(program):
         kind = (statement.use_type or "").upper()
         line = getattr(getattr(statement, "location", None), "line", None)
         if kind == "REPORTING":
-            return (
-                f"section '{section}' (line {line}) is a USE BEFORE REPORTING "
-                f"procedure; Report Writer GENERATE is mocked whole, so it "
-                f"would never run"
+            problem = _check_reporting_use(
+                program, section, statement, line, group_types
             )
-        if kind in _EXCEPTION_KINDS:
-            names = [str(name).upper() for name in statement.file_names]
-            if not names:
-                return (
-                    f"section '{section}' (line {line}): the USE AFTER "
-                    f"EXCEPTION procedure names no file or open mode the "
-                    f"parser could read"
-                )
-            unknown = [n for n in names if n not in MODE_CODES and n not in files]
-            if unknown:
-                return (
-                    f"section '{section}' (line {line}): the USE AFTER "
-                    f"EXCEPTION procedure names '{unknown[0]}', which is no "
-                    f"file of a SELECT"
-                )
+            if problem is not None:
+                return problem
+        elif kind in _EXCEPTION_KINDS:
+            problem = _check_exception_use(section, statement, line, files)
+            if problem is not None:
+                return problem
         elif kind != "DEBUGGING":
             return (
                 f"section '{section}' (line {line}) holds a USE statement of "

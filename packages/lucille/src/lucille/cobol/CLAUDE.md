@@ -87,7 +87,7 @@ COBOL source (.cbl/.cob)
 | `src/lucille/cobol/models/` | `CobolProgram` and every AST node | `.okf/cobol/ast-models.md` |
 | `src/lucille/cobol/dialects/` | IBM Enterprise dialect, EXEC SQL/CICS/IMS, LE and intrinsic signatures | `.okf/cobol/dialects.md` |
 | `src/lucille/cobol/layout/` | record layout: field specs, byte offsets, `ProgramLayoutIndex`, copybook record parsing (read by analysis and generators) | `.okf/cobol/generators/record-data.md` |
-| `src/lucille/cobol/analysis/` | <!-- okf:gen analysis-module-count -->49<!-- /okf:gen --> analyzer modules plus `program_flow/` | `.okf/cobol/analysis.md` |
+| `src/lucille/cobol/analysis/` | <!-- okf:gen analysis-module-count -->50<!-- /okf:gen --> analyzer modules plus `program_flow/` | `.okf/cobol/analysis.md` |
 | `src/lucille/cobol/generators/` | flowcharts, copybook data and record images, decode/compare, `gen-fixtures` bundles and scenarios | `.okf/cobol/generators.md` |
 | `src/lucille/cobol/batch.py`, `portfolio.py`, `_facts_cache.py` | parallel parsing, multi-file analysis with per-file fault isolation, the on-disk cache | `.okf/cobol/batch.md` |
 | `src/lucille/cobol/jcl/` | JCL jobs, steps, DD bindings (through `lucille.jcl`) | `.okf/cobol/jcl.md` |

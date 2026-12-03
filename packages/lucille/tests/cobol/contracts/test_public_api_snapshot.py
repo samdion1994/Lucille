@@ -148,6 +148,7 @@ API = [
     "load_project_config",
     "looks_fixed_format",
     "main",
+    "mask_rows",
     "may_start",
     "normalize_ddname",
     "normalize_fixed_format",

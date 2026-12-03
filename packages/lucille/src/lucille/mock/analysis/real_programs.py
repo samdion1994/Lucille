@@ -180,7 +180,7 @@ def prepare_real_program(
         normalize_fixed_format,
         strip_compiler_directives,
     )
-    from lucille.mock.analysis.cics_resp import expand_dfhresp
+    from lucille.mock.analysis.cics_resp import expand_dfhresp, expand_dfhvalue
     from lucille.mock.analysis.flow_targets import normalize_flow_targets
     from lucille.mock.analysis.mock_surface import analyze, analyze_file_status_fields
     from lucille.mock.analysis.refusal import check_nested_exec, check_whole_program
@@ -229,6 +229,7 @@ def prepare_real_program(
         normalize_fixed_format(split_source_lines(strip_compiler_directives(raw)))
     )
     lines, _ = expand_dfhresp(lines)
+    lines, _ = expand_dfhvalue(lines)
     surface = analyze(result.ast)
     scope_map = collect_scope_map(result.ast, lines)
     annotate_nested_sites(surface, scope_map, lines)

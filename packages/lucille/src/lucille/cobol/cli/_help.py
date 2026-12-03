@@ -51,6 +51,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("move-type-check", "MOVE category compatibility"),
             ("linkage-check", "LINKAGE items vs CALL / ENTRY USING"),
             ("sql-cics-check", "embedded SQL and CICS pitfalls"),
+            ("pii", "classify PII / sensitive fields and flag unmasked outputs"),
             ("dclgen-check", "SQL host variables vs DCLGEN columns"),
             ("analyze", "dynamic CALL targets"),
             ("language-env", "intrinsic functions and LE service calls"),
@@ -97,6 +98,14 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("gen-data", "synthetic CSV rows from a copybook layout"),
             ("decode", "decode a record image / EBCDIC file via a copybook"),
             ("compare", "compare two record files field by field"),
+            (
+                "convert",
+                "convert record data bidirectionally (record <-> csv/json/jsonl)",
+            ),
+            (
+                "gen-schema",
+                "emit JSON Schema, Avro, Protobuf, SQL DDL, or Python/Java codecs",
+            ),
             ("gen-fixtures", "boundary mocks and asserts for a program"),
         ),
     ),

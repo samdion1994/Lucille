@@ -190,13 +190,12 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
     # these constructs at all.
     "UNSUPPORTED_DECLARATIVES": (
         "The program's DECLARATIVES hold a USE procedure lu mock cannot "
-        "run under mocks: USE BEFORE REPORTING (Report Writer GENERATE is "
-        "mocked whole, so it would never run), or a USE AFTER EXCEPTION "
-        "naming no file or open mode it can place. USE AFTER EXCEPTION/ERROR "
-        "procedures on files or open modes are supported: a mocked file "
-        "statement whose outcome is an exception PERFORMs the one that "
-        "applies, and USE FOR DEBUGGING procedures stay off, as in a "
-        "production run."
+        "run under mocks: USE BEFORE REPORTING on a non-DETAIL report group "
+        "(heading/footing/control break) or containing SUPPRESS, or a USE "
+        "AFTER EXCEPTION naming no file or open mode it can place. USE AFTER "
+        "EXCEPTION/ERROR procedures on files or open modes, DETAIL-group USE "
+        "BEFORE REPORTING procedures without SUPPRESS, and USE FOR DEBUGGING "
+        "procedures (kept off, as in production) are supported."
     ),
     "UNSUPPORTED_ALTER": (
         "The program ALTERs a paragraph lu mock cannot restore between "
@@ -220,13 +219,13 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "program, with a CALL to a contained program mocked like any CALL."
     ),
     "UNSUPPORTED_CICS_MACRO": (
-        "A DFHVALUE(...) macro call, or a DFHRESP(...) call lu mock "
-        "could not expand, sits in ordinary COBOL (outside any EXEC block). "
-        "DFHRESP(<condition>) on one line is expanded to its EIBRESP number "
-        "automatically; what refuses is DFHVALUE (no built-in CVDA table), "
-        "a condition name not in the table, or a call split across lines. "
-        "Putting the call on one line, or replacing DFHVALUE(X) with its "
-        "numeric CVDA value, is usually the fix."
+        "A DFHRESP(...) or DFHVALUE(...) call lu mock could not expand sits "
+        "in ordinary COBOL (outside any EXEC block). Single-line "
+        "DFHRESP(<condition>) and DFHVALUE(<CVDA>) calls in the IBM CICS TS "
+        "tables are expanded automatically; what refuses is an unknown "
+        "condition/CVDA name or a call split across lines. Putting the call "
+        "on one line, or replacing it with its numeric value, is usually the "
+        "fix."
     ),
     "UNSUPPORTED_CICS_DFHCOMMAREA": (
         "DFHCOMMAREA is referenced in the program's text but has no "

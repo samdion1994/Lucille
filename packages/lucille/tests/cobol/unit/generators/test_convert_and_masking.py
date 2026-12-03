@@ -1,0 +1,511 @@
+"""Tests for bidirectional `lu cobol convert`, `--mask`, and `decode --redact`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from lucille.cli import main as lu_main
+from lucille.cobol.generators.data.convert import (
+    ConvertFormat,
+    convert_bytes,
+    infer_format,
+)
+from lucille.cobol.generators.data.decoding import RecordDecoder
+from lucille.cobol.generators.data.encoding import Charset, EncodingOptions
+
+PII_CPY = """\
+       01  CUST-REC.
+           05  CUST-ID             PIC 9(6).
+           05  CUST-NAME           PIC X(16).
+           05  CUST-SSN            PIC X(11).
+           05  CUST-EMAIL          PIC X(24).
+           05  CUST-DOB            PIC 9(8).
+           05  CUST-BALANCE        PIC S9(7)V99 COMP-3.
+"""
+
+
+def test_infer_format_from_extensions() -> None:
+    assert infer_format("a.csv") is ConvertFormat.CSV
+    assert infer_format("a.json") is ConvertFormat.JSON
+    assert infer_format("a.jsonl") is ConvertFormat.JSONL
+    assert infer_format("a.dat") is ConvertFormat.RECORD
+    assert infer_format("a.unknown") is None
+
+
+def test_bidirectional_convert_csv_to_ebcdic_to_jsonl_with_mask(tmp_path: Path) -> None:
+    cpy = tmp_path / "CUST.cpy"
+    cpy.write_text(PII_CPY, encoding="utf-8")
+    csv_in = tmp_path / "in.csv"
+    csv_in.write_text(
+        "CUST-ID,CUST-NAME,CUST-SSN,CUST-EMAIL,CUST-DOB,CUST-BALANCE\n"
+        "000042,ALICE SMITH,123-45-6789,alice@example.com,19850704,1250.75\n"
+        "000043,BOB JONES,987-65-4321,bob@example.com,19901231,-50.25\n",
+        encoding="utf-8",
+    )
+    ebcdic_out = tmp_path / "out.dat"
+    report_out = tmp_path / "report.json"
+
+    rc = lu_main(
+        [
+            "cobol",
+            "convert",
+            str(csv_in),
+            "--copybook",
+            str(cpy),
+            "--charset",
+            "ebcdic",
+            "-o",
+            str(ebcdic_out),
+            "--report",
+            str(report_out),
+            "--strict",
+        ]
+    )
+    assert rc == 0
+    rep = json.loads(report_out.read_text(encoding="utf-8"))
+    assert rep["records_read"] == 2
+    assert rep["records_written"] == 2
+    assert rep["error_count"] == 0
+
+    # Round-trip back from EBCDIC binary to masked JSONL
+    jsonl_out = tmp_path / "masked.jsonl"
+    rc2 = lu_main(
+        [
+            "cobol",
+            "convert",
+            str(ebcdic_out),
+            "--copybook",
+            str(cpy),
+            "--charset",
+            "ebcdic",
+            "--mask",
+            "-o",
+            str(jsonl_out),
+        ]
+    )
+    assert rc2 == 0
+    rows = [json.loads(ln) for ln in jsonl_out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2
+    assert rows[0]["CUST-ID"] == "42"
+    assert rows[0]["CUST-BALANCE"] == "1250.75"
+    assert rows[0]["CUST-SSN"] == "XXX-XX-XXXX"
+    assert rows[0]["CUST-NAME"] == "REDACTED"
+    assert rows[0]["CUST-DOB"] == "19000101"
+    assert "alice@" not in rows[0]["CUST-EMAIL"]
+    assert rows[1]["CUST-BALANCE"] == "-50.25"
+
+
+def test_convert_record_to_json_and_back() -> None:
+    decoder = RecordDecoder.from_copybook_source(
+        PII_CPY, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    src_json = json.dumps(
+        [
+            {
+                "CUST-ID": "100",
+                "CUST-NAME": "CAROL",
+                "CUST-SSN": "111-22-3333",
+                "CUST-EMAIL": "carol@test.org",
+                "CUST-DOB": "19770101",
+                "CUST-BALANCE": "99.95",
+            }
+        ]
+    ).encode("utf-8")
+    rec_bytes, rep1 = convert_bytes(
+        decoder,
+        src_json,
+        source_format=ConvertFormat.JSON,
+        target_format=ConvertFormat.RECORD,
+        mask_pii=True,
+    )
+    assert rep1.ok
+    assert "CUST-SSN" in rep1.masked_fields
+
+    json_bytes, rep2 = convert_bytes(
+        decoder,
+        rec_bytes,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.JSON,
+    )
+    assert rep2.ok
+    parsed = json.loads(json_bytes.decode("utf-8"))
+    assert parsed[0]["CUST-SSN"] == "XXX-XX-XXXX"
+    assert parsed[0]["CUST-BALANCE"] == "99.95"
+
+
+def test_gen_data_mask_and_decode_redact_cli(tmp_path: Path) -> None:
+    cpy = tmp_path / "CUST.cpy"
+    cpy.write_text(PII_CPY, encoding="utf-8")
+    masked_csv = tmp_path / "masked.csv"
+    rc = lu_main(
+        [
+            "cobol",
+            "generate",
+            "data",
+            str(cpy),
+            "--rows",
+            "2",
+            "--seed",
+            "5",
+            "--mask",
+            "-o",
+            str(masked_csv),
+        ]
+    )
+    assert rc == 0
+    text = masked_csv.read_text(encoding="utf-8")
+    assert "XXX-XX-XXXX" in text
+    assert "REDACTED" in text
+
+    rec_bin = tmp_path / "raw.bin"
+    rc2 = lu_main(
+        [
+            "cobol",
+            "generate",
+            "data",
+            str(cpy),
+            "--rows",
+            "1",
+            "--seed",
+            "5",
+            "--format",
+            "record",
+            "-o",
+            str(rec_bin),
+        ]
+    )
+    assert rc2 == 0
+    redacted_json = tmp_path / "redacted.json"
+    rc3 = lu_main(
+        [
+            "cobol",
+            "generate",
+            "decode",
+            str(rec_bin),
+            "--copybook",
+            str(cpy),
+            "--format",
+            "json",
+            "--redact",
+            "-o",
+            str(redacted_json),
+        ]
+    )
+    assert rc3 == 0
+    decoded = json.loads(redacted_json.read_text(encoding="utf-8"))
+    by_field = {f["name"]: f for f in decoded["records"][0]["fields"]}
+    assert by_field["CUST-SSN"]["value"] == "XXX-XX-XXXX"
+    assert by_field["CUST-SSN"]["hex"] == " ".join(["00"] * 11)
+
+
+def test_convert_jsonl_csv_errors_and_strict_cli(tmp_path: Path) -> None:
+    import pytest
+
+    from lucille.cobol.generators.data.convert import ConversionError, infer_format
+    from lucille.cobol.generators.data.encoding import RecordFormat
+
+    assert infer_format("data.csv") is ConvertFormat.CSV
+    assert infer_format("data.jsonl") is ConvertFormat.JSONL
+    assert infer_format("data.dat") is ConvertFormat.RECORD
+    assert infer_format("data.unknown") is None
+
+    decoder = RecordDecoder.from_copybook_source(
+        PII_CPY, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    jsonl_in = (
+        b'\n{"CUST-ID":"1","CUST-NAME":"ALICE","CUST-SSN":"123-45-6789",'
+        b'"CUST-EMAIL":"a@b.co","CUST-DOB":"19900101","CUST-BALANCE":"12.34"}\n'
+        b'{"cust-id":"2","CUST-NAME":"BOB"}\n'
+    )
+    rec_bytes, rep_enc = convert_bytes(
+        decoder,
+        jsonl_in,
+        source_format=ConvertFormat.JSONL,
+        target_format=ConvertFormat.RECORD,
+        out_opts=EncodingOptions(
+            charset=Charset.EBCDIC,
+            record_format=RecordFormat.FIXED,
+            record_separator=b"\n",
+        ),
+    )
+    assert rep_enc.ok and rep_enc.records_written == 2
+    assert rep_enc.to_dict()["error_count"] == 0
+
+    csv_out, rep_csv = convert_bytes(
+        decoder,
+        rec_bytes,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.CSV,
+        in_opts=EncodingOptions(
+            charset=Charset.EBCDIC,
+            record_format=RecordFormat.FIXED,
+            record_separator=b"\n",
+        ),
+    )
+    assert rep_csv.ok and b"CUST-ID" in csv_out
+
+    # Wrapped JSON {"records": [...]} and empty CSV
+    wrapped = json.dumps(
+        {"records": [{"CUST-ID": "9", "CUST-BALANCE": "1.00"}]}
+    ).encode("utf-8")
+    out_j, rep_j = convert_bytes(
+        decoder,
+        wrapped,
+        source_format=ConvertFormat.JSON,
+        target_format=ConvertFormat.JSON,
+    )
+    assert rep_j.ok and json.loads(out_j.decode("utf-8"))[0]["CUST-ID"] == "9"
+
+    empty_out, empty_rep = convert_bytes(
+        decoder, b"", source_format=ConvertFormat.CSV, target_format=ConvertFormat.JSONL
+    )
+    assert empty_out == b"" and empty_rep.records_read == 0
+
+    # Invalid JSON / JSONL shapes raise ConversionError
+    with pytest.raises(ConversionError):
+        convert_bytes(
+            decoder,
+            b"{bad",
+            source_format=ConvertFormat.JSON,
+            target_format=ConvertFormat.CSV,
+        )
+    with pytest.raises(ConversionError):
+        convert_bytes(
+            decoder,
+            b"123",
+            source_format=ConvertFormat.JSON,
+            target_format=ConvertFormat.CSV,
+        )
+    with pytest.raises(ConversionError):
+        convert_bytes(
+            decoder,
+            b"[1]",
+            source_format=ConvertFormat.JSON,
+            target_format=ConvertFormat.CSV,
+        )
+    with pytest.raises(ConversionError):
+        convert_bytes(
+            decoder,
+            b"{bad\n",
+            source_format=ConvertFormat.JSONL,
+            target_format=ConvertFormat.CSV,
+        )
+    with pytest.raises(ConversionError):
+        convert_bytes(
+            decoder,
+            b"42\n",
+            source_format=ConvertFormat.JSONL,
+            target_format=ConvertFormat.CSV,
+        )
+
+    # Encode error & decode error are captured in ConversionReport.errors
+    bad_json = json.dumps([{"CUST-ID": "1", "CUST-BALANCE": "9" * 1005}]).encode(
+        "utf-8"
+    )
+    _, err_rep = convert_bytes(
+        decoder,
+        bad_json,
+        source_format=ConvertFormat.JSON,
+        target_format=ConvertFormat.RECORD,
+    )
+    assert not err_rep.ok and len(err_rep.errors) == 1
+    assert err_rep.to_dict()["errors"][0]["field"] == "(record)"
+
+    # Corrupted packed bytes produce decode FieldConversionError + trailing bytes
+    _, dec_err = convert_bytes(
+        decoder,
+        b"X" * 73,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.JSON,
+    )
+    assert not dec_err.ok and dec_err.trailing_bytes == 3 and dec_err.errors
+
+    # CLI --strict exits 1 on error and writes --report
+    cpy = tmp_path / "CUST.cpy"
+    cpy.write_text(PII_CPY, encoding="utf-8")
+    bad_dat = tmp_path / "bad.dat"
+    bad_dat.write_bytes(b"X" * 73)
+    rep_file = tmp_path / "report.json"
+    out_file = tmp_path / "out.json"
+    rc = lu_main(
+        [
+            "cobol",
+            "convert",
+            str(bad_dat),
+            "--copybook",
+            str(cpy),
+            "--to",
+            "json",
+            "--strict",
+            "--report",
+            str(rep_file),
+            "-o",
+            str(out_file),
+        ]
+    )
+    assert rc == 1
+    assert json.loads(rep_file.read_text(encoding="utf-8"))["trailing_bytes"] == 3
+
+
+def test_masking_all_categories_and_storage_shapes() -> None:
+    from lucille.cobol.analysis.pii import PiiCategory
+    from lucille.cobol.generators.data.masking import (
+        mask_record_dicts,
+        mask_rows,
+        mask_value,
+        redact_decode_result,
+    )
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    def _spec(
+        name: str,
+        cat: FieldCategory,
+        size: int,
+        *,
+        int_digits: int = 0,
+        dec_digits: int = 0,
+        is_filler: bool = False,
+    ) -> FieldSpec:
+        return FieldSpec(
+            name=name,
+            path=("REC", name),
+            column=name,
+            level=5,
+            picture=None,
+            usage="DISPLAY",
+            category=cat,
+            size=size,
+            integer_digits=int_digits,
+            decimal_digits=dec_digits,
+            is_signed=False,
+            is_filler=is_filler,
+        )
+
+    assert (
+        mask_value(
+            _spec("WS-CARD-NUM", FieldCategory.ALPHANUMERIC, 16),
+            "4111111111111234",
+            PiiCategory.PAYMENT_CARD,
+        )
+        == "************0000"
+    )
+    assert (
+        mask_value(
+            _spec("WS-PHONE", FieldCategory.ALPHANUMERIC, 12),
+            "555-123-4567",
+            PiiCategory.PHONE,
+        )
+        == "555-000-0000"
+    )
+    assert (
+        mask_value(
+            _spec("WS-PHONE-S", FieldCategory.ALPHANUMERIC, 7),
+            "1234567",
+            PiiCategory.PHONE,
+        )
+        == "0000000"
+    )
+    assert (
+        mask_value(
+            _spec("WS-DOB-TXT", FieldCategory.ALPHANUMERIC, 10),
+            "1980-05-05",
+            PiiCategory.DOB,
+        )
+        == "1900-01-01"
+    )
+    assert (
+        mask_value(
+            _spec("WS-DOB-6", FieldCategory.NUMERIC, 6, int_digits=6),
+            "800505",
+            PiiCategory.DOB,
+        )
+        == "000101"
+    )
+    assert (
+        mask_value(
+            _spec("WS-SAL", FieldCategory.NUMERIC, 7, int_digits=5, dec_digits=2),
+            "50000.00",
+            PiiCategory.SALARY,
+        )
+        == "0.00"
+    )
+    assert (
+        mask_value(
+            _spec("WS-SAL-INT", FieldCategory.NUMERIC, 6, int_digits=6),
+            "50000",
+            PiiCategory.SALARY,
+        )
+        == "000000"
+    )
+    assert (
+        mask_value(
+            _spec("WS-SAL-ZERO", FieldCategory.NUMERIC, 0), "0", PiiCategory.SALARY
+        )
+        == "0"
+    )
+    assert (
+        mask_value(
+            _spec("WS-SAL-FLT", FieldCategory.FLOAT, 8), "123.45", PiiCategory.SALARY
+        )
+        == "0.0"
+    )
+    assert (
+        mask_value(
+            _spec(
+                "WS-SAL-ED", FieldCategory.NUMERIC_EDITED, 8, int_digits=5, dec_digits=2
+            ),
+            "1,234.56",
+            PiiCategory.SALARY,
+        )
+        == "0.00"
+    )
+    assert (
+        mask_value(
+            _spec("WS-NAME-A", FieldCategory.ALPHABETIC, 10),
+            "JOHN",
+            PiiCategory.PERSON_NAME,
+        )
+        == "REDACTED"
+    )
+    assert (
+        mask_value(
+            _spec("WS-SHORT", FieldCategory.ALPHANUMERIC, 4),
+            "ABCD",
+            PiiCategory.PERSON_NAME,
+        )
+        == "XXXX"
+    )
+    assert (
+        mask_value(
+            _spec("WS-EMPTY", FieldCategory.ALPHANUMERIC, 0),
+            "X",
+            PiiCategory.PERSON_NAME,
+        )
+        == ""
+    )
+    assert (
+        mask_value(
+            _spec("WS-BLANK", FieldCategory.ALPHANUMERIC, 10),
+            "",
+            PiiCategory.PERSON_NAME,
+        )
+        == ""
+    )
+
+    # No-PII early returns & skip_columns / filler
+    plain = [
+        _spec("FILLER", FieldCategory.ALPHANUMERIC, 3, is_filler=True),
+        _spec("WS-AMT", FieldCategory.NUMERIC, 5, int_digits=5),
+    ]
+    rows_out, m1 = mask_rows(plain, [["", "10"]])
+    assert rows_out == [["", "10"]] and m1 == {}
+    dicts_out, m2 = mask_record_dicts(plain, [{"WS-AMT": "10"}])
+    assert dicts_out == [{"WS-AMT": "10"}] and m2 == {}
+    assert redact_decode_result(object(), plain) == {}
+
+    ssn_spec = [_spec("CUST-SSN", FieldCategory.ALPHANUMERIC, 11)]
+    dicts_skip, m3 = mask_record_dicts(
+        ssn_spec, [{"CUST-SSN": "123-45-6789"}], skip_columns={"CUST-SSN"}
+    )
+    assert dicts_skip == [{"CUST-SSN": "123-45-6789"}] and m3 == {}

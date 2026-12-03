@@ -777,11 +777,16 @@ def _with_use_procedures(
     INPUT A OUTPUT B`, `CLOSE A B`) checks each file's own FILE STATUS
     field after the dispatch instead: one outcome cannot speak for both."""
     uses = surface.use_procedures
-    if (
-        uses is None
-        or site.category not in _USE_CATEGORIES
-        or site.paragraph_name in uses.declarative_names
-    ):
+    if uses is None or site.paragraph_name in uses.declarative_names:
+        return lifted, [], []
+    if site.category is MockCategory.GENERATE:
+        before = [
+            f"           {line}"
+            for key in site.keys
+            for line in uses.reporting_perform_lines(key)
+        ]
+        return lifted, before, []
+    if site.category not in _USE_CATEGORIES:
         return lifted, [], []
     files = list(dict.fromkeys(uses.file_of(key) for key in site.keys))
     modes = site.open_modes or {}

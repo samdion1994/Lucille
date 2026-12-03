@@ -58,7 +58,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.core.lines import split_source_lines
-from lucille.mock.analysis.cics_resp import expand_dfhresp_text
+from lucille.mock.analysis.cics_resp import (
+    expand_dfhresp_text,
+    expand_dfhvalue_text,
+)
 from lucille.mock.model import (
     CAPTURE_CATEGORIES,
     FILE_STATUS_CATEGORIES,
@@ -1414,6 +1417,14 @@ class _CutParser:
                 f"CICS response condition lu mock knows -- use a "
                 f"condition name from the EIBRESP table (NORMAL, "
                 f"NOTFND, ENDFILE, ...) or the numeric RESP value"
+            )
+        line, unknown_value = expand_dfhvalue_text(line)
+        if unknown_value:
+            raise CutParseError(
+                f"line {line_no}: DFHVALUE({unknown_value[0]}) is not a "
+                f"CICS CVDA name lu mock knows -- use a CVDA name from "
+                f"the IBM CICS TS table (ENABLED, OPEN, CHAR, ...) or "
+                f"the numeric CVDA value"
             )
         code = _strip_inline_comment(line)
         in_mock = self.in_mock

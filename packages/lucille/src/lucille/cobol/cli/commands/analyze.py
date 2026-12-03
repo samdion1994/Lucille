@@ -994,6 +994,13 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         profiling=True,
         examples="  lu cobol lint --rule sql-cics-check program.cbl",
     ),
+    "pii": AnalyzerCommand(
+        help="Classify PII / sensitive data items and flag unmasked DISPLAY, "
+        "WRITE/REWRITE, and EXEC CICS output exposures",
+        analyzer=("pii", "PiiAnalyzer", "analyze"),
+        profiling=True,
+        examples="  lu cobol analyze pii program.cbl",
+    ),
 }
 
 

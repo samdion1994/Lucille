@@ -38,7 +38,8 @@ lint output with no change here.
 
 **Rule ids are the analyzer subcommand names** (`dead-code`,
 `unused-variables`, `move-type-check`, `io-sequence`, `linkage-check`,
-`recursion-check`, `complexity`, `dclgen-check`, `sql-cics-check`; the `RULES`
+`recursion-check`, `complexity`, `dclgen-check`, `sql-cics-check`,
+`pii-exposure`; the `RULES`
 tuple, in that order, followed by the seven bug-pattern rules of
 [Bug-pattern rules](#bug-pattern-rules), the ten of
 [Compiler-check rules](#compiler-check-rules) and the eight of [Code-pattern
@@ -46,7 +47,7 @@ rules](#code-pattern-rules), which have no subcommand) rather
 than a second private
 vocabulary, so
 `lint --rule dead-code` and `lu cobol analyze unused --inside` are visibly the same
-analyzer. One more id appears in output but not in `RULES`: `parse`, the
+analyzer. `pii-exposure` wraps `PiiAnalyzer` (`analysis/pii.py`, CLI `lu cobol analyze pii`), which classifies DATA DIVISION fields into 11 PII/sensitive categories (`PiiCategory`) via name-token heuristics plus PICTURE/size shape checks (excluding flag/count/status suffixes) and flags unmasked `DISPLAY`, `WRITE`/`REWRITE`, and `EXEC CICS SEND`/`WRITEQ`/`WRITE`/`REWRITE` outputs. One more id appears in output but not in `RULES`: `parse`, the
 error-severity findings `add_parse_errors()` makes from `ParseResult.errors`
 (the `lint` CLI adds them; see cli.md, #249). The `sql-cics-check` caveat on a
 unit with no PROCEDURE DIVISION says exactly that, instead of counting the
