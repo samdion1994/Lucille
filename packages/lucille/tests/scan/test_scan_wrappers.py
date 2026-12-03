@@ -182,3 +182,19 @@ def test_ims_dli_command_reports_a_bad_table(
     code = main(["cobol", "analyze", "ims-dli", str(root / "src" / "ORDPGM.cbl")])
     assert code == 2
     assert "[wrappers.DBIO]" in capsys.readouterr().err
+
+
+def test_ims_dli_command_keeps_to_the_program_s_own_config(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.cli import main
+
+    root = _repo(tmp_path, "[cobol.project]\n")  # a config, no wrappers
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "lucille.toml").write_text(TOML, encoding="utf-8")
+    monkeypatch.chdir(other)
+    assert main(["cobol", "analyze", "ims-dli", str(root / "src" / "ORDPGM.cbl")]) == 0
+    assert json.loads(capsys.readouterr().out)["dli_calls"] == []

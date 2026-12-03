@@ -254,8 +254,8 @@ fixed `function` / `segments` (the fixed segments are also the call's
 counts when a possible value of the variable (`possible_values`, else its
 VALUE and MOVEs) is a wrapper. `report().is_ims_program` is true for a
 program that only calls a wrapper. `lu cobol analyze ims-dli` passes the
-wrappers of the config nearest the program file, else nearest the current
-directory.
+wrappers of the config nearest the program file; the config nearest the
+current directory is read only when the program has no config above it.
 
 **Function code.** A function-code variable resolves to every value its VALUE
 clause and MOVEs give it (propagated through `MOVE var TO var` as a fixpoint,

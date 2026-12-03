@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from lucille.core.config import ConfigError
+from lucille.core.config import ConfigError, find_config
 from lucille.core.wrappers import Wrapper, load_wrappers
 
 from ...parser import parse_cobol
@@ -406,12 +406,16 @@ def _cmd_language_env(args: argparse.Namespace) -> None:
 
 
 def _declared_wrappers(args: argparse.Namespace) -> dict[str, Wrapper]:
-    """The wrapper programs of the config nearest the program file, then
-    nearest the current directory (``[wrappers]`` in ``lucille.toml``)."""
+    """The wrapper programs of the config nearest the program file
+    (``[wrappers]`` in ``lucille.toml``); the config nearest the current
+    directory is read only when the program has none above it, never
+    because the program's own config declares no wrapper."""
     file = getattr(args, "file", None)
     try:
-        found = load_wrappers(Path(file).resolve().parent) if file else {}
-        return found or load_wrappers()
+        near = Path(file).resolve().parent if file else None
+        if near is not None and find_config(near) is not None:
+            return load_wrappers(near)
+        return load_wrappers()
     except ConfigError as exc:
         _fail(str(exc))
 
