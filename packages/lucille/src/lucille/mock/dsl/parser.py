@@ -149,6 +149,10 @@ _USE_REAL_SQL_RE = re.compile(
     r"""(?:\s+SEED\s+(?P<q2>["'])(?P<seed>[^"']*)(?P=q2))?$""",
     re.IGNORECASE,
 )
+_USE_PROFILE_RE = re.compile(
+    r"""^USE\s+PROFILE\s+(?P<q>["'])(?P<name>[^"']*)(?P=q)$""",
+    re.IGNORECASE,
+)
 _FILE_CHECK_RE = re.compile(
     rf"""^(?P<verb>EXPECT|SAVE)\s+FILE\s+{_FILE_NAME}\s+(?P<how>MATCHES|TO)\s+"""
     r"""(?P<q>["'])(?P<path>[^"']*)(?P=q)$""",
@@ -1987,6 +1991,25 @@ class _CutParser:
                 raise CutParseError(f"line {line_no}: duplicate USE REAL SQL")
             case.real_sql = real_sql
 
+    def _use_profile(self, m: re.Match[str], line: str, line_no: int) -> None:
+        if self.suite is None:
+            raise CutParseError(f"line {line_no}: USE PROFILE before TESTSUITE")
+        if self.in_before is not None and self.in_before.startswith("AFTER"):
+            raise CutParseError(
+                f"line {line_no}: USE PROFILE not allowed inside {self.in_before}"
+            )
+        if self.case is not None and self.case.perform_target:
+            raise CutParseError(
+                f"line {line_no}: USE PROFILE after a PERFORM -- declare it "
+                "at suite level or before the first PERFORM"
+            )
+        name = m.group("name").strip()
+        if not name:
+            raise CutParseError(f"line {line_no}: empty USE PROFILE name")
+        if name not in self.suite.profiles:
+            self.suite.profiles.append(name)
+            self.suite.profile_lines.append(line_no)
+
     def _file_check(self, m: re.Match[str], line: str, line_no: int) -> None:
         verb = m.group("verb").upper()
         how = m.group("how").upper()
@@ -2252,6 +2275,7 @@ _STATEMENTS: tuple[tuple[re.Pattern[str], _StatementHandler], ...] = (
     (_USE_REAL_RE, _CutParser._use_real),
     (_USE_REAL_FILE_RE, _CutParser._use_real_file),
     (_USE_REAL_SQL_RE, _CutParser._use_real_sql),
+    (_USE_PROFILE_RE, _CutParser._use_profile),
     (_FILE_CHECK_RE, _CutParser._file_check),
     (_USE_REAL_PREFIX_RE, _CutParser._malformed_use_real),
     (_MOCK_QUOTED_RE, _CutParser._mock_quoted),

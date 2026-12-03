@@ -93,3 +93,11 @@ Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
 (`db2_sqlite.py`, `cics_session.py`, `vsam_store.py`) and `src/lucille/mock/engine/real_sql.py`,
 documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
 and [splicer.md](splicer.md).
+
+Phase 4 adds shop dialect parity (`runtime/dialect.py`), opt-in mock profiles
+(`engine/profiles.py`, `MockTestSuite.profiles`), static mock-vs-callee/DDL
+contract checks (`analysis/mock_contracts.py`, wired in `engine/checks.py`),
+fail-closed utility degradation (`--allow-degraded`), offline L4 mainframe
+oracle (`report/l4_oracle.py`), and pluggable scheduler importers
+(`jobstream/schedulers.py`).
+

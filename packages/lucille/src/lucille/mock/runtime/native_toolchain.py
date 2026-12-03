@@ -735,18 +735,25 @@ def _compile_flags(
     trace: bool,
     debug: bool,
     mainframe_signs: bool,
+    dialect: Any | None = None,
 ) -> list[str]:
     flags: list[str] = [
         *_COBC_DIALECT_FLAGS,
         *not_reserved_flags(_prepared(source_path, extra_sources)),
     ]
+    if dialect is not None:
+        for flag in dialect.cobc_flags():
+            if flag == "-farithmetic-osvs" and "-fno-arithmetic-osvs" in flags:
+                flags.remove("-fno-arithmetic-osvs")
+            if flag not in flags:
+                flags.append(flag)
     if coverage:
         flags.append("--coverage")
     if trace:
         flags.append("-ftraceall")
     if debug:
         flags.append("-g")
-    if mainframe_signs:
+    if mainframe_signs and MAINFRAME_SIGN_FLAG not in flags:
         flags.append(MAINFRAME_SIGN_FLAG)
     return flags
 
@@ -758,6 +765,7 @@ def compile_source(
     debug: bool = False,
     extra_sources: Sequence[Path] = (),
     mainframe_signs: bool = False,
+    dialect: Any | None = None,
 ) -> CompileResult:
     """Compile a free-form COBOL source file next to itself, with the same
     flags as the container compile. The compiler runs from the source's
@@ -778,6 +786,7 @@ def compile_source(
         trace=trace,
         debug=debug,
         mainframe_signs=mainframe_signs,
+        dialect=dialect,
     )
     cache_key = _cache_key_for(
         source_path, extra_sources, flags, coverage=coverage, debug=debug

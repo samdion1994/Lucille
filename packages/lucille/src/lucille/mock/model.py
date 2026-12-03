@@ -591,6 +591,10 @@ class MockTestSuite:
     """BEFORE-ALL's MOCK blocks. Besides being desugared into every test
     case (parser._apply_before_blocks), they are the mocks in force while
     the BEFORE-ALL and AFTER-ALL steps run (dispatch id SUITE_PHASE_ID)."""
+    profiles: list[str] = field(default_factory=list)
+    """Explicit opt-in profile names declared via `USE PROFILE "<name>"`."""
+    profile_lines: list[int] = field(default_factory=list)
+    """1-based .cut line of each `USE PROFILE` line, same index alignment."""
 
     @property
     def has_suite_phase(self) -> bool:

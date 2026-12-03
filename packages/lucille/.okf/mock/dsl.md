@@ -2053,3 +2053,13 @@ translatable `EXEC SQL` statements through the Phase 2/3 runtime broker to
 the same case take precedence (`MockDirective.real_sql = False` overrides
 `real_sql = True`), allowing targeted overrides of individual untranslatable
 statements while keeping the rest of the program on real SQLite.
+
+# `USE PROFILE` (2026-12-03)
+
+`USE PROFILE "<name>"` (suite-level directive before the first `TESTCASE`,
+stored on `MockTestSuite.profiles` / `profile_lines` in `model.py` and parsed
+by `dsl/parser.py`) opts a `.cut` suite into a reusable mock set defined under
+`[mock.profiles.<name>]` in `lucille.toml`. No profile is applied implicitly;
+`engine/profiles.py` expands active profiles as `BEFORE-EACH` defaults while
+preserving case-level `MOCK` overrides.
+

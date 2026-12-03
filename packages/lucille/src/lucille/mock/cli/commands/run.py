@@ -143,6 +143,16 @@ def _hint_pending_stubs(
         )
 
 
+def _print_assertion_quality(cut_text: str, suite: Any) -> None:
+    """Print intent/characterization/unlabelled counts and vacuous cases."""
+    from lucille.mock.analysis.assertion_labels import (
+        format_assertion_quality_line,
+        summarize_assertion_quality,
+    )
+
+    print(format_assertion_quality_line(summarize_assertion_quality(cut_text, suite)))
+
+
 def _per_pair_report_path(base: str, cut_path: Path, test_root: Path) -> str:
     """Insert the .cut file's path (relative to `test_root`, separators
     folded to '-') before the extension: 'report.xml' + 'ORDRPROC.cut'
@@ -1143,6 +1153,7 @@ class _SuiteRun:
                 risky=risky,
             )
         )
+        _print_assertion_quality(self.cut_text, suite)
         if risky:
             _hint_pending_stubs(self.cut_text, suite, suite_result, risky)
         if executed.stderr:
@@ -1274,6 +1285,7 @@ class _SuiteRun:
             program_file=str(self.source_path),
             pictures=pictures,
             decimal_comma=decimal_comma,
+            cut_text=self.cut_text,
         )
         # For `_cmd_run`, which merges the reruns of left-over cases into it.
         args.run_report = (

@@ -959,3 +959,14 @@ cached slots via `clear_binary_cache`.
   `read_previous`/`rewrite`/`delete`) with authentic two-character `FILE STATUS`
   codes including `"02"` (duplicate alternate key) and `"22"` (duplicate primary
   or unique AIX key), exposed to the broker via `VsamBrokerHandler`.
+
+# Shop compiler dialect parity (`runtime/dialect.py`) (2026-12-03)
+
+`DialectConfig` validates `[mock.dialect]` (`trunc`, `collating`, `signs`,
+`codepage`, `arith`), emits matching GnuCOBOL flags (`-fbinary-truncate` /
+`-fno-binary-truncate`, `-febcdic-table=default`, `-fsign=EBCDIC`,
+`-farithmetic-osvs` / `-fno-arithmetic-osvs`) wired into
+`native_toolchain.py` (`_compile_flags` / `compile_source`, folded into the
+binary cache key), and reports which `dialect_risk` codes are genuinely
+neutralized while keeping `UNNEUTRALIZABLE_RISK_CODES` active.
+

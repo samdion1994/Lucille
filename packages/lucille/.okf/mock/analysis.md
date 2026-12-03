@@ -632,3 +632,24 @@ exact normalized matching for `directive.real_sql` and gives explicit `MOCK SQL`
 precedence in `matching_directives`). Missing or escaping `FROM`/`SEED` paths
 refuse `REAL_SQL_DDL_NOT_FOUND`, `REAL_SQL_SEED_NOT_FOUND`, or
 `REAL_SQL_PATH_OUTSIDE_ROOT` (all catalogued in `_explanations.py`).
+
+# Dialect clearance, mock contracts & assertion quality (2026-12-03)
+
+* **`dialect_risk.py` (`apply_dialect_filter`, `find_dialect_risks(..., dialect=...)`)**:
+  filters risks genuinely neutralized by `[mock.dialect]` (`SIGN_OVERPUNCH`,
+  `EBCDIC_COLLATION`, `BINARY_TRUNCATION`) while keeping un-neutralizable codes
+  (`HEX_LITERAL`, `INTERMEDIATE_PRECISION`, `CLOCK_DEPENDENT`, `NUMERIC_EDITED`,
+  `INTRINSIC`) active and blocking L3.
+* **`mock_contracts.py` (`check_call_contracts`, `check_sql_contracts`)**:
+  cross-checks `MOCK CALL` directives against callee `LINKAGE SECTION`
+  signatures and `EXEC SQL` sites against DB2 DDL (`lucille.defs.api.parse_ddl`).
+  Hard contract breaks refuse fail-closed (`MOCK_CONTRACT_ARG_COUNT`,
+  `MOCK_CONTRACT_TYPE_MISMATCH`, `MOCK_CONTRACT_UNKNOWN_TABLE`,
+  `MOCK_CONTRACT_UNKNOWN_COLUMN`); softer drift warns
+  (`MOCK_CONTRACT_LENGTH_DRIFT`, `MOCK_CONTRACT_UNEXERCISED_OUTPUT`). All hard
+  codes plus `UNKNOWN_MOCK_PROFILE` / `INVALID_MOCK_PROFILE` are catalogued in
+  `refusal/_explanations.py`.
+* **`assertion_labels.py`**: `summarize_assertion_quality` and
+  `format_assertion_quality_line` report total/intent/characterization/unlabelled
+  assertion counts and vacuous (0-assertion) test cases on standard `lu mock run`.
+

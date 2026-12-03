@@ -2850,3 +2850,24 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   `BLDINDEX` validates `UNIQUEKEY` uniqueness against the base cluster's records
   (returning CC 4 on duplicate keys for a `UNIQUEKEY` AIX, CC 0 for
   `NONUNIQUEKEY`).
+
+# Phase 4 CLI, config, fail-closed utilities & schedulers (2026-12-03)
+
+* **`project/config.py`**: recognizes `[mock.dialect]` (`DialectConfig`) and
+  `[mock.profiles.<name>]` (`MockProfile`) in `lucille.toml` (documented in
+  `ai/skills/lucille-mock-setup/reference/settings.md`).
+* **`lu mock run` (`cli/commands/run.py`)**: prints the assertion-quality
+  summary line (`format_assertion_quality_line`) and embeds
+  `summary.assertionQuality` in `--json-report`.
+* **`lu mock job` & `lu mock app run` (`cli/commands/job.py`, `cli/commands/app.py`, `jobstream/runner.py`, `jobstream/app.py`)**:
+  unsupported `SORT`/utility control statements now fail closed by default
+  (`status="gap"`, `verdict="incomplete"`). Passing `--allow-degraded` opts
+  into explicit copy-through (`status="degraded"`, `trust_verdict="degraded"`,
+  populated `degraded_steps` / `degraded_jobs`).
+* **`lu mock report --mainframe-output DIR` (`cli/commands/report.py`)**:
+  passes offline z/OS JES spool and dataset dumps to `report/l4_oracle.py`.
+* **`lu mock app init --scheduler FILE [--scheduler-format auto|controlm|ca7|tws]` (`cli/commands/app.py`, `jobstream/schedulers.py`)**:
+  imports read-only batch scheduler exports (Control-M XML, CA-7, TWS/IWS, plus
+  custom parsers via `register_scheduler_importer`) into `app.order` when
+  `--order` is not given.
+

@@ -576,3 +576,11 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 `USE REAL SQL` DSL/lint/splicer integration, `runtime/cics_session.py` (BMS/CSD
 and multi-turn `CicsChainRunner`), `runtime/vsam_store.py` (KSDS + duplicate-key
 AIX), and `jobstream/idcams.py` AIX/`BLDINDEX` validation without requiring Docker.
+
+`tests/mock/unit/test_phase4_dialect_profiles_l4_schedulers.py` covers
+`[mock.dialect]` flags and `dialect_risk` clearance, `USE PROFILE` expansion
+and refusals, static CALL/SQL contract lint, assertion-quality summaries,
+fail-closed utility emulation (`--allow-degraded`), offline L4 mainframe oracle
+promotion, and pluggable scheduler importers (Control-M XML, CA-7, TWS/IWS)
+without requiring Docker.
+

@@ -95,6 +95,34 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "project root directory (or uses an absolute path). Keep DDL and "
         "seed fixtures inside the project tree."
     ),
+    # --- Explicit mock profiles & mock-vs-callee/DDL contracts (Phase 4).
+    "UNKNOWN_MOCK_PROFILE": (
+        'A suite wrote USE PROFILE "<name>", but lucille.toml defines no '
+        "[mock.profiles.<name>] table. Define the profile in lucille.toml "
+        "or fix the profile name."
+    ),
+    "INVALID_MOCK_PROFILE": (
+        "A [mock.profiles.<name>] entry points at a missing .cut file or "
+        "contains invalid MOCK syntax. Fix the profile definition in "
+        "lucille.toml."
+    ),
+    "MOCK_CONTRACT_ARG_COUNT": (
+        "A mocked CALL passes a different number of USING arguments than "
+        "the callee program declares in PROCEDURE DIVISION USING. Update "
+        "the CALL or callee interface so the mock reflects reality."
+    ),
+    "MOCK_CONTRACT_TYPE_MISMATCH": (
+        "A mocked CALL passes an argument whose type category (numeric vs. "
+        "alphanumeric) is incompatible with the callee's LINKAGE parameter."
+    ),
+    "MOCK_CONTRACT_UNKNOWN_TABLE": (
+        "An EXEC SQL statement references a table that does not exist in "
+        "the configured DB2 DDL schema."
+    ),
+    "MOCK_CONTRACT_UNKNOWN_COLUMN": (
+        "An EXEC SQL statement references a column that is not declared "
+        "on the referenced table(s) in the DB2 DDL schema."
+    ),
     "UNRESOLVED_PROBE_TARGET": (
         "A VERIFY PARAGRAPH / VERIFY SECTION in a test case that does not "
         "mock it counts how often the real paragraph or section is entered "
