@@ -41,6 +41,11 @@ and `OF`-qualified/subscripted `ROWS` + `DYNCALL` parsing via `dsl.parser.parse_
 layout-aware EBCDIC/`COMP-3` conversion, PII warnings/masking, fail-honest `REDEFINES`/decode
 refusals, key-preserving subsetting, auto mainframe-sign detection, scan-backed key-linked
 `app init` inputs, `app.toml` `view` round-trip, and clock/date empty-output diagnostics),
+`test_phase2_broker_carve_cache.py` (COBOL<->Python runtime broker wire framing, routing,
+recording/replay, live subprocess IPC + timeout, splicer broker codegen + hybrid precedence,
+route-minimized `lu mock carve` `.cut` round-trip + `FROM CSV` spilling + `CHARACTERIZATION`
+labels, compiled-binary cache LRU/eviction/`compile_source`/`clean --cache`, and
+`affected --watch`),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,

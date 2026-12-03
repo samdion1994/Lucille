@@ -16,6 +16,7 @@ from lucille.mock import __version__
 from lucille.mock.cli.commands import (
     affected,
     app,
+    carve,
     clean,
     collect,
     datasets,
@@ -74,6 +75,7 @@ commands, grouped by how often you'll reach for them:
     runner     run LegacyLens change-impact oracle jobs for the backend
     job        run a whole JCL job end to end and compare its datasets
     app        map a whole batch application (jobs, inputs, mocks) and run it end to end
+    carve      carve route-minimized .cut unit tests from a job/app trace
     datasets   write every dataset a program or JCL job reads, from its copybooks
 
 Quick start:
@@ -264,6 +266,7 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
     runner.register_runner(subparsers)
     job.register_job(subparsers)
     app.register_app(subparsers)
+    carve.register_carve(subparsers)
     datasets.register_datasets(subparsers)
     export.register_export(subparsers)
     skills.register_skills(subparsers)

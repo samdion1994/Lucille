@@ -21,3 +21,6 @@ class CompileResult:
     #: through), None when cobc never ran. 137 is SIGKILL: in the
     #: memory-capped container, the kernel's OOM killer.
     returncode: int | None = None
+    #: True when the executable came from the compiled-binary cache rather
+    #: than running cobc fresh.
+    cached: bool = False

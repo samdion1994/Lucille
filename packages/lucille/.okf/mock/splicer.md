@@ -1966,3 +1966,12 @@ When a record differs in `compare_file`, `splicer/semantic_diff.py`
 such as `COMP-3`/`COMP`, 1-based byte span, and decoded expected vs. actual values,
 padding trimmed `LINE SEQUENTIAL` records and falling back to hex on decode errors
 or to raw byte previews when no layout matches).
+
+## Broker dispatch codegen (2026-12-03)
+
+`splicer/broker_splice.py` emits fixed-format `UT-BROKER-` WORKING-STORAGE fields
+(`broker_working_storage_lines`) and PROCEDURE DIVISION request/response blocks
+(`broker_dispatch_lines`) speaking `runtime/broker.py`'s `__LUCILLE_REQ__` /
+`__LUCILLE_RES__` line protocol. `hybrid_broker_sites` partitions boundary sites
+into `(static_mocked, brokered)` so explicit static `.cut` `MOCK` directives
+always take precedence over live broker dispatch.

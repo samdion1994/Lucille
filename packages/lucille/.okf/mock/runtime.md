@@ -906,3 +906,29 @@ COBOL itself runs sandboxed.
   builds each result path through `_inside(results, ...)` as a second guard.
   Before #443 an `entry` of `../../victim` or an absolute path deleted and
   overwrote a `.json` file outside the pack, with no error on the suite.
+
+# Unified COBOL<->Python runtime broker (2026-12-03)
+
+`runtime/broker.py` provides a zero-dependency, cross-platform line-framed IPC
+bridge over piped stdin/stdout (`__LUCILLE_REQ__|<seq>|<cat>|<key>|k=v...` ->
+`__LUCILLE_RES__|<seq>|<status>|k=v...`, percent-escaping `%`, `|`, `=`, CR, LF).
+`RouterBrokerHandler` routes by `(category, key)` or `category` (returning `ERR`
+for unhandled requests), `RecordingBrokerHandler` captures every request/response
+as `RecordedEvent` JSON (`write_json` / `load_recording`), and `ReplayBrokerHandler`
+replays recorded events per `(category, key)`. `run_brokered_process` runs a child
+binary with a stderr reader thread and `kill_tree` timeout guard, forwarding
+non-broker stdout lines verbatim; `native_toolchain.run_binary(..., broker_handler=)`
+delegates to it when a handler is supplied.
+
+# Compiled-binary cache (2026-12-03)
+
+`runtime/binary_cache.py` caches host-native compiled binaries under
+`_state.binaries_cache_dir()` (`<state>/cache/binaries`, override via
+`LUCILLE_MOCK_BINARY_CACHE_DIR`, disable via `LUCILLE_MOCK_NO_CACHE=1`).
+`native_toolchain.compile_source` hashes `(schema version, platform, cobc version,
+compile flags, primary source bytes, extra source names + bytes)` via
+`compute_cache_key`, returns `CompileResult(..., cached=True)` on `lookup_binary`
+hit, and atomically populates the slot with LRU eviction (`DEFAULT_MAX_ENTRIES = 64`)
+on miss. Caching is skipped automatically for `coverage=True` (gcov `.gcno` sidecars)
+and `debug=True` (DWARF sandbox paths). `lu mock clean --cache` (or `--all`) clears
+cached slots via `clear_binary_cache`.

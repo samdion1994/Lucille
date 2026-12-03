@@ -83,7 +83,10 @@ def _cmd_clean(args: argparse.Namespace) -> int:
         return FINDINGS
     candidates = _clean_candidates(target, include_journal=args.all)
     staged = _clean_staged_aliases(target, getattr(args, "_config", None))
-    if not candidates and not staged:
+    cached_count = _clean_binary_cache(
+        bool(args.all or getattr(args, "cache", False)), args.dry_run
+    )
+    if not candidates and not staged and not cached_count:
         print("lu mock clean: nothing to remove")
         return OK
     failed = _remove_staged_aliases(staged, args.dry_run)
@@ -105,7 +108,7 @@ def _cmd_clean(args: argparse.Namespace) -> int:
             except OSError:
                 pass
     verb = "would remove" if args.dry_run else "removed"
-    summary = f"{len(candidates) + len(staged) - failed} file(s)"
+    summary = f"{len(candidates) + len(staged) + cached_count - failed} file(s)"
     if staged:
         summary += f", {len(staged)} of them folder(s) of staged copybook copies"
     print(f"lu mock clean: {verb} {summary}")
@@ -146,6 +149,25 @@ def _remove_staged_aliases(staged: list[Path], dry_run: bool) -> int:
     return failed
 
 
+def _clean_binary_cache(clear_cache: bool, dry_run: bool) -> int:
+    if not clear_cache:
+        return 0
+    from lucille.mock.runtime.binary_cache import clear_binary_cache, resolve_cache_dir
+
+    cache_dir = resolve_cache_dir()
+    if not cache_dir.is_dir():
+        return 0
+    slots = [p for p in sorted(cache_dir.iterdir()) if p.is_dir()]
+    if dry_run:
+        for slot in slots:
+            print(f"would remove {slot}")
+        return len(slots)
+    removed = clear_binary_cache(cache_dir)
+    if removed:
+        print(f"removed {removed} cached compiled binary slot(s) from {cache_dir}")
+    return removed
+
+
 def register_clean(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
@@ -168,7 +190,12 @@ def register_clean(
     clean_parser.add_argument(
         "--all",
         action="store_true",
-        help="Also remove the assistant journals",
+        help="Also remove the assistant journals and compiled-binary cache",
+    )
+    clean_parser.add_argument(
+        "--cache",
+        action="store_true",
+        help="Also clear the compiled GnuCOBOL binary cache",
     )
     clean_parser.add_argument(
         "--dry-run",

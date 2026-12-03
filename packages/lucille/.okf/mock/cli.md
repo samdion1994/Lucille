@@ -2672,6 +2672,22 @@ return code through `EXPECT RETURN-CODE TO BE 0`, and the step's log no longer
 shows a nonzero one as a failed case (`_log_with_return_code`: `[RC 4] step
 NAME`).
 
+### `lu mock carve PROGRAM [--trace FILE | --trace-dir DIR] [--boundaries FILE]` (2026-12-03)
+
+`cli/commands/carve.py` -> `jobstream/carve.py` (`carve_from_files`, `carve_suite`,
+`extract_carved_routes`, `find_step_trace`). Groups a step trace's loop passes by
+distinct paragraph route (reusing `path_report.routes`), pairs each route with
+recorded broker boundary events (`runtime/broker.py`), emits inline `ROWS` blocks
+or companion `FROM CSV` files above `--max-inline-rows` (default 10), labels every
+carved assertion with `*> CHARACTERIZATION: carved from <JOB>.<STEP> (route N, K pass(es))`,
+and emits `VERIFY PARAGRAPH <defining_para> WAS PERFORMED AT LEAST ONCE`. Supports
+`--json` output and refuses to overwrite an existing `.cut` without `--force`.
+
+Also added in Phase 2: `lu mock clean --cache` (also active under `--all`) clears
+compiled-binary cache slots via `runtime.binary_cache.clear_binary_cache`, and
+`lu mock affected --run` / `--watch [--interval SEC]` (`watch_affected`) polls
+watched COBOL/copybook/`.cut` files and re-runs affected suites on edit.
+
 ## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 
 `cli/commands/app.py` (`_cmd_app_diff`) -> `jobstream/app_diff.py`
