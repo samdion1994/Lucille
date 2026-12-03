@@ -139,6 +139,7 @@ from .input_dependence import (
     _tokens,
     _when_groups,
 )
+from .move_type_checker import DataCategory, _classify_picture
 
 #: Sections whose records are laid out byte by byte.
 _SECTIONS = frozenset({"WORKING-STORAGE", "LOCAL-STORAGE", "FILE", "LINKAGE"})
@@ -164,6 +165,52 @@ _CONST_MAX = 8
 _MAX_UNROLL = 256
 _REF_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _SUB_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*|[+-]")
+
+_DATA_CATEGORY_TO_INITIALIZE: dict[DataCategory, str] = {
+    DataCategory.ALPHABETIC: "ALPHABETIC",
+    DataCategory.ALPHANUMERIC: "ALPHANUMERIC",
+    DataCategory.ALPHANUMERIC_EDITED: "ALPHANUMERIC-EDITED",
+    DataCategory.NUMERIC: "NUMERIC",
+    DataCategory.NUMERIC_EDITED: "NUMERIC-EDITED",
+}
+
+
+def _initialize_category(item: CobolDataItem) -> str | None:
+    """COBOL ``INITIALIZE ... REPLACING`` category of elementary *item*, or
+    ``None`` when its description cannot be classified."""
+    usage = (item.usage or "").upper().replace("COMPUTATIONAL", "COMP")
+    if usage in ("COMP-1", "COMP-2"):
+        return "NUMERIC"
+    if usage == "DISPLAY-1":
+        return "DBCS"
+    pic = item.picture_clause
+    if pic is None:
+        return None
+    if pic.is_national_edited:
+        return "NATIONAL-EDITED"
+    if pic.is_national:
+        return "NATIONAL"
+    if pic.is_numeric_edited:
+        return "NUMERIC-EDITED"
+    if pic.is_alphanumeric_edited:
+        return "ALPHANUMERIC-EDITED"
+    if "G" in (pic.pattern or "").upper():
+        return "DBCS"
+    return _DATA_CATEGORY_TO_INITIALIZE.get(_classify_picture(pic))
+
+
+def _replacing_categories(stmt: InitializeStatement) -> frozenset[str] | None:
+    """Categories an ``INITIALIZE`` clears, or ``None`` when every eligible
+    category is cleared (plain ``INITIALIZE`` or ``... THEN TO DEFAULT``)."""
+    if not stmt.replacing_clauses or stmt.to_default:
+        return None
+    cats = {
+        "DBCS" if cat == "EGCS" else cat
+        for clause in stmt.replacing_clauses
+        for cat in [str(clause.get("category") or "").upper()]
+        if cat
+    }
+    return frozenset(cats)
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +648,28 @@ class _Storage:
                     mask = _repeat_mask(mask, stride, times)
         self._leaf_masks[id(f)] = mask
         return mask
+
+    def initialize_leaves(self, target: _Field) -> list[_Field]:
+        """Elementary fields in *target*'s declaration subtree that
+        ``INITIALIZE`` reaches (excluding subordinate REDEFINES items)."""
+        out: list[_Field] = []
+        stack: list[CobolDataItem] = [target.item]
+        while stack:
+            item = stack.pop()
+            children = [
+                c
+                for c in item.children
+                if isinstance(c, CobolDataItem) and c.level != 77
+            ]
+            if not children:
+                field = self.layout.fields.get(id(item))
+                if field is not None:
+                    out.append(field)
+                continue
+            for child in children:
+                if not child.redefines:
+                    stack.append(child)
+        return out
 
     def fields_of(self, root: str, bits: int, within: int) -> list[ReachedField]:
         """The items of *root* inside *within* whose bytes meet *bits*."""
@@ -1681,7 +1750,7 @@ class _Pass:
             for n, _ in operand_refs(str(clause.get("by_value") or ""))
         ]
         depends = self._depends(state, by_names) or self._ctl
-        st = self.storage
+        categories = _replacing_categories(stmt)
         for target in stmt.targets:
             spans, exact = self._spans(state, target)
             for span in spans:
@@ -1693,14 +1762,32 @@ class _Pass:
                 continue
             if not exact or len(spans) != 1 or spans[0].field is None:
                 continue
-            span = spans[0]
-            if span.root not in st.leaves:
+            self._clear_initialized(stmt, state, node, spans[0], categories)
+
+    def _clear_initialized(
+        self,
+        stmt: InitializeStatement,
+        state: State,
+        node: int,
+        span: _Span,
+        categories: frozenset[str] | None,
+    ) -> None:
+        st = self.storage
+        if span.root not in st.leaves or span.field is None:
+            return
+        clear = 0
+        for leaf in st.initialize_leaves(span.field):
+            if not stmt.with_filler and leaf.item.is_filler:
                 continue
-            clear = 0
-            for leaf, _qname in st.leaves[span.root]:
-                if stmt.with_filler or not leaf.item.is_filler:
-                    clear |= st.leaf_mask(leaf) & span.mask
-            self._set(state, span.root, state.get(span.root, 0) & ~clear)
+            if categories is not None:
+                cat = _initialize_category(leaf.item)
+                if cat is None:
+                    self._note_coarse(stmt, node)
+                    continue
+                if cat not in categories:
+                    continue
+            clear |= st.leaf_mask(leaf) & span.mask
+        self._set(state, span.root, state.get(span.root, 0) & ~clear)
 
     def _set_statement(self, stmt: SetStatement, state: State, node: int) -> None:
         value = (stmt.value or "").strip()

@@ -1057,3 +1057,46 @@ def test_initialize_clears_occurs_table_elements_and_respects_filler() -> None:
         "           GOBACK.\n",
     )
     assert _reached(parse(source, recovery=FAIL_FAST).ast, "IN-A") == {"OUT-B": False}
+
+
+def test_initialize_replacing_only_clears_matching_category_on_table_leaves() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-A PIC X(4).\n"
+        "          05 WS-N OCCURS 2 TIMES PIC 9(4).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-A\n"
+        "           MOVE IN-B TO WS-N(2)\n"
+        "           INITIALIZE WS-G REPLACING ALPHANUMERIC BY 'X'\n"
+        "           MOVE WS-A TO OUT-A\n"
+        "           MOVE WS-N(2) TO OUT-B\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    ast = parse(source, recovery=FAIL_FAST).ast
+    assert _reached(ast, "IN-A") == {}
+    assert _reached(ast, "IN-B") == {"OUT-B": False}
+
+
+def test_initialize_does_not_clear_filler_through_overlapping_redefines() -> None:
+    source = _program(
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-G.\n"
+        "          05 WS-S.\n"
+        "             10 FILLER PIC X(4).\n"
+        "             10 WS-NAMED PIC X(4).\n"
+        "             10 WS-TBL OCCURS 2 TIMES PIC X(4).\n"
+        "       01 WS-RAW REDEFINES WS-G PIC X(16).\n",
+        "           OPEN INPUT IN-FILE OUTPUT OUT-FILE\n"
+        "           READ IN-FILE\n"
+        "           MOVE IN-A TO WS-S\n"
+        "           INITIALIZE WS-S\n"
+        "           MOVE WS-S TO OUT-A\n"
+        "           MOVE WS-NAMED TO OUT-B\n"
+        "           MOVE WS-TBL(2) TO OUT-C\n"
+        "           WRITE OUT-REC\n"
+        "           GOBACK.\n",
+    )
+    assert _reached(parse(source, recovery=FAIL_FAST).ast, "IN-A") == {"OUT-A": False}

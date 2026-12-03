@@ -128,11 +128,12 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   uvx fallback like `check-edit.sh`, but silent when neither is found).
 * `init` renders cobol's `QUESTIONS_HELP` (`lucille.cobol.api`) with the checkout's program and JCL
   folders substituted into the `reach` / `copybook-impact` lines, between
-  `MARK_START` / `MARK_END`; `_merge()` replaces an existing block in place
-  only when the closing marker follows the opening marker (`end in rest`, so
-  reversed markers never raise `IndexError`; checks `lu init`'s own markers,
-  else `LEGACY_MARKS` from `cobol-parser init` / `zlens init`, so a migrated
-  checkout keeps one block) and appends otherwise. With jobs, the block also names `lu jcl analyze <dir>
+  `MARK_START` / `MARK_END`; `_merge()` locates the first closing marker after
+  the first opening marker and pairs it with the innermost opening marker before
+  it (`existing.rfind(start, first_start, end_pos)`, so reversed or stray
+  markers neither raise `IndexError` nor clobber user text on repeated runs;
+  checks `lu init`'s own markers, else `LEGACY_MARKS` from `cobol-parser init` /
+  `zlens init`, so a migrated checkout keeps one block) and appends otherwise. With jobs, the block also names `lu jcl analyze <dir>
   lineage` and `lu jcl analyze <dir>/JOB.jcl --explode` with the checkout's
   `--proc-path` (`_jcl_lines()`).
 * `init` also adds four Claude Code project hooks to `.claude/settings.json`
@@ -244,7 +245,9 @@ every question; the text renderer).
 ## Tests
 
 `tests/workspace/cli/`: `test_question_commands.py`, `test_agent_cli.py`,
-`test_ask_planted_python.py` (#150), `test_defs_cli.py`, `test_jcl_cli.py`.
+`test_ask_planted_python.py` (#150), `test_defs_cli.py`, `test_jcl_cli.py`,
+and `tests/workspace/test_workspace_audit_fixes.py` (including `_merge()`
+marker edge cases and repeated runs after reversed markers).
 They run the commands through `lucille.cli.main` (the controller) and test
 handlers directly; cobol's own tables are pinned in
 `tests/cobol/unit/cli/test_question_command_tables.py`.

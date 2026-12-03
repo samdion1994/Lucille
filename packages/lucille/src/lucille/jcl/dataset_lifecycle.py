@@ -52,6 +52,10 @@ _UNNAMED_STEP = "(unnamed)"
 # ---------------------------------------------------------------------------
 
 
+#: The IF branches a step sits in, outermost first: ``(IF id, is THEN)``.
+_Path = tuple[tuple[int, bool], ...]
+
+
 @dataclass
 class DatasetEvent:
     """A single dataset action recorded for one DD statement in one step.
@@ -74,6 +78,8 @@ class DatasetEvent:
         explicit_volume: The DD names its volume (``VOL=SER=``, or
             ``VOL=REF=*.step.dd``), so it does not look the dataset up in
             the catalog (#186).
+        path: The ``IF``/``COND`` branch path this event sits in, outermost
+            first (``()`` at job top level).
     """
 
     step_name: str
@@ -85,6 +91,7 @@ class DatasetEvent:
     line_number: int = 0
     concatenation_member: int = 0
     explicit_volume: bool = False
+    path: _Path = ()
 
     @property
     def dd_label(self) -> str:
@@ -174,9 +181,6 @@ class _Branch:
 
 #: ``(dataset key, position in that dataset's event list, event)``.
 _Event = tuple[str, int, DatasetEvent]
-
-#: The IF branches a step sits in, outermost first: ``(IF id, is THEN)``.
-_Path = tuple[tuple[int, bool], ...]
 
 
 @dataclass
@@ -272,6 +276,7 @@ def _step_events(
             line_number=dd.line_number,
             concatenation_member=0 if dd.name else member,
             explicit_volume=_names_volume(dd),
+            path=path,
         )
         events = lifecycle.setdefault(dsn_key, [])
         step_events.append((dsn_key, len(events), event))

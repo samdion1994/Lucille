@@ -93,12 +93,31 @@ class TestIncludeListCli:
         ("%COPY SYSLIB(OPTIONS), ENTRY;", [("OPTIONS", "SYSLIB"), ("ENTRY", None)]),
         ("%INCLUDE SYSLIB();", []),
         ("%INCLUDE SYSLIB(123);", []),
+        ("%INCLUDE A, LIB(), B;", [("A", None), ("B", None)]),
+        ("%INCLUDE A, LIB(123), B;", [("A", None), ("B", None)]),
+        ("%INCLUDE A, 123, B;", [("A", None), ("B", None)]),
+        ("%INCLUDE A, , B;", [("A", None), ("B", None)]),
     ],
 )
 def test_include_forms(stmt, expected):
     src = f" P: PROC;\n   {stmt}\n END P;\n"
     prog = PL1Parser().parse(src).ast
     assert [(i.member_name, i.library) for i in prog.includes] == expected
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "%INCLUDE A, LIB(), B;",
+        "%INCLUDE A, LIB(123), B;",
+    ],
+)
+def test_malformed_lib_does_not_drop_subsequent_members(stmt):
+    src = f" P: PROC;\n   {stmt}\n   CALL NEXT_PROC;\n END P;\n"
+    prog = PL1Parser().parse(src).ast
+    assert [i.member_name for i in prog.includes] == ["A", "B"]
+    assert all(i.library is None for i in prog.includes)
+    assert [c.target for c in prog.calls] == ["NEXT_PROC"]
 
 
 def _calls(src):

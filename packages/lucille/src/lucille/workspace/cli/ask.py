@@ -907,10 +907,13 @@ def _merge(existing: str, block: str) -> str:
     """*existing* with its marked block (``lu init``'s, else one an earlier
     tool's ``init`` wrote) replaced by *block*, or *block* appended."""
     for start, end in ((MARK_START, MARK_END), *LEGACY_MARKS):
-        if start in existing:
-            head, rest = existing.split(start, 1)
-            if end in rest:
-                tail = rest.split(end, 1)[1].lstrip("\n")
+        first_start = existing.find(start)
+        if first_start != -1:
+            end_pos = existing.find(end, first_start + len(start))
+            if end_pos != -1:
+                start_pos = existing.rfind(start, first_start, end_pos)
+                head = existing[:start_pos]
+                tail = existing[end_pos + len(end) :].lstrip("\n")
                 return head + block + (("\n" + tail) if tail else "")
     sep = "" if not existing else ("\n" if existing.endswith("\n") else "\n\n")
     return existing + sep + block

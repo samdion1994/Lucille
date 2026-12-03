@@ -227,6 +227,55 @@ class TestBuildLineage:
         assert report.external_inputs == []
         assert "WORK.TMP" not in report.datasets
 
+    def test_scratch_in_then_does_not_mask_else_reader(self):
+        producer = parse_jcl(
+            "//PROD JOB\n//S1 EXEC PGM=X\n//O DD DSN=APP.DATA,DISP=(NEW,CATLG)\n"
+        )
+        consumer = parse_jcl(
+            "//CONS JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK\n"
+            "//O DD DSN=APP.DATA,DISP=(NEW,PASS)\n"
+            "// ELSE\n"
+            "//S2 EXEC PGM=RD\n"
+            "//I DD DSN=APP.DATA,DISP=SHR\n"
+            "// ENDIF\n"
+        )
+        solo = build_lineage({"CONS": consumer})
+        assert solo.external_inputs == ["APP.DATA"]
+        assert [(u.step, u.dd) for u in solo.datasets["APP.DATA"].readers] == [
+            ("S2", "I")
+        ]
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(consumer)] == [
+            ("O", "APP.DATA")
+        ]
+
+        both = build_lineage({"CONS": consumer, "PROD": producer})
+        assert [(d.producer, d.consumer, d.datasets) for d in both.dependencies] == [
+            ("PROD", "CONS", ("APP.DATA",))
+        ]
+        assert both.run_order == ["PROD", "CONS"]
+
+    def test_scratch_pass_then_delete_within_same_if_branch_stays_scratch(self):
+        job = parse_jcl(
+            "//A JOB\n"
+            "//S0 EXEC PGM=CHK\n"
+            "// IF (S0.RC = 0) THEN\n"
+            "//S1 EXEC PGM=MK\n"
+            "//O DD DSN=WORK.TMP,DISP=(NEW,PASS)\n"
+            "//S2 EXEC PGM=CLN\n"
+            "//I DD DSN=WORK.TMP,DISP=(OLD,DELETE)\n"
+            "// ENDIF\n"
+        )
+        report = build_lineage({"A": job})
+        assert report.external_inputs == []
+        assert "WORK.TMP" not in report.datasets
+        assert [(dd.name, dd.dataset_name) for dd in scratch_dds(job)] == [
+            ("O", "WORK.TMP"),
+            ("I", "WORK.TMP"),
+        ]
+
     @pytest.mark.parametrize(
         "disp",
         [

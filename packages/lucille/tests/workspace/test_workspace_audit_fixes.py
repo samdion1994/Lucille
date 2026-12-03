@@ -200,3 +200,20 @@ def test_merge_replaces_valid_block_even_with_stray_end_marker_before_start() ->
     assert "old" not in merged
     assert "new" in merged
     assert "outro" in merged
+
+
+def test_merge_twice_after_reversed_markers_preserves_user_text() -> None:
+    existing = f"{MARK_END}\nfoo\n{MARK_START}\nuser text\n"
+    block_v1 = f"{MARK_START}\nV1\n{MARK_END}\n"
+    block_v2 = f"{MARK_START}\nV2\n{MARK_END}\n"
+
+    after_first = _merge(existing, block_v1)
+    assert after_first == f"{existing}\n{block_v1}"
+
+    after_second = _merge(after_first, block_v2)
+    assert after_second == f"{existing}\n{block_v2}"
+    assert "user text" in after_second
+    assert "V1" not in after_second
+    assert after_second.count("V2") == 1
+    assert after_second.count(MARK_START) == 2
+    assert after_second.count(MARK_END) == 2

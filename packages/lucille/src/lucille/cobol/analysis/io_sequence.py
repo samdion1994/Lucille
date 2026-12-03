@@ -337,6 +337,10 @@ class _Recording:
     gotos: dict[str, _Status] = field(default_factory=dict)
     written: set[str] = field(default_factory=set)
     touched: set[str] = field(default_factory=set)
+    # Written data name -> merged file status at the end of fork arms that wrote it.
+    write_exits: dict[str, _Status] = field(default_factory=dict)
+    # Written data name -> files touched in this recording after its exit was captured.
+    write_touched_after: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -357,6 +361,7 @@ class _RangeSummary:
     guarded: frozenset[_PerformKey]
     written: frozenset[str] = frozenset()
     touched: frozenset[str] = frozenset()
+    write_exits: tuple[tuple[str, _FrozenStatus], ...] = ()
 
 
 def _written_names(node: ASTNode) -> list[str]:
@@ -497,6 +502,7 @@ class IOSequenceAnalyzer:
         self._organization: dict[str, str] = {}
         # Upper-cased files whose state at entry is unknown (_carried_files).
         self._carried: frozenset[str] = frozenset()
+        self._arm_writes: list[set[str]] = []
 
     def analyze(self, ast: CobolProgram) -> IOSequenceReport:
         """Analyze the AST and return an IOSequenceReport.
@@ -526,6 +532,7 @@ class IOSequenceAnalyzer:
         self._pending_states = {}
         self._ended_in_cycle = False
         self._loops: list[_LoopFrame] = []
+        self._arm_writes = []
         # The PERFORM ranges being walked (``_walk_range``), innermost last:
         # (first, last paragraph index, paragraphs run so far).
         self._range_walks: list[tuple[int, int, set[int]]] = []
@@ -797,15 +804,25 @@ class IOSequenceAnalyzer:
             for name in (target, self._condition_parents.get(target))
             if name
         }
-        if self._recordings:
-            rec = self._recordings[-1]
-            rec.written |= written
-            rec.touched |= changed
+        self._note_recording_effects(written, changed)
         for frame in self._loops:
             if written & frame.names:
                 frame.writes += 1
             if frame.armed:
                 frame.touched_after |= changed
+
+    def _note_recording_effects(self, written: set[str], changed: set[str]) -> None:
+        """Record *written* names and *changed* files on the innermost
+        recording and active fork arm."""
+        if self._recordings:
+            rec = self._recordings[-1]
+            rec.written |= written
+            rec.touched |= changed
+            if changed:
+                for name in rec.write_exits:
+                    rec.write_touched_after.setdefault(name, set()).update(changed)
+        if written and self._arm_writes:
+            self._arm_writes[-1] |= written
 
     def _arrive(self, idx: int) -> None:
         """Take up the states of queued GO TOs to paragraph *idx* when the
@@ -1024,7 +1041,7 @@ class IOSequenceAnalyzer:
                 self._status = dict(entry)
                 writes = [frame.writes for frame in self._loops]
                 mark = self._emit_seq
-                ending = yield self._run_arm(arm, visit)
+                ending = yield self._run_tracked_arm(arm, visit)
                 for frame, count in zip(self._loops, writes, strict=False):
                     if frame.writes != count and ending == _FALLS:
                         # This arm sets the loop's condition: the loop is
@@ -1061,6 +1078,28 @@ class IOSequenceAnalyzer:
         if _FALLS in endings:
             return _FALLS
         return _JUMPS if _JUMPS in endings else _ENDS
+
+    def _run_tracked_arm(
+        self, arm: list[ASTNode], visit: Callable[[ASTNode], _Step]
+    ) -> _Step:
+        """Run one fork arm while tracking names written inside it for active
+        PERFORM recordings."""
+        if not self._recordings:
+            return (yield self._run_arm(arm, visit))
+        arm_written: set[str] = set()
+        self._arm_writes.append(arm_written)
+        try:
+            ending = yield self._run_arm(arm, visit)
+        finally:
+            self._arm_writes.pop()
+        if arm_written:
+            if self._arm_writes:
+                self._arm_writes[-1] |= arm_written
+            if ending == _FALLS and self._recordings:
+                rec = self._recordings[-1]
+                for name in arm_written:
+                    _merge_into(rec.write_exits, name, self._status)
+        return ending
 
     def _run_arm(
         self, stmts: list[ASTNode], visit: Callable[[ASTNode], _Step]
@@ -1167,17 +1206,10 @@ class IOSequenceAnalyzer:
             self._perform_stack.pop()
             self._perform_set.discard(key)
             self._recordings.pop()
+        write_exits = self._finalize_write_exits(rec)
         if self._recordings:
             # Whatever this range did, the range that PERFORMed it did too.
-            outer = self._recordings[-1]
-            outer.entered |= rec.entered
-            outer.guarded |= rec.guarded
-            outer.written |= rec.written
-            outer.touched |= rec.touched
-            for vkey, violation in rec.violations.items():
-                outer.violations.setdefault(vkey, violation)
-            for name, at_goto in rec.gotos.items():
-                _merge_into(outer.gotos, name, at_goto)
+            self._merge_recording(self._recordings[-1], rec, write_exits)
         new_summary = _RangeSummary(
             status_out=frozenset(self._status.items()),
             terminated=self._terminated,
@@ -1192,6 +1224,10 @@ class IOSequenceAnalyzer:
             guarded=frozenset(rec.guarded - rec.entered),
             written=frozenset(rec.written),
             touched=frozenset(rec.touched),
+            write_exits=tuple(
+                (name, frozenset(exit_status.items()))
+                for name, exit_status in write_exits.items()
+            ),
         )
         bucket = self._summaries.setdefault(state, [])
         if not any(
@@ -1200,19 +1236,43 @@ class IOSequenceAnalyzer:
         ):
             bucket.append(new_summary)
 
-    def _find_summary(self, state: _StateKey) -> _RangeSummary | None:
-        """Return a cached summary for *state* reusable in the current context.
+    def _finalize_write_exits(self, rec: _Recording) -> dict[str, _Status]:
+        """Resolve *rec*'s captured fork-arm exit states against the range's
+        final file status (for files touched after each exit)."""
+        out: dict[str, _Status] = {}
+        for name, exit_status in rec.write_exits.items():
+            merged = dict(exit_status)
+            for key in rec.write_touched_after.get(name, ()):
+                if key in self._status:
+                    merged[key] = self._status[key]
+            out[name] = merged
+        return out
 
-        Skip any summary that writes a variable tested by an active
-        ``PERFORM ... UNTIL`` loop so ``_walk_loop`` observes its branch
-        exits instead of replaying the merged end state.
-        """
-        loop_names = {n for frame in self._loops for n in frame.names}
+    @staticmethod
+    def _merge_recording(
+        outer: _Recording, rec: _Recording, write_exits: dict[str, _Status]
+    ) -> None:
+        """Propagate a finished child recording into its enclosing recording."""
+        outer.entered |= rec.entered
+        outer.guarded |= rec.guarded
+        outer.written |= rec.written
+        outer.touched |= rec.touched
+        if rec.touched:
+            for name in outer.write_exits:
+                outer.write_touched_after.setdefault(name, set()).update(rec.touched)
+        for name, exit_status in write_exits.items():
+            _merge_into(outer.write_exits, name, exit_status)
+        for vkey, violation in rec.violations.items():
+            outer.violations.setdefault(vkey, violation)
+        for name, at_goto in rec.gotos.items():
+            _merge_into(outer.gotos, name, at_goto)
+
+    def _find_summary(self, state: _StateKey) -> _RangeSummary | None:
+        """Return a cached summary for *state* reusable in the current context."""
         for summary in self._summaries.get(state, ()):
             if (
                 summary.entered.isdisjoint(self._perform_set)
                 and summary.guarded <= self._perform_set
-                and summary.written.isdisjoint(loop_names)
             ):
                 return summary
         return None
@@ -1332,16 +1392,35 @@ class IOSequenceAnalyzer:
         for name, at_goto in summary.gotos:
             self._add_pending_goto(name, dict(at_goto))
         if self._recordings:
-            rec = self._recordings[-1]
-            rec.entered |= summary.entered
-            rec.guarded |= summary.guarded
-            rec.written |= summary.written
-            rec.touched |= summary.touched
+            self._replay_into_recording(self._recordings[-1], summary)
+        if summary.written and self._arm_writes:
+            self._arm_writes[-1] |= summary.written
+        self._replay_into_loops(summary)
+        if summary.terminated:
+            self._terminated = True
+
+    @staticmethod
+    def _replay_into_recording(rec: _Recording, summary: _RangeSummary) -> None:
+        rec.entered |= summary.entered
+        rec.guarded |= summary.guarded
+        rec.written |= summary.written
+        rec.touched |= summary.touched
+        if summary.touched:
+            for name in rec.write_exits:
+                rec.write_touched_after.setdefault(name, set()).update(summary.touched)
+        for name, exit_status in summary.write_exits:
+            _merge_into(rec.write_exits, name, dict(exit_status))
+
+    def _replay_into_loops(self, summary: _RangeSummary) -> None:
         for frame in self._loops:
             if frame.armed:
                 frame.touched_after |= summary.touched
-        if summary.terminated:
-            self._terminated = True
+            if summary.written & frame.names:
+                frame.writes += 1
+            for name, exit_status in summary.write_exits:
+                if name in frame.names:
+                    frame.exits.append(dict(exit_status))
+                    frame.armed = True
 
     def _emit(self, violation: IOSequenceViolation) -> None:
         """Report *violation* once, and to every range being recorded."""

@@ -690,6 +690,27 @@ class TestInstreamSymbolsAtTheDD:
         assert _dd(job, "S1.PS1", "SYSIN").inline_data.strip() == "DELETE ONE.X"
         assert _dd(job, "S1.PS2", "SYSIN").inline_data.strip() == "DELETE TWO.X"
 
+    def test_explode_proc_future_set_not_visible_to_earlier_step(self):
+        src = (
+            "//J JOB 1\n"
+            "// EXPORT SYMLIST=*\n"
+            "//P PROC\n"
+            "//PS1 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// SET L=LATE\n"
+            "//PS2 EXEC PGM=IDCAMS\n"
+            "//SYSIN DD *,SYMBOLS=JCLONLY\n"
+            "  DELETE &L..X\n"
+            "/*\n"
+            "// PEND\n"
+            "//S1 EXEC P\n"
+        )
+        job = explode_job(parse_jcl(src))
+        assert _dd(job, "S1.PS1", "SYSIN").inline_data.strip() == "DELETE &L..X"
+        assert _dd(job, "S1.PS2", "SYSIN").inline_data.strip() == "DELETE LATE.X"
+
 
 _PROC = """//P PROC HLQ=PROD
 //S1 EXEC PGM=A,PARM=X

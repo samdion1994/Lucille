@@ -50,6 +50,8 @@ from typing import Any
 from .dataset_lifecycle import (
     _UNNAMED_STEP,
     DatasetEvent,
+    _on_one_path,
+    _Path,
     analyze_dataset_lifecycle,
 )
 from .errors import JCLParseError
@@ -407,8 +409,12 @@ def _coded_status(dd: DDStatement | None, dd_name: str) -> str:
 
 
 def _kept_later(events: Sequence[DatasetEvent], index: int) -> bool:
-    """True when a DD after *index* in the job keeps or catalogs the dataset."""
-    return any(evt.disp_normal in _KEEPING_DISPOSITIONS for evt in events[index + 1 :])
+    """True when a DD after *index* on a compatible path keeps or catalogs the dataset."""
+    origin = events[index].path
+    return any(
+        evt.disp_normal in _KEEPING_DISPOSITIONS and _on_one_path(origin, evt.path)
+        for evt in events[index + 1 :]
+    )
 
 
 def _role(status: str, normal: str, *, kept: bool = False) -> str | None:
@@ -483,22 +489,47 @@ def _is_dummy(dd: DDStatement) -> bool:
     )
 
 
+def _dominates(prefix: _Path, path: _Path) -> bool:
+    """True when every execution reaching *path* also passed through *prefix*."""
+    return len(prefix) <= len(path) and path[: len(prefix)] == prefix
+
+
+def _closes_scratch(evt: DatasetEvent) -> bool:
+    """True when *evt* deletes the dataset by the end of its step."""
+    return evt.disp_normal == "DELETE" or (
+        evt.disp_status == "NEW" and not evt.disp_normal
+    )
+
+
+def _in_dominating_scratch(
+    events: Sequence[DatasetEvent], index: int, scratch_indices: set[int]
+) -> bool:
+    """True when *events[index]* is covered by an open scratch ``NEW`` on a
+    dominating execution path (no intervening dominating delete/recreate)."""
+    path = events[index].path
+    for prev in range(index - 1, -1, -1):
+        prior = events[prev]
+        if not _dominates(prior.path, path):
+            continue
+        if prior.disp_status == "NEW":
+            return prev in scratch_indices and not _closes_scratch(prior)
+        if prior.disp_normal == "DELETE":
+            return False
+    return False
+
+
 def _scratch_event_indices(events: Sequence[DatasetEvent]) -> set[int]:
     """Indices in *events* that belong to a job-internal scratch lifecycle:
     from a scratch ``NEW`` on, until a ``DELETE`` (or the end of the creating
-    step, when z/OS deletes the dataset there)."""
+    step, when z/OS deletes the dataset there), respecting ``IF`` branches."""
     indices: set[int] = set()
-    scratch = False
     for index, evt in enumerate(events):
         if evt.disp_status == "NEW":
             kept = _kept_later(events, index)
-            scratch = _role("NEW", evt.disp_normal, kept=kept) is None
-        if scratch:
+            if _role("NEW", evt.disp_normal, kept=kept) is None:
+                indices.add(index)
+        elif _in_dominating_scratch(events, index, indices):
             indices.add(index)
-        if evt.disp_normal == "DELETE" or (
-            evt.disp_status == "NEW" and not evt.disp_normal
-        ):
-            scratch = False
     return indices
 
 

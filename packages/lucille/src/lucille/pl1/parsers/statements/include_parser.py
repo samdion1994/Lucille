@@ -46,9 +46,10 @@ class IncludeStatementParser:
         items: list[tuple[str, str | None]] = []
         while pos < len(tokens):
             item, pos = self._parse_item(tokens, pos)
-            if item is None:
-                break
-            items.append(item)
+            if item is not None:
+                items.append(item)
+            else:
+                pos = self._skip_to_separator(tokens, pos)
             if pos < len(tokens) and tokens[pos].type == TokenType.COMMA:
                 pos += 1
                 continue
@@ -74,6 +75,22 @@ class IncludeStatementParser:
             return token.value.strip().upper() or None
         return None
 
+    @staticmethod
+    def _skip_to_separator(tokens: list[Token], pos: int, *, depth: int = 0) -> int:
+        """Advance past a malformed item to the next top-level ``,``, ``;``, or EOF."""
+        while pos < len(tokens):
+            tok_type = tokens[pos].type
+            if tok_type in (TokenType.SEMICOLON, TokenType.EOF):
+                break
+            if tok_type == TokenType.LPAREN:
+                depth += 1
+            elif tok_type == TokenType.RPAREN:
+                depth = max(0, depth - 1)
+            elif tok_type == TokenType.COMMA and depth == 0:
+                break
+            pos += 1
+        return pos
+
     def _parse_item(
         self, tokens: list[Token], pos: int
     ) -> tuple[tuple[str, str | None] | None, int]:
@@ -89,9 +106,7 @@ class IncludeStatementParser:
             pos += 1  # skip (
             inner = self._member_name(tokens[pos]) if pos < len(tokens) else None
             if inner is None:
-                if pos < len(tokens) and tokens[pos].type == TokenType.RPAREN:
-                    pos += 1  # skip )
-                return None, pos
+                return None, self._skip_to_separator(tokens, pos, depth=1)
             member = inner
             pos += 1
             if pos < len(tokens) and tokens[pos].type == TokenType.RPAREN:

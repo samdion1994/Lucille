@@ -647,7 +647,9 @@ def expand_proc_invocation(
                 # Clone the step
                 new_step = _clone_step_for_explosion(proc_step)
                 step_scope = _proc_step_scope(expansion_scope, proc_step)
-                new_step.set_symbols = _flattened_caller_scope(step_scope).set_symbols
+                new_step.set_symbols = _active_proc_step_symbols(
+                    scope, procedure, expansion_scope, proc_step
+                )
 
                 # Generate qualified step name
                 if new_step.name:
@@ -890,6 +892,31 @@ def _proc_step_scope(
         exec_overrides=expansion_scope.exec_overrides,
         system_provider=expansion_scope.system_provider,
     )
+
+
+def _active_proc_step_symbols(
+    caller_scope: SymbolScope,
+    procedure: Procedure,
+    expansion_scope: SymbolScope,
+    proc_step: Step,
+) -> dict[str, str]:
+    """Active symbols at *proc_step* for in-stream ``SYMBOLS=`` substitution.
+
+    Unlike :func:`_proc_step_scope`, which merges the procedure's final SET
+    table so forward references in JCL operands still resolve, in-stream
+    substitution only sees SETs coded before *proc_step*.
+    """
+    proc_sets = (
+        procedure.set_statements
+        if proc_step.set_symbols is None
+        else proc_step.set_symbols
+    )
+    return {
+        **caller_scope.set_symbols,
+        **proc_sets,
+        **_symbolic_param_texts(expansion_scope.proc_params),
+        **_symbolic_param_texts(expansion_scope.exec_overrides),
+    }
 
 
 _WHOLE_SYMBOL_RE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)

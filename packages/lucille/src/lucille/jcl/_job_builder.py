@@ -1420,10 +1420,7 @@ class JobBuilder:
             ):
                 step.set_symbols = None
         for procedure, step in self.procedure_steps:
-            if all(
-                procedure.set_statements.get(k) == v
-                for k, v in (step.set_symbols or {}).items()
-            ):
+            if (step.set_symbols or {}) == procedure.set_statements:
                 step.set_symbols = None
 
     def _warn_orphaned_dds(self, job: Job) -> None:
