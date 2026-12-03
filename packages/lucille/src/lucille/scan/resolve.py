@@ -191,6 +191,8 @@ def _fallback(conn: Connection) -> str:
         return SYSTEM  # its row already says precompiler_supplied
     if kind == "proc" and name in jcl_api.BUILTIN_UTILITY_PROCS:
         return BUILTIN_PROC
+    if kind == "program" and conn.detail.get("is_wrapper"):
+        return SYSTEM  # a declared wrapper (lucille.toml) the repository lacks
     if found := _system_of(kind, name):
         conn.detail.setdefault("system_type", found)
         prefix = system_prefix(name) if kind != "table" else None

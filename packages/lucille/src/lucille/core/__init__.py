@@ -6,6 +6,7 @@ suffixes, no dialects) and it adds no dependency. It imports no language and
 no controller (``.importlinter``).
 
 - :mod:`.config`: ``lucille.toml`` discovery and reading, ``resolve()``
+- :mod:`.wrappers`: the site wrapper programs ``lucille.toml`` declares
 - :mod:`.lines`: record splitting on ``\\n`` / ``\\r\\n`` / ``\\r``
 - :mod:`.location`, :mod:`.recovery`: ``SourceLocation``, ``ErrorRecoveryMode``
 - :mod:`.ast`: ``ASTNode``, the syntax-tree node base of cobol, pl1 and asm

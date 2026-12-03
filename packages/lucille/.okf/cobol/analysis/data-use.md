@@ -331,7 +331,7 @@ it; the `unused-variables` and `redundancy` subcommands still diff
 `collect_declared_items()` on an unexpanded second parse against the
 expanded one (`_copybook_item_names` over `_parse_without_copybook_expansion` in
 `cli/commands/analyze.py`, which also holds the `dclgen-check --ddl` and
-`ims-dli --psb` handlers, reading their members through `cli/commands/definition_members.py`); `business-rules --format text` and `le-info` there carry the shared caveats, see [cli.md](../cli.md#output-format)).
+`ims-dli --psb` handlers (`ims-dli` also reads the wrapper programs `lucille.toml` declares, `_declared_wrappers`), reading their members through `cli/commands/definition_members.py`); `business-rules --format text` and `le-info` there carry the shared caveats, see [cli.md](../cli.md#output-format)).
 `include_copybook_variables=False` then excludes any
 unused item in that set from `report.unused_items` (tallied instead in
 `report.skipped_copybook_count`); the flag is a documented no-op when

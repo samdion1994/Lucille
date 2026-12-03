@@ -9,6 +9,7 @@ OKF_LOG = None
 OKF_MAP: list[tuple[str, list[str]]] = [
     ("src/lucille/core/__init__.py", [".okf/core/index.md"]),
     ("src/lucille/core/config.py", [".okf/core/config.md"]),
+    ("src/lucille/core/wrappers.py", [".okf/core/wrappers.md"]),
     ("src/lucille/core/lines.py", [".okf/core/modules.md"]),
     ("src/lucille/core/ast.py", [".okf/core/modules.md"]),
     ("src/lucille/core/errors.py", [".okf/core/modules.md"]),

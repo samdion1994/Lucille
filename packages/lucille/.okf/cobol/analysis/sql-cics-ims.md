@@ -244,6 +244,19 @@ Analyses IMS DL/I calls -- `CALL 'CBLTDLI'/'AIBTDLI'/'CEETDLI'` and `EXEC
 DLI` (GU/GN/GNP/ISRT/DLET/REPL, ...) -- resolving each call's SSAs to segment
 names.
 
+**Site wrappers.** `IMSSegmentAnalyzer(wrappers)` takes the wrapper programs
+`lucille.toml` declares (`lucille.core.wrappers`, `{PROGRAM: Wrapper}`): a CALL
+to one is an `IMSDLICall` too (`_build_wrapper_calls`), `interface` the
+wrapper's name, its function code, PCB, I/O area and SSAs read at the
+positions the table states (no parameter-count operand is skipped), or its
+fixed `function` / `segments` (the fixed segments are also the call's
+`ssa_names`, so it does not read as an unqualified call). A `CALL variable`
+counts when a possible value of the variable (`possible_values`, else its
+VALUE and MOVEs) is a wrapper. `report().is_ims_program` is true for a
+program that only calls a wrapper. `lu cobol analyze ims-dli` passes the
+wrappers of the config nearest the program file; the config nearest the
+current directory is read only when the program has no config above it.
+
 **Function code.** A function-code variable resolves to every value its VALUE
 clause and MOVEs give it (propagated through `MOVE var TO var` as a fixpoint,
 so a MOVE in an init paragraph written below the CALL still counts, #865),
