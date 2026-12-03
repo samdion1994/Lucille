@@ -83,7 +83,7 @@ def _scan_first(db: str, repo: str) -> str | None:
         return f"no database at {db}, and --repo {repo} is not a directory"
     print(f"no database at {db}: scanning {repo} into it first", file=sys.stderr)
     try:
-        scan_repository(Path(repo), db)
+        scan_repository(Path(repo), db, store_results=True)
     except (OSError, sqlite3.Error) as exc:
         return f"cannot write {db}: {exc}"
     return None
