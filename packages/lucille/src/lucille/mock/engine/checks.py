@@ -556,6 +556,7 @@ class _StaticChecks:
 
     def stage_parse(self) -> bool:
         from lucille.cobol import parse_cobol
+        from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
         from lucille.mock.analysis.flow_targets import normalize_flow_targets
         from lucille.mock.analysis.refusal import (
             check_source_format,
@@ -564,7 +565,8 @@ class _StaticChecks:
 
         # WITH DEBUGGING MODE: D lines are code, as the compiler reads them.
         self.raw_source = activate_debugging_lines(self.raw_source)
-        parse_result = parse_cobol(self.raw_source, filename=self.source_path.name)
+        parse_source = expand_dfhvalue_source(self.raw_source)
+        parse_result = parse_cobol(parse_source, filename=self.source_path.name)
         normalize_flow_targets(parse_result.ast)
         self.parse_result = parse_result
         self.out.parse_result = parse_result
@@ -872,18 +874,25 @@ class _StaticChecks:
 
     def stage_cics_eib(self) -> bool:
         from lucille.mock.analysis.cics_eib import cics_eib_plan
-        from lucille.mock.analysis.cics_resp import expand_dfhresp, expansion_note
+        from lucille.mock.analysis.cics_resp import (
+            expand_dfhresp,
+            expand_dfhvalue,
+            expansion_note,
+            value_expansion_note,
+        )
         from lucille.mock.analysis.refusal import check_cics_eib_layout_scoped
 
         out, ast = self.out, self.parse_result.ast
-        # DFHRESP(<condition>) is expanded to its EIBRESP number first,
-        # exactly as the CICS translator would (width-preserving, so nothing
-        # moves); only what that leaves behind -- DFHVALUE, an unknown
-        # condition, a call split across lines -- reaches the macro
-        # guardrail below.
+        # DFHRESP(<condition>) and DFHVALUE(<CVDA>) are expanded to their
+        # translator numbers first (width-preserving, so nothing moves); only
+        # what that leaves behind -- an unknown condition/CVDA or a call split
+        # across lines -- reaches the macro guardrail below.
         self.lines, resp_expansions = expand_dfhresp(self.lines)
         if resp_expansions:
             out.notes.append(expansion_note(resp_expansions))
+        self.lines, value_expansions = expand_dfhvalue(self.lines)
+        if value_expansions:
+            out.notes.append(value_expansion_note(value_expansions))
         cics_eib_reasons, cics_macro_scoped = check_cics_eib_layout_scoped(
             ast, self.lines
         )

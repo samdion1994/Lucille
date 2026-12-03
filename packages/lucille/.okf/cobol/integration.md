@@ -19,6 +19,8 @@ the shapes they get back, breaks them:
 2. **`lucille.mock`** — `lu mock generate --with-data` /
    `lu mock fixtures` call the generators package directly. Section
    "Generators Surface (lucille.mock)".
+3. **`lucille.workspace`** — imports only `lucille.cobol.api` (including `mask_rows`
+   for `lu testdata --mask`, pinned by `tests/cobol/contracts/test_public_api_snapshot.py`).
 
 > Canonical, authoritative text: [`design/cobol/interface-contract.md`](../../design/cobol/interface-contract.md)
 > (repo root, the `resource` field above). This file is a summary; when they

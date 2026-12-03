@@ -106,7 +106,7 @@ for error in result.errors:
 
 ## Every command, with an example
 
-`lu cobol` has <!-- okf:gen cli-subcommand-count -->54<!-- /okf:gen -->
+`lu cobol` has <!-- okf:gen cli-subcommand-count -->57<!-- /okf:gen -->
 subcommands, one per analyzer or generator. Every one picks its output the
 same way: `--format json` (or just `--json`) for JSON, `--format text` for a
 readable rendering, plus any format of its own (`sarif`, `mermaid`, `csv`,

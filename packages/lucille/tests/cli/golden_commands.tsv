@@ -6,6 +6,7 @@ cobol preprocess	0	usage: lu cobol preprocess
 cobol tokenize	0	usage: lu cobol tokenize
 cobol lint	0	usage: lu cobol lint
 cobol deps	0	usage: lu cobol deps
+cobol convert	0	usage: lu cobol convert
 cobol analyze	0	usage: lu cobol analyze
 cobol analyze dead-code	0	usage: lu cobol analyze dead-code
 cobol analyze unused-variables	0	usage: lu cobol analyze unused-variables
@@ -36,6 +37,7 @@ cobol analyze unused	0	usage: lu cobol analyze unused
 cobol analyze field-impact	0	usage: lu cobol analyze field-impact
 cobol analyze reach	0	usage: lu cobol analyze reach
 cobol analyze le-info	0	usage: lu cobol analyze le-info
+cobol analyze pii	0	usage: lu cobol analyze pii
 cobol check	0	usage: lu cobol check
 cobol check recursion	0	usage: lu cobol check recursion
 cobol check move-types	0	usage: lu cobol check move-types
@@ -50,6 +52,7 @@ cobol generate	0	usage: lu cobol generate
 cobol generate data	0	usage: lu cobol generate data
 cobol generate decode	0	usage: lu cobol generate decode
 cobol generate fixtures	0	usage: lu cobol generate fixtures
+cobol generate schema	0	usage: lu cobol generate schema
 jcl	0	usage: lu jcl
 jcl parse	0	usage: lu jcl parse
 jcl analyze	0	usage: lu jcl analyze

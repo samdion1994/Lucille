@@ -35,9 +35,11 @@ from .commands.codebase import (
 )
 from .commands.data import (
     _build_compare_parser,
+    _build_convert_parser,
     _build_decode_parser,
     _build_gen_data_parser,
     _build_gen_fixtures_parser,
+    _build_schema_parser,
     _compare_fail,
 )
 from .commands.lineage import (
@@ -65,8 +67,10 @@ _SUBCOMMANDS = frozenset(
         "expand",
         "gen-data",
         "gen-fixtures",
+        "gen-schema",
         "decode",
         "compare",
+        "convert",
         "dclgen-check",
         "analyze",
         "lint",
@@ -94,6 +98,7 @@ _SUBCOMMANDS = frozenset(
         "check",
         "unused",
         "sql-cics-check",
+        "pii",
         "business-rules",
         "lineage",
         "field-impact",
@@ -211,6 +216,8 @@ def _build_parser(
     _build_gen_data_parser(subparsers)
     _build_decode_parser(subparsers)
     _build_compare_parser(subparsers)
+    _build_convert_parser(subparsers)
+    _build_schema_parser(subparsers)
     _build_gen_fixtures_parser(subparsers)
     _add_analyzer(subparsers, "analyze")
     _add_analyzer(subparsers, "dead-code")
@@ -238,6 +245,7 @@ def _build_parser(
     _build_check_parser(subparsers)
     _build_unused_parser(subparsers)
     _add_analyzer(subparsers, "sql-cics-check")
+    _add_analyzer(subparsers, "pii")
     _build_business_rules_parser(subparsers)
     _build_lineage_parser(subparsers)
     _build_field_impact_parser(subparsers)

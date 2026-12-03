@@ -55,6 +55,7 @@ from lucille.cobol.ast import (
     ExecCicsStatement,
     ExecSQLStatement,
     ExitStatement,
+    GenerateStatement,
     GobackStatement,
     GoStatement,
     MergeStatement,
@@ -838,7 +839,8 @@ class _ReachabilityBfs:
         # A USE AFTER EXCEPTION/ERROR procedure: the splicer PERFORMs
         # it after a mocked file statement whose outcome is an
         # exception, as the runtime runs it after a real one
-        # (2026-11-03, `analysis.declaratives`).
+        # (2026-11-03, `analysis.declaratives`). A DETAIL-group USE BEFORE
+        # REPORTING runs before a mocked GENERATE of that group.
         uses = self.uses
         if uses is None:
             return
@@ -846,6 +848,13 @@ class _ReachabilityBfs:
             for file_key in _file_op_statement_keys(statement):
                 for section in uses.sections_for(uses.file_of(file_key)):
                     self.push_target(section, name, "USE AFTER EXCEPTION", statement)
+        if uses.by_report_group:
+            for statement in _find_statements_of_type(statements, (GenerateStatement,)):
+                group = (getattr(statement, "report_name", None) or "").upper()
+                if not group:
+                    continue
+                for section in uses.sections_for_report_group(group):
+                    self.push_target(section, name, "USE BEFORE REPORTING", statement)
 
     def _push_xml_parse(self, name: str, statements: Any) -> None:
         # XML PARSE ... PROCESSING PROCEDURE p [THRU q]: the same

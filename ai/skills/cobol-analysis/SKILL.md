@@ -80,10 +80,13 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | How bad is this program / this estate? | `lu cobol analyze FILE`, `lu cobol analyze --tree --glob 'src/**/*.cbl'` |
 | Duplicate code across programs | `lu cobol analyze --tree --glob '**/*.cbl' --clones` |
 | Byte offsets, lengths, REDEFINES, level-88s | `lu cobol analyze data-items FILE --record RECORD-NAME` (without `--record`: every item of the program, which is large) |
-| What does this record image say? | `lu cobol generate decode DATA --copybook X.cpy` |
+| What does this record image say? | `lu cobol generate decode DATA --copybook X.cpy [--redact]` |
+| Convert EBCDIC/ASCII record files to/from CSV/JSON/JSONL | `lu cobol convert DATA --copybook X.cpy --to csv [--mask]` |
+| Export a copybook as JSON Schema, Avro, Protobuf, SQL DDL, or Python/Java codec | `lu cobol generate schema X.cpy --to json-schema` |
 | Do two output files match, field by field? | `lu cobol check records EXPECTED ACTUAL --copybook X.cpy [--key FIELD]` |
-| Synthetic test rows from a layout | `lu cobol generate data X.cpy --rows N --seed N` |
-| Test fixtures for a whole program | `lu cobol generate fixtures FILE --scenarios all` |
+| Synthetic test rows from a layout | `lu cobol generate data X.cpy --rows N --seed N [--mask]` |
+| Test fixtures for a whole program | `lu cobol generate fixtures FILE --scenarios all [--emit-test]` |
+| Where is sensitive/PII data declared or exposed? | `lu cobol analyze pii FILE`, `lu cobol lint --rule pii-exposure FILE` |
 | What interface does this callee expose? | `lu cobol analyze signature FILE` |
 | Do the CALLs match their callees' USING lists? | `lu cobol check calls PATH... [--format text]` |
 | What breaks if this field gets a bigger PICTURE, before editing anything? | `lu cobol analyze change-scope FIELD --to '9(9)' --root DIR` (starts with a summary: programs to change and recompile, records and files that resize, jobs and tests to rerun) |
@@ -95,10 +98,10 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | What is in this CSD / BMS map / DDL / DBD / PSB? | `lu defs FILE [--kind KIND]` (csd, bms, ddl, dbd, psb) |
 | What does `CALL "CEEDAYS"` need? | `lu cobol analyze language-env --lookup CEEDAYS` |
 
-`lint` runs 34 rules over **one** parse -- prefer it to running the rules
+`lint` runs 35 rules over **one** parse -- prefer it to running the rules
 `dead-code`, `unused-variables`, `move-type-check`, `io-sequence`,
-`linkage-check`, `recursion-check`, `complexity`, `dclgen-check` and
-`sql-cics-check` as separate `analyze` and `check` commands. Its seven bug-pattern rules have no subcommand of their own:
+`linkage-check`, `recursion-check`, `complexity`, `dclgen-check`,
+`sql-cics-check` and `pii-exposure` as separate `analyze` and `check` commands. Its seven bug-pattern rules have no subcommand of their own:
 `truncation`, `subscript-range`, `next-sentence`, `perform-range`,
 `file-status`, `uninitialized` and `obsolete-verb`; nor do its ten checks for
 what IBM's compiler rejects or warns about: `undefined-name`, `value-clause`,

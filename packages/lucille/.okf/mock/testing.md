@@ -31,7 +31,12 @@ Unit tests (`tests/mock/unit/`, 255 `test_*.py` files counting `refusal/` and
 `test_orchestrator.py`, `refusal/` / `test_refusal_v2.py`, `test_dynamic_call.py`,
 `test_dependencies.py` (`lu mock dependencies` and `generate --real-file`,
 including that every example program's real-able files are exactly what
-`--real-file` accepts),
+`--real-file` accepts), `test_dfhvalue_and_reporting.py` (`DFHVALUE(...)` CVDA expansion including
+`VALUE` initializers and U+2028 literal preservation, and DETAIL-group
+`USE BEFORE REPORTING` declaratives including omitted-`TYPE` implicit `DETAIL`
+groups and section-direct `GENERATE`),
+`test_cut_emitter_roundtrip.py` (`gen-fixtures --emit-test` `.cut` round-trip
+and `OF`-qualified/subscripted `ROWS` + `DYNCALL` parsing via `dsl.parser.parse_cut`),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,

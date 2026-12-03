@@ -58,7 +58,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.core.lines import split_source_lines
-from lucille.mock.analysis.cics_resp import expand_dfhresp_text
+from lucille.mock.analysis.cics_resp import (
+    expand_dfhresp_text,
+    expand_dfhvalue_text,
+)
 from lucille.mock.model import (
     CAPTURE_CATEGORIES,
     FILE_STATUS_CATEGORIES,
@@ -251,7 +254,12 @@ _BRANCH_KEY_RE = re.compile(
 _ORDER_BRANCH_RE = re.compile(r'^(?P<order>BEFORE|AFTER)\s+BRANCH\s+"(?P<key>[^"]*)"$')
 _COMMENT_RE = re.compile(r"^\*>")
 _ROW_RE = re.compile(r"^\((?P<pairs>.+)\)$")
-_ROW_PAIR_RE = re.compile(r"^(?P<field>[A-Za-z][A-Za-z0-9-]*)\s*=\s*(?P<value>.+)$")
+_COBOL_DATA_WORD = r"[A-Za-z][A-Za-z0-9-]*"
+_ROW_FIELD_REF = (
+    rf"{_COBOL_DATA_WORD}(?:\s+(?:OF|IN)\s+{_COBOL_DATA_WORD})*"
+    r"(?:\s*\([^()]+\))?"
+)
+_ROW_PAIR_RE = re.compile(rf"^(?P<field>{_ROW_FIELD_REF})\s*=\s*(?P<value>.+)$")
 # TERMINAL ( F = v, ... ) -- READ-only, optional field assignments for the
 # rows-exhausted (WHEN OTHER) branch of a MOCK READ ... ROWS block. See
 # MockDirective.terminal_row.
@@ -1414,6 +1422,14 @@ class _CutParser:
                 f"CICS response condition lu mock knows -- use a "
                 f"condition name from the EIBRESP table (NORMAL, "
                 f"NOTFND, ENDFILE, ...) or the numeric RESP value"
+            )
+        line, unknown_value = expand_dfhvalue_text(line)
+        if unknown_value:
+            raise CutParseError(
+                f"line {line_no}: DFHVALUE({unknown_value[0]}) is not a "
+                f"CICS CVDA name lu mock knows -- use a CVDA name from "
+                f"the IBM CICS TS table (ENABLED, OPEN, CHAR, ...) or "
+                f"the numeric CVDA value"
             )
         code = _strip_inline_comment(line)
         in_mock = self.in_mock

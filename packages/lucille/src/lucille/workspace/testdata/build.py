@@ -241,7 +241,35 @@ def _most_rows(tables: dict[str, Table]) -> int:
     return max((len(t.data.rows) for t in tables.values()), default=0)
 
 
-def build(plan: Plan, rows: int, seed: int) -> Result:
+def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) -> None:
+    """Mask non-key, non-linked PII columns across generated tables."""
+    protected: dict[str, set[int]] = {}
+    for link in links:
+        for col in (link.source, link.target):
+            table = tables.get(col.dataset)
+            idx = table.field_at(col) if table is not None else None
+            if idx is not None:
+                protected.setdefault(col.dataset, set()).add(idx)
+    for dataset, table in tables.items():
+        skip = set(protected.get(dataset, ()))
+        key_span = table.layout.key
+        for idx, (off, length) in enumerate(table.spans):
+            if table.is_key(idx) or (
+                key_span is not None
+                and off < key_span[0] + key_span[1]
+                and key_span[0] < off + length
+            ):
+                skip.add(idx)
+        masked_rows, masked_fields = cobol_api.mask_rows(
+            table.data.fields, table.data.rows, skip_indices=skip
+        )
+        table.data.rows = masked_rows
+        if masked_fields:
+            names = ", ".join(sorted(masked_fields))
+            result.notes.append(f"{dataset}: masked PII field(s): {names}")
+
+
+def build(plan: Plan, rows: int, seed: int, *, mask_pii: bool = False) -> Result:
     """Generate every dataset of *plan*: *rows* records each before one per
     key is kept; the same *seed* gives the same files."""
     result = Result()
@@ -262,6 +290,8 @@ def build(plan: Plan, rows: int, seed: int) -> Result:
         finish(table)
         tables[layout.dataset] = table
     link(tables, plan.links, seed, result, rows)
+    if mask_pii:
+        _mask_tables(tables, plan.links, result)
     for table in tables.values():
         finish(table)
     result.tables = list(tables.values())

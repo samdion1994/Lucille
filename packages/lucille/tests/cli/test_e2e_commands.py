@@ -169,6 +169,21 @@ CASES: dict[str, Case] = {
         ("IN-AMT", LIN, "--jcl", LIN), 0, '"start_found": true'
     ),
     "cobol analyze le-info": Case(("CEEDAYS",), 0, "CEEDAYS"),
+    "cobol analyze pii": Case((W,), 0, '"classified_fields"'),
+    "cobol convert": Case(
+        (
+            "{ws}/rec.bin",
+            "--copybook",
+            "{ws}/copy/CUSTOMER.cpy",
+            "--from",
+            "record",
+            "--to",
+            "csv",
+        ),
+        0,
+        "CUSTOMER-ID,CUSTOMER-NAME",
+        before=(MAKE_RECORDS,),
+    ),
     "cobol check": Case((), 2, "usage: lu cobol check <verb>"),
     "cobol check recursion": Case((W,), 0, PROGRAM_WRITER),
     "cobol check move-types": Case((W,), 0, PROGRAM_WRITER),
@@ -203,6 +218,11 @@ CASES: dict[str, Case] = {
         before=(MAKE_RECORDS,),
     ),
     "cobol generate fixtures": Case((W, "--seed", "1"), 0, '"bundle_version"'),
+    "cobol generate schema": Case(
+        ("{ws}/copy/CUSTOMER.cpy", "--to", "json-schema"),
+        0,
+        '"$schema"',
+    ),
     # -- jcl --------------------------------------------------------------
     "jcl": Case((), 2, "usage: lu jcl <verb>"),
     "jcl parse": Case((FEEJOB,), 0, '"name": "FEEJOB"'),

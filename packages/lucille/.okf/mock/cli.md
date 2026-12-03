@@ -68,7 +68,9 @@ lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration
   with its `_cmd_*` handler and, beside it, the `register_<name>` that adds
   its subparser and flags: `environment` (setup, doctor, dashboard),
   `init`, `generate` (a driver over `_validated_placeholders`, the bundle
-  loaders, `_expand_and_parse`, `_checked_lines` and the `_Scaffold`
+  loaders, `_expand_and_parse` (pre-expanding `DFHVALUE(...)` via
+  `expand_dfhvalue_source` before parsing), `_checked_lines` — expanding both
+  `DFHRESP(...)` and `DFHVALUE(...)` macros — and the `_Scaffold`
   dataclass since R5, 2026-11-24; with `_fill_cut_file`, `_main_line_or_bare`,
   `_refuse_unusable_scaffold`), `fixtures`, `suites`, `run` (`_cmd_run`,
   `_cmd_run_suite`, which runs `_imply_run_flags` and `_report_checks`,

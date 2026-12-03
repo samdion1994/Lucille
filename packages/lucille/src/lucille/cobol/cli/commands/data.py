@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
+from pathlib import Path
 from typing import Any, NoReturn
 
 from lucille.core.source_io import SourceDecodeError
@@ -113,6 +116,12 @@ def _build_gen_data_parser(
         "--no-semantic",
         action="store_true",
         help="Disable field-name value heuristics (NAME, CITY, DATE, ...)",
+    )
+    p.add_argument(
+        "--mask",
+        action="store_true",
+        help="Mask sensitive/PII fields (SSN, card numbers, emails, DOB, names, ...) "
+        "with format-preserving redacted values",
     )
     p.add_argument(
         "--ignore-values",
@@ -330,6 +339,7 @@ def _cmd_gen_data(args: argparse.Namespace) -> None:
     # fit the layout is otherwise invisible in CSV/JSON/record output.
     for caveat in dataset.caveats:
         print(f"warning: {caveat}", file=sys.stderr)
+    _apply_gen_data_mask(dataset, args)
 
     output_path = getattr(args, "output", None)
 
@@ -594,6 +604,14 @@ def _build_decode_parser(
             "bytes -- the copybook probably does not match the data"
         ),
     )
+    p.add_argument(
+        "--redact",
+        action="store_true",
+        help=(
+            "Redact sensitive/PII fields (SSN, card numbers, emails, DOB, "
+            "names, ...) in decoded CSV, JSON, and hex output"
+        ),
+    )
     _add_copybook_args(p)
     _add_encoding_arg(p)
     _add_compact_arg(p)
@@ -682,6 +700,7 @@ def _cmd_decode(args: argparse.Namespace) -> None:
         _fail(str(exc))
     except OSError as exc:
         _fail(f"Cannot read data file: {exc}")
+    _apply_decode_redact(result, decoder, args)
 
     for caveat in result.caveats:
         if caveat not in decoder.layout_warnings:  # already said, as a warning
@@ -946,10 +965,16 @@ def _build_gen_fixtures_parser(
     )
     p.add_argument(
         "--format",
-        choices=["json", "csv-dir"],
+        choices=["json", "csv-dir", "cut"],
         default="json",
-        help="Output format: one JSON bundle, or one CSV per file boundary "
-        "under --output DIR (default: json)",
+        help="Output format: json bundle (default), csv-dir (one CSV per "
+        "file boundary under --output DIR), or cut (runnable .cut test suite)",
+    )
+    p.add_argument(
+        "--emit-test",
+        action="store_true",
+        help="Emit a runnable .cut test suite from the fixture bundle "
+        "(equivalent to --format cut)",
     )
     p.add_argument(
         "--list-boundaries",
@@ -1163,6 +1188,19 @@ def _cmd_gen_fixtures(args: argparse.Namespace) -> None:
             print(f"  {item}", file=sys.stderr)
         sys.exit(2)
 
+    _write_fixture_output(args, ast, bundle)
+
+
+def _write_fixture_output(args: argparse.Namespace, ast: Any, bundle: Any) -> None:
+    """Write the generated fixture bundle in the requested format."""
+    if getattr(args, "emit_test", False) or args.format == "cut":
+        from ...generators.data.cut_emitter import emit_cut_suite
+
+        out_path = getattr(args, "output", None)
+        cut_text = emit_cut_suite(bundle, program_path=args.file, output_path=out_path)
+        _verbatim_out(cut_text, out_path)
+        return
+
     if args.format == "csv-dir":
         output_dir = getattr(args, "output", None)
         if not output_dir:
@@ -1207,3 +1245,328 @@ def _cmd_gen_fixtures(args: argparse.Namespace) -> None:
             _fail(f"Cannot write output file: {e}")
     else:
         print(text)
+
+
+# -- PII masking / redaction helpers ------------------------------------------
+
+
+def _apply_gen_data_mask(dataset: Any, args: argparse.Namespace) -> None:
+    if not getattr(args, "mask", False):
+        return
+    from ...generators.data.masking import mask_rows
+
+    masked, fields_map = mask_rows(dataset.fields, dataset.rows)
+    dataset.rows = masked
+    if fields_map:
+        names = ", ".join(sorted(fields_map))
+        print(f"note: masked {len(fields_map)} PII field(s): {names}", file=sys.stderr)
+
+
+def _apply_decode_redact(result: Any, decoder: Any, args: argparse.Namespace) -> None:
+    if not getattr(args, "redact", False):
+        return
+    from ...generators.data.masking import classify_view_fields, redact_decode_result
+
+    chosen = decoder.resolve_view(args.view)
+    specs = [pf.spec for pf in chosen.fields]
+    classified = classify_view_fields(chosen, decoder.views, include_filler=True)
+    redacted = redact_decode_result(result, specs, classified=classified)
+    if redacted:
+        names = ", ".join(sorted(redacted))
+        print(
+            f"note: redacted {len(redacted)} PII field(s): {names}",
+            file=sys.stderr,
+        )
+
+
+# -- Subcommand: gen-schema ---------------------------------------------------
+
+
+def _build_schema_parser(subparsers: Subparsers) -> None:
+    p = subparsers.add_parser(
+        "gen-schema",
+        help="Generate a modern schema or typed record codec from a COBOL copybook",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  lu cobol generate schema CUSTOMER.cpy --to json-schema\n"
+            "  lu cobol generate schema CUSTOMER.cpy --to sql --table-name CUSTOMERS\n"
+            "  lu cobol generate schema CUSTOMER.cpy --to python --charset ebcdic -o customer.py"
+        ),
+    )
+    p.add_argument("file", help="Path to the copybook (or COBOL source) file")
+    p.add_argument(
+        "--to",
+        dest="schema_format",
+        choices=["json-schema", "avro", "protobuf", "sql", "python", "java"],
+        default="json-schema",
+        help="Target format (default: json-schema)",
+    )
+    p.add_argument(
+        "--record",
+        default=None,
+        metavar="NAME",
+        help="Level-01 record to export (default: first generatable record)",
+    )
+    p.add_argument(
+        "--view",
+        default=None,
+        metavar="NAME",
+        help="REDEFINES overlay view to export (default: base record)",
+    )
+    p.add_argument(
+        "--charset",
+        choices=["ascii", "ebcdic"],
+        default="ascii",
+        help="Target charset for generated Python/Java record codecs (default: ascii)",
+    )
+    p.add_argument(
+        "--endian",
+        choices=["auto", "big", "little", "native"],
+        default="auto",
+        help="Byte order for COMP-5 and float fields in generated codecs",
+    )
+    p.add_argument(
+        "--table-name",
+        default=None,
+        metavar="NAME",
+        help="Override SQL table name for --to sql",
+    )
+    _add_copybook_args(p)
+    _add_encoding_arg(p)
+    _add_compact_arg(p)
+    _add_output_arg(p)
+    p.set_defaults(func=_cmd_schema)
+
+
+def _cmd_schema(args: argparse.Namespace) -> None:
+    from ...generators.data.encoding import Charset, Endian
+    from ...generators.data.schema import SchemaFormat, generate_schema_from_source
+    from ...layout.errors import CopybookLayoutError
+
+    source = _read_source(args.file, getattr(args, "encoding", None))
+    layout_warnings: list[str] = []
+    try:
+        rendered = generate_schema_from_source(
+            source,
+            fmt=SchemaFormat(args.schema_format),
+            record=args.record,
+            view=args.view,
+            charset=Charset(args.charset),
+            endian=Endian(args.endian),
+            table_name=args.table_name,
+            compact=bool(args.compact),
+            copybook_paths=args.copybook_path or None,
+            warnings_out=layout_warnings,
+        )
+    except CopybookLayoutError as exc:
+        _fail(str(exc))
+    _warn_layout(layout_warnings)
+    _verbatim_out(rendered, getattr(args, "output", None))
+
+
+# -- Subcommand: convert ------------------------------------------------------
+
+
+def _build_convert_parser(subparsers: Subparsers) -> None:
+    p = subparsers.add_parser(
+        "convert",
+        help="Convert record data bidirectionally between COBOL record images and CSV/JSON/JSONL",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  lu cobol convert CUSTOMER.dat --copybook CUSTOMER.cpy --charset ebcdic --to csv -o customer.csv\n"
+            "  lu cobol convert customer.csv --copybook CUSTOMER.cpy --charset ebcdic --to record -o CUSTOMER.dat\n"
+            "  lu cobol convert CUSTOMER.dat --copybook CUSTOMER.cpy --charset ebcdic --to jsonl --mask -o masked.jsonl"
+        ),
+    )
+    p.add_argument("file", help="Path to the input data file")
+    p.add_argument(
+        "--copybook",
+        "-c",
+        required=True,
+        metavar="FILE",
+        help="Copybook (or COBOL program) whose record layout describes the data",
+    )
+    p.add_argument(
+        "--from",
+        dest="source_format",
+        choices=["record", "csv", "json", "jsonl"],
+        default=None,
+        help="Input format (inferred from file extension when omitted)",
+    )
+    p.add_argument(
+        "--to",
+        dest="target_format",
+        choices=["record", "csv", "json", "jsonl"],
+        default=None,
+        help="Output format (inferred from --output extension when omitted)",
+    )
+    p.add_argument(
+        "--record",
+        default=None,
+        metavar="NAME",
+        help="Level-01 record in the copybook (default: first)",
+    )
+    p.add_argument(
+        "--view",
+        default=None,
+        metavar="NAME",
+        help="REDEFINES overlay view (default: base record)",
+    )
+    _add_record_file_args(p)
+    p.add_argument(
+        "--out-charset",
+        choices=["ascii", "ebcdic"],
+        default=None,
+        help="Output charset when converting record -> record (defaults to --charset)",
+    )
+    p.add_argument(
+        "--mask",
+        action="store_true",
+        help="Mask sensitive/PII fields during conversion",
+    )
+    p.add_argument(
+        "--report",
+        default=None,
+        metavar="FILE",
+        help="Write a JSON conversion report (counts, masked fields, per-field errors)",
+    )
+    p.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 when any field error or trailing bytes occur",
+    )
+    _add_copybook_args(p)
+    _add_encoding_arg(p)
+    _add_compact_arg(p)
+    _add_output_arg(p)
+    p.set_defaults(func=_cmd_convert)
+
+
+def _resolve_convert_formats(args: argparse.Namespace) -> tuple[Any, Any]:
+    from ...generators.data.convert import ConvertFormat, infer_format
+
+    src_fmt = (
+        ConvertFormat(args.source_format)
+        if args.source_format
+        else infer_format(args.file)
+    )
+    if src_fmt is None:
+        _fail("Cannot infer --from format from input file extension; pass --from")
+    out_path = getattr(args, "output", None)
+    tgt_fmt = (
+        ConvertFormat(args.target_format)
+        if args.target_format
+        else (infer_format(out_path) if out_path else None)
+    )
+    if tgt_fmt is None:
+        _fail("Cannot infer --to format; pass --to record|csv|json|jsonl")
+    return src_fmt, tgt_fmt
+
+
+def _write_convert_bytes(data: bytes, output_path: str | None, is_binary: bool) -> None:
+    if output_path:
+        dest = Path(output_path)
+        tmp_path: str | None = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=f".{dest.name}.", dir=str(dest.parent or Path("."))
+            )
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(tmp_path, dest)
+            tmp_path = None
+        except OSError as exc:
+            _fail(f"Cannot write output file: {exc}")
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        return
+    if is_binary:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    else:
+        print(data.decode("utf-8"), end="")
+
+
+def _check_distinct_report_path(
+    output_path: str | None, report_path: str | None
+) -> None:
+    if output_path and report_path:
+        if Path(output_path).resolve() == Path(report_path).resolve():
+            _fail("--output and --report must refer to different files")
+
+
+def _cmd_convert(args: argparse.Namespace) -> None:
+    from ...generators.data.convert import ConversionError, ConvertFormat, convert_bytes
+    from ...generators.data.decoding import RecordDecoder
+    from ...generators.data.encoding import (
+        Charset,
+        EncodingOptions,
+        Endian,
+        RecordFormat,
+    )
+    from ...layout.errors import CopybookLayoutError
+
+    output_path = getattr(args, "output", None)
+    _check_distinct_report_path(output_path, args.report)
+    src_fmt, tgt_fmt = _resolve_convert_formats(args)
+    in_opts = _decode_encoding_options(args)
+    out_charset = Charset(args.out_charset or args.charset)
+    out_opts = EncodingOptions(
+        charset=out_charset,
+        endian=Endian(args.endian),
+        record_separator=b"\n" if args.record_separator == "newline" else b"",
+        record_format=RecordFormat(args.record_format or "fixed"),
+    )
+    try:
+        decoder = RecordDecoder.from_copybook_file(
+            args.copybook,
+            record=args.record,
+            opts=in_opts,
+            record_length=args.record_length,
+            copybook_paths=args.copybook_path or None,
+            source_encoding=args.encoding,
+        )
+        with open(args.file, "rb") as handle:
+            raw = handle.read()
+        out_bytes, report = convert_bytes(
+            decoder,
+            raw,
+            source_format=src_fmt,
+            target_format=tgt_fmt,
+            view=args.view,
+            in_opts=in_opts,
+            out_opts=out_opts,
+            mask_pii=bool(args.mask),
+            compact=bool(args.compact),
+        )
+    except (ConversionError, CopybookLayoutError) as exc:
+        _fail(str(exc))
+    except OSError as exc:
+        _fail(f"Cannot read file: {exc}")
+    except SourceDecodeError as exc:
+        _fail(f"Cannot read copybook {args.copybook}: {exc}")
+
+    _warn_layout(decoder.layout_warnings)
+    if report.errors:
+        print(
+            f"warning: {len(report.errors)} field conversion error(s)",
+            file=sys.stderr,
+        )
+    if args.strict and not report.ok:
+        report.records_written = 0
+        if args.report:
+            _json_out(report.to_dict(), args.compact, args.report)
+        sys.exit(1)
+    _write_convert_bytes(
+        out_bytes,
+        output_path,
+        is_binary=(tgt_fmt is ConvertFormat.RECORD),
+    )
+    if args.report:
+        _json_out(report.to_dict(), args.compact, args.report)

@@ -511,5 +511,7 @@ def test_only_record_layout_subcommands_lack_debug_lines() -> None:
         "config",
         "ask",  # runs other subcommands, which read debug_lines from lucille.toml
         "init",  # parses nothing
+        "gen-schema",  # reads a copybook layout; generator takes no debug_lines
+        "convert",  # reads a copybook layout and data files; no debug_lines
         *QUESTION_COMMANDS,
     }

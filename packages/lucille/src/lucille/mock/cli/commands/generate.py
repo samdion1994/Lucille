@@ -457,8 +457,10 @@ def _expand_and_parse(
             return None
         raw_source = expansion.expanded_source
         source_location_map = dict(expansion.source_location_map or {})
+    from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
+
     raw_source = activate_debugging_lines(raw_source)
-    result = parse_cobol(raw_source, filename=source_path.name)
+    result = parse_cobol(expand_dfhvalue_source(raw_source), filename=source_path.name)
     normalize_flow_targets(result.ast)
     if not result.success or result.ast is None:
         print(f"lu mock generate: {len(result.errors)} parse error(s):")
@@ -475,7 +477,12 @@ def _checked_lines(
     lines the scaffold reads; None (reported) when refused."""
     from lucille.cobol.api import normalize_fixed_format, strip_compiler_directives
     from lucille.mock.analysis.cics_eib import cics_eib_plan
-    from lucille.mock.analysis.cics_resp import expand_dfhresp, expansion_note
+    from lucille.mock.analysis.cics_resp import (
+        expand_dfhresp,
+        expand_dfhvalue,
+        expansion_note,
+        value_expansion_note,
+    )
     from lucille.mock.analysis.linkage import address_of_sites, linkage_plan
     from lucille.mock.analysis.refusal import (
         check_cics_eib_layout,
@@ -513,10 +520,13 @@ def _checked_lines(
             "generate", linkage, applied=False, address_of=preview_address_of
         )
 
-    # Same translator-exact DFHRESP expansion `run_static_checks` applies.
+    # Same translator-exact DFHRESP / DFHVALUE expansion `run_static_checks` applies.
     lines, resp_expansions = expand_dfhresp(lines)
     if resp_expansions:
         print(f"lu mock generate: {expansion_note(resp_expansions)}")
+    lines, value_expansions = expand_dfhvalue(lines)
+    if value_expansions:
+        print(f"lu mock generate: {value_expansion_note(value_expansions)}")
     if _refused(check_cics_eib_layout(result.ast, lines)):
         return None
     cics_eib = cics_eib_plan(result.ast, lines)

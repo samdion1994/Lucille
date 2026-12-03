@@ -55,7 +55,9 @@ NOT_REPORTS = {
     "preprocess": "prints source text",
     "expand": "prints expanded source and its expansion log",
     "gen-data": "generates test data, not an analysis",
+    "gen-schema": "generates schemas and typed codecs, not an analysis",
     "decode": "decodes records, not an analysis",
+    "convert": "converts record data between formats, not an analysis",
     "compare": "compares records, not an analysis",
     "gen-fixtures": "a versioned fixture bundle (bundle_version), not an analysis",
     "jcl": "prints the JCL model (needs the [jcl] extra)",
@@ -96,6 +98,7 @@ def _commands(src: str, other: str, root: str) -> dict[str, list[str]]:
         "sql-cics-check",
         "business-rules",
         "lineage",
+        "pii",
     ]
     commands = {name: [name, src] for name in single}
     commands.update(

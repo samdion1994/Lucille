@@ -256,6 +256,7 @@ OKF_MAP = [
         [".okf/cobol/analysis/sql-cics-ims.md"],
     ),
     ("src/lucille/cobol/analysis/lint.py", [".okf/cobol/analysis/lint.md"]),
+    ("src/lucille/cobol/analysis/pii.py", [".okf/cobol/analysis/lint.md"]),
     ("src/lucille/cobol/analysis/bug_patterns.py", [".okf/cobol/analysis/lint.md"]),
     ("src/lucille/cobol/analysis/compiler_checks.py", [".okf/cobol/analysis/lint.md"]),
     ("src/lucille/cobol/analysis/code_patterns.py", [".okf/cobol/analysis/lint.md"]),
@@ -389,6 +390,29 @@ OKF_MAP = [
     (
         "src/lucille/cobol/generators/data/bundle.py",
         [".okf/cobol/generators/fixtures.md"],
+    ),
+    (
+        "src/lucille/cobol/generators/data/cut_emitter.py",
+        [".okf/cobol/generators/fixtures.md"],
+    ),
+    (
+        "src/lucille/cobol/generators/data/masking.py",
+        [
+            ".okf/cobol/generators/record-data.md",
+            ".okf/cobol/generators/decode-compare.md",
+        ],
+    ),
+    (
+        "src/lucille/cobol/generators/data/schema.py",
+        [".okf/cobol/generators/record-data.md"],
+    ),
+    (
+        "src/lucille/cobol/generators/data/_record_emitters.py",
+        [".okf/cobol/generators/record-data.md"],
+    ),
+    (
+        "src/lucille/cobol/generators/data/convert.py",
+        [".okf/cobol/generators/decode-compare.md"],
     ),
     ("src/lucille/cobol/batch.py", [".okf/cobol/batch.md"]),
     ("src/lucille/cobol/portfolio.py", [".okf/cobol/batch.md"]),
