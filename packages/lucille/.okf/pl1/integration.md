@@ -12,7 +12,7 @@ This concept documents the exact API that `lucille.pl1` exposes and that the bac
 
 > Full canonical contract: [interface-contract.md](../../design/pl1/interface-contract.md)
 
-**Integration method:** `lu pl1` is an **editable install** (`pip install -e ../pl1-parser`). Changes to `src/lucille/pl1/` propagate immediately to the backend — no copy step needed.
+**Integration method:** the backend still installs the old `pl1-parser` repository (an editable install of it), so a change to `src/lucille/pl1/` does not reach the backend until the backend phase moves it onto lucille.
 
 **Import path in backend:**
 ```python
