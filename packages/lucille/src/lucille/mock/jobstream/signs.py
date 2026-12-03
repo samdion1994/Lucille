@@ -74,3 +74,35 @@ def to_mainframe(data: bytes, specs: list[Any], line_sequential: bool) -> bytes:
         _rewrite(out, start, offsets, end)
         start = end + 1
     return bytes(out)
+
+
+_MAINFRAME_OVERPUNCH = frozenset(_POSITIVE + _NEGATIVE)
+_NATIVE_NEG = frozenset(range(ord("p"), ord("z")))
+
+
+def _iter_record_slices(data: bytes, length: int, line_sequential: bool) -> list[bytes]:
+    if not line_sequential:
+        return [data[i : i + length] for i in range(0, len(data), length)]
+    return [line.rstrip(b"\r") for line in data.split(b"\n") if line]
+
+
+def detect_mainframe_signs(
+    data: bytes, specs: list[Any], line_sequential: bool = False
+) -> bool:
+    """Return True when overpunched signed DISPLAY bytes in *data* use the
+    mainframe convention (``{A-I`` / ``}J-R``) and never GnuCOBOL's native
+    negative form (``p-y``)."""
+    offsets, length = sign_offsets(specs)
+    if not offsets or not length or not data:
+        return False
+    saw_mainframe = False
+    for rec in _iter_record_slices(data, length, line_sequential)[:200]:
+        for offset in offsets:
+            if offset >= len(rec):
+                continue
+            byte = rec[offset]
+            if byte in _NATIVE_NEG:
+                return False
+            if byte in _MAINFRAME_OVERPUNCH:
+                saw_mainframe = True
+    return saw_mainframe

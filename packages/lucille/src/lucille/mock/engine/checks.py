@@ -1439,6 +1439,30 @@ def _check_real_programs(
     return entry_program_view(suite, elsewhere - here)
 
 
+def _file_layout(index: Any, file: str, organization: str, length: int | None) -> Any:
+    """Build a :class:`FileLayout` carrying field specs when the FD has one
+    unambiguous fixed-layout record (so ``compare_file`` can emit field-level
+    semantic diffs without guessing across ``REDEFINES`` overlays)."""
+    from lucille.cobol.api import DataGeneratorOptions, build_record_views
+    from lucille.mock.splicer.real_files import FileLayout
+
+    specs: tuple[Any, ...] = ()
+    records = list(index.records_for_file(file)) if index is not None else []
+    if len(records) == 1:
+        opts = DataGeneratorOptions().for_record_image()
+        try:
+            views = build_record_views(records[0], opts)
+        except Exception:  # noqa: BLE001 - layout edge case falls back to raw byte diff
+            logger.debug("cannot build views for %s", file, exc_info=True)
+            views = None
+        if views is not None and len(views.views) == 1:
+            candidate = tuple(placed.spec for placed in views.views[0].fields)
+            total = sum(int(getattr(s, "storage_size", 0) or 0) for s in candidate)
+            if total > 0 and (length is None or total == length):
+                specs = candidate
+    return FileLayout(organization, length, specs=specs)
+
+
 def expand_real_files(
     suite: MockTestSuite,
     units: list[tuple[str | None, Any, MockSurface]],
@@ -1469,7 +1493,6 @@ def expand_real_files(
     from lucille.mock.splicer.real_files import (
         KEYED_ORGANIZATIONS,
         SELF_BUILT_ORGANIZATIONS,
-        FileLayout,
         IndexedFile,
         indexed_layout,
     )
@@ -1537,7 +1560,9 @@ def expand_real_files(
                 continue
             out.real_file_indexed[file] = keyed
             record_names[file] = {name.upper() for name in facts.record_names}
-            out.real_file_layouts[file] = FileLayout(organization, length)
+            out.real_file_layouts[file] = _file_layout(
+                index, file, organization, length
+            )
             continue
         if facts.record_type != "SD" and organization in SELF_BUILT_ORGANIZATIONS:
             staged = sorted(
@@ -1570,8 +1595,11 @@ def expand_real_files(
             )
             continue
         record_names[file] = {name.upper() for name in facts.record_names}
-        out.real_file_layouts[file] = FileLayout(
-            organization, file_record_length(index, file, facts.record_contains)
+        out.real_file_layouts[file] = _file_layout(
+            index,
+            file,
+            organization,
+            file_record_length(index, file, facts.record_contains),
         )
     if problems:
         return problems

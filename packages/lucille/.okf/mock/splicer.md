@@ -1954,3 +1954,15 @@ its readers are `model.py`, `analysis/dependencies.py` (which decides what
 `generate --real-file` accepts), `dsl/real_file_suite.py` and
 `engine/checks.py`. `KEYED_ORGANIZATIONS` and `SELF_BUILT_ORGANIZATIONS`
 stay in `real_files.py`.
+
+## Field-level semantic diffs (2026-12-03)
+
+`FileLayout` (`splicer/real_files.py`) carries an optional `specs: tuple[Any, ...]`
+of byte-complete `FieldSpec`s attached by `engine/checks.py._file_layout` (for
+single-view FDs) and `jobstream/runner.py` (`StepFile.specs` / `JobRun.field_specs`).
+When a record differs in `compare_file`, `splicer/semantic_diff.py`
+(`format_record_diff`) decodes up to `MAX_SHOWN_FIELDS` (3) differing fields via
+`lucille.cobol.api.decode_field` (reporting field name, `PIC`, non-`DISPLAY` usage
+such as `COMP-3`/`COMP`, 1-based byte span, and decoded expected vs. actual values,
+padding trimmed `LINE SEQUENTIAL` records and falling back to hex on decode errors
+or to raw byte previews when no layout matches).

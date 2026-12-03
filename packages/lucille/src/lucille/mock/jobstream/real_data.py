@@ -6,33 +6,69 @@ its name in one of the `--data` folders, is copied into the inputs folder
 generated ones. The name is the dataset's, compared without case
 (`PROD.CUST.MASTER`, `PROD.CNTL(MEMBER)`).
 
-A file in EBCDIC (`lucille.core.source_io.detect_encoding`) is written as
-ASCII text, byte for byte through code page 037, the way a file transfer
-does: its fixed-length records stay fixed-length, and a signed DISPLAY
-field then ends in `{`, A to I, `}` or J to R (run with `signs =
-"mainframe"`, `jobstream.signs`). Only characters convert that way: a
-record with packed or binary fields would come out wrong. A file that
-holds bytes no character has (`holds_binary`) is therefore not used: the
-dataset keeps its generated records and the map names the file in a note.
-A packed or binary field whose bytes all happen to be characters cannot
-be told from text, so the map still names every converted file.
+When a reading COBOL program's 01 record layout is available,
+:func:`convert_real_input` decodes EBCDIC files (including ``COMP-3`` packed
+decimal, ``COMP``/``BINARY`` integers, and signed zoned decimal) through
+:class:`lucille.cobol.api.RecordDecoder`, flags or masks PII fields via
+:mod:`lucille.cobol.api`, and re-encodes them for GnuCOBOL. It fails honest
+on decode errors, trailing bytes, or ambiguous ``REDEFINES`` layouts (requiring
+an explicit ``view`` selector on the dataset's ``[[input]]`` entry).
+
+When no record layout is available (for example, a utility-only JCL step),
+:func:`copy_real_input` falls back to byte-for-byte CP037 text conversion and
+refuses files that contain non-character binary bytes (`holds_binary`).
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from lucille.cobol import api as cobol_api
 from lucille.core.source_io import detect_encoding, is_ebcdic_codec
+from lucille.mock.jobstream.signs import (
+    MAINFRAME,
+    NATIVE,
+    detect_mainframe_signs,
+    to_mainframe,
+)
+
+logger = logging.getLogger(__name__)
 
 #: `AppInput.generate` of an input copied from a `--data` folder.
 FROM_FILE = "file"
 _EBCDIC = "cp037"
 
-
-#: What `copy_real_input` did with a file.
+#: What `copy_real_input` / `convert_real_input` did with a file.
 COPIED = "copied"
 CONVERTED = "converted"
+CONVERTED_LAYOUT = "converted_layout"
 REFUSED = "refused"
+REFUSED_DECODE = "refused_decode"
+REFUSED_VIEW = "refused_view"
+
+_REFUSED_OUTCOMES = frozenset({REFUSED, REFUSED_DECODE, REFUSED_VIEW})
+_EBCDIC_DIGITS = frozenset(range(0xF0, 0xFA))
+_ASCII_DIGITS = frozenset(range(0x30, 0x3A))
+
+
+@dataclass
+class RealInputResult:
+    """Outcome of copying or converting one real `--data` file."""
+
+    outcome: str
+    detail: str | None = None
+    pii_fields: dict[str, str] = field(default_factory=dict)
+    masked_fields: dict[str, str] = field(default_factory=dict)
+    detected_mainframe_signs: bool = False
+    records_written: int = 0
+
+    @property
+    def refused(self) -> bool:
+        return self.outcome in _REFUSED_OUTCOMES
 
 
 def is_ebcdic(data: bytes) -> bool:
@@ -81,3 +117,315 @@ def copy_real_input(source: Path, inputs: Path, dataset: str) -> str:
     inputs.mkdir(parents=True, exist_ok=True)
     (inputs / dataset).write_bytes(data)
     return CONVERTED if converted else COPIED
+
+
+def _select_view(
+    views: Any, view_name: str | None, dataset: str
+) -> tuple[Any, str | None]:
+    available = list(views.views)
+    if len(available) == 1 and not view_name:
+        return available[0], None
+    if not view_name:
+        names = ", ".join(v.name for v in available)
+        return None, (
+            f"{dataset}: record has multiple REDEFINES views ({names}); "
+            f'set view = "<NAME>" on its [[input]] entry in app.toml'
+        )
+    wanted = view_name.upper()
+    for candidate in available:
+        if candidate.name.upper() == wanted:
+            return candidate, None
+    names = ", ".join(v.name for v in available)
+    return None, (
+        f"{dataset}: unknown REDEFINES view {view_name!r} (available: {names})"
+    )
+
+
+def _sample_text_and_zoned(raw: bytes, selected: Any) -> tuple[bytes, bytes]:
+    length = int(selected.length)
+    if length <= 0:
+        return b"", b""
+    text_chunks: list[bytes] = []
+    zoned_chunks: list[bytes] = []
+    limit = min(len(raw), length * 20)
+    for start in range(0, limit - length + 1, length):
+        rec = raw[start : start + length]
+        for pf in selected.fields:
+            if pf.spec.is_filler or pf.length <= 0:
+                continue
+            usage = str(getattr(pf.spec, "usage", "") or "DISPLAY").upper()
+            if usage != "DISPLAY":
+                continue
+            chunk = rec[pf.offset : pf.offset + pf.length]
+            cat = pf.spec.category
+            if cat in (
+                cobol_api.FieldCategory.ALPHANUMERIC,
+                cobol_api.FieldCategory.ALPHABETIC,
+            ):
+                text_chunks.append(chunk)
+            elif cat is cobol_api.FieldCategory.NUMERIC:
+                zoned_chunks.append(chunk)
+    return b"".join(text_chunks), b"".join(zoned_chunks)
+
+
+def _is_ebcdic_for_layout(raw: bytes, selected: Any) -> bool:
+    """Detect whether *raw* is EBCDIC by inspecting DISPLAY text/zoned bytes
+    (ignoring packed/binary fields that confuse whole-file detectors)."""
+    if not raw:
+        return False
+    text_bytes, zoned_bytes = _sample_text_and_zoned(raw, selected)
+    if text_bytes:
+        return is_ebcdic(text_bytes)
+    if zoned_bytes:
+        ebcdic_hits = sum(1 for b in zoned_bytes if b in _EBCDIC_DIGITS)
+        ascii_hits = sum(1 for b in zoned_bytes if b in _ASCII_DIGITS)
+        return ebcdic_hits > ascii_hits
+    return is_ebcdic(raw)
+
+
+def _decode_errors_summary(decoded: Any) -> str | None:
+    issues: list[str] = []
+    for rec in decoded.records:
+        for err in rec.record_errors:
+            issues.append(f"record {rec.index + 1}: {err}")
+        for fld in rec.fields:
+            if fld.error:
+                issues.append(f"record {rec.index + 1} field {fld.name}: {fld.error}")
+        if len(issues) >= 3:
+            break
+    if decoded.trailing:
+        issues.append(f"{len(decoded.trailing)} trailing byte(s)")
+    if not issues:
+        return None
+    return "; ".join(issues[:3])
+
+
+def _protected_indices(
+    placed_fields: Sequence[Any], key_span: tuple[int, int] | None
+) -> set[int]:
+    if key_span is None:
+        return set()
+    k_start, k_len = key_span
+    k_end = k_start + k_len
+    return {
+        idx
+        for idx, pf in enumerate(placed_fields)
+        if pf.offset < k_end and k_start < pf.offset + pf.length
+    }
+
+
+def _reencode_records(
+    specs: list[Any],
+    rows: list[list[str]],
+    *,
+    signs: str,
+) -> bytes:
+    opts = cobol_api.EncodingOptions(charset=cobol_api.Charset.ASCII)
+    raw = b"".join(cobol_api.encode_record(specs, row, opts) for row in rows)
+    if signs == MAINFRAME:
+        return to_mainframe(raw, specs, line_sequential=False)
+    return raw
+
+
+def _decode_for_view(
+    raw: bytes, views: Any, selected: Any, dataset: str, pii_map: dict[str, str]
+) -> tuple[Any | None, bool, RealInputResult | None]:
+    ebcdic = _is_ebcdic_for_layout(raw, selected)
+    charset = cobol_api.Charset.EBCDIC if ebcdic else cobol_api.Charset.ASCII
+    in_opts = cobol_api.EncodingOptions(charset=charset)
+    try:
+        decoded = cobol_api.RecordDecoder(views).decode_bytes(
+            raw, view=selected.name, opts=in_opts
+        )
+    except cobol_api.RecordDecodingError as exc:
+        return (
+            None,
+            ebcdic,
+            RealInputResult(
+                REFUSED_DECODE, detail=f"{dataset}: {exc}", pii_fields=pii_map
+            ),
+        )
+    decode_error = _decode_errors_summary(decoded)
+    if decode_error is not None:
+        return (
+            None,
+            ebcdic,
+            RealInputResult(
+                REFUSED_DECODE, detail=f"{dataset}: {decode_error}", pii_fields=pii_map
+            ),
+        )
+    return decoded, ebcdic, None
+
+
+def _write_converted_layout(
+    inputs: Path,
+    dataset: str,
+    decoded: Any,
+    placed: list[Any],
+    *,
+    ebcdic: bool,
+    mask_pii: bool,
+    signs: str,
+    key_span: tuple[int, int] | None,
+    pii_map: dict[str, str],
+) -> RealInputResult:
+    specs = [pf.spec for pf in placed]
+    rows = [[fld.value for fld in rec.fields] for rec in decoded.records]
+    masked_map: dict[str, str] = {}
+    if mask_pii:
+        skip = _protected_indices(placed, key_span)
+        rows, masked_map = cobol_api.mask_rows(specs, rows, skip_indices=skip)
+    encoded = _reencode_records(specs, rows, signs=signs)
+    inputs.mkdir(parents=True, exist_ok=True)
+    (inputs / dataset).write_bytes(encoded)
+    return RealInputResult(
+        CONVERTED_LAYOUT if ebcdic else COPIED,
+        pii_fields=pii_map,
+        masked_fields=masked_map,
+        detected_mainframe_signs=ebcdic,
+        records_written=len(rows),
+    )
+
+
+def convert_real_input(
+    source: Path,
+    inputs: Path,
+    dataset: str,
+    *,
+    record: Any | None = None,
+    view: str | None = None,
+    mask_pii: bool = False,
+    signs: str = NATIVE,
+    auto_signs: bool = False,
+    key_span: tuple[int, int] | None = None,
+) -> RealInputResult:
+    """Copy or convert *source* into ``inputs / dataset`` using *record* when
+    available. Fails honest on decode errors, trailing bytes, or ambiguous
+    ``REDEFINES`` layouts."""
+    if record is None:
+        outcome = copy_real_input(source, inputs, dataset)
+        return RealInputResult(
+            outcome=outcome,
+            detected_mainframe_signs=(outcome == CONVERTED),
+        )
+    raw = source.read_bytes()
+    opts = cobol_api.DataGeneratorOptions().for_record_image()
+    try:
+        views = cobol_api.build_record_views(record, opts)
+    except cobol_api.CopybookLayoutError as exc:
+        return RealInputResult(REFUSED_DECODE, detail=f"{dataset}: {exc}")
+    selected, view_error = _select_view(views, view, dataset)
+    if view_error is not None:
+        return RealInputResult(REFUSED_VIEW, detail=view_error)
+    placed = list(selected.fields)
+    specs = [pf.spec for pf in placed]
+    classified = cobol_api.classify_view_fields(selected, views)
+    pii_map = {specs[idx].column: cat.value for idx, cat in classified.items()}
+    decoded, ebcdic, failure = _decode_for_view(raw, views, selected, dataset, pii_map)
+    if failure is not None:
+        return failure
+    assert decoded is not None
+    if not ebcdic and not mask_pii:
+        mainframe_signs = detect_mainframe_signs(raw, specs, line_sequential=False)
+        inputs.mkdir(parents=True, exist_ok=True)
+        (inputs / dataset).write_bytes(raw)
+        return RealInputResult(
+            COPIED,
+            pii_fields=pii_map,
+            detected_mainframe_signs=mainframe_signs,
+            records_written=len(decoded.records),
+        )
+    effective_signs = MAINFRAME if (auto_signs and ebcdic) else signs
+    return _write_converted_layout(
+        inputs,
+        dataset,
+        decoded,
+        placed,
+        ebcdic=ebcdic,
+        mask_pii=mask_pii,
+        signs=effective_signs,
+        key_span=key_span,
+        pii_map=pii_map,
+    )
+
+
+def _slice_fixed(data: bytes, lrecl: int) -> list[bytes]:
+    if lrecl <= 0 or len(data) % lrecl != 0:
+        return []
+    return [data[i : i + lrecl] for i in range(0, len(data), lrecl)]
+
+
+def _apply_link_step(
+    records_by_ds: dict[str, list[bytes]],
+    links: Sequence[Any],
+    seeded: set[str],
+) -> bool:
+    changed = False
+    for link in links:
+        src_ds, tgt_ds = link.source.dataset, link.target.dataset
+        if src_ds not in records_by_ds or tgt_ds not in records_by_ds:
+            continue
+        s_off, s_len = link.source.offset, link.source.length
+        t_off, t_len = link.target.offset, link.target.length
+        if tgt_ds in seeded and src_ds not in seeded:
+            allowed = {r[t_off : t_off + t_len] for r in records_by_ds[tgt_ds]}
+            kept = [
+                r for r in records_by_ds[src_ds] if r[s_off : s_off + s_len] in allowed
+            ]
+            records_by_ds[src_ds] = kept
+            seeded.add(src_ds)
+            changed = True
+        elif src_ds in seeded and tgt_ds not in seeded:
+            allowed = {r[s_off : s_off + s_len] for r in records_by_ds[src_ds]}
+            kept = [
+                r for r in records_by_ds[tgt_ds] if r[t_off : t_off + t_len] in allowed
+            ]
+            records_by_ds[tgt_ds] = kept
+            seeded.add(tgt_ds)
+            changed = True
+    return changed
+
+
+def subset_linked_inputs(
+    inputs: Path,
+    links: Sequence[Any],
+    lrecls: dict[str, int],
+    limit: int,
+) -> dict[str, tuple[int, int]]:
+    """Keep at most *limit* anchor records and only referentially matching
+    records across linked datasets in *inputs*. Returns ``{dataset: (before,
+    after)}`` for datasets that shrank."""
+    if limit <= 0 or not inputs.is_dir():
+        return {}
+    records_by_ds: dict[str, list[bytes]] = {}
+    before: dict[str, int] = {}
+    for dataset, lrecl in sorted(lrecls.items()):
+        path = inputs / dataset
+        if not path.is_file():
+            continue
+        recs = _slice_fixed(path.read_bytes(), lrecl)
+        if recs:
+            records_by_ds[dataset] = recs
+            before[dataset] = len(recs)
+    if not records_by_ds:
+        return {}
+    targets = {
+        link.target.dataset
+        for link in links
+        if link.target.dataset in records_by_ds and link.source.dataset in records_by_ds
+    }
+    seeded: set[str] = set()
+    for anchor in sorted(targets):
+        records_by_ds[anchor] = records_by_ds[anchor][:limit]
+        seeded.add(anchor)
+    while _apply_link_step(records_by_ds, links, seeded):
+        pass
+    for dataset, recs in records_by_ds.items():
+        if dataset not in seeded and len(recs) > limit:
+            records_by_ds[dataset] = recs[:limit]
+    changed: dict[str, tuple[int, int]] = {}
+    for dataset, recs in records_by_ds.items():
+        if len(recs) != before[dataset]:
+            (inputs / dataset).write_bytes(b"".join(recs))
+            changed[dataset] = (before[dataset], len(recs))
+    return changed

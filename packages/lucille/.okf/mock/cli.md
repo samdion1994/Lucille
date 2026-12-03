@@ -2630,20 +2630,34 @@ with the plans `plan_real_files` gives for the program). A SORT's ZD key
 
 `app init --data DIR` (repeatable; `jobstream/real_data.py`, `app._real_inputs`):
 each outside dataset with no file in the inputs folder and a file of its name
-(without case) in a DIR is copied into the inputs folder, `generate = "file"`;
-it runs before the scenario inputs, which skip a dataset that has a file. A
-file `detect_encoding` calls EBCDIC is decoded through cp037 to ASCII bytes,
-and one note names every converted file: only text converts. An EBCDIC file
-holding a byte that is no character (`real_data.holds_binary`: a control code
-other than X'00') has packed or binary fields, is not copied (`REFUSED`), and
-a second note names it; its dataset keeps generated records. A converted file
-has no newlines and no LRECL. `JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that
-is a whole number of the reader's records, in the reader's record length and
-keeps that length for later readers: the reader is the program's INDEXED file
-(`_keyed_input`) or the cluster a REPRO loads (`Idcams._target_lrecl` sets
-`Catalog.input_lrecl` while the input is read). Anything else stays a gap
-("record length unknown"); a fixed sequential program file already took the
-bytes as they are.
+(without case) in a DIR is copied or converted into the inputs folder, `generate = "file"`;
+it runs before the generated inputs, which skip a dataset that has a file. When a
+reading COBOL program's 01 record layout is resolved (`jobstream/linked_inputs.py`,
+`resolve_reader_record`), `convert_real_input` decodes EBCDIC files including
+`COMP-3`/binary fields through `lucille.cobol.api.RecordDecoder`, flags PII fields
+via `classify_view_fields` (warning when `--mask-pii` is off; masking non-key PII
+when `--mask-pii` is on), and re-encodes to GnuCOBOL ASCII (`CONVERTED_LAYOUT`).
+Decode errors, trailing bytes (`REFUSED_DECODE`), or ambiguous `REDEFINES` overlays
+without an explicit `[[input]] view = "..."` (`REFUSED_VIEW`) fail honest and write
+nothing. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
+conversion (`CONVERTED`) and refuses binary bytes (`holds_binary` / `REFUSED`).
+When `--signs` is omitted on `app init`, `signs.detect_mainframe_signs` and EBCDIC
+conversions auto-select `signs = "mainframe"` with a note (passing `--signs native`
+keeps native). `--subset N` (`real_data.subset_linked_inputs`, `linked_inputs.apply_real_subset`)
+referentially subsets linked real datasets to at most `N` anchor records. When outside
+datasets remain unpopulated and share cross-file keys in the scan (`linked_inputs.write_linked_inputs`
+via `lucille.scan.api.build_testdata(charset=Charset.ASCII)`), `app init` writes
+key-linked synthetic inputs (`generate = "linked"`) before falling back to per-program
+scenarios. During `job` / `app run`, `jobstream/diagnostics.py` (`clock_filter_notes`)
+flags RC=0 COBOL or `SORT` steps that read non-empty input and write 0 bytes while
+referencing `CURRENT-DATE` / `ACCEPT FROM DATE` or date `INCLUDE`/`OMIT` cards when
+`LUCILLE_MOCK_CURRENT_DATE` is unset. A converted file has no newlines and no LRECL;
+`JobRun.records_of(key, reader_lrecl)` reads a dataset with neither, that is a whole
+number of the reader's records, in the reader's record length and keeps that length
+for later readers: the reader is the program's INDEXED file (`_keyed_input`) or the
+cluster a REPRO loads (`Idcams._target_lrecl` sets `Catalog.input_lrecl` while the
+input is read). Anything else stays a gap ("record length unknown"); a fixed
+sequential program file already took the bytes as they are.
 
 ### The step's PARM and its return code (2026-11-30)
 

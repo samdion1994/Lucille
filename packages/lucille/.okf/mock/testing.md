@@ -37,6 +37,10 @@ including that every example program's real-able files are exactly what
 groups and section-direct `GENERATE`),
 `test_cut_emitter_roundtrip.py` (`gen-fixtures --emit-test` `.cut` round-trip
 and `OF`-qualified/subscripted `ROWS` + `DYNCALL` parsing via `dsl.parser.parse_cut`),
+`test_phase1_truthful_data.py` (field-level semantic diffs for `COMP-3`/`COMP`/zoned/`LINE SEQUENTIAL`,
+layout-aware EBCDIC/`COMP-3` conversion, PII warnings/masking, fail-honest `REDEFINES`/decode
+refusals, key-preserving subsetting, auto mainframe-sign detection, scan-backed key-linked
+`app init` inputs, `app.toml` `view` round-trip, and clock/date empty-output diagnostics),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,

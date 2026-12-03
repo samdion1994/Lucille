@@ -50,9 +50,13 @@ from lucille.mock.jobstream.idcams import (
 )
 from lucille.mock.jobstream.real_data import (
     CONVERTED,
+    CONVERTED_LAYOUT,
     FROM_FILE,
     REFUSED,
-    copy_real_input,
+    REFUSED_DECODE,
+    REFUSED_VIEW,
+    RealInputResult,
+    convert_real_input,
     find_data_file,
 )
 from lucille.mock.jobstream.runner import (
@@ -75,7 +79,7 @@ from lucille.mock.jobstream.runner import (
     source_view_of,
     write_execution_path,
 )
-from lucille.mock.jobstream.signs import NATIVE, SIGN_MODES
+from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, SIGN_MODES
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -142,6 +146,7 @@ class AppInput:
     #: first) or `lines` (numbered placeholder lines, for a utility or stub).
     generate: str = "layout"
     lrecl: int | None = None
+    view: str | None = None
 
 
 @dataclass
@@ -417,10 +422,14 @@ def map_application(
     scenario_inputs: bool = True,
     probes: bool = True,
     order: list[str] | None = None,
-    signs: str = "native",
+    signs: str | None = None,
     data: list[Path] | None = None,
     only_jobs: list[Path] | None = None,
     light: bool = False,
+    mask_pii: bool = False,
+    subset: int | None = None,
+    linked_inputs: bool = True,
+    input_views: dict[str, str] | None = None,
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `command` is the lu mock CLI, run in-process to generate each
@@ -470,7 +479,7 @@ def map_application(
         expected_dir=expected_dir,
         rows=rows,
         seed=seed,
-        signs=signs,
+        signs=signs or NATIVE,
     )
     # Light: no program is parsed, so a DD's role is its DISP's.
     index = {} if light else index_sources(src_dirs)
@@ -574,7 +583,16 @@ def map_application(
         return app
     _inputs_and_outputs(app, jobs, uses, index)
     _member_inputs(app, app_inputs)
-    _real_inputs(app, app_inputs, data or [])
+    _real_inputs(
+        app,
+        app_inputs,
+        data or [],
+        index=index,
+        mask_pii=mask_pii,
+        auto_signs=(signs is None),
+        subset=subset,
+        input_views=input_views,
+    )
     if order:
         wanted = [name.upper() for name in order]
         unknown = [name for name in wanted if name not in jobs]
@@ -588,10 +606,16 @@ def map_application(
             _program(app, program, index[program], steps, index, command)
         )
     _stubs(app, stub_steps, utility_steps)
-    if command is not None and scenario_inputs:
-        write_scenario_inputs(app, index, command)
-    if command is not None and probes:
-        write_probes(app, index, command)
+    _populate_generated_inputs(
+        app,
+        app_inputs,
+        index,
+        command,
+        linked_inputs=linked_inputs,
+        scenario_inputs=scenario_inputs,
+        probes=probes,
+        mask_pii=mask_pii,
+    )
     return app
 
 
@@ -846,23 +870,34 @@ def _member_inputs(app: AppMap, inputs: Path) -> None:
         entry.generate = "member"
 
 
-def _real_inputs(app: AppMap, inputs: Path, folders: list[Path]) -> None:
-    """Each outside input with no file in the inputs folder yet and a file
-    of its name in a `--data` folder is copied there (`generate = "file"`;
-    `jobstream.real_data`). A file converted from EBCDIC is named in a
-    note, and so is one left out because it holds packed or binary fields
-    (its dataset keeps generated records)."""
-    done: dict[str, list[str]] = {CONVERTED: [], REFUSED: []}
-    for entry in app.inputs:
-        if not folders or _input_file(inputs, entry.dataset):
-            continue
-        source = find_data_file(folders, entry.dataset)
-        if source is None:
-            continue
-        outcome = copy_real_input(source, inputs, entry.dataset)
-        done.setdefault(outcome, []).append(entry.dataset)
-        if outcome != REFUSED:
-            entry.generate = FROM_FILE
+def _reader_record_for(
+    app: AppMap, entry: AppInput, index: dict[str, Path]
+) -> tuple[Any | None, tuple[int, int] | None]:
+    if not entry.read_by:
+        return None, None
+    from lucille.mock.jobstream.datasets import reader_of
+    from lucille.mock.jobstream.linked_inputs import resolve_reader_record
+
+    reader = reader_of(entry.read_by[0])
+    if reader is None or reader[0] not in index:
+        return None, None
+    return resolve_reader_record(index[reader[0]], reader[1], list(app.copybook_paths))
+
+
+def _record_real_notes(
+    app: AppMap,
+    done: dict[str, list[str]],
+    details: list[str],
+    pii_warnings: list[str],
+    masked_notes: list[str],
+    auto_mainframe: bool,
+) -> None:
+    if done[CONVERTED_LAYOUT]:
+        app.notes.append(
+            f"{len(done[CONVERTED_LAYOUT])} EBCDIC data file(s) were converted "
+            "using their COBOL record layout (preserving COMP-3/binary fields): "
+            + ", ".join(done[CONVERTED_LAYOUT])
+        )
     if done[CONVERTED]:
         app.notes.append(
             f"{len(done[CONVERTED])} data files were converted from EBCDIC as text "
@@ -876,6 +911,159 @@ def _real_inputs(app: AppMap, inputs: Path, folders: list[Path]) -> None:
             " fields; convert them with their record layout and put the result"
             " in the inputs folder): " + ", ".join(done[REFUSED])
         )
+    app.notes.extend(details)
+    if pii_warnings:
+        app.notes.append(
+            "PII detected in real input data (re-run with --mask-pii to redact): "
+            + "; ".join(pii_warnings)
+        )
+    if masked_notes:
+        app.notes.append("masked PII fields: " + "; ".join(masked_notes))
+    if auto_mainframe:
+        app.notes.append(
+            'auto-selected signs = "mainframe" from EBCDIC / mainframe-signed '
+            "real input data (pass --signs native to override)"
+        )
+
+
+def _ingest_one_real_input(
+    app: AppMap,
+    entry: AppInput,
+    source: Path,
+    inputs: Path,
+    *,
+    index: dict[str, Path],
+    mask_pii: bool,
+    auto_signs: bool,
+    selected_view: str | None,
+) -> RealInputResult:
+    if selected_view:
+        entry.view = selected_view
+    record, key_span = _reader_record_for(app, entry, index)
+    return convert_real_input(
+        source,
+        inputs,
+        entry.dataset,
+        record=record,
+        view=selected_view,
+        mask_pii=mask_pii,
+        signs=app.signs,
+        auto_signs=auto_signs,
+        key_span=key_span,
+    )
+
+
+def _collect_real_outcome(
+    entry: AppInput,
+    result: RealInputResult,
+    *,
+    mask_pii: bool,
+    done: dict[str, list[str]],
+    details: list[str],
+    pii_warnings: list[str],
+    masked_notes: list[str],
+) -> bool:
+    done.setdefault(result.outcome, []).append(entry.dataset)
+    if result.refused:
+        if result.detail:
+            details.append(f"refused real data ({result.outcome}): {result.detail}")
+        return False
+    entry.generate = FROM_FILE
+    if result.masked_fields:
+        masked_notes.append(
+            f"{entry.dataset} ({', '.join(sorted(result.masked_fields))})"
+        )
+    elif result.pii_fields and not mask_pii:
+        pii_warnings.append(f"{entry.dataset} ({', '.join(sorted(result.pii_fields))})")
+    return result.detected_mainframe_signs
+
+
+def _real_inputs(
+    app: AppMap,
+    inputs: Path,
+    folders: list[Path],
+    *,
+    index: dict[str, Path] | None = None,
+    mask_pii: bool = False,
+    auto_signs: bool = False,
+    subset: int | None = None,
+    input_views: dict[str, str] | None = None,
+) -> None:
+    """Copy or convert each outside dataset found in a `--data` folder into
+    *inputs* (`generate = "file"`). Uses the reading program's COBOL record
+    layout when available (handling EBCDIC ``COMP-3``/binary fields, PII
+    warnings/masking, and fail-honest decode / ``REDEFINES`` diagnostics)."""
+    if not folders:
+        return
+    done: dict[str, list[str]] = {
+        CONVERTED: [],
+        CONVERTED_LAYOUT: [],
+        REFUSED: [],
+        REFUSED_DECODE: [],
+        REFUSED_VIEW: [],
+    }
+    details: list[str] = []
+    pii_warnings: list[str] = []
+    masked_notes: list[str] = []
+    detected_mainframe = False
+    views_map = {k.upper(): v for k, v in (input_views or {}).items()}
+    for entry in app.inputs:
+        if _input_file(inputs, entry.dataset):
+            continue
+        source = find_data_file(folders, entry.dataset)
+        if source is None:
+            continue
+        result = _ingest_one_real_input(
+            app,
+            entry,
+            source,
+            inputs,
+            index=index or {},
+            mask_pii=mask_pii,
+            auto_signs=auto_signs,
+            selected_view=entry.view or views_map.get(entry.dataset.upper()),
+        )
+        if _collect_real_outcome(
+            entry,
+            result,
+            mask_pii=mask_pii,
+            done=done,
+            details=details,
+            pii_warnings=pii_warnings,
+            masked_notes=masked_notes,
+        ):
+            detected_mainframe = True
+    auto_mainframe = auto_signs and detected_mainframe and app.signs != MAINFRAME
+    if auto_mainframe:
+        app.signs = MAINFRAME
+    _record_real_notes(app, done, details, pii_warnings, masked_notes, auto_mainframe)
+    if subset is not None and subset > 0:
+        from lucille.mock.jobstream.linked_inputs import apply_real_subset
+
+        apply_real_subset(app, inputs, subset)
+
+
+def _populate_generated_inputs(
+    app: AppMap,
+    inputs: Path,
+    index: dict[str, Path],
+    command: Callable[[list[str]], int] | None,
+    *,
+    linked_inputs: bool,
+    scenario_inputs: bool,
+    probes: bool,
+    mask_pii: bool,
+) -> None:
+    """Populate missing outside datasets (key-linked first when cross-file
+    keys exist, then per-program scenarios) and stage probes."""
+    if linked_inputs and scenario_inputs and command is not None:
+        from lucille.mock.jobstream.linked_inputs import write_linked_inputs
+
+        write_linked_inputs(app, inputs, mask_pii=mask_pii)
+    if command is not None and scenario_inputs:
+        write_scenario_inputs(app, index, command)
+    if command is not None and probes:
+        write_probes(app, index, command)
 
 
 def write_probes(
@@ -1273,6 +1461,21 @@ def _ml(lines: list[str]) -> str:
     return _q(body)
 
 
+def _input_toml_lines(entry: AppInput) -> list[str]:
+    lines = [
+        "",
+        "[[input]]",
+        f"dataset = {_q(entry.dataset)}",
+        f"read_by = {_list(entry.read_by)}",
+        f"generate = {_q(entry.generate)}",
+    ]
+    if entry.lrecl:
+        lines.append(f"lrecl = {entry.lrecl}")
+    if entry.view:
+        lines.append(f"view = {_q(entry.view)}")
+    return lines
+
+
 def write_app_toml(app: AppMap, path: Path) -> str:
     """Render `app` as an editable app.toml; also write it to `path`."""
     base = path.parent.resolve()
@@ -1330,8 +1533,9 @@ def write_app_toml(app: AppMap, path: Path) -> str:
         ]
     out += ["", "# ---- Datasets that come from outside the module ----"]
     out.append(
-        '# generate = "scenarios" (app init wrote it into the inputs folder from'
+        '# generate = "linked" (app init wrote key-linked datasets from the scan),'
     )
+    out.append('# "scenarios" (app init wrote it into the inputs folder from')
     out.append(
         "# lucille cobol's fixture scenarios for the program that reads it first),"
     )
@@ -1342,15 +1546,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
     )
     out.append("# that name. Put the real file there.")
     for entry in app.inputs:
-        out += [
-            "",
-            "[[input]]",
-            f"dataset = {_q(entry.dataset)}",
-            f"read_by = {_list(entry.read_by)}",
-            f"generate = {_q(entry.generate)}",
-        ]
-        if entry.lrecl:
-            out.append(f"lrecl = {entry.lrecl}")
+        out.extend(_input_toml_lines(entry))
     out += [
         "",
         "# ---- Programs with source: DB2 tables and the mocks of their resources ----",
@@ -1451,6 +1647,7 @@ def load_app_toml(path: Path) -> AppMap:
                 read_by=list(entry.get("read_by", [])),
                 generate=str(entry.get("generate", "layout")),
                 lrecl=entry.get("lrecl"),
+                view=str(entry["view"]) if entry.get("view") else None,
             )
         )
     for program in data.get("program", []):

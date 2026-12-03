@@ -284,6 +284,8 @@ class JobRun:
         self.layouts: dict[str, bool] = {}
         #: Dataset -> the LRECL a DD that wrote it coded.
         self.lrecls: dict[str, int] = {}
+        #: Dataset -> byte-complete FieldSpec tuple of the writing COBOL FD.
+        self.field_specs: dict[str, tuple[Any, ...]] = {}
         #: VSAM clusters IDCAMS defined, by dataset (carried job to job).
         self.vsam: dict[str, VsamCluster] = {}
         #: Alternate index or path -> the dataset it stands for (its base
@@ -919,6 +921,7 @@ class JobRun:
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=out_written or self._sortin_lrecl(bindings[source_dd]),
         )
+        self._note_sort_empty(name, program, bindings, source_dd, written, data)
         return StepResult(
             name,
             program,
@@ -927,6 +930,41 @@ class JobRun:
             rc=0,
             reads=reads,
             writes=[written] if written else [],
+        )
+
+    def _note_sort_empty(
+        self,
+        name: str,
+        program: str,
+        bindings: dict[str, list[Any]],
+        source_dd: str,
+        written: str | None,
+        data: bytes,
+    ) -> None:
+        if program not in SORT_PROGRAMS or not written or data:
+            return
+        from lucille.mock.jobstream.diagnostics import clock_filter_notes
+
+        in_bytes = sum(
+            self.datasets[dataset_key(dd.dataset)].stat().st_size
+            for dd in bindings.get(source_dd) or []
+            if dd.dataset
+            and dataset_key(dd.dataset) in self.datasets
+            and self.datasets[dataset_key(dd.dataset)].is_file()
+        )
+        try:
+            sort_lines = self._control_lines(name, bindings)
+        except Exception:  # noqa: BLE001 - diagnostic-only check must not fail step
+            logger.debug("cannot read sort lines for diagnostics", exc_info=True)
+            sort_lines = []
+        self.notes.extend(
+            clock_filter_notes(
+                name,
+                program,
+                input_bytes=in_bytes,
+                empty_outputs=[written],
+                sort_lines=sort_lines,
+            )
         )
 
     def _control_lines(
@@ -1267,24 +1305,59 @@ class JobRun:
             result.detail = "; ".join(str(m) for m in unexpected)[:500]
             return result
         result.log = _log_with_return_code(result.log, name, result.rc)
+        self._save_cobol_outputs(name, step, step_dir, files, source, result)
+        return result
+
+    def _save_cobol_outputs(
+        self,
+        name: str,
+        step: Any,
+        step_dir: Path,
+        files: list[StepFile],
+        source: Path,
+        result: StepResult,
+    ) -> None:
+        from lucille.mock.jobstream.diagnostics import clock_filter_notes
+
+        input_bytes = sum(
+            f.source.stat().st_size
+            for f in files
+            if f.reads and f.source is not None and f.source.is_file()
+        )
+        empty_outputs: list[str] = []
         for spec in files:
             if not spec.writes:
                 continue
             saved = step_dir / "out" / spec.file
-            if saved.exists():
-                key = self._write_output(
-                    name,
-                    spec.ddname,
-                    spec.cards,
-                    saved.read_bytes(),
-                    holds_existing=spec.holds_existing,
-                    line_sequential=spec.line_sequential,
-                    lrecl=spec.record_length,
-                )
-                if key:
-                    result.writes.append(key)
+            if not saved.exists():
+                continue
+            payload = saved.read_bytes()
+            key = self._write_output(
+                name,
+                spec.ddname,
+                spec.cards,
+                payload,
+                holds_existing=spec.holds_existing,
+                line_sequential=spec.line_sequential,
+                lrecl=spec.record_length,
+            )
+            if key:
+                result.writes.append(key)
+                if spec.specs:
+                    self.field_specs[key] = spec.specs
+                if not payload:
+                    empty_outputs.append(key)
         self._clear_unwritten_new_temps(step, set(result.writes))
-        return result
+        if result.rc == 0:
+            self.notes.extend(
+                clock_filter_notes(
+                    name,
+                    result.program or "",
+                    input_bytes=input_bytes,
+                    empty_outputs=empty_outputs,
+                    source_path=source,
+                )
+            )
 
     def _trace_files(self, name: str, program: str) -> tuple[Path | None, Path | None]:
         """Where `--trace` puts the step's trace and coverage, or no path."""
@@ -1354,6 +1427,7 @@ class JobRun:
                 line_sequential=plan.line_sequential,
                 record_length=_record_length(plan),
                 keyed=plan.keyed,
+                specs=tuple(plan.specs),
             )
             problem = self._stage_step_file(name, program, plan, spec)
             if problem is not None:
@@ -1483,13 +1557,14 @@ class JobRun:
                 continue
             from lucille.mock.splicer.real_files import FileLayout, compare_file
 
+            specs = self.field_specs.get(key, ())
             difference = compare_file(
                 data,
                 golden.read_bytes(),
                 (
-                    FileLayout("LINE SEQUENTIAL", None)
+                    FileLayout("LINE SEQUENTIAL", None, specs=specs)
                     if self.layouts.get(key, line_framed(data, self.lrecls.get(key)))
-                    else FileLayout("SEQUENTIAL", self.lrecls.get(key))
+                    else FileLayout("SEQUENTIAL", self.lrecls.get(key), specs=specs)
                 ),
             )
             results.append(
@@ -1913,6 +1988,8 @@ class StepFile:
     #: An INDEXED file on a VSAM dataset: staged and saved whole, as
     #: fixed-length records in key order.
     keyed: bool = False
+    #: Byte-complete FieldSpec layout of the file's record (for semantic diffs).
+    specs: tuple[Any, ...] = ()
 
     @property
     def holds_existing(self) -> bool:

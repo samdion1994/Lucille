@@ -104,6 +104,7 @@ class FileLayout:
 
     organization: str
     record_length: int | None
+    specs: tuple[Any, ...] = ()
 
 
 def sandbox_name(file: str) -> str:
@@ -253,10 +254,17 @@ def compare_file(
     actual: bytes, expected: bytes, layout: FileLayout | None
 ) -> str | None:
     """None when equal, else what differs (first differing record)."""
+    from lucille.mock.splicer.semantic_diff import format_record_diff
+
     got = _records(actual, layout)
     want = _records(expected, layout)
+    line_seq = layout is not None and "LINE" in layout.organization.upper()
+    specs = layout.specs if layout is not None else ()
     for number, (a, b) in enumerate(zip(got, want, strict=False), start=1):
         if a != b:
+            semantic = format_record_diff(a, b, specs, line_sequential=line_seq)
+            if semantic is not None:
+                return f"record {number} differs: {semantic}"
             return f"record {number} differs: expected {_show(b)}, got {_show(a)}"
     if len(got) != len(want):
         return f"expected {len(want)} record(s), got {len(got)}"

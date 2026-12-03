@@ -1,0 +1,610 @@
+"""What ``lu testdata`` generates, read from the scan database.
+
+Nothing is parsed here. The rows used:
+
+- ``connections`` of type ``COBOL_DATASET_READS`` / ``COBOL_DATASET_WRITES``:
+  the dataset a program's file is bound to by a job's DD;
+- ``connections`` of type ``file_io_manifest``: each file's organization and
+  ``RECORD KEY``;
+- ``data_items``: where each field sits in its record;
+- ``field_flows``: the records of a file (``READ`` / ``WRITE``), the record a
+  file is ``READ ... INTO``, and each ``MOVE`` of a field into another file's
+  key;
+- ``dataset_touches`` and the JCL text: the ``REPRO INFILE(..) OUTFILE(..)``
+  that loads a dataset from a flat file.
+
+A dataset's layout is the record one reading program holds it in: the record
+it is ``READ ... INTO`` when that record is as long as the file's own, else
+the file's own record; of several programs, the one whose record names the
+most fields. A column is a byte range of a dataset's record, so it means the
+same whichever program's record it was found through.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+_GDG = re.compile(r"\([+-]?\d+\)$")
+_DSN = re.compile(r"^[A-Z0-9@#$][A-Z0-9@#$.\-]*$")
+_REPRO = re.compile(
+    r"\bREPRO\s+(?:-\s*)?INFILE\s*\(\s*(\w+)\s*\)\s*(?:-\s*)?"
+    r"OUTFILE\s*\(\s*(\w+)\s*\)",
+    re.IGNORECASE,
+)
+_READS, _WRITES = "COBOL_DATASET_READS", "COBOL_DATASET_WRITES"
+#: How many MOVEs back a key's value is followed to a file's record.
+MAX_HOPS = 3
+
+
+@dataclass(frozen=True, order=True)
+class Column:
+    """A byte range of a dataset's record."""
+
+    dataset: str
+    offset: int
+    length: int
+
+
+@dataclass(frozen=True)
+class Link:
+    """*source* holds values of *target*, a key (or part of one): *why*
+    names the program and the MOVE that says so."""
+
+    source: Column
+    target: Column
+    why: str
+
+
+@dataclass
+class Layout:
+    """One dataset to generate."""
+
+    dataset: str
+    program: str
+    #: The program's source, relative to the repository.
+    path: str
+    fd: str
+    #: The 01 record generated from.
+    record: str
+    length: int
+    #: Folders holding the copybooks the program copies.
+    dirs: list[str]
+    #: ``(offset, length)`` of the ``RECORD KEY``, for an indexed file.
+    key: tuple[int, int] | None = None
+    readers: list[str] = field(default_factory=list)
+    writers: list[str] = field(default_factory=list)
+    #: The flat dataset a job copies into this one (``REPRO``), and the job.
+    load_from: str | None = None
+    load_job: str | None = None
+
+
+@dataclass
+class Plan:
+    layouts: list[Layout] = field(default_factory=list)
+    links: list[Link] = field(default_factory=list)
+    #: ``(dataset, why)`` for a dataset programs read that has no layout.
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+    root: Path = field(default_factory=Path)
+
+
+@dataclass(frozen=True)
+class _Item:
+    name: str
+    record: str
+    offset: int
+    length: int
+    is_group: bool
+
+
+@dataclass
+class _Program:
+    name: str
+    file_id: int
+    path: str
+    #: Qualified name -> item.
+    items: dict[str, _Item] = field(default_factory=dict)
+    #: COBOL file name -> its definition and keys (``file_io_manifest``).
+    files: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: COBOL file name -> the 01 records under its FD.
+    fd_records: dict[str, set[str]] = field(default_factory=dict)
+    #: COBOL file name -> the records it is READ INTO.
+    into: dict[str, set[str]] = field(default_factory=dict)
+    #: Qualified names other items redefine.
+    redefined: set[str] = field(default_factory=set)
+    #: Target qualified name -> the sources MOVEd to it.
+    moves: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    #: COBOL file name -> the datasets jobs bind it to.
+    datasets: dict[str, set[str]] = field(default_factory=dict)
+
+    def record_length(self, record: str) -> int:
+        item = self.items.get(record)
+        return item.length if item else 0
+
+    def fd_length(self, fd: str) -> int:
+        return max(
+            (self.record_length(r) for r in self.fd_records.get(fd, ())), default=0
+        )
+
+    def record_for(self, fd: str) -> str | None:
+        """The record *fd*'s data is held in (module doc)."""
+        full = self.fd_length(fd)
+        held = [
+            r for r in sorted(self.into.get(fd, ())) if self.record_length(r) == full
+        ]
+        own = sorted(
+            self.fd_records.get(fd, ()), key=lambda r: (-self.record_length(r), r)
+        )
+        best = sorted(held, key=lambda r: (-self.named_fields(r), r)) + own
+        return best[0] if best else None
+
+    def named_fields(self, record: str) -> int:
+        return sum(
+            1
+            for item in self.items.values()
+            if item.record == record and not item.is_group and item.name != "FILLER"
+        )
+
+    def block(self, fd: str, record: str) -> str | None:
+        """Why *record* does not say what *fd*'s data is: more than half of
+        it is one named field, and either the record is the file's own (the
+        program never moves it to a described one) or that field is
+        redefined (the file holds several layouts)."""
+        own = record in self.fd_records.get(fd, ())
+        for qualified, item in self.items.items():
+            named = item.record == record and item.name != "FILLER"
+            wide = 2 * item.length > self.record_length(record)
+            if (
+                named
+                and wide
+                and not item.is_group
+                and (own or qualified in self.redefined)
+            ):
+                what = (
+                    "which other fields redefine"
+                    if not own
+                    else "of the file's own record"
+                )
+                return (
+                    f"{record} in {self.name} is mostly one field ({item.name}, "
+                    f"{item.length} of {self.record_length(record)} bytes) {what}"
+                )
+        return None
+
+    def key(self, fd: str) -> tuple[int, int] | None:
+        """``(offset, length)`` of *fd*'s RECORD KEY in its record, when the
+        file is indexed."""
+        spec = self.files.get(fd, {})
+        organization = str(spec.get("definition", {}).get("organization") or "")
+        name = str(spec.get("keys", {}).get("record_key") or "").upper()
+        if organization.upper() != "INDEXED" or not name:
+            return None
+        records = self.fd_records.get(fd, set())
+        for item in self.items.values():
+            if item.name == name.split(".")[-1] and item.record in records:
+                return item.offset, item.length
+        return None
+
+    def file_of(self, record: str) -> list[str]:
+        """The COBOL files *record* holds the data of."""
+        return sorted(
+            fd
+            for fd in self.datasets
+            if record in self.fd_records.get(fd, ()) or record in self.into.get(fd, ())
+        )
+
+
+def dataset_name(name: str) -> str | None:
+    """A dataset name without its GDG generation; None for a temporary or
+    symbolic name and for a member of a library."""
+    clean = _GDG.sub("", name.strip().upper())
+    return clean if _DSN.match(clean) else None
+
+
+def _rows(con: sqlite3.Connection, sql: str, args: Iterable[Any] = ()) -> list[Any]:
+    try:
+        return con.execute(sql, tuple(args)).fetchall()
+    except sqlite3.OperationalError:
+        # A scan whose flows could not be stored has no such table.
+        return []
+
+
+def _detail(raw: str | None) -> dict[str, Any]:
+    try:
+        found = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
+    programs: dict[int, _Program] = {}
+    paths = dict(_rows(con, "SELECT id, path FROM files"))
+    for file_id, name, target, raw in _rows(
+        con,
+        "SELECT source_file_id, source_name, target_name, detail_json "
+        "FROM connections WHERE type IN (?, ?) ORDER BY id",
+        (_READS, _WRITES),
+    ):
+        dataset, fd = dataset_name(target), _detail(raw).get("cobol_file_name")
+        if dataset is None or not fd or file_id not in paths:
+            continue
+        program = programs.setdefault(file_id, _Program(name, file_id, paths[file_id]))
+        program.datasets.setdefault(str(fd), set()).add(dataset)
+    for program in programs.values():
+        _load_items(con, program)
+        _load_files(con, program)
+        _load_flows(con, program)
+    return programs
+
+
+def _load_items(con: sqlite3.Connection, program: _Program) -> None:
+    for qualified, name, record, offset, length, group in _rows(
+        con,
+        "SELECT qualified_name, name, record, offset, length, is_group "
+        "FROM data_items WHERE file_id = ?",
+        (program.file_id,),
+    ):
+        if offset is not None and length is not None:
+            program.items[qualified] = _Item(name, record, offset, length, bool(group))
+
+
+def _load_files(con: sqlite3.Connection, program: _Program) -> None:
+    for (raw,) in _rows(
+        con,
+        "SELECT detail_json FROM connections "
+        "WHERE type = 'file_io_manifest' AND source_file_id = ?",
+        (program.file_id,),
+    ):
+        files = _detail(raw).get("files")
+        if isinstance(files, dict):
+            program.files.update({str(k): v for k, v in files.items()})
+
+
+def _files_by_dd(program: _Program) -> dict[str, str]:
+    """DD (or external) name -> COBOL file name, as flows name a file."""
+    by_dd: dict[str, str] = {}
+    for fd, spec in program.files.items():
+        definition = spec.get("definition", {})
+        for key in ("ddname", "physical_name"):
+            if definition.get(key):
+                by_dd.setdefault(str(definition[key]).upper(), fd)
+    return by_dd
+
+
+def _load_flows(con: sqlite3.Connection, program: _Program) -> None:
+    by_dd = _files_by_dd(program)
+    flows = _rows(
+        con,
+        "SELECT source_kind, source, target_kind, target, statement, paragraph, "
+        "exact FROM field_flows WHERE file_id = ? ORDER BY id",
+        (program.file_id,),
+    )
+    for source_kind, source, target_kind, target, *_ in flows:
+        item, name = (target, source) if source_kind == "file" else (source, target)
+        bound = by_dd.get(str(name).upper())
+        if "file" in (source_kind, target_kind) and bound and item in program.items:
+            program.fd_records.setdefault(bound, set()).add(program.items[item].record)
+    for _, source, _, target, statement, paragraph, exact in flows:
+        if statement == "REDEFINES":
+            program.redefined.add(source)
+        elif source in program.items and target in program.items:
+            _load_move(
+                program, source, target, statement, (paragraph or "") if exact else None
+            )
+
+
+def _load_move(
+    program: _Program, source: str, target: str, statement: str, paragraph: str | None
+) -> None:
+    if statement == "READ INTO":
+        for fd, records in program.fd_records.items():
+            if program.items[source].record in records:
+                program.into.setdefault(fd, set()).add(program.items[target].record)
+    elif statement == "MOVE" and paragraph is not None:
+        program.moves.setdefault(target, []).append((source, paragraph))
+
+
+def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
+    """Per program file, the folders of the copybooks it copies, nested ones
+    included."""
+    paths = dict(_rows(con, "SELECT id, path FROM files"))
+    copies: dict[int, set[int]] = {}
+    for source, target in _rows(
+        con,
+        "SELECT source_file_id, target_file_id FROM connections "
+        "WHERE type = 'includes' AND target_file_id IS NOT NULL",
+    ):
+        copies.setdefault(source, set()).add(target)
+    out: dict[int, list[str]] = {}
+    for start, first in copies.items():
+        seen: set[int] = set()
+        todo = list(first)
+        while todo:
+            book = todo.pop()
+            if book not in seen and book in paths:
+                seen.add(book)
+                todo += copies.get(book, ())
+        out[start] = sorted({str(PurePosixPath(paths[b]).parent) for b in seen})
+    return out
+
+
+def _users(con: sqlite3.Connection) -> dict[str, tuple[list[str], list[str]]]:
+    """Per dataset, the programs that read it and the ones that write it."""
+    out: dict[str, tuple[list[str], list[str]]] = {}
+    for kind, name, target in _rows(
+        con,
+        "SELECT type, source_name, target_name FROM connections "
+        "WHERE type IN (?, ?) ORDER BY source_name",
+        (_READS, _WRITES),
+    ):
+        dataset = dataset_name(target)
+        if dataset is None:
+            continue
+        users = out.setdefault(dataset, ([], []))[kind == _WRITES]
+        if name not in users:
+            users.append(name)
+    return out
+
+
+def _writing_steps(con: sqlite3.Connection) -> dict[str, list[str]]:
+    """Per dataset, the job steps running a utility that write it, as
+    ``job JOB (PROGRAM)``."""
+    out: dict[str, list[str]] = {}
+    for name, job, program in _rows(
+        con,
+        "SELECT DISTINCT dataset, job, program FROM dataset_touches "
+        "WHERE mode IN ('write', 'update') AND program NOT IN "
+        "(SELECT source_name FROM connections WHERE type = ?) ORDER BY job, program",
+        (_WRITES,),
+    ):
+        dataset = dataset_name(name or "")
+        if dataset:
+            out.setdefault(dataset, []).append(f"job {job} ({program})")
+    return out
+
+
+def _candidates(
+    programs: dict[int, _Program], dataset: str, readers: list[str]
+) -> Iterator[tuple[_Program, str, str]]:
+    reader_names = set(readers)
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        if program.name not in reader_names:
+            continue
+        for fd, datasets in sorted(program.datasets.items()):
+            record = program.record_for(fd) if dataset in datasets else None
+            if record is not None:
+                yield program, fd, record
+
+
+def _key(programs: dict[int, _Program], dataset: str) -> tuple[int, int] | None:
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        for fd, datasets in sorted(program.datasets.items()):
+            found = program.key(fd) if dataset in datasets else None
+            if found is not None:
+                return found
+    return None
+
+
+def _layouts(
+    con: sqlite3.Connection, programs: dict[int, _Program], plan: Plan
+) -> None:
+    dirs = _include_dirs(con)
+    steps = _writing_steps(con)
+    for dataset, (readers, writers) in sorted(_users(con).items()):
+        if not readers:
+            continue
+        found = sorted(
+            _candidates(programs, dataset, readers),
+            key=lambda c: (-c[0].named_fields(c[2]), c[0].name, c[0].path, c[1]),
+        )
+        if not found:
+            plan.skipped.append(
+                (dataset, f"no record of {', '.join(readers)} was found for it")
+            )
+            continue
+        program, fd, record = found[0]
+        thin = program.block(fd, record)
+        if thin is not None:
+            plan.skipped.append((dataset, thin))
+            continue
+        plan.layouts.append(
+            Layout(
+                dataset=dataset,
+                program=program.name,
+                path=program.path,
+                fd=fd,
+                record=record,
+                length=program.record_length(record),
+                dirs=dirs.get(program.file_id, []),
+                key=_key(programs, dataset),
+                readers=readers,
+                writers=writers + steps.get(dataset, []),
+            )
+        )
+
+
+def _sources(
+    program: _Program, target: str, hops: int = MAX_HOPS
+) -> Iterator[tuple[str, str]]:
+    """The fields of a file's record whose value reaches *target* through
+    MOVEs, with the paragraph of the last one."""
+    for source, paragraph in program.moves.get(target, ()):
+        if program.file_of(program.items[source].record):
+            yield source, paragraph
+        elif hops > 1:
+            for found, _ in _sources(program, source, hops - 1):
+                yield found, paragraph
+
+
+def _key_fields(program: _Program, fd: str) -> Iterator[tuple[str, _Item]]:
+    key = program.key(fd)
+    if key is None:
+        return
+    for qualified, item in program.items.items():
+        inside = key[0] <= item.offset and item.offset + item.length <= sum(key)
+        if (
+            inside
+            and not item.is_group
+            and item.record in program.fd_records.get(fd, ())
+        ):
+            yield qualified, item
+
+
+def _program_links(program: _Program) -> Iterator[Link]:
+    for fd, datasets in sorted(program.datasets.items()):
+        for qualified, target in _key_fields(program, fd):
+            for source_name, paragraph in _sources(program, qualified):
+                source = program.items[source_name]
+                if source.length != target.length:
+                    continue
+                where = f" in {paragraph}" if paragraph else ""
+                why = (
+                    f"{program.name} moves {source.name} to {target.name}, "
+                    f"the key of {fd}{where}"
+                )
+                for held in program.file_of(source.record):
+                    for one in sorted(program.datasets[held]):
+                        for other in sorted(datasets):
+                            yield Link(
+                                Column(one, source.offset, source.length),
+                                Column(other, target.offset, target.length),
+                                why,
+                            )
+
+
+def _links(programs: dict[int, _Program], plan: Plan) -> None:
+    made = {layout.dataset for layout in plan.layouts}
+    seen: set[tuple[Column, Column]] = set()
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        for link in _program_links(program):
+            pair = (link.source, link.target)
+            same = link.source.dataset == link.target.dataset
+            if same or pair in seen or not {pair[0].dataset, pair[1].dataset} <= made:
+                continue
+            seen.add(pair)
+            plan.links.append(link)
+
+
+_JCL_JOB_CARD = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})\s+JOB(?:\s|$)", re.I)
+_JCL_EXEC_CARD = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})?\s+EXEC\b", re.I)
+
+
+def _step_texts(
+    text: str,
+) -> tuple[dict[tuple[str, str], str], dict[str, list[str]]]:
+    """Slice a JCL member into per-``(job, step)`` card blocks (cols 1-72)."""
+    by_job_step: dict[tuple[str, str], list[str]] = {}
+    by_step: dict[str, list[str]] = {}
+    cur_job = ""
+    cur_step: str | None = None
+    for raw in text.splitlines():
+        card = raw[:72]
+        if m := _JCL_JOB_CARD.match(card):
+            cur_job = m.group(1).upper()
+            cur_step = None
+            continue
+        if m := _JCL_EXEC_CARD.match(card):
+            cur_step = (m.group(1) or "").upper()
+        if cur_step is not None:
+            by_job_step.setdefault((cur_job, cur_step), []).append(card)
+            by_step.setdefault(cur_step, []).append(card)
+    return (
+        {k: "\n".join(lines) for k, lines in by_job_step.items()},
+        {k: ["\n".join(lines)] for k, lines in by_step.items()},
+    )
+
+
+def _step_code(
+    by_job_step: dict[tuple[str, str], str],
+    by_step: dict[str, list[str]],
+    job: str,
+    step: str,
+) -> str:
+    job_key, step_key = job.upper(), step.upper()
+    if (job_key, step_key) in by_job_step:
+        return by_job_step[(job_key, step_key)]
+    outer = step_key.split(".", 1)[0]
+    if (job_key, outer) in by_job_step:
+        return by_job_step[(job_key, outer)]
+    if step_key in by_step:
+        return by_step[step_key][0]
+    if outer in by_step:
+        return by_step[outer][0]
+    return ""
+
+
+def _repro_pairs(con: sqlite3.Connection, root: Path) -> Iterator[tuple[str, str, str]]:
+    """``(job, flat dataset, loaded dataset)`` for each REPRO a job's IDCAMS
+    step runs between two of its DDs."""
+    touches: dict[tuple[int, str, str], dict[str, str]] = {}
+    for file_id, job, step, ddname, dataset in _rows(
+        con,
+        "SELECT file_id, job, step, ddname, dataset FROM dataset_touches "
+        "WHERE program = 'IDCAMS' ORDER BY id",
+    ):
+        clean = dataset_name(dataset or "")
+        if clean and ddname:
+            touches.setdefault((file_id, str(job), str(step or "")), {})[
+                str(ddname).upper()
+            ] = clean
+    paths = dict(_rows(con, "SELECT id, path FROM files"))
+    parsed_files: dict[
+        int, tuple[dict[tuple[str, str], str], dict[str, list[str]]]
+    ] = {}
+    for (file_id, job, step), dds in sorted(touches.items()):
+        if file_id not in parsed_files:
+            try:
+                text = (root / paths[file_id]).read_text("utf-8", errors="replace")
+            except (OSError, KeyError):
+                continue
+            parsed_files[file_id] = _step_texts(text)
+        by_job_step, by_step = parsed_files[file_id]
+        code = _step_code(by_job_step, by_step, job, step)
+        for infile, outfile in _REPRO.findall(code):
+            source, target = dds.get(infile.upper()), dds.get(outfile.upper())
+            if source and target and source != target:
+                yield job, source, target
+
+
+def _loads(con: sqlite3.Connection, plan: Plan) -> None:
+    by_name = {layout.dataset: layout for layout in plan.layouts}
+    # A flat dataset a step of the checkout writes is made there, not
+    # uploaded. One a step only updates (read and written in place) must be
+    # there first, so it still is the file to generate and load from.
+    made = {
+        dataset_name(name or "")
+        for (name,) in _rows(
+            con,
+            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode = 'write'",
+        )
+    }
+    for job, source, target in _repro_pairs(con, plan.root):
+        layout = by_name.get(target)
+        if layout is None or layout.load_from or source in by_name or source in made:
+            continue
+        layout.load_from, layout.load_job = source, job
+        # The load is how the generated file gets there, not another writer.
+        loader = f"job {job} (IDCAMS)"
+        layout.writers = [w for w in layout.writers if w != loader]
+
+
+def repo_root(con: sqlite3.Connection) -> Path:
+    rows = _rows(con, "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1")
+    return Path(rows[0][0]) if rows and rows[0][0] else Path()
+
+
+def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
+    """The plan for the scan in *con*; *root* is the repository (default:
+    the one the scan recorded)."""
+    plan = Plan(root=root or repo_root(con))
+    programs = _load_programs(con)
+    _layouts(con, programs, plan)
+    _links(programs, plan)
+    _loads(con, plan)
+    return plan

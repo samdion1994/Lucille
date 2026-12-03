@@ -77,6 +77,8 @@ def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
         order=order,
         signs=args.signs,
         data=_paths(args.data, root),
+        mask_pii=bool(getattr(args, "mask_pii", False)),
+        subset=getattr(args, "subset", None),
     )
 
 
@@ -100,6 +102,12 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
         print(
             f"  {len(probed)} probe files (scenario records each program also reads "
             f"where an earlier stage feeds it): {', '.join(probed)}"
+        )
+    linked = [i.dataset for i in app.inputs if i.generate == "linked"]
+    if linked:
+        print(
+            f"  wrote {len(linked)} key-linked outside datasets into {inputs}: "
+            + ", ".join(linked)
         )
     written = [i.dataset for i in app.inputs if i.generate == "scenarios"]
     if written:
@@ -491,12 +499,33 @@ def register_app(
     init.add_argument(
         "--signs",
         choices=("native", "mainframe"),
-        default="native",
+        default=None,
         help=(
             "How signed DISPLAY fields keep their sign in the module's data, "
-            "written to app.toml: native (GnuCOBOL's form, the default) or "
-            "mainframe ({ and A-I positive, } and J-R negative, as in a z/OS "
-            "file transcoded to ASCII), so real mainframe data is read as it is"
+            "written to app.toml: native (GnuCOBOL's form) or mainframe "
+            "({ and A-I positive, } and J-R negative, as in a z/OS file "
+            "transcoded to ASCII). When omitted, defaults to native and "
+            "auto-switches to mainframe when EBCDIC or mainframe-signed "
+            "--data files are ingested"
+        ),
+    )
+    init.add_argument(
+        "--mask-pii",
+        action="store_true",
+        help=(
+            "Redact detected non-key PII fields (SSN, card numbers, emails, "
+            "DOB, names, ...) when ingesting --data files or generating "
+            "key-linked inputs"
+        ),
+    )
+    init.add_argument(
+        "--subset",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Referentially subset ingested --data files to at most N anchor "
+            "records while preserving cross-file key matches"
         ),
     )
     init.add_argument(
