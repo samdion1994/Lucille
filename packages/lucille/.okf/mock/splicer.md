@@ -1975,3 +1975,10 @@ or to raw byte previews when no layout matches).
 `__LUCILLE_RES__` line protocol. `hybrid_broker_sites` partitions boundary sites
 into `(static_mocked, brokered)` so explicit static `.cut` `MOCK` directives
 always take precedence over live broker dispatch.
+
+When `directive.real_sql` is set (`USE REAL SQL`), `splicer/injector.py`
+(`_real_sql_lines`) translates the site via `runtime/db2_sqlite.translate_db2_sql`
+and emits `broker_dispatch_lines("SQL", ...)` passing host inputs and unpacking
+`SQLCODE` plus host outputs and null indicators; `engine/checks.extra_working_storage`
+includes `broker_working_storage_lines()` whenever `StaticCheckResult.uses_broker`
+is True.

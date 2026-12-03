@@ -571,3 +571,8 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 `doctor` and `collect` still run but `lu mock --help` lists `setup --check` and `suites --cases` instead (`lucille.cli.RETIRED`): `unit/test_entry_point.py` expects the help to list every mock command but those two, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.
 
 `tests/mock/unit/test_mainframe_export.py` pins that the export header names no `design/mock/` path.
+
+`tests/mock/unit/test_phase3_stateful_emulators.py` covers `runtime/db2_sqlite.py`,
+`USE REAL SQL` DSL/lint/splicer integration, `runtime/cics_session.py` (BMS/CSD
+and multi-turn `CicsChainRunner`), `runtime/vsam_store.py` (KSDS + duplicate-key
+AIX), and `jobstream/idcams.py` AIX/`BLDINDEX` validation without requiring Docker.

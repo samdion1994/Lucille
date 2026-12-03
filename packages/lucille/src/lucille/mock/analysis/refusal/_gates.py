@@ -198,6 +198,10 @@ def directive_matches_site(directive: MockDirective, site: BoundarySite) -> bool
     if site.category is not directive.category:
         return False
     if directive.category in EXEC_CATEGORIES:
+        if directive.real_sql:
+            return _exec_match_form(directive.key) == _exec_match_form(
+                site.match_text or ""
+            )
         return _exec_prefix_matches(
             _exec_match_form(directive.key), _exec_match_form(site.match_text or "")
         )
@@ -244,8 +248,14 @@ def matching_directives(
     OPEN directives of one file match, the most specific wins (`MOCK READ F
     KEY CK-BR` over `MOCK READ F KEY` over `MOCK READ F`, `MOCK OPEN F
     EXTEND` over `MOCK OPEN F`): a qualified MOCK takes its form away from
-    the bare one. Each file of a multi-file OPEN keeps its own best."""
+    the bare one. Each file of a multi-file OPEN keeps its own best.
+    An explicit `MOCK SQL` always overrides a synthesized `USE REAL SQL`
+    directive for the same site."""
     matches = [d for d in mocks if directive_matches_site(d, site)]
+    if len(matches) > 1 and site.category is MockCategory.SQL:
+        explicit = [d for d in matches if not d.real_sql]
+        if explicit:
+            matches = explicit
     if len(matches) > 1 and site.category in (MockCategory.READ, MockCategory.OPEN):
         best: dict[str, int] = {}
         for directive in matches:

@@ -88,3 +88,8 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 * [docs/index.md](../../design/mock/index.md) — every design record and audit in `design/mock/` with its current status (implemented / partial / superseded), checked against the code; the two open gaps the designs still name
 
 `engine/mainframe_export.py`'s provenance header (written into exported source) cites no file of this repository.
+
+Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
+(`db2_sqlite.py`, `cics_session.py`, `vsam_store.py`) and `src/lucille/mock/engine/real_sql.py`,
+documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
+and [splicer.md](splicer.md).

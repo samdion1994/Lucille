@@ -80,6 +80,7 @@ from lucille.mock.model import (
     MockTestCase,
     MockTestSuite,
     RealFile,
+    RealSql,
     VerifyDirective,
 )
 
@@ -140,6 +141,12 @@ _USE_REAL_RE = re.compile(
 _FILE_NAME = r"(?P<file>[A-Za-z0-9][A-Za-z0-9-]*)"
 _USE_REAL_FILE_RE = re.compile(
     rf"""^USE\s+REAL\s+FILE\s+{_FILE_NAME}(?:\s+FROM\s+(?P<q>["'])(?P<path>[^"']*)(?P=q))?$""",
+    re.IGNORECASE,
+)
+_USE_REAL_SQL_RE = re.compile(
+    r"""^USE\s+REAL\s+SQL"""
+    r"""(?:\s+FROM\s+(?P<q1>["'])(?P<ddl>[^"']*)(?P=q1))?"""
+    r"""(?:\s+SEED\s+(?P<q2>["'])(?P<seed>[^"']*)(?P=q2))?$""",
     re.IGNORECASE,
 )
 _FILE_CHECK_RE = re.compile(
@@ -1025,6 +1032,27 @@ def _instantiate_real_files(
     ]
 
 
+def _instantiate_real_sql(
+    case: MockTestCase, provider: DataProvider, row: list[str]
+) -> RealSql | None:
+    if case.real_sql is None:
+        return None
+    real = case.real_sql
+    return RealSql(
+        ddl=(
+            _substitute_path(real.ddl, provider, row, case.name, real.line)
+            if real.ddl is not None
+            else None
+        ),
+        seed=(
+            _substitute_path(real.seed, provider, row, case.name, real.line)
+            if real.seed is not None
+            else None
+        ),
+        line=real.line,
+    )
+
+
 def _instantiate_file_checks(
     case: MockTestCase, provider: DataProvider, row: list[str]
 ) -> list[FileCheck]:
@@ -1115,6 +1143,7 @@ def _instantiate_row(
         # per-case; copy it first if you need a per-case change.
         mocks=list(case.mocks),
         real_files=_instantiate_real_files(case, provider, row),
+        real_sql=_instantiate_real_sql(case, provider, row),
         file_checks=_instantiate_file_checks(case, provider, row),
         setup_moves=setup_moves,
         setup_move_lines=list(case.setup_move_lines),
@@ -1331,6 +1360,7 @@ class _CutParser:
     before_all: list[MockDirective] = field(default_factory=list)
     before_each: list[MockDirective] = field(default_factory=list)
     before_each_real: list[RealFile] = field(default_factory=list)
+    before_each_real_sql: RealSql | None = None
     hook_steps: dict[str, list[HookStep]] = field(default_factory=dict)
     # id(case) -> .cut line of its current (last) PERFORM
     perform_lines: dict[int, int] = field(default_factory=dict)
@@ -1923,6 +1953,40 @@ class _CutParser:
             raise CutParseError(f"line {line_no}: duplicate USE REAL FILE {real.file}")
         target.append(real)
 
+    def _use_real_sql(self, m: re.Match[str], line: str, line_no: int) -> None:
+        in_before, case = self.in_before, self.case
+        if in_before is not None and in_before != "BEFORE-EACH":
+            raise CutParseError(
+                f"line {line_no}: USE REAL SQL not allowed inside "
+                f"{in_before} (SQLite DB state is isolated per case: use "
+                f"BEFORE-EACH or the TESTCASE)"
+            )
+        if in_before is None and case is None:
+            raise CutParseError(
+                f"line {line_no}: USE REAL SQL outside TESTCASE/BEFORE-EACH"
+            )
+        if in_before is None and case is not None and case.perform_target:
+            raise CutParseError(
+                f"line {line_no}: USE REAL SQL after a PERFORM -- declare "
+                f"it with the case's mocks, before the first PERFORM"
+            )
+        ddl = (m.group("ddl") or "").strip() or None
+        seed = (m.group("seed") or "").strip() or None
+        if m.group("ddl") is not None and ddl is None:
+            raise CutParseError(f"line {line_no}: empty FROM path on USE REAL SQL")
+        if m.group("seed") is not None and seed is None:
+            raise CutParseError(f"line {line_no}: empty SEED path on USE REAL SQL")
+        real_sql = RealSql(ddl=ddl, seed=seed, line=line_no)
+        if in_before is not None:
+            if self.before_each_real_sql is not None:
+                raise CutParseError(f"line {line_no}: duplicate USE REAL SQL")
+            self.before_each_real_sql = real_sql
+        else:
+            assert case is not None
+            if case.real_sql is not None:
+                raise CutParseError(f"line {line_no}: duplicate USE REAL SQL")
+            case.real_sql = real_sql
+
     def _file_check(self, m: re.Match[str], line: str, line_no: int) -> None:
         verb = m.group("verb").upper()
         how = m.group("how").upper()
@@ -2160,6 +2224,8 @@ class _CutParser:
             real_case.real_files.extend(
                 r for r in self.before_each_real if r.file not in own
             )
+            if real_case.real_sql is None and self.before_each_real_sql is not None:
+                real_case.real_sql = self.before_each_real_sql
         suite.before_all_steps = self.hook_steps.get("BEFORE-ALL", [])
         suite.before_each_steps = self.hook_steps.get("BEFORE-EACH", [])
         suite.after_each_steps = self.hook_steps.get("AFTER-EACH", [])
@@ -2185,6 +2251,7 @@ _STATEMENTS: tuple[tuple[re.Pattern[str], _StatementHandler], ...] = (
     (_END_AFTER_RE, _CutParser._end_hook),
     (_USE_REAL_RE, _CutParser._use_real),
     (_USE_REAL_FILE_RE, _CutParser._use_real_file),
+    (_USE_REAL_SQL_RE, _CutParser._use_real_sql),
     (_FILE_CHECK_RE, _CutParser._file_check),
     (_USE_REAL_PREFIX_RE, _CutParser._malformed_use_real),
     (_MOCK_QUOTED_RE, _CutParser._mock_quoted),

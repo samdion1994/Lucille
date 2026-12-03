@@ -2042,3 +2042,14 @@ mocks (skipped under `--real`). `rewrite_assigns` reads only columns 8-72
 and takes an `ASSIGN TO` name from the next line.
 Design:
 the 2026-11-06 real-files-and-job-runs design note (removed).
+
+# `USE REAL SQL` (2026-12-03)
+
+`USE REAL SQL [FROM "<ddl>"] [SEED "<seed>"]` (stored as `model.RealSql` on
+`MockTestCase.real_sql`, parsed in `dsl/parser.py` inside `TESTCASE` or
+`BEFORE-EACH` and propagated through `PROVIDER` expansion) routes reachable
+translatable `EXEC SQL` statements through the Phase 2/3 runtime broker to
+`runtime/db2_sqlite.py`'s SQLite DB2 engine. Explicit `MOCK SQL` directives in
+the same case take precedence (`MockDirective.real_sql = False` overrides
+`real_sql = True`), allowing targeted overrides of individual untranslatable
+statements while keeping the rest of the program on real SQLite.

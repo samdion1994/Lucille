@@ -619,3 +619,16 @@ declarative paragraph names. `MockSurface.use_procedures` carries it.
   unmocked statements (2026-11-13 benchmark, PDSTI16A, FRTFRA6A). A
   refusal message names such a key through `_where` ("the code before the
   first paragraph of section 'X'"), never the raw NUL key.
+
+# `USE REAL SQL` refusal gates & precedence (2026-12-03)
+
+`engine/real_sql.py` (`expand_real_sql`, called from `engine/checks.py`) validates
+every reachable `EXEC SQL` site in a `USE REAL SQL` case via
+`runtime/db2_sqlite.validate_db2_sql`. Untranslatable DB2 statements (stored
+procedure `CALL`, `MERGE`, XML functions, dynamic SQL, OLAP clauses, scrollable
+`FETCH`, `WHERE CURRENT OF`) are refused fail-closed as `UNTRANSLATABLE_SQL`
+unless an explicit `MOCK SQL` directive overrides that site (`_gates.py` uses
+exact normalized matching for `directive.real_sql` and gives explicit `MOCK SQL`
+precedence in `matching_directives`). Missing or escaping `FROM`/`SEED` paths
+refuse `REAL_SQL_DDL_NOT_FOUND`, `REAL_SQL_SEED_NOT_FOUND`, or
+`REAL_SQL_PATH_OUTSIDE_ROOT` (all catalogued in `_explanations.py`).

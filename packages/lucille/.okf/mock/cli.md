@@ -2838,3 +2838,15 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   the COBOL tools, the command's own errors) and
   `tests/mcp/test_mock_server.py` (#244: a cancel, a timeout and a
   cancelled MCP request each kill the child and its grandchild). No Docker.
+
+# Jobstream IDCAMS AIX & `USE REAL SQL` lint (2026-12-03)
+
+* `lu mock lint` and `lu mock run` validate `USE REAL SQL` cases through
+  `engine/real_sql.py` (refusing `UNTRANSLATABLE_SQL`, `REAL_SQL_DDL_NOT_FOUND`,
+  `REAL_SQL_SEED_NOT_FOUND`, and `REAL_SQL_PATH_OUTSIDE_ROOT`) and allow
+  targeted `MOCK SQL` overrides alongside real SQLite execution.
+* `jobstream/idcams.py` tracks `VsamAlternateIndex` (`KEYS(len off)`,
+  `UNIQUEKEY`/`NONUNIQUEKEY`, and `DEFINE PATH` links) on `VsamCluster`, and
+  `BLDINDEX` validates `UNIQUEKEY` uniqueness against the base cluster's records
+  (returning CC 4 on duplicate keys for a `UNIQUEKEY` AIX, CC 0 for
+  `NONUNIQUEKEY`).

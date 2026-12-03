@@ -124,6 +124,8 @@ class StaticCheckResult:
     # `USE REAL CALL` programs, analyzed (analysis.real_programs): every
     # splice-and-compile pipeline instruments and links each one.
     real_programs: list[PreparedReal] = field(default_factory=list)
+    #: True when any case uses the Phase 2/3 runtime broker (e.g. `USE REAL SQL`).
+    uses_broker: bool = False
 
     @property
     def ok(self) -> bool:
@@ -147,6 +149,7 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
     `build_driver` treats as "no extra lines".
     """
     from lucille.mock.splicer import cics_eib
+    from lucille.mock.splicer.broker_splice import broker_working_storage_lines
     from lucille.mock.splicer.captures import capture_working_storage_lines
     from lucille.mock.splicer.linkage import (
         extra_working_storage_lines,
@@ -166,6 +169,8 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
         f"01  {mode_field}  PIC X VALUE SPACE."
         for _, mode_field in _open_mode_fields(checked)
     )
+    if checked.uses_broker:
+        lines.extend(line.lstrip() for line in broker_working_storage_lines())
     return lines or None
 
 
@@ -719,6 +724,11 @@ class _StaticChecks:
             )
         ):
             return False
+        if any(case.real_sql is not None for case in suite.test_cases):
+            from lucille.mock.engine.real_sql import expand_real_sql
+
+            if not self._stop(expand_real_sql(suite, ast, surface, self.cut_path, out)):
+                return False
         self._note_unreset_items()
         self.lines = self._normalized_lines()
         return True

@@ -932,3 +932,30 @@ hit, and atomically populates the slot with LRU eviction (`DEFAULT_MAX_ENTRIES =
 on miss. Caching is skipped automatically for `coverage=True` (gcov `.gcno` sidecars)
 and `debug=True` (DWARF sandbox paths). `lu mock clean --cache` (or `--all`) clears
 cached slots via `clear_binary_cache`.
+
+# Stateful boundary emulators (2026-12-03)
+
+* **SQLite DB2 (`runtime/db2_sqlite.py`)**: `Db2SqliteEngine` loads DB2 DDL via
+  `lucille.defs.api.parse_ddl` into an isolated stdlib `sqlite3` database
+  (`PRAGMA foreign_keys = ON`), registers DB2 scalar/clock UDFs (`VALUE`,
+  `DIGITS`, `STRIP`, `LOCATE`, `UCASE`, `LCASE`, `LEFT`, `RIGHT`, `CHAR`,
+  `CURRENT DATE/TIME/TIMESTAMP` honoring `LUCILLE_MOCK_CURRENT_DATE`), seeds
+  rows from dicts/CSV/JSON, and translates the DB2 SQL core with authentic
+  `SQLCODE` (`0`, `100`, `-803`, `-811`, `-530`, `-532`, `-407`, `-501`, `-502`,
+  `-504`), `SQLERRD(3)`, null indicators, and `WITH HOLD` cursor / `COMMIT` /
+  `ROLLBACK` semantics. `validate_db2_sql` fails closed on untranslatable DB2
+  constructs. `Db2SqliteBrokerHandler` connects it to `runtime/broker.py`.
+* **Stateful CICS (`runtime/cics_session.py`)**: `CicsSession` loads CSD
+  (`parse_csd`) and BMS (`parse_bms`) definitions, models `COMMAREA`,
+  `CHANNEL`/`CONTAINER`, `TSQ`/`TDQ`, `ASSIGN`, `ASKTIME`/`FORMATTIME`, BMS
+  `SEND MAP`/`RECEIVE MAP` (24x80 grids + symbolic `<FIELD>I`/`<FIELD>L`),
+  `XCTL`/`LINK`/`RETURN TRANSID`/`ABEND`/`SYNCPOINT`, and optional VSAM file
+  control. `CicsBrokerHandler` plugs into the broker and `CicsChainRunner`
+  steps scripted multi-turn user scenarios across chained CICS programs while
+  recording `RecordedEvent` traces.
+* **VSAM KSDS & duplicate-key AIX (`runtime/vsam_store.py`)**: `VsamStore`
+  provides SQLite-backed KSDS and unique/non-unique AIX storage (`stage_from_file`,
+  `unload_to_file`, `open`/`close`/`write`/`read_key`/`start`/`read_next`/
+  `read_previous`/`rewrite`/`delete`) with authentic two-character `FILE STATUS`
+  codes including `"02"` (duplicate alternate key) and `"22"` (duplicate primary
+  or unique AIX key), exposed to the broker via `VsamBrokerHandler`.

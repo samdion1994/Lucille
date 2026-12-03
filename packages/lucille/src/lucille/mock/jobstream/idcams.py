@@ -57,6 +57,39 @@ from lucille.mock.jobstream.utilities import UtilityGap
 IDCAMS_PROGRAMS = frozenset({"IDCAMS"})
 
 
+@dataclass(frozen=True)
+class VsamAlternateIndex:
+    """One alternate index (AIX) defined over a KSDS base cluster."""
+
+    name: str
+    key_offset: int
+    key_length: int
+    unique: bool = False
+    path_name: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "key_offset": self.key_offset,
+            "key_length": self.key_length,
+            "unique": self.unique,
+            "path_name": self.path_name,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> VsamAlternateIndex:
+        return cls(
+            name=str(data.get("name") or ""),
+            key_offset=int(data.get("key_offset") or 0),
+            key_length=int(data.get("key_length") or 0),
+            unique=bool(data.get("unique")),
+            path_name=str(data["path_name"]) if data.get("path_name") else None,
+        )
+
+    def key(self, record: bytes) -> bytes:
+        return record[self.key_offset : self.key_offset + self.key_length]
+
+
 @dataclass
 class VsamCluster:
     """A cataloged VSAM cluster: KSDS, ESDS or RRDS."""
@@ -67,30 +100,48 @@ class VsamCluster:
     key_length: int | None = None
     #: Defined with REUSE: `REPRO ... REUSE` resets it first (#510).
     reuse: bool = False
+    #: Alternate indexes (unique or non-unique duplicate-key AIX paths).
+    alternate_indexes: tuple[VsamAlternateIndex, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "kind": self.kind,
             "lrecl": self.lrecl,
             "key_offset": self.key_offset,
             "key_length": self.key_length,
             "reuse": self.reuse,
         }
+        if self.alternate_indexes:
+            out["alternate_indexes"] = [a.to_dict() for a in self.alternate_indexes]
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> VsamCluster:
+        raw_aix = data.get("alternate_indexes") or ()
         return cls(
             kind=str(data.get("kind") or "KSDS"),
             lrecl=data.get("lrecl"),
             key_offset=int(data.get("key_offset") or 0),
             key_length=data.get("key_length"),
             reuse=bool(data.get("reuse")),
+            alternate_indexes=tuple(
+                VsamAlternateIndex.from_dict(item) for item in raw_aix
+            ),
         )
 
     def key(self, record: bytes) -> bytes:
         if self.key_length is None:
             return b""
         return record[self.key_offset : self.key_offset + self.key_length]
+
+    def find_alternate_index(self, name: str) -> VsamAlternateIndex | None:
+        upper = name.upper()
+        for aix in self.alternate_indexes:
+            if aix.name.upper() == upper or (
+                aix.path_name is not None and aix.path_name.upper() == upper
+            ):
+                return aix
+        return None
 
 
 class Catalog(Protocol):
@@ -507,7 +558,7 @@ class Idcams:
             "PRINT": self._print,
             "LISTCAT": self._listcat,
             "VERIFY": self._verify,
-            "BLDINDEX": self._nothing,
+            "BLDINDEX": self._bldindex,
         }.get(verb)
         if handler is None:
             raise UtilityGap(f"IDCAMS {verb} is not emulated")
@@ -525,9 +576,42 @@ class Idcams:
         if self.lastcc >= _FLUSH_CC or self.maxcc >= _FLUSH_CC:
             raise _Flushed
 
-    @staticmethod
-    def _nothing(_ops: list[tuple[str, list[Any] | None]]) -> int:
+    def _bldindex(self, ops: list[tuple[str, list[Any] | None]]) -> int:
+        """Validate UNIQUEKEY alternate indexes against the base cluster's
+        current records (CC 4 on duplicate keys for UNIQUEKEY; CC 0 for
+        NONUNIQUEKEY or unique keys)."""
+        fields = dict(ops)
+        in_name = self._bldindex_dataset(fields, "INDATASET", "INFILE")
+        out_name = self._bldindex_dataset(fields, "OUTDATASET", "OUTFILE")
+        if not in_name or not out_name:
+            return 0
+        cluster = self.catalog.vsam.get(in_name)
+        if cluster is None:
+            return 0
+        aix = cluster.find_alternate_index(out_name)
+        if aix is None or not aix.unique or not self.catalog.exists(in_name):
+            return 0
+        seen: set[bytes] = set()
+        for rec in self.catalog.read_records(in_name):
+            k = aix.key(rec)
+            if k in seen:
+                self.notes.append(
+                    f"IDCAMS BLDINDEX {out_name}: duplicate key for UNIQUEKEY AIX"
+                )
+                return 4
+            seen.add(k)
         return 0
+
+    def _bldindex_dataset(
+        self, fields: dict[str, list[Any] | None], by_ds: str, by_dd: str
+    ) -> str | None:
+        if fields.get(by_ds):
+            return _flat(fields[by_ds] or [])[0].strip("'").upper()
+        if fields.get(by_dd):
+            dd = _flat(fields[by_dd] or [])[0]
+            if self.catalog.dd_exists(dd):
+                return self.catalog.dd_dataset(dd).upper()
+        return None
 
     def _listcat(self, ops: list[tuple[str, list[Any] | None]]) -> int:
         """4 when an entry LISTCAT names is not cataloged (IDC3012I ENTRY
@@ -670,19 +754,72 @@ class Idcams:
         return 0
 
     def _relate(self, what: str, values: list[Any] | None) -> None:
-        """``DEFINE ALTERNATEINDEX (NAME(X) RELATE(BASE))`` and ``DEFINE PATH
-        (NAME(P) PATHENTRY(X))``: X and P then name BASE's records, for a
-        catalog that keeps such names (`relate`). No index is built: a
-        program reading through the path gets the base cluster's records,
-        which its own keys order."""
-        relate = getattr(self.catalog, "relate", None)
-        if relate is None or values is None or what not in ("ALTERNATEINDEX", "PATH"):
+        """``DEFINE ALTERNATEINDEX (NAME(X) RELATE(BASE) KEYS(len off) ...)``
+        and ``DEFINE PATH (NAME(P) PATHENTRY(X))``: link X and P to BASE's
+        records and record the AIX's key offset, length, uniqueness, and path
+        on the base :class:`VsamCluster`."""
+        if values is None or what not in ("ALTERNATEINDEX", "PATH"):
             return
         fields = dict(operands(_tokens_of(values)))
-        name = fields.get("NAME")
-        target = fields.get("RELATE" if what == "ALTERNATEINDEX" else "PATHENTRY")
-        if name and target:
-            relate(_flat(name)[0].strip("'"), _flat(target)[0].strip("'"))
+        name_vals = fields.get("NAME")
+        target_vals = fields.get("RELATE" if what == "ALTERNATEINDEX" else "PATHENTRY")
+        if not name_vals or not target_vals:
+            return
+        name = _flat(name_vals)[0].strip("'").upper()
+        target = _flat(target_vals)[0].strip("'").upper()
+        relate = getattr(self.catalog, "relate", None)
+        if relate is not None:
+            relate(name, target)
+        if what == "ALTERNATEINDEX":
+            self._record_aix(name, target, fields)
+        else:
+            self._record_path(name, target)
+
+    def _record_aix(
+        self, name: str, base: str, fields: dict[str, list[Any] | None]
+    ) -> None:
+        cluster = self.catalog.vsam.get(base)
+        if cluster is None:
+            return
+        key_length, key_offset = 64, 0
+        if fields.get("KEYS"):
+            parts = _flat(fields["KEYS"] or [])
+            key_length = int(parts[0])
+            key_offset = int(parts[1]) if len(parts) > 1 else 0
+        unique = "UNIQUEKEY" in fields or "UNQK" in fields
+        if "NONUNIQUEKEY" in fields or "NUNQK" in fields:
+            unique = False
+        aix = VsamAlternateIndex(
+            name=name,
+            key_offset=key_offset,
+            key_length=key_length,
+            unique=unique,
+        )
+        kept = [a for a in cluster.alternate_indexes if a.name.upper() != name]
+        kept.append(aix)
+        cluster.alternate_indexes = tuple(kept)
+
+    def _record_path(self, path_name: str, aix_name: str) -> None:
+        for cluster in self.catalog.vsam.values():
+            updated: list[VsamAlternateIndex] = []
+            changed = False
+            for aix in cluster.alternate_indexes:
+                if aix.name.upper() == aix_name:
+                    updated.append(
+                        VsamAlternateIndex(
+                            name=aix.name,
+                            key_offset=aix.key_offset,
+                            key_length=aix.key_length,
+                            unique=aix.unique,
+                            path_name=path_name,
+                        )
+                    )
+                    changed = True
+                else:
+                    updated.append(aix)
+            if changed:
+                cluster.alternate_indexes = tuple(updated)
+                return
 
     def _repro(self, ops: list[tuple[str, list[Any] | None]]) -> int:
         fields: dict[str, list[Any] | None] = {}
