@@ -122,6 +122,7 @@ are the developer's choice; tell them, do not set them.
 | `LUCILLE_MOCK_APP_DIFF_HOOK` | `off` stops the cobol-testing plugin's prompt hook (`lu mock app diff --hook`, which runs the batch module at HEAD and with an uncommitted change when a prompt asks about datasets). |
 | `LUCILLE_MOCK_BINARY_CACHE_DIR` | Override directory for the content-addressed compiled GnuCOBOL binary cache (`<state>/cache/binaries` by default). |
 | `LUCILLE_MOCK_NO_CACHE` | Set to `1` / `true` to bypass the compiled-binary cache and invoke `cobc` fresh on every run. |
+| `LUCILLE_MOCK_SHOW_PII` | Set to `1` to print the expected and actual values of fields named as personal data (`CUST-SSN`, `EMAIL-ADDR`) in field-level record differences. Unset, such a field is named and said to differ, without its values. |
 
 ## Not part of an editor setup: the LegacyLens runner
 

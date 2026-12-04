@@ -18,7 +18,7 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core.source_io import read_source
-from lucille.mock.jobstream.real_data import subset_linked_inputs
+from lucille.mock.jobstream.real_data import publish_together, subset_linked_inputs
 from lucille.mock.jobstream.runner import _expanded
 from lucille.mock.jobstream.signs import MAINFRAME, to_mainframe
 from lucille.scan import api as scan_api
@@ -106,14 +106,10 @@ def _linked_datasets(plan: scan_api.TestdataPlan, pending: set[str]) -> set[str]
     return names
 
 
-def _write_linked_table(
-    table: scan_api.TestdataTable, inputs: Path, dataset: str, *, signs: str
-) -> bytes:
+def _linked_bytes(table: scan_api.TestdataTable, *, signs: str) -> bytes:
     raw = table.raw
     if signs == MAINFRAME:
         raw = to_mainframe(raw, list(table.data.fields), line_sequential=False)
-    inputs.mkdir(parents=True, exist_ok=True)
-    (inputs / dataset).write_bytes(raw)
     return raw
 
 
@@ -146,13 +142,17 @@ def write_linked_inputs(
         charset=cobol_api.Charset.ASCII,
     )
     written: list[str] = []
+    contents: dict[Path, bytes] = {}
     for table in result.tables:
         ds = table.layout.dataset.upper()
         if ds not in linked or not table.raw:
             continue
-        _write_linked_table(table, inputs, pending[ds].dataset, signs=app.signs)
-        pending[ds].generate = LINKED
+        contents[inputs / pending[ds].dataset] = _linked_bytes(table, signs=app.signs)
         written.append(ds)
+    # the files agree only as a set: all are written, or none
+    publish_together(contents)
+    for ds in written:
+        pending[ds].generate = LINKED
     if written:
         app.notes.append(
             f"generated {len(written)} key-linked dataset(s) via scan: "

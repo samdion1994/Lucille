@@ -25,7 +25,8 @@ refuses files that contain non-character binary bytes (`holds_binary`).
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -342,12 +343,14 @@ def _copy_unchanged(
 
 
 def normalize_signs(
-    path: Path, record: Any, line_sequential: bool, view: str | None = None
+    path: Path, record: Any, line_sequential: bool | None, view: str | None = None
 ) -> bool:
     """Rewrite the signed DISPLAY fields of the file at *path* (written in
     GnuCOBOL's form) in the mainframe's form, through *record*'s layout:
     its one view, or the `REDEFINES` view named *view* that the file was
-    brought in with. Whether the file changed."""
+    brought in with. *line_sequential* None: not known (a file kept from
+    an earlier init), told from the bytes by `line_framed`. Whether the
+    file changed."""
     try:
         views = cobol_api.build_record_views(
             record, cobol_api.DataGeneratorOptions().for_record_image()
@@ -359,6 +362,8 @@ def normalize_signs(
         return False
     specs = [placed.spec for placed in selected.fields]
     data = path.read_bytes()
+    if line_sequential is None:
+        line_sequential = line_framed(data, int(selected.length))
     rewritten = to_mainframe(data, specs, line_sequential=line_sequential)
     if rewritten == data:
         return False
@@ -561,6 +566,7 @@ def subset_linked_inputs(
     beyond *limit* and through the checks, so it is not left pointing at a
     cut record either. *framing*: dataset -> whether it was
     brought in as a text file of lines; such a file is cut by whole lines.
+    The files that shrank are written as a set (`publish_together`).
     Returns ``{dataset: (before, after)}`` for datasets that shrank."""
     if limit <= 0 or not inputs.is_dir():
         return {}
@@ -598,8 +604,45 @@ def subset_linked_inputs(
     while _keep_matching(records_by_ds, cuttable, pinned):
         pass
     changed: dict[str, tuple[int, int]] = {}
+    contents: dict[Path, bytes] = {}
     for dataset, recs in records_by_ds.items():
         if len(recs) != before[dataset]:
-            files[dataset].write_bytes(b"".join(recs))
+            contents[files[dataset]] = b"".join(recs)
             changed[dataset] = (before[dataset], len(recs))
+    publish_together(contents)
     return changed
+
+
+#: Suffix of the files `publish_together` stages beside their targets.
+STAGED_SUFFIX = ".lucille-staged"
+
+
+def publish_together(contents: Mapping[Path, bytes]) -> None:
+    """Write files that only make sense as a set (a subset, key-linked
+    inputs): every one is staged beside its target first, so a full disk or
+    a refused write changes nothing, then each is moved into place. If a
+    move fails, the ones already made are put back as they were and the
+    error is raised: the set is all new or all old, short of the process
+    being killed between two moves."""
+    staged: list[tuple[Path, Path, bytes | None]] = []
+    done: list[tuple[Path, bytes | None]] = []
+    try:
+        for target, data in contents.items():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_name(f".{target.name}{STAGED_SUFFIX}")
+            temp.write_bytes(data)
+            earlier = target.read_bytes() if target.is_file() else None
+            staged.append((target, temp, earlier))
+        for target, temp, earlier in staged:
+            os.replace(temp, target)
+            done.append((target, earlier))
+    except OSError:
+        for target, earlier in done:
+            if earlier is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.write_bytes(earlier)
+        raise
+    finally:
+        for _, temp, _ in staged:
+            temp.unlink(missing_ok=True)
