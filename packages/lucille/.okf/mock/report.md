@@ -758,3 +758,27 @@ timing — the driver protocol has no timestamps to derive it from (audit
 - [splicer](splicer.md) — `build_driver`'s `record_targets` param and the `RECORD` marker codegen
 - [coverage](coverage.md) — a separate, Docker-free parsing/formatting module
   following this one's design (gcov text in, a report model, a console formatter).
+
+# L4 mainframe oracle, dialect clearance & assertion quality (2026-12-03)
+
+* **`report/l4_oracle.py` (`compare_mainframe_artifacts`, `L4ComparisonResult`)**:
+  scans `--mainframe-output DIR` for JES spool logs carrying `__LUCILLE__`
+  markers (parsed via `report/results.py`) and compares output datasets
+  copybook-aware via `splicer/real_files.py:compare_file`. `test_report.py`
+  (`ReportOptions.mainframe_output`, `_apply_l4_oracle`) promotes matching
+  passed cases to verification level **L4 (Mainframe-confirmed)** and flags
+  local-vs-mainframe divergences or dataset diffs.
+* **`test_report.py` (`_find_risks`, `ReportOptions.dialect`)**: applies
+  `[mock.dialect]` clearance via `apply_dialect_filter` and records
+  `neutralizedByDialect` alongside remaining blocking risks.
+* **`json_report.py` (`build_json_report(..., cut_text=...)`)**: attaches
+  `summary.assertionQuality` (intent/characterization/unlabelled + vacuous
+  case counts) when `cut_text` is provided.
+
+An L4 confirmation says what it rests on. Results are matched by case name,
+and a name is confirmed only when every case of that name passed on both sides
+(a later pass does not hide an earlier failure). A local output with no file of
+its name under `--mainframe-output` is an error and blocks every confirmation
+(`missing_datasets`). When no output datasets were given, `datasetComparison`
+is `"not performed"` and the level's reason and the summary say the confirmation
+rests on the spool's case results alone.

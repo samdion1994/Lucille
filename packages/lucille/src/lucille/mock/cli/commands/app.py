@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,7 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
         if name.strip()
     ]
     try:
-        app = _map(args, root, order)
+        app = _map(args, root, order, _replaced_inputs(output, root, Path(args.inputs)))
     except ValueError as exc:
         print(f"lu mock app init: {exc}", file=sys.stderr)
         return USAGE
@@ -58,7 +59,91 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
     return _report_init(app, output, args.inputs)
 
 
-def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
+@dataclass
+class _Replaced:
+    """What the app.toml that `--force` replaces says of its inputs."""
+
+    #: The `view` set on each `[[input]]`.
+    views: dict[str, str] = field(default_factory=dict)
+    #: Brought in from `--data` and not masked: `--mask-pii` converts them again.
+    imported: set[str] = field(default_factory=set)
+    #: Datasets with a view whose records that init generated.
+    generated: set[str] = field(default_factory=set)
+    #: Its `signs`, when that is the mainframe's.
+    signs: str | None = None
+    #: Dataset -> (digest, masked, generate) of the files that init wrote and that
+    #: are still as it wrote them.
+    kept: dict[str, tuple[str, bool, str]] = field(default_factory=dict)
+
+
+def _replaced_inputs(output: Path, root: Path, inputs: Path) -> _Replaced:
+    """Read the app.toml that `--force` replaces (`_Replaced`).
+
+    The views are how a refused REDEFINES record is settled, so they carry
+    over. `imported` is what `--mask-pii` converts again; `generated` is
+    replaced by the real file now that its view is known. Both are files
+    that init wrote itself: only in the same inputs folder as this run's (a
+    file under another folder is not what that app.toml speaks of), and
+    only while the file still has the digest that init recorded for it
+    (`sha256` on the `[[input]]`). A file changed since, or put there by
+    hand, is the user's: it is named on stderr and left as it is.
+    The sign mode is the one the files kept in that folder were written
+    in; without `--signs` it carries over, or they would be read as native."""
+    from lucille.mock.jobstream.app import _input_file, file_digest, load_app_toml
+    from lucille.mock.jobstream.real_data import FROM_FILE
+    from lucille.mock.jobstream.signs import MAINFRAME
+
+    if not output.is_file():
+        return _Replaced()
+    try:
+        old = load_app_toml(output)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        # tomllib's decode error is a ValueError; the others are a hand-edited
+        # file with an entry missing a name or of the wrong shape (`app = 1`).
+        print(
+            f"lu mock app init: {output} is replaced without reading its "
+            f"[[input]] views ({exc})",
+            file=sys.stderr,
+        )
+        return _Replaced()
+    found = _Replaced(views={e.dataset: e.view for e in old.inputs if e.view})
+    new_inputs = inputs if inputs.is_absolute() else root / inputs
+    if old.resolve(old.inputs_dir).resolve() != new_inputs.resolve():
+        return found
+    found.signs = old.signs if old.signs == MAINFRAME else None
+    theirs = []
+    for entry in old.inputs:
+        path = _input_file(new_inputs, entry.dataset)
+        if path is None:
+            continue
+        if entry.sha256 and file_digest(path) == entry.sha256:
+            found.kept[entry.dataset.upper()] = (
+                entry.sha256,
+                entry.masked,
+                entry.generate,
+            )
+            if entry.generate == FROM_FILE and not entry.masked:
+                found.imported.add(entry.dataset)
+            elif entry.view and entry.generate in ("linked", "scenarios"):
+                found.generated.add(entry.dataset)
+        elif entry.generate == FROM_FILE or entry.sha256:
+            theirs.append(entry.dataset)
+    if theirs:
+        print(
+            f"lu mock app init: left as they are, since they are not the files "
+            f"init wrote (changed since, or put there by hand): {', '.join(theirs)}",
+            file=sys.stderr,
+        )
+    return found
+
+
+def _map(
+    args: argparse.Namespace,
+    root: Path,
+    order: list[str],
+    replaced: _Replaced | None = None,
+) -> Any:
+    replaced = replaced or _Replaced()
     from lucille.mock.jobstream.app import map_application
 
     return map_application(
@@ -75,8 +160,16 @@ def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
         scenario_inputs=not args.random_inputs,
         probes=not args.no_probes,
         order=order,
-        signs=args.signs,
+        signs=args.signs or replaced.signs,
         data=_paths(args.data, root),
+        mask_pii=bool(getattr(args, "mask_pii", False)),
+        subset=getattr(args, "subset", None),
+        input_views=replaced.views,
+        reimport=replaced.imported,
+        view_retry=replaced.generated,
+        kept=replaced.kept,
+        scheduler=(Path(args.scheduler) if getattr(args, "scheduler", None) else None),
+        scheduler_format=getattr(args, "scheduler_format", "auto") or "auto",
     )
 
 
@@ -101,16 +194,27 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
             f"  {len(probed)} probe files (scenario records each program also reads "
             f"where an earlier stage feeds it): {', '.join(probed)}"
         )
-    written = [i.dataset for i in app.inputs if i.generate == "scenarios"]
+    # What this init wrote: a forced init keeps earlier files and their
+    # `generate`, and those are not new writes.
+    wrote = app.written_now
+    if wrote is None:
+        wrote = {i.dataset: i.generate for i in app.inputs}
+    linked = [name for name, how in wrote.items() if how == "linked"]
+    if linked:
+        print(
+            f"  wrote {len(linked)} key-linked outside datasets into {inputs}: "
+            + ", ".join(linked)
+        )
+    written = [name for name, how in wrote.items() if how == "scenarios"]
     if written:
         print(
             f"  wrote {len(written)} outside datasets from lucille cobol's fixture "
             f"scenarios into {inputs}: {', '.join(written)}"
         )
-    real = [i.dataset for i in app.inputs if i.generate == "file"]
+    real = [name for name, how in wrote.items() if how == "file"]
     if real:
         print(f"  copied {len(real)} real data files into {inputs}: " + ", ".join(real))
-    members = [i.dataset for i in app.inputs if i.generate == "member"]
+    members = [name for name, how in wrote.items() if how == "member"]
     if members:
         print(
             f"  copied {len(members)} control-library members into {inputs}: "
@@ -161,6 +265,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
         only=args.job or None,
         progress=progress,
         trace_dir=Path(args.trace) if args.trace else None,
+        allow_degraded=bool(getattr(args, "allow_degraded", False)),
     )
     print(format_app_console(report))
     if args.json_report:
@@ -478,6 +583,20 @@ def register_app(
         ),
     )
     init.add_argument(
+        "--scheduler",
+        metavar="FILE",
+        help=(
+            "Read-only batch scheduler export (Control-M XML, CA-7, TWS/IWS) used "
+            "to derive job run order automatically when --order is not given"
+        ),
+    )
+    init.add_argument(
+        "--scheduler-format",
+        choices=("auto", "controlm", "ca7", "tws"),
+        default="auto",
+        help="Format of --scheduler file (default: auto-detect)",
+    )
+    init.add_argument(
         "--data",
         action="append",
         metavar="DIR",
@@ -491,12 +610,36 @@ def register_app(
     init.add_argument(
         "--signs",
         choices=("native", "mainframe"),
-        default="native",
+        default=None,
         help=(
             "How signed DISPLAY fields keep their sign in the module's data, "
-            "written to app.toml: native (GnuCOBOL's form, the default) or "
-            "mainframe ({ and A-I positive, } and J-R negative, as in a z/OS "
-            "file transcoded to ASCII), so real mainframe data is read as it is"
+            "written to app.toml: native (GnuCOBOL's form) or mainframe "
+            "({ and A-I positive, } and J-R negative, as in a z/OS file "
+            "transcoded to ASCII). When omitted, defaults to native and "
+            "auto-switches to mainframe when EBCDIC or mainframe-signed "
+            "--data files are ingested"
+        ),
+    )
+    init.add_argument(
+        "--mask-pii",
+        action="store_true",
+        help=(
+            "Redact detected non-key PII fields (SSN, card numbers, emails, "
+            "DOB, names, ...) when ingesting --data files or generating "
+            "key-linked inputs. With --force, the files an earlier init "
+            "brought in from --data are converted again, masked"
+        ),
+    )
+    init.add_argument(
+        "--subset",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Referentially subset ingested --data files to at most N anchor "
+            "records while preserving cross-file key matches. A file already "
+            "in the inputs folder is not cut, and the records it looks up "
+            "are kept beyond N"
         ),
     )
     init.add_argument(
@@ -538,6 +681,14 @@ def register_app(
             "Record what executed: DIR/path.json lists every step in run "
             "order, and each COBOL step writes its statement trace and its "
             "paragraph, branch and statement coverage under DIR/<JOB>/"
+        ),
+    )
+    run.add_argument(
+        "--allow-degraded",
+        action="store_true",
+        help=(
+            "Allow unsupported utility steps (such as unemulated SORT cards) "
+            "to copy input through instead of failing closed; downgrades trust_verdict"
         ),
     )
     run.add_argument(

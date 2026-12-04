@@ -83,10 +83,13 @@ def _cmd_clean(args: argparse.Namespace) -> int:
         return FINDINGS
     candidates = _clean_candidates(target, include_journal=args.all)
     staged = _clean_staged_aliases(target, getattr(args, "_config", None))
-    if not candidates and not staged:
+    cached_count, cache_failed = _clean_binary_cache(
+        bool(args.all or getattr(args, "cache", False)), args.dry_run
+    )
+    if not candidates and not staged and not cached_count and not cache_failed:
         print("lu mock clean: nothing to remove")
         return OK
-    failed = _remove_staged_aliases(staged, args.dry_run)
+    failed = _remove_staged_aliases(staged, args.dry_run) + cache_failed
     for path in candidates:
         if args.dry_run:
             print(f"would remove {path}")
@@ -105,7 +108,8 @@ def _cmd_clean(args: argparse.Namespace) -> int:
             except OSError:
                 pass
     verb = "would remove" if args.dry_run else "removed"
-    summary = f"{len(candidates) + len(staged) - failed} file(s)"
+    removed_count = len(candidates) + len(staged) + cached_count + cache_failed
+    summary = f"{removed_count - failed} file(s)"
     if staged:
         summary += f", {len(staged)} of them folder(s) of staged copybook copies"
     print(f"lu mock clean: {verb} {summary}")
@@ -146,6 +150,30 @@ def _remove_staged_aliases(staged: list[Path], dry_run: bool) -> int:
     return failed
 
 
+def _clean_binary_cache(clear_cache: bool, dry_run: bool) -> tuple[int, int]:
+    """Clear the compiled-binary cache: (slots removed, slots that could
+    not be removed). A slot still there is reported and makes `clean`
+    exit with findings; it is not counted as removed."""
+    if not clear_cache:
+        return 0, 0
+    from lucille.mock.runtime.binary_cache import clear_binary_cache, resolve_cache_dir
+
+    cache_dir = resolve_cache_dir()
+    if not cache_dir.is_dir():
+        return 0, 0
+    slots = [p for p in sorted(cache_dir.iterdir()) if p.is_dir()]
+    if dry_run:
+        for slot in slots:
+            print(f"would remove {slot}")
+        return len(slots), 0
+    removed, failed = clear_binary_cache(cache_dir)
+    if removed:
+        print(f"removed {removed} cached compiled binary slot(s) from {cache_dir}")
+    for slot in failed:
+        print(f"lu mock clean: could not remove {slot}")
+    return removed, len(failed)
+
+
 def register_clean(
     subparsers: argparse._SubParsersAction[Any],
 ) -> None:
@@ -168,7 +196,12 @@ def register_clean(
     clean_parser.add_argument(
         "--all",
         action="store_true",
-        help="Also remove the assistant journals",
+        help="Also remove the assistant journals and compiled-binary cache",
+    )
+    clean_parser.add_argument(
+        "--cache",
+        action="store_true",
+        help="Also clear the compiled GnuCOBOL binary cache",
     )
     clean_parser.add_argument(
         "--dry-run",

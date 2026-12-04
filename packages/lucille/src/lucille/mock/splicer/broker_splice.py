@@ -1,0 +1,243 @@
+"""Splicer codegen helpers for COBOL<->Python runtime broker dispatch.
+
+Emits fixed-format COBOL WORKING-STORAGE declarations and PROCEDURE DIVISION
+dispatch blocks that speak the ``__LUCILLE_REQ__`` / ``__LUCILLE_RES__``
+line-framed protocol implemented in :mod:`lucille.mock.runtime.broker`.
+Supports hybrid coexistence: explicit static `.cut` ``MOCK`` directives take
+precedence over brokered live dispatch.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+from typing import Any
+
+from lucille.mock.runtime.broker import REQ_PREFIX, RES_PREFIX, encode_value
+
+#: Prefix for synthesized broker fields (cannot collide with user variables).
+BROKER_PREFIX = "UT-BROKER-"
+
+#: What a numeric field's name carries on the wire, so the handler binds a
+#: number and not its text (`#` cannot be part of a COBOL name).
+NUMERIC_MARK = "#N"
+
+#: The request field naming the test case that sent it (no COBOL name
+#: starts with an underscore).
+CASE_FIELD = "__CASE"
+
+#: Characters of a literal per generated line.
+_LITERAL_CHUNK = 60
+
+# What `broker.encode_value` / `decode_value` do, as SUBSTITUTE operands
+# (one left-to-right pass, so a replacement is never replaced again).
+_ENCODE_OPERANDS = '"%" "%25" "|" "%7C" "=" "%3D" X"0D" "%0D" X"0A" "%0A"'
+_DECODE_OPERANDS = '"%7C" "|" "%3D" "=" "%0D" X"0D" "%0A" X"0A" "%25" "%"'
+
+
+def broker_working_storage_lines() -> list[str]:
+    """Fixed-format WORKING-STORAGE entries used by spliced broker calls."""
+    return [
+        "       01  UT-BROKER-SEQ           PIC 9(9) VALUE 0.",
+        "       01  UT-BROKER-REQ           PIC X(4096) VALUE SPACES.",
+        "       01  UT-BROKER-RES           PIC X(4096) VALUE SPACES.",
+        "       01  UT-BROKER-TAG           PIC X(32) VALUE SPACES.",
+        "       01  UT-BROKER-RSEQ          PIC X(16) VALUE SPACES.",
+        "       01  UT-BROKER-STATUS        PIC X(32) VALUE SPACES.",
+        "       01  UT-BROKER-PTR           PIC 9(5) VALUE 1.",
+        "       01  UT-BROKER-SKIP          PIC X VALUE SPACE.",
+        "       01  UT-BROKER-VAL           PIC X(4096) VALUE SPACES.",
+        "       01  UT-BROKER-PART          PIC X(4096) VALUE SPACES.",
+        "       01  UT-BROKER-CNT           PIC 9(4) VALUE 0.",
+        "       01  UT-BROKER-NUM           PIC -(18)9.9(9).",
+    ]
+
+
+def _escape_cobol_lit(text: str) -> str:
+    return text.replace('"', '""')
+
+
+def _cobol_ref(name: str) -> str:
+    """A host variable as COBOL names it: `:GROUP.FIELD` is FIELD OF GROUP."""
+    parts = name.upper().split(".")
+    return " OF ".join(reversed(parts))
+
+
+def _is_numeric(name: str, numeric: Collection[str]) -> bool:
+    return name.upper().rpartition(".")[2] in numeric
+
+
+def _literal_lines(text: str) -> list[str]:
+    """*text* as STRING operands, a piece per line (a long SQL statement
+    would pass the compiler's line limit as one literal)."""
+    pieces = [
+        text[at : at + _LITERAL_CHUNK] for at in range(0, len(text), _LITERAL_CHUNK)
+    ]
+    return [
+        f'               "{_escape_cobol_lit(piece)}" DELIMITED BY SIZE'
+        for piece in pieces
+    ]
+
+
+def _send_field_lines(field_name: str, numeric: bool) -> list[str]:
+    """Add one `|NAME=value` to the request, the value encoded as
+    `broker.encode_value` encodes it. A text field keeps its leading
+    spaces; a numeric one goes as a signed decimal under a marked name."""
+    ref = _cobol_ref(field_name)
+    wire = field_name.upper()
+    if numeric:
+        return [
+            f"           MOVE {ref} TO UT-BROKER-NUM",
+            "           STRING",
+            f'               "|{wire}{NUMERIC_MARK}=" DELIMITED BY SIZE',
+            "               FUNCTION TRIM(UT-BROKER-NUM) DELIMITED BY SIZE",
+            "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+            "           END-STRING",
+        ]
+    return [
+        "           STRING",
+        f'               "|{wire}=" DELIMITED BY SIZE',
+        f"               FUNCTION SUBSTITUTE(FUNCTION TRIM({ref} TRAILING)",
+        f"                   {_ENCODE_OPERANDS})",
+        "                   DELIMITED BY SIZE",
+        "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+        "           END-STRING",
+    ]
+
+
+def _receive_field_lines(wire_name: str, target: str, numeric: bool) -> list[str]:
+    """Assign the response's `|NAME=value` segment to *target*, by name:
+    the order the handler sent its fields in does not matter, and a field
+    it did not send (a null's host variable) leaves *target* as it was."""
+    assign = (
+        [f"               MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO {target}"]
+        if numeric
+        else [
+            "               MOVE FUNCTION SUBSTITUTE(",
+            "                   FUNCTION TRIM(UT-BROKER-PART TRAILING)",
+            f"                   {_DECODE_OPERANDS})",
+            f"                   TO {target}",
+        ]
+    )
+    return [
+        "           MOVE 0 TO UT-BROKER-CNT",
+        "           MOVE SPACES TO UT-BROKER-VAL UT-BROKER-PART",
+        f'           UNSTRING UT-BROKER-RES DELIMITED BY "|{wire_name.upper()}="',
+        "               INTO UT-BROKER-SKIP UT-BROKER-VAL",
+        "               TALLYING IN UT-BROKER-CNT",
+        "           END-UNSTRING",
+        "           IF UT-BROKER-CNT > 1",
+        '               UNSTRING UT-BROKER-VAL DELIMITED BY "|"',
+        "                   INTO UT-BROKER-PART",
+        "               END-UNSTRING",
+        *assign,
+        "           END-IF",
+    ]
+
+
+def broker_dispatch_lines(
+    category: str,
+    key: str,
+    *,
+    in_fields: Sequence[str] = (),
+    out_fields: Sequence[str] = (),
+    status_field: str | None = None,
+    numeric: Collection[str] = (),
+    named_outputs: Sequence[tuple[str, str, bool]] = (),
+    case_id: str | None = None,
+    no_answer_status: str | None = None,
+) -> list[str]:
+    """Emit COBOL lines that send one broker request and unpack the response.
+
+    The request's key and field values are percent-encoded as
+    :func:`lucille.mock.runtime.broker.encode_value` does. The response's
+    status goes to *status_field*; each of *out_fields* is assigned from the
+    ``NAME=value`` segment that carries its name. *numeric* names the fields
+    (upper case) that hold numbers. *named_outputs* adds ``(wire name,
+    COBOL target, numeric)`` assignments for response fields that are not
+    host variables (``SQLSTATE``, ``SQLERRD3``). *case_id* tells the handler
+    which test case is asking. *no_answer_status* is the status to report
+    when no broker answered.
+    """
+    head = f"|{encode_value(category.upper())}|{encode_value(key)}"
+    if case_id is not None:
+        head += f"|{CASE_FIELD}={encode_value(case_id)}"
+    lines = [
+        "           ADD 1 TO UT-BROKER-SEQ",
+        "           MOVE SPACES TO UT-BROKER-REQ",
+        "           MOVE 1 TO UT-BROKER-PTR",
+        "           STRING",
+        f'               "{REQ_PREFIX}" DELIMITED BY SIZE',
+        "               UT-BROKER-SEQ DELIMITED BY SIZE",
+        *_literal_lines(head),
+        "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+        "           END-STRING",
+    ]
+    for field_name in in_fields:
+        lines.extend(_send_field_lines(field_name, _is_numeric(field_name, numeric)))
+    lines += [
+        "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
+        "           MOVE SPACES TO UT-BROKER-RES",
+        "           ACCEPT UT-BROKER-RES",
+        '           UNSTRING UT-BROKER-RES DELIMITED BY "|" INTO',
+        "               UT-BROKER-TAG",
+        "               UT-BROKER-RSEQ",
+        "               UT-BROKER-STATUS",
+        "           END-UNSTRING",
+    ]
+    if no_answer_status is not None:
+        # Run with nothing on the other side of the pipe (a pipeline that
+        # starts no broker), the ACCEPT reads nothing: that is a failure,
+        # not a blank status that reads as success.
+        lines += [
+            f'           IF UT-BROKER-TAG NOT = "{RES_PREFIX.rstrip("|")}"',
+            f'               MOVE "{no_answer_status}" TO UT-BROKER-STATUS',
+            "           END-IF",
+        ]
+    if status_field:
+        lines.append(
+            f"           MOVE FUNCTION NUMVAL(UT-BROKER-STATUS) TO {status_field.upper()}"
+        )
+    for wire_name, target, is_number in named_outputs:
+        lines.extend(_receive_field_lines(wire_name, target, is_number))
+    for field_name in out_fields:
+        lines.extend(
+            _receive_field_lines(
+                field_name, _cobol_ref(field_name), _is_numeric(field_name, numeric)
+            )
+        )
+    return lines
+
+
+def _directive_key_pairs(directives: Sequence[Any]) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for directive in directives:
+        cat = str(getattr(directive, "category", "") or "").upper()
+        if hasattr(getattr(directive, "category", None), "value"):
+            cat = str(directive.category.value).upper()
+        key = str(getattr(directive, "key", "") or "").upper()
+        if cat and key:
+            pairs.add((cat, key))
+    return pairs
+
+
+def hybrid_broker_sites(
+    sites: Sequence[Any], directives: Sequence[Any]
+) -> tuple[list[Any], list[Any]]:
+    """Partition boundary *sites* into ``(static_mocked, brokered)``.
+
+    Explicit static ``MOCK`` directives in *directives* always take precedence
+    over live broker dispatch so a test case can override one statement while
+    running the rest against the broker.
+    """
+    static_keys = _directive_key_pairs(directives)
+    static_sites: list[Any] = []
+    broker_sites: list[Any] = []
+    for site in sites:
+        cat_obj = getattr(site, "category", "")
+        cat = str(cat_obj.value if hasattr(cat_obj, "value") else cat_obj).upper()
+        keys = [str(k).upper() for k in (getattr(site, "keys", None) or ())]
+        if any((cat, k) in static_keys for k in keys):
+            static_sites.append(site)
+        else:
+            broker_sites.append(site)
+    return static_sites, broker_sites

@@ -99,6 +99,12 @@ class ReportOptions:
     #: `.lucille/` when they were computed from exactly this program,
     #: suite and copybooks (issue #352); False re-runs them (`--rerun`).
     reuse: bool = True
+    #: `--mainframe-output DIR`: offline z/OS JES spool / dataset artifacts
+    #: compared against the local run to promote matching cases to L4.
+    mainframe_output: Path | None = None
+    #: Optional `[mock.dialect]` compiler config (loaded from lucille.toml
+    #: when None) used to filter neutralized dialect risks.
+    dialect: Any | None = None
 
 
 @dataclass
@@ -1308,12 +1314,15 @@ class _ReportBuild:
     def _find_risks(self, dialect: Step, program: _Program) -> None:
         from lucille.mock.analysis.dialect_risk import (
             BLOCKING_SEVERITIES,
+            apply_dialect_filter,
             find_dialect_risks,
         )
 
-        found = find_dialect_risks(
+        raw_found = find_dialect_risks(
             program.ast, program.original_lines, program.line_map
         )
+        active_dialect = self._resolved_dialect()
+        found, neutralized = apply_dialect_filter(raw_found, active_dialect)
         risks = [r.to_dict() for r in found]
         self.risks = risks
         blocking = [r for r in risks if r["severity"] in BLOCKING_SEVERITIES]
@@ -1329,8 +1338,21 @@ class _ReportBuild:
             f"{len(risks) - len(blocking)} low."
         )
         dialect.details = {"heuristic": True}
+        if active_dialect is not None:
+            dialect.details["dialect"] = active_dialect.to_dict()
+            dialect.details["neutralizedByDialect"] = [r.to_dict() for r in neutralized]
         if blocking:
             dialect.status = "warn"
+
+    def _resolved_dialect(self) -> Any | None:
+        if self.options.dialect is not None:
+            return self.options.dialect
+        from lucille.mock.project.config import ConfigError, load_config
+
+        try:
+            return load_config(self.options.cut.parent).dialect
+        except ConfigError:
+            return None
 
     # 11. Verdict ---------------------------------------------------------
 
@@ -1345,16 +1367,64 @@ class _ReportBuild:
                     case["levelReason"] = "The suite does not pass the static gate."
                     continue
                 _case_level(case, mutation_ok, self.program is not None)
+            l4_levels = self._apply_l4_oracle()
+            active_levels = (*LEVELS, "L4") if l4_levels else LEVELS
             counts = {
                 level: sum(1 for c in self.cases if c["level"] == level)
-                for level in LEVELS
+                for level in active_levels
             }
             counts["none"] = sum(1 for c in self.cases if c["level"] is None)
             verdict.details = {"levels": counts}
             verdict.summary = ", ".join(
-                f"{level} {LEVEL_TITLES[level]}: {counts[level]}" for level in LEVELS
+                f"{level} {LEVEL_TITLES[level]}: {counts[level]}"
+                for level in active_levels
             )
         self.steps.append(verdict)
+
+    def _apply_l4_oracle(self) -> bool:
+        if self.options.mainframe_output is None:
+            return False
+        from lucille.mock.report.l4_oracle import compare_mainframe_artifacts
+
+        l4_step = Step("l4", "Compare against z/OS mainframe output")
+        with _Timer(l4_step):
+            result = compare_mainframe_artifacts(
+                self.options.mainframe_output, self.cases
+            )
+            promoted = 0
+            for case in self.cases:
+                if (
+                    case.get("status") == "passed"
+                    and case.get("name") in result.confirmed_cases
+                    and not self.lint_problems
+                ):
+                    case["level"] = "L4"
+                    # The report has no local output datasets to hand the
+                    # oracle, so the confirmation is the case's own result
+                    # in the spool and nothing more; it says so.
+                    case["levelReason"] = (
+                        "Mainframe-confirmed: the case passed in the z/OS "
+                        "spool as it did here. Output datasets were not "
+                        "compared."
+                    )
+                    promoted += 1
+            l4_step.details = result.to_dict()
+            if result.errors or result.divergences or result.dataset_diffs:
+                l4_step.status = "warn"
+            l4_step.summary = (
+                f"{promoted} case(s) promoted to L4 from "
+                f"{len(result.spool_files)} spool file(s), "
+                f"{len(result.divergences)} divergence(s), "
+                f"{len(result.dataset_diffs)} dataset diff(s). "
+                + (
+                    f"{result.compared_datasets} output dataset(s) compared."
+                    if result.datasets_requested
+                    else "Output datasets were not compared: the confirmation "
+                    "rests on the spool's case results alone."
+                )
+            )
+        self.steps.append(l4_step)
+        return True
 
     # The document --------------------------------------------------------
 

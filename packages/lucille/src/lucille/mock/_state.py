@@ -37,6 +37,11 @@ def plugins_dir() -> Path:
     return state.area_dir("plugins")
 
 
+def binaries_cache_dir() -> Path:
+    """``<state>/cache/binaries`` (not created): compiled GnuCOBOL binary cache."""
+    return state.state_root() / "cache" / "binaries"
+
+
 #: Set by `lucille.mock.api.prepare_process`: this process came from a real
 #: command line, so the first command that needs the state directories moves
 #: the old ones (`ensure_migrated`). A library caller never arms it.

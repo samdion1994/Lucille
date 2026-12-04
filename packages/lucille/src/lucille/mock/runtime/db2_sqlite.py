@@ -1,0 +1,1054 @@
+"""SQLite-backed DB2 emulator for `USE REAL SQL` (`lucille.mock.runtime`).
+
+Loads DB2 DDL parsed by :func:`lucille.defs.api.parse_ddl` into an isolated
+stdlib ``sqlite3`` database (zero external dependencies), translates a
+documented DB2 SQL core to SQLite with authentic ``SQLCODE`` / ``SQLERRD(3)``
+/ null-indicator semantics, and plugs directly into the Phase 2 runtime broker
+via :class:`Db2SqliteBrokerHandler`.
+
+Fail-honest posture: :func:`validate_db2_sql` rejects untranslatable DB2
+constructs (stored procedures, MERGE, XML functions, dynamic SQL, OLAP window
+clauses, scrollable cursors, positioned ``WHERE CURRENT OF``) at ``lu mock
+lint`` time so users can override just that single statement with ``MOCK SQL``
+while keeping the rest of the program on real SQLite.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as _dt
+import json
+import os
+import re
+import sqlite3
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
+from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
+
+#: Documented DB2 SQLCODE constants emulated by :class:`Db2SqliteEngine`.
+SQLCODE_OK = 0
+SQLCODE_NOT_FOUND = 100
+SQLCODE_NO_SUCH_TABLE = -204
+SQLCODE_NO_SUCH_COLUMN = -206
+SQLCODE_NULL_WITHOUT_INDICATOR = -305
+SQLCODE_NOT_NULL = -407
+SQLCODE_CURSOR_NOT_OPEN = -501
+SQLCODE_CURSOR_ALREADY_OPEN = -502
+SQLCODE_CURSOR_NOT_DECLARED = -504
+SQLCODE_FK_VIOLATION = -530
+SQLCODE_FK_DELETE_VIOLATION = -532
+SQLCODE_DUPLICATE_KEY = -803
+SQLCODE_CARDINALITY = -811
+SQLCODE_UNTRANSLATABLE = -901
+
+#: The SQLSTATE Db2 pairs with each SQLCODE the engine returns.
+SQLSTATE_BY_SQLCODE: dict[int, str] = {
+    SQLCODE_OK: "00000",
+    SQLCODE_NOT_FOUND: "02000",
+    SQLCODE_NO_SUCH_TABLE: "42704",
+    SQLCODE_NO_SUCH_COLUMN: "42703",
+    SQLCODE_NULL_WITHOUT_INDICATOR: "22002",
+    SQLCODE_NOT_NULL: "23502",
+    SQLCODE_CURSOR_NOT_OPEN: "24501",
+    SQLCODE_CURSOR_ALREADY_OPEN: "24502",
+    SQLCODE_CURSOR_NOT_DECLARED: "34000",
+    SQLCODE_FK_VIOLATION: "23503",
+    SQLCODE_FK_DELETE_VIOLATION: "23504",
+    SQLCODE_DUPLICATE_KEY: "23505",
+    SQLCODE_CARDINALITY: "21000",
+    SQLCODE_UNTRANSLATABLE: "58004",
+}
+
+_SUPPORTED_VERBS = frozenset(
+    {
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "DECLARE",
+        "OPEN",
+        "FETCH",
+        "CLOSE",
+        "COMMIT",
+        "ROLLBACK",
+        "VALUES",
+    }
+)
+
+_DECLARATIVE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^INCLUDE\b", re.IGNORECASE),
+    re.compile(r"^(?:BEGIN|END)\s+DECLARE\s+SECTION\b", re.IGNORECASE),
+    re.compile(r"^DECLARE\s+\S+\s+TABLE\b", re.IGNORECASE),
+    re.compile(r"^WHENEVER\b", re.IGNORECASE),
+)
+
+_FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^CALL\b", re.IGNORECASE), "DB2 stored procedure CALL"),
+    (re.compile(r"^MERGE\b", re.IGNORECASE), "DB2 MERGE INTO"),
+    (
+        re.compile(r"^(?:PREPARE|EXECUTE|DESCRIBE|ALLOCATE)\b", re.IGNORECASE),
+        "dynamic SQL (PREPARE/EXECUTE/DESCRIBE)",
+    ),
+    (
+        re.compile(
+            r"^(?:CONNECT|SET\s+CURRENT|SET\s+CONNECTION|RELEASE|LOCK\s+TABLE)\b",
+            re.IGNORECASE,
+        ),
+        "DB2 connection/session control statement",
+    ),
+    (
+        # A partial rollback keeps the work done before the savepoint; run
+        # as a plain ROLLBACK it would silently undo all of it.
+        re.compile(r"^ROLLBACK\s+(?:WORK\s+)?TO\b", re.IGNORECASE),
+        "ROLLBACK TO SAVEPOINT",
+    ),
+    (
+        re.compile(r"^DECLARE\s+GLOBAL\s+TEMPORARY\s+TABLE\b", re.IGNORECASE),
+        "DECLARE GLOBAL TEMPORARY TABLE",
+    ),
+    (
+        re.compile(
+            r"\b(?:XMLQUERY|XMLELEMENT|XMLTABLE|XMLPARSE|XMLSERIALIZE|XMLAGG)\b",
+            re.IGNORECASE,
+        ),
+        "DB2 pureXML function",
+    ),
+    (
+        re.compile(r"\b(?:ROLLUP|CUBE|GROUPING\s+SETS)\s*\(", re.IGNORECASE),
+        "DB2 OLAP grouping clause",
+    ),
+    (re.compile(r"\bOVER\s*\(", re.IGNORECASE), "DB2 OLAP window clause (OVER)"),
+    (
+        re.compile(r"\b(?:CONNECT\s+BY|LATERAL)\b", re.IGNORECASE),
+        "DB2 hierarchical/lateral query clause",
+    ),
+    (
+        re.compile(r"\bWHERE\s+CURRENT\s+OF\b", re.IGNORECASE),
+        "positioned cursor DML (WHERE CURRENT OF)",
+    ),
+    (
+        re.compile(
+            r"^FETCH\s+(?:PRIOR|FIRST|LAST|ABSOLUTE|RELATIVE|SENSITIVE|INSENSITIVE)\b",
+            re.IGNORECASE,
+        ),
+        "scrollable cursor FETCH",
+    ),
+)
+
+_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
+_MASK_RE = re.compile(r"__LU_STR_(\d+)__")
+_HOST_VAR_RE = re.compile(
+    r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?)"
+    r"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?))?",
+    re.IGNORECASE,
+)
+_DECLARE_CURSOR_RE = re.compile(
+    r"^DECLARE\s+(?P<name>[A-Za-z0-9_#$@-]+)\s+CURSOR\s+"
+    r"(?:(?P<hold>WITH\s+HOLD)\s+)?FOR\s+(?P<body>.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_OPEN_CURSOR_RE = re.compile(r"^OPEN\s+(?P<name>[A-Za-z0-9_#$@-]+)$", re.IGNORECASE)
+_CLOSE_CURSOR_RE = re.compile(r"^CLOSE\s+(?P<name>[A-Za-z0-9_#$@-]+)$", re.IGNORECASE)
+_FETCH_CURSOR_RE = re.compile(
+    r"^FETCH\s+(?:(?:NEXT\s+)?(?:FROM\s+)?)?(?P<name>[A-Za-z0-9_#$@-]+)\s+INTO\s*(?P<into>:.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_SELECT_INTO_RE = re.compile(
+    r"^SELECT\s+(?P<select>.+?)\s+INTO\s*(?P<into>:.+?)\s+FROM\s+(?P<rest>.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_VALUES_INTO_RE = re.compile(
+    r"^VALUES\s*\(?(?P<expr>.+?)\)?\s+INTO\s*(?P<into>:.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_FETCH_FIRST_RE = re.compile(
+    r"\bFETCH\s+FIRST\s+(?:(?P<n>\d+)\s+)?ROWS?\s+ONLY\b", re.IGNORECASE
+)
+_STRIP_CLAUSES_RE = re.compile(
+    r"\b(?:WITH\s+(?:UR|CS|RS|RR)|FOR\s+(?:READ|FETCH)\s+ONLY|"
+    r"OPTIMIZE\s+FOR\s+\d+\s+ROWS?)\b",
+    re.IGNORECASE,
+)
+_CURRENT_DATE_RE = re.compile(r"\bCURRENT[\s_]DATE\b", re.IGNORECASE)
+_CURRENT_TIME_RE = re.compile(r"\bCURRENT[\s_]TIME\b", re.IGNORECASE)
+_CURRENT_TS_RE = re.compile(r"\bCURRENT[\s_]TIMESTAMP\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class SqlValidationIssue:
+    """One untranslatable DB2 SQL construct detected by :func:`validate_db2_sql`."""
+
+    code: str
+    reason: str
+    suggestion: str
+
+
+@dataclass(frozen=True)
+class TranslatedSql:
+    """Result of translating one DB2 ``EXEC SQL`` statement for SQLite."""
+
+    kind: str
+    sql: str
+    in_vars: tuple[tuple[str, str | None], ...] = ()
+    out_vars: tuple[tuple[str, str | None], ...] = ()
+    cursor_name: str | None = None
+    with_hold: bool = False
+
+
+@dataclass(frozen=True)
+class SqlExecResult:
+    """Execution outcome of one SQL statement against :class:`Db2SqliteEngine`."""
+
+    sqlcode: int
+    sqlerrd3: int = 0
+    outputs: dict[str, str] = field(default_factory=dict)
+    indicators: dict[str, int] = field(default_factory=dict)
+    message: str = ""
+
+
+def _strip_sql_comments(sql_text: str) -> str:
+    """Remove SQL comments and collapse whitespace, both outside string
+    literals only: `'A  B'` keeps its two spaces."""
+    masked, literals = _mask_string_literals(sql_text)
+    cleaned = _BLOCK_COMMENT_RE.sub(" ", masked)
+    cleaned = _LINE_COMMENT_RE.sub(" ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip().rstrip(";").strip()
+    return _unmask_string_literals(cleaned, literals)
+
+
+def _mask_string_literals(text: str) -> tuple[str, list[str]]:
+    literals: list[str] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        literals.append(match.group(0))
+        return f"__LU_STR_{len(literals) - 1}__"
+
+    return _STRING_LIT_RE.sub(_replace, text), literals
+
+
+def _unmask_string_literals(text: str, literals: Sequence[str]) -> str:
+    # One pass, so a literal whose own text looks like a mask stays as it is.
+    return _MASK_RE.sub(lambda m: literals[int(m.group(1))], text)
+
+
+def _suggest_mock_sql(cleaned_sql: str) -> str:
+    prefix = " ".join(cleaned_sql.split()[:4])
+    return (
+        f'add a targeted `MOCK SQL "{prefix}"` override for this statement '
+        "while keeping the rest of the program on USE REAL SQL"
+    )
+
+
+def validate_db2_sql(sql_text: str) -> SqlValidationIssue | None:
+    """Validate whether *sql_text* sits inside the translatable DB2 core.
+
+    Returns ``None`` when translatable (or declarative), else a
+    :class:`SqlValidationIssue` explaining why it is refused and how to
+    override just that statement with ``MOCK SQL``.
+    """
+    cleaned = _strip_sql_comments(sql_text)
+    if not cleaned:
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason="empty EXEC SQL statement",
+            suggestion="remove or mock the empty EXEC SQL statement",
+        )
+    if any(pat.match(cleaned) for pat in _DECLARATIVE_PATTERNS):
+        return None
+    masked, _ = _mask_string_literals(cleaned)
+    for pattern, label in _FORBIDDEN_CONSTRUCTS:
+        if pattern.search(masked):
+            return SqlValidationIssue(
+                code="UNTRANSLATABLE_SQL",
+                reason=f"{label} is not supported by SQLite DB2 emulation",
+                suggestion=_suggest_mock_sql(cleaned),
+            )
+    verb = masked.split(None, 1)[0].upper()
+    if verb not in _SUPPORTED_VERBS:
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason=f"SQL verb {verb!r} is outside the supported DB2 core",
+            suggestion=_suggest_mock_sql(cleaned),
+        )
+    if verb == "DECLARE" and not _DECLARE_CURSOR_RE.match(masked):
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason="unsupported DECLARE form (only CURSOR and TABLE are supported)",
+            suggestion=_suggest_mock_sql(cleaned),
+        )
+    return None
+
+
+def _normalize_var_name(name: str) -> str:
+    return name.strip().lstrip(":").upper()
+
+
+def _parse_into_targets(into_clause: str) -> tuple[tuple[str, str | None], ...]:
+    targets: list[tuple[str, str | None]] = []
+    for match in _HOST_VAR_RE.finditer(into_clause):
+        var = _normalize_var_name(match.group("var"))
+        ind = _normalize_var_name(match.group("ind")) if match.group("ind") else None
+        targets.append((var, ind))
+    return tuple(targets)
+
+
+def _rewrite_db2_idioms(
+    sql_body: str, schema_map: Mapping[str, str] | None = None
+) -> tuple[str, tuple[tuple[str, str | None], ...]]:
+    """Rewrite DB2 clauses, special registers, schema qualifiers, and host
+    variables into SQLite ``?`` placeholders."""
+    masked, literals = _mask_string_literals(sql_body)
+    masked = _FETCH_FIRST_RE.sub(
+        lambda m: f"LIMIT {m.group('n') or '1'}",
+        masked,
+    )
+    masked = _STRIP_CLAUSES_RE.sub(" ", masked)
+    masked = _CURRENT_TS_RE.sub("__LU_CURRENT_TIMESTAMP()", masked)
+    masked = _CURRENT_DATE_RE.sub("__LU_CURRENT_DATE()", masked)
+    masked = _CURRENT_TIME_RE.sub("__LU_CURRENT_TIME()", masked)
+    if schema_map:
+        for qual in sorted(schema_map, key=len, reverse=True):
+            target = schema_map[qual]
+            if target == qual:
+                continue  # an unqualified name SQLite knows as written
+            pat = re.compile(
+                rf'(?<![A-Za-z0-9_."]){re.escape(qual)}(?![A-Za-z0-9_."])', re.I
+            )
+            masked = pat.sub(f'"{target}"', masked)
+    in_vars: list[tuple[str, str | None]] = []
+
+    def _replace_host(match: re.Match[str]) -> str:
+        var = _normalize_var_name(match.group("var"))
+        ind = _normalize_var_name(match.group("ind")) if match.group("ind") else None
+        in_vars.append((var, ind))
+        return "?"
+
+    masked = _HOST_VAR_RE.sub(_replace_host, masked)
+    return _unmask_string_literals(" ".join(masked.split()), literals), tuple(in_vars)
+
+
+def translate_db2_sql(
+    sql_text: str, schema_map: Mapping[str, str] | None = None
+) -> TranslatedSql:
+    """Translate a validated DB2 SQL statement into a :class:`TranslatedSql`."""
+    issue = validate_db2_sql(sql_text)
+    if issue is not None:
+        raise ValueError(f"{issue.code}: {issue.reason} ({issue.suggestion})")
+    cleaned = _strip_sql_comments(sql_text)
+    # Clause keywords are looked for with the literals masked, so the INTO
+    # of `SELECT 'A INTO B' INTO :X` is the second one; the text handed on
+    # carries the literals again.
+    shape, literals = _mask_string_literals(cleaned)
+
+    def text(part: str) -> str:
+        return _unmask_string_literals(part, literals)
+
+    upper = shape.upper()
+    if upper == "COMMIT" or upper.startswith("COMMIT "):
+        return TranslatedSql(kind="COMMIT", sql="COMMIT")
+    if upper == "ROLLBACK" or upper.startswith("ROLLBACK "):
+        return TranslatedSql(kind="ROLLBACK", sql="ROLLBACK")
+    if (m := _DECLARE_CURSOR_RE.match(shape)) is not None:
+        sql, in_vars = _rewrite_db2_idioms(text(m.group("body")), schema_map)
+        return TranslatedSql(
+            kind="DECLARE",
+            sql=sql,
+            in_vars=in_vars,
+            cursor_name=m.group("name").upper(),
+            with_hold=bool(m.group("hold")),
+        )
+    if (m := _OPEN_CURSOR_RE.match(shape)) is not None:
+        return TranslatedSql(kind="OPEN", sql="", cursor_name=m.group("name").upper())
+    if (m := _CLOSE_CURSOR_RE.match(shape)) is not None:
+        return TranslatedSql(kind="CLOSE", sql="", cursor_name=m.group("name").upper())
+    if (m := _FETCH_CURSOR_RE.match(shape)) is not None:
+        return TranslatedSql(
+            kind="FETCH",
+            sql="",
+            out_vars=_parse_into_targets(m.group("into")),
+            cursor_name=m.group("name").upper(),
+        )
+    if (m := _SELECT_INTO_RE.match(shape)) is not None:
+        select_sql = f"SELECT {text(m.group('select'))} FROM {text(m.group('rest'))}"
+        sql, in_vars = _rewrite_db2_idioms(select_sql, schema_map)
+        return TranslatedSql(
+            kind="SELECT_INTO",
+            sql=sql,
+            in_vars=in_vars,
+            out_vars=_parse_into_targets(m.group("into")),
+        )
+    if (m := _VALUES_INTO_RE.match(shape)) is not None:
+        sql, in_vars = _rewrite_db2_idioms(
+            f"SELECT {text(m.group('expr'))}", schema_map
+        )
+        return TranslatedSql(
+            kind="SELECT_INTO",
+            sql=sql,
+            in_vars=in_vars,
+            out_vars=_parse_into_targets(m.group("into")),
+        )
+    verb = upper.split(None, 1)[0]
+    sql, in_vars = _rewrite_db2_idioms(cleaned, schema_map)
+    return TranslatedSql(kind=verb, sql=sql, in_vars=in_vars)
+
+
+def real_sql_text(site: Any) -> str:
+    """The SQL of a boundary site as the program wrote it, comments out and
+    whitespace collapsed outside its literals. The site's match text will
+    not do: it is upper-cased, literals included."""
+    written = getattr(getattr(site, "statement", None), "sql_text", "") or ""
+    return _strip_sql_comments(written or getattr(site, "match_text", "") or "")
+
+
+_EXEC_DECLARE_CURSOR_RE = re.compile(
+    r"\bEXEC\s+SQL\s+(DECLARE\s+[A-Za-z0-9_#$@-]+\s+CURSOR\b.*?)\s*END-EXEC",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def declared_cursors(source_lines: Sequence[str]) -> dict[str, str]:
+    """The text of every `EXEC SQL DECLARE c CURSOR FOR ...` of a program
+    (normalized lines), by cursor name. A DECLARE is not a statement the
+    program runs, so the engine is handed these once its schema is loaded
+    and the splice sends each one's host variables with its OPEN."""
+    text = "\n".join(
+        line.split("*>", 1)[0] for line in source_lines if line[:1] not in ("*", "/")
+    )
+    out: dict[str, str] = {}
+    for match in _EXEC_DECLARE_CURSOR_RE.finditer(text):
+        declaration = _strip_sql_comments(match.group(1))
+        try:
+            translated = translate_db2_sql(declaration)
+        except ValueError:
+            continue  # an untranslatable cursor: its OPEN answers -504
+        if translated.kind == "DECLARE" and translated.cursor_name:
+            out[translated.cursor_name] = declaration
+    return out
+
+
+# ---------------------------------------------------------------------------
+# DDL -> SQLite schema conversion
+# ---------------------------------------------------------------------------
+
+
+#: Digits SQLite keeps exactly: a 64-bit integer holds any 18-digit value,
+#: and a binary64 REAL gives back any decimal of 15 significant digits.
+_EXACT_INTEGER_DIGITS = 18
+_EXACT_REAL_DIGITS = 15
+_DECIMAL_TYPES = ("DECIMAL", "DEC", "NUMERIC", "NUM")
+_DECIMAL_SHAPE_RE = re.compile(r"\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)")
+
+
+class UnsupportedDdl(ValueError):
+    """The DDL holds something the SQLite emulation cannot keep exactly."""
+
+
+def _decimal_type(db2_type: str) -> str:
+    """The SQLite type that holds a fixed-point column exactly, or
+    `UnsupportedDdl`: a value rounded on the way in would read back wrong
+    with SQLCODE 0."""
+    shape = _DECIMAL_SHAPE_RE.search(db2_type)
+    precision = int(shape.group(1)) if shape else 5
+    scale = int(shape.group(2) or 0) if shape else 0
+    if scale == 0:
+        if precision <= _EXACT_INTEGER_DIGITS:
+            return "INTEGER"
+    elif precision <= _EXACT_REAL_DIGITS:
+        return "REAL"
+    raise UnsupportedDdl(
+        f"{db2_type.strip()} cannot be kept exactly by the SQLite emulation "
+        f"(up to {_EXACT_INTEGER_DIGITS} digits without a scale, "
+        f"{_EXACT_REAL_DIGITS} with one)"
+    )
+
+
+def _sqlite_type(db2_type: str) -> str:
+    base = db2_type.upper().split("(", 1)[0].strip()
+    if base in ("SMALLINT", "INTEGER", "INT", "BIGINT"):
+        return "INTEGER"
+    if base in _DECIMAL_TYPES:
+        return _decimal_type(db2_type)
+    if base in ("FLOAT", "DOUBLE", "REAL"):
+        return "REAL"
+    if base in ("BLOB", "BINARY", "VARBINARY"):
+        return "BLOB"
+    return "TEXT"
+
+
+def _sqlite_default(col: DdlColumn, col_type: str) -> str:
+    if col.default is None:
+        return ""
+    if col.default == SYSTEM_DEFAULT:
+        return " DEFAULT 0" if col_type in ("INTEGER", "REAL") else " DEFAULT ''"
+    raw = col.default.strip()
+    upper = raw.upper()
+    # The emulator's clock, as a statement naming the register reads it.
+    if upper in ("CURRENT DATE", "CURRENT_DATE"):
+        return " DEFAULT (__LU_CURRENT_DATE())"
+    if upper in ("CURRENT TIME", "CURRENT_TIME"):
+        return " DEFAULT (__LU_CURRENT_TIME())"
+    if upper in ("CURRENT TIMESTAMP", "CURRENT_TIMESTAMP"):
+        return " DEFAULT (__LU_CURRENT_TIMESTAMP())"
+    if upper == "NULL":
+        return " DEFAULT NULL"
+    return f" DEFAULT {raw}"
+
+
+def _table_sqlite_name(ddl_name: str, existing: set[str]) -> str:
+    """A SQLite name no other table has: the short name, then the schema
+    joined to it, then that with a number (`BANK.ACCOUNT`, `AUDIT.ACCOUNT`
+    and a table really called `AUDIT__ACCOUNT` are three tables)."""
+    schema, _, short = ddl_name.upper().rpartition(".")
+    candidates = [short] + ([f"{schema}__{short}"] if schema else [])
+    for name in candidates:
+        if name not in existing:
+            return name
+    base = candidates[-1]
+    number = 2
+    while f"{base}__{number}" in existing:
+        number += 1
+    return f"{base}__{number}"
+
+
+def _build_create_table_sql(
+    table: DdlTable, sqlite_name: str, schema_map: Mapping[str, str]
+) -> str:
+    defs: list[str] = []
+    for col in table.columns:
+        col_type = _sqlite_type(col.data_type)
+        nullable = "" if col.nullable else " NOT NULL"
+        default = _sqlite_default(col, col_type)
+        defs.append(f'"{col.name.upper()}" {col_type}{nullable}{default}')
+    if table.primary_key:
+        cols = ", ".join(f'"{c.upper()}"' for c in table.primary_key)
+        defs.append(f"PRIMARY KEY ({cols})")
+    for uniq in table.unique_keys:
+        cols = ", ".join(f'"{c.upper()}"' for c in uniq)
+        defs.append(f"UNIQUE ({cols})")
+    for fk in table.foreign_keys:
+        cols = ", ".join(f'"{c.upper()}"' for c in fk.get("columns", ()))
+        ref_raw = str(fk.get("references", "")).upper()
+        ref_table = schema_map.get(ref_raw, ref_raw.rpartition(".")[2] or ref_raw)
+        ref_cols = fk.get("ref_columns") or ()
+        ref_part = (
+            f"({', '.join(f'{chr(34)}{c.upper()}{chr(34)}' for c in ref_cols)})"
+            if ref_cols
+            else ""
+        )
+        if cols and ref_table:
+            defs.append(f'FOREIGN KEY ({cols}) REFERENCES "{ref_table}" {ref_part}')
+    return f'CREATE TABLE IF NOT EXISTS "{sqlite_name}" ({", ".join(defs)})'
+
+
+# ---------------------------------------------------------------------------
+# DB2 scalar UDFs for SQLite
+# ---------------------------------------------------------------------------
+
+
+def _resolve_clock(current_date: str | None) -> _dt.datetime:
+    raw = (current_date or os.environ.get("LUCILLE_MOCK_CURRENT_DATE") or "").strip()
+    digits = re.sub(r"[^0-9]", "", raw)
+    if len(digits) >= 8:
+        try:
+            year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
+            hour = int(digits[8:10]) if len(digits) >= 10 else 0
+            minute = int(digits[10:12]) if len(digits) >= 12 else 0
+            second = int(digits[12:14]) if len(digits) >= 14 else 0
+            return _dt.datetime(year, month, day, hour, minute, second)
+        except ValueError:
+            pass
+    return _dt.datetime(2026, 1, 1, 0, 0, 0)
+
+
+def _exact_number(value: Any) -> int | float | None:
+    """DEC(x): a whole number stays an integer (a float would round one
+    past 15 digits)."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    if re.fullmatch(r"[+-]?\d+", text):
+        return int(text)
+    return float(text)
+
+
+def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) -> None:
+    def _value(*args: Any) -> Any:
+        for item in args:
+            if item is not None:
+                return item
+        return None
+
+    def _digits(val: Any) -> str | None:
+        if val is None:
+            return None
+        return re.sub(r"[^0-9]", "", str(val))
+
+    def _strip(*args: Any) -> str | None:
+        if not args or args[0] is None:
+            return None
+        text = str(args[0])
+        mode = str(args[1]).upper() if len(args) >= 2 and args[1] else "B"
+        chars = str(args[2]) if len(args) >= 3 and args[2] is not None else " "
+        if mode in ("L", "LEADING"):
+            return text.lstrip(chars)
+        if mode in ("T", "TRAILING"):
+            return text.rstrip(chars)
+        return text.strip(chars)
+
+    def _locate(*args: Any) -> int | None:
+        if len(args) < 2 or args[0] is None or args[1] is None:
+            return None
+        start = max(int(args[2]) - 1, 0) if len(args) >= 3 and args[2] else 0
+        pos = str(args[1]).find(str(args[0]), start)
+        return pos + 1 if pos >= 0 else 0
+
+    conn.create_function("VALUE", -1, _value)
+    conn.create_function("DIGITS", 1, _digits)
+    conn.create_function("STRIP", -1, _strip)
+    conn.create_function("LOCATE", -1, _locate)
+    conn.create_function("UCASE", 1, lambda s: None if s is None else str(s).upper())
+    conn.create_function("LCASE", 1, lambda s: None if s is None else str(s).lower())
+    conn.create_function(
+        "LEFT", 2, lambda s, n: None if s is None else str(s)[: int(n)]
+    )
+    conn.create_function(
+        "RIGHT",
+        2,
+        lambda s, n: None if s is None else str(s)[-int(n) :] if int(n) > 0 else "",
+    )
+    conn.create_function("CHAR", 1, lambda v: None if v is None else str(v))
+    conn.create_function("DEC", 1, _exact_number)
+    conn.create_function("DECIMAL", 1, _exact_number)
+    conn.create_function("INT", 1, lambda v: None if v is None else int(float(v)))
+    conn.create_function("INTEGER", 1, lambda v: None if v is None else int(float(v)))
+    conn.create_function(
+        "__LU_CURRENT_DATE",
+        0,
+        lambda: _resolve_clock(current_date).strftime("%Y-%m-%d"),
+    )
+    conn.create_function(
+        "__LU_CURRENT_TIME",
+        0,
+        lambda: _resolve_clock(current_date).strftime("%H.%M.%S"),
+    )
+    conn.create_function(
+        "__LU_CURRENT_TIMESTAMP",
+        0,
+        lambda: _resolve_clock(current_date).strftime("%Y-%m-%d-%H.%M.%S.000000"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Stateful SQLite DB2 Engine
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _DeclaredCursor:
+    name: str
+    sql: str
+    in_vars: tuple[tuple[str, str | None], ...]
+    with_hold: bool = False
+
+
+@dataclass
+class _OpenCursor:
+    name: str
+    rows: list[tuple[Any, ...]]
+    position: int = 0
+    with_hold: bool = False
+
+
+def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
+    msg = str(exc).lower()
+    if "unique constraint failed" in msg or "primary key" in msg:
+        return SQLCODE_DUPLICATE_KEY
+    if "foreign key constraint failed" in msg:
+        return SQLCODE_FK_DELETE_VIOLATION if kind == "DELETE" else SQLCODE_FK_VIOLATION
+    if "not null constraint failed" in msg:
+        return SQLCODE_NOT_NULL
+    if "no such table" in msg:
+        return SQLCODE_NO_SUCH_TABLE
+    if "no such column" in msg:
+        return SQLCODE_NO_SUCH_COLUMN
+    return SQLCODE_UNTRANSLATABLE
+
+
+def _format_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _bind_params(
+    in_vars: Sequence[tuple[str, str | None]], host_vars: Mapping[str, Any]
+) -> list[Any]:
+    upper_vars = {k.upper(): v for k, v in host_vars.items()}
+    params: list[Any] = []
+    for var, ind in in_vars:
+        if ind is not None:
+            ind_val = upper_vars.get(ind)
+            if ind_val is not None and _is_negative_indicator(ind_val):
+                params.append(None)
+                continue
+        params.append(upper_vars.get(var))
+    return params
+
+
+def _is_negative_indicator(raw: Any) -> bool:
+    try:
+        return int(str(raw).strip()) < 0
+    except ValueError:
+        return False
+
+
+def _unpack_row(
+    row: Sequence[Any], out_vars: Sequence[tuple[str, str | None]]
+) -> SqlExecResult:
+    """One row into its host variables, as Db2 hands a null over: the
+    indicator goes to -1 and the host variable is left as it was (no value
+    is sent for it), and a null with no indicator to carry it is SQLCODE
+    -305 with nothing assigned."""
+    outputs: dict[str, str] = {}
+    indicators: dict[str, int] = {}
+    for idx, (var, ind) in enumerate(out_vars):
+        val = row[idx] if idx < len(row) else None
+        if val is None:
+            if ind is None:
+                return SqlExecResult(
+                    sqlcode=SQLCODE_NULL_WITHOUT_INDICATOR,
+                    message=f"null value for {var}, which has no indicator",
+                )
+            indicators[ind] = -1
+            continue
+        outputs[var] = _format_cell(val)
+        if ind is not None:
+            indicators[ind] = 0
+    return SqlExecResult(
+        sqlcode=SQLCODE_OK, sqlerrd3=1, outputs=outputs, indicators=indicators
+    )
+
+
+class Db2SqliteEngine:
+    """Isolated SQLite-backed DB2 execution engine for one test case or job."""
+
+    def __init__(
+        self,
+        db_path: str | Path = ":memory:",
+        *,
+        current_date: str | None = None,
+    ) -> None:
+        self._conn = sqlite3.connect(str(db_path), isolation_level=None)
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        _register_db2_functions(self._conn, current_date)
+        self.schema_map: dict[str, str] = {}
+        self._in_txn = False
+        self._declared_cursors: dict[str, _DeclaredCursor] = {}
+        self._open_cursors: dict[str, _OpenCursor] = {}
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def _ensure_txn(self) -> None:
+        if not self._in_txn:
+            self._conn.execute("BEGIN")
+            self._in_txn = True
+
+    def load_ddl(self, ddl_source: str | Path) -> list[str]:
+        """Parse DB2 DDL text or file with ``lucille.defs.api.parse_ddl`` and
+        create all tables and indexes in SQLite. Returns created table names."""
+        text = (
+            ddl_source.read_text(encoding="utf-8", errors="replace")
+            if isinstance(ddl_source, Path)
+            else ddl_source
+        )
+        parsed = parse_ddl(text)
+        existing = set(self.schema_map.values())
+        created: list[str] = []
+        for table in parsed.tables:
+            sqlite_name = _table_sqlite_name(table.name, existing)
+            existing.add(sqlite_name)
+            self.schema_map[table.name.upper()] = sqlite_name
+            short = table.name.upper().rpartition(".")[2]
+            self.schema_map.setdefault(short, sqlite_name)
+        for table in parsed.tables:
+            sqlite_name = self.schema_map[table.name.upper()]
+            self._conn.execute(
+                _build_create_table_sql(table, sqlite_name, self.schema_map)
+            )
+            created.append(sqlite_name)
+        self._create_indexes(parsed.indexes)
+        return created
+
+    def _create_indexes(self, indexes: Sequence[Mapping[str, Any]]) -> None:
+        for idx in indexes:
+            idx_name = str(idx.get("name") or "").upper().replace(".", "__")
+            tbl_raw = str(idx.get("table") or "").upper()
+            tbl = self.schema_map.get(tbl_raw, tbl_raw.rpartition(".")[2] or tbl_raw)
+            cols = idx.get("columns") or ()
+            if not idx_name or not tbl or not cols:
+                continue
+            unique = "UNIQUE " if idx.get("unique") else ""
+            col_sql = ", ".join(f'"{str(c).upper()}"' for c in cols)
+            self._conn.execute(
+                f'CREATE {unique}INDEX IF NOT EXISTS "{idx_name}" ON "{tbl}" ({col_sql})'
+            )
+
+    def _resolve_table(self, table: str) -> str:
+        upper = table.upper()
+        return self.schema_map.get(upper, upper.rpartition(".")[2] or upper)
+
+    def seed_rows(self, table: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        """Insert seed rows into *table* (committed immediately)."""
+        if not rows:
+            return 0
+        target = self._resolve_table(table)
+        count = 0
+        for row in rows:
+            cols = [str(k).upper() for k in row]
+            col_sql = ", ".join(f'"{c}"' for c in cols)
+            placeholders = ", ".join("?" for _ in cols)
+            self._conn.execute(
+                f'INSERT INTO "{target}" ({col_sql}) VALUES ({placeholders})',
+                list(row.values()),
+            )
+            count += 1
+        return count
+
+    def seed_csv(self, table: str, csv_path: Path) -> int:
+        """Seed *table* from a CSV file whose header row names the columns."""
+        with csv_path.open("r", encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            rows = [
+                {k: (None if v == "" else v) for k, v in row.items() if k is not None}
+                for row in reader
+            ]
+        return self.seed_rows(table, rows)
+
+    def seed_json(self, json_path: Path) -> dict[str, int]:
+        """Seed one or more tables from a JSON mapping ``{table: [row_dicts]}``."""
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, Mapping):
+            raise ValueError("seed JSON must map table names to lists of row objects")
+        counts: dict[str, int] = {}
+        for table, rows in payload.items():
+            counts[str(table).upper()] = self.seed_rows(str(table), list(rows))
+        return counts
+
+    def dump_table(self, table: str) -> list[dict[str, Any]]:
+        """Return all current rows of *table* as dicts keyed by uppercase column."""
+        target = self._resolve_table(table)
+        cur = self._conn.execute(f'SELECT * FROM "{target}"')
+        cols = [desc[0].upper() for desc in (cur.description or ())]
+        return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+    def execute_sql(
+        self, sql_text: str, host_vars: Mapping[str, Any] | None = None
+    ) -> SqlExecResult:
+        """Execute one DB2 ``EXEC SQL`` statement and return a :class:`SqlExecResult`."""
+        vars_map = host_vars or {}
+        issue = validate_db2_sql(sql_text)
+        if issue is not None:
+            return SqlExecResult(sqlcode=SQLCODE_UNTRANSLATABLE, message=issue.reason)
+        cleaned = _strip_sql_comments(sql_text)
+        if any(pat.match(cleaned) for pat in _DECLARATIVE_PATTERNS):
+            return SqlExecResult(sqlcode=SQLCODE_OK)
+        translated = translate_db2_sql(cleaned, self.schema_map)
+        return self._dispatch(translated, vars_map)
+
+    def _dispatch(
+        self, translated: TranslatedSql, host_vars: Mapping[str, Any]
+    ) -> SqlExecResult:
+        kind = translated.kind
+        if kind == "COMMIT":
+            return self._do_commit()
+        if kind == "ROLLBACK":
+            return self._do_rollback()
+        if kind == "DECLARE":
+            self.declare(translated)
+            return SqlExecResult(sqlcode=SQLCODE_OK)
+        if kind == "OPEN":
+            return self._do_open(translated.cursor_name or "", host_vars)
+        if kind == "FETCH":
+            return self._do_fetch(translated.cursor_name or "", translated.out_vars)
+        if kind == "CLOSE":
+            return self._do_close(translated.cursor_name or "")
+        if kind == "SELECT_INTO":
+            return self._do_select_into(translated, host_vars)
+        return self._do_dml(translated, host_vars)
+
+    def declare(self, translated: TranslatedSql) -> None:
+        """Register a cursor from its translated DECLARE."""
+        assert translated.cursor_name is not None
+        self._declared_cursors[translated.cursor_name] = _DeclaredCursor(
+            name=translated.cursor_name,
+            sql=translated.sql,
+            in_vars=translated.in_vars,
+            with_hold=translated.with_hold,
+        )
+
+    def _do_commit(self) -> SqlExecResult:
+        if self._in_txn:
+            self._conn.execute("COMMIT")
+            self._in_txn = False
+        self._open_cursors = {
+            name: cur for name, cur in self._open_cursors.items() if cur.with_hold
+        }
+        return SqlExecResult(sqlcode=SQLCODE_OK)
+
+    def _do_rollback(self) -> SqlExecResult:
+        if self._in_txn:
+            self._conn.execute("ROLLBACK")
+            self._in_txn = False
+        self._open_cursors.clear()
+        return SqlExecResult(sqlcode=SQLCODE_OK)
+
+    def _do_open(self, cursor_name: str, host_vars: Mapping[str, Any]) -> SqlExecResult:
+        declared = self._declared_cursors.get(cursor_name)
+        if declared is None:
+            return SqlExecResult(
+                sqlcode=SQLCODE_CURSOR_NOT_DECLARED,
+                message=f"cursor {cursor_name} is not declared",
+            )
+        if cursor_name in self._open_cursors:
+            return SqlExecResult(
+                sqlcode=SQLCODE_CURSOR_ALREADY_OPEN,
+                message=f"cursor {cursor_name} is already open",
+            )
+        params = _bind_params(declared.in_vars, host_vars)
+        try:
+            cur = self._conn.execute(declared.sql, params)
+            rows = cur.fetchall()
+        except sqlite3.Error as exc:
+            return SqlExecResult(
+                sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
+            )
+        self._open_cursors[cursor_name] = _OpenCursor(
+            name=cursor_name, rows=rows, position=0, with_hold=declared.with_hold
+        )
+        return SqlExecResult(sqlcode=SQLCODE_OK)
+
+    def _do_fetch(
+        self, cursor_name: str, out_vars: Sequence[tuple[str, str | None]]
+    ) -> SqlExecResult:
+        open_cur = self._open_cursors.get(cursor_name)
+        if open_cur is None:
+            return SqlExecResult(
+                sqlcode=SQLCODE_CURSOR_NOT_OPEN,
+                message=f"cursor {cursor_name} is not open",
+            )
+        if open_cur.position >= len(open_cur.rows):
+            return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND)
+        row = open_cur.rows[open_cur.position]
+        open_cur.position += 1
+        return _unpack_row(row, out_vars)
+
+    def _do_close(self, cursor_name: str) -> SqlExecResult:
+        if cursor_name not in self._open_cursors:
+            return SqlExecResult(
+                sqlcode=SQLCODE_CURSOR_NOT_OPEN,
+                message=f"cursor {cursor_name} is not open",
+            )
+        del self._open_cursors[cursor_name]
+        return SqlExecResult(sqlcode=SQLCODE_OK)
+
+    def _do_select_into(
+        self, translated: TranslatedSql, host_vars: Mapping[str, Any]
+    ) -> SqlExecResult:
+        params = _bind_params(translated.in_vars, host_vars)
+        try:
+            cur = self._conn.execute(translated.sql, params)
+            # Two rows tell "one" from "more than one"; the rest stay unread.
+            rows = cur.fetchmany(2)
+        except sqlite3.Error as exc:
+            return SqlExecResult(
+                sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
+            )
+        if not rows:
+            return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND)
+        if len(rows) > 1:
+            return SqlExecResult(
+                sqlcode=SQLCODE_CARDINALITY,
+                message="SELECT INTO returned more than one row",
+            )
+        return _unpack_row(rows[0], translated.out_vars)
+
+    def _do_dml(
+        self, translated: TranslatedSql, host_vars: Mapping[str, Any]
+    ) -> SqlExecResult:
+        self._ensure_txn()
+        params = _bind_params(translated.in_vars, host_vars)
+        try:
+            cur = self._conn.execute(translated.sql, params)
+        except sqlite3.Error as exc:
+            return SqlExecResult(
+                sqlcode=_map_sqlite_error(exc, translated.kind), message=str(exc)
+            )
+        affected = max(cur.rowcount, 0)
+        if translated.kind in ("UPDATE", "DELETE") and affected == 0:
+            return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND, sqlerrd3=0)
+        return SqlExecResult(sqlcode=SQLCODE_OK, sqlerrd3=affected)
+
+
+#: The mark `splicer.broker_splice` puts on a numeric field's name.
+_NUMERIC_MARK = "#N"
+
+
+def _host_value(name: str, value: str) -> tuple[str, Any]:
+    """A request field as the engine binds it: one marked numeric becomes a
+    number (a whole one an integer, so 18 digits stay exact)."""
+    if not name.endswith(_NUMERIC_MARK):
+        return name, value
+    name = name[: -len(_NUMERIC_MARK)]
+    text = value.strip()
+    whole, _, fraction = text.partition(".")
+    try:
+        if not fraction.strip("0"):
+            return name, int(whole or "0")
+        return name, float(text)
+    except ValueError:
+        return name, value
+
+
+class Db2SqliteBrokerHandler:
+    """Phase 2 broker handler dispatching ``category="SQL"`` to
+    :class:`Db2SqliteEngine`."""
+
+    def __init__(self, engine: Db2SqliteEngine) -> None:
+        self.engine = engine
+
+    def handle(self, request: BrokerRequest) -> BrokerResponse:
+        sql_text = request.fields.get("SQL") or request.key
+        host_vars = dict(
+            _host_value(k, v)
+            for k, v in request.fields.items()
+            if k.upper() != "SQL" and not k.startswith("__")
+        )
+        result = self.engine.execute_sql(sql_text, host_vars)
+        fields: dict[str, str] = {
+            "SQLCODE": str(result.sqlcode),
+            "SQLSTATE": SQLSTATE_BY_SQLCODE.get(
+                result.sqlcode, "00000" if result.sqlcode >= 0 else "58004"
+            ),
+            "SQLERRD3": str(result.sqlerrd3),
+        }
+        fields.update(result.outputs)
+        for ind_name, ind_val in result.indicators.items():
+            fields[ind_name] = str(ind_val)
+        if result.message:
+            fields["SQLERRMC"] = result.message[:70]
+        return BrokerResponse(
+            seq=request.seq,
+            status=str(result.sqlcode),
+            fields=fields,
+        )

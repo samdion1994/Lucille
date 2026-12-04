@@ -22,7 +22,7 @@ points up, and on any import cycle beyond the CLI's own (its
 |---|---|---|
 | interface | `cli`, `web`, `debug`, `agent` | flags, console output, the DAP and HTTP protocols, the MCP tools as plain methods (`agent` runs each in a child it can kill whole through `runtime._proc.kill_tree`, #244) |
 | features | `mutation`, `jobstream`, `report.test_report`, `report.html_report` | tools built on the engine |
-| engine | `engine`, `project`, `api` | `engine.checks` (the static checks every command starts with; since R5 its pipeline is `_StaticChecks`, one `stage_*` method per short-circuiting step 1-7, then `_CaseGate` for step 8's per-case gate and `_check_suite_layout`, passing `decimal_comma=decimal_point_is_comma(ast)` into `resolve_csv_rows`), `engine.build` (one instrumented program from a checked suite: run, debug, export and mutate all build through it), `engine.csv_rows` (`FROM CSV` rows typed by PICTURE, or by COMP-1 / COMP-2 usage for a field with none, localizing numeric and float literals via `localize_numeric` for `DECIMAL-POINT IS COMMA` programs; [dsl.md](dsl.md)), `project` (config, discovery, assistant mode), `api` (the public Python API) |
+| engine | `engine`, `project`, `api` | `engine.checks` (the static checks every command starts with; since R5 its pipeline is `_StaticChecks`, one `stage_*` method per short-circuiting step 1-7, then `_CaseGate` for step 8's per-case gate and `_check_suite_layout`, passing `decimal_comma=decimal_point_is_comma(ast)` into `resolve_csv_rows`; `expand_real_files` builds `FileLayout` via `_file_layout`, whose field specs for `splicer.semantic_diff` come from `splicer.real_files.diff_specs`: one 01 record, one view, fixed offsets, else none), `engine.build` (one instrumented program from a checked suite: run, debug, export and mutate all build through it), `engine.csv_rows` (`FROM CSV` rows typed by PICTURE, or by COMP-1 / COMP-2 usage for a field with none, localizing numeric and float literals via `localize_numeric` for `DECIMAL-POINT IS COMMA` programs; [dsl.md](dsl.md)), `project` (config, discovery, assistant mode), `api` (the public Python API) |
 | core | `dsl`, `analysis`, `splicer`, the rest of `report` | the pipeline's transforms |
 | infra | `runtime`, `runner` | GnuCOBOL toolchains, child processes (`runtime._proc`), the oracle worker |
 
@@ -69,7 +69,7 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 
 ## Entry Point
 
-* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups.
+* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app` / `carve`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups. `_state.binaries_cache_dir()` locates the compiled GnuCOBOL binary cache (`<state>/cache/binaries`).
 * [Dashboard](dashboard.md) — `lu mock dashboard` (loopback static page) and `lu mock setup --check` (terminal-native), plus the read-only `runtime.status` Docker health probe both sit on
 
 ## Integration & Testing
@@ -88,3 +88,24 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 * [docs/index.md](../../design/mock/index.md) — every design record and audit in `design/mock/` with its current status (implemented / partial / superseded), checked against the code; the two open gaps the designs still name
 
 `engine/mainframe_export.py`'s provenance header (written into exported source) cites no file of this repository.
+
+Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
+(`db2_sqlite.py`, `cics_session.py`, `vsam_store.py`) and `src/lucille/mock/engine/real_sql.py`,
+documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
+and [splicer.md](splicer.md).
+
+Phase 4 adds shop dialect parity (`runtime/dialect.py`), opt-in mock profiles
+(`engine/profiles.py`, `MockTestSuite.profiles`), static mock-vs-callee/DDL
+contract checks (`analysis/mock_contracts.py`, wired in `engine/checks.py`),
+fail-closed utility degradation (`--allow-degraded`), offline L4 mainframe
+oracle (`report/l4_oracle.py`), and pluggable scheduler importers
+(`jobstream/schedulers.py`).
+
+Order in `engine/checks.stage_surface`: profiles are expanded first
+(`_expand_profiles`), so clock promotion, `expand_real_sql` and the contracts
+all see a profile's mocks; `_check_contracts` runs last. In
+`engine/profiles.py` a static `MOCK CALL` key keeps its case when profiles are
+merged and overridden (`_slot`), and a profile file that is not UTF-8 is an
+`INVALID_MOCK_PROFILE` problem. `engine/real_sql.py` also checks the hook steps
+for reachability, refuses a schema the emulator cannot hold
+(`REAL_SQL_DDL_UNSUPPORTED`) and provides `RealSqlCaseRouter`.

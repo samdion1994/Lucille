@@ -50,6 +50,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         mutation_threshold=args.mutation_threshold,
         reuse=not args.rerun,
+        mainframe_output=(
+            Path(args.mainframe_output) if args.mainframe_output else None
+        ),
     )
     report = build_report(options)
     html_path = Path(args.output) if args.output else artifact_path(cut_path, "report")
@@ -152,6 +155,14 @@ def register_report(
     )
     report_parser.add_argument(
         "--mutation-json", help="Read an earlier 'mutate --json-report'"
+    )
+    report_parser.add_argument(
+        "--mainframe-output",
+        metavar="DIR",
+        help=(
+            "Directory of offline z/OS JES spool / dataset outputs from an "
+            "exported run; matching cases are promoted to L4 (Mainframe-confirmed)"
+        ),
     )
     report_parser.add_argument(
         "--journal",

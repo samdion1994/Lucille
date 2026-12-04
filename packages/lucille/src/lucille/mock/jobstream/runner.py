@@ -191,6 +191,10 @@ class JobOptions:
     #: Pre-built PROGRAM-ID -> source path index (avoids re-scanning
     #: large source trees once per job in run_application).
     source_index: dict[str, Path] | None = None
+    #: Explicit onboarding escape hatch (`--allow-degraded`): copy input
+    #: through on unsupported SORT/IEBGENER control cards while downgrading
+    #: `trust_verdict` to `"degraded"` and naming every degraded step.
+    allow_degraded: bool = False
 
 
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
@@ -279,11 +283,15 @@ class JobRun:
         self.generated_inputs: list[str] = []
         #: Dataset names already reported as unusable as a file name.
         self._bad_names: set[str] = set()
+        #: Utility steps that ran as degraded copy-through under `--allow-degraded`.
+        self.degraded_steps: list[dict[str, str]] = []
         #: Dataset -> whether its records are newline-framed, when the step
         #: that last wrote it knew (absent: tell from the data).
         self.layouts: dict[str, bool] = {}
         #: Dataset -> the LRECL a DD that wrote it coded.
         self.lrecls: dict[str, int] = {}
+        #: Dataset -> byte-complete FieldSpec tuple of the writing COBOL FD.
+        self.field_specs: dict[str, tuple[Any, ...]] = {}
         #: VSAM clusters IDCAMS defined, by dataset (carried job to job).
         self.vsam: dict[str, VsamCluster] = {}
         #: Alternate index or path -> the dataset it stands for (its base
@@ -509,7 +517,18 @@ class JobRun:
         report["verdict"] = _verdict(
             steps, report["datasets"], self.gaps, self.options.record
         )
+        self._finalize_trust(report)
         return report
+
+    def _finalize_trust(self, report: dict[str, Any]) -> None:
+        if self.degraded_steps:
+            report["degraded_steps"] = list(self.degraded_steps)
+            report["trust_verdict"] = "degraded"
+            return
+        verdict = report["verdict"]
+        report["trust_verdict"] = (
+            "verified" if verdict in ("passed", "recorded") else verdict
+        )
 
     # -- steps -------------------------------------------------------------
 
@@ -690,6 +709,7 @@ class JobRun:
         self.deleted.discard(key)
         self.lrecls.pop(key, None)
         self.layouts.pop(key, None)
+        self.field_specs.pop(key, None)
         self.vsam.pop(key, None)
         if record_length:
             self.lrecls[key] = record_length
@@ -716,6 +736,7 @@ class JobRun:
                     self.deleted.discard(key)
                     self.lrecls.pop(key, None)
                     self.layouts.pop(key, None)
+                    self.field_specs.pop(key, None)
 
     def _clear_unwritten_new_temps(self, step: Any, written: set[str]) -> None:
         for dd in step.dd_statements:
@@ -733,6 +754,7 @@ class JobRun:
                 self.deleted.discard(key)
                 self.lrecls.pop(key, None)
                 self.layouts.pop(key, None)
+                self.field_specs.pop(key, None)
 
     def _run_step(self, name: str, step: Any) -> StepResult:
         program = launched_program(step)
@@ -757,7 +779,7 @@ class JobRun:
             try:
                 result = self._run_utility(name, program, step, bindings)
             except UtilityGap as exc:
-                return StepResult(name, program, "utility", "gap", detail=str(exc))
+                return self._handle_utility_gap(name, program, step, bindings, str(exc))
             except SortTerminated as exc:
                 # Nothing is written to SORTOUT; later steps see RC 16.
                 self._reset_recreated_datasets(step)
@@ -787,6 +809,76 @@ class JobRun:
         if result.status != "gap":
             self._apply_dispositions(step, result.status == "ran")
         return result
+
+    def _handle_utility_gap(
+        self,
+        name: str,
+        program: str,
+        step: Any,
+        bindings: dict[str, list[Any]],
+        reason: str,
+    ) -> StepResult:
+        """Fail closed by default; under ``--allow-degraded`` copy input
+        through while downgrading trust verdict and naming the degraded step."""
+        if not self.options.allow_degraded:
+            return StepResult(
+                name,
+                program,
+                "utility",
+                "gap",
+                detail=(
+                    f"{reason} (pass --allow-degraded to copy input through "
+                    "and downgrade the trust verdict)"
+                ),
+            )
+        source_dd = "SYSUT1" if program in COPY_PROGRAMS else "SORTIN"
+        target_dd = "SYSUT2" if program in COPY_PROGRAMS else "SORTOUT"
+        if source_dd not in bindings or target_dd not in bindings:
+            return StepResult(name, program, "utility", "gap", detail=reason)
+        source, why = self._input_file(name, source_dd, bindings[source_dd], False)
+        if source is None:
+            return StepResult(name, program, "utility", "gap", detail=why or reason)
+        data = source.read_bytes()
+        reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
+        # A copy keeps its input's framing, as `_run_utility` keeps it:
+        # dropped, a newline-framed input whose size happens to divide by
+        # the next reader's LRECL is read with the newlines inside records.
+        layouts = self._framings(bindings[source_dd])
+        self._reset_recreated_datasets(step)
+        written = self._write_output(
+            name,
+            target_dd,
+            bindings[target_dd],
+            data,
+            line_sequential=layouts.pop() if len(layouts) == 1 else None,
+            lrecl=self._sortin_lrecl(bindings[source_dd]),
+        )
+        self._apply_dispositions(step, True)
+        self.degraded_steps.append({"step": name, "program": program, "reason": reason})
+        self.notes.append(
+            f"DEGRADED STEP {name} ({program}): {reason} -- copied {source_dd} "
+            f"through to {target_dd} under --allow-degraded"
+        )
+        return StepResult(
+            name,
+            program,
+            "utility",
+            "degraded",
+            rc=0,
+            detail=f"degraded copy-through (--allow-degraded): {reason}",
+            reads=reads,
+            writes=[written] if written else [],
+        )
+
+    def _framings(self, cards: list[Any]) -> set[bool | None]:
+        """How the datasets of one DD concatenation are framed (True:
+        newline-framed, False: fixed-length, None: not known). One value
+        means the whole input is framed that way."""
+        return {
+            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
+            for dd in cards
+            if not dd.is_dummy
+        }
 
     def _write_output(
         self,
@@ -827,6 +919,9 @@ class JobRun:
         path.write_bytes(data)
         self.deleted.discard(key)
         self.written[key] = None
+        # Whoever writes the dataset sets its layout: a COBOL step names it
+        # again after this call, a utility (a SORT with OUTREC) cannot.
+        self.field_specs.pop(key, None)
         self._record_output_metadata(
             key, status, dd.record_length, lrecl, line_sequential
         )
@@ -842,6 +937,7 @@ class JobRun:
     ) -> None:
         if line_sequential is None:
             self.layouts.pop(key, None)
+            self.field_specs.pop(key, None)
         else:
             self.layouts[key] = line_sequential
         if dd_lrecl:
@@ -877,6 +973,7 @@ class JobRun:
         if source is None:
             raise UtilityGap(why or f"cannot stage DD {source_dd}")
         data = source.read_bytes()
+        read_bytes = len(data)
         out_written: int | None = None
         if program in SORT_PROGRAMS:
             # Control statements in-stream or in a dataset (a control-library
@@ -905,11 +1002,7 @@ class JobRun:
                     data = refit_records(data, in_lrecl, out_lrecl)
         reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
         # A copy or a sort keeps its input's framing.
-        layouts = {
-            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
-            for dd in bindings[source_dd]
-            if not dd.is_dummy
-        }
+        layouts = self._framings(bindings[source_dd])
         self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
@@ -919,6 +1012,7 @@ class JobRun:
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=out_written or self._sortin_lrecl(bindings[source_dd]),
         )
+        self._note_sort_empty(name, program, bindings, read_bytes, written, data)
         return StepResult(
             name,
             program,
@@ -927,6 +1021,36 @@ class JobRun:
             rc=0,
             reads=reads,
             writes=[written] if written else [],
+        )
+
+    def _note_sort_empty(
+        self,
+        name: str,
+        program: str,
+        bindings: dict[str, list[Any]],
+        read_bytes: int,
+        written: str | None,
+        data: bytes,
+    ) -> None:
+        """Note a SORT that read `read_bytes` (datasets and `DD *` records
+        alike) and wrote nothing while a date condition filters it."""
+        if program not in SORT_PROGRAMS or not written or data:
+            return
+        from lucille.mock.jobstream.diagnostics import clock_filter_notes
+
+        try:
+            sort_lines = self._control_lines(name, bindings)
+        except Exception:  # noqa: BLE001 - diagnostic-only check must not fail step
+            logger.debug("cannot read sort lines for diagnostics", exc_info=True)
+            sort_lines = []
+        self.notes.extend(
+            clock_filter_notes(
+                name,
+                program,
+                input_bytes=read_bytes,
+                empty_outputs=[written],
+                sort_lines=sort_lines,
+            )
         )
 
     def _control_lines(
@@ -1267,24 +1391,78 @@ class JobRun:
             result.detail = "; ".join(str(m) for m in unexpected)[:500]
             return result
         result.log = _log_with_return_code(result.log, name, result.rc)
+        self._save_cobol_outputs(name, step, step_dir, files, source, result)
+        return result
+
+    def _save_cobol_outputs(
+        self,
+        name: str,
+        step: Any,
+        step_dir: Path,
+        files: list[StepFile],
+        source: Path,
+        result: StepResult,
+    ) -> None:
+        from lucille.mock.jobstream.diagnostics import clock_filter_notes
+
+        input_bytes = sum(
+            f.source.stat().st_size
+            for f in files
+            if f.reads and f.source is not None and f.source.is_file()
+        )
+        empty_outputs: list[str] = []
         for spec in files:
             if not spec.writes:
                 continue
             saved = step_dir / "out" / spec.file
-            if saved.exists():
-                key = self._write_output(
-                    name,
-                    spec.ddname,
-                    spec.cards,
-                    saved.read_bytes(),
-                    holds_existing=spec.holds_existing,
-                    line_sequential=spec.line_sequential,
-                    lrecl=spec.record_length,
-                )
-                if key:
-                    result.writes.append(key)
+            if not saved.exists():
+                continue
+            payload = saved.read_bytes()
+            earlier = self._earlier_layout(spec)
+            key = self._write_output(
+                name,
+                spec.ddname,
+                spec.cards,
+                payload,
+                holds_existing=spec.holds_existing,
+                line_sequential=spec.line_sequential,
+                lrecl=spec.record_length,
+            )
+            if key:
+                result.writes.append(key)
+                # Appended to records another layout wrote (DISP=MOD, OPEN
+                # EXTEND): no one layout names the fields of them all.
+                if spec.specs and earlier in (None, spec.specs):
+                    self.field_specs[key] = spec.specs
+                if not payload:
+                    empty_outputs.append(key)
         self._clear_unwritten_new_temps(step, set(result.writes))
-        return result
+        if result.rc == 0:
+            self.notes.extend(
+                clock_filter_notes(
+                    name,
+                    result.program or "",
+                    input_bytes=input_bytes,
+                    empty_outputs=empty_outputs,
+                    source_path=source,
+                )
+            )
+
+    def _earlier_layout(self, spec: StepFile) -> tuple[Any, ...] | None:
+        """The field specs of the records a step's output keeps in front of
+        its own (DISP=MOD, or a file opened EXTEND or I-O on a dataset that
+        holds records): empty when they have no known layout. None when the
+        step's records are all the dataset will hold."""
+        dd = spec.cards[0]
+        if dd.is_dummy or not dd.dataset:
+            return None
+        key = self.base_of(dataset_key(dd.dataset))
+        if not (spec.holds_existing or _disposition(dd)[0] == "MOD"):
+            return None
+        path = self._dataset_path(key)
+        if key in self.deleted or not path.exists() or not path.stat().st_size:
+            return None
+        return self.field_specs.get(key, ())
 
     def _trace_files(self, name: str, program: str) -> tuple[Path | None, Path | None]:
         """Where `--trace` puts the step's trace and coverage, or no path."""
@@ -1311,11 +1489,13 @@ class JobRun:
         programs it CALLs that run for real) are the step's too: AWS
         CardDemo's CBSTM03A reads its four VSAM files through CBSTM03B."""
         from lucille.cobol import parse_cobol
+        from lucille.cobol.api import ProgramLayoutIndex
         from lucille.mock.analysis.dependencies import ddname_of_assign, select_assigns
         from lucille.mock.analysis.mock_surface import analyze
         from lucille.mock.dsl.real_file_suite import plan_real_files
+        from lucille.mock.splicer.real_files import diff_specs
 
-        planned: list[tuple[Any, dict[str, Any]]] = []
+        planned: list[tuple[Any, dict[str, Any], Any]] = []
         seen: set[str] = set()
         for index, path in enumerate([source, *(reals or [])]):
             text = read_source(path)
@@ -1327,15 +1507,16 @@ class JobRun:
                 continue
             plans, _ = plan_real_files(ast, analyze(ast), keyed=True)
             assigns = select_assigns(ast)
+            layouts = ProgramLayoutIndex.build(ast)
             for plan in plans:
                 # Two programs declaring one file name cannot both be
                 # real: a USE REAL FILE names a file, not a program's.
                 if plan.file in seen:
                     continue
                 seen.add(plan.file)
-                planned.append((plan, assigns))
+                planned.append((plan, assigns, layouts))
         files: list[StepFile] = []
-        for plan, assigns in planned:
+        for plan, assigns, layouts in planned:
             ddname = ddname_of_assign(assigns.get(plan.file))
             if ddname is None or ddname not in bindings:
                 self.notes.append(
@@ -1354,6 +1535,10 @@ class JobRun:
                 line_sequential=plan.line_sequential,
                 record_length=_record_length(plan),
                 keyed=plan.keyed,
+                # A file with several 01 records or a REDEFINES is planned on
+                # its largest record; a difference is named by field only
+                # where the record has one layout.
+                specs=diff_specs(layouts, plan.file, _record_length(plan)),
             )
             problem = self._stage_step_file(name, program, plan, spec)
             if problem is not None:
@@ -1483,13 +1668,14 @@ class JobRun:
                 continue
             from lucille.mock.splicer.real_files import FileLayout, compare_file
 
+            specs = self.field_specs.get(key, ())
             difference = compare_file(
                 data,
                 golden.read_bytes(),
                 (
-                    FileLayout("LINE SEQUENTIAL", None)
+                    FileLayout("LINE SEQUENTIAL", None, specs=specs)
                     if self.layouts.get(key, line_framed(data, self.lrecls.get(key)))
-                    else FileLayout("SEQUENTIAL", self.lrecls.get(key))
+                    else FileLayout("SEQUENTIAL", self.lrecls.get(key), specs=specs)
                 ),
             )
             results.append(
@@ -1588,6 +1774,7 @@ class _CatalogSnapshot:
         self._deleted = set(run.deleted)
         self._layouts = dict(run.layouts)
         self._lrecls = dict(run.lrecls)
+        self._field_specs = dict(run.field_specs)
         self._vsam = dict(run.vsam)
         self._paths = dict(run.paths)
         self._metadata_dirty = set(run._metadata_dirty)
@@ -1632,6 +1819,7 @@ class _CatalogSnapshot:
         self._run.deleted = self._deleted
         self._run.layouts = self._layouts
         self._run.lrecls = self._lrecls
+        self._run.field_specs = self._field_specs
         self._run.vsam = self._vsam
         self._run.paths = self._paths
         self._run._metadata_dirty = self._metadata_dirty
@@ -1686,6 +1874,13 @@ class _StepCatalog:
         """See `Idcams._relate`."""
         self.run.paths[dataset_key(name)] = dataset_key(target)
 
+    def metadata_changed(self, dataset: str) -> None:
+        """A cluster's definition changed with no record written (an
+        alternate index or a path defined over it): the carry still has to
+        write the dataset's `vsam` entry, or the next job sees the cluster
+        as it was."""
+        self.run._metadata_dirty.add(self.run.base_of(dataset_key(dataset)))
+
     def read_records(self, dataset: str) -> list[bytes]:
         key = self.run.base_of(dataset_key(dataset))
         if not self.run.live(key):
@@ -1704,6 +1899,8 @@ class _StepCatalog:
         path = self.run._dataset_path(key)
         path.write_bytes(b"".join(records))
         self.run.deleted.discard(key)
+        # the records are no longer the COBOL writer's: compare them by bytes
+        self.run.field_specs.pop(key, None)
         self.run.vsam[key] = cluster
         self.run.layouts[key] = False
         if cluster.lrecl:
@@ -1913,6 +2110,8 @@ class StepFile:
     #: An INDEXED file on a VSAM dataset: staged and saved whole, as
     #: fixed-length records in key order.
     keyed: bool = False
+    #: Byte-complete FieldSpec layout of the file's record (for semantic diffs).
+    specs: tuple[Any, ...] = ()
 
     @property
     def holds_existing(self) -> bool:

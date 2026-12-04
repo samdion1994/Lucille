@@ -68,6 +68,7 @@ update the row instead of editing the old doc's header.
 | [2026-11-06-branch-coverage-design](2026-11-06-branch-coverage-design.md) | `run --branch-coverage` | implemented |
 | [2026-11-06-real-files-and-job-runs-design](2026-11-06-real-files-and-job-runs-design.md) | `USE REAL FILE`, `job` | implemented |
 | [2026-11-26-floorplan-mock-picker-design](2026-11-26-floorplan-mock-picker-design.md) | `lu mock dependencies`, `generate --real-file`, the floorplan's "Unit test with mocks" panel | implemented (2026-11-26) |
+| [2026-12-03-truthful-frictionless-testing-roadmap](2026-12-03-truthful-frictionless-testing-roadmap.md) | 4-phase roadmap: truthful data/semantic diffs, runtime broker + route-minimized carving, stateful DB2/CICS/VSAM emulators, dialect parity + profiles + contract lint + offline L4 | proposed |
 
 ## Open work named by these docs
 

@@ -37,6 +37,30 @@ including that every example program's real-able files are exactly what
 groups and section-direct `GENERATE`),
 `test_cut_emitter_roundtrip.py` (`gen-fixtures --emit-test` `.cut` round-trip
 and `OF`-qualified/subscripted `ROWS` + `DYNCALL` parsing via `dsl.parser.parse_cut`),
+`test_phase1_truthful_data.py` (field-level semantic diffs for `COMP-3`/`COMP`/zoned/`LINE SEQUENTIAL`,
+layout-aware EBCDIC/`COMP-3` conversion, PII warnings/masking, fail-honest `REDEFINES`/decode
+refusals, key-preserving subsetting, auto mainframe-sign detection, scan-backed key-linked
+`app init` inputs, `app.toml` `view` round-trip, and clock/date empty-output diagnostics; then
+the review fixes: a text file of lines kept or masked line by line, the record key kept out of
+the mask, `init --force` reading `view` and masking what an earlier init copied, native-signed
+files rewritten when `mainframe` is auto-selected, subsetting through two parents and a chain,
+no linked inputs against a real parent, `diff_specs` refusing variable layouts, and `DATE`
+inside a text constant; and a second round: no unmasked copy without a layout, key-link
+bytes kept by the mask, signs of masked and `REDEFINES`-view files, subsetting by lines and
+around files it does not cut, a refused masked re-import, a view set after generated records,
+and appended records of another layout; and a third round: the whole chain a file
+the subset does not cut depends on, `init --force` keeping `signs = "mainframe"`, the mask
+covering a field another `REDEFINES` view names as PII, and field specs restored on a step
+rollback and dropped when IDCAMS stores a dataset; and a fourth: the digest init
+records for each file it writes, a hand-changed file left alone by `init --force`,
+an unmasked copy removed when its source is gone, kept files rewritten on a later
+switch to mainframe signs, files of a set written all or none, and personal-data
+values hidden in field diffs),
+`test_phase2_broker_carve_cache.py` (COBOL<->Python runtime broker wire framing, routing,
+recording/replay, live subprocess IPC + timeout, splicer broker codegen + hybrid precedence,
+route-minimized `lu mock carve` `.cut` round-trip + `FROM CSV` spilling + `CHARACTERIZATION`
+labels, compiled-binary cache LRU/eviction/`compile_source`/`clean --cache`, and
+`affected --watch`),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,
@@ -562,3 +586,26 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 `doctor` and `collect` still run but `lu mock --help` lists `setup --check` and `suites --cases` instead (`lucille.cli.RETIRED`): `unit/test_entry_point.py` expects the help to list every mock command but those two, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.
 
 `tests/mock/unit/test_mainframe_export.py` pins that the export header names no `design/mock/` path.
+
+`tests/mock/unit/test_phase3_stateful_emulators.py` covers `runtime/db2_sqlite.py`,
+`USE REAL SQL` DSL/lint/splicer integration, `runtime/cics_session.py` (BMS/CSD
+and multi-turn `CicsChainRunner`), `runtime/vsam_store.py` (KSDS + duplicate-key
+AIX), and `jobstream/idcams.py` AIX/`BLDINDEX` validation without requiring Docker.
+
+`tests/mock/unit/test_phase4_dialect_profiles_l4_schedulers.py` covers
+`[mock.dialect]` flags and `dialect_risk` clearance, `USE PROFILE` expansion
+and refusals, static CALL/SQL contract lint, assertion-quality summaries,
+fail-closed utility emulation (`--allow-degraded`), offline L4 mainframe oracle
+promotion, and pluggable scheduler importers (Control-M XML, CA-7, TWS/IWS)
+without requiring Docker.
+
+Three files hold the regressions from the fourth review of PR 86, none
+needing a compiler: `tests/mock/unit/test_real_sql_review.py` (the DB2
+emulator, the broker's limits, the by-name splice), `test_emulators_review.py`
+(CICS, VSAM browse position, IDCAMS paths, scheduler importers) and
+`test_checks_review.py` (mock contracts, profile order, carve, binary cache,
+L4 oracle, linked-record keys, overlay masking). `test_real_data_review.py` covers
+what `app init` records about the files it writes (digests, sign-only rewrites,
+views), masking again without `--data`, case variants, the all-or-nothing linked
+set, a failed scan under `--subset`, CRLF text and the byte fallback of the field
+diff.

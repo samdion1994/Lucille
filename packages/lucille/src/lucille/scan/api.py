@@ -28,28 +28,66 @@ from lucille.scan.model import (
 )
 from lucille.scan.progress import ProgressLine
 from lucille.scan.runner import scan_repository
+from lucille.scan.testdata.build import CODE_PAGE as TESTDATA_CODE_PAGE
+from lucille.scan.testdata.build import INVARIANT as TESTDATA_INVARIANT
+from lucille.scan.testdata.build import (
+    MockDataError,
+    program_records,
+)
+from lucille.scan.testdata.build import Result as TestdataResult
+from lucille.scan.testdata.build import Table as TestdataTable
+from lucille.scan.testdata.build import build as build_testdata
+from lucille.scan.testdata.build import finish as finish_testdata
+from lucille.scan.testdata.build import generate as generate_testdata_table
+from lucille.scan.testdata.build import link as link_testdata
+from lucille.scan.testdata.match import PRODUCT_ROWS as TESTDATA_PRODUCT_ROWS
+from lucille.scan.testdata.match import match_keys as match_testdata_keys
+from lucille.scan.testdata.plan import Column as TestdataColumn
+from lucille.scan.testdata.plan import Layout as TestdataLayout
+from lucille.scan.testdata.plan import Link as TestdataLink
+from lucille.scan.testdata.plan import Plan as TestdataPlan
+from lucille.scan.testdata.plan import dataset_name as testdata_dataset_name
+from lucille.scan.testdata.plan import load as load_testdata_plan
 
 __all__ = [
     "CONNECTION_TYPES",
     "DEFAULT_DB",
     "RESOLUTIONS",
+    "TESTDATA_CODE_PAGE",
+    "TESTDATA_INVARIANT",
+    "TESTDATA_PRODUCT_ROWS",
     "CallTree",
     "Connection",
     "EntryPoint",
+    "MockDataError",
     "Node",
     "ProgressLine",
     "ScanGraph",
     "ScanSummary",
     "ScannedFile",
+    "TestdataColumn",
+    "TestdataLayout",
+    "TestdataLink",
+    "TestdataPlan",
+    "TestdataResult",
+    "TestdataTable",
+    "build_testdata",
     "build_tree",
     "call_tree_main",
     "entry_points_main",
     "find_entry_points",
     "find_suites",
+    "finish_testdata",
+    "generate_testdata_table",
+    "link_testdata",
     "load_graph",
+    "load_testdata_plan",
     "main",
+    "match_testdata_keys",
     "metrics_main",
     "open_metrics_database",
+    "program_records",
     "scan_repository",
     "stale_files",
+    "testdata_dataset_name",
 ]

@@ -25,6 +25,7 @@ the mainframe. Two steps:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import logging
@@ -33,7 +34,7 @@ import re
 import shutil
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -50,10 +51,15 @@ from lucille.mock.jobstream.idcams import (
 )
 from lucille.mock.jobstream.real_data import (
     CONVERTED,
+    CONVERTED_LAYOUT,
     FROM_FILE,
     REFUSED,
-    copy_real_input,
+    REFUSED_DECODE,
+    REFUSED_VIEW,
+    RealInputResult,
+    convert_real_input,
     find_data_file,
+    normalize_signs,
 )
 from lucille.mock.jobstream.runner import (
     JobOptions,
@@ -75,7 +81,7 @@ from lucille.mock.jobstream.runner import (
     source_view_of,
     write_execution_path,
 )
-from lucille.mock.jobstream.signs import NATIVE, SIGN_MODES
+from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, SIGN_MODES
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -142,6 +148,13 @@ class AppInput:
     #: first) or `lines` (numbered placeholder lines, for a utility or stub).
     generate: str = "layout"
     lrecl: int | None = None
+    view: str | None = None
+    #: SHA-256 of the file `app init` wrote for it in the inputs folder.
+    #: A later `init --force` rewrites or removes that file only while it
+    #: still has this digest: one the user changed or put there is theirs.
+    sha256: str | None = None
+    #: That file was written with `--mask-pii`.
+    masked: bool = False
 
 
 @dataclass
@@ -193,6 +206,9 @@ class AppMap:
     #: Datasets written by a job and read by none (the module's results).
     outputs: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: Dataset -> `generate` of the input files this `init` wrote itself
+    #: (not written to app.toml; None when the map was not made by init).
+    written_now: dict[str, str] | None = None
     #: The jobs `run` runs, in order, a job named again running again (a
     #: nightly sequence such as the README's); empty: every job of `jobs`,
     #: in their order.
@@ -417,10 +433,19 @@ def map_application(
     scenario_inputs: bool = True,
     probes: bool = True,
     order: list[str] | None = None,
-    signs: str = "native",
+    signs: str | None = None,
     data: list[Path] | None = None,
     only_jobs: list[Path] | None = None,
     light: bool = False,
+    mask_pii: bool = False,
+    subset: int | None = None,
+    linked_inputs: bool = True,
+    input_views: dict[str, str] | None = None,
+    reimport: set[str] | None = None,
+    view_retry: set[str] | None = None,
+    kept: dict[str, tuple[str, bool, str]] | None = None,
+    scheduler: Path | None = None,
+    scheduler_format: str = "auto",
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `command` is the lu mock CLI, run in-process to generate each
@@ -470,7 +495,7 @@ def map_application(
         expected_dir=expected_dir,
         rows=rows,
         seed=seed,
-        signs=signs,
+        signs=signs or NATIVE,
     )
     # Light: no program is parsed, so a DD's role is its DISP's.
     index = {} if light else index_sources(src_dirs)
@@ -574,7 +599,136 @@ def map_application(
         return app
     _inputs_and_outputs(app, jobs, uses, index)
     _member_inputs(app, app_inputs)
-    _real_inputs(app, app_inputs, data or [])
+    before = _file_marks(app_inputs)
+    real = _real_inputs(
+        app,
+        app_inputs,
+        data or [],
+        index=index,
+        mask_pii=mask_pii,
+        auto_signs=(signs is None),
+        subset=subset,
+        input_views=input_views,
+        reimport=reimport,
+        view_retry=view_retry,
+        kept=kept,
+    )
+    _apply_job_order(
+        app,
+        jobs,
+        order=order,
+        scheduler=scheduler,
+        scheduler_format=scheduler_format,
+    )
+    for program, steps in sorted(step_programs.items()):
+        app.programs.append(
+            _program(app, program, index[program], steps, index, command)
+        )
+    _stubs(app, stub_steps, utility_steps)
+    _populate_generated_inputs(
+        app,
+        app_inputs,
+        index,
+        command,
+        linked_inputs=linked_inputs,
+        scenario_inputs=scenario_inputs,
+        probes=probes,
+        mask_pii=mask_pii,
+    )
+    # What this run wrote, before `_stamp_inputs` restores the origin of the
+    # files it only kept: the report counts these, not the kept ones.
+    app.written_now = {
+        entry.dataset: entry.generate
+        for entry in app.inputs
+        if entry.generate != "layout"
+    }
+    _stamp_inputs(
+        app,
+        app_inputs,
+        before,
+        kept or {},
+        set(real.ingested) if mask_pii else set(),
+        ingested=set(real.ingested),
+        resigned=real.resigned,
+    )
+    return app
+
+
+def file_digest(path: Path) -> str:
+    """SHA-256 of the file, read in pieces: an input can be larger than
+    memory."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _file_marks(folder: Path) -> dict[str, tuple[int, int]]:
+    """Dataset (the file's name in capitals) -> (size, modification time)
+    of *folder*'s files: enough to tell afterwards which ones this run
+    touched, without reading any of them."""
+    if not folder.is_dir():
+        return {}
+    marks: dict[str, tuple[int, int]] = {}
+    for path in folder.iterdir():
+        if path.is_file():
+            info = path.stat()
+            marks[path.name.upper()] = (info.st_size, info.st_mtime_ns)
+    return marks
+
+
+def _stamp_inputs(
+    app: AppMap,
+    inputs: Path,
+    before: dict[str, tuple[int, int]],
+    kept: dict[str, tuple[str, bool, str]],
+    masked: set[str],
+    *,
+    ingested: Collection[str] = (),
+    resigned: Collection[str] = (),
+) -> None:
+    """Record on each `[[input]]` the digest of the file this init wrote
+    for it (`AppInput.sha256`): a file that is new or changed since
+    *before* (`_file_marks`, taken when init started). Only those files
+    are read. A file left as it was keeps the record of the app.toml being
+    replaced (*kept*: dataset -> (digest, masked, generate), verified
+    against the file when that app.toml was read), `generate` included, so
+    a file brought in from `--data` stays known as one; any other file is
+    the user's and gets none. *masked*: the datasets brought in with
+    `--mask-pii`. *resigned*: the kept files whose signs alone this run
+    rewrote (not in *ingested*): the same import in another sign form, so
+    it keeps its origin and whether it was masked, with its new digest."""
+    now = _file_marks(inputs)
+    for entry in app.inputs:
+        name = entry.dataset.upper()
+        entry.sha256, entry.masked = None, False
+        if name not in now:
+            continue
+        sign_only = name in resigned and name not in ingested and name in kept
+        if sign_only:
+            _, entry.masked, entry.generate = kept[name]
+            entry.sha256 = _entry_digest(inputs, entry)
+        elif before.get(name) != now[name]:
+            entry.sha256, entry.masked = _entry_digest(inputs, entry), name in masked
+        elif name in kept:
+            entry.sha256, entry.masked, entry.generate = kept[name]
+
+
+def _entry_digest(inputs: Path, entry: AppInput) -> str | None:
+    path = _input_file(inputs, entry.dataset)
+    return file_digest(path) if path is not None else None
+
+
+def _apply_job_order(
+    app: AppMap,
+    jobs: dict[str, AppJob],
+    *,
+    order: list[str] | None,
+    scheduler: Path | None,
+    scheduler_format: str,
+) -> None:
+    """Apply explicit ``--order`` or imported scheduler order to *app*."""
     if order:
         wanted = [name.upper() for name in order]
         unknown = [name for name in wanted if name not in jobs]
@@ -583,16 +737,23 @@ def map_application(
                 f"--order names jobs that are not here: {', '.join(unknown)}"
             )
         app.order = wanted
-    for program, steps in sorted(step_programs.items()):
-        app.programs.append(
-            _program(app, program, index[program], steps, index, command)
-        )
-    _stubs(app, stub_steps, utility_steps)
-    if command is not None and scenario_inputs:
-        write_scenario_inputs(app, index, command)
-    if command is not None and probes:
-        write_probes(app, index, command)
-    return app
+        return
+    if scheduler is None:
+        return
+    from lucille.mock.jobstream.schedulers import import_scheduler_order
+
+    graph = import_scheduler_order(
+        scheduler,
+        fmt=scheduler_format,
+        known_jobs=[j.name for j in app.jobs],
+    )
+    app.order = list(graph.order)
+    app.notes.append(
+        f"imported job order from {scheduler.name} ({graph.format}; "
+        f"{len(graph.edges)} dependencies)"
+    )
+    for warning in graph.warnings:
+        app.notes.append(f"scheduler: {warning}")
 
 
 def _stubs(
@@ -846,23 +1007,34 @@ def _member_inputs(app: AppMap, inputs: Path) -> None:
         entry.generate = "member"
 
 
-def _real_inputs(app: AppMap, inputs: Path, folders: list[Path]) -> None:
-    """Each outside input with no file in the inputs folder yet and a file
-    of its name in a `--data` folder is copied there (`generate = "file"`;
-    `jobstream.real_data`). A file converted from EBCDIC is named in a
-    note, and so is one left out because it holds packed or binary fields
-    (its dataset keeps generated records)."""
-    done: dict[str, list[str]] = {CONVERTED: [], REFUSED: []}
-    for entry in app.inputs:
-        if not folders or _input_file(inputs, entry.dataset):
-            continue
-        source = find_data_file(folders, entry.dataset)
-        if source is None:
-            continue
-        outcome = copy_real_input(source, inputs, entry.dataset)
-        done.setdefault(outcome, []).append(entry.dataset)
-        if outcome != REFUSED:
-            entry.generate = FROM_FILE
+def _reader_record_for(
+    app: AppMap, entry: AppInput, index: dict[str, Path]
+) -> tuple[Any | None, tuple[int, int] | None]:
+    if not entry.read_by:
+        return None, None
+    from lucille.mock.jobstream.datasets import reader_of
+    from lucille.mock.jobstream.linked_inputs import resolve_reader_record
+
+    reader = reader_of(entry.read_by[0])
+    if reader is None or reader[0] not in index:
+        return None, None
+    return resolve_reader_record(index[reader[0]], reader[1], list(app.copybook_paths))
+
+
+def _record_real_notes(
+    app: AppMap,
+    done: dict[str, list[str]],
+    details: list[str],
+    pii_warnings: list[str],
+    masked_notes: list[str],
+    auto_mainframe: bool,
+) -> None:
+    if done[CONVERTED_LAYOUT]:
+        app.notes.append(
+            f"{len(done[CONVERTED_LAYOUT])} EBCDIC data file(s) were converted "
+            "using their COBOL record layout (preserving COMP-3/binary fields): "
+            + ", ".join(done[CONVERTED_LAYOUT])
+        )
     if done[CONVERTED]:
         app.notes.append(
             f"{len(done[CONVERTED])} data files were converted from EBCDIC as text "
@@ -876,6 +1048,412 @@ def _real_inputs(app: AppMap, inputs: Path, folders: list[Path]) -> None:
             " fields; convert them with their record layout and put the result"
             " in the inputs folder): " + ", ".join(done[REFUSED])
         )
+    app.notes.extend(details)
+    if pii_warnings:
+        app.notes.append(
+            "PII detected in real input data (re-run with --mask-pii to redact): "
+            + "; ".join(pii_warnings)
+        )
+    if masked_notes:
+        app.notes.append("masked PII fields: " + "; ".join(masked_notes))
+    if auto_mainframe:
+        app.notes.append(
+            'auto-selected signs = "mainframe" from EBCDIC / mainframe-signed '
+            "real input data (pass --signs native to override)"
+        )
+
+
+def _ingest_one_real_input(
+    app: AppMap,
+    entry: AppInput,
+    source: Path,
+    inputs: Path,
+    *,
+    index: dict[str, Path],
+    mask_pii: bool,
+    auto_signs: bool,
+    selected_view: str | None,
+    keep_spans: list[tuple[int, int]],
+) -> tuple[RealInputResult, Any | None]:
+    """(what happened to *source*, the reading program's record or None)."""
+    if selected_view:
+        entry.view = selected_view
+    record, key_span = _reader_record_for(app, entry, index)
+    result = convert_real_input(
+        source,
+        inputs,
+        entry.dataset,
+        record=record,
+        view=selected_view,
+        mask_pii=mask_pii,
+        signs=app.signs,
+        auto_signs=auto_signs,
+        key_span=key_span,
+        keep_spans=keep_spans,
+    )
+    return result, record
+
+
+def _collect_real_outcome(
+    entry: AppInput,
+    result: RealInputResult,
+    *,
+    mask_pii: bool,
+    done: dict[str, list[str]],
+    details: list[str],
+    pii_warnings: list[str],
+    masked_notes: list[str],
+) -> bool:
+    done.setdefault(result.outcome, []).append(entry.dataset)
+    if result.refused:
+        if result.detail:
+            details.append(f"refused real data ({result.outcome}): {result.detail}")
+        return False
+    entry.generate = FROM_FILE
+    if result.masked_fields:
+        masked_notes.append(
+            f"{entry.dataset} ({', '.join(sorted(result.masked_fields))})"
+        )
+    elif result.pii_fields and not mask_pii:
+        pii_warnings.append(f"{entry.dataset} ({', '.join(sorted(result.pii_fields))})")
+    return result.detected_mainframe_signs
+
+
+@dataclass
+class _RealRun:
+    """What `_real_inputs` gathers over the datasets it brings in."""
+
+    done: dict[str, list[str]] = field(
+        default_factory=lambda: {
+            CONVERTED: [],
+            CONVERTED_LAYOUT: [],
+            REFUSED: [],
+            REFUSED_DECODE: [],
+            REFUSED_VIEW: [],
+        }
+    )
+    details: list[str] = field(default_factory=list)
+    pii_warnings: list[str] = field(default_factory=list)
+    masked_notes: list[str] = field(default_factory=list)
+    detected_mainframe: bool = False
+    #: Dataset (upper case) -> brought in as a text file of lines.
+    ingested: dict[str, bool] = field(default_factory=dict)
+    #: Files written in GnuCOBOL's sign form: (entry, record, lines, view).
+    native: list[tuple[AppInput, Any, bool | None, str | None]] = field(
+        default_factory=list
+    )
+    #: Datasets (upper case) whose signs this run rewrote in place.
+    resigned: set[str] = field(default_factory=set)
+    #: Dataset -> the key-link spans `--mask-pii` keeps (None: not scanned).
+    link_spans: dict[str, list[tuple[int, int]]] | None = None
+
+
+def _kept_spans(app: AppMap, run: _RealRun, dataset: str) -> list[tuple[int, int]]:
+    """The bytes of *dataset* that key links read, from one scan of the
+    repository made when the first file is masked."""
+    if run.link_spans is None:
+        from lucille.mock.jobstream.linked_inputs import link_spans
+
+        run.link_spans = link_spans(app.root)
+    return run.link_spans.get(dataset.upper(), [])
+
+
+def _after_real_input(
+    run: _RealRun,
+    entry: AppInput,
+    result: RealInputResult,
+    record: Any | None,
+    existing: Path | None,
+    inputs: Path,
+    *,
+    mask_pii: bool,
+) -> None:
+    """Settle the file that was there before a dataset was brought in again
+    (*existing*), whatever its name's case: replaced on success; on a
+    refusal under `--mask-pii` removed, with every other file of that name
+    in another case, since it is the unmasked copy the run was asked to
+    replace (the source in `--data` is untouched); on any other refusal
+    left as it was."""
+    if result.refused:
+        if existing is not None and mask_pii:
+            _retire_unmasked(
+                run, entry, inputs, "since it could not be written again masked"
+            )
+        return
+    # Every file of this name was checked to be init's own before the
+    # dataset was brought in again (`_foreign_variants`).
+    for other in _input_files(inputs, entry.dataset):
+        if other != inputs / entry.dataset:
+            other.unlink(missing_ok=True)
+    run.ingested[entry.dataset.upper()] = result.line_sequential
+    if result.native_signs and record is not None:
+        run.native.append((entry, record, result.line_sequential, entry.view))
+
+
+def _retire_unmasked(run: _RealRun, entry: AppInput, inputs: Path, why: str) -> None:
+    for path in _input_files(inputs, entry.dataset):
+        path.unlink()
+    run.details.append(
+        f"{entry.dataset}: its earlier unmasked copy in the inputs folder "
+        f"was removed, {why}"
+    )
+
+
+def _foreign_variants(
+    inputs: Path, dataset: str, kept: dict[str, tuple[str, bool, str]]
+) -> list[Path]:
+    """The files named *dataset* in some case that are not the one init
+    wrote (its recorded digest): on a case-sensitive disk `APP.CUST` and a
+    hand-made `app.cust` can sit side by side, and bringing the dataset in
+    again would replace or remove both. Empty when init's record of the
+    dataset is not known (nothing to tell them apart by)."""
+    record = kept.get(dataset.upper())
+    if record is None:
+        return []
+    return [
+        path for path in _input_files(inputs, dataset) if file_digest(path) != record[0]
+    ]
+
+
+def _kept_native(
+    app: AppMap,
+    inputs: Path,
+    run: _RealRun,
+    kept: dict[str, tuple[str, bool, str]],
+    index: dict[str, Path],
+) -> list[tuple[AppInput, Any, bool | None, str | None]]:
+    """The files an earlier init wrote in GnuCOBOL's sign form and this run
+    left as they were (*kept*), with their reader's record, for
+    `_signs_to_mainframe`. A file in the folder that init did not write is
+    the user's: it is not rewritten, and a note names it."""
+    found: list[tuple[AppInput, Any, bool | None, str | None]] = []
+    others = []
+    for entry in app.inputs:
+        name = entry.dataset.upper()
+        if name in run.ingested or _input_file(inputs, entry.dataset) is None:
+            continue
+        record = _reader_record_for(app, entry, index)[0] if name in kept else None
+        if record is not None:
+            found.append((entry, record, None, entry.view))
+        elif name not in kept:
+            others.append(entry.dataset)
+    if others:
+        app.notes.append(
+            f"{len(others)} file(s) already in the inputs folder were not written "
+            'by init and are left as they are; with signs = "mainframe" their '
+            "signed fields must be in the mainframe's form: " + ", ".join(others)
+        )
+    return found
+
+
+def _real_inputs(
+    app: AppMap,
+    inputs: Path,
+    folders: list[Path],
+    *,
+    index: dict[str, Path] | None = None,
+    mask_pii: bool = False,
+    auto_signs: bool = False,
+    subset: int | None = None,
+    input_views: dict[str, str] | None = None,
+    reimport: set[str] | None = None,
+    view_retry: set[str] | None = None,
+    kept: dict[str, tuple[str, bool, str]] | None = None,
+) -> _RealRun:
+    """Copy or convert each outside dataset found in a `--data` folder into
+    *inputs* (`generate = "file"`). Uses the reading program's COBOL record
+    layout when available (handling EBCDIC ``COMP-3``/binary fields, PII
+    warnings/masking, and fail-honest decode / ``REDEFINES`` diagnostics).
+
+    A dataset with a file in *inputs* already is left alone, with two
+    exceptions the app.toml being replaced gives (`commands/app.py`):
+    *reimport*, the datasets an earlier `app init` brought in from `--data`,
+    converted again when `mask_pii` is set, so the copy made before masking
+    was asked for does not stay behind with its PII; and *view_retry*, the
+    datasets that earlier init generated records for and that now have a
+    `view`, so the real file refused for its `REDEFINES` replaces them.
+    Under `mask_pii` a *reimport* dataset whose source is no longer in
+    `--data` is removed, with a note: it is init's own unmasked copy and
+    cannot be written again masked. A source that is the inputs file itself
+    is not brought in onto itself.
+
+    *kept*: dataset -> (digest, masked, generate) of the files an earlier init wrote
+    that are unchanged; when this run switches the app to mainframe signs,
+    those are rewritten too (`_kept_native`)."""
+    run = _RealRun()
+    views_map = {k.upper(): v for k, v in (input_views or {}).items()}
+    # A recorded view holds whether or not the file is brought in again:
+    # it is how the kept file is read, and the next app.toml keeps it.
+    for entry in app.inputs:
+        entry.view = entry.view or views_map.get(entry.dataset.upper())
+    unmasked = {name.upper() for name in reimport or ()} if mask_pii else set()
+    if not folders:
+        _refuse_unmasked_without_data(app, inputs, unmasked)
+        return run
+    again = {name.upper() for name in view_retry or ()}
+    again |= unmasked
+    for entry in app.inputs:
+        existing = _input_file(inputs, entry.dataset)
+        if existing is not None and entry.dataset.upper() not in again:
+            continue
+        foreign = _foreign_variants(inputs, entry.dataset, kept or {})
+        if existing is not None and foreign:
+            run.details.append(
+                f"{entry.dataset}: not brought in again, since the inputs "
+                f"folder also holds a file of that name that init did not "
+                f"write ({', '.join(path.name for path in foreign)}); it is "
+                f"left as it is"
+                + (
+                    ", and init's own unmasked copy with it"
+                    if entry.dataset.upper() in unmasked
+                    else ""
+                )
+            )
+            continue
+        source = find_data_file(folders, entry.dataset)
+        if source is None:
+            if existing is not None and entry.dataset.upper() in unmasked:
+                _retire_unmasked(
+                    run, entry, inputs, "since its source is no longer in --data"
+                )
+            continue
+        if existing is not None and source.resolve() == existing.resolve():
+            continue
+        result, record = _ingest_one_real_input(
+            app,
+            entry,
+            source,
+            inputs,
+            index=index or {},
+            mask_pii=mask_pii,
+            auto_signs=auto_signs,
+            selected_view=entry.view,
+            keep_spans=_kept_spans(app, run, entry.dataset) if mask_pii else [],
+        )
+        if _collect_real_outcome(
+            entry,
+            result,
+            mask_pii=mask_pii,
+            done=run.done,
+            details=run.details,
+            pii_warnings=run.pii_warnings,
+            masked_notes=run.masked_notes,
+        ):
+            run.detected_mainframe = True
+        _after_real_input(
+            run, entry, result, record, existing, inputs, mask_pii=mask_pii
+        )
+    auto_mainframe = _settle_signs(
+        app, inputs, run, kept or {}, index or {}, auto_signs=auto_signs
+    )
+    _record_real_notes(
+        app, run.done, run.details, run.pii_warnings, run.masked_notes, auto_mainframe
+    )
+    if subset is not None and subset > 0:
+        from lucille.mock.jobstream.linked_inputs import apply_real_subset
+
+        apply_real_subset(
+            app, inputs, subset, only=set(run.ingested), framing=run.ingested
+        )
+    return run
+
+
+def _settle_signs(
+    app: AppMap,
+    inputs: Path,
+    run: _RealRun,
+    kept: dict[str, tuple[str, bool, str]],
+    index: dict[str, Path],
+    *,
+    auto_signs: bool,
+) -> bool:
+    """Put the files of this run in the app's sign form. True when the run
+    switched the app to mainframe signs: the files an earlier init wrote
+    are then rewritten with the ones brought in now."""
+    if auto_signs and run.detected_mainframe and app.signs != MAINFRAME:
+        app.signs = MAINFRAME
+        run.resigned |= _signs_to_mainframe(
+            app, inputs, [*run.native, *_kept_native(app, inputs, run, kept, index)]
+        )
+        return True
+    if app.signs == MAINFRAME and run.native:
+        # The mode did not change, but a file brought in now came in
+        # GnuCOBOL's form: it is read as mainframe like the rest.
+        run.resigned |= _signs_to_mainframe(app, inputs, run.native)
+    return False
+
+
+def _refuse_unmasked_without_data(
+    app: AppMap, inputs: Path, unmasked: set[str]
+) -> None:
+    """`--mask-pii` with no `--data`: the files an earlier init brought in
+    unmasked cannot be written again masked, and leaving them would make a
+    run that was asked to mask read unmasked records. Stop and say what to
+    pass; nothing is removed."""
+    still = sorted(
+        entry.dataset
+        for entry in app.inputs
+        if entry.dataset.upper() in unmasked
+        and _input_file(inputs, entry.dataset) is not None
+    )
+    if still:
+        raise ValueError(
+            f"--mask-pii: {len(still)} file(s) an earlier init brought in "
+            f"unmasked are still in {inputs} ({', '.join(still)}); repeat the "
+            f"--data folder(s) they came from so they are written again "
+            f"masked, or remove them"
+        )
+
+
+def _signs_to_mainframe(
+    app: AppMap,
+    inputs: Path,
+    native: list[tuple[AppInput, Any, bool | None, str | None]],
+) -> set[str]:
+    """One sign mode holds for the whole module, so once a file switched it
+    to `mainframe`, the files copied earlier in GnuCOBOL's form are
+    rewritten in the mainframe's, or their negative values would be read
+    wrong. Returns the datasets (upper case) rewritten."""
+    rewritten = [
+        entry.dataset
+        for entry, record, line_sequential, view in native
+        if normalize_signs(
+            _input_file(inputs, entry.dataset) or inputs / entry.dataset,
+            record,
+            line_sequential,
+            view,
+        )
+    ]
+    if rewritten:
+        app.notes.append(
+            f"{len(rewritten)} data file(s) held signed fields in GnuCOBOL's form "
+            'and were rewritten in the mainframe\'s to match signs = "mainframe": '
+            + ", ".join(rewritten)
+        )
+    return {name.upper() for name in rewritten}
+
+
+def _populate_generated_inputs(
+    app: AppMap,
+    inputs: Path,
+    index: dict[str, Path],
+    command: Callable[[list[str]], int] | None,
+    *,
+    linked_inputs: bool,
+    scenario_inputs: bool,
+    probes: bool,
+    mask_pii: bool,
+) -> None:
+    """Populate missing outside datasets (key-linked first when cross-file
+    keys exist, then per-program scenarios) and stage probes."""
+    if linked_inputs and scenario_inputs and command is not None:
+        from lucille.mock.jobstream.linked_inputs import write_linked_inputs
+
+        write_linked_inputs(app, inputs, mask_pii=mask_pii)
+    if command is not None and scenario_inputs:
+        write_scenario_inputs(app, index, command)
+    if command is not None and probes:
+        write_probes(app, index, command)
 
 
 def write_probes(
@@ -1273,6 +1851,26 @@ def _ml(lines: list[str]) -> str:
     return _q(body)
 
 
+def _input_toml_lines(entry: AppInput) -> list[str]:
+    lines = [
+        "",
+        "[[input]]",
+        f"dataset = {_q(entry.dataset)}",
+        f"read_by = {_list(entry.read_by)}",
+        f"generate = {_q(entry.generate)}",
+    ]
+    if entry.lrecl:
+        lines.append(f"lrecl = {entry.lrecl}")
+    if entry.view:
+        lines.append(f"view = {_q(entry.view)}")
+    if entry.sha256:
+        # what init wrote; `init --force` only replaces a file still like it
+        lines.append(f"sha256 = {_q(entry.sha256)}")
+    if entry.masked:
+        lines.append("masked = true")
+    return lines
+
+
 def write_app_toml(app: AppMap, path: Path) -> str:
     """Render `app` as an editable app.toml; also write it to `path`."""
     base = path.parent.resolve()
@@ -1330,8 +1928,9 @@ def write_app_toml(app: AppMap, path: Path) -> str:
         ]
     out += ["", "# ---- Datasets that come from outside the module ----"]
     out.append(
-        '# generate = "scenarios" (app init wrote it into the inputs folder from'
+        '# generate = "linked" (app init wrote key-linked datasets from the scan),'
     )
+    out.append('# "scenarios" (app init wrote it into the inputs folder from')
     out.append(
         "# lucille cobol's fixture scenarios for the program that reads it first),"
     )
@@ -1342,15 +1941,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
     )
     out.append("# that name. Put the real file there.")
     for entry in app.inputs:
-        out += [
-            "",
-            "[[input]]",
-            f"dataset = {_q(entry.dataset)}",
-            f"read_by = {_list(entry.read_by)}",
-            f"generate = {_q(entry.generate)}",
-        ]
-        if entry.lrecl:
-            out.append(f"lrecl = {entry.lrecl}")
+        out.extend(_input_toml_lines(entry))
     out += [
         "",
         "# ---- Programs with source: DB2 tables and the mocks of their resources ----",
@@ -1451,6 +2042,9 @@ def load_app_toml(path: Path) -> AppMap:
                 read_by=list(entry.get("read_by", [])),
                 generate=str(entry.get("generate", "layout")),
                 lrecl=entry.get("lrecl"),
+                view=str(entry["view"]) if entry.get("view") else None,
+                sha256=str(entry["sha256"]) if entry.get("sha256") else None,
+                masked=entry.get("masked") is True,
             )
         )
     for program in data.get("program", []):
@@ -1515,6 +2109,7 @@ def run_application(
     only: list[str] | None = None,
     progress: Callable[[str], None] | None = None,
     trace_dir: Path | None = None,
+    allow_degraded: bool = False,
 ) -> dict[str, Any]:
     """Run every job of `app` in order through one catalog; the app report.
     With `trace_dir`, each COBOL step's trace and coverage go in
@@ -1599,6 +2194,7 @@ def run_application(
                 mocks=mocks,
                 probes=probes,
                 trace_dir=_job_trace(trace_dir, run_name),
+                allow_degraded=allow_degraded,
             )
             job_report = run_job_stream(options)
             for dataset in job_report.get("generated_inputs", []):
@@ -1628,6 +2224,7 @@ def run_application(
             ),
             None,
         )
+        _note_degraded_jobs(report)
         _note_execution_path(report, trace_dir)
         return report
     finally:
@@ -1646,6 +2243,17 @@ def _work_folder(work_dir: Path | None) -> Path:
 
 def _job_trace(trace_dir: Path | None, run_name: str) -> Path | None:
     return None if trace_dir is None else trace_dir / run_name
+
+
+def _note_degraded_jobs(report: dict[str, Any]) -> None:
+    degraded = [
+        {"job": j.get("name"), "steps": j.get("degraded_steps", [])}
+        for j in report.get("jobs", [])
+        if j.get("degraded_steps")
+    ]
+    if degraded:
+        report["trust_verdict"] = "degraded"
+        report["degraded_jobs"] = degraded
 
 
 def _note_execution_path(report: dict[str, Any], trace_dir: Path | None) -> None:
@@ -1677,13 +2285,19 @@ def _signs_lines(app: AppMap) -> list[str]:
     ]
 
 
-def _input_file(folder: Path, dataset: str) -> Path | None:
+def _input_files(folder: Path, dataset: str) -> list[Path]:
+    """The files of *folder* named *dataset*, in any case."""
     if not folder.is_dir():
-        return None
-    for path in folder.iterdir():
-        if path.is_file() and path.name.upper() == dataset.upper():
-            return path
-    return None
+        return []
+    return sorted(
+        path
+        for path in folder.iterdir()
+        if path.is_file() and path.name.upper() == dataset.upper()
+    )
+
+
+def _input_file(folder: Path, dataset: str) -> Path | None:
+    return next(iter(_input_files(folder, dataset)), None)
 
 
 def _signs(value: Any) -> str:

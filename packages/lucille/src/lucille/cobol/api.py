@@ -157,10 +157,19 @@ if TYPE_CHECKING:
         flatten_record,
         record_length,
     )
-    from .generators.data.decoding import RecordDecoder, RecordDecodingError
+    from .generators.data.decoding import (
+        RecordDecoder,
+        RecordDecodingError,
+        decode_field,
+    )
     from .generators.data.encoding import Endian, RecordFormat
-    from .generators.data.masking import mask_rows
-    from .generators.data.views import build_record_views
+    from .generators.data.masking import (
+        classify_fields,
+        classify_view_fields,
+        mask_record_dicts,
+        mask_rows,
+    )
+    from .generators.data.views import PlacedField, build_record_views
     from .generators.program_fixtures import ProgramFixtureGenerator
     from .jcl import JclParseResult, parse_jcl, resolve_dd_bindings
     from .jcl.models import DDStatement, JclJob, JobStep
@@ -377,6 +386,11 @@ _LAZY: dict[str, str] = {
     "site_abend_programs": ".analysis._abend",
     "widening_text": ".analysis.field_widening",
     "mask_rows": ".generators.data.masking",
+    "classify_fields": ".generators.data.masking",
+    "classify_view_fields": ".generators.data.masking",
+    "mask_record_dicts": ".generators.data.masking",
+    "decode_field": ".generators.data.decoding",
+    "PlacedField": ".generators.data.views",
 }
 
 
@@ -574,4 +588,9 @@ __all__ = [
     "site_abend_programs",
     "ProgramContext",
     "mask_rows",
+    "classify_fields",
+    "classify_view_fields",
+    "mask_record_dicts",
+    "decode_field",
+    "PlacedField",
 ]

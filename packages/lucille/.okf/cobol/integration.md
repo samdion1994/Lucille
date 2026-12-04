@@ -17,7 +17,12 @@ the shapes they get back, breaks them:
    `backend/src/parsers/cobol/parser.py`. Sections "Entry Points" through
    "File Extensions Handled" below.
 2. **`lucille.mock`** — `lu mock generate --with-data` /
-   `lu mock fixtures` call the generators package directly. Section
+   `lu mock fixtures` call the generators package directly, and `splicer/semantic_diff.py`
+   plus `jobstream/real_data.py` import `PlacedField`, `decode_field`, `classify_fields`,
+   `classify_view_fields`, `mask_record_dicts`, and `mask_rows` from `lucille.cobol.api`
+   (`mask_rows(..., categories=)` masks the fields a caller already classified, such as
+   `classify_view_fields`' cross-view result, instead of classifying by name again;
+   pinned by `tests/cobol/contracts/test_public_api_snapshot.py`). Section
    "Generators Surface (lucille.mock)".
 3. **`lucille.workspace`** — imports only `lucille.cobol.api` (including `mask_rows`
    for `lu testdata --mask`, pinned by `tests/cobol/contracts/test_public_api_snapshot.py`).

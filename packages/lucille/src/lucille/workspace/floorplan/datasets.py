@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.scan.api import MockDataError as MockDataError
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
 
 logger = logging.getLogger(__name__)
@@ -64,10 +65,6 @@ _END = re.compile(
     r"^\s*(?:FD|SD)\s|\bSECTION\s*\.|^\s*PROCEDURE\s+DIVISION", re.IGNORECASE
 )
 _COPY = re.compile(r"\bCOPY\s+['\"]?([A-Z0-9@#$][A-Z0-9@#$-]*)", re.IGNORECASE)
-
-
-class MockDataError(Exception):
-    """The layout could not be read or generated from."""
 
 
 def _code(line: str) -> str | None:

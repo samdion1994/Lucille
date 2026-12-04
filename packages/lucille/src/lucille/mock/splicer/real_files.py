@@ -104,6 +104,34 @@ class FileLayout:
 
     organization: str
     record_length: int | None
+    specs: tuple[Any, ...] = ()
+
+
+def diff_specs(index: Any, file: str, length: int | None) -> tuple[Any, ...]:
+    """The field specs `compare_file` may name differences with: those of
+    *file*'s record when the FD has one 01 record with one view at fixed
+    offsets (no ``REDEFINES`` overlay, no ``OCCURS ... DEPENDING ON``) that
+    fills *length*. Empty otherwise, so the difference is shown as bytes
+    and never against a layout the record may not have."""
+    from lucille.cobol.api import DataGeneratorOptions, build_record_views
+
+    records = list(index.records_for_file(file)) if index is not None else []
+    if len(records) != 1:
+        return ()
+    try:
+        views = build_record_views(
+            records[0], DataGeneratorOptions().for_record_image()
+        )
+    except Exception:  # noqa: BLE001 - layout edge case falls back to a byte diff
+        logger.debug("cannot build views for %s", file, exc_info=True)
+        return ()
+    if len(views.views) != 1 or views.views[0].offset_ambiguous:
+        return ()
+    specs = tuple(placed.spec for placed in views.views[0].fields)
+    total = sum(int(getattr(spec, "storage_size", 0) or 0) for spec in specs)
+    if total <= 0 or (length is not None and total != length):
+        return ()
+    return specs
 
 
 def sandbox_name(file: str) -> str:
@@ -253,10 +281,17 @@ def compare_file(
     actual: bytes, expected: bytes, layout: FileLayout | None
 ) -> str | None:
     """None when equal, else what differs (first differing record)."""
+    from lucille.mock.splicer.semantic_diff import format_record_diff
+
     got = _records(actual, layout)
     want = _records(expected, layout)
+    line_seq = layout is not None and "LINE" in layout.organization.upper()
+    specs = layout.specs if layout is not None else ()
     for number, (a, b) in enumerate(zip(got, want, strict=False), start=1):
         if a != b:
+            semantic = format_record_diff(a, b, specs, line_sequential=line_seq)
+            if semantic is not None:
+                return f"record {number} differs: {semantic}"
             return f"record {number} differs: expected {_show(b)}, got {_show(a)}"
     if len(got) != len(want):
         return f"expected {len(want)} record(s), got {len(got)}"
@@ -352,7 +387,7 @@ def check_files(
 # -- INDEXED real files ---------------------------------------------------------
 
 
-def _key_range(index: Any, file: str, name: str) -> tuple[int, int] | None:
+def key_range(index: Any, file: str, name: str) -> tuple[int, int] | None:
     """(offset, length) of data name *name* in one of *file*'s records, an
     elementary field or a group (its fields' span); None when no record of
     the file holds it at one fixed offset."""
@@ -396,7 +431,7 @@ def indexed_layout(
     for name, duplicates in named:
         if not name:
             return f"{file} has an ALTERNATE RECORD KEY with no name"
-        placed = _key_range(index, file, str(name))
+        placed = key_range(index, file, str(name))
         if placed is None:
             return f"key {name} of {file} is not at one fixed place in its record"
         offset, length = placed

@@ -1,0 +1,896 @@
+"""Stateful CICS session & multi-screen chain runner (`lucille.mock.runtime`).
+
+Extends the Phase 2 runtime broker with an in-memory CICS transaction context:
+
+* ``COMMAREA`` and ``CHANNEL`` / ``CONTAINER`` state carried across ``XCTL``,
+  ``LINK``, and pseudo-conversational ``RETURN TRANSID``.
+* ``TSQ`` and ``TDQ`` queues (``WRITEQ`` / ``READQ`` / ``DELETEQ``).
+* ``ASSIGN``, ``ASKTIME``, and ``FORMATTIME`` honoring
+  ``LUCILLE_MOCK_CURRENT_DATE``.
+* BMS ``SEND MAP`` / ``RECEIVE MAP`` driven by :func:`lucille.defs.api.parse_bms`
+  and resource resolution driven by :func:`lucille.defs.api.parse_csd`.
+* Optional CICS File Control (``READ`` / ``WRITE`` / ``REWRITE`` / ``DELETE`` /
+  ``STARTBR`` / ``READNEXT`` / ``READPREV`` / ``ENDBR``) delegated to
+  :class:`~lucille.mock.runtime.vsam_store.VsamStore`.
+* :class:`CicsChainRunner` stepping scripted user turns across multiple CICS
+  programs end to end while recording broker events for ``lu mock carve``.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+import re
+from collections import deque
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lucille.defs.api import BmsMap, parse_bms, parse_csd
+from lucille.mock.runtime.broker import (
+    BrokerHandler,
+    BrokerRequest,
+    BrokerResponse,
+    RecordedEvent,
+    RecordingBrokerHandler,
+)
+from lucille.mock.runtime.vsam_store import VsamResult, VsamStore
+
+#: Standard CICS EIBRESP numeric codes.
+RESP_NORMAL = 0
+RESP_ERROR = 1
+RESP_FILENOTFOUND = 12
+RESP_NOTFND = 13
+RESP_DUPREC = 14
+RESP_DUPKEY = 15
+RESP_INVREQ = 16
+RESP_NOTOPEN = 19
+RESP_ENDFILE = 20
+RESP_LENGERR = 22
+RESP_QZERO = 23
+RESP_ITEMERR = 26
+RESP_PGMIDERR = 27
+RESP_TRANSIDERR = 28
+RESP_MAPFAIL = 36
+RESP_QIDERR = 44
+RESP_CONTAINERERR = 110
+RESP_CHANNELERR = 122
+
+_ABSTIME_EPOCH = _dt.datetime(1900, 1, 1, 0, 0, 0)
+
+#: The abend a chain gets when it is stopped at its hop limit with a
+#: transfer still to run (CICS's own code for a runaway task).
+HOP_LIMIT_ABEND = "AICA"
+
+#: A file request CICS answers INVREQ (an ENDBR with no browse to end).
+_INVALID_REQUEST = VsamResult("90", message="invalid request")
+
+
+def _item_index(raw: str, count: int) -> int | None:
+    """The zero-based index of queue item *raw* (one-based), or None when
+    it is not a number of an item the queue holds."""
+    try:
+        index = int(raw.strip()) - 1
+    except ValueError:
+        return None
+    return index if 0 <= index < count else None
+
+
+_VSAM_TO_CICS_RESP: dict[str, int] = {
+    "00": RESP_NORMAL,
+    "02": RESP_DUPKEY,
+    "10": RESP_ENDFILE,
+    "22": RESP_DUPREC,
+    "23": RESP_NOTFND,
+    "47": RESP_NOTOPEN,
+    "48": RESP_NOTOPEN,
+    "49": RESP_NOTOPEN,
+}
+
+
+@dataclass(frozen=True)
+class CicsUserTurn:
+    """One scripted terminal user interaction (AID key + input field values)."""
+
+    aid: str = "DFHENTER"
+    inputs: dict[str, str] = field(default_factory=dict)
+    transid: str | None = None
+
+
+@dataclass(frozen=True)
+class CicsScreenState:
+    """Rendered BMS screen snapshot captured by ``SEND MAP``."""
+
+    mapset: str
+    map_name: str
+    rows: int
+    cols: int
+    fields: dict[str, str] = field(default_factory=dict)
+    grid: tuple[str, ...] = ()
+
+    def text(self) -> str:
+        return "\n".join(self.grid)
+
+
+@dataclass(frozen=True)
+class CicsTransition:
+    """Control-transfer instruction recorded by ``XCTL``, ``LINK``, ``RETURN``, or ``ABEND``."""
+
+    kind: str  # "XCTL", "LINK", "RETURN", "ABEND"
+    from_program: str
+    to_program: str | None = None
+    transid: str | None = None
+    commarea: str = ""
+    channel: str | None = None
+    abend_code: str | None = None
+
+
+@dataclass(frozen=True)
+class CicsTurnTranscript:
+    """Trace of one user turn across one or more chained CICS programs."""
+
+    turn_index: int
+    transid: str
+    programs: tuple[str, ...]
+    aid: str
+    inputs: dict[str, str]
+    screens: tuple[CicsScreenState, ...]
+    transitions: tuple[CicsTransition, ...]
+    abend_code: str | None = None
+
+
+@dataclass(frozen=True)
+class CicsChainResult:
+    """Complete result of running a multi-turn CICS scenario."""
+
+    turns: tuple[CicsTurnTranscript, ...]
+    final_commarea: str
+    final_transid: str | None
+    abend_code: str | None = None
+    recorded_events: tuple[RecordedEvent, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "final_transid": self.final_transid,
+            "final_commarea": self.final_commarea,
+            "abend_code": self.abend_code,
+            "turns": [
+                {
+                    "turn": t.turn_index,
+                    "transid": t.transid,
+                    "programs": list(t.programs),
+                    "aid": t.aid,
+                    "inputs": dict(t.inputs),
+                    "screens": [
+                        {
+                            "mapset": s.mapset,
+                            "map": s.map_name,
+                            "fields": dict(s.fields),
+                        }
+                        for s in t.screens
+                    ],
+                    "transitions": [
+                        {
+                            "kind": tr.kind,
+                            "from": tr.from_program,
+                            "to": tr.to_program,
+                            "transid": tr.transid,
+                            "abend_code": tr.abend_code,
+                        }
+                        for tr in t.transitions
+                    ],
+                    "abend_code": t.abend_code,
+                }
+                for t in self.turns
+            ],
+            "event_count": len(self.recorded_events),
+        }
+
+
+def _resolve_cics_clock(current_date: str | None) -> _dt.datetime:
+    raw = (current_date or os.environ.get("LUCILLE_MOCK_CURRENT_DATE") or "").strip()
+    digits = re.sub(r"[^0-9]", "", raw)
+    if len(digits) >= 8:
+        try:
+            year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
+            hour = int(digits[8:10]) if len(digits) >= 10 else 12
+            minute = int(digits[10:12]) if len(digits) >= 12 else 0
+            second = int(digits[12:14]) if len(digits) >= 14 else 0
+            return _dt.datetime(year, month, day, hour, minute, second)
+        except ValueError:
+            pass
+    return _dt.datetime(2026, 1, 1, 12, 0, 0)
+
+
+def _abstime_from_dt(moment: _dt.datetime) -> int:
+    delta = moment - _ABSTIME_EPOCH
+    return int(delta.total_seconds() * 1000)
+
+
+def _dt_from_abstime(abstime_ms: int) -> _dt.datetime:
+    return _ABSTIME_EPOCH + _dt.timedelta(milliseconds=abstime_ms)
+
+
+def _render_bms_grid(
+    bms_map: BmsMap | None, field_values: Mapping[str, str]
+) -> tuple[int, int, tuple[str, ...]]:
+    rows = bms_map.rows if bms_map is not None else 24
+    cols = bms_map.columns if bms_map is not None else 80
+    canvas = [[" "] * cols for _ in range(rows)]
+    if bms_map is None:
+        return rows, cols, tuple("".join(r) for r in canvas)
+    upper_vals = {k.upper(): v for k, v in field_values.items()}
+    for fld in bms_map.fields:
+        if fld.row is None or fld.column is None:
+            continue
+        r = fld.row - 1
+        c = fld.column - 1
+        if not (0 <= r < rows and 0 <= c < cols):
+            continue
+        text = ""
+        if fld.name:
+            name_up = fld.name.upper()
+            text = upper_vals.get(
+                f"{name_up}O",
+                upper_vals.get(name_up, fld.initial or ""),
+            )
+        elif fld.initial:
+            text = fld.initial
+        max_len = fld.length if fld.length is not None else len(text)
+        clipped = text[:max_len]
+        for idx, ch in enumerate(clipped):
+            if c + idx < cols:
+                canvas[r][c + idx] = ch
+    return rows, cols, tuple("".join(r) for r in canvas)
+
+
+class CicsSession:
+    """In-memory stateful CICS transaction context."""
+
+    def __init__(
+        self,
+        *,
+        userid: str = "LUUSER",
+        sysid: str = "CICS",
+        applid: str = "LUCILLE",
+        current_date: str | None = None,
+        vsam_store: VsamStore | None = None,
+        on_syncpoint: Callable[[], None] | None = None,
+        on_rollback: Callable[[], None] | None = None,
+    ) -> None:
+        self.userid = userid
+        self.sysid = sysid
+        self.applid = applid
+        self.current_date = current_date
+        self.vsam_store = vsam_store
+        self._on_syncpoint = on_syncpoint
+        self._on_rollback = on_rollback
+
+        # CSD registries
+        self.transid_to_program: dict[str, str] = {}
+        self.file_to_dsname: dict[str, str] = {}
+        # BMS registry: (mapset, map_name) -> BmsMap
+        self.bms_maps: dict[tuple[str, str], BmsMap] = {}
+
+        # Transaction / EIB state
+        self.eibtrnid: str = ""
+        self.eibaid: str = "DFHENTER"
+        self.commarea: str = ""
+        self.current_channel: str | None = None
+        self.current_program: str = ""
+        self.invoking_program: str = ""
+        self.channels: dict[str, dict[str, str]] = {}
+        self.tsq: dict[str, list[str]] = {}
+        self._tsq_pos: dict[str, int] = {}
+        #: Files with a browse a STARTBR began and no ENDBR has ended.
+        self._browsing: set[str] = set()
+        #: Programs a LINKed level may XCTL through before it is stopped.
+        self.max_link_hops = 16
+        self.tdq: dict[str, deque[str]] = {}
+        self._active_inputs: dict[str, str] = {}
+        self._active_screen: CicsScreenState | None = None
+        self.screens: list[CicsScreenState] = []
+        self.pending_transition: CicsTransition | None = None
+        self._link_runner: Callable[[str], None] | None = None
+
+    @property
+    def eibcalen(self) -> int:
+        return len(self.commarea)
+
+    def load_csd(self, csd_source: str | Path) -> dict[str, str]:
+        """Parse a DFHCSDUP / table CSD deck and populate TRANSID & FILE maps."""
+        text = (
+            csd_source.read_text(encoding="utf-8", errors="replace")
+            if isinstance(csd_source, Path)
+            else csd_source
+        )
+        parsed = parse_csd(text)
+        for tx in parsed.transactions():
+            tid = str(tx.get("transid") or "").upper()
+            prog = str(tx.get("program") or "").upper()
+            if tid and prog:
+                self.transid_to_program[tid] = prog
+        for res in parsed.of_type("FILE"):
+            dsname = str(res.attributes.get("DSNAME") or "").upper()
+            if res.name and dsname:
+                self.file_to_dsname[res.name.upper()] = dsname
+        return dict(self.transid_to_program)
+
+    def load_bms(self, bms_source: str | Path) -> list[tuple[str, str]]:
+        """Parse a BMS source member and register its mapsets & maps."""
+        text = (
+            bms_source.read_text(encoding="utf-8", errors="replace")
+            if isinstance(bms_source, Path)
+            else bms_source
+        )
+        parsed = parse_bms(text)
+        loaded: list[tuple[str, str]] = []
+        for mapset in parsed.mapsets:
+            ms_name = mapset.name.upper()
+            for bms_map in mapset.maps:
+                key = (ms_name, bms_map.name.upper())
+                self.bms_maps[key] = bms_map
+                loaded.append(key)
+        return loaded
+
+    def resolve_transid(self, transid: str) -> str | None:
+        return self.transid_to_program.get(transid.upper())
+
+    def set_turn_input(self, turn: CicsUserTurn) -> None:
+        self.eibaid = turn.aid.upper()
+        self._active_inputs = {k.upper(): v for k, v in turn.inputs.items()}
+        if turn.transid:
+            self.eibtrnid = turn.transid.upper()
+
+    def clear_pending_transition(self) -> None:
+        self.pending_transition = None
+
+    def take_pending_transition(self) -> CicsTransition | None:
+        return self.pending_transition
+
+    def execute_command(
+        self, command: str, params: Mapping[str, str] | None = None
+    ) -> tuple[int, dict[str, str]]:
+        """Execute one CICS command and return ``(EIBRESP, output_fields)``."""
+        cmd = " ".join(command.upper().split())
+        args = {k.upper(): v for k, v in (params or {}).items()}
+        if cmd in ("SEND MAP", "SEND"):
+            return self._send_map(args)
+        if cmd in ("RECEIVE MAP", "RECEIVE"):
+            return self._receive_map(args)
+        if cmd in ("XCTL", "LINK", "RETURN", "ABEND", "SYNCPOINT"):
+            return self._program_control(cmd, args)
+        if cmd in ("PUT CONTAINER", "GET CONTAINER", "DELETE CONTAINER"):
+            return self._container_op(cmd, args)
+        if cmd in ("WRITEQ TS", "READQ TS", "DELETEQ TS"):
+            return self._tsq_op(cmd, args)
+        if cmd in ("WRITEQ TD", "READQ TD", "DELETEQ TD"):
+            return self._tdq_op(cmd, args)
+        if cmd in ("ASSIGN", "ASKTIME", "FORMATTIME"):
+            return self._system_op(cmd, args)
+        if cmd in (
+            "READ",
+            "WRITE",
+            "REWRITE",
+            "DELETE",
+            "STARTBR",
+            "READNEXT",
+            "READPREV",
+            "ENDBR",
+        ):
+            return self._file_op(cmd, args)
+        return RESP_INVREQ, {"ERROR": f"unsupported CICS command {cmd!r}"}
+
+    # -- BMS screen operations -----------------------------------------------
+
+    def _send_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        map_name = args.get("MAP", "").upper()
+        mapset = args.get("MAPSET", map_name).upper()
+        bms_map = self.bms_maps.get((mapset, map_name))
+        if bms_map is None and self.bms_maps:
+            bms_map = next(
+                (m for (_, mn), m in self.bms_maps.items() if mn == map_name), None
+            )
+        fields = {
+            k: v
+            for k, v in args.items()
+            if k not in ("MAP", "MAPSET", "ERASE", "MAPONLY", "DATAONLY", "CURSOR")
+        }
+        if not args.get("ERASE") and self._active_screen is not None:
+            merged = dict(self._active_screen.fields)
+            merged.update(fields)
+            fields = merged
+        rows, cols, grid = _render_bms_grid(bms_map, fields)
+        screen = CicsScreenState(
+            mapset=mapset,
+            map_name=map_name,
+            rows=rows,
+            cols=cols,
+            fields=fields,
+            grid=grid,
+        )
+        self._active_screen = screen
+        self.screens.append(screen)
+        return RESP_NORMAL, {"MAP": map_name, "MAPSET": mapset}
+
+    def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        map_name = args.get("MAP", "").upper()
+        mapset = args.get("MAPSET", map_name).upper()
+        if (
+            self.eibaid in ("DFHCLEAR", "DFHPA1", "DFHPA2", "DFHPA3")
+            and not self._active_inputs
+        ):
+            return RESP_MAPFAIL, {"EIBAID": self.eibaid}
+        bms_map = self.bms_maps.get((mapset, map_name))
+        out: dict[str, str] = {"EIBAID": self.eibaid}
+        if bms_map is not None:
+            for fld in bms_map.fields:
+                if fld.name and fld.kind == "input":
+                    fname = fld.name.upper()
+                    val = self._active_inputs.get(
+                        fname, self._active_inputs.get(f"{fname}I", "")
+                    )
+                    out[f"{fname}I"] = val
+                    out[f"{fname}L"] = str(len(val))
+                    out[fname] = val
+        for key, val in self._active_inputs.items():
+            out.setdefault(key, val)
+            if not key.endswith(("I", "L", "F")):
+                out.setdefault(f"{key}I", val)
+                out.setdefault(f"{key}L", str(len(val)))
+        return RESP_NORMAL, out
+
+    # -- Program control -----------------------------------------------------
+
+    def _program_control(
+        self, cmd: str, args: dict[str, str]
+    ) -> tuple[int, dict[str, str]]:
+        if cmd == "SYNCPOINT":
+            if args.get("ROLLBACK"):
+                if self._on_rollback is not None:
+                    self._on_rollback()
+            elif self._on_syncpoint is not None:
+                self._on_syncpoint()
+            return RESP_NORMAL, {}
+        if cmd == "ABEND":
+            code = args.get("ABCODE", "LUAB").upper()
+            self.pending_transition = CicsTransition(
+                kind="ABEND",
+                from_program=self.current_program,
+                abend_code=code,
+            )
+            return RESP_NORMAL, {"ABCODE": code}
+        # A transfer with no program fails before it changes anything: the
+        # caller keeps its own COMMAREA and channel.
+        if cmd in ("XCTL", "LINK") and not args.get("PROGRAM", "").strip():
+            return RESP_PGMIDERR, {}
+        if "COMMAREA" in args:
+            self.commarea = args["COMMAREA"]
+        if "CHANNEL" in args:
+            self.current_channel = args["CHANNEL"].upper()
+        if cmd == "XCTL":
+            target = args.get("PROGRAM", "").upper()
+            self.pending_transition = CicsTransition(
+                kind="XCTL",
+                from_program=self.current_program,
+                to_program=target,
+                commarea=self.commarea,
+                channel=self.current_channel,
+            )
+            return RESP_NORMAL, {"PROGRAM": target}
+        if cmd == "LINK":
+            return self._do_link(args)
+        # RETURN [TRANSID(...)]
+        next_tid = args.get("TRANSID", "").upper() or None
+        self.pending_transition = CicsTransition(
+            kind="RETURN",
+            from_program=self.current_program,
+            transid=next_tid,
+            commarea=self.commarea,
+            channel=self.current_channel,
+        )
+        return RESP_NORMAL, {"TRANSID": next_tid or ""}
+
+    def _do_link(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        target = args.get("PROGRAM", "").upper()
+        if not target:
+            return RESP_PGMIDERR, {}
+        if self._link_runner is None:
+            self.pending_transition = CicsTransition(
+                kind="LINK",
+                from_program=self.current_program,
+                to_program=target,
+                commarea=self.commarea,
+                channel=self.current_channel,
+            )
+            return RESP_NORMAL, {"PROGRAM": target, "COMMAREA": self.commarea}
+        caller = self.current_program
+        prev_invoking = self.invoking_program
+        self.invoking_program = caller
+        self.current_program = target
+        try:
+            self.pending_transition = None
+            self._link_runner(target)
+            # A linked program that XCTLs hands its logical level on: the
+            # program it names runs there, and the caller resumes only when
+            # that level RETURNs.
+            hops = 1
+            while (onward := self._pending_xctl_target()) is not None:
+                if hops >= self.max_link_hops:
+                    self.pending_transition = CicsTransition(
+                        kind="ABEND",
+                        from_program=self.current_program,
+                        abend_code=HOP_LIMIT_ABEND,
+                    )
+                    break
+                hops += 1
+                self.pending_transition = None
+                self.invoking_program = self.current_program
+                self.current_program = onward
+                self._link_runner(onward)
+        finally:
+            self.current_program = caller
+            self.invoking_program = prev_invoking
+            # Clear callee's RETURN transition so caller continues cleanly.
+            if (
+                self.pending_transition is not None
+                and self.pending_transition.kind == "RETURN"
+            ):
+                self.pending_transition = None
+        return RESP_NORMAL, {"PROGRAM": target, "COMMAREA": self.commarea}
+
+    def _pending_xctl_target(self) -> str | None:
+        """The program a pending XCTL names (the program just run sets it
+        through its own commands), or None."""
+        pending = self.pending_transition
+        if pending is not None and pending.kind == "XCTL" and pending.to_program:
+            return pending.to_program
+        return None
+
+    # -- Channels & Containers -----------------------------------------------
+
+    def _container_op(
+        self, cmd: str, args: dict[str, str]
+    ) -> tuple[int, dict[str, str]]:
+        channel = (args.get("CHANNEL") or self.current_channel or "DFHDEFAULT").upper()
+        name = args.get("CONTAINER", "").upper()
+        if not name:
+            return RESP_CONTAINERERR, {}
+        if cmd == "PUT CONTAINER":
+            self.channels.setdefault(channel, {})[name] = args.get("FROM", "")
+            self.current_channel = channel
+            return RESP_NORMAL, {}
+        bucket = self.channels.get(channel)
+        if bucket is None:
+            return RESP_CHANNELERR, {}
+        if name not in bucket:
+            return RESP_CONTAINERERR, {}
+        if cmd == "DELETE CONTAINER":
+            del bucket[name]
+            return RESP_NORMAL, {}
+        val = bucket[name]
+        return RESP_NORMAL, {"INTO": val, "FLENGTH": str(len(val))}
+
+    # -- TSQ / TDQ -----------------------------------------------------------
+
+    def _tsq_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        qname = args.get("QUEUE", "").upper()
+        if not qname:
+            return RESP_QIDERR, {}
+        if cmd == "WRITEQ TS":
+            data = args.get("FROM", "")
+            if args.get("REWRITE") and "ITEM" in args:
+                # A rewrite never makes the queue it does not find.
+                if qname not in self.tsq:
+                    return RESP_QIDERR, {}
+                items = self.tsq[qname]
+                idx = _item_index(args["ITEM"], len(items))
+                if idx is None:
+                    return RESP_ITEMERR, {}
+                items[idx] = data
+                return RESP_NORMAL, {"ITEM": str(idx + 1)}
+            items = self.tsq.setdefault(qname, [])
+            items.append(data)
+            return RESP_NORMAL, {"ITEM": str(len(items)), "NUMITEMS": str(len(items))}
+        if qname not in self.tsq:
+            return RESP_QIDERR, {}
+        if cmd == "DELETEQ TS":
+            del self.tsq[qname]
+            self._tsq_pos.pop(qname, None)
+            return RESP_NORMAL, {}
+        items = self.tsq[qname]
+        if "ITEM" in args and args["ITEM"]:
+            idx = _item_index(args["ITEM"], len(items))
+            if idx is None:
+                return RESP_ITEMERR, {}
+            self._tsq_pos[qname] = idx + 1
+            return RESP_NORMAL, {
+                "INTO": items[idx],
+                "ITEM": str(idx + 1),
+                "NUMITEMS": str(len(items)),
+            }
+        pos = self._tsq_pos.get(qname, 0)
+        if pos >= len(items):
+            return RESP_ITEMERR, {}
+        self._tsq_pos[qname] = pos + 1
+        return RESP_NORMAL, {
+            "INTO": items[pos],
+            "ITEM": str(pos + 1),
+            "NUMITEMS": str(len(items)),
+        }
+
+    def _tdq_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        qname = args.get("QUEUE", "").upper()
+        if not qname:
+            return RESP_QIDERR, {}
+        if cmd == "WRITEQ TD":
+            self.tdq.setdefault(qname, deque()).append(args.get("FROM", ""))
+            return RESP_NORMAL, {}
+        if cmd == "DELETEQ TD":
+            if qname not in self.tdq:
+                return RESP_QIDERR, {}
+            del self.tdq[qname]
+            return RESP_NORMAL, {}
+        queue = self.tdq.get(qname)
+        if queue is None:
+            return RESP_QIDERR, {}
+        if not queue:
+            return RESP_QZERO, {}
+        return RESP_NORMAL, {"INTO": queue.popleft()}
+
+    # -- System inquiry & clock ----------------------------------------------
+
+    def _system_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        if cmd == "ASSIGN":
+            return RESP_NORMAL, {
+                "USERID": self.userid,
+                "SYSID": self.sysid,
+                "APPLID": self.applid,
+                "FACILITY": "T001",
+                "NETNAME": "LUNETS01",
+                "STARTCODE": "TD",
+                "PROGRAM": self.current_program,
+                "INVOKINGPROG": self.invoking_program,
+                "TCTUALENG": "0",
+                "CWALENG": "0",
+            }
+        if cmd == "ASKTIME":
+            abstime = _abstime_from_dt(_resolve_cics_clock(self.current_date))
+            return RESP_NORMAL, {"ABSTIME": str(abstime)}
+        # FORMATTIME
+        raw_abs = args.get("ABSTIME")
+        if raw_abs:
+            try:
+                moment = _dt_from_abstime(int(raw_abs))
+            except (ValueError, OverflowError):
+                # Not a number, or a time no date can hold: the command's
+                # ERROR condition, not a crash of the broker.
+                return RESP_ERROR, {"ABSTIME": raw_abs}
+        else:
+            moment = _resolve_cics_clock(self.current_date)
+        dsep = args.get("DATESEP", "")
+        tsep = args.get("TIMESEP", "")
+        julian = f"{moment.strftime('%y')}{moment.timetuple().tm_yday:03d}"
+        return RESP_NORMAL, {
+            "YYYYMMDD": f"{moment:%Y}{dsep}{moment:%m}{dsep}{moment:%d}",
+            "MMDDYY": f"{moment:%m}{dsep}{moment:%d}{dsep}{moment:%y}",
+            "DDMMYY": f"{moment:%d}{dsep}{moment:%m}{dsep}{moment:%y}",
+            "YYDDD": julian,
+            "TIME": f"{moment:%H}{tsep}{moment:%M}{tsep}{moment:%S}",
+            "YEAR": f"{moment:%Y}",
+            "MONTHOFYEAR": str(moment.month),
+            "DAYOFMONTH": str(moment.day),
+            "DAYOFWEEK": str((moment.weekday() + 1) % 7),
+        }
+
+    # -- File control via optional VsamStore ---------------------------------
+
+    def _file_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        if self.vsam_store is None:
+            return RESP_FILENOTFOUND, {"ERROR": "no VsamStore attached to CicsSession"}
+        cics_file = args.get("FILE", "").upper()
+        target = self.file_to_dsname.get(cics_file, cics_file)
+        try:
+            res = self._run_vsam_for_cics(cmd, target, args)
+        except KeyError:
+            return RESP_FILENOTFOUND, {"FILE": cics_file}
+        resp = (
+            RESP_INVREQ
+            if res is _INVALID_REQUEST
+            else _VSAM_TO_CICS_RESP.get(res.status, RESP_ERROR)
+        )
+        out: dict[str, str] = {"FILE_STATUS": res.status}
+        if res.record is not None:
+            out["INTO"] = res.record.decode("latin-1")
+            out["RECORD_HEX"] = res.record.hex()
+        return resp, out
+
+    def _run_vsam_for_cics(self, cmd: str, target: str, args: dict[str, str]) -> Any:
+        assert self.vsam_store is not None
+        store = self.vsam_store
+        if cmd == "ENDBR":
+            # Ends the browse and nothing else: the file stays open, and
+            # with no browse to end the request is invalid (and opens
+            # nothing).
+            store._spec(target)  # an unknown file is still FILENOTFOUND
+            if target not in self._browsing:
+                return _INVALID_REQUEST
+            self._browsing.discard(target)
+            return VsamResult("00")
+        if target not in store._open_modes:
+            store.open(target, "I-O")
+        key_bytes = args.get("RIDFLD", "").encode("latin-1")
+        key_name = args.get("KEY_NAME") or None
+        if cmd == "READ":
+            return store.read_key(target, key_bytes, key_name=key_name)
+        if cmd == "WRITE":
+            return store.write(target, args.get("FROM", "").encode("latin-1"))
+        if cmd == "REWRITE":
+            return store.rewrite(target, args.get("FROM", "").encode("latin-1"))
+        if cmd == "DELETE":
+            return store.delete(target, key_bytes or None)
+        if cmd == "STARTBR":
+            op = "=" if args.get("EQUAL") else ">="
+            started = store.start(target, key_bytes, op=op, key_name=key_name)
+            if started.status == "00":
+                self._browsing.add(target)
+            return started
+        if cmd == "READNEXT":
+            return store.read_next(target)
+        if cmd == "READPREV":
+            return store.read_previous(target)
+        return _INVALID_REQUEST
+
+
+class CicsBrokerHandler:
+    """Phase 2 broker handler dispatching ``category="CICS"`` to :class:`CicsSession`."""
+
+    def __init__(self, session: CicsSession) -> None:
+        self.session = session
+
+    def handle(self, request: BrokerRequest) -> BrokerResponse:
+        cmd = request.fields.get("CMD") or request.key
+        params = {k: v for k, v in request.fields.items() if k.upper() != "CMD"}
+        resp, out = self.session.execute_command(cmd, params)
+        fields = {
+            "EIBRESP": str(resp),
+            "EIBRESP2": "0",
+            "EIBAID": self.session.eibaid,
+            "EIBCALEN": str(self.session.eibcalen),
+            "EIBTRNID": self.session.eibtrnid,
+            "COMMAREA": self.session.commarea,
+            **out,
+        }
+        return BrokerResponse(seq=request.seq, status=str(resp), fields=fields)
+
+
+#: Executor callable for one CICS program step inside :class:`CicsChainRunner`.
+ProgramExecutor = Callable[[str, CicsSession, BrokerHandler], None]
+
+
+class CicsChainRunner:
+    """Runs a scripted multi-turn user scenario across chained CICS programs."""
+
+    def __init__(
+        self,
+        session: CicsSession,
+        executor: ProgramExecutor,
+        *,
+        max_hops_per_turn: int = 16,
+    ) -> None:
+        self.session = session
+        self.executor = executor
+        self.max_hops_per_turn = max_hops_per_turn
+
+    def run(
+        self,
+        initial_transid: str,
+        turns: Sequence[CicsUserTurn],
+        *,
+        initial_commarea: str = "",
+    ) -> CicsChainResult:
+        recorder = RecordingBrokerHandler(CicsBrokerHandler(self.session))
+        self.session.commarea = initial_commarea
+        self.session.eibtrnid = initial_transid.upper()
+        self.session._link_runner = lambda prog: self.executor(
+            prog, self.session, recorder
+        )
+        transcripts: list[CicsTurnTranscript] = []
+        next_transid: str | None = initial_transid.upper()
+        abend_code: str | None = None
+        try:
+            for idx, turn in enumerate(turns, start=1):
+                if next_transid is None and not turn.transid:
+                    break
+                active_tid = (turn.transid or next_transid or "").upper()
+                self.session.set_turn_input(turn)
+                self.session.eibtrnid = active_tid
+                transcript, next_transid, abend_code = self._run_turn(
+                    idx, active_tid, turn, recorder
+                )
+                transcripts.append(transcript)
+                if abend_code is not None:
+                    break
+        finally:
+            self.session._link_runner = None
+        return CicsChainResult(
+            turns=tuple(transcripts),
+            final_commarea=self.session.commarea,
+            final_transid=next_transid,
+            abend_code=abend_code,
+            recorded_events=tuple(recorder.events),
+        )
+
+    def _run_turn(
+        self,
+        turn_index: int,
+        transid: str,
+        turn: CicsUserTurn,
+        broker: BrokerHandler,
+    ) -> tuple[CicsTurnTranscript, str | None, str | None]:
+        program = self.session.resolve_transid(transid)
+        if program is None:
+            unknown_abend = "ATNI"
+            return (
+                CicsTurnTranscript(
+                    turn_index=turn_index,
+                    transid=transid,
+                    programs=(),
+                    aid=turn.aid.upper(),
+                    inputs=dict(turn.inputs),
+                    screens=(),
+                    transitions=(),
+                    abend_code=unknown_abend,
+                ),
+                None,
+                unknown_abend,
+            )
+        programs: list[str] = []
+        transitions: list[CicsTransition] = []
+        screen_start = len(self.session.screens)
+        next_transid: str | None = None
+        abend_code: str | None = None
+        current_prog: str | None = program
+        hops = 0
+        while current_prog is not None and hops < self.max_hops_per_turn:
+            hops += 1
+            programs.append(current_prog)
+            self.session.current_program = current_prog
+            self.session.clear_pending_transition()
+            self.executor(current_prog, self.session, broker)
+            tr = self.session.take_pending_transition()
+            if tr is None:
+                break
+            transitions.append(tr)
+            if tr.kind == "XCTL" and tr.to_program:
+                if hops >= self.max_hops_per_turn:
+                    # The limit stops a transfer that was still to run:
+                    # the turn did not end, so it is not reported as a
+                    # RETURN with no next transaction.
+                    abend_code = HOP_LIMIT_ABEND
+                    break
+                current_prog = tr.to_program
+                continue
+            if tr.kind == "RETURN":
+                next_transid = tr.transid
+                break
+            if tr.kind == "ABEND":
+                abend_code = tr.abend_code or "LUAB"
+                break
+            break
+        turn_screens = tuple(self.session.screens[screen_start:])
+        return (
+            CicsTurnTranscript(
+                turn_index=turn_index,
+                transid=transid,
+                programs=tuple(programs),
+                aid=turn.aid.upper(),
+                inputs=dict(turn.inputs),
+                screens=turn_screens,
+                transitions=tuple(transitions),
+                abend_code=abend_code,
+            ),
+            next_transid,
+            abend_code,
+        )

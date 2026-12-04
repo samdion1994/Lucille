@@ -124,6 +124,10 @@ class StaticCheckResult:
     # `USE REAL CALL` programs, analyzed (analysis.real_programs): every
     # splice-and-compile pipeline instruments and links each one.
     real_programs: list[PreparedReal] = field(default_factory=list)
+    #: True when any case uses the Phase 2/3 runtime broker (e.g. `USE REAL SQL`).
+    uses_broker: bool = False
+    #: Explicit opt-in mock profile names expanded from `USE PROFILE "<name>"`.
+    active_profiles: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -147,6 +151,7 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
     `build_driver` treats as "no extra lines".
     """
     from lucille.mock.splicer import cics_eib
+    from lucille.mock.splicer.broker_splice import broker_working_storage_lines
     from lucille.mock.splicer.captures import capture_working_storage_lines
     from lucille.mock.splicer.linkage import (
         extra_working_storage_lines,
@@ -166,6 +171,8 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
         f"01  {mode_field}  PIC X VALUE SPACE."
         for _, mode_field in _open_mode_fields(checked)
     )
+    if checked.uses_broker:
+        lines.extend(line.lstrip() for line in broker_working_storage_lines())
     return lines or None
 
 
@@ -692,6 +699,11 @@ class _StaticChecks:
         if ast is None:  # a failed parse refused in step 2
             out.problems.append(f"{self.source_path.name}: no AST to analyze")
             return False
+        # Profiles first: a profile's mocks are the suite's mocks, so every
+        # pass below (clock promotion, USE REAL SQL, the contracts) must see
+        # them. A case's own MOCK still wins over a profile's.
+        if not self._stop(self._expand_profiles()):
+            return False
         surface = analyze(ast)
         # A clock ACCEPT (FROM DATE/TIME/DAY/DAY-OF-WEEK) is mockable only
         # when a MOCK names it (issue #240): an opt-in site, spliced only
@@ -719,9 +731,78 @@ class _StaticChecks:
             )
         ):
             return False
+        if any(case.real_sql is not None for case in suite.test_cases):
+            from lucille.mock.engine.real_sql import expand_real_sql
+
+            if not self._stop(expand_real_sql(suite, ast, surface, self.cut_path, out)):
+                return False
+        if not self._stop(self._check_contracts()):
+            return False
         self._note_unreset_items()
         self.lines = self._normalized_lines()
         return True
+
+    def _expand_profiles(self) -> list[str]:
+        if not self.suite.profiles:
+            return []
+        from lucille.mock.engine.profiles import apply_profiles
+        from lucille.mock.project.config import load_config
+
+        cfg = load_config(self.cut_path.parent)
+        problems, notes, active = apply_profiles(self.suite, cfg.profiles)
+        self.out.notes.extend(notes)
+        self.out.active_profiles.extend(active)
+        return problems
+
+    def _check_contracts(self) -> list[str]:
+        """The mock contracts: SQL against each case's own DDL, and a
+        mocked CALL against the callee's source when it sits beside the
+        program."""
+        from lucille.mock.analysis.mock_contracts import (
+            check_call_contracts,
+            check_sql_contracts,
+        )
+
+        issues = []
+        by_ddl: dict[Path, list[Any]] = {}
+        for case in self.suite.test_cases:
+            if case.real_sql is not None and case.real_sql.ddl is not None:
+                ddl_path = self.cut_path.resolve().parent / case.real_sql.ddl
+                by_ddl.setdefault(ddl_path, []).append(case)
+        for ddl_path in sorted(by_ddl):
+            if ddl_path.is_file():
+                # Each schema is checked against the cases that use it only.
+                issues += check_sql_contracts(
+                    self.surface, self.suite, ddl_path, by_ddl[ddl_path]
+                )
+        callees = self._mocked_callee_sources()
+        if callees:
+            issues += check_call_contracts(
+                self.parse_result.ast, self.surface, self.suite, callees
+            )
+        problems: list[str] = []
+        for issue in issues:
+            if issue.severity == "error":
+                problems.append(issue.format())
+            else:
+                self.out.warnings.append(issue.format())
+        return problems
+
+    def _mocked_callee_sources(self) -> dict[str, Path]:
+        from lucille.mock.model import MockCategory
+        from lucille.mock.project.discovery import sibling_source
+
+        program = self.source_origin or self.source_path
+        found: dict[str, Path] = {}
+        for case in self.suite.test_cases:
+            for directive in case.mocks:
+                if directive.category is not MockCategory.CALL or directive.is_real:
+                    continue
+                if directive.key not in found:
+                    source = sibling_source(directive.key, program)
+                    if source is not None:
+                        found[directive.key] = source
+        return found
 
     def _note_unreset_items(self) -> None:
         # Items the between-case reset cannot put back carry one case's
@@ -1439,6 +1520,15 @@ def _check_real_programs(
     return entry_program_view(suite, elsewhere - here)
 
 
+def _file_layout(index: Any, file: str, organization: str, length: int | None) -> Any:
+    """Build a :class:`FileLayout` carrying field specs when the FD has one
+    unambiguous fixed-layout record (so ``compare_file`` can emit field-level
+    semantic diffs without guessing across ``REDEFINES`` overlays)."""
+    from lucille.mock.splicer.real_files import FileLayout, diff_specs
+
+    return FileLayout(organization, length, specs=diff_specs(index, file, length))
+
+
 def expand_real_files(
     suite: MockTestSuite,
     units: list[tuple[str | None, Any, MockSurface]],
@@ -1469,7 +1559,6 @@ def expand_real_files(
     from lucille.mock.splicer.real_files import (
         KEYED_ORGANIZATIONS,
         SELF_BUILT_ORGANIZATIONS,
-        FileLayout,
         IndexedFile,
         indexed_layout,
     )
@@ -1537,7 +1626,9 @@ def expand_real_files(
                 continue
             out.real_file_indexed[file] = keyed
             record_names[file] = {name.upper() for name in facts.record_names}
-            out.real_file_layouts[file] = FileLayout(organization, length)
+            out.real_file_layouts[file] = _file_layout(
+                index, file, organization, length
+            )
             continue
         if facts.record_type != "SD" and organization in SELF_BUILT_ORGANIZATIONS:
             staged = sorted(
@@ -1570,8 +1661,11 @@ def expand_real_files(
             )
             continue
         record_names[file] = {name.upper() for name in facts.record_names}
-        out.real_file_layouts[file] = FileLayout(
-            organization, file_record_length(index, file, facts.record_contains)
+        out.real_file_layouts[file] = _file_layout(
+            index,
+            file,
+            organization,
+            file_record_length(index, file, facts.record_contains),
         )
     if problems:
         return problems

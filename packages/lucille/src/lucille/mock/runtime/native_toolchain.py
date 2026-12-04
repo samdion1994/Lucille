@@ -706,6 +706,66 @@ def container_identity(timeout: int = 30) -> str | None:
     return None
 
 
+def _cache_key_for(
+    source_path: Path,
+    extra_sources: Sequence[Path],
+    cmd_flags: Sequence[str],
+    *,
+    coverage: bool,
+    debug: bool,
+) -> str | None:
+    from lucille.mock.runtime.binary_cache import (
+        cache_enabled,
+        compute_cache_key,
+        reads_copybooks,
+    )
+
+    if coverage or debug or not cache_enabled():
+        return None
+    try:
+        # A COPY left for cobc reads a file the key does not cover: a
+        # changed copybook would run the old binary.
+        if reads_copybooks([source_path, *extra_sources]):
+            return None
+        version = cobc_version()
+        return compute_cache_key(
+            source_path, extra_sources, compiler_version=version, flags=cmd_flags
+        )
+    except (OSError, ToolchainNotAvailableError):
+        return None
+
+
+def _compile_flags(
+    source_path: Path,
+    extra_sources: Sequence[Path],
+    *,
+    coverage: bool,
+    trace: bool,
+    debug: bool,
+    mainframe_signs: bool,
+    dialect: Any | None = None,
+) -> list[str]:
+    flags: list[str] = [
+        *_COBC_DIALECT_FLAGS,
+        *not_reserved_flags(_prepared(source_path, extra_sources)),
+    ]
+    if dialect is not None:
+        for flag in dialect.cobc_flags():
+            if flag == "-farithmetic-osvs" and "-fno-arithmetic-osvs" in flags:
+                flags.remove("-fno-arithmetic-osvs")
+            if flag not in flags:
+                flags.append(flag)
+    if coverage:
+        flags.append("--coverage")
+    if trace:
+        flags.append("-ftraceall")
+    if debug:
+        flags.append("-g")
+    if mainframe_signs and MAINFRAME_SIGN_FLAG not in flags:
+        flags.append(MAINFRAME_SIGN_FLAG)
+    return flags
+
+
 def compile_source(
     source_path: Path,
     coverage: bool = False,
@@ -713,33 +773,46 @@ def compile_source(
     debug: bool = False,
     extra_sources: Sequence[Path] = (),
     mainframe_signs: bool = False,
+    dialect: Any | None = None,
 ) -> CompileResult:
     """Compile a free-form COBOL source file next to itself, with the same
     flags as the container compile. The compiler runs from the source's
     own directory for the same reason the container one uses `-w`: gcov
     bakes the `.gcno` path in from the compiler's working directory.
     `mainframe_signs`: see `docker_toolchain.MAINFRAME_SIGN_FLAG`."""
+    from lucille.mock.runtime.binary_cache import lookup_binary, store_binary
+
     binary_path = source_path.with_suffix(_EXE)
     try:
         home = _require_home()
     except ToolchainNotAvailableError as exc:
         return CompileResult(False, None, "", f"{exc}\n")
-    cmd = [
-        str(home / "bin" / f"cobc{_EXE}"),
-        *_COBC_DIALECT_FLAGS,
-        *not_reserved_flags(_prepared(source_path, extra_sources)),
-    ]
-    if coverage:
-        cmd.append("--coverage")
-    if trace:
-        cmd.append("-ftraceall")
-    if debug:
-        cmd.append("-g")
-    if mainframe_signs:
-        cmd.append(MAINFRAME_SIGN_FLAG)
+    flags = _compile_flags(
+        source_path,
+        extra_sources,
+        coverage=coverage,
+        trace=trace,
+        debug=debug,
+        mainframe_signs=mainframe_signs,
+        dialect=dialect,
+    )
+    cache_key = _cache_key_for(
+        source_path, extra_sources, flags, coverage=coverage, debug=debug
+    )
+    if cache_key is not None and lookup_binary(cache_key, binary_path):
+        return CompileResult(
+            success=True,
+            returncode=0,
+            binary_path=binary_path,
+            stdout="",
+            stderr="",
+            cached=True,
+        )
     # `extra_sources`: the instrumented USE REAL CALL subprograms, linked
     # into the same executable (they live in the same sandbox directory).
-    cmd += [
+    cmd = [
+        str(home / "bin" / f"cobc{_EXE}"),
+        *flags,
         "-x",
         source_path.name,
         *(str(extra.relative_to(source_path.parent)) for extra in extra_sources),
@@ -758,6 +831,8 @@ def compile_source(
     except OSError as exc:
         return CompileResult(False, None, "", f"lu mock: could not run cobc: {exc}\n")
     success = result.returncode == 0 and binary_path.exists()
+    if success and cache_key is not None:
+        store_binary(cache_key, binary_path)
     return CompileResult(
         success=success,
         returncode=result.returncode,
@@ -771,22 +846,39 @@ def run_binary(
     binary_path: Path,
     timeout_seconds: int = 30,
     trace_path: Path | None = None,
+    broker_handler: Any | None = None,
 ) -> ExecutionResult:
     """Run a compiled binary from its own sandbox directory, killing its
     process group once `timeout_seconds` pass (exit 124, as in the
-    container)."""
+    container). When *broker_handler* is provided, live ``__LUCILLE_REQ__``
+    lines are dispatched through :func:`lucille.mock.runtime.broker.run_brokered_process`."""
     timeout_seconds = max(1, int(timeout_seconds))
     try:
         home = _require_home()
     except ToolchainNotAvailableError as exc:
         return ExecutionResult(NOT_FOUND_EXIT_CODE, "", f"{exc}\n")
     with _trace_target(trace_path) as target:
-        result = _run_traced(
-            binary_path,
-            _env(home, binary_run_env() | target.env),
-            timeout_seconds,
-            target.file_cap,
-        )
+        env = _env(home, binary_run_env() | target.env)
+        if broker_handler is not None:
+            from lucille.mock.runtime.broker import run_brokered_process
+
+            result, _ = run_brokered_process(
+                [str(binary_path)],
+                cwd=binary_path.parent,
+                env=env,
+                handler=broker_handler,
+                timeout_seconds=timeout_seconds,
+                # The trace's disk limit holds here as in `_run_capped`.
+                file_cap=target.file_cap,
+                file_cap_note=_trace_cap_note(),
+            )
+        else:
+            result = _run_traced(
+                binary_path,
+                env,
+                timeout_seconds,
+                target.file_cap,
+            )
     if not target.notes:
         return result
     return ExecutionResult(
