@@ -260,11 +260,6 @@ def _canonicalize_rows(
     return out
 
 
-#: Past this many digits no PICTURE holds the value; `encode_record` refuses
-#: it by name, and scaling it here could overflow the decimal context.
-_MAX_CHECKED_EXPONENT = 100
-
-
 def _is_fixed_point(spec: FieldSpec) -> bool:
     """Zoned, packed or binary: a field whose bytes are digits of a number."""
     if spec.is_filler or spec.category is not FieldCategory.NUMERIC:
@@ -295,15 +290,21 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
         return "is not a number"
     if value < 0 and not spec.is_signed:
         return "is negative and the field is unsigned"
-    if spec.scaling_positions or value.adjusted() > _MAX_CHECKED_EXPONENT:
-        return None  # P scaling, or a size the encoder itself refuses
+    if spec.scaling_positions:
+        return None  # P scaling: the digits are not the value's own
     # A binary field holds what its bytes hold (S9(4) COMP takes -32768);
     # `encode_record` refuses a value past them.
     binary = _normalized_usage(spec) in BINARY_USAGES
     if not binary and value != 0 and value.adjusted() >= spec.integer_digits:
         return f"has more than {spec.integer_digits} digit(s) before the point"
-    units = value.scaleb(spec.decimal_digits)
-    if units != units.to_integral_value():
+    # Read off the digits themselves: arithmetic would round a long cell
+    # to the decimal context and hide what does not fit.
+    _, digits, exponent = value.as_tuple()
+    significant = len(digits)
+    while significant and digits[significant - 1] == 0:
+        significant -= 1
+    places = -(int(exponent) + len(digits) - significant)
+    if significant and places > spec.decimal_digits:
         return f"has more than {spec.decimal_digits} decimal place(s)"
     return None
 

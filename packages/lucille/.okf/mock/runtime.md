@@ -974,9 +974,12 @@ findings.
     timestamp defaults read the pinned clock.
   - SQLite computes in binary floating point, so every value written to a
     fixed-point column is brought to its scale by a trigger
-    (`_decimal_triggers`, `__LU_TO_SCALE`: noise past 15 significant digits
-    goes, then decimals past the scale are cut as Db2 does), and a CHECK
-    refuses more whole digits than the column has (SQLCODE `-406`). A value
+    (`_decimal_triggers`, `__LU_TO_SCALE`: the value is rounded where noise
+    starts for a column of that precision, so 0.29 - 0.28 is 0.01, then
+    decimals past the scale are cut as Db2 does; the trigger names its row by
+    the first of `rowid` / `_rowid_` / `oid` no column hides), and a CHECK
+    refuses more whole digits than the column has (SQLCODE `-406`, SQLSTATE
+    `22003`). A value
     read into a host variable loses the same noise and is never in exponent
     form (`_format_cell`). Arithmetic inside one statement is still floating
     point: `WHERE BAL - :AMT = 0` can miss.

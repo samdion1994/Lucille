@@ -310,7 +310,7 @@ def test_convert_jsonl_csv_errors_and_strict_cli(tmp_path: Path) -> None:
         target_format=ConvertFormat.RECORD,
     )
     assert not err_rep.ok and len(err_rep.errors) == 1
-    assert err_rep.to_dict()["errors"][0]["field"] == "(record)"
+    assert err_rep.to_dict()["errors"][0]["field"] == "CUST-BALANCE"
 
     # Corrupted packed bytes produce decode FieldConversionError + trailing bytes
     _, dec_err = convert_bytes(
@@ -804,3 +804,15 @@ def test_convert_strict_exits_1_on_a_misfit(tmp_path: Path) -> None:
     out = ["--output", str(tmp_path / "out.dat")]
     assert lu_main([*args, "--strict", *out]) == 1
     assert lu_main([*args, *out]) == 0
+
+
+def test_convert_refuses_a_huge_exponent_and_hidden_decimals() -> None:
+    """`1E101` does not fit PIC 9(5), and a 30-digit fraction is not `1.00`."""
+    _, report = _to_record(b"1E101,a,0,0,0\n2,b,1.00000000000000000000000000001,0,0\n")
+    found = {(e.record_index, e.field): e.message for e in report.errors}
+    assert "more than 5 digit(s)" in found[(0, "CUST-ID")]
+    assert "more than 2 decimal place(s)" in found[(1, "CUST-BAL")]
+    assert report.records_written == 0
+
+    _, fine = _to_record(b"1E2,a,1.000000000000000000000000000000,1.50,0\n")
+    assert fine.ok, fine.errors

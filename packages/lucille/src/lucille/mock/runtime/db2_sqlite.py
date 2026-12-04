@@ -24,7 +24,7 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,7 @@ SQLSTATE_BY_SQLCODE: dict[int, str] = {
     SQLCODE_NO_SUCH_TABLE: "42704",
     SQLCODE_NO_SUCH_COLUMN: "42703",
     SQLCODE_NULL_WITHOUT_INDICATOR: "22002",
+    SQLCODE_NUMERIC_RANGE: "22003",
     SQLCODE_NOT_NULL: "23502",
     SQLCODE_CURSOR_NOT_OPEN: "24501",
     SQLCODE_CURSOR_ALREADY_OPEN: "24502",
@@ -487,11 +488,12 @@ def _sqlite_type(db2_type: str) -> str:
 def _sqlite_default(col: DdlColumn, col_type: str) -> str:
     if col.default is None:
         return ""
+    if col.default_is_string:
+        # A quoted constant stays one: '007' is not 7, 'NULL' is not null,
+        # and '(type default)' is that text, not the sentinel.
+        return " DEFAULT '" + col.default.replace("'", "''") + "'"
     if col.default == SYSTEM_DEFAULT:
         return " DEFAULT 0" if col_type in ("INTEGER", "REAL") else " DEFAULT ''"
-    if col.default_is_string:
-        # A quoted constant stays one: '007' is not 7, 'NULL' is not null.
-        return " DEFAULT '" + col.default.replace("'", "''") + "'"
     raw = col.default.strip()
     upper = raw.upper()
     # The emulator's clock, as a statement naming the register reads it.
@@ -536,25 +538,41 @@ def _decimal_check(col: DdlColumn) -> str:
     )
 
 
+#: SQLite's names for a row's own id. A declared column of the same name
+#: hides one, so the triggers use the first the table leaves free.
+_ROW_ID_ALIASES = ("rowid", "_rowid_", "oid")
+
+
 def _decimal_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
     """Triggers that bring every value written to a fixed-point column to
     its scale. SQLite computes `BAL - :AMT` in binary floating point, so
     0.30 - 0.10 - 0.20 is not zero until it is stored at two decimals, and
     Db2 cuts the decimals a column has no room for."""
     out: list[str] = []
+    declared = {col.name.upper() for col in table.columns}
+    row_id = next((a for a in _ROW_ID_ALIASES if a.upper() not in declared), None)
     for col in table.columns:
         shape = _decimal_shape(col.data_type)
         if shape is None:
             continue
+        if row_id is None:
+            raise UnsupportedDdl(
+                f"{table.name}: a table with columns named ROWID, _ROWID_ and "
+                "OID leaves the SQLite emulation no way to name one row"
+            )
         name = col.name.upper()
-        fixed = f'__LU_TO_SCALE(NEW."{name}", {shape[1]})'
+        precision, scale = shape
+        # Noise is relative to the largest value the column holds, so the
+        # digits a binary64 number keeps past its whole digits are sound.
+        sound = max(scale, _FLOAT_DIGITS - (precision - scale) - 1)
+        fixed = f'__LU_TO_SCALE(NEW."{name}", {sound}, {scale})'
         for event in ("INSERT", f'UPDATE OF "{name}"'):
             trigger = f"__LU_DEC.{sqlite_name}.{name}.{event.split()[0]}"
             out.append(
                 f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
                 f'ON "{sqlite_name}" WHEN NEW."{name}" IS NOT {fixed} '
                 f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {fixed} '
-                f"WHERE rowid = NEW.rowid; END"
+                f"WHERE {row_id} = NEW.{row_id}; END"
             )
     return out
 
@@ -648,17 +666,24 @@ def _float_decimal(value: float) -> Decimal:
     return Decimal(f"{value:.{_FLOAT_DIGITS}g}")
 
 
-def _to_scale(value: Any, scale: Any) -> Any:
-    """*value* as a fixed-point column of *scale* decimals stores it: the
-    floating-point noise goes, then the decimals past the scale are cut
-    (Db2 truncates on assignment). Anything that is not a number is left
-    for SQLite's own rules."""
+def _to_scale(value: Any, sound: Any, scale: Any) -> Any:
+    """*value* as a fixed-point column of *scale* decimals stores it: it is
+    rounded at *sound* decimals, where floating-point noise starts for a
+    column of that size (0.29 - 0.28 is 0.009999999999999953, which is
+    0.01), then the decimals past the scale are cut (Db2 truncates on
+    assignment). Anything that is not a number is left for SQLite's own
+    rules."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return value
     if isinstance(value, float) and not math.isfinite(value):
         return value
-    number = _float_decimal(value) if isinstance(value, float) else Decimal(value)
-    cut = number.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
+    number = Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+    with localcontext() as ctx:
+        ctx.prec = 60  # a binary64 number has at most 17 significant digits
+        clean = number.quantize(
+            Decimal(1).scaleb(-int(sound)), rounding=ROUND_HALF_EVEN
+        )
+        cut = clean.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
     if int(scale) == 0:
         return int(cut)
     return float(cut) + 0.0  # -0.0 + 0.0 is 0.0
@@ -710,7 +735,7 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
         lambda s, n: None if s is None else str(s)[-int(n) :] if int(n) > 0 else "",
     )
     conn.create_function("CHAR", 1, lambda v: None if v is None else str(v))
-    conn.create_function("__LU_TO_SCALE", 2, _to_scale, deterministic=True)
+    conn.create_function("__LU_TO_SCALE", 3, _to_scale, deterministic=True)
     conn.create_function("DEC", 1, _exact_number)
     conn.create_function("DECIMAL", 1, _exact_number)
     conn.create_function("INT", 1, lambda v: None if v is None else int(float(v)))

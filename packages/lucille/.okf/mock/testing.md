@@ -603,7 +603,7 @@ Three files hold the regressions from the fourth review of PR 86, none
 needing a compiler: `tests/mock/unit/test_real_sql_review.py` (the DB2
 emulator, the broker's limits, the by-name splice),
 `test_real_sql_decimal_and_defaults.py` (fixed-point columns kept to scale
-and precision, quoted DDL defaults), `test_emulators_review.py`
+and precision, a column named ROWID, quoted DDL defaults), `test_emulators_review.py`
 (CICS, VSAM browse position, IDCAMS paths, scheduler importers) and
 `test_checks_review.py` (mock contracts, profile order, carve, binary cache,
 L4 oracle, linked-record keys, overlay masking). `test_real_data_review.py` covers

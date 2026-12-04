@@ -124,3 +124,45 @@ def test_ddl_tells_a_quoted_null_from_null() -> None:
     assert columns["C"].default_is_string is False
     assert (columns["D"].default, columns["D"].default_is_string) == ("-1", False)
     assert columns["A"].to_dict()["default_is_string"] is True
+
+
+def test_a_difference_just_under_a_cent_keeps_the_cent(
+    engine: Db2SqliteEngine,
+) -> None:
+    """0.29 - 0.28 is 0.009999999999999953 in floating point: one cent,
+    not zero once the decimals are cut."""
+    engine.execute_sql("INSERT INTO ACCT (ID, BAL) VALUES (7, 0.29)")
+    engine.execute_sql("UPDATE ACCT SET BAL = BAL - 0.28 WHERE ID = 7")
+    assert _one(engine, "SELECT BAL INTO :B FROM ACCT WHERE ID = 7") == {"B": "0.01"}
+    assert _one(engine, "SELECT ID INTO :I FROM ACCT WHERE BAL = 0.01") == {"I": "7"}
+
+
+def test_decimal_overflow_has_its_sqlstate() -> None:
+    from lucille.mock.runtime.db2_sqlite import SQLSTATE_BY_SQLCODE
+
+    assert SQLSTATE_BY_SQLCODE[SQLCODE_NUMERIC_RANGE] == "22003"
+
+
+def test_a_column_named_rowid_does_not_let_a_write_reach_other_rows() -> None:
+    eng = Db2SqliteEngine()
+    eng.load_ddl(
+        "CREATE TABLE T (ID INTEGER NOT NULL PRIMARY KEY, ROWID INTEGER, "
+        "BAL DECIMAL(9,2));"
+    )
+    eng.execute_sql("INSERT INTO T (ID, ROWID, BAL) VALUES (1, 7, 1.23)")
+    eng.execute_sql("INSERT INTO T (ID, ROWID, BAL) VALUES (2, 7, 9.879)")
+    assert [(r["ID"], r["BAL"]) for r in eng.dump_table("T")] == [(1, 1.23), (2, 9.87)]
+
+
+def test_a_quoted_default_that_reads_like_the_sentinel_is_text() -> None:
+    eng = Db2SqliteEngine()
+    eng.load_ddl(
+        "CREATE TABLE T1 (ID INTEGER NOT NULL PRIMARY KEY, "
+        "V CHAR(16) NOT NULL WITH DEFAULT '(type default)', "
+        "W CHAR(4) NOT NULL WITH DEFAULT);"
+    )
+    eng.execute_sql("INSERT INTO T1 (ID) VALUES (1)")
+    assert _one(eng, "SELECT V, W INTO :V, :W FROM T1 WHERE ID = 1") == {
+        "V": "(type default)",
+        "W": "",
+    }

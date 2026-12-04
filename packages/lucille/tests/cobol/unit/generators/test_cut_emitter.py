@@ -533,3 +533,25 @@ def test_cut_suite_empty_input_case_mocks_end_of_file(tmp_path: Path) -> None:
     case = cut_text.split('TESTCASE "empty input"', 1)[1].split("TESTCASE", 1)[0]
     read_mock = case.split("MOCK READ IN-FILE", 1)[1].split("END-MOCK", 1)[0]
     assert read_mock.strip() == 'MOVE "10" TO WS-IN-STATUS'
+
+
+def test_cut_suite_keeps_a_pinned_failure_status_with_no_rows() -> None:
+    """End of file stands in only for the ordinary status: a READ a
+    scenario pinned to status 30 still fails with 30."""
+    from lucille.cobol.analysis.boundary_inventory import BoundaryRef
+    from lucille.cobol.generators.data.bundle import BoundaryFixture
+    from lucille.cobol.generators.data.cut_emitter import _render_mock
+
+    def read(status: str) -> list[str]:
+        fixture = BoundaryFixture(
+            ref=BoundaryRef(category="READ", key="IN-FILE", paragraph=None, line=None),
+            direction="IN",
+            layout=[],
+            sequence=[],
+            status={"WS-IN-STATUS": status},
+            terminal={"WS-IN-STATUS": "10"},
+        )
+        return _render_mock(fixture, set())
+
+    assert '        MOVE "30" TO WS-IN-STATUS' in read("30")
+    assert '        MOVE "10" TO WS-IN-STATUS' in read("00")

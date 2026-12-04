@@ -227,9 +227,11 @@ def _render_mock(fixture: BoundaryFixture, ambiguous: set[str]) -> list[str]:
         lines.extend(
             _row_moves(fixture.layout, fixture.sequence[0], "        ", ambiguous)
         )
-    if fixture.terminal and not fixture.sequence:
+    pinned = _non_default_status_pairs(category, fixture.status)
+    if fixture.terminal and not fixture.sequence and not pinned:
         # No rows: the first call already meets the end (file status 10,
-        # SQLCODE 100). `status` is what a call that returns a row sets.
+        # SQLCODE 100). `status` is what a call that returns a row sets;
+        # one a scenario pinned to a failure (status 30) still wins.
         lines.extend(_status_moves(category, fixture.terminal, "        "))
     elif fixture.status:
         lines.extend(_status_moves(category, fixture.status, "        "))
