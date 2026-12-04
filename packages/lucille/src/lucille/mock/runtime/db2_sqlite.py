@@ -30,6 +30,12 @@ from typing import Any
 
 from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
+from lucille.mock.runtime.db2_exact import (
+    FLOAT_DIGITS,
+    float_decimal,
+    register_exact_arithmetic,
+    rewrite_arithmetic,
+)
 
 #: Documented DB2 SQLCODE constants emulated by :class:`Db2SqliteEngine`.
 SQLCODE_OK = 0
@@ -306,7 +312,8 @@ def _rewrite_db2_idioms(
     sql_body: str, schema_map: Mapping[str, str] | None = None
 ) -> tuple[str, tuple[tuple[str, str | None], ...]]:
     """Rewrite DB2 clauses, special registers, schema qualifiers, and host
-    variables into SQLite ``?`` placeholders."""
+    variables into SQLite ``?`` placeholders, and arithmetic into the exact
+    functions of :mod:`lucille.mock.runtime.db2_exact`."""
     masked, literals = _mask_string_literals(sql_body)
     masked = _FETCH_FIRST_RE.sub(
         lambda m: f"LIMIT {m.group('n') or '1'}",
@@ -333,7 +340,7 @@ def _rewrite_db2_idioms(
         in_vars.append((var, ind))
         return "?"
 
-    masked = _HOST_VAR_RE.sub(_replace_host, masked)
+    masked = rewrite_arithmetic(_HOST_VAR_RE.sub(_replace_host, masked))
     return _unmask_string_literals(" ".join(masked.split()), literals), tuple(in_vars)
 
 
@@ -545,9 +552,9 @@ _ROW_ID_ALIASES = ("rowid", "_rowid_", "oid")
 
 def _decimal_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
     """Triggers that bring every value written to a fixed-point column to
-    its scale. SQLite computes `BAL - :AMT` in binary floating point, so
-    0.30 - 0.10 - 0.20 is not zero until it is stored at two decimals, and
-    Db2 cuts the decimals a column has no room for."""
+    its scale: Db2 cuts the decimals a column has no room for (`BAL * 1.1`
+    has three), and what SQLite computed in floating point itself loses
+    its noise here."""
     out: list[str] = []
     declared = {col.name.upper() for col in table.columns}
     row_id = next((a for a in _ROW_ID_ALIASES if a.upper() not in declared), None)
@@ -653,15 +660,6 @@ def _exact_number(value: Any) -> int | float | None:
     return float(text)
 
 
-#: Significant digits a binary64 number gives back as the decimal that was
-#: meant: past them is the noise of floating-point arithmetic.
-_FLOAT_DIGITS = 15
-
-
-def _float_decimal(value: float) -> Decimal:
-    return Decimal(f"{value:.{_FLOAT_DIGITS}g}")
-
-
 #: Decimal places past which even a small value is taken as noise.
 _MAX_SOUND_DECIMALS = 13
 
@@ -669,15 +667,16 @@ _MAX_SOUND_DECIMALS = 13
 def _sound_decimals(value: float, precision: int, scale: int) -> int:
     """The decimal places of *value* that are not floating-point noise.
 
+    Arithmetic on fixed-point values is exact (`db2_exact`), so this
+    matters for what SQLite still computes itself: a statement the
+    arithmetic rewriter could not follow, a FLOAT column, a function.
     Noise is relative to the operands, and a column's operands are as large
-    as its whole digits allow: DECIMAL(9,2) leaves 7 sound decimals, which
-    tells 0.29 - 0.28 (0.009999999999999953) from 0.00. A column of 14 or
-    15 digits leaves none past its scale, so the value's own size decides:
-    the places wider than the gap to the next binary64 number are sound.
-    1000000000000.059 is still cut to 1000000000000.05; a difference of
-    two large amounts may lose a unit in the last place there, and past
-    14 whole digits the number holds no third decimal at all."""
-    by_column = _FLOAT_DIGITS - (precision - scale) - 1
+    as its whole digits allow: DECIMAL(9,2) leaves 7 sound decimals. A
+    column of 14 or 15 digits leaves none past its scale, so the value's
+    own size decides: the places wider than the gap to the next binary64
+    number are sound. 1000000000000.059 is still cut to 1000000000000.05,
+    and past 14 whole digits the number holds no third decimal at all."""
+    by_column = FLOAT_DIGITS - (precision - scale) - 1
     if by_column > scale:
         return by_column
     by_value = math.floor(-math.log10(math.ulp(abs(value) or 1.0)))
@@ -751,6 +750,7 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
     )
     conn.create_function("CHAR", 1, lambda v: None if v is None else str(v))
     conn.create_function("__LU_TO_SCALE", 3, _to_scale, deterministic=True)
+    register_exact_arithmetic(conn)
     conn.create_function("DEC", 1, _exact_number)
     conn.create_function("DECIMAL", 1, _exact_number)
     conn.create_function("INT", 1, lambda v: None if v is None else int(float(v)))
@@ -820,7 +820,7 @@ def _format_cell(value: Any) -> str:
     if isinstance(value, float) and math.isfinite(value):
         # Without the noise of floating-point arithmetic, and never in
         # exponent form: 110.05500000000001 is 110.055, 1e-05 is 0.00001.
-        number = _float_decimal(value)
+        number = float_decimal(value)
         if number == number.to_integral_value():
             return str(int(number))
         return format(number, "f")
