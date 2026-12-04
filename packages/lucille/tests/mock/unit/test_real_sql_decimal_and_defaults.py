@@ -1,0 +1,126 @@
+"""USE REAL SQL keeps fixed-point columns to their scale and precision, and
+a quoted DDL default stays a string (issues 99 and 100)."""
+
+from __future__ import annotations
+
+import pytest
+
+from lucille.defs.api import parse_ddl
+from lucille.mock.runtime.db2_sqlite import (
+    SQLCODE_NUMERIC_RANGE,
+    Db2SqliteEngine,
+)
+
+_ACCT = (
+    "CREATE TABLE ACCT (ID INTEGER NOT NULL PRIMARY KEY, "
+    "BAL DECIMAL(9,2) NOT NULL, QTY DEC(3));"
+)
+
+
+@pytest.fixture
+def engine() -> Db2SqliteEngine:
+    eng = Db2SqliteEngine()
+    eng.load_ddl(_ACCT)
+    return eng
+
+
+def _one(engine: Db2SqliteEngine, sql: str) -> dict[str, str]:
+    result = engine.execute_sql(sql)
+    assert result.sqlcode == 0, result.message
+    return result.outputs
+
+
+def test_money_arithmetic_reaches_exactly_zero(engine: Db2SqliteEngine) -> None:
+    assert (
+        engine.execute_sql("INSERT INTO ACCT (ID, BAL) VALUES (1, 0.30)").sqlcode == 0
+    )
+    for amount in (0.10, 0.20):
+        result = engine.execute_sql(
+            "UPDATE ACCT SET BAL = BAL - :WS-AMT WHERE ID = 1", {"WS-AMT": amount}
+        )
+        assert (result.sqlcode, result.sqlerrd3) == (0, 1)
+    assert _one(engine, "SELECT BAL INTO :B FROM ACCT WHERE ID = 1") == {"B": "0"}
+    assert _one(engine, "SELECT ID INTO :I FROM ACCT WHERE BAL = 0") == {"I": "1"}
+
+
+def test_decimals_past_the_scale_are_cut(engine: Db2SqliteEngine) -> None:
+    engine.execute_sql("INSERT INTO ACCT (ID, BAL, QTY) VALUES (2, 100.059, 12.7)")
+    assert _one(engine, "SELECT BAL, QTY INTO :B, :Q FROM ACCT WHERE ID = 2") == {
+        "B": "100.05",
+        "Q": "12",
+    }
+    engine.execute_sql("UPDATE ACCT SET BAL = BAL * 1.1 WHERE ID = 2")
+    assert _one(engine, "SELECT BAL INTO :B FROM ACCT WHERE ID = 2") == {"B": "110.05"}
+
+
+def test_seeded_rows_are_brought_to_scale(engine: Db2SqliteEngine) -> None:
+    engine.seed_rows("ACCT", [{"ID": 3, "BAL": "5.129"}])
+    assert engine.dump_table("ACCT") == [{"ID": 3, "BAL": 5.12, "QTY": None}]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "INSERT INTO ACCT (ID, BAL) VALUES (4, 12345678901.239)",
+        "INSERT INTO ACCT (ID, BAL, QTY) VALUES (4, 1, 1000)",
+        "UPDATE ACCT SET BAL = BAL * 100000000 WHERE ID = 9",
+    ],
+)
+def test_too_many_whole_digits_is_refused(engine: Db2SqliteEngine, sql: str) -> None:
+    engine.execute_sql("INSERT INTO ACCT (ID, BAL) VALUES (9, 1.00)")
+    assert engine.execute_sql(sql).sqlcode == SQLCODE_NUMERIC_RANGE
+    assert _one(engine, "SELECT BAL INTO :B FROM ACCT WHERE ID = 9") == {"B": "1"}
+
+
+def test_null_in_a_decimal_column_is_kept(engine: Db2SqliteEngine) -> None:
+    engine.execute_sql("INSERT INTO ACCT (ID, BAL, QTY) VALUES (5, 1, 7)")
+    assert engine.execute_sql("UPDATE ACCT SET QTY = NULL WHERE ID = 5").sqlcode == 0
+    assert engine.dump_table("ACCT")[0]["QTY"] is None
+
+
+def test_expression_results_lose_floating_point_noise(
+    engine: Db2SqliteEngine,
+) -> None:
+    engine.execute_sql("INSERT INTO ACCT (ID, BAL) VALUES (6, 100.05)")
+    assert _one(engine, "SELECT BAL * 1.1 INTO :B FROM ACCT WHERE ID = 6") == {
+        "B": "110.055"
+    }
+    assert _one(engine, "SELECT BAL / 10000000 INTO :B FROM ACCT WHERE ID = 6") == {
+        "B": "0.000010005"
+    }
+
+
+@pytest.mark.parametrize(
+    ("written", "read_back"),
+    [
+        ("'007'", "007"),
+        ("' '", " "),
+        ("''", ""),
+        ("'N/A'", "N/A"),
+        ("'NOT SET'", "NOT SET"),
+        ("'NULL'", "NULL"),
+        ("'it''s'", "it's"),
+        ("7", "7"),
+    ],
+)
+def test_quoted_default_stays_a_string(written: str, read_back: str) -> None:
+    eng = Db2SqliteEngine()
+    eng.load_ddl(
+        "CREATE TABLE T1 (ID INTEGER NOT NULL PRIMARY KEY, "
+        f"V CHAR(8) NOT NULL WITH DEFAULT {written});"
+    )
+    assert eng.execute_sql("INSERT INTO T1 (ID) VALUES (1)").sqlcode == 0
+    assert _one(eng, "SELECT V INTO :V FROM T1 WHERE ID = 1") == {"V": read_back}
+
+
+def test_ddl_tells_a_quoted_null_from_null() -> None:
+    parsed = parse_ddl(
+        "CREATE TABLE T1 (A CHAR(4) DEFAULT 'NULL', B CHAR(4) DEFAULT NULL, "
+        "C CHAR(4) WITH DEFAULT, D INTEGER DEFAULT -1);"
+    )
+    columns = {col.name: col for col in parsed.tables[0].columns}
+    assert (columns["A"].default, columns["A"].default_is_string) == ("NULL", True)
+    assert (columns["B"].default, columns["B"].default_is_string) == ("NULL", False)
+    assert columns["C"].default_is_string is False
+    assert (columns["D"].default, columns["D"].default_is_string) == ("-1", False)
+    assert columns["A"].to_dict()["default_is_string"] is True

@@ -972,6 +972,16 @@ findings.
     digits REAL; a wider one raises `UnsupportedDdl`
     (`REAL_SQL_DDL_UNSUPPORTED`) and is never rounded silently. Date, time and
     timestamp defaults read the pinned clock.
+  - SQLite computes in binary floating point, so every value written to a
+    fixed-point column is brought to its scale by a trigger
+    (`_decimal_triggers`, `__LU_TO_SCALE`: noise past 15 significant digits
+    goes, then decimals past the scale are cut as Db2 does), and a CHECK
+    refuses more whole digits than the column has (SQLCODE `-406`). A value
+    read into a host variable loses the same noise and is never in exponent
+    form (`_format_cell`). Arithmetic inside one statement is still floating
+    point: `WHERE BAL - :AMT = 0` can miss.
+  - A quoted DDL default is emitted as a quoted, escaped literal
+    (`DdlColumn.default_is_string`): `'007'` is not 7 and `' '` loads.
   - Two schemas with one table name get distinct SQLite names, and an
     unqualified reference to a renamed table is rewritten too.
   - A NULL fetched into a host variable with no indicator is `-305`; with one,

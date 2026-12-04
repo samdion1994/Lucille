@@ -29,6 +29,10 @@ class DdlColumn:
     comment: str | None = None
     label: str | None = None
     position: int = 0
+    #: The default was written as a quoted string: ``DEFAULT 'NULL'`` is
+    #: the text NULL, ``DEFAULT NULL`` is no value. `default` holds the
+    #: text without its quotes either way.
+    default_is_string: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -36,6 +40,7 @@ class DdlColumn:
             "type": self.data_type,
             "nullable": self.nullable,
             "default": self.default,
+            "default_is_string": self.default_is_string,
             "comment": self.comment,
             "label": self.label,
             "position": self.position,
@@ -474,7 +479,9 @@ def _column(
         elif word == "UNIQUE":
             unique = True
         elif word == "DEFAULT":
-            column.default = _default_value(rest[offset + 1 :])
+            column.default, column.default_is_string = _default_value(
+                rest[offset + 1 :]
+            )
         elif word == "REFERENCES" and offset + 1 < len(rest):
             cursor = _Cursor(rest[offset + 1 :])
             target = cursor.qualified_name()
@@ -524,10 +531,11 @@ _ALTER_ACTION_KEYWORDS = frozenset({"ADD", "ALTER", "DROP", "RENAME"})
 _ALTER_CLAUSE_STOP = _ALTER_ACTION_KEYWORDS | {","}
 
 
-def _default_value(tokens: list[_Tok]) -> str:
-    """The value after DEFAULT: ``NULL``, a constant, or the type's default."""
-    if tokens and tokens[0].upper == "NULL":
-        return "NULL"
+def _default_value(tokens: list[_Tok]) -> tuple[str, bool]:
+    """The value after DEFAULT (``NULL``, a constant, or the type's default)
+    and whether it was a quoted string."""
+    if tokens and tokens[0].kind != "string" and tokens[0].upper == "NULL":
+        return "NULL", False
     value: list[_Tok] = []
     depth = 0
     for nxt in tokens:
@@ -541,12 +549,12 @@ def _default_value(tokens: list[_Tok]) -> str:
             depth -= 1
         value.append(nxt)
     if not value:
-        return SYSTEM_DEFAULT
+        return SYSTEM_DEFAULT, False
     if len(value) == 1:
-        return _string_text(value[0])
+        return _string_text(value[0]), value[0].kind == "string"
     if len(value) == 2 and value[0].text in ("-", "+"):
-        return value[0].text + _string_text(value[1])
-    return _source_text(value)
+        return value[0].text + _string_text(value[1]), False
+    return _source_text(value), False
 
 
 def _source_text(tokens: list[_Tok]) -> str:

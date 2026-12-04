@@ -18,11 +18,13 @@ from __future__ import annotations
 import csv
 import datetime as _dt
 import json
+import math
 import os
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,7 @@ SQLCODE_NOT_FOUND = 100
 SQLCODE_NO_SUCH_TABLE = -204
 SQLCODE_NO_SUCH_COLUMN = -206
 SQLCODE_NULL_WITHOUT_INDICATOR = -305
+SQLCODE_NUMERIC_RANGE = -406
 SQLCODE_NOT_NULL = -407
 SQLCODE_CURSOR_NOT_OPEN = -501
 SQLCODE_CURSOR_ALREADY_OPEN = -502
@@ -486,6 +489,9 @@ def _sqlite_default(col: DdlColumn, col_type: str) -> str:
         return ""
     if col.default == SYSTEM_DEFAULT:
         return " DEFAULT 0" if col_type in ("INTEGER", "REAL") else " DEFAULT ''"
+    if col.default_is_string:
+        # A quoted constant stays one: '007' is not 7, 'NULL' is not null.
+        return " DEFAULT '" + col.default.replace("'", "''") + "'"
     raw = col.default.strip()
     upper = raw.upper()
     # The emulator's clock, as a statement naming the register reads it.
@@ -498,6 +504,59 @@ def _sqlite_default(col: DdlColumn, col_type: str) -> str:
     if upper == "NULL":
         return " DEFAULT NULL"
     return f" DEFAULT {raw}"
+
+
+#: The name of the CHECK that holds a fixed-point column to its precision;
+#: SQLite names it in the error, which is how the engine answers -406.
+_DECIMAL_CHECK_PREFIX = "__LU_DEC_"
+
+
+def _decimal_shape(db2_type: str) -> tuple[int, int] | None:
+    """(precision, scale) of a fixed-point column type, else None."""
+    if db2_type.upper().split("(", 1)[0].strip() not in _DECIMAL_TYPES:
+        return None
+    shape = _DECIMAL_SHAPE_RE.search(db2_type)
+    if shape is None:
+        return 5, 0
+    return int(shape.group(1)), int(shape.group(2) or 0)
+
+
+def _decimal_check(col: DdlColumn) -> str:
+    """The CHECK refusing a value with more whole digits than the column
+    has (Db2's SQLCODE -406); extra decimals are cut, not refused."""
+    shape = _decimal_shape(col.data_type)
+    if shape is None:
+        return ""
+    name = col.name.upper()
+    limit = 10 ** (shape[0] - shape[1])
+    return (
+        f' CONSTRAINT "{_DECIMAL_CHECK_PREFIX}{name}"'
+        f" CHECK (TYPEOF(\"{name}\") NOT IN ('integer', 'real')"
+        f' OR ABS("{name}") < {limit})'
+    )
+
+
+def _decimal_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
+    """Triggers that bring every value written to a fixed-point column to
+    its scale. SQLite computes `BAL - :AMT` in binary floating point, so
+    0.30 - 0.10 - 0.20 is not zero until it is stored at two decimals, and
+    Db2 cuts the decimals a column has no room for."""
+    out: list[str] = []
+    for col in table.columns:
+        shape = _decimal_shape(col.data_type)
+        if shape is None:
+            continue
+        name = col.name.upper()
+        fixed = f'__LU_TO_SCALE(NEW."{name}", {shape[1]})'
+        for event in ("INSERT", f'UPDATE OF "{name}"'):
+            trigger = f"__LU_DEC.{sqlite_name}.{name}.{event.split()[0]}"
+            out.append(
+                f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
+                f'ON "{sqlite_name}" WHEN NEW."{name}" IS NOT {fixed} '
+                f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {fixed} '
+                f"WHERE rowid = NEW.rowid; END"
+            )
+    return out
 
 
 def _table_sqlite_name(ddl_name: str, existing: set[str]) -> str:
@@ -524,7 +583,8 @@ def _build_create_table_sql(
         col_type = _sqlite_type(col.data_type)
         nullable = "" if col.nullable else " NOT NULL"
         default = _sqlite_default(col, col_type)
-        defs.append(f'"{col.name.upper()}" {col_type}{nullable}{default}')
+        check = _decimal_check(col)
+        defs.append(f'"{col.name.upper()}" {col_type}{nullable}{default}{check}')
     if table.primary_key:
         cols = ", ".join(f'"{c.upper()}"' for c in table.primary_key)
         defs.append(f"PRIMARY KEY ({cols})")
@@ -579,6 +639,31 @@ def _exact_number(value: Any) -> int | float | None:
     return float(text)
 
 
+#: Significant digits a binary64 number gives back as the decimal that was
+#: meant: past them is the noise of floating-point arithmetic.
+_FLOAT_DIGITS = 15
+
+
+def _float_decimal(value: float) -> Decimal:
+    return Decimal(f"{value:.{_FLOAT_DIGITS}g}")
+
+
+def _to_scale(value: Any, scale: Any) -> Any:
+    """*value* as a fixed-point column of *scale* decimals stores it: the
+    floating-point noise goes, then the decimals past the scale are cut
+    (Db2 truncates on assignment). Anything that is not a number is left
+    for SQLite's own rules."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return value
+    if isinstance(value, float) and not math.isfinite(value):
+        return value
+    number = _float_decimal(value) if isinstance(value, float) else Decimal(value)
+    cut = number.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
+    if int(scale) == 0:
+        return int(cut)
+    return float(cut) + 0.0  # -0.0 + 0.0 is 0.0
+
+
 def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) -> None:
     def _value(*args: Any) -> Any:
         for item in args:
@@ -625,6 +710,7 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
         lambda s, n: None if s is None else str(s)[-int(n) :] if int(n) > 0 else "",
     )
     conn.create_function("CHAR", 1, lambda v: None if v is None else str(v))
+    conn.create_function("__LU_TO_SCALE", 2, _to_scale, deterministic=True)
     conn.create_function("DEC", 1, _exact_number)
     conn.create_function("DECIMAL", 1, _exact_number)
     conn.create_function("INT", 1, lambda v: None if v is None else int(float(v)))
@@ -675,6 +761,8 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
         return SQLCODE_FK_DELETE_VIOLATION if kind == "DELETE" else SQLCODE_FK_VIOLATION
     if "not null constraint failed" in msg:
         return SQLCODE_NOT_NULL
+    if "check constraint failed" in msg and _DECIMAL_CHECK_PREFIX.lower() in msg:
+        return SQLCODE_NUMERIC_RANGE
     if "no such table" in msg:
         return SQLCODE_NO_SUCH_TABLE
     if "no such column" in msg:
@@ -685,8 +773,13 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
 def _format_cell(value: Any) -> str:
     if value is None:
         return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
+    if isinstance(value, float) and math.isfinite(value):
+        # Without the noise of floating-point arithmetic, and never in
+        # exponent form: 110.05500000000001 is 110.055, 1e-05 is 0.00001.
+        number = _float_decimal(value)
+        if number == number.to_integral_value():
+            return str(int(number))
+        return format(number, "f")
     return str(value)
 
 
@@ -786,6 +879,8 @@ class Db2SqliteEngine:
             self._conn.execute(
                 _build_create_table_sql(table, sqlite_name, self.schema_map)
             )
+            for trigger in _decimal_triggers(table, sqlite_name):
+                self._conn.execute(trigger)
             created.append(sqlite_name)
         self._create_indexes(parsed.indexes)
         return created
