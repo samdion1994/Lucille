@@ -48,7 +48,9 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
         if name.strip()
     ]
     try:
-        app = _map(args, root, order, *_replaced_inputs(output))
+        app = _map(
+            args, root, order, *_replaced_inputs(output, root, Path(args.inputs))
+        )
     except ValueError as exc:
         print(f"lu mock app init: {exc}", file=sys.stderr)
         return USAGE
@@ -58,30 +60,44 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
     return _report_init(app, output, args.inputs)
 
 
-def _replaced_inputs(output: Path) -> tuple[dict[str, str], set[str]]:
+def _replaced_inputs(
+    output: Path, root: Path, inputs: Path
+) -> tuple[dict[str, str], set[str], set[str]]:
     """What the app.toml that `--force` replaces says of its inputs: (the
-    `view` set on each `[[input]]`, the datasets brought in from `--data`).
+    `view` set on each `[[input]]`, the datasets brought in from `--data`,
+    the datasets with a view whose records that init generated).
     The views are how a refused REDEFINES record is settled, so they carry
-    over; the datasets are those `--mask-pii` converts again."""
+    over. The second set is what `--mask-pii` converts again; the third is
+    replaced by the real file now that its view is known. Both are files
+    that init wrote itself, and only into the same inputs folder as this
+    run's: a file under another folder is not what that app.toml speaks of."""
     from lucille.mock.jobstream.app import load_app_toml
     from lucille.mock.jobstream.real_data import FROM_FILE
 
     if not output.is_file():
-        return {}, set()
+        return {}, set(), set()
     try:
         old = load_app_toml(output)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         # tomllib's decode error is a ValueError; the others are a hand-edited
-        # file with an entry missing a name or of the wrong shape.
+        # file with an entry missing a name or of the wrong shape (`app = 1`).
         print(
             f"lu mock app init: {output} is replaced without reading its "
             f"[[input]] views ({exc})",
             file=sys.stderr,
         )
-        return {}, set()
+        return {}, set(), set()
     views = {entry.dataset: entry.view for entry in old.inputs if entry.view}
+    new_inputs = inputs if inputs.is_absolute() else root / inputs
+    if old.resolve(old.inputs_dir).resolve() != new_inputs.resolve():
+        return views, set(), set()
     imported = {e.dataset for e in old.inputs if e.generate == FROM_FILE}
-    return views, imported
+    generated = {
+        e.dataset
+        for e in old.inputs
+        if e.view and e.generate in ("linked", "scenarios")
+    }
+    return views, imported, generated
 
 
 def _map(
@@ -90,6 +106,7 @@ def _map(
     order: list[str],
     input_views: dict[str, str] | None = None,
     reimport: set[str] | None = None,
+    view_retry: set[str] | None = None,
 ) -> Any:
     from lucille.mock.jobstream.app import map_application
 
@@ -113,6 +130,7 @@ def _map(
         subset=getattr(args, "subset", None),
         input_views=input_views,
         reimport=reimport,
+        view_retry=view_retry,
     )
 
 
@@ -560,7 +578,9 @@ def register_app(
         metavar="N",
         help=(
             "Referentially subset ingested --data files to at most N anchor "
-            "records while preserving cross-file key matches"
+            "records while preserving cross-file key matches. A file already "
+            "in the inputs folder is not cut, and the records it looks up "
+            "are kept beyond N"
         ),
     )
     init.add_argument(

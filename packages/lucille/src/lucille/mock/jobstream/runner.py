@@ -1335,6 +1335,7 @@ class JobRun:
             if not saved.exists():
                 continue
             payload = saved.read_bytes()
+            earlier = self._earlier_layout(spec)
             key = self._write_output(
                 name,
                 spec.ddname,
@@ -1346,7 +1347,9 @@ class JobRun:
             )
             if key:
                 result.writes.append(key)
-                if spec.specs:
+                # Appended to records another layout wrote (DISP=MOD, OPEN
+                # EXTEND): no one layout names the fields of them all.
+                if spec.specs and earlier in (None, spec.specs):
                     self.field_specs[key] = spec.specs
                 if not payload:
                     empty_outputs.append(key)
@@ -1361,6 +1364,22 @@ class JobRun:
                     source_path=source,
                 )
             )
+
+    def _earlier_layout(self, spec: StepFile) -> tuple[Any, ...] | None:
+        """The field specs of the records a step's output keeps in front of
+        its own (DISP=MOD, or a file opened EXTEND or I-O on a dataset that
+        holds records): empty when they have no known layout. None when the
+        step's records are all the dataset will hold."""
+        dd = spec.cards[0]
+        if dd.is_dummy or not dd.dataset:
+            return None
+        key = self.base_of(dataset_key(dd.dataset))
+        if not (spec.holds_existing or _disposition(dd)[0] == "MOD"):
+            return None
+        path = self._dataset_path(key)
+        if key in self.deleted or not path.exists() or not path.stat().st_size:
+            return None
+        return self.field_specs.get(key, ())
 
     def _trace_files(self, name: str, program: str) -> tuple[Path | None, Path | None]:
         """Where `--trace` puts the step's trace and coverage, or no path."""

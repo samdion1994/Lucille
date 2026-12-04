@@ -432,6 +432,7 @@ def map_application(
     linked_inputs: bool = True,
     input_views: dict[str, str] | None = None,
     reimport: set[str] | None = None,
+    view_retry: set[str] | None = None,
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `command` is the lu mock CLI, run in-process to generate each
@@ -595,6 +596,7 @@ def map_application(
         subset=subset,
         input_views=input_views,
         reimport=reimport,
+        view_retry=view_retry,
     )
     if order:
         wanted = [name.upper() for name in order]
@@ -939,6 +941,7 @@ def _ingest_one_real_input(
     mask_pii: bool,
     auto_signs: bool,
     selected_view: str | None,
+    keep_spans: list[tuple[int, int]],
 ) -> tuple[RealInputResult, Any | None]:
     """(what happened to *source*, the reading program's record or None)."""
     if selected_view:
@@ -954,6 +957,7 @@ def _ingest_one_real_input(
         signs=app.signs,
         auto_signs=auto_signs,
         key_span=key_span,
+        keep_spans=keep_spans,
     )
     return result, record
 
@@ -983,6 +987,71 @@ def _collect_real_outcome(
     return result.detected_mainframe_signs
 
 
+@dataclass
+class _RealRun:
+    """What `_real_inputs` gathers over the datasets it brings in."""
+
+    done: dict[str, list[str]] = field(
+        default_factory=lambda: {
+            CONVERTED: [],
+            CONVERTED_LAYOUT: [],
+            REFUSED: [],
+            REFUSED_DECODE: [],
+            REFUSED_VIEW: [],
+        }
+    )
+    details: list[str] = field(default_factory=list)
+    pii_warnings: list[str] = field(default_factory=list)
+    masked_notes: list[str] = field(default_factory=list)
+    detected_mainframe: bool = False
+    #: Dataset (upper case) -> brought in as a text file of lines.
+    ingested: dict[str, bool] = field(default_factory=dict)
+    #: Files written in GnuCOBOL's sign form: (entry, record, lines, view).
+    native: list[tuple[AppInput, Any, bool, str | None]] = field(default_factory=list)
+    #: Dataset -> the key-link spans `--mask-pii` keeps (None: not scanned).
+    link_spans: dict[str, list[tuple[int, int]]] | None = None
+
+
+def _kept_spans(app: AppMap, run: _RealRun, dataset: str) -> list[tuple[int, int]]:
+    """The bytes of *dataset* that key links read, from one scan of the
+    repository made when the first file is masked."""
+    if run.link_spans is None:
+        from lucille.mock.jobstream.linked_inputs import link_spans
+
+        run.link_spans = link_spans(app.root)
+    return run.link_spans.get(dataset.upper(), [])
+
+
+def _after_real_input(
+    run: _RealRun,
+    entry: AppInput,
+    result: RealInputResult,
+    record: Any | None,
+    existing: Path | None,
+    inputs: Path,
+    *,
+    mask_pii: bool,
+) -> None:
+    """Settle the file that was there before a dataset was brought in again
+    (*existing*), whatever its name's case: replaced on success; on a
+    refusal under `--mask-pii` removed, since it is the unmasked copy the
+    run was asked to replace (the source in `--data` is untouched); on any
+    other refusal left as it was."""
+    if result.refused:
+        if existing is not None and mask_pii:
+            existing.unlink()
+            run.details.append(
+                f"{entry.dataset}: its earlier unmasked copy in the inputs folder "
+                "was removed, since it could not be written again masked"
+            )
+        return
+    if existing is not None and existing != inputs / entry.dataset:
+        existing.unlink(missing_ok=True)
+    run.ingested[entry.dataset.upper()] = result.line_sequential
+    if result.native_signs and record is not None:
+        run.native.append((entry, record, result.line_sequential, entry.view))
+
+
 def _real_inputs(
     app: AppMap,
     inputs: Path,
@@ -994,35 +1063,27 @@ def _real_inputs(
     subset: int | None = None,
     input_views: dict[str, str] | None = None,
     reimport: set[str] | None = None,
+    view_retry: set[str] | None = None,
 ) -> None:
     """Copy or convert each outside dataset found in a `--data` folder into
     *inputs* (`generate = "file"`). Uses the reading program's COBOL record
     layout when available (handling EBCDIC ``COMP-3``/binary fields, PII
     warnings/masking, and fail-honest decode / ``REDEFINES`` diagnostics).
 
-    A dataset with a file in *inputs* already is left alone, but for the
-    names in *reimport* (the datasets an earlier `app init` brought in from
-    `--data`, as the app.toml being replaced says) when `mask_pii` is set:
-    those are converted again, so the copy made before masking was asked
-    for does not stay behind with its PII."""
+    A dataset with a file in *inputs* already is left alone, with two
+    exceptions the app.toml being replaced gives (`commands/app.py`):
+    *reimport*, the datasets an earlier `app init` brought in from `--data`,
+    converted again when `mask_pii` is set, so the copy made before masking
+    was asked for does not stay behind with its PII; and *view_retry*, the
+    datasets that earlier init generated records for and that now have a
+    `view`, so the real file refused for its `REDEFINES` replaces them."""
     if not folders:
         return
-    done: dict[str, list[str]] = {
-        CONVERTED: [],
-        CONVERTED_LAYOUT: [],
-        REFUSED: [],
-        REFUSED_DECODE: [],
-        REFUSED_VIEW: [],
-    }
-    details: list[str] = []
-    pii_warnings: list[str] = []
-    masked_notes: list[str] = []
-    detected_mainframe = False
+    run = _RealRun()
     views_map = {k.upper(): v for k, v in (input_views or {}).items()}
-    again = {name.upper() for name in reimport or ()} if mask_pii else set()
-    ingested: set[str] = set()
-    #: Files copied as they were, in GnuCOBOL's sign form.
-    native: list[tuple[AppInput, Any, bool]] = []
+    again = {name.upper() for name in view_retry or ()}
+    if mask_pii:
+        again |= {name.upper() for name in reimport or ()}
     for entry in app.inputs:
         existing = _input_file(inputs, entry.dataset)
         if existing is not None and entry.dataset.upper() not in again:
@@ -1030,8 +1091,6 @@ def _real_inputs(
         source = find_data_file(folders, entry.dataset)
         if source is None:
             continue
-        if existing is not None and existing.name != entry.dataset:
-            existing.unlink()
         result, record = _ingest_one_real_input(
             app,
             entry,
@@ -1041,34 +1100,38 @@ def _real_inputs(
             mask_pii=mask_pii,
             auto_signs=auto_signs,
             selected_view=entry.view or views_map.get(entry.dataset.upper()),
+            keep_spans=_kept_spans(app, run, entry.dataset) if mask_pii else [],
         )
         if _collect_real_outcome(
             entry,
             result,
             mask_pii=mask_pii,
-            done=done,
-            details=details,
-            pii_warnings=pii_warnings,
-            masked_notes=masked_notes,
+            done=run.done,
+            details=run.details,
+            pii_warnings=run.pii_warnings,
+            masked_notes=run.masked_notes,
         ):
-            detected_mainframe = True
-        if not result.refused:
-            ingested.add(entry.dataset.upper())
-            if result.native_signs and record is not None:
-                native.append((entry, record, result.line_sequential))
-    auto_mainframe = auto_signs and detected_mainframe and app.signs != MAINFRAME
+            run.detected_mainframe = True
+        _after_real_input(
+            run, entry, result, record, existing, inputs, mask_pii=mask_pii
+        )
+    auto_mainframe = auto_signs and run.detected_mainframe and app.signs != MAINFRAME
     if auto_mainframe:
         app.signs = MAINFRAME
-        _signs_to_mainframe(app, inputs, native)
-    _record_real_notes(app, done, details, pii_warnings, masked_notes, auto_mainframe)
+        _signs_to_mainframe(app, inputs, run.native)
+    _record_real_notes(
+        app, run.done, run.details, run.pii_warnings, run.masked_notes, auto_mainframe
+    )
     if subset is not None and subset > 0:
         from lucille.mock.jobstream.linked_inputs import apply_real_subset
 
-        apply_real_subset(app, inputs, subset, only=ingested)
+        apply_real_subset(
+            app, inputs, subset, only=set(run.ingested), framing=run.ingested
+        )
 
 
 def _signs_to_mainframe(
-    app: AppMap, inputs: Path, native: list[tuple[AppInput, Any, bool]]
+    app: AppMap, inputs: Path, native: list[tuple[AppInput, Any, bool, str | None]]
 ) -> None:
     """One sign mode holds for the whole module, so once a file switched it
     to `mainframe`, the files copied earlier in GnuCOBOL's form are
@@ -1076,8 +1139,8 @@ def _signs_to_mainframe(
     wrong."""
     rewritten = [
         entry.dataset
-        for entry, record, line_sequential in native
-        if normalize_signs(inputs / entry.dataset, record, line_sequential)
+        for entry, record, line_sequential, view in native
+        if normalize_signs(inputs / entry.dataset, record, line_sequential, view)
     ]
     if rewritten:
         app.notes.append(
