@@ -88,7 +88,7 @@ def _text_number(numeral: str) -> int | Decimal | float:
         # Infinity, or a zero that stays exact: only what is not finite
         # leaves decimal arithmetic.
         rounded = float(number)
-        return rounded if math.isinf(rounded) else 0
+        return rounded if math.isinf(rounded) else Decimal(0)
     return number
 
 
