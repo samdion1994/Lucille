@@ -2663,7 +2663,15 @@ selected `REDEFINES` view names innocently but another view names as PII is mask
 too. A re-import that is refused removes the earlier unmasked
 copy, whatever the case of its name, and says so (`app._after_real_input`); the
 source in `--data` is untouched. `reimport` and `view_retry` only come from an
-app.toml whose inputs folder is this run's. `view_retry` is the datasets with a
+app.toml whose inputs folder is this run's, and only for a file that is still the one
+init wrote: `app init` records the SHA-256 of each inputs file it writes on its
+`[[input]]` (`sha256`, and `masked = true` when written with `--mask-pii`;
+`app._stamp_inputs`), and `_replaced_inputs` keeps an entry (`_Replaced.kept`) only
+while the file has that digest. A file changed since or put there by hand is named on
+stderr and neither rewritten nor removed; one left as it was keeps its record and its
+`generate = "file"`. Under `--mask-pii` an unmasked copy init made whose source is no
+longer in `--data` is removed with a note, a refusal removes every file of that name
+in any case, and a `--data` file that is the inputs file itself is skipped. `view_retry` is the datasets with a
 `view` that the earlier init generated records for (`linked`, `scenarios`): the real
 file replaces them, where otherwise an existing file stops the import. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
 conversion (`CONVERTED`) and refuses binary bytes (`holds_binary` / `REFUSED`).
@@ -2675,13 +2683,19 @@ since one mode holds for the whole module; that covers a file `--mask-pii` wrote
 again in GnuCOBOL's form and one brought in through a `REDEFINES` view. `app init
 --force` without `--signs` keeps `signs = "mainframe"` from the app.toml it replaces
 when that one used the same inputs folder (`_replaced_inputs`), since the files kept
-there were written in that form. `--subset N` (`real_data.subset_linked_inputs`,
+there were written in that form. When a later init switches a native app to
+`mainframe`, the files an earlier init wrote and that are unchanged (`kept`) are
+rewritten too (`app._kept_native`); a file init did not write is left and named in a
+note. `--subset N` (`real_data.subset_linked_inputs`,
 `linked_inputs.apply_real_subset`) cuts every file a link looks up (and every file no
 link touches) to `N` records and keeps of a file that looks others up only the records
 every one of its targets still holds, each link checked until nothing more goes; only
 the datasets this run brought in are cut. A file already in the folder is read but
 never changed, and the records it looks up, and those these look up in turn down
-every chain of links, are kept beyond `N` and through the checks (`real_data._pinned`). A text file is cut by whole lines (the framing each
+every chain of links, are kept beyond `N` and through the checks (`real_data._pinned`). The files that shrink, and the key-linked files
+`write_linked_inputs` generates, are written as a set (`real_data.publish_together`:
+each staged beside its target, then moved into place, the moves undone if one
+fails). A text file is cut by whole lines (the framing each
 file was brought in with is passed on). When outside
 datasets remain unpopulated and share cross-file keys in the scan (`linked_inputs.write_linked_inputs`
 via `lucille.scan.api.build_testdata(charset=Charset.ASCII)`), `app init` writes

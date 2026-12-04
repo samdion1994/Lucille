@@ -277,7 +277,7 @@ src/lucille/mock/engine/csv_rows.py::read_csv_rows 15
 src/lucille/mock/engine/mainframe_export.py::wrap_long_display_lines 14
 src/lucille/mock/jobstream/app.py::_order 18
 src/lucille/mock/jobstream/app.py::discover 13
-src/lucille/mock/jobstream/app.py::map_application 26
+src/lucille/mock/jobstream/app.py::map_application 24
 src/lucille/mock/jobstream/app.py::run_application 15
 src/lucille/mock/jobstream/app.py::write_app_toml 13
 src/lucille/mock/jobstream/conditions.py::_IfParser.atom 15

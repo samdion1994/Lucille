@@ -1964,7 +1964,9 @@ a step that is rolled back gets its `field_specs` back with the bytes
 (`_CatalogSnapshot`), and records IDCAMS stores (`_StepCatalog.store`) drop them, so
 they are compared by bytes).
 When a record differs in `compare_file`, `splicer/semantic_diff.py`
-(`format_record_diff`) decodes up to `MAX_SHOWN_FIELDS` (3) differing fields via
+(`format_record_diff`; a field whose name marks it as personal data,
+`lucille.cobol.api.classify_fields`, is named and said to differ without its values
+unless `LUCILLE_MOCK_SHOW_PII=1`) decodes up to `MAX_SHOWN_FIELDS` (3) differing fields via
 `lucille.cobol.api.decode_field` (reporting field name, `PIC`, non-`DISPLAY` usage
 such as `COMP-3`/`COMP`, 1-based byte span, and decoded expected vs. actual values,
 padding trimmed `LINE SEQUENTIAL` records and falling back to hex on decode errors

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -48,9 +49,7 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
         if name.strip()
     ]
     try:
-        app = _map(
-            args, root, order, *_replaced_inputs(output, root, Path(args.inputs))
-        )
+        app = _map(args, root, order, _replaced_inputs(output, root, Path(args.inputs)))
     except ValueError as exc:
         print(f"lu mock app init: {exc}", file=sys.stderr)
         return USAGE
@@ -60,26 +59,42 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
     return _report_init(app, output, args.inputs)
 
 
-def _replaced_inputs(
-    output: Path, root: Path, inputs: Path
-) -> tuple[dict[str, str], set[str], set[str], str | None]:
-    """What the app.toml that `--force` replaces says of its inputs: (the
-    `view` set on each `[[input]]`, the datasets brought in from `--data`,
-    the datasets with a view whose records that init generated, its
-    `signs` when that is the mainframe's).
+@dataclass
+class _Replaced:
+    """What the app.toml that `--force` replaces says of its inputs."""
+
+    #: The `view` set on each `[[input]]`.
+    views: dict[str, str] = field(default_factory=dict)
+    #: Brought in from `--data` and not masked: `--mask-pii` converts them again.
+    imported: set[str] = field(default_factory=set)
+    #: Datasets with a view whose records that init generated.
+    generated: set[str] = field(default_factory=set)
+    #: Its `signs`, when that is the mainframe's.
+    signs: str | None = None
+    #: Dataset -> (digest, masked, generate) of the files that init wrote and that
+    #: are still as it wrote them.
+    kept: dict[str, tuple[str, bool, str]] = field(default_factory=dict)
+
+
+def _replaced_inputs(output: Path, root: Path, inputs: Path) -> _Replaced:
+    """Read the app.toml that `--force` replaces (`_Replaced`).
+
     The views are how a refused REDEFINES record is settled, so they carry
-    over. The second set is what `--mask-pii` converts again; the third is
+    over. `imported` is what `--mask-pii` converts again; `generated` is
     replaced by the real file now that its view is known. Both are files
-    that init wrote itself, and only into the same inputs folder as this
-    run's: a file under another folder is not what that app.toml speaks of.
+    that init wrote itself: only in the same inputs folder as this run's (a
+    file under another folder is not what that app.toml speaks of), and
+    only while the file still has the digest that init recorded for it
+    (`sha256` on the `[[input]]`). A file changed since, or put there by
+    hand, is the user's: it is named on stderr and left as it is.
     The sign mode is the one the files kept in that folder were written
     in; without `--signs` it carries over, or they would be read as native."""
-    from lucille.mock.jobstream.app import load_app_toml
+    from lucille.mock.jobstream.app import _input_file, file_digest, load_app_toml
     from lucille.mock.jobstream.real_data import FROM_FILE
     from lucille.mock.jobstream.signs import MAINFRAME
 
     if not output.is_file():
-        return {}, set(), set(), None
+        return _Replaced()
     try:
         old = load_app_toml(output)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -90,29 +105,45 @@ def _replaced_inputs(
             f"[[input]] views ({exc})",
             file=sys.stderr,
         )
-        return {}, set(), set(), None
-    views = {entry.dataset: entry.view for entry in old.inputs if entry.view}
+        return _Replaced()
+    found = _Replaced(views={e.dataset: e.view for e in old.inputs if e.view})
     new_inputs = inputs if inputs.is_absolute() else root / inputs
     if old.resolve(old.inputs_dir).resolve() != new_inputs.resolve():
-        return views, set(), set(), None
-    imported = {e.dataset for e in old.inputs if e.generate == FROM_FILE}
-    generated = {
-        e.dataset
-        for e in old.inputs
-        if e.view and e.generate in ("linked", "scenarios")
-    }
-    return views, imported, generated, old.signs if old.signs == MAINFRAME else None
+        return found
+    found.signs = old.signs if old.signs == MAINFRAME else None
+    theirs = []
+    for entry in old.inputs:
+        path = _input_file(new_inputs, entry.dataset)
+        if path is None:
+            continue
+        if entry.sha256 and file_digest(path) == entry.sha256:
+            found.kept[entry.dataset.upper()] = (
+                entry.sha256,
+                entry.masked,
+                entry.generate,
+            )
+            if entry.generate == FROM_FILE and not entry.masked:
+                found.imported.add(entry.dataset)
+            elif entry.view and entry.generate in ("linked", "scenarios"):
+                found.generated.add(entry.dataset)
+        elif entry.generate == FROM_FILE or entry.sha256:
+            theirs.append(entry.dataset)
+    if theirs:
+        print(
+            f"lu mock app init: left as they are, since they are not the files "
+            f"init wrote (changed since, or put there by hand): {', '.join(theirs)}",
+            file=sys.stderr,
+        )
+    return found
 
 
 def _map(
     args: argparse.Namespace,
     root: Path,
     order: list[str],
-    input_views: dict[str, str] | None = None,
-    reimport: set[str] | None = None,
-    view_retry: set[str] | None = None,
-    saved_signs: str | None = None,
+    replaced: _Replaced | None = None,
 ) -> Any:
+    replaced = replaced or _Replaced()
     from lucille.mock.jobstream.app import map_application
 
     return map_application(
@@ -129,13 +160,14 @@ def _map(
         scenario_inputs=not args.random_inputs,
         probes=not args.no_probes,
         order=order,
-        signs=args.signs or saved_signs,
+        signs=args.signs or replaced.signs,
         data=_paths(args.data, root),
         mask_pii=bool(getattr(args, "mask_pii", False)),
         subset=getattr(args, "subset", None),
-        input_views=input_views,
-        reimport=reimport,
-        view_retry=view_retry,
+        input_views=replaced.views,
+        reimport=replaced.imported,
+        view_retry=replaced.generated,
+        kept=replaced.kept,
         scheduler=(Path(args.scheduler) if getattr(args, "scheduler", None) else None),
         scheduler_format=getattr(args, "scheduler_format", "auto") or "auto",
     )

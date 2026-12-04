@@ -5,6 +5,8 @@ app inputs, and clock/date empty-output diagnostics."""
 
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -1261,3 +1263,235 @@ def test_mask_pii_covers_a_field_another_redefines_view_names_as_pii(
     written = (inputs / "PROD.PII").read_bytes()
     assert b"123-45-6789" not in written
     assert written[:1] == b"A"
+
+
+# -- Fourth round: what init wrote is known by its digest ---------------------
+
+
+def _init(root: Path, data_dir: Path, *more: str) -> int:
+    from lucille.mock.cli.main import main
+
+    return main(
+        ["app", "init", str(root), "--data", str(data_dir), "--no-mocks", *more]
+    )
+
+
+def test_init_records_the_digest_of_each_file_it_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    import hashlib
+
+    data_dir = _keyed_pii_app(tmp_path)
+    assert _init(tmp_path, data_dir) == 0
+    copied = tmp_path / "app" / "inputs" / "APP.CUST"
+    entry = load_app_toml(tmp_path / "app.toml").inputs[0]
+    assert entry.sha256 == hashlib.sha256(copied.read_bytes()).hexdigest()
+    assert not entry.masked
+
+    assert _init(tmp_path, data_dir, "--force", "--mask-pii") == 0
+    entry = load_app_toml(tmp_path / "app.toml").inputs[0]
+    assert entry.masked
+    assert entry.sha256 == hashlib.sha256(copied.read_bytes()).hexdigest()
+    # a file left as it was keeps its record
+    assert _init(tmp_path, data_dir, "--force") == 0
+    assert load_app_toml(tmp_path / "app.toml").inputs[0] == entry
+    capsys.readouterr()
+
+
+def test_init_force_mask_pii_leaves_a_file_changed_by_hand(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """The old app.toml lists APP.CUST as brought in, but the user has since
+    replaced the file: it is theirs, and is neither rewritten nor removed."""
+    data_dir = _keyed_pii_app(tmp_path)
+    assert _init(tmp_path, data_dir) == 0
+    copied = tmp_path / "app" / "inputs" / "APP.CUST"
+    mine = b"000-00-0000" + b"mine@example.com".ljust(20)
+    copied.write_bytes(mine)
+    capsys.readouterr()
+
+    assert _init(tmp_path, data_dir, "--force", "--mask-pii") == 0
+
+    assert copied.read_bytes() == mine
+    assert "not the files init wrote" in capsys.readouterr().err
+    assert load_app_toml(tmp_path / "app.toml").inputs[0].sha256 is None
+
+
+def test_init_force_mask_pii_removes_an_unmasked_copy_whose_source_is_gone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Init's own unmasked copy cannot be written again masked when its
+    source left --data: it does not stay behind with its PII."""
+    data_dir = _keyed_pii_app(tmp_path)
+    assert _init(tmp_path, data_dir) == 0
+    copied = tmp_path / "app" / "inputs" / "APP.CUST"
+    (data_dir / "APP.CUST").unlink()
+    (data_dir / "OTHER").write_bytes(b"x")
+
+    assert _init(tmp_path, data_dir, "--force", "--mask-pii") == 0
+
+    assert not copied.exists()
+    out = capsys.readouterr().out
+    assert "source is no longer in --data" in out
+
+
+def test_a_refused_masked_reimport_removes_every_case_of_the_name(tmp_path: Path):
+    data_dir = _keyed_pii_app(tmp_path)
+    (data_dir / "APP.CUST").write_bytes(b"too short")
+    inputs = tmp_path / "app" / "inputs"
+    inputs.mkdir(parents=True)
+    for name in ("APP.CUST", "app.cust"):
+        (inputs / name).write_bytes(b"123-45-6789" + b"alice@example.com".ljust(20))
+
+    map_application(
+        tmp_path,
+        data=[data_dir],
+        mask_pii=True,
+        linked_inputs=False,
+        reimport={"APP.CUST"},
+    )
+
+    assert list(inputs.iterdir()) == []
+
+
+def test_a_data_folder_that_is_the_inputs_folder_is_not_brought_in_onto_itself(
+    tmp_path: Path,
+):
+    _keyed_pii_app(tmp_path)
+    inputs = tmp_path / "app" / "inputs"
+    inputs.mkdir(parents=True)
+    raw = b"123-45-6789" + b"alice@example.com".ljust(20)
+    (inputs / "APP.CUST").write_bytes(raw)
+
+    map_application(
+        tmp_path,
+        data=[inputs],
+        mask_pii=True,
+        linked_inputs=False,
+        reimport={"APP.CUST"},
+    )
+
+    assert (inputs / "APP.CUST").read_bytes() == raw
+
+
+_TWO_FILES = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. TWOFILE.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT A-FILE ASSIGN TO ADD1.
+           SELECT B-FILE ASSIGN TO BDD1.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  A-FILE.
+       01  A-REC.
+           05  A-ID               PIC X(4).
+           05  A-AMT              PIC S9(3).
+       FD  B-FILE.
+       01  B-REC.
+           05  B-ID               PIC X(4).
+           05  B-AMT              PIC S9(3).
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN INPUT A-FILE B-FILE
+           READ A-FILE
+           READ B-FILE
+           CLOSE A-FILE B-FILE
+           STOP RUN.
+"""
+
+
+def test_a_later_switch_to_mainframe_signs_rewrites_what_an_earlier_init_wrote(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """The first init brings in APP.A in GnuCOBOL's sign form. A second
+    brings in EBCDIC APP.B and switches the app to mainframe signs: APP.A,
+    kept from the first, is rewritten to match; a file the user put there
+    is left alone and named."""
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "cbl" / "TWOFILE.cbl").write_text(_TWO_FILES)
+    (tmp_path / "jcl" / "TJOB.jcl").write_text(
+        "//TJOB JOB 1\n//S1 EXEC PGM=TWOFILE\n"
+        "//ADD1 DD DSN=APP.A,DISP=SHR\n//BDD1 DD DSN=APP.B,DISP=SHR\n"
+    )
+    first = tmp_path.parent / (tmp_path.name + "-first")
+    second = tmp_path.parent / (tmp_path.name + "-second")
+    first.mkdir()
+    second.mkdir()
+    (first / "APP.A").write_bytes(b"A00101r" + b"A002005")
+    (second / "APP.B").write_bytes("B00103M".encode("cp037"))
+    more = ("--random-inputs", "--no-probes")
+
+    assert _init(tmp_path, first, *more) == 0
+    inputs = tmp_path / "app" / "inputs"
+    assert (inputs / "APP.A").read_bytes().startswith(b"A00101r")
+    assert load_app_toml(tmp_path / "app.toml").signs == NATIVE
+
+    assert _init(tmp_path, second, "--force", *more) == 0
+    assert load_app_toml(tmp_path / "app.toml").signs == MAINFRAME
+    assert (inputs / "APP.A").read_bytes() == b"A00101K" + b"A00200E"
+
+    # the same, with APP.A changed by hand in between: left as it is
+    other = tmp_path.parent / (tmp_path.name + "-other")
+    shutil.copytree(tmp_path / "cbl", other / "cbl")
+    shutil.copytree(tmp_path / "jcl", other / "jcl")
+    assert _init(other, first, *more) == 0
+    (other / "app" / "inputs" / "APP.A").write_bytes(b"A00909r")
+    capsys.readouterr()
+    assert _init(other, second, "--force", *more) == 0
+    assert (other / "app" / "inputs" / "APP.A").read_bytes() == b"A00909r"
+    assert "were not written by init" in capsys.readouterr().out
+
+
+def test_files_of_a_set_are_all_written_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from lucille.mock.jobstream import real_data
+
+    one, two = tmp_path / "ONE", tmp_path / "TWO"
+    one.write_bytes(b"old1")
+    real_data.publish_together({one: b"new1", two: b"new2"})
+    assert (one.read_bytes(), two.read_bytes()) == (b"new1", b"new2")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ONE", "TWO"]
+
+    moves = []
+    replace = os.replace
+
+    def failing(src: Path, dst: Path) -> None:
+        if moves:
+            raise OSError("disk full")
+        moves.append(dst)
+        replace(src, dst)
+
+    monkeypatch.setattr(real_data.os, "replace", failing)
+    three = tmp_path / "THREE"
+    with pytest.raises(OSError, match="disk full"):
+        real_data.publish_together({one: b"newer", three: b"new3"})
+    assert one.read_bytes() == b"new1"
+    assert not three.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ONE", "TWO"]
+
+
+def test_field_diffs_do_not_print_the_values_of_personal_data(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    record = _parse_record("""\
+       01  CUST-REC.
+           05  CUST-SSN           PIC X(11).
+           05  CUST-CITY          PIC X(5).
+""")
+    specs = _specs_of(record)
+    monkeypatch.delenv("LUCILLE_MOCK_SHOW_PII", raising=False)
+
+    summary = format_record_diff(b"123-45-6789PARIS", b"987-65-4321ROME ", specs)
+
+    assert summary is not None
+    assert "CUST-SSN" in summary and "values hidden" in summary
+    assert "123-45-6789" not in summary and "987-65-4321" not in summary
+    assert 'expected "ROME", got "PARIS"' in summary
+
+    monkeypatch.setenv("LUCILLE_MOCK_SHOW_PII", "1")
+    shown = format_record_diff(b"123-45-6789PARIS", b"987-65-4321ROME ", specs)
+    assert shown is not None and '"987-65-4321"' in shown

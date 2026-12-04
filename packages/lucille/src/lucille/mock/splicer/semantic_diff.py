@@ -6,10 +6,17 @@ byte-complete :class:`~lucille.cobol.api.FieldSpec` layout is known, this
 module decodes each differing field through :func:`lucille.cobol.api.decode_field`
 so packed (`COMP-3`), binary (`COMP`), and signed zoned-decimal differences
 read as named fields and values instead of opaque byte strings.
+
+The values of a field whose name marks it as personal data (`CUST-SSN`,
+`EMAIL-ADDR`; `lucille.cobol.api.classify_fields`) are not printed: the
+field is named, with its PICTURE and bytes, and said to differ. Console
+output and reports travel further than the data files do. Setting
+``LUCILLE_MOCK_SHOW_PII=1`` prints them.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,6 +24,16 @@ from lucille.cobol import api as cobol_api
 
 #: Differing fields named per record before summarizing the rest.
 MAX_SHOWN_FIELDS = 3
+
+#: Set to 1 to print the values of fields named as personal data.
+SHOW_PII_ENV = "LUCILLE_MOCK_SHOW_PII"
+
+
+def _hidden_fields(specs: Sequence[Any]) -> set[int]:
+    """Indexes of the fields whose values are not printed (module doc)."""
+    if os.environ.get(SHOW_PII_ENV, "").strip() in ("1", "true", "yes"):
+        return set()
+    return set(cobol_api.classify_fields(list(specs)))
 
 
 def _layout_length(specs: Sequence[Any]) -> int:
@@ -82,8 +99,9 @@ def format_record_diff(
     if got is None or want is None:
         return None
     diffs: list[str] = []
+    hidden = _hidden_fields(specs)
     offset = 0
-    for spec in specs:
+    for index, spec in enumerate(specs):
         width = int(getattr(spec, "storage_size", 0) or 0)
         if width <= 0:
             continue
@@ -92,6 +110,13 @@ def format_record_diff(
         want_slice = want[offset:end]
         if got_slice != want_slice:
             label = _field_label(spec, offset, width)
+            if index in hidden:
+                diffs.append(
+                    f"{label}: differs (values hidden, personal data; "
+                    f"{SHOW_PII_ENV}=1 shows them)"
+                )
+                offset = end
+                continue
             want_val = _format_value(spec, offset, want_slice)
             got_val = _format_value(spec, offset, got_slice)
             diffs.append(f"{label}: expected {want_val}, got {got_val}")

@@ -51,7 +51,11 @@ around files it does not cut, a refused masked re-import, a view set after gener
 and appended records of another layout; and a third round: the whole chain a file
 the subset does not cut depends on, `init --force` keeping `signs = "mainframe"`, the mask
 covering a field another `REDEFINES` view names as PII, and field specs restored on a step
-rollback and dropped when IDCAMS stores a dataset),
+rollback and dropped when IDCAMS stores a dataset; and a fourth: the digest init
+records for each file it writes, a hand-changed file left alone by `init --force`,
+an unmasked copy removed when its source is gone, kept files rewritten on a later
+switch to mainframe signs, files of a set written all or none, and personal-data
+values hidden in field diffs),
 `test_phase2_broker_carve_cache.py` (COBOL<->Python runtime broker wire framing, routing,
 recording/replay, live subprocess IPC + timeout, splicer broker codegen + hybrid precedence,
 route-minimized `lu mock carve` `.cut` round-trip + `FROM CSV` spilling + `CHARACTERIZATION`
