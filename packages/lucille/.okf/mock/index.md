@@ -69,7 +69,7 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 
 ## Entry Point
 
-* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups.
+* [CLI](cli.md) — the subcommands (`setup` / `init` / `generate` / `fixtures` / `run` / `debug` / `lint` / `mutate` / `collect` / `explain` / `dashboard` / `doctor` / `export` / `analyze` / `skills` / `report` / `journal` / `clean` / `runner` / `job` / `app` / `carve`), how argument resolution and the project config file work, and how each subcommand orchestrates the modules above. Also the home of the `debug` DAP adapter (`src/lucille/mock/debug/`), `mutate` (`src/lucille/mock/mutation/`), and `export` (`engine/mainframe_export.py`) write-ups. `_state.binaries_cache_dir()` locates the compiled GnuCOBOL binary cache (`<state>/cache/binaries`).
 * [Dashboard](dashboard.md) — `lu mock dashboard` (loopback static page) and `lu mock setup --check` (terminal-native), plus the read-only `runtime.status` Docker health probe both sit on
 
 ## Integration & Testing
@@ -88,3 +88,16 @@ chain (`api`, `agent` and `__main__` sit outside). What keeps it so:
 * [docs/index.md](../../design/mock/index.md) — every design record and audit in `design/mock/` with its current status (implemented / partial / superseded), checked against the code; the two open gaps the designs still name
 
 `engine/mainframe_export.py`'s provenance header (written into exported source) cites no file of this repository.
+
+Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
+(`db2_sqlite.py`, `cics_session.py`, `vsam_store.py`) and `src/lucille/mock/engine/real_sql.py`,
+documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
+and [splicer.md](splicer.md).
+
+Phase 4 adds shop dialect parity (`runtime/dialect.py`), opt-in mock profiles
+(`engine/profiles.py`, `MockTestSuite.profiles`), static mock-vs-callee/DDL
+contract checks (`analysis/mock_contracts.py`, wired in `engine/checks.py`),
+fail-closed utility degradation (`--allow-degraded`), offline L4 mainframe
+oracle (`report/l4_oracle.py`), and pluggable scheduler importers
+(`jobstream/schedulers.py`).
+

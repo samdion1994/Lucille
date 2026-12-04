@@ -310,6 +310,10 @@ class MockDirective:
     """Set on the directives `engine.checks.expand_real_files` builds for a
     `USE REAL FILE <file>`: one per file-op site of that file, answering it
     by running the statement as written."""
+    real_sql: bool = False
+    """Set on the directives `engine.checks.expand_real_sql` builds for a
+    `USE REAL SQL` case: each translatable EXEC SQL site is dispatched
+    through the Phase 2 runtime broker to the SQLite DB2 engine."""
 
     @property
     def is_real(self) -> bool:
@@ -336,6 +340,8 @@ class MockDirective:
             return f'REAL CALL "{self.key}"'
         if self.real_file is not None:
             return f"REAL FILE {self.real_file} ({self.category.keyword})"
+        if self.real_sql:
+            return f'REAL SQL "{self.key}"'
         if (
             self.category in FILE_OP_CATEGORIES
             or self.category in FLOW_CATEGORIES
@@ -451,6 +457,18 @@ class RealFile:
 
 
 @dataclass
+class RealSql:
+    """`USE REAL SQL [FROM "<ddl>"] [SEED "<seed>"]`: execute reachable
+    translatable EXEC SQL statements against an isolated SQLite DB2 engine
+    via the runtime broker, while letting targeted `MOCK SQL` directives
+    override individual statements."""
+
+    ddl: str | None = None
+    seed: str | None = None
+    line: int = 0
+
+
+@dataclass
 class FileCheck:
     """`EXPECT FILE <file> MATCHES "<path>"` (`kind` "EXPECT": the file as
     the case left it must equal the golden file) or `SAVE FILE <file> TO
@@ -468,6 +486,7 @@ class MockTestCase:
     name: str
     mocks: list[MockDirective] = field(default_factory=list)
     real_files: list[RealFile] = field(default_factory=list)
+    real_sql: RealSql | None = None
     file_checks: list[FileCheck] = field(default_factory=list)
     setup_moves: list[tuple[str, str]] = field(default_factory=list)  # (value, target)
     setup_move_lines: list[int] = field(default_factory=list)
@@ -572,6 +591,10 @@ class MockTestSuite:
     """BEFORE-ALL's MOCK blocks. Besides being desugared into every test
     case (parser._apply_before_blocks), they are the mocks in force while
     the BEFORE-ALL and AFTER-ALL steps run (dispatch id SUITE_PHASE_ID)."""
+    profiles: list[str] = field(default_factory=list)
+    """Explicit opt-in profile names declared via `USE PROFILE "<name>"`."""
+    profile_lines: list[int] = field(default_factory=list)
+    """1-based .cut line of each `USE PROFILE` line, same index alignment."""
 
     @property
     def has_suite_phase(self) -> bool:

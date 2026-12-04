@@ -368,6 +368,8 @@ class _SiteDispatch:
             lines.extend(self._trace_lines(matches))
         if directive.is_real or directive.real_file is not None:
             return lines + self._real_lines(directive)
+        if directive.real_sql:
+            return lines + self._real_sql_lines()
         if self.lifted_clauses:
             lines.append(f'{_BRANCH}MOVE "00" TO {OUTCOME_FIELD}')
         lines.extend(self._success_lines(directive))
@@ -382,6 +384,32 @@ class _SiteDispatch:
             lines.extend(self._behaviour_lines(directive, matches))
         lines.extend(self._answer_lines(directive, matches))
         return lines + self._closing_lines(directive)
+
+    def _real_sql_lines(self) -> list[str]:
+        """Emit broker dispatch lines for one ``USE REAL SQL`` site."""
+        from lucille.mock.runtime.db2_sqlite import translate_db2_sql
+        from lucille.mock.splicer.broker_splice import broker_dispatch_lines
+
+        raw_sql = (self.site.match_text or "").strip()
+        translated = translate_db2_sql(raw_sql)
+        in_fields: list[str] = []
+        for var, ind in translated.in_vars:
+            in_fields.append(var)
+            if ind:
+                in_fields.append(ind)
+        out_fields: list[str] = []
+        for var, ind in translated.out_vars:
+            out_fields.append(var)
+            if ind:
+                out_fields.append(ind)
+        dispatched = broker_dispatch_lines(
+            "SQL",
+            raw_sql,
+            in_fields=in_fields,
+            out_fields=out_fields,
+            status_field="SQLCODE",
+        )
+        return _in_branch([line.lstrip() for line in dispatched])
 
     def _closing_lines(self, directive: MockDirective) -> list[str]:
         """After the answer: the CICS RESP mirror, then a lifted clause's

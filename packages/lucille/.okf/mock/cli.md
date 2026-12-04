@@ -2715,6 +2715,22 @@ return code through `EXPECT RETURN-CODE TO BE 0`, and the step's log no longer
 shows a nonzero one as a failed case (`_log_with_return_code`: `[RC 4] step
 NAME`).
 
+### `lu mock carve PROGRAM [--trace FILE | --trace-dir DIR] [--boundaries FILE]` (2026-12-03)
+
+`cli/commands/carve.py` -> `jobstream/carve.py` (`carve_from_files`, `carve_suite`,
+`extract_carved_routes`, `find_step_trace`). Groups a step trace's loop passes by
+distinct paragraph route (reusing `path_report.routes`), pairs each route with
+recorded broker boundary events (`runtime/broker.py`), emits inline `ROWS` blocks
+or companion `FROM CSV` files above `--max-inline-rows` (default 10), labels every
+carved assertion with `*> CHARACTERIZATION: carved from <JOB>.<STEP> (route N, K pass(es))`,
+and emits `VERIFY PARAGRAPH <defining_para> WAS PERFORMED AT LEAST ONCE`. Supports
+`--json` output and refuses to overwrite an existing `.cut` without `--force`.
+
+Also added in Phase 2: `lu mock clean --cache` (also active under `--all`) clears
+compiled-binary cache slots via `runtime.binary_cache.clear_binary_cache`, and
+`lu mock affected --run` / `--watch [--interval SEC]` (`watch_affected`) polls
+watched COBOL/copybook/`.cut` files and re-runs affected suites on edit.
+
 ## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 
 `cli/commands/app.py` (`_cmd_app_diff`) -> `jobstream/app_diff.py`
@@ -2865,3 +2881,36 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   the COBOL tools, the command's own errors) and
   `tests/mcp/test_mock_server.py` (#244: a cancel, a timeout and a
   cancelled MCP request each kill the child and its grandchild). No Docker.
+
+# Jobstream IDCAMS AIX & `USE REAL SQL` lint (2026-12-03)
+
+* `lu mock lint` and `lu mock run` validate `USE REAL SQL` cases through
+  `engine/real_sql.py` (refusing `UNTRANSLATABLE_SQL`, `REAL_SQL_DDL_NOT_FOUND`,
+  `REAL_SQL_SEED_NOT_FOUND`, and `REAL_SQL_PATH_OUTSIDE_ROOT`) and allow
+  targeted `MOCK SQL` overrides alongside real SQLite execution.
+* `jobstream/idcams.py` tracks `VsamAlternateIndex` (`KEYS(len off)`,
+  `UNIQUEKEY`/`NONUNIQUEKEY`, and `DEFINE PATH` links) on `VsamCluster`, and
+  `BLDINDEX` validates `UNIQUEKEY` uniqueness against the base cluster's records
+  (returning CC 4 on duplicate keys for a `UNIQUEKEY` AIX, CC 0 for
+  `NONUNIQUEKEY`).
+
+# Phase 4 CLI, config, fail-closed utilities & schedulers (2026-12-03)
+
+* **`project/config.py`**: recognizes `[mock.dialect]` (`DialectConfig`) and
+  `[mock.profiles.<name>]` (`MockProfile`) in `lucille.toml` (documented in
+  `ai/skills/lucille-mock-setup/reference/settings.md`).
+* **`lu mock run` (`cli/commands/run.py`)**: prints the assertion-quality
+  summary line (`format_assertion_quality_line`) and embeds
+  `summary.assertionQuality` in `--json-report`.
+* **`lu mock job` & `lu mock app run` (`cli/commands/job.py`, `cli/commands/app.py`, `jobstream/runner.py`, `jobstream/app.py`)**:
+  unsupported `SORT`/utility control statements now fail closed by default
+  (`status="gap"`, `verdict="incomplete"`). Passing `--allow-degraded` opts
+  into explicit copy-through (`status="degraded"`, `trust_verdict="degraded"`,
+  populated `degraded_steps` / `degraded_jobs`).
+* **`lu mock report --mainframe-output DIR` (`cli/commands/report.py`)**:
+  passes offline z/OS JES spool and dataset dumps to `report/l4_oracle.py`.
+* **`lu mock app init --scheduler FILE [--scheduler-format auto|controlm|ca7|tws]` (`cli/commands/app.py`, `jobstream/schedulers.py`)**:
+  imports read-only batch scheduler exports (Control-M XML, CA-7, TWS/IWS, plus
+  custom parsers via `register_scheduler_importer`) into `app.order` when
+  `--order` is not given.
+

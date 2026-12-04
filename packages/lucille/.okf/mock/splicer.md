@@ -1981,3 +1981,19 @@ write: a SORT with `OUTREC` over a COBOL step's output leaves no layout behind.
 A COBOL step that appends (DISP=MOD, or OPEN EXTEND / I-O on a dataset holding
 records) sets its layout only when the records already there had the same one
 (`JobRun._earlier_layout`).
+
+## Broker dispatch codegen (2026-12-03)
+
+`splicer/broker_splice.py` emits fixed-format `UT-BROKER-` WORKING-STORAGE fields
+(`broker_working_storage_lines`) and PROCEDURE DIVISION request/response blocks
+(`broker_dispatch_lines`) speaking `runtime/broker.py`'s `__LUCILLE_REQ__` /
+`__LUCILLE_RES__` line protocol. `hybrid_broker_sites` partitions boundary sites
+into `(static_mocked, brokered)` so explicit static `.cut` `MOCK` directives
+always take precedence over live broker dispatch.
+
+When `directive.real_sql` is set (`USE REAL SQL`), `splicer/injector.py`
+(`_real_sql_lines`) translates the site via `runtime/db2_sqlite.translate_db2_sql`
+and emits `broker_dispatch_lines("SQL", ...)` passing host inputs and unpacking
+`SQLCODE` plus host outputs and null indicators; `engine/checks.extra_working_storage`
+includes `broker_working_storage_lines()` whenever `StaticCheckResult.uses_broker`
+is True.

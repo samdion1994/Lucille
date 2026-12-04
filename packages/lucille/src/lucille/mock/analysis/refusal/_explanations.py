@@ -55,11 +55,11 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "record)."
     ),
     "REAL_FILE_ORGANIZATION": (
-        "USE REAL FILE stages data into and compares SEQUENTIAL and LINE "
-        "SEQUENTIAL files only. An indexed (VSAM KSDS) or relative file can "
-        "be real only when the program builds it itself: no FROM data and "
-        "no EXPECT / SAVE FILE, since GnuCOBOL's indexed and relative files "
-        "are not VSAM images. A SORT work file cannot be real."
+        "USE REAL FILE stages data into and compares SEQUENTIAL, LINE "
+        "SEQUENTIAL, and INDEXED (VSAM KSDS/AIX with fixed-offset keys) "
+        "files. A RELATIVE file can be real only when the program builds it "
+        "itself (no FROM data or EXPECT / SAVE FILE), and a SORT work file "
+        "cannot be real."
     ),
     "REAL_FILE_ALSO_MOCKED": (
         "A file is both a USE REAL FILE and the key of a MOCK in the same "
@@ -70,6 +70,58 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "One OPEN or CLOSE names a real file and a mocked one. A statement "
         "either runs or is mocked as a whole: make both files real, or "
         "both mocked, or split the statement."
+    ),
+    # --- USE REAL SQL (Phase 3 SQLite DB2 emulator).
+    "UNTRANSLATABLE_SQL": (
+        "A reachable EXEC SQL statement in a USE REAL SQL case uses a DB2 "
+        "construct outside the translatable SQLite core (such as a stored "
+        "procedure CALL, MERGE, XML functions, dynamic SQL, OLAP window "
+        "clauses, scrollable FETCH, or WHERE CURRENT OF). Add a targeted "
+        'MOCK SQL "<prefix>" override for just that statement while keeping '
+        "the rest of the program on real SQLite."
+    ),
+    "REAL_SQL_DDL_NOT_FOUND": (
+        'A USE REAL SQL FROM "<path>" names a DB2 DDL file that does not '
+        "exist. Point FROM at a readable .sql/.ddl schema member inside the "
+        "project tree."
+    ),
+    "REAL_SQL_SEED_NOT_FOUND": (
+        'A USE REAL SQL SEED "<path>" names a seed fixture file (JSON/CSV) '
+        "that does not exist. Point SEED at a readable fixture inside the "
+        "project tree."
+    ),
+    "REAL_SQL_PATH_OUTSIDE_ROOT": (
+        "A USE REAL SQL FROM or SEED path resolves outside the suite or "
+        "project root directory (or uses an absolute path). Keep DDL and "
+        "seed fixtures inside the project tree."
+    ),
+    # --- Explicit mock profiles & mock-vs-callee/DDL contracts (Phase 4).
+    "UNKNOWN_MOCK_PROFILE": (
+        'A suite wrote USE PROFILE "<name>", but lucille.toml defines no '
+        "[mock.profiles.<name>] table. Define the profile in lucille.toml "
+        "or fix the profile name."
+    ),
+    "INVALID_MOCK_PROFILE": (
+        "A [mock.profiles.<name>] entry points at a missing .cut file or "
+        "contains invalid MOCK syntax. Fix the profile definition in "
+        "lucille.toml."
+    ),
+    "MOCK_CONTRACT_ARG_COUNT": (
+        "A mocked CALL passes a different number of USING arguments than "
+        "the callee program declares in PROCEDURE DIVISION USING. Update "
+        "the CALL or callee interface so the mock reflects reality."
+    ),
+    "MOCK_CONTRACT_TYPE_MISMATCH": (
+        "A mocked CALL passes an argument whose type category (numeric vs. "
+        "alphanumeric) is incompatible with the callee's LINKAGE parameter."
+    ),
+    "MOCK_CONTRACT_UNKNOWN_TABLE": (
+        "An EXEC SQL statement references a table that does not exist in "
+        "the configured DB2 DDL schema."
+    ),
+    "MOCK_CONTRACT_UNKNOWN_COLUMN": (
+        "An EXEC SQL statement references a column that is not declared "
+        "on the referenced table(s) in the DB2 DDL schema."
     ),
     "UNRESOLVED_PROBE_TARGET": (
         "A VERIFY PARAGRAPH / VERIFY SECTION in a test case that does not "

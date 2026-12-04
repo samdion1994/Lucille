@@ -50,6 +50,8 @@ belong to the other commands; leave them alone.
 | `copybook_aliases` | table `MEMBER = "file"` (`[mock.copybook_aliases]`) | none | A member whose file name the search can never match (`GTTLBI0A = "export/m0042.txt"`). The file must exist; relative to the config file. |
 | `copybook_extensions` | list of extensions | `.cpy .cbl .cob .copy .cblcpy .dcl .dclgen .inc .txt` and none | Which differently named files in a copybook folder are matched to a member automatically, in any case (`gttlbi0a.copy` -> `GTTLBI0A`). `[]` turns the automatic matching off. |
 | `ims_call_names` | list of program names | none | Your site's own wrappers around the IMS DL/I call interface (`["CBLTWRAP1", "CBLTWRAP2"]`), called like `CBLTDLI` (`USING function PCB ...`). `generate` then answers them as DL/I calls: a blank PCB status on success, and `QC`/`GE`/`GB` where a loop waits for the end of the messages or segments. CBLTDLI and CEETDLI are always known. |
+| `dialect` | table (`[mock.dialect]`) | none | Shop compiler parity options (`trunc = "STD" \| "OPT" \| "BIN"`, `collating = "EBCDIC" \| "ASCII"`, `signs = "mainframe" \| "native"`, `codepage = "cp037"`, `arith = "COMPAT" \| "EXTEND"`). Maps to GnuCOBOL compile flags and clears neutralized `dialect_risk` entries. |
+| `profiles` | table (`[mock.profiles.<name>]`) | none | Named reusable mock sets opted into explicitly by suites via `USE PROFILE "<name>"` (each table supplies `mocks = [...]` and/or `cut = "path.cut"`, plus optional `description`). |
 
 Not configurable, on purpose: `--timeout`, and every per-run choice
 (`--case`, `--tag`, report paths).
@@ -118,6 +120,8 @@ are the developer's choice; tell them, do not set them.
 | `LUCILLE_MOCK_CURRENT_DATE` | The clock test programs see (`FUNCTION CURRENT-DATE`, `ACCEPT ... FROM DATE/TIME`). Fixed at `2026/01/15 10:30:00.00` by default so recorded expectations stay stable; `real` uses the wall clock. |
 | `LUCILLE_MOCK_AFFECTED_HOOK` | `off` stops the cobol-testing plugin's post-edit hook (`lu mock affected --hook`, which runs the suites an edit can break). |
 | `LUCILLE_MOCK_APP_DIFF_HOOK` | `off` stops the cobol-testing plugin's prompt hook (`lu mock app diff --hook`, which runs the batch module at HEAD and with an uncommitted change when a prompt asks about datasets). |
+| `LUCILLE_MOCK_BINARY_CACHE_DIR` | Override directory for the content-addressed compiled GnuCOBOL binary cache (`<state>/cache/binaries` by default). |
+| `LUCILLE_MOCK_NO_CACHE` | Set to `1` / `true` to bypass the compiled-binary cache and invoke `cobc` fresh on every run. |
 
 ## Not part of an editor setup: the LegacyLens runner
 

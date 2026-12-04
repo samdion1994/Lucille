@@ -906,3 +906,67 @@ COBOL itself runs sandboxed.
   builds each result path through `_inside(results, ...)` as a second guard.
   Before #443 an `entry` of `../../victim` or an absolute path deleted and
   overwrote a `.json` file outside the pack, with no error on the suite.
+
+# Unified COBOL<->Python runtime broker (2026-12-03)
+
+`runtime/broker.py` provides a zero-dependency, cross-platform line-framed IPC
+bridge over piped stdin/stdout (`__LUCILLE_REQ__|<seq>|<cat>|<key>|k=v...` ->
+`__LUCILLE_RES__|<seq>|<status>|k=v...`, percent-escaping `%`, `|`, `=`, CR, LF).
+`RouterBrokerHandler` routes by `(category, key)` or `category` (returning `ERR`
+for unhandled requests), `RecordingBrokerHandler` captures every request/response
+as `RecordedEvent` JSON (`write_json` / `load_recording`), and `ReplayBrokerHandler`
+replays recorded events per `(category, key)`. `run_brokered_process` runs a child
+binary with a stderr reader thread and `kill_tree` timeout guard, forwarding
+non-broker stdout lines verbatim; `native_toolchain.run_binary(..., broker_handler=)`
+delegates to it when a handler is supplied.
+
+# Compiled-binary cache (2026-12-03)
+
+`runtime/binary_cache.py` caches host-native compiled binaries under
+`_state.binaries_cache_dir()` (`<state>/cache/binaries`, override via
+`LUCILLE_MOCK_BINARY_CACHE_DIR`, disable via `LUCILLE_MOCK_NO_CACHE=1`).
+`native_toolchain.compile_source` hashes `(schema version, platform, cobc version,
+compile flags, primary source bytes, extra source names + bytes)` via
+`compute_cache_key`, returns `CompileResult(..., cached=True)` on `lookup_binary`
+hit, and atomically populates the slot with LRU eviction (`DEFAULT_MAX_ENTRIES = 64`)
+on miss. Caching is skipped automatically for `coverage=True` (gcov `.gcno` sidecars)
+and `debug=True` (DWARF sandbox paths). `lu mock clean --cache` (or `--all`) clears
+cached slots via `clear_binary_cache`.
+
+# Stateful boundary emulators (2026-12-03)
+
+* **SQLite DB2 (`runtime/db2_sqlite.py`)**: `Db2SqliteEngine` loads DB2 DDL via
+  `lucille.defs.api.parse_ddl` into an isolated stdlib `sqlite3` database
+  (`PRAGMA foreign_keys = ON`), registers DB2 scalar/clock UDFs (`VALUE`,
+  `DIGITS`, `STRIP`, `LOCATE`, `UCASE`, `LCASE`, `LEFT`, `RIGHT`, `CHAR`,
+  `CURRENT DATE/TIME/TIMESTAMP` honoring `LUCILLE_MOCK_CURRENT_DATE`), seeds
+  rows from dicts/CSV/JSON, and translates the DB2 SQL core with authentic
+  `SQLCODE` (`0`, `100`, `-803`, `-811`, `-530`, `-532`, `-407`, `-501`, `-502`,
+  `-504`), `SQLERRD(3)`, null indicators, and `WITH HOLD` cursor / `COMMIT` /
+  `ROLLBACK` semantics. `validate_db2_sql` fails closed on untranslatable DB2
+  constructs. `Db2SqliteBrokerHandler` connects it to `runtime/broker.py`.
+* **Stateful CICS (`runtime/cics_session.py`)**: `CicsSession` loads CSD
+  (`parse_csd`) and BMS (`parse_bms`) definitions, models `COMMAREA`,
+  `CHANNEL`/`CONTAINER`, `TSQ`/`TDQ`, `ASSIGN`, `ASKTIME`/`FORMATTIME`, BMS
+  `SEND MAP`/`RECEIVE MAP` (24x80 grids + symbolic `<FIELD>I`/`<FIELD>L`),
+  `XCTL`/`LINK`/`RETURN TRANSID`/`ABEND`/`SYNCPOINT`, and optional VSAM file
+  control. `CicsBrokerHandler` plugs into the broker and `CicsChainRunner`
+  steps scripted multi-turn user scenarios across chained CICS programs while
+  recording `RecordedEvent` traces.
+* **VSAM KSDS & duplicate-key AIX (`runtime/vsam_store.py`)**: `VsamStore`
+  provides SQLite-backed KSDS and unique/non-unique AIX storage (`stage_from_file`,
+  `unload_to_file`, `open`/`close`/`write`/`read_key`/`start`/`read_next`/
+  `read_previous`/`rewrite`/`delete`) with authentic two-character `FILE STATUS`
+  codes including `"02"` (duplicate alternate key) and `"22"` (duplicate primary
+  or unique AIX key), exposed to the broker via `VsamBrokerHandler`.
+
+# Shop compiler dialect parity (`runtime/dialect.py`) (2026-12-03)
+
+`DialectConfig` validates `[mock.dialect]` (`trunc`, `collating`, `signs`,
+`codepage`, `arith`), emits matching GnuCOBOL flags (`-fbinary-truncate` /
+`-fno-binary-truncate`, `-febcdic-table=default`, `-fsign=EBCDIC`,
+`-farithmetic-osvs` / `-fno-arithmetic-osvs`) wired into
+`native_toolchain.py` (`_compile_flags` / `compile_source`, folded into the
+binary cache key), and reports which `dialect_risk` codes are genuinely
+neutralized while keeping `UNNEUTRALIZABLE_RISK_CODES` active.
+

@@ -191,6 +191,10 @@ class JobOptions:
     #: Pre-built PROGRAM-ID -> source path index (avoids re-scanning
     #: large source trees once per job in run_application).
     source_index: dict[str, Path] | None = None
+    #: Explicit onboarding escape hatch (`--allow-degraded`): copy input
+    #: through on unsupported SORT/IEBGENER control cards while downgrading
+    #: `trust_verdict` to `"degraded"` and naming every degraded step.
+    allow_degraded: bool = False
 
 
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
@@ -279,6 +283,8 @@ class JobRun:
         self.generated_inputs: list[str] = []
         #: Dataset names already reported as unusable as a file name.
         self._bad_names: set[str] = set()
+        #: Utility steps that ran as degraded copy-through under `--allow-degraded`.
+        self.degraded_steps: list[dict[str, str]] = []
         #: Dataset -> whether its records are newline-framed, when the step
         #: that last wrote it knew (absent: tell from the data).
         self.layouts: dict[str, bool] = {}
@@ -511,7 +517,18 @@ class JobRun:
         report["verdict"] = _verdict(
             steps, report["datasets"], self.gaps, self.options.record
         )
+        self._finalize_trust(report)
         return report
+
+    def _finalize_trust(self, report: dict[str, Any]) -> None:
+        if self.degraded_steps:
+            report["degraded_steps"] = list(self.degraded_steps)
+            report["trust_verdict"] = "degraded"
+            return
+        verdict = report["verdict"]
+        report["trust_verdict"] = (
+            "verified" if verdict in ("passed", "recorded") else verdict
+        )
 
     # -- steps -------------------------------------------------------------
 
@@ -762,7 +779,7 @@ class JobRun:
             try:
                 result = self._run_utility(name, program, step, bindings)
             except UtilityGap as exc:
-                return StepResult(name, program, "utility", "gap", detail=str(exc))
+                return self._handle_utility_gap(name, program, step, bindings, str(exc))
             except SortTerminated as exc:
                 # Nothing is written to SORTOUT; later steps see RC 16.
                 self._reset_recreated_datasets(step)
@@ -792,6 +809,61 @@ class JobRun:
         if result.status != "gap":
             self._apply_dispositions(step, result.status == "ran")
         return result
+
+    def _handle_utility_gap(
+        self,
+        name: str,
+        program: str,
+        step: Any,
+        bindings: dict[str, list[Any]],
+        reason: str,
+    ) -> StepResult:
+        """Fail closed by default; under ``--allow-degraded`` copy input
+        through while downgrading trust verdict and naming the degraded step."""
+        if not self.options.allow_degraded:
+            return StepResult(
+                name,
+                program,
+                "utility",
+                "gap",
+                detail=(
+                    f"{reason} (pass --allow-degraded to copy input through "
+                    "and downgrade the trust verdict)"
+                ),
+            )
+        source_dd = "SYSUT1" if program in COPY_PROGRAMS else "SORTIN"
+        target_dd = "SYSUT2" if program in COPY_PROGRAMS else "SORTOUT"
+        if source_dd not in bindings or target_dd not in bindings:
+            return StepResult(name, program, "utility", "gap", detail=reason)
+        source, why = self._input_file(name, source_dd, bindings[source_dd], False)
+        if source is None:
+            return StepResult(name, program, "utility", "gap", detail=why or reason)
+        data = source.read_bytes()
+        reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
+        self._reset_recreated_datasets(step)
+        written = self._write_output(
+            name,
+            target_dd,
+            bindings[target_dd],
+            data,
+            lrecl=self._sortin_lrecl(bindings[source_dd]),
+        )
+        self._apply_dispositions(step, True)
+        self.degraded_steps.append({"step": name, "program": program, "reason": reason})
+        self.notes.append(
+            f"DEGRADED STEP {name} ({program}): {reason} -- copied {source_dd} "
+            f"through to {target_dd} under --allow-degraded"
+        )
+        return StepResult(
+            name,
+            program,
+            "utility",
+            "degraded",
+            rc=0,
+            detail=f"degraded copy-through (--allow-degraded): {reason}",
+            reads=reads,
+            writes=[written] if written else [],
+        )
 
     def _write_output(
         self,

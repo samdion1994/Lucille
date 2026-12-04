@@ -433,6 +433,8 @@ def map_application(
     input_views: dict[str, str] | None = None,
     reimport: set[str] | None = None,
     view_retry: set[str] | None = None,
+    scheduler: Path | None = None,
+    scheduler_format: str = "auto",
 ) -> AppMap:
     """Map the application under `root` (see the module docstring).
     `command` is the lu mock CLI, run in-process to generate each
@@ -598,14 +600,13 @@ def map_application(
         reimport=reimport,
         view_retry=view_retry,
     )
-    if order:
-        wanted = [name.upper() for name in order]
-        unknown = [name for name in wanted if name not in jobs]
-        if unknown:
-            raise ValueError(
-                f"--order names jobs that are not here: {', '.join(unknown)}"
-            )
-        app.order = wanted
+    _apply_job_order(
+        app,
+        jobs,
+        order=order,
+        scheduler=scheduler,
+        scheduler_format=scheduler_format,
+    )
     for program, steps in sorted(step_programs.items()):
         app.programs.append(
             _program(app, program, index[program], steps, index, command)
@@ -622,6 +623,42 @@ def map_application(
         mask_pii=mask_pii,
     )
     return app
+
+
+def _apply_job_order(
+    app: AppMap,
+    jobs: dict[str, AppJob],
+    *,
+    order: list[str] | None,
+    scheduler: Path | None,
+    scheduler_format: str,
+) -> None:
+    """Apply explicit ``--order`` or imported scheduler order to *app*."""
+    if order:
+        wanted = [name.upper() for name in order]
+        unknown = [name for name in wanted if name not in jobs]
+        if unknown:
+            raise ValueError(
+                f"--order names jobs that are not here: {', '.join(unknown)}"
+            )
+        app.order = wanted
+        return
+    if scheduler is None:
+        return
+    from lucille.mock.jobstream.schedulers import import_scheduler_order
+
+    graph = import_scheduler_order(
+        scheduler,
+        fmt=scheduler_format,
+        known_jobs=[j.name for j in app.jobs],
+    )
+    app.order = list(graph.order)
+    app.notes.append(
+        f"imported job order from {scheduler.name} ({graph.format}; "
+        f"{len(graph.edges)} dependencies)"
+    )
+    for warning in graph.warnings:
+        app.notes.append(f"scheduler: {warning}")
 
 
 def _stubs(
@@ -1819,6 +1856,7 @@ def run_application(
     only: list[str] | None = None,
     progress: Callable[[str], None] | None = None,
     trace_dir: Path | None = None,
+    allow_degraded: bool = False,
 ) -> dict[str, Any]:
     """Run every job of `app` in order through one catalog; the app report.
     With `trace_dir`, each COBOL step's trace and coverage go in
@@ -1903,6 +1941,7 @@ def run_application(
                 mocks=mocks,
                 probes=probes,
                 trace_dir=_job_trace(trace_dir, run_name),
+                allow_degraded=allow_degraded,
             )
             job_report = run_job_stream(options)
             for dataset in job_report.get("generated_inputs", []):
@@ -1932,6 +1971,7 @@ def run_application(
             ),
             None,
         )
+        _note_degraded_jobs(report)
         _note_execution_path(report, trace_dir)
         return report
     finally:
@@ -1950,6 +1990,17 @@ def _work_folder(work_dir: Path | None) -> Path:
 
 def _job_trace(trace_dir: Path | None, run_name: str) -> Path | None:
     return None if trace_dir is None else trace_dir / run_name
+
+
+def _note_degraded_jobs(report: dict[str, Any]) -> None:
+    degraded = [
+        {"job": j.get("name"), "steps": j.get("degraded_steps", [])}
+        for j in report.get("jobs", [])
+        if j.get("degraded_steps")
+    ]
+    if degraded:
+        report["trust_verdict"] = "degraded"
+        report["degraded_jobs"] = degraded
 
 
 def _note_execution_path(report: dict[str, Any], trace_dir: Path | None) -> None:

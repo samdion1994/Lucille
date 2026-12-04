@@ -36,6 +36,7 @@ from lucille.core.config import resolve as resolve
 from lucille.core.paths import is_within_directory
 from lucille.mock.project.ai_mode import CONFIG_KEY as _AI_MODE_KEY
 from lucille.mock.project.ai_mode import MODES as _AI_MODES
+from lucille.mock.runtime.dialect import DialectConfig
 
 _STRING_LIST_KEY = "copybook_path"
 _INT_KEYS = ("seed",)
@@ -47,6 +48,8 @@ _EXTENSIONS_KEY = "copybook_extensions"
 # CALL names `generate` answers as DL/I calls (USING function, PCB, ...) on
 # top of CBLTDLI/CEETDLI: a site's own wrappers around the DL/I interface.
 _IMS_CALLS_KEY = "ims_call_names"
+_DIALECT_KEY = "dialect"
+_PROFILES_KEY = "profiles"
 # A COBOL text-name: letters, digits, hyphens, and the national characters a
 # PDS member name allows. Never a path, so an alias cannot name a member
 # like `../x`.
@@ -70,8 +73,20 @@ _KNOWN_KEYS = frozenset(
         _ALIASES_KEY,
         _EXTENSIONS_KEY,
         _IMS_CALLS_KEY,
+        _DIALECT_KEY,
+        _PROFILES_KEY,
     }
 )
+
+
+@dataclass(frozen=True)
+class MockProfile:
+    """One named reusable mock profile under ``[mock.profiles.<name>]``."""
+
+    name: str
+    mocks: tuple[str, ...] = ()
+    cut_path: Path | None = None
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +123,10 @@ class MockConfig:
     copybook_extensions: tuple[str, ...] | None = None
     # Upper-cased program names `generate` treats like CBLTDLI/CEETDLI.
     ims_call_names: tuple[str, ...] = field(default_factory=tuple)
+    # Shop compiler parity options from `[mock.dialect]`.
+    dialect: DialectConfig | None = None
+    # Reusable opt-in mock profiles from `[mock.profiles.<name>]`.
+    profiles: dict[str, MockProfile] = field(default_factory=dict)
 
 
 def _expand_home_vars(entry: str) -> str:
@@ -214,6 +233,78 @@ def _normalize_ims_call_names(value: object, source: Path) -> tuple[str, ...]:
     return tuple(name.upper() for name in value)
 
 
+def _normalize_dialect(value: object, source: Path) -> DialectConfig:
+    if not isinstance(value, dict):
+        raise ConfigError(f"lu mock: {source}: '{_DIALECT_KEY}' must be a table")
+    try:
+        return DialectConfig.from_mapping(value)
+    except ValueError as exc:
+        raise ConfigError(f"lu mock: {source}: {exc}") from exc
+
+
+def _normalize_one_profile(name: str, entry: object, source: Path) -> MockProfile:
+    if not isinstance(entry, dict):
+        raise ConfigError(
+            f"lu mock: {source}: '{_PROFILES_KEY}.{name}' must be a table"
+        )
+    allowed = {"mocks", "cut", "description"}
+    unknown = sorted(set(entry) - allowed)
+    if unknown:
+        raise ConfigError(
+            f"lu mock: {source}: '{_PROFILES_KEY}.{name}' has unknown key(s) "
+            f"{', '.join(unknown)}"
+        )
+    raw_mocks = entry.get("mocks", [])
+    if not isinstance(raw_mocks, list) or not all(
+        isinstance(m, str) for m in raw_mocks
+    ):
+        raise ConfigError(
+            f"lu mock: {source}: '{_PROFILES_KEY}.{name}.mocks' must be a list of strings"
+        )
+    cut_path: Path | None = None
+    if "cut" in entry:
+        raw_cut = entry["cut"]
+        if not isinstance(raw_cut, str) or not raw_cut.strip():
+            raise ConfigError(
+                f"lu mock: {source}: '{_PROFILES_KEY}.{name}.cut' must be a file path"
+            )
+        candidate = _expanded(raw_cut)
+        cut_path = candidate if candidate.is_absolute() else source.parent / candidate
+    desc = entry.get("description", "")
+    if not isinstance(desc, str):
+        raise ConfigError(
+            f"lu mock: {source}: '{_PROFILES_KEY}.{name}.description' must be a string"
+        )
+    return MockProfile(
+        name=name,
+        mocks=tuple(raw_mocks),
+        cut_path=cut_path,
+        description=desc,
+    )
+
+
+def _normalize_profiles(value: object, source: Path) -> dict[str, MockProfile]:
+    if not isinstance(value, dict):
+        raise ConfigError(
+            f"lu mock: {source}: '{_PROFILES_KEY}' must be a table of named profiles"
+        )
+    out: dict[str, MockProfile] = {}
+    for name, entry in value.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(
+                f"lu mock: {source}: '{_PROFILES_KEY}' names must be non-empty strings"
+            )
+        out[name.strip()] = _normalize_one_profile(name.strip(), entry, source)
+    return out
+
+
+def _extract_tables(data: dict[str, Any], source: Path, values: dict[str, Any]) -> None:
+    if _DIALECT_KEY in data:
+        values["dialect"] = _normalize_dialect(data[_DIALECT_KEY], source)
+    if _PROFILES_KEY in data:
+        values["profiles"] = _normalize_profiles(data[_PROFILES_KEY], source)
+
+
 def _validated_values(
     data: dict[str, Any],
     source: Path,
@@ -281,6 +372,7 @@ def _validated_values(
         if not source_root.is_absolute():
             source_root = source.parent / source_root
         values["source_root"] = str(source_root)
+    _extract_tables(data, source, values)
     return values
 
 
