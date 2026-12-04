@@ -309,9 +309,31 @@ def test_a_whole_number_in_text_too_long_for_an_integer_is_a_decimal() -> None:
     long_text = "9" * 5000
     assert exact_binary(ADD)(long_text, 1) == math.inf
     assert exact_binary(ADD)("9" * 19, 1) == 1e19
+    # Up to the widest 64-bit integer, text is still an integer.
+    assert exact_binary(DIV)("0000000000000000005", 2) == 2
+    assert exact_binary(ADD)("1234567890123456789", 1) == 1234567890123456790
+    assert exact_binary(SUB)("-9223372036854775808", 0) == -(2**63)
+    assert exact_binary(ADD)("9223372036854775808", 0) == float(2**63)
+    assert exact_binary(DIV)("0" * 5000, 2) == 0
     conn = sqlite3.connect(":memory:")
     register_exact_arithmetic(conn)
     assert conn.execute("SELECT SUM(?)", (long_text,)).fetchone() == (math.inf,)
+    conn.close()
+
+
+def test_text_past_the_range_of_a_float_is_infinity_or_zero() -> None:
+    assert exact_binary(ADD)("1e999999999", 1) == math.inf
+    assert exact_binary(MUL)("1e-999999999", 5) == 0.0
+    conn = sqlite3.connect(":memory:")
+    register_exact_arithmetic(conn)
+    conn.execute("CREATE TABLE T (V)")
+    conn.executemany("INSERT INTO T VALUES (?)", [("1e-999999999",), (1.5,), (2,)])
+    assert conn.execute("SELECT SUM(V), AVG(V) FROM T").fetchone() == (3.5, 3.5 / 3)
+    conn.execute("INSERT INTO T VALUES ('1e999999999')")
+    assert conn.execute("SELECT SUM(V), AVG(V) FROM T").fetchone() == (
+        math.inf,
+        math.inf,
+    )
     conn.close()
 
 
