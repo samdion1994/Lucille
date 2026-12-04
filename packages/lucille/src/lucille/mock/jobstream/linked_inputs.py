@@ -121,10 +121,17 @@ def write_linked_inputs(
 ) -> list[str]:
     """Generate key-linked synthetic files for outside datasets that share
     cross-file key links in the repository scan. Returns the datasets written."""
+    # In any case of the name, as real ingestion and the scenarios look:
+    # `app.acct` is the user's file for APP.ACCT on a case-sensitive disk.
+    present = (
+        {path.name.upper() for path in inputs.iterdir() if path.is_file()}
+        if inputs.is_dir()
+        else set()
+    )
     pending = {
         entry.dataset.upper(): entry
         for entry in app.inputs
-        if entry.generate == "layout" and not (inputs / entry.dataset).is_file()
+        if entry.generate == "layout" and entry.dataset.upper() not in present
     }
     if len(pending) < 2:
         return []
@@ -149,6 +156,16 @@ def write_linked_inputs(
             continue
         contents[inputs / pending[ds].dataset] = _linked_bytes(table, signs=app.signs)
         written.append(ds)
+    missing = sorted(linked - set(written))
+    if missing:
+        # A file whose partner was not built holds keys no file answers:
+        # the set is not published, and the scenarios fill these in.
+        app.notes.append(
+            "key-linked datasets were not generated, since no records could "
+            f"be built for {', '.join(missing)}: {', '.join(sorted(written))} "
+            "would hold keys no file answers"
+        )
+        return []
     # the files agree only as a set: all are written, or none
     publish_together(contents)
     for ds in written:
@@ -185,12 +202,19 @@ def apply_real_subset(
     records using discovered scan key links. *only*: the datasets (upper
     case) this run brought in; no other file of the folder is cut."""
     plan = _scan_plan(app.root)
-    links = list(plan.links) if plan is not None else []
+    if plan is None:
+        # No links known is not "no links": cutting now could drop a record
+        # another file looks up.
+        app.notes.append(
+            f"--subset {limit} was skipped: the repository scan that finds the "
+            "key links between files failed, so no file was cut"
+        )
+        return
+    links = list(plan.links)
     lrecls: dict[str, int] = {}
-    if plan is not None:
-        for layout in plan.layouts:
-            if layout.length > 0:
-                lrecls[layout.dataset.upper()] = layout.length
+    for layout in plan.layouts:
+        if layout.length > 0:
+            lrecls[layout.dataset.upper()] = layout.length
     for entry in app.inputs:
         if entry.lrecl and entry.dataset.upper() not in lrecls:
             lrecls[entry.dataset.upper()] = entry.lrecl

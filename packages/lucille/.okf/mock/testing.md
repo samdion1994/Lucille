@@ -604,4 +604,8 @@ needing a compiler: `tests/mock/unit/test_real_sql_review.py` (the DB2
 emulator, the broker's limits, the by-name splice), `test_emulators_review.py`
 (CICS, VSAM browse position, IDCAMS paths, scheduler importers) and
 `test_checks_review.py` (mock contracts, profile order, carve, binary cache,
-L4 oracle, linked-record keys, overlay masking).
+L4 oracle, linked-record keys, overlay masking). `test_real_data_review.py` covers
+what `app init` records about the files it writes (digests, sign-only rewrites,
+views), masking again without `--data`, case variants, the all-or-nothing linked
+set, a failed scan under `--subset`, CRLF text and the byte fallback of the field
+diff.

@@ -34,7 +34,7 @@ import re
 import shutil
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -206,6 +206,9 @@ class AppMap:
     #: Datasets written by a job and read by none (the module's results).
     outputs: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: Dataset -> `generate` of the input files this `init` wrote itself
+    #: (not written to app.toml; None when the map was not made by init).
+    written_now: dict[str, str] | None = None
     #: The jobs `run` runs, in order, a job named again running again (a
     #: nightly sequence such as the README's); empty: every job of `jobs`,
     #: in their order.
@@ -596,7 +599,7 @@ def map_application(
         return app
     _inputs_and_outputs(app, jobs, uses, index)
     _member_inputs(app, app_inputs)
-    before = _digests(app_inputs)
+    before = _file_marks(app_inputs)
     real = _real_inputs(
         app,
         app_inputs,
@@ -632,48 +635,89 @@ def map_application(
         probes=probes,
         mask_pii=mask_pii,
     )
+    # What this run wrote, before `_stamp_inputs` restores the origin of the
+    # files it only kept: the report counts these, not the kept ones.
+    app.written_now = {
+        entry.dataset: entry.generate
+        for entry in app.inputs
+        if entry.generate != "layout"
+    }
     _stamp_inputs(
-        app, app_inputs, before, kept or {}, set(real.ingested) if mask_pii else set()
+        app,
+        app_inputs,
+        before,
+        kept or {},
+        set(real.ingested) if mask_pii else set(),
+        ingested=set(real.ingested),
+        resigned=real.resigned,
     )
     return app
 
 
 def file_digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """SHA-256 of the file, read in pieces: an input can be larger than
+    memory."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-def _digests(folder: Path) -> dict[str, str]:
-    """Dataset (the file's name in capitals) -> digest, for *folder*'s files."""
+def _file_marks(folder: Path) -> dict[str, tuple[int, int]]:
+    """Dataset (the file's name in capitals) -> (size, modification time)
+    of *folder*'s files: enough to tell afterwards which ones this run
+    touched, without reading any of them."""
     if not folder.is_dir():
         return {}
-    return {p.name.upper(): file_digest(p) for p in folder.iterdir() if p.is_file()}
+    marks: dict[str, tuple[int, int]] = {}
+    for path in folder.iterdir():
+        if path.is_file():
+            info = path.stat()
+            marks[path.name.upper()] = (info.st_size, info.st_mtime_ns)
+    return marks
 
 
 def _stamp_inputs(
     app: AppMap,
     inputs: Path,
-    before: dict[str, str],
+    before: dict[str, tuple[int, int]],
     kept: dict[str, tuple[str, bool, str]],
     masked: set[str],
+    *,
+    ingested: Collection[str] = (),
+    resigned: Collection[str] = (),
 ) -> None:
     """Record on each `[[input]]` the digest of the file this init wrote
     for it (`AppInput.sha256`): a file that is new or changed since
-    *before*, taken when init started. A file left as it was keeps the
-    record of the app.toml being replaced (*kept*: dataset -> (digest,
-    masked, generate)) while it still has that digest, `generate` included,
-    so a file brought in from `--data` stays known as one; any other file
-    is the user's and gets none. *masked*: the datasets brought in with `--mask-pii`."""
-    now = _digests(inputs)
+    *before* (`_file_marks`, taken when init started). Only those files
+    are read. A file left as it was keeps the record of the app.toml being
+    replaced (*kept*: dataset -> (digest, masked, generate), verified
+    against the file when that app.toml was read), `generate` included, so
+    a file brought in from `--data` stays known as one; any other file is
+    the user's and gets none. *masked*: the datasets brought in with
+    `--mask-pii`. *resigned*: the kept files whose signs alone this run
+    rewrote (not in *ingested*): the same import in another sign form, so
+    it keeps its origin and whether it was masked, with its new digest."""
+    now = _file_marks(inputs)
     for entry in app.inputs:
         name = entry.dataset.upper()
-        digest = now.get(name)
         entry.sha256, entry.masked = None, False
-        if digest is None:
+        if name not in now:
             continue
-        if before.get(name) != digest:
-            entry.sha256, entry.masked = digest, name in masked
-        elif name in kept and kept[name][0] == digest:
+        sign_only = name in resigned and name not in ingested and name in kept
+        if sign_only:
+            _, entry.masked, entry.generate = kept[name]
+            entry.sha256 = _entry_digest(inputs, entry)
+        elif before.get(name) != now[name]:
+            entry.sha256, entry.masked = _entry_digest(inputs, entry), name in masked
+        elif name in kept:
             entry.sha256, entry.masked, entry.generate = kept[name]
+
+
+def _entry_digest(inputs: Path, entry: AppInput) -> str | None:
+    path = _input_file(inputs, entry.dataset)
+    return file_digest(path) if path is not None else None
 
 
 def _apply_job_order(
@@ -1098,6 +1142,8 @@ class _RealRun:
     native: list[tuple[AppInput, Any, bool | None, str | None]] = field(
         default_factory=list
     )
+    #: Datasets (upper case) whose signs this run rewrote in place.
+    resigned: set[str] = field(default_factory=set)
     #: Dataset -> the key-link spans `--mask-pii` keeps (None: not scanned).
     link_spans: dict[str, list[tuple[int, int]]] | None = None
 
@@ -1134,6 +1180,8 @@ def _after_real_input(
                 run, entry, inputs, "since it could not be written again masked"
             )
         return
+    # Every file of this name was checked to be init's own before the
+    # dataset was brought in again (`_foreign_variants`).
     for other in _input_files(inputs, entry.dataset):
         if other != inputs / entry.dataset:
             other.unlink(missing_ok=True)
@@ -1149,6 +1197,22 @@ def _retire_unmasked(run: _RealRun, entry: AppInput, inputs: Path, why: str) -> 
         f"{entry.dataset}: its earlier unmasked copy in the inputs folder "
         f"was removed, {why}"
     )
+
+
+def _foreign_variants(
+    inputs: Path, dataset: str, kept: dict[str, tuple[str, bool, str]]
+) -> list[Path]:
+    """The files named *dataset* in some case that are not the one init
+    wrote (its recorded digest): on a case-sensitive disk `APP.CUST` and a
+    hand-made `app.cust` can sit side by side, and bringing the dataset in
+    again would replace or remove both. Empty when init's record of the
+    dataset is not known (nothing to tell them apart by)."""
+    record = kept.get(dataset.upper())
+    if record is None:
+        return []
+    return [
+        path for path in _input_files(inputs, dataset) if file_digest(path) != record[0]
+    ]
 
 
 def _kept_native(
@@ -1217,15 +1281,34 @@ def _real_inputs(
     that are unchanged; when this run switches the app to mainframe signs,
     those are rewritten too (`_kept_native`)."""
     run = _RealRun()
-    if not folders:
-        return run
     views_map = {k.upper(): v for k, v in (input_views or {}).items()}
-    again = {name.upper() for name in view_retry or ()}
+    # A recorded view holds whether or not the file is brought in again:
+    # it is how the kept file is read, and the next app.toml keeps it.
+    for entry in app.inputs:
+        entry.view = entry.view or views_map.get(entry.dataset.upper())
     unmasked = {name.upper() for name in reimport or ()} if mask_pii else set()
+    if not folders:
+        _refuse_unmasked_without_data(app, inputs, unmasked)
+        return run
+    again = {name.upper() for name in view_retry or ()}
     again |= unmasked
     for entry in app.inputs:
         existing = _input_file(inputs, entry.dataset)
         if existing is not None and entry.dataset.upper() not in again:
+            continue
+        foreign = _foreign_variants(inputs, entry.dataset, kept or {})
+        if existing is not None and foreign:
+            run.details.append(
+                f"{entry.dataset}: not brought in again, since the inputs "
+                f"folder also holds a file of that name that init did not "
+                f"write ({', '.join(path.name for path in foreign)}); it is "
+                f"left as it is"
+                + (
+                    ", and init's own unmasked copy with it"
+                    if entry.dataset.upper() in unmasked
+                    else ""
+                )
+            )
             continue
         source = find_data_file(folders, entry.dataset)
         if source is None:
@@ -1244,7 +1327,7 @@ def _real_inputs(
             index=index or {},
             mask_pii=mask_pii,
             auto_signs=auto_signs,
-            selected_view=entry.view or views_map.get(entry.dataset.upper()),
+            selected_view=entry.view,
             keep_spans=_kept_spans(app, run, entry.dataset) if mask_pii else [],
         )
         if _collect_real_outcome(
@@ -1260,14 +1343,9 @@ def _real_inputs(
         _after_real_input(
             run, entry, result, record, existing, inputs, mask_pii=mask_pii
         )
-    auto_mainframe = auto_signs and run.detected_mainframe and app.signs != MAINFRAME
-    if auto_mainframe:
-        app.signs = MAINFRAME
-        _signs_to_mainframe(
-            app,
-            inputs,
-            [*run.native, *_kept_native(app, inputs, run, kept or {}, index or {})],
-        )
+    auto_mainframe = _settle_signs(
+        app, inputs, run, kept or {}, index or {}, auto_signs=auto_signs
+    )
     _record_real_notes(
         app, run.done, run.details, run.pii_warnings, run.masked_notes, auto_mainframe
     )
@@ -1280,15 +1358,62 @@ def _real_inputs(
     return run
 
 
+def _settle_signs(
+    app: AppMap,
+    inputs: Path,
+    run: _RealRun,
+    kept: dict[str, tuple[str, bool, str]],
+    index: dict[str, Path],
+    *,
+    auto_signs: bool,
+) -> bool:
+    """Put the files of this run in the app's sign form. True when the run
+    switched the app to mainframe signs: the files an earlier init wrote
+    are then rewritten with the ones brought in now."""
+    if auto_signs and run.detected_mainframe and app.signs != MAINFRAME:
+        app.signs = MAINFRAME
+        run.resigned |= _signs_to_mainframe(
+            app, inputs, [*run.native, *_kept_native(app, inputs, run, kept, index)]
+        )
+        return True
+    if app.signs == MAINFRAME and run.native:
+        # The mode did not change, but a file brought in now came in
+        # GnuCOBOL's form: it is read as mainframe like the rest.
+        run.resigned |= _signs_to_mainframe(app, inputs, run.native)
+    return False
+
+
+def _refuse_unmasked_without_data(
+    app: AppMap, inputs: Path, unmasked: set[str]
+) -> None:
+    """`--mask-pii` with no `--data`: the files an earlier init brought in
+    unmasked cannot be written again masked, and leaving them would make a
+    run that was asked to mask read unmasked records. Stop and say what to
+    pass; nothing is removed."""
+    still = sorted(
+        entry.dataset
+        for entry in app.inputs
+        if entry.dataset.upper() in unmasked
+        and _input_file(inputs, entry.dataset) is not None
+    )
+    if still:
+        raise ValueError(
+            f"--mask-pii: {len(still)} file(s) an earlier init brought in "
+            f"unmasked are still in {inputs} ({', '.join(still)}); repeat the "
+            f"--data folder(s) they came from so they are written again "
+            f"masked, or remove them"
+        )
+
+
 def _signs_to_mainframe(
     app: AppMap,
     inputs: Path,
     native: list[tuple[AppInput, Any, bool | None, str | None]],
-) -> None:
+) -> set[str]:
     """One sign mode holds for the whole module, so once a file switched it
     to `mainframe`, the files copied earlier in GnuCOBOL's form are
     rewritten in the mainframe's, or their negative values would be read
-    wrong."""
+    wrong. Returns the datasets (upper case) rewritten."""
     rewritten = [
         entry.dataset
         for entry, record, line_sequential, view in native
@@ -1305,6 +1430,7 @@ def _signs_to_mainframe(
             'and were rewritten in the mainframe\'s to match signs = "mainframe": '
             + ", ".join(rewritten)
         )
+    return {name.upper() for name in rewritten}
 
 
 def _populate_generated_inputs(

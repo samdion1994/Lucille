@@ -119,6 +119,11 @@ def format_record_diff(
                 continue
             want_val = _format_value(spec, offset, want_slice)
             got_val = _format_value(spec, offset, got_slice)
+            if want_val == got_val:
+                # Different bytes that decode alike (a trailing NUL and a
+                # space): the values would read as equal, so show the bytes.
+                want_val = f"{want_val} (bytes {want_slice!r})"
+                got_val = f"{got_val} (bytes {got_slice!r})"
             diffs.append(f"{label}: expected {want_val}, got {got_val}")
         offset = end
     if not diffs:

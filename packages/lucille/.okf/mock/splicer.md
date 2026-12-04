@@ -1969,6 +1969,8 @@ When a record differs in `compare_file`, `splicer/semantic_diff.py`
 unless `LUCILLE_MOCK_SHOW_PII=1`) decodes up to `MAX_SHOWN_FIELDS` (3) differing fields via
 `lucille.cobol.api.decode_field` (reporting field name, `PIC`, non-`DISPLAY` usage
 such as `COMP-3`/`COMP`, 1-based byte span, and decoded expected vs. actual values,
+adding the bytes of both slices when they decode to the same value, such as a
+trailing NUL against a space,
 padding trimmed `LINE SEQUENTIAL` records and falling back to hex on decode errors
 or to raw byte previews when no layout matches).
 

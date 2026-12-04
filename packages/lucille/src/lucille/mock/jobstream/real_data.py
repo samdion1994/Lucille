@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -290,6 +291,12 @@ def _lines(raw: bytes) -> list[bytes]:
     return [line.rstrip(b"\r") for line in raw[:-1].split(b"\n")]
 
 
+def _lines_fit(raw: bytes, length: int) -> bool:
+    """Whether *raw* is newline-ended lines whose record data, the CR of a
+    CRLF ending left out, is no longer than *length*."""
+    return raw.endswith(b"\n") and all(len(line) <= length for line in _lines(raw))
+
+
 def _decode_for_view(
     raw: bytes, views: Any, selected: Any, dataset: str, pii_map: dict[str, str]
 ) -> tuple[Any | None, bool, RealInputResult | None]:
@@ -466,13 +473,14 @@ def convert_real_input(
     pii_map = {specs[idx].column: cat.value for idx, cat in classified.items()}
     decoded, ebcdic, failure = _decode_for_view(raw, views, selected, dataset, pii_map)
     line_sequential = False
-    if failure is not None and not ebcdic and line_framed(raw, int(selected.length)):
+    if failure is not None and not ebcdic and _lines_fit(raw, int(selected.length)):
         # A text file of newline-ended records: the run hands it to a
         # fixed-length file record by record, so it is kept as it is.
         lines = _lines(raw)
         if not mask_pii:
             return _copy_unchanged(
-                raw,
+                # A CR before the newline is the line ending, not data.
+                b"".join(line + b"\n" for line in lines) if b"\r\n" in raw else raw,
                 inputs,
                 dataset,
                 specs,
@@ -692,34 +700,83 @@ def subset_linked_inputs(
 
 #: Suffix of the files `publish_together` stages beside their targets.
 STAGED_SUFFIX = ".lucille-staged"
+#: Suffix of the file a replaced target is set aside under until the set is in.
+BACKUP_SUFFIX = ".lucille-backup"
+
+
+def _beside(target: Path, suffix: str) -> Path:
+    """A name beside *target* that only this call uses."""
+    return target.with_name(f".{target.name}.{uuid.uuid4().hex}{suffix}")
+
+
+def _set_aside(target: Path, backup: Path) -> None:
+    """Keep *target*'s bytes under *backup*: a second name for the same
+    file where the disk allows it, so the target is never missing, else a
+    rename."""
+    try:
+        os.link(target, backup)
+    except OSError:
+        os.replace(target, backup)
+
+
+def _put_back(moved: list[tuple[Path, Path | None]]) -> list[str]:
+    """Undo the moves of `publish_together`, newest first, by renaming each
+    backup over its target (a target that was new is removed). Never a
+    fresh write: a rename leaves a file whole or untouched. Returns what
+    could not be put back, naming the backup that still holds the old
+    bytes."""
+    failed: list[str] = []
+    for target, backup in reversed(moved):
+        try:
+            if backup is None:
+                target.unlink(missing_ok=True)
+            else:
+                os.replace(backup, target)
+        except OSError as exc:
+            kept = f"; its earlier contents are in {backup}" if backup else ""
+            failed.append(f"{target} could not be put back ({exc}){kept}")
+    return failed
 
 
 def publish_together(contents: Mapping[Path, bytes]) -> None:
     """Write files that only make sense as a set (a subset, key-linked
     inputs): every one is staged beside its target first, so a full disk or
-    a refused write changes nothing, then each is moved into place. If a
-    move fails, the ones already made are put back as they were and the
+    a refused write changes nothing, then each is moved into place, the
+    file it replaces set aside under a backup name. If a move fails, the
+    ones already made are undone by renaming the backups back and the
     error is raised: the set is all new or all old, short of the process
-    being killed between two moves."""
-    staged: list[tuple[Path, Path, bytes | None]] = []
-    done: list[tuple[Path, bytes | None]] = []
+    being killed between two moves. A target that could not be put back is
+    named on the error with the backup that holds its bytes, and that
+    backup is kept."""
+    temps: list[Path] = []
+    staged: list[tuple[Path, Path]] = []
+    moved: list[tuple[Path, Path | None]] = []
+    keep: set[Path] = set()
     try:
         for target, data in contents.items():
             target.parent.mkdir(parents=True, exist_ok=True)
-            temp = target.with_name(f".{target.name}{STAGED_SUFFIX}")
-            temp.write_bytes(data)
-            earlier = target.read_bytes() if target.is_file() else None
-            staged.append((target, temp, earlier))
-        for target, temp, earlier in staged:
+            temp = _beside(target, STAGED_SUFFIX)
+            # Listed before it is written: a write that fails part-way
+            # still leaves a file to clean up.
+            temps.append(temp)
+            with open(temp, "xb") as handle:
+                handle.write(data)
+            staged.append((target, temp))
+        for target, temp in staged:
+            backup: Path | None = None
+            if target.is_file():
+                backup = _beside(target, BACKUP_SUFFIX)
+                temps.append(backup)
+                _set_aside(target, backup)
+            moved.append((target, backup))
             os.replace(temp, target)
-            done.append((target, earlier))
-    except OSError:
-        for target, earlier in done:
-            if earlier is None:
-                target.unlink(missing_ok=True)
-            else:
-                target.write_bytes(earlier)
+    except OSError as exc:
+        failed = _put_back(moved)
+        for line in failed:
+            exc.add_note(line)
+        keep = {backup for _, backup in moved if backup is not None and failed}
         raise
     finally:
-        for _, temp, _ in staged:
-            temp.unlink(missing_ok=True)
+        for temp in temps:
+            if temp not in keep:
+                temp.unlink(missing_ok=True)

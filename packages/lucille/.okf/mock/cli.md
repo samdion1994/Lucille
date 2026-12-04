@@ -2649,7 +2649,8 @@ does not keep its PII (a file the user put there is in no app.toml as `"file"` a
 is never rewritten). The reader's `RECORD KEY` span (`resolve_reader_record`,
 `real_files.key_range`) is kept out of the mask, so a masked file still matches the
 files that look it up. An ASCII file of newline-ended records that does not decode
-as fixed-length records (`utilities.line_framed`) is a text file: copied as it is
+as fixed-length records (`utilities.line_framed`) is a text file: copied as it is (CRLF line ends as LF; the CR does not count toward the line's
+width, `real_data._lines_fit`)
 without `--mask-pii` (as before layouts were used; the run hands it to a
 fixed-length file record by record), decoded line by line and written back as lines
 with it.
@@ -2672,7 +2673,20 @@ while the file has that digest. A file changed since or put there by hand is nam
 stderr and neither rewritten nor removed; one left as it was keeps its record and its
 `generate = "file"`. Under `--mask-pii` an unmasked copy init made whose source is no
 longer in `--data` is removed with a note, a refusal removes every file of that name
-in any case, and a `--data` file that is the inputs file itself is skipped. `view_retry` is the datasets with a
+in any case, and a `--data` file that is the inputs file itself is skipped. With no
+`--data` at all, `--mask-pii` stops (`app._refuse_unmasked_without_data`, a
+`ValueError` naming the datasets and asking for `--data`) while an unmasked import
+init made remains, before anything is written. When a file of the dataset's name in
+another case is in the folder and is not init's (`app._foreign_variants`), the
+dataset is not brought in again and neither file is touched, with a note. Recorded
+views are put on the mapped entries before any of this (`_real_inputs`), so a view
+survives an init with no `--data` or a skipped file. `_stamp_inputs` tells the files
+this init wrote by size and modification time (`_file_marks`), hashes only those
+(`file_digest`, in pieces), and keeps the recorded digest of a kept file without
+reading it; a file only rewritten for its signs keeps the `generate` and `masked` of
+its import with the new digest. `AppMap.written_now` (dataset to `generate`) is what
+this init wrote, and `commands/app._report_init` counts from it, not from the
+`generate` restored from the earlier app.toml. `view_retry` is the datasets with a
 `view` that the earlier init generated records for (`linked`, `scenarios`): the real
 file replaces them, where otherwise an existing file stops the import.
 Without a COBOL reader layout, `convert_real_input` falls back to CP037 text
@@ -2688,7 +2702,8 @@ when that one used the same inputs folder (`_replaced_inputs`), since the files 
 there were written in that form. When a later init switches a native app to
 `mainframe`, the files an earlier init wrote and that are unchanged (`kept`) are
 rewritten too (`app._kept_native`); a file init did not write is left and named in a
-note. `--subset N` (`real_data.subset_linked_inputs`,
+note. A file brought in in GnuCOBOL's form while the app already is `mainframe` is
+normalized as well, mode change or not. `--subset N` (`real_data.subset_linked_inputs`,
 `linked_inputs.apply_real_subset`) cuts every file a link looks up (and every file no
 link touches) to `N` records and keeps of a file that looks others up only the records
 every one of its targets still holds, each link checked until nothing more goes; only
@@ -2696,14 +2711,20 @@ the datasets this run brought in are cut. A file already in the folder is read b
 never changed, and the records it looks up, and those these look up in turn down
 every chain of links, are kept beyond `N` and through the checks (`real_data._pinned`). The files that shrink, and the key-linked files
 `write_linked_inputs` generates, are written as a set (`real_data.publish_together`:
-each staged beside its target, then moved into place, the moves undone if one
-fails). A text file is cut by whole lines (the framing each
+each staged beside its target under a name of its own, registered for cleanup before
+it is written; the file being replaced is set aside by hard link (`_set_aside`),
+and if a move fails the ones made are undone by renaming those back (`_put_back`),
+never by writing the old bytes again; a backup that cannot be put back is kept as
+`*.lucille-backup` and named in the error). A failed scan is not "no links":
+`apply_real_subset` then cuts nothing and adds a note. A text file is cut by whole lines (the framing each
 file was brought in with is passed on). When outside
 datasets remain unpopulated and share cross-file keys in the scan (`linked_inputs.write_linked_inputs`
 via `lucille.scan.api.build_testdata(charset=Charset.ASCII)`), `app init` writes
 key-linked synthetic inputs (`generate = "linked"`) before falling back to per-program
 scenarios. Only a link with both ends still to generate counts: against a dataset that
-has its file already, generated keys would not be the keys it holds. The scan runs
+has its file already (in any case of its name), generated keys would not be the keys
+it holds. The set is all or nothing: when no records could be built for one of its
+datasets, none is written or marked `linked`, and a note names the one missing. The scan runs
 in a scratch database, closed before its folder is removed (Windows). During `job` / `app run`, `jobstream/diagnostics.py` (`clock_filter_notes`)
 flags RC=0 COBOL or `SORT` steps that read non-empty input and write 0 bytes while
 referencing `CURRENT-DATE` / `ACCEPT FROM DATE` or date `INCLUDE`/`OMIT` cards when
