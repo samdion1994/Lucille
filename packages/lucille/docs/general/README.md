@@ -13,7 +13,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | [`lu config migrate`](commands.md#lucille-config-migrate) | Converts old per-language config files (`cobol.yml`, ...) to one `lucille.toml`. `--dry-run` prints the result. |
 | [`lu defs`](commands.md#lucille-defs) | Reads CICS CSD and BMS, DB2 DDL and IMS DBD/PSB/ACBGEN definition files and prints them as JSON; `--link` cross-checks IMS PSBs, DBDs and ACBGEN statements. |
 | [`lu ask`](commands.md#lucille-ask) | Answers a plain-English question about a code folder by picking and running the right analyzer. |
-| [`lu scan`](commands.md#lucille-scan) | Records every connection in a checkout (calls, copybooks, job steps, datasets, tables, transactions) in a SQLite database that `entry-points`, `call-tree` and `floorplan` read. `--incremental` reparses only what changed. |
+| [`lu scan`](commands.md#lucille-scan) | Records every connection in a checkout (calls, copybooks, job steps, datasets, tables, transactions) in a structured [SQLite database](scan-database.md) that `entry-points`, `call-tree` and `floorplan` read. `--incremental` reparses only what changed. |
 | [`lu floorplan`](commands.md#lucille-floorplan) | Draws an interactive map of a checkout (`build`), serves it on 127.0.0.1 with an Ask bar that answers questions through the Claude Code or GitHub Copilot CLI (`serve`). |
 | [`lu entry-points`](commands.md#lucille-entry-points) | Lists the batch jobs and online transactions (CSD transactions, CICS programs, IMS message programs, MQ listeners) a `lu scan` database records. |
 | [`lu call-tree`](commands.md#lucille-call-tree) | Maps every program, copybook, dataset, table and file a job or transaction reaches, from a `lu scan` database. |

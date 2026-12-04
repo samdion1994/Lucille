@@ -78,7 +78,7 @@ See [Getting started](packages/lucille/docs/getting-started.md) for the command 
 
 ### Your own wrapper programs
 
-Many shops never `CALL 'CBLTDLI'` directly: every program calls a home-grown front end instead, so the source no longer says which IMS segments it touches. Name those programs in `lucille.toml` and Lucille reads a call to one like the real DL/I call, in the scan database, the map and the AI answers:
+Many shops never `CALL 'CBLTDLI'` directly: every program calls a home-grown front end instead, so the source no longer says which IMS segments it touches. Name those programs in `lucille.toml` and Lucille reads a call to one like the real DL/I call, in the [scan database](packages/lucille/docs/general/scan-database.md), the map and the AI answers:
 
 ```toml
 [wrappers.DBIO]          # CALL 'DBIO' USING function, pcb, io-area, ssa...
@@ -109,7 +109,7 @@ Each page has every command with a short example, a sample input and its real ou
 | PL/I | parse, list dependencies | [docs/pl1](packages/lucille/docs/pl1/README.md) |
 | Assembler (HLASM) | parse, list dependencies | [docs/asm](packages/lucille/docs/asm/README.md) |
 | COBOL unit tests | write and run tests with mocked calls, files and SQL | [docs/mock](packages/lucille/docs/mock/README.md) |
-| A whole checkout | `scan` (connections into SQLite), `floorplan` (an interactive map), `entry-points`, `call-tree`, `metrics` (risk, blast radius, size, tests), `docs` (a Markdown page per program and job) | [docs/general](packages/lucille/docs/general/README.md) |
+| A whole checkout | `scan` (structured [SQLite database](packages/lucille/docs/general/scan-database.md) of files, connections, flows, metrics, and COBOL analysis), `floorplan` (an interactive map), `entry-points`, `call-tree`, `metrics` (risk, blast radius, size, tests), `docs` (a Markdown page per program and job) | [docs/general](packages/lucille/docs/general/README.md) |
 | Utilities | `init`, `config`, `defs`, `ask`, `mcp` | [docs/general](packages/lucille/docs/general/README.md) |
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).

@@ -251,7 +251,7 @@ entry points: 12 (batch_job 6, cics_program 2, ims_transaction 1, mq_listener 1,
 database: oraclemix.db
 ```
 
-`--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count.
+`--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count. See [Scan SQLite database](scan-database.md) for the full schema (tables, views, and example SQL queries).
 
 ## `lu floorplan`
 
