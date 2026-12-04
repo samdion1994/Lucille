@@ -1966,3 +1966,12 @@ When a record differs in `compare_file`, `splicer/semantic_diff.py`
 such as `COMP-3`/`COMP`, 1-based byte span, and decoded expected vs. actual values,
 padding trimmed `LINE SEQUENTIAL` records and falling back to hex on decode errors
 or to raw byte previews when no layout matches).
+
+Both callers take the specs from `real_files.diff_specs(index, file, length)`: the
+record's fields only when the FD has one 01 record with one view at fixed offsets
+(no `REDEFINES` overlay, no `OCCURS ... DEPENDING ON`) that fills the record length;
+otherwise empty, and the difference is shown as bytes. A job step's file is planned
+on its largest record (`plan_real_files`), which is not used for naming fields.
+`JobRun.field_specs[dataset]` is dropped whenever the dataset is written
+(`_write_output`), recreated or deleted, and set again by a COBOL step after its
+write: a SORT with `OUTREC` over a COBOL step's output leaves no layout behind.

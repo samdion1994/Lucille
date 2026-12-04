@@ -9,6 +9,7 @@ referentially when ``--subset N`` is given.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import tempfile
@@ -42,7 +43,11 @@ def resolve_reader_record(
     source: Path, ddname: str, copybook_paths: list[Path]
 ) -> tuple[Any | None, tuple[int, int] | None]:
     """Return ``(record_01, key_span)`` for the FD assigned to *ddname* in
-    *source*, or ``(None, None)`` when it cannot be resolved unambiguously."""
+    *source*, or ``(None, None)`` when it cannot be resolved unambiguously.
+    ``key_span`` is the (offset, length) of the file's ``RECORD KEY`` in
+    that record, None for a file with no key: ``--mask-pii`` leaves those
+    bytes as they are, so a masked file still matches the files that look
+    its records up."""
     from lucille.cobol import parse_cobol
 
     try:
@@ -61,7 +66,15 @@ def resolve_reader_record(
     records = list(index.records_for_file(fd))
     if len(records) != 1:
         return None, None
-    return records[0], None
+    return records[0], _primary_key_span(index, fd)
+
+
+def _primary_key_span(index: Any, fd: str) -> tuple[int, int] | None:
+    from lucille.mock.splicer.real_files import key_range
+
+    facts = index.file_facts(fd)
+    name = getattr(facts, "record_key", None) if facts is not None else None
+    return key_range(index, fd, str(name)) if name else None
 
 
 def _scan_plan(root: Path) -> scan_api.TestdataPlan | None:
@@ -71,29 +84,36 @@ def _scan_plan(root: Path) -> scan_api.TestdataPlan | None:
         db_path = Path(tmp) / "scan.db"
         try:
             scan_api.scan_repository(root, db_path, store_results=True)
-            with sqlite3.connect(db_path) as con:
+            # Closed before the folder goes: Windows cannot delete an
+            # open database, and `with connect()` only ends a transaction.
+            with contextlib.closing(sqlite3.connect(db_path)) as con:
                 return scan_api.load_testdata_plan(con, root)
         except Exception:  # noqa: BLE001 - scan failure degrades gracefully to scenarios
             logger.debug("scan_plan failed for %s", root, exc_info=True)
             return None
 
 
-def _linked_datasets(plan: scan_api.TestdataPlan) -> set[str]:
+def _linked_datasets(plan: scan_api.TestdataPlan, pending: set[str]) -> set[str]:
+    """The datasets of the links with both ends in *pending*. A link to a
+    dataset that already has its file (real data, a file the user wrote)
+    is left out: generated keys would not be the keys that file holds, so
+    the dataset keeps its per-program scenario records instead."""
     names: set[str] = set()
     for link in plan.links:
-        names.add(link.source.dataset.upper())
-        names.add(link.target.dataset.upper())
+        ends = {link.source.dataset.upper(), link.target.dataset.upper()}
+        if ends <= pending:
+            names |= ends
     return names
 
 
 def _write_linked_table(
-    table: scan_api.TestdataTable, inputs: Path, *, signs: str
+    table: scan_api.TestdataTable, inputs: Path, dataset: str, *, signs: str
 ) -> bytes:
     raw = table.raw
     if signs == MAINFRAME:
         raw = to_mainframe(raw, list(table.data.fields), line_sequential=False)
     inputs.mkdir(parents=True, exist_ok=True)
-    (inputs / table.layout.dataset.upper()).write_bytes(raw)
+    (inputs / dataset).write_bytes(raw)
     return raw
 
 
@@ -115,7 +135,7 @@ def write_linked_inputs(
     plan = _scan_plan(app.root)
     if plan is None or not plan.links:
         return []
-    linked = _linked_datasets(plan) & set(pending)
+    linked = _linked_datasets(plan, set(pending))
     if len(linked) < 2:
         return []
     result = scan_api.build_testdata(
@@ -130,7 +150,7 @@ def write_linked_inputs(
         ds = table.layout.dataset.upper()
         if ds not in linked or not table.raw:
             continue
-        _write_linked_table(table, inputs, signs=app.signs)
+        _write_linked_table(table, inputs, pending[ds].dataset, signs=app.signs)
         pending[ds].generate = LINKED
         written.append(ds)
     if written:
@@ -141,9 +161,12 @@ def write_linked_inputs(
     return sorted(written)
 
 
-def apply_real_subset(app: Any, inputs: Path, limit: int) -> None:
+def apply_real_subset(
+    app: Any, inputs: Path, limit: int, only: set[str] | None = None
+) -> None:
     """Referentially subset real files in *inputs* to at most *limit* anchor
-    records using discovered scan key links."""
+    records using discovered scan key links. *only*: the datasets (upper
+    case) this run brought in; no other file of the folder is cut."""
     plan = _scan_plan(app.root)
     links = list(plan.links) if plan is not None else []
     lrecls: dict[str, int] = {}
@@ -154,7 +177,7 @@ def apply_real_subset(app: Any, inputs: Path, limit: int) -> None:
     for entry in app.inputs:
         if entry.lrecl and entry.dataset.upper() not in lrecls:
             lrecls[entry.dataset.upper()] = entry.lrecl
-    changed = subset_linked_inputs(inputs, links, lrecls, limit)
+    changed = subset_linked_inputs(inputs, links, lrecls, limit, only=only)
     if changed:
         summary = ", ".join(
             f"{ds} ({old}->{new})" for ds, (old, new) in sorted(changed.items())

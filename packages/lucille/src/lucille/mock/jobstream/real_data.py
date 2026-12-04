@@ -12,7 +12,10 @@ decimal, ``COMP``/``BINARY`` integers, and signed zoned decimal) through
 :class:`lucille.cobol.api.RecordDecoder`, flags or masks PII fields via
 :mod:`lucille.cobol.api`, and re-encodes them for GnuCOBOL. It fails honest
 on decode errors, trailing bytes, or ambiguous ``REDEFINES`` layouts (requiring
-an explicit ``view`` selector on the dataset's ``[[input]]`` entry).
+an explicit ``view`` selector on the dataset's ``[[input]]`` entry, read again
+by ``app init --force``). An ASCII text file of newline-ended records is kept
+as it is (the run hands it to a fixed-length file record by record), and its
+lines are decoded one by one when ``--mask-pii`` has fields to redact.
 
 When no record layout is available (for example, a utility-only JCL step),
 :func:`copy_real_input` falls back to byte-for-byte CP037 text conversion and
@@ -35,6 +38,7 @@ from lucille.mock.jobstream.signs import (
     detect_mainframe_signs,
     to_mainframe,
 )
+from lucille.mock.jobstream.utilities import line_framed
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +69,10 @@ class RealInputResult:
     masked_fields: dict[str, str] = field(default_factory=dict)
     detected_mainframe_signs: bool = False
     records_written: int = 0
+    #: The file was written as it was read, in GnuCOBOL's sign form or with
+    #: no signed field: `normalize_signs` can rewrite it for `mainframe`.
+    native_signs: bool = False
+    line_sequential: bool = False
 
     @property
     def refused(self) -> bool:
@@ -129,7 +137,8 @@ def _select_view(
         names = ", ".join(v.name for v in available)
         return None, (
             f"{dataset}: record has multiple REDEFINES views ({names}); "
-            f'set view = "<NAME>" on its [[input]] entry in app.toml'
+            f'set view = "<NAME>" on its [[input]] entry in app.toml and run '
+            "app init --force with the same --data again"
         )
     wanted = view_name.upper()
     for candidate in available:
@@ -219,12 +228,20 @@ def _reencode_records(
     rows: list[list[str]],
     *,
     signs: str,
+    line_sequential: bool = False,
 ) -> bytes:
     opts = cobol_api.EncodingOptions(charset=cobol_api.Charset.ASCII)
-    raw = b"".join(cobol_api.encode_record(specs, row, opts) for row in rows)
+    records = [cobol_api.encode_record(specs, row, opts) for row in rows]
     if signs == MAINFRAME:
-        return to_mainframe(raw, specs, line_sequential=False)
-    return raw
+        records = [to_mainframe(rec, specs, line_sequential=False) for rec in records]
+    if line_sequential:
+        return b"".join(rec + b"\n" for rec in records)
+    return b"".join(records)
+
+
+def _lines(raw: bytes) -> list[bytes]:
+    """The records of newline-framed *raw*, without their line ends."""
+    return [line.rstrip(b"\r") for line in raw[:-1].split(b"\n")]
 
 
 def _decode_for_view(
@@ -268,6 +285,7 @@ def _write_converted_layout(
     signs: str,
     key_span: tuple[int, int] | None,
     pii_map: dict[str, str],
+    line_sequential: bool = False,
 ) -> RealInputResult:
     specs = [pf.spec for pf in placed]
     rows = [[fld.value for fld in rec.fields] for rec in decoded.records]
@@ -275,7 +293,9 @@ def _write_converted_layout(
     if mask_pii:
         skip = _protected_indices(placed, key_span)
         rows, masked_map = cobol_api.mask_rows(specs, rows, skip_indices=skip)
-    encoded = _reencode_records(specs, rows, signs=signs)
+    encoded = _reencode_records(
+        specs, rows, signs=signs, line_sequential=line_sequential
+    )
     inputs.mkdir(parents=True, exist_ok=True)
     (inputs / dataset).write_bytes(encoded)
     return RealInputResult(
@@ -284,7 +304,54 @@ def _write_converted_layout(
         masked_fields=masked_map,
         detected_mainframe_signs=ebcdic,
         records_written=len(rows),
+        line_sequential=line_sequential,
     )
+
+
+def _copy_unchanged(
+    raw: bytes,
+    inputs: Path,
+    dataset: str,
+    specs: list[Any],
+    *,
+    records: int,
+    line_sequential: bool,
+    pii_map: dict[str, str],
+) -> RealInputResult:
+    mainframe_signs = detect_mainframe_signs(
+        raw, specs, line_sequential=line_sequential
+    )
+    inputs.mkdir(parents=True, exist_ok=True)
+    (inputs / dataset).write_bytes(raw)
+    return RealInputResult(
+        COPIED,
+        pii_fields=pii_map,
+        detected_mainframe_signs=mainframe_signs,
+        records_written=records,
+        native_signs=not mainframe_signs,
+        line_sequential=line_sequential,
+    )
+
+
+def normalize_signs(path: Path, record: Any, line_sequential: bool) -> bool:
+    """Rewrite the signed DISPLAY fields of the file at *path* (copied as it
+    was, in GnuCOBOL's form) in the mainframe's form, through *record*'s
+    layout. Whether the file changed."""
+    try:
+        views = cobol_api.build_record_views(
+            record, cobol_api.DataGeneratorOptions().for_record_image()
+        )
+    except cobol_api.CopybookLayoutError:
+        return False
+    if len(views.views) != 1:
+        return False
+    specs = [placed.spec for placed in views.views[0].fields]
+    data = path.read_bytes()
+    rewritten = to_mainframe(data, specs, line_sequential=line_sequential)
+    if rewritten == data:
+        return False
+    path.write_bytes(rewritten)
+    return True
 
 
 def convert_real_input(
@@ -322,18 +389,38 @@ def convert_real_input(
     classified = cobol_api.classify_view_fields(selected, views)
     pii_map = {specs[idx].column: cat.value for idx, cat in classified.items()}
     decoded, ebcdic, failure = _decode_for_view(raw, views, selected, dataset, pii_map)
+    line_sequential = False
+    if failure is not None and not ebcdic and line_framed(raw, int(selected.length)):
+        # A text file of newline-ended records: the run hands it to a
+        # fixed-length file record by record, so it is kept as it is.
+        lines = _lines(raw)
+        if not mask_pii:
+            return _copy_unchanged(
+                raw,
+                inputs,
+                dataset,
+                specs,
+                records=len(lines),
+                line_sequential=True,
+                pii_map=pii_map,
+            )
+        padded = b"".join(line.ljust(int(selected.length)) for line in lines)
+        decoded, ebcdic, failure = _decode_for_view(
+            padded, views, selected, dataset, pii_map
+        )
+        line_sequential = True
     if failure is not None:
         return failure
     assert decoded is not None
     if not ebcdic and not mask_pii:
-        mainframe_signs = detect_mainframe_signs(raw, specs, line_sequential=False)
-        inputs.mkdir(parents=True, exist_ok=True)
-        (inputs / dataset).write_bytes(raw)
-        return RealInputResult(
-            COPIED,
-            pii_fields=pii_map,
-            detected_mainframe_signs=mainframe_signs,
-            records_written=len(decoded.records),
+        return _copy_unchanged(
+            raw,
+            inputs,
+            dataset,
+            specs,
+            records=len(decoded.records),
+            line_sequential=False,
+            pii_map=pii_map,
         )
     effective_signs = MAINFRAME if (auto_signs and ebcdic) else signs
     return _write_converted_layout(
@@ -346,6 +433,7 @@ def convert_real_input(
         signs=effective_signs,
         key_span=key_span,
         pii_map=pii_map,
+        line_sequential=line_sequential,
     )
 
 
@@ -355,33 +443,20 @@ def _slice_fixed(data: bytes, lrecl: int) -> list[bytes]:
     return [data[i : i + lrecl] for i in range(0, len(data), lrecl)]
 
 
-def _apply_link_step(
-    records_by_ds: dict[str, list[bytes]],
-    links: Sequence[Any],
-    seeded: set[str],
-) -> bool:
+def _keep_matching(records_by_ds: dict[str, list[bytes]], links: Sequence[Any]) -> bool:
+    """Drop every record of a link's source whose key bytes no record of
+    its target holds. Whether a record went."""
     changed = False
     for link in links:
-        src_ds, tgt_ds = link.source.dataset, link.target.dataset
+        src_ds, tgt_ds = link.source.dataset.upper(), link.target.dataset.upper()
         if src_ds not in records_by_ds or tgt_ds not in records_by_ds:
             continue
         s_off, s_len = link.source.offset, link.source.length
         t_off, t_len = link.target.offset, link.target.length
-        if tgt_ds in seeded and src_ds not in seeded:
-            allowed = {r[t_off : t_off + t_len] for r in records_by_ds[tgt_ds]}
-            kept = [
-                r for r in records_by_ds[src_ds] if r[s_off : s_off + s_len] in allowed
-            ]
+        held = {r[t_off : t_off + t_len] for r in records_by_ds[tgt_ds]}
+        kept = [r for r in records_by_ds[src_ds] if r[s_off : s_off + s_len] in held]
+        if len(kept) != len(records_by_ds[src_ds]):
             records_by_ds[src_ds] = kept
-            seeded.add(src_ds)
-            changed = True
-        elif src_ds in seeded and tgt_ds not in seeded:
-            allowed = {r[s_off : s_off + s_len] for r in records_by_ds[src_ds]}
-            kept = [
-                r for r in records_by_ds[tgt_ds] if r[t_off : t_off + t_len] in allowed
-            ]
-            records_by_ds[tgt_ds] = kept
-            seeded.add(tgt_ds)
             changed = True
     return changed
 
@@ -391,41 +466,51 @@ def subset_linked_inputs(
     links: Sequence[Any],
     lrecls: dict[str, int],
     limit: int,
+    only: set[str] | None = None,
 ) -> dict[str, tuple[int, int]]:
-    """Keep at most *limit* anchor records and only referentially matching
-    records across linked datasets in *inputs*. Returns ``{dataset: (before,
-    after)}`` for datasets that shrank."""
+    """Keep at most *limit* records of every file a link looks up (its
+    target) and of every file no link touches, and of a file that looks
+    others up only the records whose keys every one of its targets still
+    holds: each link is checked until nothing more goes, so no record is
+    left pointing at one that was cut. *only*: the datasets (upper case)
+    to touch, the files this run brought in; a file the user put in the
+    inputs folder is never cut. Returns ``{dataset: (before, after)}`` for
+    datasets that shrank."""
     if limit <= 0 or not inputs.is_dir():
         return {}
+    files = {path.name.upper(): path for path in inputs.iterdir() if path.is_file()}
     records_by_ds: dict[str, list[bytes]] = {}
     before: dict[str, int] = {}
     for dataset, lrecl in sorted(lrecls.items()):
-        path = inputs / dataset
-        if not path.is_file():
+        name = dataset.upper()
+        if name not in files or (only is not None and name not in only):
             continue
-        recs = _slice_fixed(path.read_bytes(), lrecl)
+        recs = _slice_fixed(files[name].read_bytes(), lrecl)
         if recs:
-            records_by_ds[dataset] = recs
-            before[dataset] = len(recs)
+            records_by_ds[name] = recs
+            before[name] = len(recs)
     if not records_by_ds:
         return {}
-    targets = {
-        link.target.dataset
+    sources = {
+        link.source.dataset.upper()
         for link in links
-        if link.target.dataset in records_by_ds and link.source.dataset in records_by_ds
+        if link.target.dataset.upper() in records_by_ds
+        and link.source.dataset.upper() in records_by_ds
     }
-    seeded: set[str] = set()
-    for anchor in sorted(targets):
-        records_by_ds[anchor] = records_by_ds[anchor][:limit]
-        seeded.add(anchor)
-    while _apply_link_step(records_by_ds, links, seeded):
+    targets = {
+        link.target.dataset.upper()
+        for link in links
+        if link.target.dataset.upper() in records_by_ds
+        and link.source.dataset.upper() in records_by_ds
+    }
+    for dataset in records_by_ds:
+        if dataset in targets or dataset not in sources:
+            records_by_ds[dataset] = records_by_ds[dataset][:limit]
+    while _keep_matching(records_by_ds, links):
         pass
-    for dataset, recs in records_by_ds.items():
-        if dataset not in seeded and len(recs) > limit:
-            records_by_ds[dataset] = recs[:limit]
     changed: dict[str, tuple[int, int]] = {}
     for dataset, recs in records_by_ds.items():
         if len(recs) != before[dataset]:
-            (inputs / dataset).write_bytes(b"".join(recs))
+            files[dataset].write_bytes(b"".join(recs))
             changed[dataset] = (before[dataset], len(recs))
     return changed

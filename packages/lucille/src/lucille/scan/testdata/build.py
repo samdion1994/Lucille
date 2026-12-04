@@ -319,7 +319,8 @@ def build(
         tables[layout.dataset] = table
     link(tables, plan.links, seed, result, rows)
     if mask_pii:
-        _mask_tables(tables, plan.links, result)
+        # Only a link that was applied keeps its field from the mask.
+        _mask_tables(tables, result.links, result)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

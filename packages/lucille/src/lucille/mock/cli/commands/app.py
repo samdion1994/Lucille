@@ -48,7 +48,7 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
         if name.strip()
     ]
     try:
-        app = _map(args, root, order)
+        app = _map(args, root, order, *_replaced_inputs(output))
     except ValueError as exc:
         print(f"lu mock app init: {exc}", file=sys.stderr)
         return USAGE
@@ -58,7 +58,39 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
     return _report_init(app, output, args.inputs)
 
 
-def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
+def _replaced_inputs(output: Path) -> tuple[dict[str, str], set[str]]:
+    """What the app.toml that `--force` replaces says of its inputs: (the
+    `view` set on each `[[input]]`, the datasets brought in from `--data`).
+    The views are how a refused REDEFINES record is settled, so they carry
+    over; the datasets are those `--mask-pii` converts again."""
+    from lucille.mock.jobstream.app import load_app_toml
+    from lucille.mock.jobstream.real_data import FROM_FILE
+
+    if not output.is_file():
+        return {}, set()
+    try:
+        old = load_app_toml(output)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # tomllib's decode error is a ValueError; the others are a hand-edited
+        # file with an entry missing a name or of the wrong shape.
+        print(
+            f"lu mock app init: {output} is replaced without reading its "
+            f"[[input]] views ({exc})",
+            file=sys.stderr,
+        )
+        return {}, set()
+    views = {entry.dataset: entry.view for entry in old.inputs if entry.view}
+    imported = {e.dataset for e in old.inputs if e.generate == FROM_FILE}
+    return views, imported
+
+
+def _map(
+    args: argparse.Namespace,
+    root: Path,
+    order: list[str],
+    input_views: dict[str, str] | None = None,
+    reimport: set[str] | None = None,
+) -> Any:
     from lucille.mock.jobstream.app import map_application
 
     return map_application(
@@ -79,6 +111,8 @@ def _map(args: argparse.Namespace, root: Path, order: list[str]) -> Any:
         data=_paths(args.data, root),
         mask_pii=bool(getattr(args, "mask_pii", False)),
         subset=getattr(args, "subset", None),
+        input_views=input_views,
+        reimport=reimport,
     )
 
 
@@ -515,7 +549,8 @@ def register_app(
         help=(
             "Redact detected non-key PII fields (SSN, card numbers, emails, "
             "DOB, names, ...) when ingesting --data files or generating "
-            "key-linked inputs"
+            "key-linked inputs. With --force, the files an earlier init "
+            "brought in from --data are converted again, masked"
         ),
     )
     init.add_argument(

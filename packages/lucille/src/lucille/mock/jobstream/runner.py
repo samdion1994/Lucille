@@ -692,6 +692,7 @@ class JobRun:
         self.deleted.discard(key)
         self.lrecls.pop(key, None)
         self.layouts.pop(key, None)
+        self.field_specs.pop(key, None)
         self.vsam.pop(key, None)
         if record_length:
             self.lrecls[key] = record_length
@@ -718,6 +719,7 @@ class JobRun:
                     self.deleted.discard(key)
                     self.lrecls.pop(key, None)
                     self.layouts.pop(key, None)
+                    self.field_specs.pop(key, None)
 
     def _clear_unwritten_new_temps(self, step: Any, written: set[str]) -> None:
         for dd in step.dd_statements:
@@ -735,6 +737,7 @@ class JobRun:
                 self.deleted.discard(key)
                 self.lrecls.pop(key, None)
                 self.layouts.pop(key, None)
+                self.field_specs.pop(key, None)
 
     def _run_step(self, name: str, step: Any) -> StepResult:
         program = launched_program(step)
@@ -829,6 +832,9 @@ class JobRun:
         path.write_bytes(data)
         self.deleted.discard(key)
         self.written[key] = None
+        # Whoever writes the dataset sets its layout: a COBOL step names it
+        # again after this call, a utility (a SORT with OUTREC) cannot.
+        self.field_specs.pop(key, None)
         self._record_output_metadata(
             key, status, dd.record_length, lrecl, line_sequential
         )
@@ -844,6 +850,7 @@ class JobRun:
     ) -> None:
         if line_sequential is None:
             self.layouts.pop(key, None)
+            self.field_specs.pop(key, None)
         else:
             self.layouts[key] = line_sequential
         if dd_lrecl:
@@ -879,6 +886,7 @@ class JobRun:
         if source is None:
             raise UtilityGap(why or f"cannot stage DD {source_dd}")
         data = source.read_bytes()
+        read_bytes = len(data)
         out_written: int | None = None
         if program in SORT_PROGRAMS:
             # Control statements in-stream or in a dataset (a control-library
@@ -921,7 +929,7 @@ class JobRun:
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=out_written or self._sortin_lrecl(bindings[source_dd]),
         )
-        self._note_sort_empty(name, program, bindings, source_dd, written, data)
+        self._note_sort_empty(name, program, bindings, read_bytes, written, data)
         return StepResult(
             name,
             program,
@@ -937,21 +945,16 @@ class JobRun:
         name: str,
         program: str,
         bindings: dict[str, list[Any]],
-        source_dd: str,
+        read_bytes: int,
         written: str | None,
         data: bytes,
     ) -> None:
+        """Note a SORT that read `read_bytes` (datasets and `DD *` records
+        alike) and wrote nothing while a date condition filters it."""
         if program not in SORT_PROGRAMS or not written or data:
             return
         from lucille.mock.jobstream.diagnostics import clock_filter_notes
 
-        in_bytes = sum(
-            self.datasets[dataset_key(dd.dataset)].stat().st_size
-            for dd in bindings.get(source_dd) or []
-            if dd.dataset
-            and dataset_key(dd.dataset) in self.datasets
-            and self.datasets[dataset_key(dd.dataset)].is_file()
-        )
         try:
             sort_lines = self._control_lines(name, bindings)
         except Exception:  # noqa: BLE001 - diagnostic-only check must not fail step
@@ -961,7 +964,7 @@ class JobRun:
             clock_filter_notes(
                 name,
                 program,
-                input_bytes=in_bytes,
+                input_bytes=read_bytes,
                 empty_outputs=[written],
                 sort_lines=sort_lines,
             )
@@ -1384,11 +1387,13 @@ class JobRun:
         programs it CALLs that run for real) are the step's too: AWS
         CardDemo's CBSTM03A reads its four VSAM files through CBSTM03B."""
         from lucille.cobol import parse_cobol
+        from lucille.cobol.api import ProgramLayoutIndex
         from lucille.mock.analysis.dependencies import ddname_of_assign, select_assigns
         from lucille.mock.analysis.mock_surface import analyze
         from lucille.mock.dsl.real_file_suite import plan_real_files
+        from lucille.mock.splicer.real_files import diff_specs
 
-        planned: list[tuple[Any, dict[str, Any]]] = []
+        planned: list[tuple[Any, dict[str, Any], Any]] = []
         seen: set[str] = set()
         for index, path in enumerate([source, *(reals or [])]):
             text = read_source(path)
@@ -1400,15 +1405,16 @@ class JobRun:
                 continue
             plans, _ = plan_real_files(ast, analyze(ast), keyed=True)
             assigns = select_assigns(ast)
+            layouts = ProgramLayoutIndex.build(ast)
             for plan in plans:
                 # Two programs declaring one file name cannot both be
                 # real: a USE REAL FILE names a file, not a program's.
                 if plan.file in seen:
                     continue
                 seen.add(plan.file)
-                planned.append((plan, assigns))
+                planned.append((plan, assigns, layouts))
         files: list[StepFile] = []
-        for plan, assigns in planned:
+        for plan, assigns, layouts in planned:
             ddname = ddname_of_assign(assigns.get(plan.file))
             if ddname is None or ddname not in bindings:
                 self.notes.append(
@@ -1427,7 +1433,10 @@ class JobRun:
                 line_sequential=plan.line_sequential,
                 record_length=_record_length(plan),
                 keyed=plan.keyed,
-                specs=tuple(plan.specs),
+                # A file with several 01 records or a REDEFINES is planned on
+                # its largest record; a difference is named by field only
+                # where the record has one layout.
+                specs=diff_specs(layouts, plan.file, _record_length(plan)),
             )
             problem = self._stage_step_file(name, program, plan, spec)
             if problem is not None:

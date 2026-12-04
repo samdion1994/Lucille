@@ -482,3 +482,404 @@ def test_clock_filter_notes_fires_only_when_unset_and_clock_referenced(
     )
     assert len(sort_notes) == 1
     assert "date INCLUDE/OMIT" in sort_notes[0]
+
+
+# -- 6. Review fixes: text files, key masking, sign mix, subsetting, diffs ----
+
+
+_COPYBOOK_TEXT = """\
+       01  TXT-REC.
+           05  TXT-ID             PIC X(4).
+           05  TXT-NAME           PIC X(6).
+           05  TXT-AMT            PIC S9(3).
+"""
+
+
+def test_convert_real_input_keeps_a_text_file_of_lines_as_it_is(tmp_path: Path):
+    """A newline-framed ASCII file (CardDemo's DALYTRAN.PS) was copied before
+    layouts were used, and must not be refused as "trailing bytes" now."""
+    record = _parse_record(_COPYBOOK_TEXT)
+    raw = b"A001ALICE 012\nA002BOB\nA003CAROL 00K\n"
+    src = tmp_path / "APP.TXT"
+    src.write_bytes(raw)
+    inputs = tmp_path / "inputs"
+
+    res = convert_real_input(src, inputs, "APP.TXT", record=record)
+
+    assert res.outcome == COPIED
+    assert (inputs / "APP.TXT").read_bytes() == raw
+    assert res.records_written == 3
+    assert res.line_sequential is True
+    # 00K is -2 in the mainframe's form: seen line by line, not at byte 13.
+    assert res.detected_mainframe_signs is True
+
+
+def test_convert_real_input_masks_a_text_file_line_by_line(tmp_path: Path):
+    record = _parse_record(
+        """\
+       01  P-REC.
+           05  P-ID               PIC X(4).
+           05  P-SSN              PIC X(11).
+"""
+    )
+    src = tmp_path / "APP.P"
+    src.write_bytes(b"A001123-45-6789\nA002987-65-4321\n")
+    inputs = tmp_path / "inputs"
+
+    res = convert_real_input(src, inputs, "APP.P", record=record, mask_pii=True)
+
+    assert not res.refused
+    assert "P-SSN" in res.masked_fields
+    lines = (inputs / "APP.P").read_bytes().split(b"\n")
+    assert [line[:4] for line in lines[:2]] == [b"A001", b"A002"]
+    assert b"123-45-6789" not in lines[0] and b"987-65-4321" not in lines[1]
+    assert lines[2] == b""
+
+
+_KEYED_PII_COBOL = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. READSSN.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT CUST-FILE ASSIGN TO CUSTDD
+               ORGANIZATION IS INDEXED
+               ACCESS MODE IS RANDOM
+               RECORD KEY IS CUST-SSN.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  CUST-FILE.
+       01  CUST-REC.
+           05  CUST-SSN           PIC X(11).
+           05  CUST-EMAIL         PIC X(20).
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN INPUT CUST-FILE
+           READ CUST-FILE
+           CLOSE CUST-FILE
+           STOP RUN.
+"""
+
+
+def _keyed_pii_app(tmp_path: Path) -> Path:
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "cbl" / "READSSN.cbl").write_text(_KEYED_PII_COBOL)
+    (tmp_path / "jcl" / "SSNJOB.jcl").write_text(
+        "//SSNJOB JOB 1\n//S1 EXEC PGM=READSSN\n//CUSTDD DD DSN=APP.CUST,DISP=SHR\n"
+    )
+    data_dir = tmp_path.parent / (tmp_path.name + "-data")
+    data_dir.mkdir()
+    (data_dir / "APP.CUST").write_bytes(b"123-45-6789" + b"alice@example.com".ljust(20))
+    return data_dir
+
+
+def test_resolve_reader_record_returns_the_record_key_span(tmp_path: Path):
+    from lucille.mock.jobstream.linked_inputs import resolve_reader_record
+
+    _keyed_pii_app(tmp_path)
+    record, key_span = resolve_reader_record(
+        tmp_path / "cbl" / "READSSN.cbl", "CUSTDD", []
+    )
+    assert record is not None
+    assert key_span == (0, 11)
+
+
+def test_mask_pii_leaves_a_pii_named_record_key_alone(tmp_path: Path):
+    """The key is what other files look the record up by: masking it would
+    leave them pointing at nothing."""
+    data_dir = _keyed_pii_app(tmp_path)
+
+    app = map_application(tmp_path, data=[data_dir], mask_pii=True, linked_inputs=False)
+
+    written = (tmp_path / "app" / "inputs" / "APP.CUST").read_bytes()
+    assert written[:11] == b"123-45-6789"
+    assert b"alice@example.com" not in written
+    assert any("masked PII fields" in n and "CUST-EMAIL" in n for n in app.notes)
+    assert not any("CUST-SSN" in n for n in app.notes if "masked PII" in n)
+
+
+def test_mask_pii_on_a_second_init_masks_what_the_first_copied(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """The PII warning says to run again with --mask-pii: that run must not
+    skip the file because the first run already copied it."""
+    from lucille.mock.cli.main import main
+
+    data_dir = _keyed_pii_app(tmp_path)
+    base = [
+        "app",
+        "init",
+        str(tmp_path),
+        "--data",
+        str(data_dir),
+        "--no-mocks",
+        "--inputs",
+        "inputs",
+    ]
+    assert main(base) == 0
+    copied = tmp_path / "inputs" / "APP.CUST"
+    assert b"alice@example.com" in copied.read_bytes()
+
+    assert main([*base, "--force", "--mask-pii"]) == 0
+    assert b"alice@example.com" not in copied.read_bytes()
+    assert copied.read_bytes()[:11] == b"123-45-6789"
+    capsys.readouterr()
+
+
+def test_mask_pii_never_rewrites_a_file_the_user_put_in_inputs(tmp_path: Path):
+    data_dir = _keyed_pii_app(tmp_path)
+    own = tmp_path / "app" / "inputs" / "APP.CUST"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"000-00-0000" + b"mine@example.com".ljust(20))
+
+    map_application(tmp_path, data=[data_dir], mask_pii=True, linked_inputs=False)
+
+    assert own.read_bytes().startswith(b"000-00-0000mine@example.com")
+
+
+def test_view_set_in_app_toml_is_used_by_init_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """The refusal says to set `view` in app.toml: `init --force` reads it."""
+    from lucille.mock.cli.main import main
+
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    cobol = f"""\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. READMULT.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT M-FILE ASSIGN TO MDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  M-FILE.
+{_COPYBOOK_REDEFINES}\
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN INPUT M-FILE
+           READ M-FILE
+           CLOSE M-FILE
+           STOP RUN.
+"""
+    (tmp_path / "cbl" / "READMULT.cbl").write_text(cobol)
+    (tmp_path / "jcl" / "MJOB.jcl").write_text(
+        "//MJOB JOB 1\n//S1 EXEC PGM=READMULT\n//MDD DD DSN=APP.MULTI,DISP=SHR\n"
+    )
+    data_dir = tmp_path.parent / (tmp_path.name + "-data")
+    data_dir.mkdir()
+    record = _parse_record(_COPYBOOK_REDEFINES)
+    views = cobol_api.build_record_views(
+        record, cobol_api.DataGeneratorOptions().for_record_image()
+    )
+    overlay = views.overlays[0]
+    (data_dir / "APP.MULTI").write_bytes(
+        cobol_api.encode_record(
+            [pf.spec for pf in overlay.fields],
+            ["N", "12.50", ""],
+            cobol_api.EncodingOptions(charset=cobol_api.Charset.EBCDIC),
+        )
+    )
+    base = [
+        "app",
+        "init",
+        str(tmp_path),
+        "--data",
+        str(data_dir),
+        "--no-mocks",
+        "--inputs",
+        "inputs",
+    ]
+    assert main(base) == 0
+    toml = tmp_path / "app.toml"
+    assert not (tmp_path / "inputs" / "APP.MULTI").exists()
+    assert "app init --force" in toml.read_text()
+
+    text = toml.read_text().replace(
+        'dataset = "APP.MULTI"', f'dataset = "APP.MULTI"\nview = "{overlay.name}"'
+    )
+    toml.write_text(text)
+    assert main([*base, "--force"]) == 0
+
+    assert (tmp_path / "inputs" / "APP.MULTI").is_file()
+    entry = next(i for i in load_app_toml(toml).inputs if i.dataset == "APP.MULTI")
+    assert entry.view == overlay.name and entry.generate == "file"
+    capsys.readouterr()
+
+
+def test_auto_mainframe_signs_rewrites_native_files_copied_earlier(tmp_path: Path):
+    """One sign mode holds for the module: a native-signed ASCII file and an
+    EBCDIC file together must not leave the first one's negatives unreadable."""
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    cobol = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. TWOFILE.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT A-FILE ASSIGN TO ADD1.
+           SELECT B-FILE ASSIGN TO BDD1.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  A-FILE.
+       01  A-REC.
+           05  A-ID               PIC X(4).
+           05  A-AMT              PIC S9(3).
+       FD  B-FILE.
+       01  B-REC.
+           05  B-ID               PIC X(4).
+           05  B-AMT              PIC S9(3).
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN INPUT A-FILE B-FILE
+           READ A-FILE
+           READ B-FILE
+           CLOSE A-FILE B-FILE
+           STOP RUN.
+"""
+    (tmp_path / "cbl" / "TWOFILE.cbl").write_text(cobol)
+    (tmp_path / "jcl" / "TJOB.jcl").write_text(
+        "//TJOB JOB 1\n//S1 EXEC PGM=TWOFILE\n"
+        "//ADD1 DD DSN=APP.A,DISP=SHR\n//BDD1 DD DSN=APP.B,DISP=SHR\n"
+    )
+    data_dir = tmp_path.parent / (tmp_path.name + "-data")
+    data_dir.mkdir()
+    # APP.A: ASCII, -12 in GnuCOBOL's form (01r). APP.B: EBCDIC, -34.
+    (data_dir / "APP.A").write_bytes(b"A00101r" + b"A002005")
+    (data_dir / "APP.B").write_bytes("B00103M".encode("cp037"))
+
+    app = map_application(tmp_path, data=[data_dir], linked_inputs=False)
+
+    assert app.signs == MAINFRAME
+    inputs = tmp_path / "app" / "inputs"
+    assert (inputs / "APP.A").read_bytes() == b"A00101K" + b"A00200E"
+    assert (inputs / "APP.B").read_bytes() == b"B00103M"
+    assert any("rewritten in the mainframe's" in n and "APP.A" in n for n in app.notes)
+
+    # --signs native: nothing switches, so nothing is rewritten.
+    kept = map_application(
+        tmp_path,
+        inputs_dir=Path("app/inputs2"),
+        data=[data_dir],
+        signs=NATIVE,
+        linked_inputs=False,
+    )
+    assert kept.signs == NATIVE
+    assert (tmp_path / "app" / "inputs2" / "APP.A").read_bytes().startswith(b"A00101r")
+
+
+class _End:
+    def __init__(self, dataset: str, offset: int, length: int):
+        self.dataset, self.offset, self.length = dataset, offset, length
+
+
+class _Link:
+    def __init__(self, source: _End, target: _End):
+        self.source, self.target = source, target
+
+
+def test_subset_checks_every_parent_of_a_child(tmp_path: Path):
+    """A child of two parents keeps only the records both parents still
+    hold: 11 passes P (1) but not Q (2), 22 passes neither after the cut."""
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "CHILD").write_bytes(b"11" + b"22" + b"12")
+    (inputs / "P").write_bytes(b"1" + b"2")
+    (inputs / "Q").write_bytes(b"2" + b"1")
+    links = [
+        _Link(_End("CHILD", 0, 1), _End("P", 0, 1)),
+        _Link(_End("CHILD", 1, 1), _End("Q", 0, 1)),
+    ]
+
+    changed = subset_linked_inputs(inputs, links, {"CHILD": 2, "P": 1, "Q": 1}, 1)
+
+    assert (inputs / "P").read_bytes() == b"1"
+    assert (inputs / "Q").read_bytes() == b"2"
+    assert (inputs / "CHILD").read_bytes() == b"12"
+    assert changed == {"CHILD": (3, 1), "P": (2, 1), "Q": (2, 1)}
+
+
+def test_subset_follows_a_chain_and_leaves_other_files_alone(tmp_path: Path):
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "GRAND").write_bytes(b"AB")
+    (inputs / "MID").write_bytes(b"aA" + b"bB" + b"cA")
+    (inputs / "LEAF").write_bytes(b"xa" + b"yb" + b"zc")
+    (inputs / "MINE").write_bytes(b"123456")
+    links = [
+        _Link(_End("MID", 1, 1), _End("GRAND", 0, 1)),
+        _Link(_End("LEAF", 1, 1), _End("MID", 0, 1)),
+    ]
+    lrecls = {"GRAND": 1, "MID": 2, "LEAF": 2, "MINE": 1}
+
+    subset_linked_inputs(inputs, links, lrecls, 1, only={"GRAND", "MID", "LEAF"})
+
+    assert (inputs / "GRAND").read_bytes() == b"A"
+    assert (inputs / "MID").read_bytes() == b"aA"
+    assert (inputs / "LEAF").read_bytes() == b"xa"
+    # Not brought in by this run: a file the user wrote is never cut.
+    assert (inputs / "MINE").read_bytes() == b"123456"
+
+
+def test_linked_inputs_are_not_generated_against_a_real_parent(tmp_path: Path):
+    """With the account file real, a generated transaction file would hold
+    account keys the real file does not: it keeps its scenario records."""
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "cbl" / "POSTPROG.cbl").write_text(_ACCT_TRAN_COBOL)
+    (tmp_path / "jcl" / "POSTJOB.jcl").write_text(_ACCT_TRAN_JCL)
+    inputs = tmp_path / "app" / "inputs"
+    inputs.mkdir(parents=True)
+    (inputs / "APP.ACCT").write_bytes(b"REAL01NAME    OPEN000100")
+
+    app = map_application(tmp_path, command=lambda _argv: 0, probes=False, rows=5)
+
+    by_ds = {i.dataset: i for i in app.inputs}
+    assert by_ds["APP.TRAN"].generate != LINKED
+    assert not any("key-linked dataset" in n for n in app.notes)
+    assert (inputs / "APP.ACCT").read_bytes().startswith(b"REAL01")
+
+
+def test_semantic_diff_is_not_used_for_a_record_of_variable_layout():
+    """OCCURS DEPENDING ON: a field's offset depends on the record, so the
+    difference is shown as bytes, not against the longest layout."""
+    from lucille.mock.splicer.real_files import diff_specs
+
+    class _Index:
+        def __init__(self, record):
+            self.record = record
+
+        def records_for_file(self, _file):
+            return [self.record]
+
+    fixed = _parse_record(_COPYBOOK_TEXT)
+    assert len(diff_specs(_Index(fixed), "F", 13)) == 3
+    assert diff_specs(_Index(fixed), "F", 80) == ()
+    variable = _parse_record(
+        """\
+       01  V-REC.
+           05  V-COUNT            PIC 9(2).
+           05  V-ITEM OCCURS 1 TO 5 TIMES DEPENDING ON V-COUNT
+                                  PIC X(3).
+           05  V-TAIL             PIC X(2).
+"""
+    )
+    assert diff_specs(_Index(variable), "F", None) == ()
+    assert diff_specs(_Index(_parse_record(_COPYBOOK_REDEFINES)), "F", None) == ()
+
+
+def test_sort_date_filter_ignores_date_inside_a_text_constant():
+    from lucille.mock.jobstream.diagnostics import _sort_filters_dates
+
+    assert not _sort_filters_dates(["INCLUDE COND=(1,6,CH,EQ,C'UPDATE')"])
+    assert not _sort_filters_dates(
+        [" INCLUDE COND=(1,1,CH,EQ,C'A')", " OUTREC FIELDS=(1,10,C'2024')"]
+    )
+    assert _sort_filters_dates([" INCLUDE COND=(1,8,CH,GE,C'20200101')"])
+    assert _sort_filters_dates([" OMIT COND=(1,8,CH,LT,DATE1-30)"])
+    assert _sort_filters_dates(
+        [" INCLUDE COND=(1,4,CH,EQ,C'SORT',AND,5,8,CH,GE,C'20200101')"]
+    )
