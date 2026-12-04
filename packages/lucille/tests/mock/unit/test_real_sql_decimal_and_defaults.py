@@ -225,3 +225,7 @@ def test_a_whole_float_of_sixteen_digits_reads_back_exact() -> None:
     assert _one(eng, "SELECT D INTO :D FROM T1 WHERE ID = 1") == {
         "D": "1234567890123456"
     }
+    eng.execute_sql("INSERT INTO T1 (ID, D) VALUES (2, 1e23)")
+    assert _one(eng, "SELECT D INTO :D FROM T1 WHERE ID = 2") == {
+        "D": "100000000000000000000000"
+    }

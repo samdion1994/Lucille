@@ -986,8 +986,8 @@ findings.
     refuses more whole digits than the column has (SQLCODE `-406`, SQLSTATE
     `22003`). A value
     read into a host variable loses the same noise and is never in exponent
-    form (`_format_cell`; a whole number is exact and read back digit for
-    digit). Arithmetic inside one statement is still floating
+    form (`_format_cell`; a whole number is read back with the digits
+    it was written with, so 1e23 is 1 and 23 zeros). Arithmetic inside one statement is still floating
     point: `WHERE BAL - :AMT = 0` can miss.
   - A quoted DDL default is emitted as a quoted, escaped literal
     (`DdlColumn.default_is_string`): `'007'` is not 7 and `' '` loads.

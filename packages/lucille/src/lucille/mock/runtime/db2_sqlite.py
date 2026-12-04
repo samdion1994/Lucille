@@ -814,8 +814,9 @@ def _format_cell(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
-        # A whole number is exact as stored: no digit of it is noise.
-        return str(int(value))
+        # A whole number keeps every digit it was written with (the
+        # shortest text that reads back the same): 1e23 is 1 and 23 zeros.
+        return str(int(Decimal(repr(value))))
     if isinstance(value, float) and math.isfinite(value):
         # Without the noise of floating-point arithmetic, and never in
         # exponent form: 110.05500000000001 is 110.055, 1e-05 is 0.00001.
