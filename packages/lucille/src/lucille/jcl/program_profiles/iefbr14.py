@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..dataset_lifecycle import DatasetEvent, _action_from_disp, _parse_disp_tokens
+from ..dataset_lifecycle import DatasetEvent, _action_from_disp
+from ..disposition import parse_disposition
 from .base import ProgramAnalysis, ProgramProfile
 
 if TYPE_CHECKING:
@@ -34,7 +35,7 @@ class IEFBR14Profile(ProgramProfile):
         for dd in step.dd_statements:
             if not dd.dataset_name:
                 continue
-            status, normal, abnormal = _parse_disp_tokens(dd.disposition)
+            status, normal, abnormal = parse_disposition(dd.disposition)
             if not status:
                 continue
             events.append(

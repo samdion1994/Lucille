@@ -482,7 +482,8 @@ def _touch_mode(kind: str, facts: dict[str, Any], opens: set[str]) -> str:
         return "write" if use == "define" else use or "read"
     if kind == CREATES_DATASET or facts.get("written_by"):
         return "write"
-    return "write" if str(facts.get("disp", "")).upper().startswith("MOD") else "read"
+    status = jcl_api.parse_disposition(facts.get("disp")).status
+    return "write" if status == "MOD" else "read"
 
 
 def _program_opens(con: sqlite3.Connection) -> dict[tuple[str, str, str], set[str]]:

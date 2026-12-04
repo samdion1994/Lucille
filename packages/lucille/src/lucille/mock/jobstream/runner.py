@@ -46,7 +46,7 @@ from lucille.cobol.api import (
 from lucille.core.discovery import iter_sources
 from lucille.core.paths import is_within_directory
 from lucille.core.source_io import read_source
-from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS
+from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS, effective_disposition
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
@@ -234,25 +234,7 @@ def catalog_file(folder: Path, key: str) -> Path | None:
 
 def _disposition(dd: Any) -> tuple[str, str, str]:
     """(status, normal, abnormal), DISP's defaults filled in."""
-    raw = dd.disposition
-    if isinstance(raw, list):
-        parts = [str(p).upper() for p in raw]
-    elif raw:
-        parts = [p.strip().upper() for p in str(raw).strip("()").split(",")]
-    else:
-        parts = []
-    status = (parts[0] if parts and parts[0] else "NEW") or "NEW"
-    normal = parts[1] if len(parts) > 1 and parts[1] else ""
-    abnormal = parts[2] if len(parts) > 2 and parts[2] else ""
-    if not normal:
-        # z/OS: DELETE for a NEW dataset, KEEP for an existing one (OLD,
-        # SHR, MOD) -- and KEEP on a `&&` temporary is PASS, so a passed
-        # temporary read with a bare DISP=SHR stays there for later steps.
-        if status == "NEW":
-            normal = "DELETE"
-        else:
-            normal = "PASS" if _is_temporary(dd.dataset) else "KEEP"
-    return status, normal, abnormal or normal
+    return effective_disposition(dd.disposition, temporary=_is_temporary(dd.dataset))
 
 
 class JobRun:

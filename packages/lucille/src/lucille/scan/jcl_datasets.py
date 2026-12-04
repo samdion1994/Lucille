@@ -37,18 +37,11 @@ def symbol_text(value: str) -> str:
     return _SPARE_DELIMITER.sub(r"\1", value) if "&" in value else value
 
 
-def _disp_status(disposition: object) -> tuple[str | None, bool]:
-    """The status subparameter of DISP, and whether DISP was a list."""
-    if isinstance(disposition, list):
-        return (str(disposition[0]).strip().upper() if disposition else ""), True
-    if disposition is None:
-        return None, False
-    return str(disposition).strip().upper(), False
-
-
 def _is_output(disposition: object) -> bool:
-    status, is_list = _disp_status(disposition)
-    return status in ("NEW", "MOD") or (is_list and status == "")
+    status = jcl_api.parse_disposition(disposition).status
+    return status in jcl_api.WRITE_STATUSES or (
+        isinstance(disposition, list) and not status
+    )
 
 
 def _disp_text(disposition: object) -> str | None:

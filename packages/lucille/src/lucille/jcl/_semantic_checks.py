@@ -22,6 +22,7 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+from .disposition import parse_disposition
 from .errors import ErrorType, Severity, ValidationError
 from .model import ConditionalBlock, DDStatement, Job, Step, iter_execution_steps
 from .utils import POSITIONAL_PARAM_PREFIX, jcl_value_text
@@ -537,9 +538,7 @@ def _check_duplicate_outputs(job: Job) -> list[ValidationError]:
 
 
 def _disp_status(dd: DDStatement) -> str:
-    disp = dd.disposition
-    first = disp[0] if isinstance(disp, list) and disp else disp
-    return jcl_value_text(first).strip().upper() if first else "NEW"
+    return parse_disposition(dd.disposition).status or "NEW"
 
 
 def exploded_for_checks(job: Job) -> Job | None:

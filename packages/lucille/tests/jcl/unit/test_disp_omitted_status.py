@@ -8,7 +8,8 @@ way to allocate a dataset was invisible to them.
 import pytest
 
 from lucille.jcl import analyze_dataset_lifecycle, parse_jcl
-from lucille.jcl.dataset_lifecycle import _parse_disp_tokens, validate_dataset_lifecycle
+from lucille.jcl.dataset_lifecycle import validate_dataset_lifecycle
+from lucille.jcl.disposition import parse_disposition as _parse_disp_tokens
 from lucille.jcl.lint import LintConfig, lint_job
 from lucille.jcl.program_profiles import analyze_step
 

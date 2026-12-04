@@ -41,6 +41,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from .backward_refs import counted_dataset_name
+from .disposition import parse_disposition
 from .errors import ErrorType, Severity, ValidationError
 from .model import ConditionalBlock, DDStatement, Job, Step, _dataset_dds
 
@@ -123,37 +124,6 @@ def _names_volume(dd: DDStatement) -> bool:
         if "SER=" in text or "REF=" in text:
             return True
     return False
-
-
-def _parse_disp_tokens(disposition: object) -> tuple[str, str, str]:
-    """Return (status, normal, abnormal) from a raw DISP value.
-
-    Handles string form ``"(NEW,CATLG,DELETE)"``, list form
-    ``["NEW", "CATLG", "DELETE"]``, and bare string ``"SHR"``.
-
-    A coded DISP whose status is omitted (``DISP=(,CATLG,DELETE)``) has
-    status ``NEW``, the JCL default. A DD with no DISP at all returns an empty
-    status so callers can tell "not stated" apart.
-    """
-    if not disposition:
-        return ("", "", "")
-
-    if isinstance(disposition, list):
-        tokens = [str(t).upper().strip() for t in disposition]
-    else:
-        raw = str(disposition).strip()
-        if raw.startswith("(") and raw.endswith(")"):
-            raw = raw[1:-1]
-        tokens = [t.strip().upper() for t in raw.split(",")]
-
-    # Pad to three elements
-    while len(tokens) < 3:
-        tokens.append("")
-
-    if not tokens[0]:
-        tokens[0] = "NEW"
-
-    return (tokens[0], tokens[1], tokens[2])
 
 
 def _action_from_disp(status: str) -> str:
@@ -262,7 +232,7 @@ def _step_events(
             continue
         if dd.name:
             by_dd[f"{step_name}.{dd.name}".upper()] = dsn_key
-        status, normal, abnormal = _parse_disp_tokens(dd.disposition)
+        status, normal, abnormal = parse_disposition(dd.disposition)
         if not status:
             continue
 
