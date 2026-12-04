@@ -621,3 +621,9 @@ each metrics table on a small job, test status from saved results, the
 closure through cycles, a metrics failure, incremental == rebuild, `lu
 metrics` and its errors) and the `scan`, `entry-points`, `call-tree` and
 `metrics` cases in `tests/cli/test_e2e_commands.py`.
+`tests/scan/test_scan_agrees_with_other_readers.py` runs the scan and the two
+readers that parse on their own over `examples/mock` and fails when they
+differ: the `calls` rows against `CodebaseGraphBuilder`'s call edges (a nested
+program is `OUTER/INNER` in the graph and `INNER` in the scan), and each job's
+`executes` rows against `lucille.cobol`'s `JclParser` (a step's `PGM=` plus
+what a launcher step runs).
