@@ -25,7 +25,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, localcontext
+from decimal import ROUND_DOWN, Decimal, InvalidOperation, localcontext
 from typing import Any
 
 #: Significant digits a binary64 number gives back as the decimal that was
@@ -83,11 +83,14 @@ def _text_number(numeral: str) -> int | Decimal | float:
             whole = -int(digits or "0") if numeral[0] == "-" else int(digits or "0")
             if _INT64_MIN <= whole <= _INT64_MAX:
                 return whole
-    number = Decimal(numeral)
-    if abs(number.adjusted()) > _FLOAT_EXPONENT:
+    try:
+        number = Decimal(numeral)
+    except InvalidOperation:  # an exponent past what Decimal itself holds
+        number = None
+    if number is None or abs(number.adjusted()) > _FLOAT_EXPONENT:
         # Infinity, or a zero that stays exact: only what is not finite
         # leaves decimal arithmetic.
-        rounded = float(number)
+        rounded = float(numeral)
         return rounded if math.isinf(rounded) else Decimal(0)
     return number
 

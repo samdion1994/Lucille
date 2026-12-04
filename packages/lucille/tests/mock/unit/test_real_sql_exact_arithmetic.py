@@ -324,6 +324,11 @@ def test_a_whole_number_in_text_too_long_for_an_integer_is_a_decimal() -> None:
 def test_text_past_the_range_of_a_float_is_infinity_or_zero() -> None:
     assert exact_binary(ADD)("1e999999999", 1) == math.inf
     assert exact_binary(MUL)("1e-999999999", 5) == 0.0
+    # Past the exponent Decimal itself can hold.
+    assert exact_binary(ADD)("1e9999999999999999999", 1) == math.inf
+    assert exact_binary(ADD)("-1e9999999999999999999", 1) == -math.inf
+    assert exact_binary(ADD)("1e-9999999999999999999", 1) == 1.0
+    assert exact_binary(ADD)("0e9999999999999999999", 1) == 1.0
     # It is still a decimal, not an integer: 5 / (0 + 2) is 2.5, not 2.
     sum_ = exact_binary(ADD)("1e-401", 2)
     assert (sum_, type(sum_)) == (2.0, float)
