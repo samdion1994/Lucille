@@ -109,3 +109,7 @@ merged and overridden (`_slot`), and a profile file that is not UTF-8 is an
 `INVALID_MOCK_PROFILE` problem. `engine/real_sql.py` also checks the hook steps
 for reachability, refuses a schema the emulator cannot hold
 (`REAL_SQL_DDL_UNSUPPORTED`) and provides `RealSqlCaseRouter`.
+
+`engine/build.py`'s `BuildOptions.count_targets` (2026-12-04) carries the
+mocks whose call counts `run --record-expectations` records to the driver
+(see [splicer](splicer.md), [report](report.md)).

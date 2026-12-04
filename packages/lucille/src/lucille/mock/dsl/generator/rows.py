@@ -26,6 +26,13 @@ from lucille.mock.splicer.reset import _POINTER_USAGES
 logger = logging.getLogger(__name__)
 
 
+#: The longest text literal a generated value is written as. GnuCOBOL
+#: refuses one over 8191 characters ("invalid literal"), so a generated
+#: value for a longer field (a 32,767-byte DFHCOMMAREA) is cut here; the
+#: MOVE fills the rest of the field with spaces.
+MAX_TEXT_LITERAL = 8000
+
+
 def _bundle_rendered_value(
     raw_value: str, field_category: str, decimal_comma: bool = False
 ) -> str:
@@ -44,8 +51,8 @@ def _bundle_rendered_value(
     ):
         # A byte no source character spells (`IF EIBAID = X'F3'`): a hex
         # literal, so the field holds that byte rather than its UTF-8 form.
-        return "X'" + raw_value.encode("latin-1").hex().upper() + "'"
-    escaped = raw_value.replace('"', '""')
+        return "X'" + raw_value[:MAX_TEXT_LITERAL].encode("latin-1").hex().upper() + "'"
+    escaped = raw_value[:MAX_TEXT_LITERAL].replace('"', '""')
     return f'"{escaped}"'
 
 
@@ -120,7 +127,9 @@ def _delimited_value(raw: str, spec: FieldSpec, source: ProgramContext) -> str |
     if any(shape is None for shape in shapes):
         return None
     lengths = [shape[0] for shape in shapes if shape is not None]
-    budget = spec.size - len(delimiter) * (len(targets) - 1)
+    # Within the literal cap, so `_bundle_rendered_value` cuts no delimiter
+    # or later part off the value.
+    budget = min(spec.size, MAX_TEXT_LITERAL) - len(delimiter) * (len(targets) - 1)
     if budget < len(targets):
         return None
     while sum(lengths) > budget:

@@ -860,6 +860,14 @@ class _SuiteRun:
         self.stub_scan = stub_scan
         return None
 
+    def _count_targets(self) -> dict[int, list[tuple[Any, str]]]:
+        """The mocks whose call counts `--record-expectations` records."""
+        if self.stub_scan is None:
+            return {}
+        from lucille.mock.report.record_rewrite import count_targets
+
+        return count_targets(self.stub_scan, self.suite)
+
     def build(self) -> int | None:
         """Splice the instrumented program (and the real-file staging)."""
         args, checked = self.args, self.checked
@@ -875,6 +883,7 @@ class _SuiteRun:
                 trace=args.trace,
                 behaviour=self.behaviour,
                 record_targets=record_targets,
+                count_targets=self._count_targets(),
                 site_markers=_wants_boundary_coverage(args),
             ),
             lines=self.lines,
@@ -1224,6 +1233,7 @@ class _SuiteRun:
         from lucille.mock.report.record_rewrite import (
             build_recording_report,
             demote_reach_checks,
+            recorded_counts,
             rewrite_cut_text,
         )
         from lucille.mock.splicer.reset import index_names
@@ -1251,6 +1261,7 @@ class _SuiteRun:
                 if directive.category is MockCategory.ACCEPT
             },
         )
+        recording.counts = recorded_counts(stub_scan, suite, suite_result)
         # A generated reach check the run failed: the case never reached its
         # arm. Recording makes the suite green, so it becomes a NOTE.
         demoted = demote_reach_checks(
@@ -1282,6 +1293,11 @@ class _SuiteRun:
             )
         for skip in recording.skipped:
             print(f"  skipped {skip.data_name} (line {skip.line}): {skip.reason}")
+        if recording.counts:
+            print(
+                f"lu mock run: --record-expectations: recorded the call count "
+                f"of {len(recording.counts)} mock(s) (VERIFY ... WAS CALLED n TIMES)"
+            )
         if rewritten is not None:
             print(f"lu mock run: rewrote {cut_path}")
 

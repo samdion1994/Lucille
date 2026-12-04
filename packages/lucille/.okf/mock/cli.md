@@ -1015,6 +1015,13 @@ Flags beyond the pipeline inputs:
   and with every other flag above. See [analysis](analysis.md),
   [splicer](splicer.md), [report](report.md), and
   the 2026-08-04 record-expectations design note (removed) for the full design.
+  Since 2026-12-04 it also records call counts: each
+  `*> VERIFY <mock> WAS CALLED <count not exact ...>` comment becomes
+  `VERIFY <mock> WAS CALLED n TIMES` with the count of the run
+  (`_RunFlow._count_targets`, `record_rewrite.count_targets` /
+  `recorded_counts`; one more summary line says how many). For an online
+  program this, with the sent-field stubs of [dsl](dsl.md), is what makes
+  `init` write checks at all.
   Value rendering is PICTURE-aware for plain numeric items (2026-09-27,
   `dsl.pictures.field_pictures` / `numeric_scale`): under
   `-std=mvs` GnuCOBOL DISPLAYs a signed item with a separate sign

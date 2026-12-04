@@ -95,6 +95,19 @@ lu mock run: rewrote NEW.cut
 lu mock init: next, run 'lu mock run RATERTE.cbl --cut NEW.cut'
 ```
 
+### Online (CICS) programs
+
+For a program with `EXEC CICS`, the generated test checks what the screen
+turn hands back: how many times each CICS command ran (`VERIFY CICS "SEND
+MAP" WAS CALLED 1 TIMES`, `VERIFY CICS "XCTL ..." WAS CALLED 0 TIMES`), the
+map fields the program fills, the text of a `SEND TEXT`, the COMMAREA it
+passes on, and the next transaction or program when a data item names it.
+The values are the ones the first run left in the program's storage after
+the turn, labelled `CHARACTERIZATION`: they pin what the program does, not
+what it should do. A map field that still holds LOW-VALUES is skipped with
+the reason. Each test is one program for one turn; following a chain of
+screens (XCTL, RETURN TRANSID) is not part of this.
+
 ## `lu mock generate`
 
 Generates a full test file for a program, with mocks for its calls, files and SQL.

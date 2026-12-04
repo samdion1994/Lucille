@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lucille.mock.splicer.insertion import insert_driver, insert_driver_with_origins
 
@@ -46,6 +46,9 @@ class BuildOptions:
     behaviour: bool = False
     column_offset: int = 0
     record_targets: Mapping[int, list[str]] = field(default_factory=dict)
+    count_targets: Mapping[int, list[tuple[Any, str]]] = field(default_factory=dict)
+    """`run --record-expectations`: case index -> the (category, key) of
+    each mock whose call count the case records, in order."""
     site_markers: bool = False
     """`run --boundary-coverage`: each mocked boundary site of the program
     under test prints a SITE marker the first time a case reaches it."""
@@ -196,6 +199,7 @@ def build_instrumented(
         behaviour=options.behaviour,
         returned=returned_items(result.ast) if options.behaviour else (),
         missing_branches=missing_branch_probes(result.ast, suite, source_lines),
+        count_targets=options.count_targets,
     )
 
     extra_sources: list[tuple[str, list[str]]] = []

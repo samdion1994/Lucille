@@ -676,6 +676,45 @@ this feature can ever touch it again (there's no more `*> STUB EXPECT`
 text left to match). See
 the 2026-08-04 record-expectations design note (removed) for the full design.
 
+**Call-count comments (2026-12-04).** The same scan also finds
+`*> VERIFY <mock> WAS CALLED <count not exact ...>`, the comment `generate`
+writes for a count it cannot know ahead of the run
+(`stub_expectations.COUNT_NOT_EXACT`, `CountStub`, in
+`StubScanResult.counts`). `run --record-expectations` counts the calls the
+case made and writes `VERIFY <mock> WAS CALLED n TIMES` in its place.
+`<mock>` is `MockDirective.describe()` of a mock the case declares; a
+comment naming none (edited by hand, its MOCK deleted), one above the
+case's last PERFORM (a VERIFY above a PERFORM does not parse), in a PROVIDER-templated case or in a case `--case` / `--tag` left
+out stays a comment. Any category, not CICS alone: a generated batch case
+gets the counts of its conditional CALLs and reads the same way.
+
+**What an online program sends (2026-12-04, `dsl/generator/cics_sent.py`).**
+A mocked EXEC CICS command returns nothing a test can read, so a generated
+case for an online program checked nothing. `cics_sent_stub_lines` (called
+by `_scaffold_with_bundle` after the bundle's own expectations) adds, for
+the CICS mocks the case declares: a count comment for every one the bundle
+gave no count (RETURN, XCTL: the commands that end the task), and a
+`*> STUB EXPECT <field> -- sent by CICS "SEND MAP"` for each field a
+command sends. Sent operands: `FROM(x)` of any command (a map, a text, a
+written record), the output area `<MAP>O` of a `SEND MAP('<MAP>')` with no
+FROM, `COMMAREA(x)` of RETURN / XCTL / LINK / START, and their `TRANSID` /
+`PROGRAM` when a data item holds the name. An elementary operand is itself;
+a group gives its elementary items that the PROCEDURE DIVISION names (the
+ones the program can have filled), at most `MAX_FIELDS_PER_GROUP` (40, the
+rest counted in a NOTE). Left out: a name declared more than once (EXPECT
+takes no qualification), a table element (no subscript to give), FILLER and
+level 88. The recorded value is the field after the PERFORM, not at the
+moment of the command. The bundle's own `*> STUB EXPECT CICS "<key>"` line,
+which named no data item and could never be recorded, is no longer written
+when the program context is known (`counts._render_expectation`).
+
+**Long text values.** `rows._bundle_rendered_value` cuts a generated text
+value to `MAX_TEXT_LITERAL` (8,000) characters: GnuCOBOL refuses a literal
+over 8,191, and a value generated for a 32,767-byte DFHCOMMAREA made the
+whole suite fail to compile (CardDemo's COTRTLIC). The MOVE fills the rest
+with spaces. `_delimited_value` sizes an UNSTRING field's parts within the
+same cap, so the cut never removes a delimiter or a later part.
+
 A stub on an item the program fills from the system clock (`dsl.pictures.clock_value_fields`: the target of `ACCEPT x FROM DATE/TIME/DAY/DAY-OF-WEEK` or `MOVE FUNCTION CURRENT-DATE TO x`, direct targets only) is **skipped, with the reason**, unless its case pins the clock with `MOCK ACCEPT x` (#240): today's value recorded as a golden fails on a later run.
 
 # AST Model (`model.py`)

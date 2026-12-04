@@ -2019,3 +2019,12 @@ collected by `orchestrator._Splice` when a directive is `real_sql`), and reads
 `cli/commands/run.py` (`_real_sql_broker`) hands it to the run: before this the
 emitted requests had no handler in `lu mock run`. `mutate`, `debug` and `export`
 still pass none, so a real-SQL site answers `-901` there.
+
+## `count_targets` -- recorded call counts (2026-12-04)
+
+`build_driver(count_targets=...)` (case index -> (category, key) list, from
+`BuildOptions.count_targets`): after a case's VERIFY checks and RECORD
+markers, `_count_record_lines` prints one
+`__LUCILLE__ COUNT <id> <n>: <tally - baseline>` per entry, n being the
+entry's position. `UT-TALLY-EDITED` is declared when there are count
+targets too. See [report](report.md) for the reader.

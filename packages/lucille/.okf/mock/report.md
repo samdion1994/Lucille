@@ -782,3 +782,19 @@ its name under `--mainframe-output` is an error and blocks every confirmation
 (`missing_datasets`). When no output datasets were given, `datasetComparison`
 is `"not performed"` and the level's reason and the summary say the confirmation
 rests on the spool's case results alone.
+
+## COUNT markers and recorded call counts (2026-12-04)
+
+`__LUCILLE__ COUNT <id> <n>: <count>` (`_COUNT_RE`, only from a
+`--record-expectations` run) sets `TestResult.counts[n]`: the calls case
+`<id>` made to the mock its n-th count comment names. It is read by
+`results._case_fact`, with the RC marker. `record_rewrite.count_targets`
+resolves each `CountStub` of the scan to the (category, key) of a mock of
+its case, by `MockDirective.describe()`; `recorded_counts` pairs the same
+resolved list, in the same order, with the counts the run printed, so a
+position means one thing on both sides. A case that crashed prints none
+and keeps its comments. `rewrite_cut_text` writes the VERIFY lines (they
+take the `CHARACTERIZATION` label like recorded EXPECTs) and now rewrites
+when only counts were recorded. `build_recording_report` skips a value
+holding control bytes (`_not_text_reason`: LOW-VALUES of a map the program
+cleared), which a quoted value cannot carry.
