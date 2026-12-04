@@ -188,6 +188,25 @@ def test_a_wide_decimal_column_still_cuts_extra_decimals() -> None:
     ]
 
 
+def test_a_wide_amount_one_step_under_a_cent_reads_as_the_cent() -> None:
+    """At a trillion, binary64 steps by about 0.00012: the literal
+    1000000000000.0599 and the result of 1000000000000.07 - 0.01 are the
+    same stored number, so no rule can cut one and keep the other. The
+    computed amount wins: both are 1000000000000.06."""
+    assert 1000000000000.07 - 0.01 == 1000000000000.0599
+    eng = Db2SqliteEngine()
+    eng.load_ddl("CREATE TABLE W (ID INTEGER NOT NULL PRIMARY KEY, BAL DECIMAL(15,2));")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (1, 1000000000000.07)")
+    eng.execute_sql("UPDATE W SET BAL = BAL - 0.01 WHERE ID = 1")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (2, 1000000000000.0599)")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (3, -1000000000000.0599)")
+    assert [r["BAL"] for r in eng.dump_table("W")] == [
+        1000000000000.06,
+        1000000000000.06,
+        -1000000000000.06,
+    ]
+
+
 def test_the_smallest_integer_is_refused_not_an_engine_error(
     engine: Db2SqliteEngine,
 ) -> None:

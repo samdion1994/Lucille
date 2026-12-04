@@ -978,7 +978,9 @@ findings.
     starts for a column of that precision, so 0.29 - 0.28 is 0.01 (a column
     of 14 or 15 digits has no spare digit, so the value's own size decides:
     1000000000000.059 is cut to 1000000000000.05, and a difference of two
-    large amounts may be off by one unit), then
+    large amounts may be off by one unit; the literal 1000000000000.0599
+    is the same stored number as 1000000000000.07 - 0.01 and is kept as
+    1000000000000.06), then
     decimals past the scale are cut as Db2 does; the trigger names its row by
     the first of `rowid` / `_rowid_` / `oid` no column hides), and a CHECK
     refuses more whole digits than the column has (SQLCODE `-406`, SQLSTATE
