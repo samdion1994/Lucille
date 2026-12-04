@@ -470,6 +470,7 @@ class ProgramFixtureGenerator:
             layouts=layouts,
             coverage=coverage,
             unresolved=unresolved,
+            expected_fields=self._expected_fields(index, [scenario]),
         )
 
     def generate_with_scenarios(
@@ -667,6 +668,7 @@ class ProgramFixtureGenerator:
             layouts=layouts,
             coverage=coverage,
             unresolved=unresolved,
+            expected_fields=self._expected_fields(index, scenarios),
             scenario_coverage=scenario_plan.coverage.to_dict(),
         )
 
@@ -1311,6 +1313,26 @@ class ProgramFixtureGenerator:
             )
             for qualified_name, value in fold_result.known.items()
         ]
+
+    @staticmethod
+    def _expected_fields(
+        index: ProgramLayoutIndex, scenarios: list[Scenario]
+    ) -> list[FieldSpec]:
+        """The field each `field_equals` expectation names, once. One whose
+        bare name the program declares twice is left out: an emitter that
+        cannot qualify a name (the .cut `EXPECT`) must not check the wrong
+        field."""
+        found: dict[str, FieldSpec] = {}
+        for scenario in scenarios:
+            for expectation in scenario.expectations:
+                if expectation.kind != "field_equals":
+                    continue
+                base = expectation.ref.partition("(")[0].strip()
+                resolved = index.resolve(base)
+                if resolved is None or index.resolve(resolved.spec.name) is None:
+                    continue
+                found.setdefault(resolved.spec.qualified_name, resolved.spec)
+        return list(found.values())
 
     # -- the program's own USING parameters (entry_parameters=True) ---------
 

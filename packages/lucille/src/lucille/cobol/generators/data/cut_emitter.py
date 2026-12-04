@@ -227,10 +227,14 @@ def _render_mock(fixture: BoundaryFixture, ambiguous: set[str]) -> list[str]:
         lines.extend(
             _row_moves(fixture.layout, fixture.sequence[0], "        ", ambiguous)
         )
-    if fixture.status:
-        lines.extend(_status_moves(category, fixture.status, "        "))
-    elif fixture.terminal and not fixture.sequence:
+    pinned = _non_default_status_pairs(category, fixture.status)
+    if fixture.terminal and not fixture.sequence and not pinned:
+        # No rows: the first call already meets the end (file status 10,
+        # SQLCODE 100). `status` is what a call that returns a row sets;
+        # one a scenario pinned to a failure (status 30) still wins.
         lines.extend(_status_moves(category, fixture.terminal, "        "))
+    elif fixture.status:
+        lines.extend(_status_moves(category, fixture.status, "        "))
     lines.append("    END-MOCK")
     return lines
 
@@ -267,6 +271,7 @@ def _build_field_lookup(
     all_specs: list[FieldSpec] = []
     for specs in bundle.layouts.values():
         all_specs.extend(specs)
+    all_specs.extend(bundle.expected_fields)
     for scenario in bundle.scenarios:
         if scenario.entry_parameters is not None:
             all_specs.extend(scenario.entry_parameters.layout)

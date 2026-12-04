@@ -21,7 +21,8 @@ wraps = "dli"            # CBLTDLI's order: function, PCB, I/O area, SSAs
 wraps = "dli"
 function_arg = 2         # 1 is the first CALL argument
 pcb_arg = 1
-ssa_arg = 4              # the first SSA; every later argument is one too
+ssa_arg = 4              # the first SSA; every later argument is one too,
+                         # except those another *_arg key names
 
 [wrappers.GETCUST]
 wraps = "dli"
@@ -44,7 +45,7 @@ segments = ["CUSTOMER"]
 - **Errors** are `ConfigError` naming the file and `[wrappers.NAME]`: a
   missing or unknown `wraps` (`KINDS` is `("dli",)`), an unknown key, a
   position that is not an integer of 1 or more, two of `function_arg` /
-  `pcb_arg` / `io_area_arg` naming one argument, `function` with
+  `pcb_arg` / `io_area_arg` / `ssa_arg` naming one argument, `function` with
   `function_arg`, `segments` with `ssa_arg`, a segment name over 8
   characters, a name that is no program name, one program in two cases.
 

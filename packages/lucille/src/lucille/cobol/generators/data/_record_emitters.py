@@ -497,7 +497,7 @@ def emit_python_record(
 ) -> str:
     """Emit a self-contained Python ``@dataclass`` with exact COBOL codecs."""
     cls_name = _pascal_name(record_name)
-    py_charset = "cp037" if charset is Charset.EBCDIC else "ascii"
+    py_charset = "cp037" if charset is Charset.EBCDIC else "latin-1"
     byteorder = _effective_byteorder(charset, endian)
     entries = _unique_names(placed, _snake_name, reserved=_PYTHON_RESERVED)
     pad_byte = "0x40" if charset is Charset.EBCDIC else "0x20"
@@ -886,7 +886,7 @@ def emit_java_record(
 ) -> str:
     """Emit a self-contained Java record class with COBOL byte codecs."""
     cls_name = _pascal_name(record_name)
-    java_charset = "IBM037" if charset is Charset.EBCDIC else "US-ASCII"
+    java_charset = "IBM037" if charset is Charset.EBCDIC else "ISO-8859-1"
     pad_byte = "0x40" if charset is Charset.EBCDIC else "0x20"
     byteorder = _effective_byteorder(charset, endian)
     entries = _unique_names(placed, _camel_name, reserved=_JAVA_RESERVED)

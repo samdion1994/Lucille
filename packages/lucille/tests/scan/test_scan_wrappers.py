@@ -198,3 +198,43 @@ def test_ims_dli_command_keeps_to_the_program_s_own_config(
     monkeypatch.chdir(other)
     assert main(["cobol", "analyze", "ims-dli", str(root / "src" / "ORDPGM.cbl")]) == 0
     assert json.loads(capsys.readouterr().out)["dli_calls"] == []
+
+
+def test_an_ssa_before_the_function_code_names_one_segment(tmp_path: Path) -> None:
+    """With `ssa_arg` first, the function code, PCB and I/O area that
+    follow are not SSAs: `GU` is not a segment (issue 90)."""
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "lucille.toml").write_text(
+        '[wrappers.READSEG]\nwraps = "dli"\nssa_arg = 1\nfunction_arg = 2\n'
+        "pcb_arg = 3\nio_area_arg = 4\n",
+        encoding="utf-8",
+    )
+    program = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PROG2.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-GU            PIC X(4) VALUE 'GU  '.
+       01  IO-AREA          PIC X(100).
+       01  CUST-SSA         PIC X(9) VALUE 'CUSTOMER '.
+       LINKAGE SECTION.
+       01  DB-PCB           PIC X(8).
+       PROCEDURE DIVISION USING DB-PCB.
+           CALL 'READSEG' USING CUST-SSA WS-GU DB-PCB IO-AREA.
+           GOBACK.
+"""
+    (root / "src" / "PROG2.cbl").write_text(program, encoding="utf-8")
+    report = IMSSegmentAnalyzer(load_wrappers(root)).report(parse_cobol(program).ast)
+    (call,) = report.calls
+    assert (call.function_code, call.pcb_name, call.io_area_name) == (
+        "GU",
+        "DB-PCB",
+        "IO-AREA",
+    )
+    assert call.ssa_names == ["CUST-SSA"]
+    assert call.segment_names == ["CUSTOMER"]
+
+    db = tmp_path / "c.db"
+    api.scan_repository(root, db, jobs=1)
+    assert [row[0] for row in _rows(db, "uses_ims_segment")] == ["CUSTOMER"]

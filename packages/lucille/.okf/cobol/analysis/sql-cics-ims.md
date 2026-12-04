@@ -248,7 +248,9 @@ names.
 `lucille.toml` declares (`lucille.core.wrappers`, `{PROGRAM: Wrapper}`): a CALL
 to one is an `IMSDLICall` too (`_build_wrapper_calls`), `interface` the
 wrapper's name, its function code, PCB, I/O area and SSAs read at the
-positions the table states (no parameter-count operand is skipped), or its
+positions the table states (no parameter-count operand is skipped; the SSAs
+are the argument at `ssa_arg` and every later one,
+less the function code, PCB and I/O area when those follow it), or its
 fixed `function` / `segments` (the fixed segments are also the call's
 `ssa_names`, so it does not read as an unqualified call). A `CALL variable`
 counts when a possible value of the variable (`possible_values`, else its

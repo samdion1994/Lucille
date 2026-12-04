@@ -361,3 +361,39 @@ def test_python_and_java_codecs_edge_cases_and_odo_rejection(tmp_path: Path) -> 
     for fmt in (SchemaFormat.PYTHON, SchemaFormat.JAVA):
         with pytest.raises(CopybookLayoutError, match="SYNCHRONIZED"):
             generate_schema_from_source(sync_cpy, fmt=fmt)
+
+
+_LATIN_CPY = """\
+       01  NAME-REC.
+           05  NAME-ID        PIC 9(3).
+           05  NAME-TEXT      PIC X(8).
+"""
+
+
+def test_generated_codecs_read_non_ascii_text_as_convert_does() -> None:
+    """`--charset ascii` is Latin-1 in Lucille's own encoder and decoder,
+    so the generated codecs use it too (issue 83)."""
+    records = parse_copybook_records(_LATIN_CPY)
+    view = build_record_views(
+        first_generatable_record(records, DataGeneratorOptions())
+    ).base
+    raw = encode_record(
+        [pf.spec for pf in view.fields],
+        ["7", "ÉLODIE"],
+        EncodingOptions(charset=Charset.ASCII),
+    )
+    assert raw == b"007\xc9LODIE  "
+
+    py_code = generate_schema_from_source(
+        _LATIN_CPY, fmt=SchemaFormat.PYTHON, charset=Charset.ASCII
+    )
+    ns: dict[str, Any] = {}
+    exec(compile(py_code, "<latin>", "exec"), ns)  # noqa: S102
+    decoded = ns["NameRec"].decode(raw)
+    assert decoded.name_text == "ÉLODIE"
+    assert decoded.encode() == raw
+
+    java_text = generate_schema_from_source(
+        _LATIN_CPY, fmt=SchemaFormat.JAVA, charset=Charset.ASCII
+    )
+    assert 'Charset.forName("ISO-8859-1")' in java_text

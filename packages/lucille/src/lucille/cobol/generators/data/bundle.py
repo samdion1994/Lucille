@@ -209,6 +209,11 @@ class FixtureBundle:
     #: Program-level gaps (not tied to one scenario/boundary) -- an
     #: unresolved COPY, a dynamic CALL with no traceable target, etc.
     unresolved: list[str] = field(default_factory=list)
+    #: The fields `field_equals` expectations name: mostly output records
+    #: (a WRITE or DISPLAY operand), which no boundary layout holds. In
+    #: memory only, for an emitter that must know a field's name and type
+    #: (the .cut suite); not part of the JSON bundle.
+    expected_fields: list[FieldSpec] = field(default_factory=list, repr=False)
     bundle_version: int = BUNDLE_VERSION
     #: Phase 5's ScenarioPlanner arm-coverage accounting
     #: (`ScenarioCoverage.to_dict()`), present only for a `branches`/`all`

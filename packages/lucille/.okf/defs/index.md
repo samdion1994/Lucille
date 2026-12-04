@@ -252,7 +252,8 @@ free-form token begun before column 73 and are kept (#304). Modelled:
 IDENTITY` and `... AS ROW CHANGE TIMESTAMP` (#144); a `NOT NULL` inside
 parentheses, such as `CHECK (B IS NOT NULL)`, is not the column's --,
 DEFAULT -- `WITH DEFAULT` with no value is `SYSTEM_DEFAULT`, `DEFAULT NULL` is
-`NULL`, a quoted string loses its quotes (`'Y'` -> `Y`), any other constant
+`NULL`, a quoted string loses its quotes (`'Y'` -> `Y`) and sets
+`default_is_string`, which tells `DEFAULT 'NULL'` from `DEFAULT NULL`, any other constant
 keeps its source text (`-1.50`, `1.5E-3`, `X'0000'`, `G'ABC'`: tokens that
 touch in the source are joined without a blank, #145) --, inline PRIMARY KEY / UNIQUE / REFERENCES
 ... ON DELETE, table constraints PRIMARY KEY / UNIQUE / FOREIGN KEY ... ON
