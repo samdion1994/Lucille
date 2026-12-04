@@ -308,6 +308,18 @@ def build(
         except MockDataError as exc:
             plan.skipped.append((layout.dataset, str(exc)))
             continue
+        if layout.key is not None and sum(layout.key) > table.length:
+            # Every key slice would be short or empty, and `finish` would
+            # keep one record for all of them.
+            plan.skipped.append(
+                (
+                    layout.dataset,
+                    f"{layout.record} now generates {table.length} bytes, too "
+                    f"short for the key the scan recorded at bytes "
+                    f"{layout.key[0] + 1}..{sum(layout.key)}; scan again",
+                )
+            )
+            continue
         if table.length != layout.length:
             result.notes.append(
                 f"{layout.dataset}: {layout.record} generates {table.length} bytes, "
