@@ -813,6 +813,9 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str) -> int:
 def _format_cell(value: Any) -> str:
     if value is None:
         return ""
+    if isinstance(value, float) and value.is_integer():
+        # A whole number is exact as stored: no digit of it is noise.
+        return str(int(value))
     if isinstance(value, float) and math.isfinite(value):
         # Without the noise of floating-point arithmetic, and never in
         # exponent form: 110.05500000000001 is 110.055, 1e-05 is 0.00001.

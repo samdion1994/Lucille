@@ -214,3 +214,14 @@ def test_the_smallest_integer_is_refused_not_an_engine_error(
         "INSERT INTO ACCT (ID, BAL, QTY) VALUES (8, 1, -9223372036854775808)"
     )
     assert result.sqlcode == SQLCODE_NUMERIC_RANGE
+
+
+def test_a_whole_float_of_sixteen_digits_reads_back_exact() -> None:
+    """A whole number is exact as stored, so the 15-digit noise cleanup
+    must not touch it: 1234567890123456.0 is not 1234567890123460."""
+    eng = Db2SqliteEngine()
+    eng.load_ddl("CREATE TABLE T1 (ID INTEGER NOT NULL PRIMARY KEY, D DOUBLE);")
+    eng.execute_sql("INSERT INTO T1 (ID, D) VALUES (1, 1234567890123456.0)")
+    assert _one(eng, "SELECT D INTO :D FROM T1 WHERE ID = 1") == {
+        "D": "1234567890123456"
+    }
