@@ -364,6 +364,8 @@ that owns level-88s is generated and `encode_field` writes its cell.
 `_fit_text` drops the trailing blank a truncation leaves (`"8382 OAK "`),
 which no record image can keep. ASCII record images encode DISPLAY text as
 Latin-1, the codec decode reads them with (plain `ascii` wrote `É` as `?`).
+The generated Python and Java codecs of `generate schema` use the same
+(`latin-1`, `ISO-8859-1`) for a non-EBCDIC charset.
 
 **PICTURE-less elementary items** that no usage sizes (`05 JUNK.` with no
 children, usually a misread line) are 0 bytes, `ALPHANUMERIC`, like

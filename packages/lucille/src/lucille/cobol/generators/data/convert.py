@@ -11,18 +11,21 @@ import csv
 import io
 import json
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from lucille.core.lines import split_source_lines
 
+from ..._storage import BINARY_USAGES, PACKED_USAGES
 from ...layout.errors import CopybookLayoutError
-from ...layout.fields import FieldCategory, FieldSpec
+from ...layout.fields import FieldCategory, FieldSpec, is_initial_value
 from .decoding import RecordDecoder, RecordDecodingError
 from .encoding import (
     EncodingOptions,
     RecordEncodingError,
+    _normalized_usage,
     encode_record,
     record_length,
 )
@@ -257,6 +260,72 @@ def _canonicalize_rows(
     return out
 
 
+#: Past this many digits no PICTURE holds the value; `encode_record` refuses
+#: it by name, and scaling it here could overflow the decimal context.
+_MAX_CHECKED_EXPONENT = 100
+
+
+def _is_fixed_point(spec: FieldSpec) -> bool:
+    """Zoned, packed or binary: a field whose bytes are digits of a number."""
+    if spec.is_filler or spec.category is not FieldCategory.NUMERIC:
+        return False
+    usage = _normalized_usage(spec)
+    return usage in PACKED_USAGES or usage in BINARY_USAGES or usage == "DISPLAY"
+
+
+def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
+    """Why *cell* cannot be stored in *spec* as the number it says, or None.
+
+    `encode_record` follows a COBOL MOVE (a non-number becomes zero, extra
+    high-order digits and the sign of an unsigned field are dropped), which
+    suits generated data. A file someone converts must hold the values of
+    its input, so `convert` refuses the record. A blank cell is zero, as
+    it is for a field the input leaves out.
+    """
+    if is_initial_value(cell) or not _is_fixed_point(spec):
+        return None
+    text = (cell or "").strip()
+    if not text:
+        return None
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return "is not a number"
+    if not value.is_finite():
+        return "is not a number"
+    if value < 0 and not spec.is_signed:
+        return "is negative and the field is unsigned"
+    if spec.scaling_positions or value.adjusted() > _MAX_CHECKED_EXPONENT:
+        return None  # P scaling, or a size the encoder itself refuses
+    # A binary field holds what its bytes hold (S9(4) COMP takes -32768);
+    # `encode_record` refuses a value past them.
+    binary = _normalized_usage(spec) in BINARY_USAGES
+    if not binary and value != 0 and value.adjusted() >= spec.integer_digits:
+        return f"has more than {spec.integer_digits} digit(s) before the point"
+    units = value.scaleb(spec.decimal_digits)
+    if units != units.to_integral_value():
+        return f"has more than {spec.decimal_digits} decimal place(s)"
+    return None
+
+
+def _row_misfits(
+    specs: list[FieldSpec], cells: list[str], *, show_values: bool
+) -> list[tuple[str, str]]:
+    """(field, message) for every numeric cell of a row that does not fit."""
+    out: list[tuple[str, str]] = []
+    for spec, cell in zip(specs, cells, strict=True):
+        reason = _numeric_misfit(spec, cell)
+        if reason is None:
+            continue
+        shown = str(cell).strip()
+        shown = shown if len(shown) <= 40 else shown[:37] + "..."
+        value = f"value {shown!r} " if show_values else "value "
+        out.append(
+            (spec.column, f"{value}{reason} ({spec.picture}); record not written")
+        )
+    return out
+
+
 def _encode_rows(
     specs: list[FieldSpec],
     rows: list[dict[str, str]],
@@ -276,6 +345,13 @@ def _encode_rows(
         cells = [_lookup_cell(row, upper_map, spec) for spec in specs]
         rec_len = data_lengths[idx] if idx < len(data_lengths) else None
         effective_len = rec_len if rec_len is not None else default_varying_len
+        misfits = _row_misfits(specs, cells, show_values=not sanitize_errors)
+        if misfits:
+            errors.extend(
+                FieldConversionError(record_index=idx, field=name, message=msg)
+                for name, msg in misfits
+            )
+            continue
         try:
             chunks.append(
                 encode_record(

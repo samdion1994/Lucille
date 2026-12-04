@@ -21,7 +21,11 @@ directly into a runnable `lu mock` `.cut` test suite (pure `lucille.cobol`, no
 placeholder mocks for expectation-only output boundaries, case-preserving
 static `CALL` keys, bare `DYNCALL` targets, bare COBOL special registers,
 `OF`-qualified ambiguous record field refs, file-I/O status values quoted as
-alphanumeric, and `field_equals` expectations resolved against `bundle.layouts`
+alphanumeric, a READ or SQL fixture with no rows mocked with its `terminal`
+values (end of file, not the per-row `status`), and `field_equals` expectations
+resolved against `bundle.layouts` and `bundle.expected_fields` (the fields the
+expectations name, such as a WRITE record no boundary layout holds; in memory
+only, not in the JSON bundle; a name the program declares twice is left out)
 for bare COBOL names, category-aware quoting, and `*> STUB EXPECT` fallback on
 ambiguous/unresolved refs) via `gen-fixtures --emit-test` or `--format cut`
 (CLI `commands/data.py` passes `--output` to `emit_cut_suite`).

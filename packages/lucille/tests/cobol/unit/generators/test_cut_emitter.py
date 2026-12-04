@@ -410,3 +410,126 @@ def test_emit_cut_suite_field_equals_and_file_status_quoting() -> None:
     assert "EXPECT WS-NUM TO BE 42" in cut
     assert "*> STUB EXPECT REC-A.WS-DUP -- ambiguous name" in cut
     assert "WS-REC.WS-CODE" not in cut
+
+
+_OUTPUT_ONLY_PGM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OUTP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-FILE ASSIGN TO OUTDD
+               FILE STATUS IS WS-OUT-STATUS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-FILE.
+       01  OUT-REC.
+           05  OUT-ID       PIC 9(5).
+           05  OUT-ZIP      PIC X(5).
+       WORKING-STORAGE SECTION.
+       01  WS-OUT-STATUS    PIC XX.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN OUTPUT OUT-FILE.
+           MOVE 42 TO OUT-ID.
+           MOVE '01234' TO OUT-ZIP.
+           WRITE OUT-REC.
+           CLOSE OUT-FILE.
+           GOBACK.
+"""
+
+_OUTPUT_TWICE_PGM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OUTP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-FILE ASSIGN TO OUTDD
+               FILE STATUS IS WS-OUT-STATUS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-FILE.
+       01  OUT-REC.
+           05  OUT-ID       PIC 9(5).
+           05  OUT-ZIP      PIC X(5).
+       WORKING-STORAGE SECTION.
+       01  WS-COPY.
+           05  OUT-ID       PIC 9(5).
+       01  WS-OUT-STATUS    PIC XX.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN OUTPUT OUT-FILE.
+           MOVE 42 TO OUT-ID OF OUT-REC.
+           MOVE '01234' TO OUT-ZIP.
+           WRITE OUT-REC.
+           CLOSE OUT-FILE.
+           GOBACK.
+"""
+
+_READ_LOOP_PGM = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAY.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IN-FILE ASSIGN TO INDD
+               FILE STATUS IS WS-IN-STATUS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IN-FILE.
+       01  IN-REC.
+           05  IN-ID        PIC 9(5).
+           05  IN-AMT       PIC 9(5).
+       WORKING-STORAGE SECTION.
+       01  WS-IN-STATUS     PIC XX.
+       01  WS-EOF           PIC X VALUE 'N'.
+       01  WS-TOTAL         PIC 9(7) VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN INPUT IN-FILE.
+           PERFORM UNTIL WS-EOF = 'Y'
+               READ IN-FILE
+                   AT END MOVE 'Y' TO WS-EOF
+                   NOT AT END PERFORM PROCESS-REC
+               END-READ
+           END-PERFORM.
+           CLOSE IN-FILE.
+           GOBACK.
+       PROCESS-REC.
+           ADD IN-AMT TO WS-TOTAL.
+"""
+
+
+def _cut_for(tmp_path: Path, name: str, source: str, mode: str) -> str:
+    src = tmp_path / name
+    src.write_text(source, encoding="utf-8")
+    gen = ProgramFixtureGenerator(DataGeneratorOptions(rows=2))
+    ast, index, report = gen.analyze_from_file(str(src))
+    bundle = gen.generate_with_scenarios(ast, index, report, mode=mode, seed=7)
+    return emit_cut_suite(bundle, program_path=str(src))
+
+
+def test_cut_suite_checks_the_fields_of_a_written_record(tmp_path: Path) -> None:
+    """The record of a WRITE is in no boundary layout; its known values are
+    still EXPECT lines, not comments (issue 96)."""
+    for mode in ("happy", "all"):
+        cut_text = _cut_for(tmp_path, "OUTP.cbl", _OUTPUT_ONLY_PGM, mode)
+        assert "    EXPECT OUT-ID TO BE 42\n" in cut_text
+        assert '    EXPECT OUT-ZIP TO BE "01234"\n' in cut_text
+        assert "unresolved qualified name" not in cut_text
+
+
+def test_cut_suite_does_not_check_a_name_declared_twice(tmp_path: Path) -> None:
+    cut_text = _cut_for(tmp_path, "OUTP.cbl", _OUTPUT_TWICE_PGM, "happy")
+    assert "EXPECT OUT-ID TO BE" not in cut_text
+    assert "*> STUB EXPECT OUT-REC.OUT-ID" in cut_text
+    assert '    EXPECT OUT-ZIP TO BE "01234"\n' in cut_text
+
+
+def test_cut_suite_empty_input_case_mocks_end_of_file(tmp_path: Path) -> None:
+    """A READ fixture with no rows moves its end-of-file status, not the
+    status of a read that returns a row (issue 97)."""
+    cut_text = _cut_for(tmp_path, "PAY.cbl", _READ_LOOP_PGM, "all")
+    case = cut_text.split('TESTCASE "empty input"', 1)[1].split("TESTCASE", 1)[0]
+    read_mock = case.split("MOCK READ IN-FILE", 1)[1].split("END-MOCK", 1)[0]
+    assert read_mock.strip() == 'MOVE "10" TO WS-IN-STATUS'

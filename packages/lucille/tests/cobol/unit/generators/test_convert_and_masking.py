@@ -718,3 +718,89 @@ def test_convert_alias_masking_jsonl_u2028_redacted_errors_and_rdw() -> None:
     for fld in short_res.records[0].fields:
         assert "6789" not in fld.value
         assert fld.raw == b"\x00" * len(fld.raw)
+
+
+_FIT_CPY = """\
+       01  CUST-REC.
+           05  CUST-ID        PIC 9(5).
+           05  CUST-NAME      PIC X(12).
+           05  CUST-BAL       PIC S9(5)V99 COMP-3.
+           05  CUST-DELTA     PIC S9(3)V9.
+           05  CUST-CNT       PIC S9(4) COMP.
+"""
+_FIT_HEADER = b"CUST-ID,CUST-NAME,CUST-BAL,CUST-DELTA,CUST-CNT\n"
+
+
+def _to_record(csv_rows: bytes, **kwargs: bool):
+    decoder = RecordDecoder.from_copybook_source(
+        _FIT_CPY, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    return convert_bytes(
+        decoder,
+        _FIT_HEADER + csv_rows,
+        source_format=ConvertFormat.CSV,
+        target_format=ConvertFormat.RECORD,
+        **kwargs,
+    )
+
+
+def test_convert_refuses_a_number_that_does_not_fit() -> None:
+    """A value the field cannot hold is an error and its record is left
+    out, not written as a different number (issue 82)."""
+    out, report = _to_record(
+        b"123456,a,1234567.89,abc,0\n"
+        b"-5,b,0,0,0\n"
+        b"8,c,1.239,,\n"
+        b"77,d,-99999.99,-1.5,-32768\n"
+    )
+    found = {(e.record_index, e.field): e.message for e in report.errors}
+    assert set(found) == {
+        (0, "CUST-ID"),
+        (0, "CUST-BAL"),
+        (0, "CUST-DELTA"),
+        (1, "CUST-ID"),
+        (2, "CUST-BAL"),
+    }
+    assert "'123456' has more than 5 digit(s)" in found[(0, "CUST-ID")]
+    assert "'abc' is not a number" in found[(0, "CUST-DELTA")]
+    assert "is negative and the field is unsigned" in found[(1, "CUST-ID")]
+    assert "more than 2 decimal place(s)" in found[(2, "CUST-BAL")]
+    assert not report.ok
+    assert (report.records_read, report.records_written) == (4, 1)
+
+    decoder = RecordDecoder.from_copybook_source(
+        _FIT_CPY, opts=EncodingOptions(charset=Charset.ASCII)
+    )
+    back, _ = convert_bytes(
+        decoder,
+        out,
+        source_format=ConvertFormat.RECORD,
+        target_format=ConvertFormat.CSV,
+    )
+    assert back.decode().splitlines()[1:] == ["77,d,-99999.99,-1.5,-32768"]
+
+
+def test_convert_keeps_values_that_fit() -> None:
+    _, report = _to_record(
+        b"99999,a,99999.99,999.9,9999\n0,b,-0.5,+1,-1\n 12 ,c,1.50,0.0,\n,d,,,\n"
+    )
+    assert report.ok, report.errors
+    assert report.records_written == 4
+
+
+def test_convert_misfit_message_hides_the_value_when_masking() -> None:
+    _, report = _to_record(b"123456,a,0,0,0\n", mask_pii=True)
+    if report.masked_fields:
+        assert all("123456" not in e.message for e in report.errors)
+    assert report.errors
+
+
+def test_convert_strict_exits_1_on_a_misfit(tmp_path: Path) -> None:
+    cpy = tmp_path / "rec.cpy"
+    cpy.write_text(_FIT_CPY, encoding="utf-8")
+    src = tmp_path / "in.csv"
+    src.write_bytes(_FIT_HEADER + b"123456,a,0,0,0\n")
+    args = ["cobol", "convert", str(src), "-c", str(cpy), "--to", "record"]
+    out = ["--output", str(tmp_path / "out.dat")]
+    assert lu_main([*args, "--strict", *out]) == 1
+    assert lu_main([*args, *out]) == 0
