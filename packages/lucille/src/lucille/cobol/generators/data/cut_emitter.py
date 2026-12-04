@@ -365,6 +365,10 @@ def _render_scenario(
                 ambiguous,
             )
         )
+        lines.extend(
+            f"    MOVE {copy['from']} TO {copy['to']}({copy['start']}:{copy['length']})"
+            for copy in scenario.entry_copies
+        )
 
     declared: set[tuple[str, str]] = set()
     for fixture in _dedupe_fixtures(scenario.fixtures):

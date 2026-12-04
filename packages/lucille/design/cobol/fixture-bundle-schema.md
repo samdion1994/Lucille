@@ -76,6 +76,7 @@ targetable arm therefore still yields one scenario, never zero.
 | `unconstrained` | `list[str]` | Reserved for a future phase; always `[]` today (a happy-path scenario doesn't attempt branch coverage, and Phase 5/6 record misses in `scenario_coverage` instead, not here). |
 | `verification` | `ScenarioVerification` | Present only for a `"branches"`/`"all"` scenario (absent in `mode="happy"`, which targets no branch). See below. |
 | `entry_parameters` | `BoundaryFixture` | Present only with `ProgramFixtureGenerator(entry_parameters=True)` and a program whose PROCEDURE DIVISION has a USING list, or a CICS program (COMMAREA / EIB). See "Entry parameters" below. |
+| `entry_copies` | `list[dict]` | Present only when a CICS scenario fills the COMMAREA through a record the program copies it into: `{"from": record, "to": "DFHCOMMAREA", "start": first byte (1-based), "length": bytes}`. See "Entry parameters" below. |
 
 ### Entry parameters (`entry_parameters=True`)
 
@@ -99,6 +100,15 @@ one more boundary:
   witness lands in the scenario's own `entry_parameters` row, and
   `verification` reads it there.
 - The row seeds tier 2's constant folding like a single-row fixture does.
+- A CICS program usually copies DFHCOMMAREA into a WORKING-STORAGE record
+  and branches on that record. A witness on one of its fields is then a
+  column of the row (the WORKING-STORAGE field itself), `entry_copies`
+  names the record and the bytes of DFHCOMMAREA the program copies it from,
+  and the row's `EIBCALEN` covers them. A consumer sets the row, then
+  copies each record: `MOVE <from> TO <to>(<start>:<length>)`. Only copies
+  whose place is exact are reported (a start of `1` or
+  `LENGTH OF <record> + 1`, a whole record of known length). `EIBCALEN` is
+  never negative.
 
 Off by default: a generator that does not ask emits no `entry_parameters`
 key and exactly the same values as before.
@@ -603,8 +613,9 @@ change so far, including this document's own Phase 6 (`scenario_coverage`),
 has been **additive**: a new key that is `None`/absent-equivalent unless a
 new capability (a new `mode=`, a new CLI flag) is actually used. The same
 holds for `Scenario.verification` (2026-09-04), which is absent entirely in
-`mode="happy"`, and for `Scenario.entry_parameters` (2026-10-21), absent
-unless `entry_parameters=True`. A consumer
+`mode="happy"`, for `Scenario.entry_parameters` (2026-10-21), absent
+unless `entry_parameters=True`, and for `Scenario.entry_copies`
+(2026-12-04), absent unless a scenario fills a copied COMMAREA. A consumer
 that only reads keys it knows about is unaffected by a bundle produced by a
 newer `lucille.cobol` gaining one more key. Phase 8 (lu mock integration)
 checks `bundle_version` before consuming a bundle and fails closed on an

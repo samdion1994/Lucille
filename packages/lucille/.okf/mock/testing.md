@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-11-30T18:00:00Z
+timestamp: 2026-12-04T12:00:00Z
 ---
 # Overview
 
@@ -624,3 +624,12 @@ mock; the literal cap) and `tests/mock/integration/test_record_cics_screen.py`
 second run) cover the 2026-12-04 screen checks (and a count comment
 between two PERFORMs, a long UNSTRING value); count comments are in
 `test_stub_expectations.py` and `test_record_rewrite.py`.
+
+`tests/mock/unit/test_entry_copies.py` (a generated online case sets the
+field the program reads from its COMMAREA, EIBCALEN first, then copies the
+record to DFHCOMMAREA; no copy when no COMMAREA is passed; an older bundle;
+a copy that is not plain names and numbers) and
+`tests/mock/integration/test_commarea_reaches_branch.py` (`init` keeps the
+reach checks of the branches behind the COMMAREA) cover the 2026-12-04
+COMMAREA fill. `test_exact_counts.py` has the case of a loop-end count on a
+key called from several sites (CardDemo COCRDLIC).

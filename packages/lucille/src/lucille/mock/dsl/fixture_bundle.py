@@ -105,6 +105,11 @@ class Scenario:
     #: the bundle predates them (issue #275). The scaffold MOVEs the row
     #: into the parameters before its PERFORM.
     entry_parameters: BoundaryFixture | None = None
+    #: Records to copy into a USING item after `entry_parameters` is set:
+    #: `{"from": record, "to": item, "start": first byte, "length": bytes}`.
+    #: A CICS program reads its COMMAREA through a WORKING-STORAGE record;
+    #: the scaffold sets that record's fields and copies it to DFHCOMMAREA.
+    entry_copies: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -190,6 +195,10 @@ def _load_scenario(data: dict[str, Any]) -> Scenario:
             if data.get("entry_parameters") is not None
             else None
         ),
+        entry_copies=[
+            _object(copy, "entry_copies entry")
+            for copy in data.get("entry_copies") or []
+        ],
     )
 
 
