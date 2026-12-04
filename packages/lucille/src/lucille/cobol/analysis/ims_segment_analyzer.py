@@ -491,7 +491,7 @@ class IMSSegmentAnalyzer:
                 return names[position - 1]
 
             func_var = arg(wrapper.function_arg)
-            ssa_names = names[wrapper.ssa_arg - 1 :] if wrapper.ssa_arg else []
+            ssa_names = wrapper.ssa_arguments(names)
             segments: list[str | None] = [
                 self._resolve_ssa_segment(n) for n in ssa_names
             ]

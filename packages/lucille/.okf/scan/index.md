@@ -178,7 +178,7 @@ variable nothing answers to). Unresolved rows are kept.
 | JCL DD dataset, name heuristic | `creates_file` / `accesses_file` | dataset | 0.8 | `heuristic: true`, `extraction_method`, `dataset_name`, `dataset_type` |
 | SORT / MERGE (the sort file) | `sorts_file` | file | 0.85 (`internal`) | `statement`, `using_files`, `giving_files` |
 | `EXEC CICS READ/WRITE/REWRITE/DELETE/STARTBR... FILE(X)` | `reads_file` / `writes_file` | cics_file | 0.8 literal, 0.7 traced, 0.3 untraced variable | `cics_command`, `interface: CICS`, `lines` (several statements) |
-| each segment a DL/I call (`CBLTDLI`, `AIBTDLI`, EXEC DLI, or a wrapper program declared in `lucille.toml`, `via_routine` then its name) names | `uses_ims_segment` | segment | 0.8 | `dli_function_code`, `dli_function_category` (`read`, `write`, `mixed`...), `pcb_name` |
+| each segment a DL/I call (`CBLTDLI`, `AIBTDLI`, EXEC DLI, or a wrapper program declared in `lucille.toml`, `via_routine` then its name; only its SSA arguments, never its function code) names | `uses_ims_segment` | segment | 0.8 | `dli_function_code`, `dli_function_category` (`read`, `write`, `mixed`...), `pcb_name` |
 | PL/I PLITDLI segment arguments | `uses_ims_segment` | segment | 0.8 | |
 | `EXEC PGM=X` | `executes` | program | 0.95 | `step` |
 | `EXEC PGM=*.STEP.DD` (an earlier step's DD; `lucille.jcl.api.resolve_backward_reference`, which follows a DD whose DSN is itself `*.STEP.DD` / `*.DD`, as `lu jcl deps` does; `ddname` is the DD the PGM names, `dataset` the one at the end of the chain) | `executes` (its member) / `depends_on_dataset` (no literal member) | program / dataset | 0.95 | `program_ref`, `ddname`, `dataset` |

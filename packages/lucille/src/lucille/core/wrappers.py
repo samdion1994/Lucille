@@ -30,7 +30,7 @@ calls and ``lucille.scan`` stores them.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -75,6 +75,19 @@ class Wrapper:
     def system_type(self) -> str:
         """The subsystem the wrapper is an interface to (``IMS``)."""
         return SYSTEM_TYPES[self.wraps]
+
+    def ssa_arguments(self, arguments: Sequence[str]) -> list[str]:
+        """The SSAs among a CALL's *arguments*: the one at ``ssa_arg`` and
+        every later one, less the function code, PCB and I/O area when the
+        wrapper takes those after its first SSA."""
+        if not self.ssa_arg:
+            return []
+        other = {self.function_arg, self.pcb_arg, self.io_area_arg}
+        return [
+            name
+            for position, name in enumerate(arguments, start=1)
+            if position >= self.ssa_arg and position not in other
+        ]
 
 
 def _position(where: str, key: str, value: Any) -> int:
@@ -126,7 +139,7 @@ def _wrapper(where: str, program: str, table: Mapping[str, Any]) -> Wrapper:
     positions = {
         key: _position(where, key, table[key]) for key in _ARG_KEYS if key in table
     }
-    fixed = [positions[k] for k in _ARG_KEYS[:3] if k in positions]
+    fixed = list(positions.values())
     if len(set(fixed)) != len(fixed):
         raise ConfigError(f"{where}: two *_arg keys name the same argument")
     return Wrapper(

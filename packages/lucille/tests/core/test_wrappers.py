@@ -59,6 +59,7 @@ def test_pyproject_table(tmp_path: Path) -> None:
         ('wraps = "dli"\nfunction_arg = 0', "function_arg must be a CALL argument"),
         ('wraps = "dli"\npcb_arg = true', "pcb_arg must be a CALL argument"),
         ('wraps = "dli"\nfunction_arg = 1\npcb_arg = 1', "same argument"),
+        ('wraps = "dli"\nfunction_arg = 2\nssa_arg = 2', "same argument"),
         ('wraps = "dli"\nfunction = "GU"\nfunction_arg = 1', "not both"),
         ('wraps = "dli"\nsegments = ["A"]\nssa_arg = 2', "not both"),
         ('wraps = "dli"\nsegments = ["TOOLONGNAME"]', "is not a segment name"),
@@ -92,3 +93,19 @@ def test_one_program_declared_in_two_cases(tmp_path: Path) -> None:
             tmp_path,
             '[wrappers.dbio]\nwraps = "dli"\n[wrappers.DBIO]\nwraps = "dli"\n',
         )
+
+
+def test_ssa_arguments_skip_the_other_arguments() -> None:
+    """`ssa_arg` is "this argument and every later one", less the ones
+    another key names (issue 90)."""
+    first = Wrapper("READSEG", function_arg=2, pcb_arg=3, io_area_arg=4, ssa_arg=1)
+    assert first.ssa_arguments(["CUST-SSA", "WS-GU", "DB-PCB", "IO-AREA"]) == [
+        "CUST-SSA"
+    ]
+    assert first.ssa_arguments(["A-SSA", "WS-GU", "DB-PCB", "IO-AREA", "B-SSA"]) == [
+        "A-SSA",
+        "B-SSA",
+    ]
+    last = Wrapper("DBIO", function_arg=1, pcb_arg=2, io_area_arg=3, ssa_arg=4)
+    assert last.ssa_arguments(["F", "P", "IO", "S1", "S2"]) == ["S1", "S2"]
+    assert Wrapper("X", function_arg=1).ssa_arguments(["F", "P"]) == []
