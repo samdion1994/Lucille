@@ -684,7 +684,7 @@ writes for a count it cannot know ahead of the run
 case made and writes `VERIFY <mock> WAS CALLED n TIMES` in its place.
 `<mock>` is `MockDirective.describe()` of a mock the case declares; a
 comment naming none (edited by hand, its MOCK deleted), one above the
-PERFORM, in a PROVIDER-templated case or in a case `--case` / `--tag` left
+case's last PERFORM (a VERIFY above a PERFORM does not parse), in a PROVIDER-templated case or in a case `--case` / `--tag` left
 out stays a comment. Any category, not CICS alone: a generated batch case
 gets the counts of its conditional CALLs and reads the same way.
 
@@ -712,7 +712,8 @@ when the program context is known (`counts._render_expectation`).
 value to `MAX_TEXT_LITERAL` (8,000) characters: GnuCOBOL refuses a literal
 over 8,191, and a value generated for a 32,767-byte DFHCOMMAREA made the
 whole suite fail to compile (CardDemo's COTRTLIC). The MOVE fills the rest
-with spaces.
+with spaces. `_delimited_value` sizes an UNSTRING field's parts within the
+same cap, so the cut never removes a delimiter or a later part.
 
 A stub on an item the program fills from the system clock (`dsl.pictures.clock_value_fields`: the target of `ACCEPT x FROM DATE/TIME/DAY/DAY-OF-WEEK` or `MOVE FUNCTION CURRENT-DATE TO x`, direct targets only) is **skipped, with the reason**, unless its case pins the clock with `MOCK ACCEPT x` (#240): today's value recorded as a golden fails on a later run.
 

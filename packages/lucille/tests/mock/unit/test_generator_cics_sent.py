@@ -113,3 +113,20 @@ def test_a_generated_text_value_never_exceeds_the_literal_limit() -> None:
     rendered = _bundle_rendered_value("A" * 10_000, "alphanumeric")
     assert len(rendered) == MAX_TEXT_LITERAL + 2
     assert _bundle_rendered_value("AB", "alphanumeric") == '"AB"'
+
+
+def test_a_long_unstring_value_keeps_its_delimiter_within_the_cap() -> None:
+    from types import SimpleNamespace
+
+    from lucille.mock.dsl.generator.rows import _delimited_value
+
+    spec = SimpleNamespace(name="WS-LINE", size=8100)
+    source = SimpleNamespace(
+        unstring_layouts={"WS-LINE": (",", ["WS-A", "WS-B"])},
+        pictures={"WS-A": "X(8050)", "WS-B": "X(49)"},
+    )
+    value = _delimited_value("ABC123", spec, source)  # type: ignore[arg-type]
+    assert value is not None
+    assert len(value) <= MAX_TEXT_LITERAL
+    first, second = value.split(",")
+    assert first and second

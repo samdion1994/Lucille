@@ -127,7 +127,9 @@ def _delimited_value(raw: str, spec: FieldSpec, source: ProgramContext) -> str |
     if any(shape is None for shape in shapes):
         return None
     lengths = [shape[0] for shape in shapes if shape is not None]
-    budget = spec.size - len(delimiter) * (len(targets) - 1)
+    # Within the literal cap, so `_bundle_rendered_value` cuts no delimiter
+    # or later part off the value.
+    budget = min(spec.size, MAX_TEXT_LITERAL) - len(delimiter) * (len(targets) - 1)
     if budget < len(targets):
         return None
     while sum(lengths) > budget:

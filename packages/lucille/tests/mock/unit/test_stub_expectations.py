@@ -339,3 +339,16 @@ def test_count_comment_of_a_case_not_run_is_left_alone():
     suite = parse_cut(text)
     del suite.test_cases[0]
     assert scan_stub_expectations(text, suite).counts == []
+
+
+def test_count_comment_above_a_later_perform_stays_a_comment():
+    text = (
+        'TESTSUITE "S"\n\nTESTCASE "two calls"\n'
+        '    MOCK CICS "RETURN"\n    END-MOCK\n'
+        "    PERFORM MAIN-PARA\n"
+        '    *> VERIFY CICS "RETURN" WAS CALLED <count not exact -- first>\n'
+        "    PERFORM MAIN-PARA\n"
+        '    *> VERIFY CICS "RETURN" WAS CALLED <count not exact -- last>\n'
+    )
+    result, _ = _scan(text)
+    assert [count.line for count in result.counts] == [9]

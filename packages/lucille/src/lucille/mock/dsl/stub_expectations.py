@@ -129,6 +129,10 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
     headers: list[tuple[int, str]] = []
     # TESTCASE header line -> line of that case's PERFORM.
     perform_line_by_header: dict[int, int] = {}
+    # TESTCASE header line -> line of that case's LAST PERFORM: a VERIFY
+    # must come after every PERFORM of its case (the parser refuses a
+    # PERFORM below one), so a count comment is recorded only below it.
+    last_perform_by_header: dict[int, int] = {}
     in_mock = False
     for line_no, text in enumerate(raw_lines, start=1):
         if in_mock:
@@ -152,6 +156,7 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
             headers.append((line_no, "provider-block"))
         elif _PERFORM_LINE_RE.match(text) and headers:
             perform_line_by_header.setdefault(headers[-1][0], line_no)
+            last_perform_by_header[headers[-1][0]] = line_no
 
     case_index_by_line = {
         case.line: index for index, case in enumerate(suite.test_cases, start=1)
@@ -160,7 +165,7 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
     stubs: list[StubExpectation] = []
     skipped: list[SkippedStub] = []
     counts = _count_stubs(
-        raw_lines, headers, perform_line_by_header, case_index_by_line
+        raw_lines, headers, last_perform_by_header, case_index_by_line
     )
     in_mock = False
     for line_no, text in enumerate(raw_lines, start=1):
@@ -306,9 +311,10 @@ def _count_stub(
     case_index_by_line: dict[int, int],
 ) -> CountStub | None:
     """The count comment at `line_no` as a `CountStub`, or None when it
-    is not below the PERFORM of an ordinary TESTCASE this run executes (a
-    VERIFY above the PERFORM, in a PROVIDER-templated case or in a case
-    --case / --tag left out cannot be written back). It stays a comment,
+    is not below the last PERFORM of an ordinary TESTCASE this run executes
+    (a VERIFY above a PERFORM of its case does not parse, and one in a
+    PROVIDER-templated case or in a case --case / --tag left out cannot be
+    written back). It stays a comment,
     which is what it was before any run recorded counts."""
     owning = [header for header in headers if header[0] <= line_no]
     if not owning or owning[-1][1] != "case":

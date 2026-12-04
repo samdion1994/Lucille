@@ -616,5 +616,6 @@ diff.
 names: map fields, text, COMMAREA, next transaction, a count line per CICS
 mock; the literal cap) and `tests/mock/integration/test_record_cics_screen.py`
 (`init` on an online program records the checks and the suite passes on a
-second run) cover the 2026-12-04 screen checks; count comments are in
+second run) cover the 2026-12-04 screen checks (and a count comment
+between two PERFORMs, a long UNSTRING value); count comments are in
 `test_stub_expectations.py` and `test_record_rewrite.py`.
