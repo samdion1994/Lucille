@@ -2657,7 +2657,10 @@ What `--mask-pii` guarantees: a dataset with no reader layout is refused, never
 copied unmasked (`convert_real_input`, `record is None`). Besides the record key,
 the mask leaves the bytes key links read (`linked_inputs.link_spans`, one scan of the
 repository when the first file is masked; `keep_spans`), so a child's `CUST-SSN`
-still finds its customer. A re-import that is refused removes the earlier unmasked
+still finds its customer. The mask covers the fields the import classified
+(`classify_view_fields`, passed to `mask_rows` as `categories`), so a field the
+selected `REDEFINES` view names innocently but another view names as PII is masked
+too. A re-import that is refused removes the earlier unmasked
 copy, whatever the case of its name, and says so (`app._after_real_input`); the
 source in `--data` is untouched. `reimport` and `view_retry` only come from an
 app.toml whose inputs folder is this run's. `view_retry` is the datasets with a
@@ -2669,13 +2672,16 @@ conversions auto-select `signs = "mainframe"` with a note (passing `--signs nati
 keeps native); the files copied earlier as they were, in GnuCOBOL's form, are then
 rewritten in the mainframe's (`real_data.normalize_signs`, `app._signs_to_mainframe`),
 since one mode holds for the whole module; that covers a file `--mask-pii` wrote
-again in GnuCOBOL's form and one brought in through a `REDEFINES` view. `--subset N` (`real_data.subset_linked_inputs`,
+again in GnuCOBOL's form and one brought in through a `REDEFINES` view. `app init
+--force` without `--signs` keeps `signs = "mainframe"` from the app.toml it replaces
+when that one used the same inputs folder (`_replaced_inputs`), since the files kept
+there were written in that form. `--subset N` (`real_data.subset_linked_inputs`,
 `linked_inputs.apply_real_subset`) cuts every file a link looks up (and every file no
 link touches) to `N` records and keeps of a file that looks others up only the records
 every one of its targets still holds, each link checked until nothing more goes; only
 the datasets this run brought in are cut. A file already in the folder is read but
-never changed, and the records it looks up are kept beyond `N`
-(`real_data._needed_by_others`). A text file is cut by whole lines (the framing each
+never changed, and the records it looks up, and those these look up in turn down
+every chain of links, are kept beyond `N` and through the checks (`real_data._pinned`). A text file is cut by whole lines (the framing each
 file was brought in with is passed on). When outside
 datasets remain unpopulated and share cross-file keys in the scan (`linked_inputs.write_linked_inputs`
 via `lucille.scan.api.build_testdata(charset=Charset.ASCII)`), `app init` writes

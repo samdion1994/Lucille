@@ -1137,3 +1137,127 @@ def test_appended_records_of_another_layout_get_no_field_names(tmp_path: Path):
     path.write_bytes(b"")
     assert JobRun._earlier_layout(run, step_file("(MOD,KEEP)")) is None
     assert second not in (None, first)
+
+
+def test_subset_keeps_the_whole_chain_a_file_it_does_not_cut_depends_on(
+    tmp_path: Path,
+):
+    """USER is the user's own file and points at MID's second record, which
+    points at GRAND's second: both stay beyond the limit, or USER would be
+    left pointing at a record the checks removed."""
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "USER").write_bytes(b"2")
+    (inputs / "MID").write_bytes(b"12")
+    (inputs / "GRAND").write_bytes(b"12")
+    links = [
+        _Link(_End("USER", 0, 1), _End("MID", 0, 1)),
+        _Link(_End("MID", 0, 1), _End("GRAND", 0, 1)),
+    ]
+
+    changed = subset_linked_inputs(
+        inputs, links, {"USER": 1, "MID": 1, "GRAND": 1}, 1, only={"MID", "GRAND"}
+    )
+
+    assert (inputs / "USER").read_bytes() == b"2"
+    assert (inputs / "MID").read_bytes() == b"12"
+    assert (inputs / "GRAND").read_bytes() == b"12"
+    assert changed == {}
+
+
+def test_init_force_keeps_the_mainframe_sign_mode_of_the_replaced_app_toml(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """The files kept in the inputs folder were written for signs =
+    "mainframe". A forced init that brings nothing new in must not write
+    "native", or they would be read with the wrong signs."""
+    from lucille.mock.cli.main import main
+
+    data_dir = _keyed_pii_app(tmp_path)
+    base = ["app", "init", str(tmp_path), "--no-mocks"]
+    assert main([*base, "--data", str(data_dir), "--signs", "mainframe"]) == 0
+    assert load_app_toml(tmp_path / "app.toml").signs == MAINFRAME
+
+    assert main([*base, "--force"]) == 0
+    assert load_app_toml(tmp_path / "app.toml").signs == MAINFRAME
+
+    assert main([*base, "--force", "--signs", "native"]) == 0
+    assert load_app_toml(tmp_path / "app.toml").signs == NATIVE
+    capsys.readouterr()
+
+
+def test_a_step_rolled_back_gets_its_field_names_back(tmp_path: Path):
+    """A stub write drops a dataset's field names; when the step is undone
+    the bytes come back, and the names with them."""
+    from types import SimpleNamespace
+
+    from lucille.mock.jobstream.runner import _CatalogSnapshot
+
+    run = SimpleNamespace(
+        work=tmp_path,
+        datasets={},
+        written={},
+        deleted=set(),
+        layouts={},
+        lrecls={},
+        field_specs={"D": ("spec",)},
+        vsam={},
+        paths={},
+        _metadata_dirty=set(),
+    )
+    snapshot = _CatalogSnapshot(run, "S1")  # type: ignore[arg-type]
+    run.field_specs.pop("D")
+    snapshot.restore()
+    snapshot.cleanup()
+    assert run.field_specs == {"D": ("spec",)}
+
+
+def test_records_idcams_stores_are_compared_by_bytes(tmp_path: Path):
+    """REPRO replaces a dataset's records with ones of any layout: the
+    field names of the COBOL step that wrote it before no longer apply."""
+    from types import SimpleNamespace
+
+    from lucille.mock.jobstream.runner import _StepCatalog
+
+    run = SimpleNamespace(
+        vsam={},
+        _dataset_path=lambda key: tmp_path / key,
+        deleted=set(),
+        field_specs={"APP.D": ("spec",)},
+        layouts={},
+        lrecls={},
+        written={},
+    )
+    catalog = _StepCatalog(run, "S1", {})  # type: ignore[arg-type]
+    catalog.store("APP.D", [b"AB"], SimpleNamespace(lrecl=2))  # type: ignore[arg-type]
+    assert "APP.D" not in run.field_specs
+    assert (tmp_path / "APP.D").read_bytes() == b"AB"
+
+
+def test_mask_pii_covers_a_field_another_redefines_view_names_as_pii(
+    tmp_path: Path,
+):
+    """The base view calls the bytes CUST-SSN; the selected view calls the
+    same bytes ALT-DATA. The import names them as PII either way, and the
+    mask must cover what the warning names."""
+    copybook = """\
+       01  PII-REC.
+           05  REC-TYPE        PIC X.
+           05  BASE-AREA.
+               10  CUST-SSN    PIC X(11).
+           05  ALT-AREA REDEFINES BASE-AREA.
+               10  ALT-DATA    PIC X(11).
+"""
+    record = _parse_record(copybook)
+    src = tmp_path / "PROD.PII"
+    src.write_bytes(b"A123-45-6789")
+    inputs = tmp_path / "inputs"
+
+    done = convert_real_input(
+        src, inputs, "PROD.PII", record=record, view="PII-REC.ALT-AREA", mask_pii=True
+    )
+
+    assert not done.refused, done.detail
+    written = (inputs / "PROD.PII").read_bytes()
+    assert b"123-45-6789" not in written
+    assert written[:1] == b"A"

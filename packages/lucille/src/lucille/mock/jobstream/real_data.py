@@ -286,13 +286,19 @@ def _write_converted_layout(
     keep_spans: Sequence[tuple[int, int]],
     pii_map: dict[str, str],
     line_sequential: bool = False,
+    categories: Any = None,
 ) -> RealInputResult:
+    """*categories*: the PII fields by index as the import classified them,
+    other REDEFINES views included; the mask covers the same fields the
+    warning names."""
     specs = [pf.spec for pf in placed]
     rows = [[fld.value for fld in rec.fields] for rec in decoded.records]
     masked_map: dict[str, str] = {}
     if mask_pii:
         skip = _protected_indices(placed, keep_spans)
-        rows, masked_map = cobol_api.mask_rows(specs, rows, skip_indices=skip)
+        rows, masked_map = cobol_api.mask_rows(
+            specs, rows, skip_indices=skip, categories=categories
+        )
     encoded = _reencode_records(
         specs, rows, signs=signs, line_sequential=line_sequential
     )
@@ -451,6 +457,7 @@ def convert_real_input(
         keep_spans=[*([key_span] if key_span else []), *keep_spans],
         pii_map=pii_map,
         line_sequential=line_sequential,
+        categories=classified,
     )
 
 
@@ -470,9 +477,13 @@ def _records_of(data: bytes, lrecl: int, line_sequential: bool | None) -> list[b
     return _slice_fixed(data, lrecl)
 
 
-def _keep_matching(records_by_ds: dict[str, list[bytes]], links: Sequence[Any]) -> bool:
+def _keep_matching(
+    records_by_ds: dict[str, list[bytes]],
+    links: Sequence[Any],
+    pinned: dict[str, set[bytes]] | None = None,
+) -> bool:
     """Drop every record of a link's source whose key bytes no record of
-    its target holds. Whether a record went."""
+    its target holds, except a *pinned* one. Whether a record went."""
     changed = False
     for link in links:
         src_ds, tgt_ds = link.source.dataset.upper(), link.target.dataset.upper()
@@ -481,46 +492,53 @@ def _keep_matching(records_by_ds: dict[str, list[bytes]], links: Sequence[Any]) 
         s_off, s_len = link.source.offset, link.source.length
         t_off, t_len = link.target.offset, link.target.length
         held = {r[t_off : t_off + t_len] for r in records_by_ds[tgt_ds]}
-        kept = [r for r in records_by_ds[src_ds] if r[s_off : s_off + s_len] in held]
+        keep = (pinned or {}).get(src_ds, set())
+        kept = [
+            r
+            for r in records_by_ds[src_ds]
+            if r[s_off : s_off + s_len] in held or r in keep
+        ]
         if len(kept) != len(records_by_ds[src_ds]):
             records_by_ds[src_ds] = kept
             changed = True
     return changed
 
 
-def _needed_by_others(
-    dataset: str,
-    records_by_ds: dict[str, list[bytes]],
-    links: Sequence[Any],
-    frozen: set[str],
-) -> set[tuple[int, int, bytes]]:
-    """(offset, length, key bytes) of every key of *dataset* that a record
-    of a file this run does not cut looks up."""
-    needed: set[tuple[int, int, bytes]] = set()
-    for link in links:
-        src_ds, tgt_ds = link.source.dataset.upper(), link.target.dataset.upper()
-        if tgt_ds != dataset or src_ds not in frozen:
-            continue
-        s_off, s_len = link.source.offset, link.source.length
-        for record in records_by_ds[src_ds]:
-            needed.add(
-                (link.target.offset, link.target.length, record[s_off : s_off + s_len])
-            )
-    return needed
+def _pinned(
+    records_by_ds: dict[str, list[bytes]], links: Sequence[Any], frozen: set[str]
+) -> dict[str, set[bytes]]:
+    """Dataset -> the records a file this run does not cut (*frozen*)
+    depends on: those its records look up, those these look up in turn, and
+    so on down every chain of links."""
+    pinned: dict[str, set[bytes]] = {name: set(records_by_ds[name]) for name in frozen}
+    grew = True
+    while grew:
+        grew = False
+        for link in links:
+            src_ds, tgt_ds = link.source.dataset.upper(), link.target.dataset.upper()
+            if (
+                tgt_ds in frozen
+                or tgt_ds not in records_by_ds
+                or not pinned.get(src_ds)
+            ):
+                continue
+            s_off, s_len = link.source.offset, link.source.length
+            t_off, t_len = link.target.offset, link.target.length
+            wanted = {record[s_off : s_off + s_len] for record in pinned[src_ds]}
+            have = pinned.setdefault(tgt_ds, set())
+            more = {
+                record
+                for record in records_by_ds[tgt_ds]
+                if record[t_off : t_off + t_len] in wanted and record not in have
+            }
+            if more:
+                have.update(more)
+                grew = True
+    return pinned
 
 
-def _cut(
-    records: list[bytes], limit: int, needed: set[tuple[int, int, bytes]]
-) -> list[bytes]:
-    spans = {(offset, length) for offset, length, _ in needed}
-    return records[:limit] + [
-        record
-        for record in records[limit:]
-        if any(
-            (offset, length, record[offset : offset + length]) in needed
-            for offset, length in spans
-        )
-    ]
+def _cut(records: list[bytes], limit: int, pinned: set[bytes]) -> list[bytes]:
+    return records[:limit] + [r for r in records[limit:] if r in pinned]
 
 
 def subset_linked_inputs(
@@ -539,8 +557,9 @@ def subset_linked_inputs(
 
     *only*: the datasets (upper case) to cut, the files this run brought
     in. Any other file of the folder (one the user wrote) is never changed,
-    and the records it looks up are kept beyond *limit*, so it is not left
-    pointing at a cut record either. *framing*: dataset -> whether it was
+    and the records it looks up, and those these look up in turn, are kept
+    beyond *limit* and through the checks, so it is not left pointing at a
+    cut record either. *framing*: dataset -> whether it was
     brought in as a text file of lines; such a file is cut by whole lines.
     Returns ``{dataset: (before, after)}`` for datasets that shrank."""
     if limit <= 0 or not inputs.is_dir():
@@ -569,15 +588,14 @@ def subset_linked_inputs(
     ]
     sources = {source for source, _ in ends}
     targets = {target for _, target in ends}
+    pinned = _pinned(records_by_ds, links, frozen)
     for dataset in records_by_ds:
         if dataset not in frozen and (dataset in targets or dataset not in sources):
             records_by_ds[dataset] = _cut(
-                records_by_ds[dataset],
-                limit,
-                _needed_by_others(dataset, records_by_ds, links, frozen),
+                records_by_ds[dataset], limit, pinned.get(dataset, set())
             )
     cuttable = [link for link in links if link.source.dataset.upper() not in frozen]
-    while _keep_matching(records_by_ds, cuttable):
+    while _keep_matching(records_by_ds, cuttable, pinned):
         pass
     changed: dict[str, tuple[int, int]] = {}
     for dataset, recs in records_by_ds.items():
