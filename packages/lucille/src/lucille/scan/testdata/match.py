@@ -117,7 +117,7 @@ def _tuples(table: Table, columns: list[int]) -> list[tuple[str, ...]]:
     )
 
 
-def _keeps_keys_apart(
+def keeps_keys_apart(
     name: str,
     table: Table,
     columns: list[int],
@@ -148,13 +148,13 @@ def _can_cut(
 ) -> bool:
     """True when *feed*'s columns already have at most *limit* distinct
     combinations, or may be redrawn: the file's keys stay apart
-    (:func:`_keeps_keys_apart`), and none is matched as part of a whole
+    (:func:`keeps_keys_apart`), and none is matched as part of a whole
     key elsewhere (*bound*), which redrawing them alone would break."""
     if len(_tuples(table, feed.columns)) <= limit:
         return True
     if any((feed.source, column) in bound for column in feed.columns):
         return False
-    return _keeps_keys_apart(feed.source, table, feed.columns, drawn)
+    return keeps_keys_apart(feed.source, table, feed.columns, drawn)
 
 
 def _cut(table: Table, feed: _Feed, limit: int, rng: random.Random) -> None:
@@ -226,13 +226,13 @@ def _copy(
 ) -> None:
     """Each record of *feed*'s file takes its key parts from one record of
     *target*, together, unless that could give two of its records one
-    key (:func:`_keeps_keys_apart`). *settled*: the (file, column) already drawn for another keyed
+    key (:func:`keeps_keys_apart`). *settled*: the (file, column) already drawn for another keyed
     file; a record only takes a combination that agrees with those, and
     keeps its values when *target* holds none. The columns drawn here are
     added to it."""
     source = tables[feed.source]
     held = _tuples(tables[target], feed.parts)
-    if not held or not _keeps_keys_apart(
+    if not held or not keeps_keys_apart(
         feed.source, source, feed.columns, settled or ()
     ):
         return
@@ -241,13 +241,13 @@ def _copy(
         for place, column in enumerate(feed.columns)
         if settled and (feed.source, column) in settled
     ]
+    # one lookup per call, not a scan of *held* per record
+    by_fixed: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    for values in held:
+        by_fixed.setdefault(tuple(values[i] for i in fixed), []).append(values)
     for row in source.data.rows:
         if fixed:
-            agreeing = [
-                values
-                for values in held
-                if all(values[i] == row[feed.columns[i]] for i in fixed)
-            ]
+            agreeing = by_fixed.get(tuple(row[feed.columns[i]] for i in fixed), [])
             if not agreeing:
                 continue
             chosen = rng.choice(agreeing)

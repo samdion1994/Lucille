@@ -7,7 +7,7 @@ through :mod:`.encoding` (ASCII, EBCDIC cp037, COMP-3, COMP/COMP-5, floats).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -79,15 +79,20 @@ def mask_rows(
     rows: list[list[str]],
     *,
     skip_indices: Collection[int] = (),
+    categories: Mapping[int, PiiCategory] | None = None,
 ) -> tuple[list[list[str]], dict[str, str]]:
     """Mask PII columns in positional *rows*, skipping *skip_indices*.
+
+    *categories*: the fields to mask, by index, when the caller already
+    classified them (``classify_view_fields``, which also finds a field
+    that only another REDEFINES view names as sensitive); by default the
+    fields are classified by their own names.
 
     Returns ``(masked_rows, {column_name: category_value})``.
     """
     skip = set(skip_indices)
-    classified = {
-        idx: cat for idx, cat in classify_fields(fields).items() if idx not in skip
-    }
+    found = classify_fields(fields) if categories is None else categories
+    classified = {idx: cat for idx, cat in found.items() if idx not in skip}
     if not classified:
         return [list(r) for r in rows], {}
     out: list[list[str]] = []

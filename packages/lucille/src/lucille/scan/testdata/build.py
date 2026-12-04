@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
-from lucille.scan.testdata.match import match_keys
+from lucille.scan.testdata.match import keeps_keys_apart, match_keys
 from lucille.scan.testdata.plan import Column, Layout, Link, Plan
 
 _Node = tuple[str, int]
@@ -220,8 +220,13 @@ def _share(
     group: list[_Node],
     targets: set[_Node],
     rng: random.Random,
+    drawn: set[_Node],
+    notes: list[str],
 ) -> None:
-    """Give every column of *group* values of one of them (module doc)."""
+    """Give every column of *group* values of one of them (module doc). A
+    field of a file's own key keeps its values when drawing it could give
+    two records one key (`match.keeps_keys_apart`; *drawn*: the columns
+    already given values), and a note says so."""
     owners = [n for n in group if tables[n[0]].is_key(n[1])]
     giver = (owners or [n for n in group if n in targets] or group)[0]
     pool = _unique(tables[giver[0]].values(giver[1]))
@@ -234,8 +239,17 @@ def _share(
         if (dataset, index) in owners:
             del table.data.rows[len(pool) :]
             values = rng.sample(pool, len(table.data.rows))
+        elif not keeps_keys_apart(dataset, table, [index], drawn):
+            name = getattr(table.data.fields[index], "name", index)
+            notes.append(
+                f"{dataset}: {name} is a field of the file's key and keeps its "
+                f"own values (taking those of {giver[0]} could give two records "
+                "one key)"
+            )
+            continue
         else:
             values = [rng.choice(pool) for _ in table.data.rows]
+        drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
 
@@ -253,8 +267,9 @@ def link(
     pairs = _resolve(tables, links, result)
     targets = {target for _, target in pairs}
     rng = random.Random(seed)
+    drawn: set[_Node] = set()
     for group in _groups(pairs):
-        _share(tables, group, targets, rng)
+        _share(tables, group, targets, rng, drawn, result.notes)
     match_keys(tables, pairs, rows or _most_rows(tables), seed, result)
 
 

@@ -1763,6 +1763,7 @@ class _CatalogSnapshot:
         self._deleted = set(run.deleted)
         self._layouts = dict(run.layouts)
         self._lrecls = dict(run.lrecls)
+        self._field_specs = dict(run.field_specs)
         self._vsam = dict(run.vsam)
         self._paths = dict(run.paths)
         self._metadata_dirty = set(run._metadata_dirty)
@@ -1807,6 +1808,7 @@ class _CatalogSnapshot:
         self._run.deleted = self._deleted
         self._run.layouts = self._layouts
         self._run.lrecls = self._lrecls
+        self._run.field_specs = self._field_specs
         self._run.vsam = self._vsam
         self._run.paths = self._paths
         self._run._metadata_dirty = self._metadata_dirty
@@ -1879,6 +1881,8 @@ class _StepCatalog:
         path = self.run._dataset_path(key)
         path.write_bytes(b"".join(records))
         self.run.deleted.discard(key)
+        # the records are no longer the COBOL writer's: compare them by bytes
+        self.run.field_specs.pop(key, None)
         self.run.vsam[key] = cluster
         self.run.layouts[key] = False
         if cluster.lrecl:

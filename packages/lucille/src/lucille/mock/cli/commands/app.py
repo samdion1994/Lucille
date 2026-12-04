@@ -62,20 +62,24 @@ def _cmd_app_init(args: argparse.Namespace) -> int:
 
 def _replaced_inputs(
     output: Path, root: Path, inputs: Path
-) -> tuple[dict[str, str], set[str], set[str]]:
+) -> tuple[dict[str, str], set[str], set[str], str | None]:
     """What the app.toml that `--force` replaces says of its inputs: (the
     `view` set on each `[[input]]`, the datasets brought in from `--data`,
-    the datasets with a view whose records that init generated).
+    the datasets with a view whose records that init generated, its
+    `signs` when that is the mainframe's).
     The views are how a refused REDEFINES record is settled, so they carry
     over. The second set is what `--mask-pii` converts again; the third is
     replaced by the real file now that its view is known. Both are files
     that init wrote itself, and only into the same inputs folder as this
-    run's: a file under another folder is not what that app.toml speaks of."""
+    run's: a file under another folder is not what that app.toml speaks of.
+    The sign mode is the one the files kept in that folder were written
+    in; without `--signs` it carries over, or they would be read as native."""
     from lucille.mock.jobstream.app import load_app_toml
     from lucille.mock.jobstream.real_data import FROM_FILE
+    from lucille.mock.jobstream.signs import MAINFRAME
 
     if not output.is_file():
-        return {}, set(), set()
+        return {}, set(), set(), None
     try:
         old = load_app_toml(output)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -86,18 +90,18 @@ def _replaced_inputs(
             f"[[input]] views ({exc})",
             file=sys.stderr,
         )
-        return {}, set(), set()
+        return {}, set(), set(), None
     views = {entry.dataset: entry.view for entry in old.inputs if entry.view}
     new_inputs = inputs if inputs.is_absolute() else root / inputs
     if old.resolve(old.inputs_dir).resolve() != new_inputs.resolve():
-        return views, set(), set()
+        return views, set(), set(), None
     imported = {e.dataset for e in old.inputs if e.generate == FROM_FILE}
     generated = {
         e.dataset
         for e in old.inputs
         if e.view and e.generate in ("linked", "scenarios")
     }
-    return views, imported, generated
+    return views, imported, generated, old.signs if old.signs == MAINFRAME else None
 
 
 def _map(
@@ -107,6 +111,7 @@ def _map(
     input_views: dict[str, str] | None = None,
     reimport: set[str] | None = None,
     view_retry: set[str] | None = None,
+    saved_signs: str | None = None,
 ) -> Any:
     from lucille.mock.jobstream.app import map_application
 
@@ -124,7 +129,7 @@ def _map(
         scenario_inputs=not args.random_inputs,
         probes=not args.no_probes,
         order=order,
-        signs=args.signs,
+        signs=args.signs or saved_signs,
         data=_paths(args.data, root),
         mask_pii=bool(getattr(args, "mask_pii", False)),
         subset=getattr(args, "subset", None),

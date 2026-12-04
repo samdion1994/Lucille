@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import random
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 from lucille.scan.api import scan_repository
 from lucille.scan.testdata import build as builder
@@ -156,3 +159,43 @@ def test_a_record_shorter_than_its_recorded_key_is_skipped(tmp_path: Path) -> No
     assert made == {"APP.TRAN"}
     why = dict(plan.skipped)["APP.ACCT"]
     assert "too short for the key" in why and "scan again" in why
+
+
+def test_sharing_a_column_keeps_a_composite_key_s_records_apart() -> None:
+    """PRICE is keyed by type and category and looks both up in CATG. Giving
+    each field CATG's values on its own would leave at most nine distinct
+    keys for twelve records, and three would be dropped. The field whose
+    redraw could merge keys keeps its values, and a note says so."""
+
+    def table(name: str, widths: list[int], key: tuple[int, int], rows: list[Any]):
+        spans, offset = [], 0
+        for width in widths:
+            spans.append((offset, width))
+            offset += width
+        layout: Any = SimpleNamespace(dataset=name, key=key)
+        fields = [SimpleNamespace(name=f"F{i}") for i in range(len(widths))]
+        return builder.Table(
+            layout, SimpleNamespace(rows=[list(r) for r in rows], fields=fields), spans
+        )
+
+    catg = table(
+        "CATG", [2, 4, 4], (0, 6), [[f"T{i}", f"{i:04d}", "x"] for i in range(3)]
+    )
+    price = table(
+        "PRICE", [2, 4, 5], (0, 6), [[f"P{i % 3}", f"{i:04d}", "p"] for i in range(12)]
+    )
+    tables = {"CATG": catg, "PRICE": price}
+    drawn: set[tuple[str, int]] = set()
+    notes: list[str] = []
+    rng = random.Random(1)
+    for index in (0, 1):
+        builder._share(
+            tables, [("CATG", index), ("PRICE", index)], set(), rng, drawn, notes
+        )
+    keys = {(row[0], row[1]) for row in price.data.rows}
+    assert len(keys) == 12
+    assert {row[0] for row in price.data.rows} <= {"T0", "T1", "T2"}
+    assert notes == [
+        "PRICE: F1 is a field of the file's key and keeps its own values "
+        "(taking those of CATG could give two records one key)"
+    ]

@@ -1959,7 +1959,10 @@ stay in `real_files.py`.
 
 `FileLayout` (`splicer/real_files.py`) carries an optional `specs: tuple[Any, ...]`
 of byte-complete `FieldSpec`s attached by `engine/checks.py._file_layout` (for
-single-view FDs) and `jobstream/runner.py` (`StepFile.specs` / `JobRun.field_specs`).
+single-view FDs) and `jobstream/runner.py` (`StepFile.specs` / `JobRun.field_specs`;
+a step that is rolled back gets its `field_specs` back with the bytes
+(`_CatalogSnapshot`), and records IDCAMS stores (`_StepCatalog.store`) drop them, so
+they are compared by bytes).
 When a record differs in `compare_file`, `splicer/semantic_diff.py`
 (`format_record_diff`) decodes up to `MAX_SHOWN_FIELDS` (3) differing fields via
 `lucille.cobol.api.decode_field` (reporting field name, `PIC`, non-`DISPLAY` usage

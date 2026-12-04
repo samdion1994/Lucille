@@ -48,7 +48,10 @@ no linked inputs against a real parent, `diff_specs` refusing variable layouts, 
 inside a text constant; and a second round: no unmasked copy without a layout, key-link
 bytes kept by the mask, signs of masked and `REDEFINES`-view files, subsetting by lines and
 around files it does not cut, a refused masked re-import, a view set after generated records,
-and appended records of another layout),
+and appended records of another layout; and a third round: the whole chain a file
+the subset does not cut depends on, `init --force` keeping `signs = "mainframe"`, the mask
+covering a field another `REDEFINES` view names as PII, and field specs restored on a step
+rollback and dropped when IDCAMS stores a dataset),
 `test_phase2_broker_carve_cache.py` (COBOL<->Python runtime broker wire framing, routing,
 recording/replay, live subprocess IPC + timeout, splicer broker codegen + hybrid precedence,
 route-minimized `lu mock carve` `.cut` round-trip + `FROM CSV` spilling + `CHARACTERIZATION`
