@@ -129,7 +129,8 @@ def test_db2_sqlite_ddl_seeding_sqlcodes_and_null_indicators(tmp_path: Path) -> 
         assert res.sqlcode == SQLCODE_OK
         assert res.outputs["WS-NAME"] == "BOB"
         assert res.outputs["WS-COALESCED"] == "NONE"
-        assert res.outputs["WS-NOTE"] == ""
+        # A null leaves its host variable alone: only the indicator is sent.
+        assert "WS-NOTE" not in res.outputs
         assert res.indicators["WS-NOTE-IND"] == -1
         assert res.outputs["WS-TODAY"] == "2026-07-04"
 
@@ -733,8 +734,9 @@ def test_vsam_store_ksds_duplicate_key_aix_and_staging(tmp_path: Path) -> None:
 
     out_aix = tmp_path / "out_aix.dat"
     store.unload_to_file("CUST-KSDS", out_aix, key_name="BRANCH")
-    # CA first, then NY duplicates in insertion order (0003 before 0001)
-    assert out_aix.read_bytes() == b"0002CA222222" + b"0003NY333333" + b"0001NY111111"
+    # CA first, then the NY duplicates by primary key: a loaded KSDS holds
+    # its records in key order, whatever order the file had.
+    assert out_aix.read_bytes() == b"0002CA222222" + b"0001NY111111" + b"0003NY333333"
 
     assert store.open("CUST-KSDS", "I-O").status == "00"
 
@@ -751,8 +753,8 @@ def test_vsam_store_ksds_duplicate_key_aix_and_staging(tmp_path: Path) -> None:
     r2 = store.read_next("CUST-KSDS")
     r3 = store.read_next("CUST-KSDS")
     r4 = store.read_next("CUST-KSDS")
-    assert (r1.status, r1.record) == ("02", b"0003NY333333")
-    assert (r2.status, r2.record) == ("02", b"0001NY111111")
+    assert (r1.status, r1.record) == ("02", b"0001NY111111")
+    assert (r2.status, r2.record) == ("02", b"0003NY333333")
     assert (r3.status, r3.record) == ("00", b"0004NY444444")
     assert r4.status == "10"
 

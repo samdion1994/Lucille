@@ -283,7 +283,11 @@ def test_carve_suite_spills_large_rows_to_companion_csv(tmp_path: Path):
     )
     assert len(res.csv_files) == 1
     assert res.csv_files[0].is_file()
-    assert 'FROM CSV "carved-data/bigread-route1-in-file.csv"' in res.cut_text
+    # The name carries the suite, the category and a digest of the key, so
+    # two suites or two keys with one slug never share a file.
+    name = res.csv_files[0].name
+    assert name.startswith("bigread-route1-read-in-file-") and name.endswith(".csv")
+    assert f'FROM CSV "carved-data/{name}"' in res.cut_text
     # Must still parse cleanly through parse_cut!
     suite = parse_cut(res.cut_text)
     assert len(suite.test_cases) == 1
@@ -376,9 +380,8 @@ def test_binary_cache_key_store_lookup_eviction_and_clear(tmp_path: Path):
     assert lookup_binary(k1, tmp_path / "gone.bin", cache_dir=cache_dir) is False
     assert lookup_binary("key-c", tmp_path / "kept.bin", cache_dir=cache_dir) is True
 
-    removed = clear_binary_cache(cache_dir)
-    assert removed == 2
-    assert clear_binary_cache(cache_dir) == 0
+    assert clear_binary_cache(cache_dir) == (2, [])
+    assert clear_binary_cache(cache_dir) == (0, [])
 
 
 def test_compile_source_uses_binary_cache_and_respects_no_cache(
@@ -441,7 +444,7 @@ def test_compile_source_uses_binary_cache_and_respects_no_cache(
     parser = build_parser()
     clean_args = parser.parse_args(["clean", str(tmp_path), "--cache"])
     assert clean_args.func(clean_args) == 0
-    assert clear_binary_cache(cache_dir) == 0
+    assert clear_binary_cache(cache_dir) == (0, [])
 
 
 # -- 5. `lu mock affected --run / --watch` ------------------------------------

@@ -19,7 +19,9 @@ standalone `.cut` unit test suite:
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+import logging
 import os
 import re
 from collections.abc import Sequence
@@ -29,6 +31,8 @@ from typing import Any
 
 from lucille.mock.jobstream.path_report import Route, paragraphs, routes, squash
 from lucille.mock.runtime.broker import RecordedEvent, load_recording
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_INLINE_ROWS = 10
 
@@ -64,12 +68,19 @@ class CarveResult:
     source_label: str
     routes: list[CarvedRoute] = field(default_factory=list)
     csv_files: list[Path] = field(default_factory=list)
+    #: The paragraph the cases PERFORM the entry THRU, when the entry
+    #: falls through into the routes (None: a bare PERFORM reaches them).
+    entry_thru: str | None = None
+    #: What the carve could not settle from its inputs, for the reader.
+    notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "program": self.program_name,
             "cut_path": str(self.cut_path) if self.cut_path else None,
             "entry_paragraph": self.entry_paragraph,
+            "entry_thru": self.entry_thru,
+            "notes": list(self.notes),
             "source_label": self.source_label,
             "route_count": len(self.routes),
             "routes": [
@@ -121,6 +132,71 @@ def _events_for_route(
     return tuple(matched)
 
 
+def shared_event_paragraphs(carved: Sequence[CarvedRoute]) -> list[str]:
+    """Paragraphs whose recorded events went to more than one route.
+
+    A recorded event names the paragraph it ran in, not the loop pass, so
+    where two routes both run a paragraph (the `READ-NEXT` every pass
+    takes), each of them is given all of that paragraph's events: the
+    recording cannot say which pass read which record. The carve says so
+    rather than present those events as one route's own."""
+    owners: dict[str, set[int]] = {}
+    for route in carved:
+        for event in route.events:
+            if event.paragraph:
+                owners.setdefault(event.paragraph.upper(), set()).add(route.index)
+    return sorted(name for name, routes_ in owners.items() if len(routes_) > 1)
+
+
+def entry_thru(
+    program_path: Path, entry: str, carved: Sequence[CarvedRoute]
+) -> tuple[str | None, list[str]]:
+    """(the paragraph to PERFORM *entry* THRU, notes).
+
+    A bare `PERFORM entry` returns at the end of that paragraph. When the
+    entry falls through into the loop, as an initialization paragraph
+    does, the routes' defining paragraphs never run under it and every
+    `VERIFY PARAGRAPH ... WAS PERFORMED` fails. Then the case performs the
+    entry THRU the program's last paragraph, the rule the scaffold uses
+    for a main line that carries on (`main_line_thru`). A paragraph
+    neither form reaches is named in a note."""
+    wanted = {r.defining_paragraph.upper() for r in carved if r.defining_paragraph}
+    if not wanted:
+        return None, []
+    try:
+        from lucille.cobol import parse_cobol
+        from lucille.mock.analysis.flow_targets import normalize_flow_targets
+        from lucille.mock.analysis.refusal._plans import program_last_paragraph
+        from lucille.mock.analysis.refusal._reachability import _reachable_paragraphs
+
+        text = program_path.read_text(encoding="utf-8", errors="replace")
+        program = parse_cobol(text, filename=program_path.name).ast
+        normalize_flow_targets(program)
+        bare = {name.upper() for name in _reachable_paragraphs(program, entry)[0]}
+        if wanted <= bare:
+            return None, []
+        last = program_last_paragraph(program)
+        if last is None:
+            # No paragraph order to reason about (a stub, or a source the
+            # parser could not order): keep the bare PERFORM and say nothing.
+            return None, []
+        if last.upper() != entry.upper():
+            ranged = {
+                name.upper() for name in _reachable_paragraphs(program, entry, last)[0]
+            }
+            if wanted <= ranged:
+                return last, []
+            bare |= ranged
+    except Exception:  # noqa: BLE001 - an unreadable program keeps the bare PERFORM
+        logger.debug("carve: cannot work out the entry range", exc_info=True)
+        return None, []
+    missing = ", ".join(sorted(wanted - bare))
+    return None, [
+        f"PERFORM {entry} does not reach {missing}: the carved cases that "
+        f"verify it will fail until their PERFORM names a paragraph that does"
+    ]
+
+
 def extract_carved_routes(
     trace: dict[str, Any],
     recording: Sequence[RecordedEvent] = (),
@@ -160,9 +236,10 @@ def extract_carved_routes(
 
 
 def _format_literal(value: str) -> str:
-    stripped = value.strip()
-    if _NUMERIC_RE.match(stripped):
-        return stripped
+    # The whole value, spaces included: `" 123 "` unquoted would replay as
+    # `MOVE 123`, which is not the text that was recorded.
+    if _NUMERIC_RE.fullmatch(value):
+        return value
     escaped = value.replace('"', '""')
     return f'"{escaped}"'
 
@@ -204,8 +281,15 @@ def _rows_block_lines(
 ) -> list[str]:
     lines = [f"    MOCK {target} ROWS"]
     if len(rows) > max_inline_rows and csv_dir is not None:
-        slug = _SAFE_SLUG_RE.sub("_", key).strip("_").lower() or "data"
-        csv_path = csv_dir / f"{program_name.lower()}-route{route_index}-{slug}.csv"
+        # One file per mock: the category and a digest of the whole key
+        # keep READ CUSTOMER and CALL "CUSTOMER" (or two keys with one
+        # slug) apart, and `program_name` carries the suite's own name so
+        # a second carved suite does not replace the first one's data.
+        slug = _SAFE_SLUG_RE.sub("_", key).strip("_").lower()[:40] or "data"
+        digest = hashlib.sha256(f"{cat}\0{key}".encode()).hexdigest()[:8]
+        csv_path = csv_dir / (
+            f"{program_name.lower()}-route{route_index}-{cat.lower()}-{slug}-{digest}.csv"
+        )
         columns = list(dict.fromkeys(k for row in rows for k in row))
         _write_csv_companion(csv_path, columns, rows)
         csv_files.append(csv_path)
@@ -283,6 +367,8 @@ def _render_case(
     entry_paragraph: str,
     source_label: str,
     *,
+    thru: str | None = None,
+    shared: Sequence[str] = (),
     program_name: str,
     max_inline_rows: int,
     csv_dir: Path | None,
@@ -307,7 +393,19 @@ def _render_case(
                 csv_files=csv_files,
             )
         )
-    lines.append(f"    PERFORM {entry_paragraph}")
+    lines.append(f"    PERFORM {entry_paragraph}" + (f" THRU {thru}" if thru else ""))
+    own_shared = sorted(
+        {e.paragraph.upper() for e in route.events if e.paragraph} & set(shared)
+    )
+    if own_shared:
+        lines.append(
+            f"    *> NOTE: the recording does not say which loop pass produced "
+            f"the events of {', '.join(own_shared)};"
+        )
+        lines.append(
+            "    *> every route that runs it is given all of them. Trim the "
+            "rows to this route's own before relying on the case."
+        )
     origin = source_label or "recorded trace"
     lines.append(
         f"    *> CHARACTERIZATION: carved from {origin} "
@@ -369,6 +467,14 @@ def carve_suite(
     """
     program_name = program_path.stem.upper()
     entry, carved_routes = extract_carved_routes(trace, recording)
+    thru, notes = entry_thru(program_path, entry, carved_routes)
+    shared = shared_event_paragraphs(carved_routes)
+    if shared:
+        notes.append(
+            f"the recording does not say which loop pass produced the events "
+            f"of {', '.join(shared)}: each route that runs it was given all "
+            f"of them"
+        )
     cut_dir = output_path.parent.resolve() if output_path is not None else None
     csv_dir = (cut_dir / "carved-data") if cut_dir is not None else None
     prog_ref = (
@@ -388,7 +494,11 @@ def carve_suite(
                 route,
                 entry,
                 source_label,
-                program_name=program_name,
+                thru=thru,
+                shared=shared,
+                # The data files carry the suite file's name, so two suites
+                # carved from one program keep their own.
+                program_name=(output_path.stem if output_path else program_name),
                 max_inline_rows=max_inline_rows,
                 csv_dir=csv_dir,
                 cut_dir=cut_dir,
@@ -407,6 +517,8 @@ def carve_suite(
         source_label=source_label,
         routes=carved_routes,
         csv_files=csv_files,
+        entry_thru=thru,
+        notes=notes,
     )
 
 

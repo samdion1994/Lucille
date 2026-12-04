@@ -35,7 +35,7 @@ from lucille.mock.runtime.broker import (
     RecordedEvent,
     RecordingBrokerHandler,
 )
-from lucille.mock.runtime.vsam_store import VsamStore
+from lucille.mock.runtime.vsam_store import VsamResult, VsamStore
 
 #: Standard CICS EIBRESP numeric codes.
 RESP_NORMAL = 0
@@ -58,6 +58,24 @@ RESP_CONTAINERERR = 110
 RESP_CHANNELERR = 122
 
 _ABSTIME_EPOCH = _dt.datetime(1900, 1, 1, 0, 0, 0)
+
+#: The abend a chain gets when it is stopped at its hop limit with a
+#: transfer still to run (CICS's own code for a runaway task).
+HOP_LIMIT_ABEND = "AICA"
+
+#: A file request CICS answers INVREQ (an ENDBR with no browse to end).
+_INVALID_REQUEST = VsamResult("90", message="invalid request")
+
+
+def _item_index(raw: str, count: int) -> int | None:
+    """The zero-based index of queue item *raw* (one-based), or None when
+    it is not a number of an item the queue holds."""
+    try:
+        index = int(raw.strip()) - 1
+    except ValueError:
+        return None
+    return index if 0 <= index < count else None
+
 
 _VSAM_TO_CICS_RESP: dict[str, int] = {
     "00": RESP_NORMAL,
@@ -265,6 +283,10 @@ class CicsSession:
         self.channels: dict[str, dict[str, str]] = {}
         self.tsq: dict[str, list[str]] = {}
         self._tsq_pos: dict[str, int] = {}
+        #: Files with a browse a STARTBR began and no ENDBR has ended.
+        self._browsing: set[str] = set()
+        #: Programs a LINKed level may XCTL through before it is stopped.
+        self.max_link_hops = 16
         self.tdq: dict[str, deque[str]] = {}
         self._active_inputs: dict[str, str] = {}
         self._active_screen: CicsScreenState | None = None
@@ -439,14 +461,16 @@ class CicsSession:
                 abend_code=code,
             )
             return RESP_NORMAL, {"ABCODE": code}
+        # A transfer with no program fails before it changes anything: the
+        # caller keeps its own COMMAREA and channel.
+        if cmd in ("XCTL", "LINK") and not args.get("PROGRAM", "").strip():
+            return RESP_PGMIDERR, {}
         if "COMMAREA" in args:
             self.commarea = args["COMMAREA"]
         if "CHANNEL" in args:
             self.current_channel = args["CHANNEL"].upper()
         if cmd == "XCTL":
             target = args.get("PROGRAM", "").upper()
-            if not target:
-                return RESP_PGMIDERR, {}
             self.pending_transition = CicsTransition(
                 kind="XCTL",
                 from_program=self.current_program,
@@ -486,7 +510,25 @@ class CicsSession:
         self.invoking_program = caller
         self.current_program = target
         try:
+            self.pending_transition = None
             self._link_runner(target)
+            # A linked program that XCTLs hands its logical level on: the
+            # program it names runs there, and the caller resumes only when
+            # that level RETURNs.
+            hops = 1
+            while (onward := self._pending_xctl_target()) is not None:
+                if hops >= self.max_link_hops:
+                    self.pending_transition = CicsTransition(
+                        kind="ABEND",
+                        from_program=self.current_program,
+                        abend_code=HOP_LIMIT_ABEND,
+                    )
+                    break
+                hops += 1
+                self.pending_transition = None
+                self.invoking_program = self.current_program
+                self.current_program = onward
+                self._link_runner(onward)
         finally:
             self.current_program = caller
             self.invoking_program = prev_invoking
@@ -497,6 +539,14 @@ class CicsSession:
             ):
                 self.pending_transition = None
         return RESP_NORMAL, {"PROGRAM": target, "COMMAREA": self.commarea}
+
+    def _pending_xctl_target(self) -> str | None:
+        """The program a pending XCTL names (the program just run sets it
+        through its own commands), or None."""
+        pending = self.pending_transition
+        if pending is not None and pending.kind == "XCTL" and pending.to_program:
+            return pending.to_program
+        return None
 
     # -- Channels & Containers -----------------------------------------------
 
@@ -529,14 +579,18 @@ class CicsSession:
         if not qname:
             return RESP_QIDERR, {}
         if cmd == "WRITEQ TS":
-            items = self.tsq.setdefault(qname, [])
             data = args.get("FROM", "")
             if args.get("REWRITE") and "ITEM" in args:
-                idx = int(args["ITEM"]) - 1
-                if not (0 <= idx < len(items)):
+                # A rewrite never makes the queue it does not find.
+                if qname not in self.tsq:
+                    return RESP_QIDERR, {}
+                items = self.tsq[qname]
+                idx = _item_index(args["ITEM"], len(items))
+                if idx is None:
                     return RESP_ITEMERR, {}
                 items[idx] = data
                 return RESP_NORMAL, {"ITEM": str(idx + 1)}
+            items = self.tsq.setdefault(qname, [])
             items.append(data)
             return RESP_NORMAL, {"ITEM": str(len(items)), "NUMITEMS": str(len(items))}
         if qname not in self.tsq:
@@ -547,8 +601,8 @@ class CicsSession:
             return RESP_NORMAL, {}
         items = self.tsq[qname]
         if "ITEM" in args and args["ITEM"]:
-            idx = int(args["ITEM"]) - 1
-            if not (0 <= idx < len(items)):
+            idx = _item_index(args["ITEM"], len(items))
+            if idx is None:
                 return RESP_ITEMERR, {}
             self._tsq_pos[qname] = idx + 1
             return RESP_NORMAL, {
@@ -606,11 +660,15 @@ class CicsSession:
             return RESP_NORMAL, {"ABSTIME": str(abstime)}
         # FORMATTIME
         raw_abs = args.get("ABSTIME")
-        moment = (
-            _dt_from_abstime(int(raw_abs))
-            if raw_abs
-            else _resolve_cics_clock(self.current_date)
-        )
+        if raw_abs:
+            try:
+                moment = _dt_from_abstime(int(raw_abs))
+            except (ValueError, OverflowError):
+                # Not a number, or a time no date can hold: the command's
+                # ERROR condition, not a crash of the broker.
+                return RESP_ERROR, {"ABSTIME": raw_abs}
+        else:
+            moment = _resolve_cics_clock(self.current_date)
         dsep = args.get("DATESEP", "")
         tsep = args.get("TIMESEP", "")
         julian = f"{moment.strftime('%y')}{moment.timetuple().tm_yday:03d}"
@@ -637,7 +695,11 @@ class CicsSession:
             res = self._run_vsam_for_cics(cmd, target, args)
         except KeyError:
             return RESP_FILENOTFOUND, {"FILE": cics_file}
-        resp = _VSAM_TO_CICS_RESP.get(res.status, RESP_ERROR)
+        resp = (
+            RESP_INVREQ
+            if res is _INVALID_REQUEST
+            else _VSAM_TO_CICS_RESP.get(res.status, RESP_ERROR)
+        )
         out: dict[str, str] = {"FILE_STATUS": res.status}
         if res.record is not None:
             out["INTO"] = res.record.decode("latin-1")
@@ -647,6 +709,15 @@ class CicsSession:
     def _run_vsam_for_cics(self, cmd: str, target: str, args: dict[str, str]) -> Any:
         assert self.vsam_store is not None
         store = self.vsam_store
+        if cmd == "ENDBR":
+            # Ends the browse and nothing else: the file stays open, and
+            # with no browse to end the request is invalid (and opens
+            # nothing).
+            store._spec(target)  # an unknown file is still FILENOTFOUND
+            if target not in self._browsing:
+                return _INVALID_REQUEST
+            self._browsing.discard(target)
+            return VsamResult("00")
         if target not in store._open_modes:
             store.open(target, "I-O")
         key_bytes = args.get("RIDFLD", "").encode("latin-1")
@@ -661,12 +732,15 @@ class CicsSession:
             return store.delete(target, key_bytes or None)
         if cmd == "STARTBR":
             op = "=" if args.get("EQUAL") else ">="
-            return store.start(target, key_bytes, op=op, key_name=key_name)
+            started = store.start(target, key_bytes, op=op, key_name=key_name)
+            if started.status == "00":
+                self._browsing.add(target)
+            return started
         if cmd == "READNEXT":
             return store.read_next(target)
         if cmd == "READPREV":
             return store.read_previous(target)
-        return store.close(target)
+        return _INVALID_REQUEST
 
 
 class CicsBrokerHandler:
@@ -790,6 +864,12 @@ class CicsChainRunner:
                 break
             transitions.append(tr)
             if tr.kind == "XCTL" and tr.to_program:
+                if hops >= self.max_hops_per_turn:
+                    # The limit stops a transfer that was still to run:
+                    # the turn did not end, so it is not reported as a
+                    # RETURN with no next transaction.
+                    abend_code = HOP_LIMIT_ABEND
+                    break
                 current_prog = tr.to_program
                 continue
             if tr.kind == "RETURN":

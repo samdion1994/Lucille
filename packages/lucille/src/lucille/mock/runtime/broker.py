@@ -32,7 +32,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from lucille.mock.runtime._proc import kill_tree
+from lucille.mock.runtime._proc import (
+    CONTINUATION_CAPTURE_BYTES,
+    MARKER_CAPTURE_BYTES,
+    STDERR_CAPTURE_BYTES,
+    STDOUT_CAPTURE_BYTES,
+    _CappedStdout,
+    _not_kept_note,
+    kill_tree,
+)
 from lucille.mock.runtime.executor import (
     NOT_FOUND_EXIT_CODE,
     TIMEOUT_EXIT_CODE,
@@ -44,6 +52,9 @@ logger = logging.getLogger(__name__)
 REQ_PREFIX = "__LUCILLE_REQ__|"
 RES_PREFIX = "__LUCILLE_RES__|"
 RECORDING_VERSION = 1
+_CHUNK = 64 * 1024
+#: Seconds between two looks at the size of a `file_cap` file.
+_FILE_POLL_SECONDS = 0.1
 
 _ESCAPE_PAIRS = (
     ("%", "%25"),
@@ -317,10 +328,37 @@ def load_recording(path: Path) -> list[RecordedEvent]:
     return [RecordedEvent.from_dict(item) for item in items if isinstance(item, dict)]
 
 
-def _read_stderr(pipe: Any, sink: list[str]) -> None:
+class _BoundedText:
+    """Text kept up to `limit` characters; the rest is read and dropped, so
+    a binary that prints until its timeout cannot fill the host's memory
+    while its pipe is still drained."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.parts: list[str] = []
+        self.kept = 0
+        self.dropped = 0
+
+    def add(self, text: str) -> None:
+        room = self.limit - self.kept
+        if room >= len(text):
+            self.parts.append(text)
+            self.kept += len(text)
+            return
+        if room > 0:
+            self.parts.append(text[:room])
+            self.kept += room
+        self.dropped += len(text) - max(room, 0)
+
+    def text(self) -> str:
+        return "".join(self.parts)
+
+
+def _read_stderr(pipe: Any, sink: _BoundedText) -> None:
     try:
-        sink.append(pipe.read())
-    except OSError:
+        while chunk := pipe.read(_CHUNK):
+            sink.add(chunk)
+    except (OSError, ValueError):
         logger.debug("broker stderr reader failed", exc_info=True)
     finally:
         try:
@@ -332,14 +370,18 @@ def _read_stderr(pipe: Any, sink: list[str]) -> None:
 def _handle_stdout_loop(
     proc: subprocess.Popen[str],
     recorder: RecordingBrokerHandler,
-) -> list[str]:
-    normal_lines: list[str] = []
+    kept: _CappedStdout,
+) -> None:
+    """Answer each request line and keep the others as `_run_capped` keeps
+    a test binary's stdout: all of it up to the cap, then the marker lines.
+    Requests go on being answered past the cap."""
     assert proc.stdout is not None
     assert proc.stdin is not None
-    for line in proc.stdout:
+    # `readline(n)`: a "line" that never ends comes in pieces, not at once.
+    while line := proc.stdout.readline(_CHUNK):
         req = parse_request(line)
         if req is None:
-            normal_lines.append(line)
+            kept.feed(line.encode("latin-1", errors="replace"))
             continue
         res = recorder.handle(req)
         try:
@@ -348,7 +390,26 @@ def _handle_stdout_loop(
         except (BrokenPipeError, OSError):
             logger.debug("broker stdin closed before response seq=%d", req.seq)
             break
-    return normal_lines
+
+
+def _watch_file_cap(
+    proc: subprocess.Popen[str],
+    file_cap: tuple[Path, int],
+    reached: threading.Event,
+    done: threading.Event,
+) -> None:
+    """Kill the binary's tree once the file it writes (its trace, where no
+    FIFO cuts it as it is written) holds `limit` bytes."""
+    path, limit = file_cap
+    while not done.wait(_FILE_POLL_SECONDS):
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue  # not written yet
+        if size >= limit:
+            reached.set()
+            kill_tree(proc)
+            return
 
 
 def _spawn_brokered(
@@ -383,11 +444,17 @@ def run_brokered_process(
     env: Mapping[str, str] | None = None,
     handler: BrokerHandler,
     timeout_seconds: int = 30,
+    file_cap: tuple[Path, int] | None = None,
+    file_cap_note: str = "",
 ) -> tuple[ExecutionResult, list[RecordedEvent]]:
     """Run *cmd* with live line-framed IPC dispatched through *handler*.
 
     Returns ``(ExecutionResult, recorded_events)``. Kills the full process
-    tree on timeout (exit 124).
+    tree on timeout (exit 124), when *handler* raises (the error goes on to
+    the caller once the tree is gone), and once the file of *file_cap*
+    ``(path, limit)`` holds ``limit`` bytes (*file_cap_note* is then added
+    to stderr). What the binary prints is kept in bounded memory, as
+    `_proc._run_capped` keeps it.
     """
     recorder = (
         handler
@@ -400,38 +467,57 @@ def run_brokered_process(
         assert err_result is not None
         return err_result, []
 
-    timed_out_flag = [False]
+    timed_out = threading.Event()
 
     def _on_timeout() -> None:
-        timed_out_flag[0] = True
+        timed_out.set()
         kill_tree(proc)
 
     timer = threading.Timer(timeout, _on_timeout)
     timer.daemon = True
     timer.start()
-    stderr_chunks: list[str] = []
+    stdout = _CappedStdout(
+        STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES, CONTINUATION_CAPTURE_BYTES
+    )
+    stderr = _BoundedText(STDERR_CAPTURE_BYTES)
     err_thread = threading.Thread(
-        target=_read_stderr, args=(proc.stderr, stderr_chunks), daemon=True
+        target=_read_stderr, args=(proc.stderr, stderr), daemon=True
     )
     err_thread.start()
+    capped, done = threading.Event(), threading.Event()
+    if file_cap is not None:
+        threading.Thread(
+            target=_watch_file_cap, args=(proc, file_cap, capped, done), daemon=True
+        ).start()
     try:
-        stdout_lines = _handle_stdout_loop(proc, recorder)
+        _handle_stdout_loop(proc, recorder, stdout)
         proc.wait()
+    except BaseException:
+        # The handler failed: closing stdin does not stop a binary that
+        # goes on after end of input, so its tree is killed and reaped
+        # before the timer that would have done it is cancelled.
+        kill_tree(proc)
+        proc.wait()
+        raise
     finally:
+        done.set()
         timer.cancel()
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
         err_thread.join(timeout=2.0)
 
-    exit_code = TIMEOUT_EXIT_CODE if timed_out_flag[0] else int(proc.returncode or 0)
+    exit_code = TIMEOUT_EXIT_CODE if timed_out.is_set() else int(proc.returncode or 0)
     return (
         ExecutionResult(
             exit_code=exit_code,
-            stdout="".join(stdout_lines),
-            stderr="".join(stderr_chunks),
+            stdout=stdout.result().decode("latin-1"),
+            stderr=stderr.text()
+            + _not_kept_note(stdout.dropped)
+            + (file_cap_note if capped.is_set() else ""),
         ),
         list(recorder.events),
     )

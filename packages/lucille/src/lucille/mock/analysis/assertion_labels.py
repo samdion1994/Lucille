@@ -287,12 +287,19 @@ def summarize_labels(items: list[LabelledAssertion]) -> dict[str, int]:
 def summarize_assertion_quality(cut_text: str, suite: Any) -> dict[str, Any]:
     """Assertion provenance counts plus vacuous (0-assertion) test cases for
     standard ``lu mock run`` console and JSON summaries."""
-    counts = summarize_labels(scan_assertion_labels(cut_text))
-    vacuous = [
-        case.name
-        for case in (getattr(suite, "test_cases", None) or ())
-        if getattr(case, "assertion_count", 0) == 0
+    cases = list(getattr(suite, "test_cases", None) or ())
+    # The suite holds the selected cases (`--case`); the text holds all of
+    # them. Count the assertions of the selected ones, so both numbers
+    # describe the same cases. A provider row answers to its template's
+    # name, which is the name the text records.
+    selected = {getattr(case, "template_name", None) or case.name for case in cases}
+    items = [
+        item
+        for item in scan_assertion_labels(cut_text)
+        if not item.case_name or item.case_name in selected
     ]
+    counts = summarize_labels(items)
+    vacuous = [case.name for case in cases if getattr(case, "assertion_count", 0) == 0]
     return {
         **counts,
         "vacuousCases": len(vacuous),

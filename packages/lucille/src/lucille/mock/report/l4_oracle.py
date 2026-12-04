@@ -30,12 +30,21 @@ class L4ComparisonResult:
     divergences: tuple[dict[str, Any], ...] = ()
     errors: tuple[str, ...] = ()
     compared_datasets: int = 0
+    #: Local outputs with no file of their name in the mainframe directory.
+    missing_datasets: tuple[str, ...] = ()
+    #: Whether local outputs were given at all. False: a confirmation rests
+    #: on the spool's case results alone, and says so.
+    datasets_requested: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "confirmedCases": sorted(self.confirmed_cases),
             "spoolFiles": list(self.spool_files),
             "comparedDatasets": self.compared_datasets,
+            "datasetComparison": (
+                "performed" if self.datasets_requested else "not performed"
+            ),
+            "missingDatasets": list(self.missing_datasets),
             "datasetDiffs": list(self.dataset_diffs),
             "divergences": list(self.divergences),
             "errors": list(self.errors),
@@ -44,11 +53,14 @@ class L4ComparisonResult:
 
 def _scan_spool_files(
     mainframe_dir: Path,
-) -> tuple[list[str], dict[str, tuple[bool, list[str]]]]:
+) -> tuple[list[str], dict[str, list[tuple[bool, list[str]]]]]:
     """Scan *mainframe_dir* for JES spool logs containing ``__LUCILLE__``
-    markers. Returns ``(spool_names, {case_name: (passed, failure_reasons)})``."""
+    markers. Returns ``(spool_names, {case_name: [(passed,
+    failure_reasons), ...]})``: every occurrence of a name, since TESTCASE
+    names need not be unique and a later pass must not hide an earlier
+    failure."""
     spool_files: list[str] = []
-    by_case: dict[str, tuple[bool, list[str]]] = {}
+    by_case: dict[str, list[tuple[bool, list[str]]]] = {}
     for entry in sorted(mainframe_dir.rglob("*")):
         if not entry.is_file():
             continue
@@ -61,7 +73,9 @@ def _scan_spool_files(
             continue
         spool_files.append(str(entry.relative_to(mainframe_dir)))
         for res in parsed.results:
-            by_case[res.case_name] = (res.passed, list(res.failure_reasons))
+            by_case.setdefault(res.case_name, []).append(
+                (res.passed, list(res.failure_reasons))
+            )
     return spool_files, by_case
 
 
@@ -69,12 +83,16 @@ def _compare_datasets(
     mainframe_dir: Path,
     local_outputs: Mapping[str, bytes],
     layouts: Mapping[str, FileLayout],
-) -> tuple[int, list[dict[str, str]]]:
+) -> tuple[int, list[dict[str, str]], list[str]]:
     compared = 0
     diffs: list[dict[str, str]] = []
+    missing: list[str] = []
     for name, local_bytes in sorted(local_outputs.items()):
         mf_path = mainframe_dir / name
         if not mf_path.is_file():
+            # Asked to be compared and nothing to compare it with: the
+            # evidence is incomplete, not clean.
+            missing.append(name)
             continue
         compared += 1
         mf_bytes = mf_path.read_bytes()
@@ -82,7 +100,7 @@ def _compare_datasets(
         diff = compare_file(local_bytes, mf_bytes, layout)
         if diff is not None:
             diffs.append({"dataset": name, "difference": diff})
-    return compared, diffs
+    return compared, diffs, missing
 
 
 def compare_mainframe_artifacts(
@@ -99,28 +117,37 @@ def compare_mainframe_artifacts(
             errors=(f"mainframe output directory {mainframe_dir} does not exist",)
         )
     spool_files, mf_cases = _scan_spool_files(mainframe_dir)
-    compared_ds, dataset_diffs = _compare_datasets(
+    compared_ds, dataset_diffs, missing = _compare_datasets(
         mainframe_dir, local_outputs or {}, layouts or {}
     )
+    local_status: dict[str, list[str]] = {}
+    for case in cases:
+        local_status.setdefault(str(case.get("name") or ""), []).append(
+            str(case.get("status") or "")
+        )
     confirmed: set[str] = set()
     divergences: list[dict[str, Any]] = []
-    for case in cases:
-        name = str(case.get("name") or "")
-        local_status = str(case.get("status") or "")
-        mf_entry = mf_cases.get(name)
-        if mf_entry is None:
+    for name, statuses in local_status.items():
+        occurrences = mf_cases.get(name)
+        if not occurrences:
             continue
-        mf_passed, mf_reasons = mf_entry
-        if local_status == "passed" and mf_passed:
-            if not dataset_diffs:
+        local_ok = all(status == "passed" for status in statuses)
+        mf_ok = all(passed for passed, _ in occurrences)
+        # A name is confirmed only when every case of that name passed on
+        # both sides: results are matched by name, so one failing
+        # occurrence leaves every case of the name unconfirmed.
+        if local_ok and mf_ok:
+            if not dataset_diffs and not missing:
                 confirmed.add(name)
-        elif (local_status == "passed") != mf_passed:
+        elif local_ok != mf_ok:
             divergences.append(
                 {
                     "case": name,
-                    "localStatus": local_status,
-                    "mainframeStatus": "passed" if mf_passed else "failed",
-                    "mainframeFailures": mf_reasons,
+                    "localStatus": "passed" if local_ok else "failed",
+                    "mainframeStatus": "passed" if mf_ok else "failed",
+                    "mainframeFailures": [
+                        reason for _, reasons in occurrences for reason in reasons
+                    ],
                 }
             )
     errors: list[str] = []
@@ -128,6 +155,11 @@ def compare_mainframe_artifacts(
         errors.append(
             f"no __LUCILLE__ JES spool logs or matching datasets found in {mainframe_dir}"
         )
+    errors.extend(
+        f"output dataset {name} has no counterpart in {mainframe_dir}: "
+        "nothing is confirmed until every dataset given can be compared"
+        for name in missing
+    )
     return L4ComparisonResult(
         confirmed_cases=frozenset(confirmed),
         spool_files=tuple(spool_files),
@@ -135,4 +167,6 @@ def compare_mainframe_artifacts(
         divergences=tuple(divergences),
         errors=tuple(errors),
         compared_datasets=compared_ds,
+        missing_datasets=tuple(missing),
+        datasets_requested=bool(local_outputs),
     )

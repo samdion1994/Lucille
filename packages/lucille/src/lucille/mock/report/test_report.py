@@ -1399,8 +1399,13 @@ class _ReportBuild:
                     and not self.lint_problems
                 ):
                     case["level"] = "L4"
+                    # The report has no local output datasets to hand the
+                    # oracle, so the confirmation is the case's own result
+                    # in the spool and nothing more; it says so.
                     case["levelReason"] = (
-                        "Mainframe-confirmed via offline z/OS artifact comparison."
+                        "Mainframe-confirmed: the case passed in the z/OS "
+                        "spool as it did here. Output datasets were not "
+                        "compared."
                     )
                     promoted += 1
             l4_step.details = result.to_dict()
@@ -1410,7 +1415,13 @@ class _ReportBuild:
                 f"{promoted} case(s) promoted to L4 from "
                 f"{len(result.spool_files)} spool file(s), "
                 f"{len(result.divergences)} divergence(s), "
-                f"{len(result.dataset_diffs)} dataset diff(s)."
+                f"{len(result.dataset_diffs)} dataset diff(s). "
+                + (
+                    f"{result.compared_datasets} output dataset(s) compared."
+                    if result.datasets_requested
+                    else "Output datasets were not compared: the confirmation "
+                    "rests on the spool's case results alone."
+                )
             )
         self.steps.append(l4_step)
         return True

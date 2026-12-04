@@ -2674,7 +2674,8 @@ stderr and neither rewritten nor removed; one left as it was keeps its record an
 longer in `--data` is removed with a note, a refusal removes every file of that name
 in any case, and a `--data` file that is the inputs file itself is skipped. `view_retry` is the datasets with a
 `view` that the earlier init generated records for (`linked`, `scenarios`): the real
-file replaces them, where otherwise an existing file stops the import. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
+file replaces them, where otherwise an existing file stops the import.
+Without a COBOL reader layout, `convert_real_input` falls back to CP037 text
 conversion (`CONVERTED`) and refuses binary bytes (`holds_binary` / `REFUSED`).
 When `--signs` is omitted on `app init`, `signs.detect_mainframe_signs` and EBCDIC
 conversions auto-select `signs = "mainframe"` with a note (passing `--signs native`
@@ -2741,10 +2742,39 @@ carved assertion with `*> CHARACTERIZATION: carved from <JOB>.<STEP> (route N, K
 and emits `VERIFY PARAGRAPH <defining_para> WAS PERFORMED AT LEAST ONCE`. Supports
 `--json` output and refuses to overwrite an existing `.cut` without `--force`.
 
+A companion CSV is named `<suite stem>-route<N>-<category>-<key slug>-<sha8>.csv`,
+so two suites in one folder, or two keys with one slug, never share a file. A
+value is inlined unquoted only when the whole of it is a number (`" 123 "`
+stays text). When a bare `PERFORM <entry>` does not reach the routes' defining
+paragraphs (an initialization paragraph that falls through into the loop), the
+case performs the entry `THRU` the program's last paragraph (`entry_thru`,
+`CarveResult.entry_thru`); a paragraph neither form reaches is reported in
+`CarveResult.notes`, which the command prints. Events several routes share are
+attributed to each of them and marked with a `NOTE` comment
+(`shared_event_paragraphs`): the trace does not say which pass made a call.
+
 Also added in Phase 2: `lu mock clean --cache` (also active under `--all`) clears
 compiled-binary cache slots via `runtime.binary_cache.clear_binary_cache`, and
 `lu mock affected --run` / `--watch [--interval SEC]` (`watch_affected`) polls
 watched COBOL/copybook/`.cut` files and re-runs affected suites on edit.
+A watched file that is deleted counts as changed, like a new or modified one.
+`clean --cache` names the cache slots it could not remove and exits with
+findings. `lu mock run` gives a suite with `USE REAL SQL` a broker handler
+(`_real_sql_broker`: one SQLite database per case) and closes it after the run.
+
+Job-stream details from the same review (`jobstream/`): an alternate index
+answers to every PATH defined over it (`VsamAlternateIndex.path_names`), a
+BLDINDEX checks each output dataset, and a catalog change IDCAMS makes is
+reported to the step's catalog (`metadata_changed`). A degraded copy-through
+keeps the framing its inputs are known to have (`_framings`), so a later
+fixed-length reader still gets padded records. The scheduler importers treat
+Control-M condition names as case-sensitive, read a CA-7 job name whole, and
+resolve TWS predecessors after every application is read, by operation number
+inside the application that owns it. `real_data` compares link keys on the
+record body (a line without its line ending, padded as the reader sees it), and
+under `--mask-pii` a text field that groups key bytes with other bytes is
+masked and gets only its key characters back (`_partly_protected`); a packed or
+binary field on a key still stays whole.
 
 ## `lu mock app diff [ROOT] [--base REF] [--hook]` (2026-11-18)
 

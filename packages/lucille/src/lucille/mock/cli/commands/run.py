@@ -1023,6 +1023,20 @@ class _SuiteRun:
             program_file=self.source_path,
         )
 
+    def _real_sql_broker(self) -> Any | None:
+        """The handler answering the binary's `USE REAL SQL` requests: a
+        database per test case, or None when no case uses one."""
+        if not self.checked.uses_broker:
+            return None
+        from lucille.mock.engine.real_sql import RealSqlCaseRouter
+        from lucille.mock.runtime.db2_sqlite import declared_cursors
+
+        return RealSqlCaseRouter(
+            self.suite,
+            self.cut_path.resolve().parent,
+            declared_cursors(self.checked.lines or []),
+        )
+
     def _run(self, tmp: Path, instrumented_path: Path, compiled: Any) -> None:
         """Run the binary; read the trace, the output files and gcov while
         the sandbox still exists."""
@@ -1037,11 +1051,19 @@ class _SuiteRun:
         trace_path = (
             tmp / f"{instrumented_path.stem}.trace" if self.trace_compile else None
         )
-        self.executed = toolchain.run_binary(
-            compiled.binary_path,
-            timeout_seconds=args.timeout,
-            trace_path=trace_path,
-        )
+        broker = self._real_sql_broker()
+        try:
+            self.executed = toolchain.run_binary(
+                compiled.binary_path,
+                timeout_seconds=args.timeout,
+                trace_path=trace_path,
+                # Passed only when a case needs it, so a toolchain stand-in
+                # that knows nothing of brokers still serves every other run.
+                **({"broker_handler": broker} if broker is not None else {}),
+            )
+        finally:
+            if broker is not None:
+                broker.close()
 
         # Must be read while the sandbox still exists -- the context
         # manager removes it on exit unless --keep-sandbox was given.

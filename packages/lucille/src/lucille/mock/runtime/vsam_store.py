@@ -66,14 +66,25 @@ class VsamResult:
     message: str = ""
 
 
+#: One record in a key's order: (key value, primary key, arrival sequence).
+_Entry = tuple[bytes, bytes, int]
+
+
 @dataclass
 class _CursorPos:
-    """Active sequential browse position for one open VSAM file."""
+    """Active sequential browse position for one open VSAM file.
+
+    The position is a place in the key's order, not an index into a list
+    read when the browse began: each read looks the next record up among
+    the rows as they are now, so a record written, rewritten or deleted
+    during the browse is met (or not) where its key puts it."""
 
     key_name: str | None  # None -> primary key, else uppercase AIX key name
-    entries: list[tuple[bytes, bytes, int]]  # (sort_key, pk, seq)
-    index: int = -1  # points to last returned item; next read is index + 1
-    pending_first: bool = False  # True right after START before first READ NEXT
+    #: Where the browse stands in the key's order; None is before the first.
+    at: tuple[bytes, int] | None = None
+    #: True after OPEN / START: the next read returns the record at `at`
+    #: itself (or the nearest one that way), not the one beyond it.
+    inclusive: bool = True
 
 
 def _fit_record(record: bytes, length: int) -> bytes:
@@ -165,19 +176,28 @@ class VsamStore:
         return spec
 
     def stage_records(self, file: str, records: Sequence[bytes]) -> int:
-        """Clear *file* and load *records* (enforcing PK & unique AIX rules)."""
+        """Clear *file* and load *records* (enforcing PK & unique AIX rules).
+
+        The records go in by primary key, whatever order they come in: a
+        KSDS holds them that way, so an alternate index built over the
+        loaded file lists the records sharing a key in primary-key order.
+        A record written later joins the end of its key's list, as VSAM
+        adds its pointer."""
         spec = self._spec(file)
         self._clear_rows(spec.name)
-        loaded = 0
-        for raw in records:
-            res = self._insert_record(spec, _fit_record(raw, spec.record_length))
+        fitted = [
+            (number, _fit_record(raw, spec.record_length))
+            for number, raw in enumerate(records, start=1)
+        ]
+        fitted.sort(key=lambda item: spec.primary_key.extract(item[1]))
+        for number, record in fitted:
+            res = self._insert_record(spec, record)
             if res.status not in ("00", "02"):
                 raise ValueError(
-                    f"failed staging {spec.name} record {loaded + 1}: "
+                    f"failed staging {spec.name} record {number}: "
                     f"status {res.status} ({res.message})"
                 )
-            loaded += 1
-        return loaded
+        return len(fitted)
 
     def stage_from_file(self, file: str, path: Path) -> int:
         """Load fixed-length records of *file* from *path*."""
@@ -232,7 +252,7 @@ class VsamStore:
         self._open_modes[spec.name] = norm_mode
         self._last_pk[spec.name] = None
         if norm_mode in _READ_MODES:
-            self._cursors[spec.name] = self._build_cursor(spec, None, start_index=0)
+            self._cursors[spec.name] = _CursorPos(key_name=None)
         return VsamResult("00")
 
     def close(self, file: str) -> VsamResult:
@@ -300,16 +320,9 @@ class VsamStore:
         if pos is None:
             self._last_pk[spec.name] = None
             return VsamResult("23", message="record not found")
-        cursor = _CursorPos(
-            key_name=(
-                None if key_spec.name == spec.primary_key.name else key_spec.name
-            ),
-            entries=entries,
-            index=pos,
-            pending_first=False,
-        )
+        cursor = _CursorPos(key_name=_cursor_key(spec, key_spec))
         self._cursors[spec.name] = cursor
-        return self._fetch_entry(spec, cursor, pos, direction=1)
+        return self._fetch_entry(spec, cursor, entries, pos, direction=1)
 
     def start(
         self,
@@ -334,50 +347,33 @@ class VsamStore:
             self._cursors.pop(spec.name, None)
             return VsamResult("23", message="no matching key for START")
         self._cursors[spec.name] = _CursorPos(
-            key_name=(
-                None if key_spec.name == spec.primary_key.name else key_spec.name
-            ),
-            entries=entries,
-            index=pos,
-            pending_first=True,
+            key_name=_cursor_key(spec, key_spec),
+            at=_place(entries[pos]),
+            inclusive=True,
         )
         return VsamResult("00")
 
     def read_next(self, file: str) -> VsamResult:
-        spec = self._spec(file)
-        if self._open_modes.get(spec.name) not in _READ_MODES:
-            return VsamResult("47", message=f"{spec.name} not open for read")
-        cursor = self._cursors.get(spec.name)
-        if cursor is None:
-            return VsamResult("46", message="no valid position for READ NEXT")
-        if cursor.pending_first:
-            next_idx = cursor.index
-            cursor.pending_first = False
-        else:
-            next_idx = cursor.index + 1
-        if next_idx < 0 or next_idx >= len(cursor.entries):
-            self._last_pk[spec.name] = None
-            return VsamResult("10", message="end of file")
-        cursor.index = next_idx
-        return self._fetch_entry(spec, cursor, next_idx, direction=1)
+        return self._read_sequential(file, direction=1)
 
     def read_previous(self, file: str) -> VsamResult:
+        return self._read_sequential(file, direction=-1)
+
+    def _read_sequential(self, file: str, *, direction: int) -> VsamResult:
         spec = self._spec(file)
         if self._open_modes.get(spec.name) not in _READ_MODES:
             return VsamResult("47", message=f"{spec.name} not open for read")
         cursor = self._cursors.get(spec.name)
         if cursor is None:
-            return VsamResult("46", message="no valid position for READ PREVIOUS")
-        if cursor.pending_first:
-            prev_idx = cursor.index
-            cursor.pending_first = False
-        else:
-            prev_idx = cursor.index - 1
-        if prev_idx < 0 or prev_idx >= len(cursor.entries):
+            which = "NEXT" if direction > 0 else "PREVIOUS"
+            return VsamResult("46", message=f"no valid position for READ {which}")
+        key_spec = spec.key_spec(cursor.key_name) or spec.primary_key
+        entries = self._entries_for_key(spec, key_spec)
+        idx = _step(entries, cursor, direction)
+        if idx is None:
             self._last_pk[spec.name] = None
             return VsamResult("10", message="end of file")
-        cursor.index = prev_idx
-        return self._fetch_entry(spec, cursor, prev_idx, direction=-1)
+        return self._fetch_entry(spec, cursor, entries, idx, direction=direction)
 
     def rewrite(self, file: str, record: bytes) -> VsamResult:
         spec = self._spec(file)
@@ -453,7 +449,7 @@ class VsamStore:
 
     def _entries_for_key(
         self, spec: VsamFileSpec, key_spec: VsamKeySpec
-    ) -> list[tuple[bytes, bytes, int]]:
+    ) -> list[_Entry]:
         if key_spec.name == spec.primary_key.name:
             cur = self._conn.execute(
                 "SELECT pk, pk, seq FROM vsam_records WHERE file = ? ORDER BY pk ASC",
@@ -470,22 +466,18 @@ class VsamStore:
             )
         return [(bytes(r[0]), bytes(r[1]), int(r[2])) for r in cur.fetchall()]
 
-    def _build_cursor(
-        self, spec: VsamFileSpec, key_name: str | None, *, start_index: int
-    ) -> _CursorPos:
-        key_spec = spec.key_spec(key_name) or spec.primary_key
-        entries = self._entries_for_key(spec, key_spec)
-        return _CursorPos(
-            key_name=None if key_spec.name == spec.primary_key.name else key_spec.name,
-            entries=entries,
-            index=start_index,
-            pending_first=bool(entries),
-        )
-
     def _fetch_entry(
-        self, spec: VsamFileSpec, cursor: _CursorPos, idx: int, *, direction: int
+        self,
+        spec: VsamFileSpec,
+        cursor: _CursorPos,
+        entries: Sequence[_Entry],
+        idx: int,
+        *,
+        direction: int,
     ) -> VsamResult:
-        sort_key, pk, _ = cursor.entries[idx]
+        sort_key, pk, _ = entries[idx]
+        cursor.at = _place(entries[idx])
+        cursor.inclusive = False
         row = self._conn.execute(
             "SELECT payload FROM vsam_records WHERE file = ? AND pk = ?",
             (spec.name, pk),
@@ -496,12 +488,41 @@ class VsamStore:
         status = "00"
         if cursor.key_name is not None:
             neighbor = idx + direction
-            if (
-                0 <= neighbor < len(cursor.entries)
-                and cursor.entries[neighbor][0] == sort_key
-            ):
+            if 0 <= neighbor < len(entries) and entries[neighbor][0] == sort_key:
                 status = "02"
         return VsamResult(status, record=bytes(row[0]))
+
+
+def _cursor_key(spec: VsamFileSpec, key_spec: VsamKeySpec) -> str | None:
+    return None if key_spec.name == spec.primary_key.name else key_spec.name
+
+
+def _place(entry: _Entry) -> tuple[bytes, int]:
+    """Where *entry* stands in its key's order: by key value, then, among
+    the records sharing an alternate key, by arrival. (A primary key has
+    no ties, so its arrival number never decides.)"""
+    return entry[0], entry[2]
+
+
+def _step(entries: Sequence[_Entry], cursor: _CursorPos, direction: int) -> int | None:
+    """Index in *entries* (the rows as they are now) of the record a
+    sequential read returns from *cursor*, or None at the end."""
+    if not entries:
+        return None
+    at = cursor.at
+    if at is None:
+        # Just opened: the first record, whichever way is read.
+        return 0 if cursor.inclusive else None
+    places = [_place(entry) for entry in entries]
+    if direction > 0:
+        for idx, place in enumerate(places):
+            if place > at or (cursor.inclusive and place == at):
+                return idx
+        return None
+    for idx in range(len(places) - 1, -1, -1):
+        if places[idx] < at or (cursor.inclusive and places[idx] == at):
+            return idx
+    return None
 
 
 def _find_start_position(

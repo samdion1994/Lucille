@@ -598,3 +598,10 @@ and refusals, static CALL/SQL contract lint, assertion-quality summaries,
 fail-closed utility emulation (`--allow-degraded`), offline L4 mainframe oracle
 promotion, and pluggable scheduler importers (Control-M XML, CA-7, TWS/IWS)
 without requiring Docker.
+
+Three files hold the regressions from the fourth review of PR 86, none
+needing a compiler: `tests/mock/unit/test_real_sql_review.py` (the DB2
+emulator, the broker's limits, the by-name splice), `test_emulators_review.py`
+(CICS, VSAM browse position, IDCAMS paths, scheduler importers) and
+`test_checks_review.py` (mock contracts, profile order, carve, binary cache,
+L4 oracle, linked-record keys, overlay masking).

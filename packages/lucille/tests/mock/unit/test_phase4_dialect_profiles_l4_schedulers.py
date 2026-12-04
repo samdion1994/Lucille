@@ -71,6 +71,7 @@ def test_dialect_config_flags_and_neutralization(tmp_path: Path) -> None:
     flags = cfg.cobc_flags()
     assert "-fno-binary-truncate" in flags
     assert "-febcdic-table=default" in flags
+    assert "-fdefault-colseq=EBCDIC" in flags
     assert "-fsign=EBCDIC" in flags
     assert "-farithmetic-osvs" in flags
 

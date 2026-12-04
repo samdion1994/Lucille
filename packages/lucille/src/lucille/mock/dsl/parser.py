@@ -439,6 +439,14 @@ def _close_call(case: Any, perform_line: int) -> None:
     case.perform_thru = None
 
 
+def _has_performed(case: Any) -> bool:
+    """Whether the case has a PERFORM so far: the open one, or an earlier
+    call `_close_call` already moved into `case.steps`."""
+    return bool(case.perform_target) or any(
+        step.kind == "PERFORM" for step in case.steps
+    )
+
+
 def _reject_unbalanced_subscript(token: str, line_no: int) -> None:
     """Refuse a data-name token with a stray/unclosed paren that the `\\S+`
     fallback of _SUBSCRIPTED_NAME would otherwise pass through verbatim."""
@@ -1969,7 +1977,7 @@ class _CutParser:
             raise CutParseError(
                 f"line {line_no}: USE REAL SQL outside TESTCASE/BEFORE-EACH"
             )
-        if in_before is None and case is not None and case.perform_target:
+        if in_before is None and case is not None and _has_performed(case):
             raise CutParseError(
                 f"line {line_no}: USE REAL SQL after a PERFORM -- declare "
                 f"it with the case's mocks, before the first PERFORM"
@@ -1998,7 +2006,7 @@ class _CutParser:
             raise CutParseError(
                 f"line {line_no}: USE PROFILE not allowed inside {self.in_before}"
             )
-        if self.case is not None and self.case.perform_target:
+        if self.case is not None and _has_performed(self.case):
             raise CutParseError(
                 f"line {line_no}: USE PROFILE after a PERFORM -- declare it "
                 "at suite level or before the first PERFORM"

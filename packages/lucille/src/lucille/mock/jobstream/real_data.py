@@ -224,6 +224,51 @@ def _protected_indices(
     }
 
 
+def _partly_protected(
+    placed_fields: Sequence[Any], spans: Sequence[tuple[int, int]]
+) -> dict[int, list[int]]:
+    """Text fields that hold key bytes and other bytes: field index -> the
+    character positions inside the field that a span covers. Such a field
+    (an overlay that groups a key with other data under one name) is masked
+    like any other and gets only those characters back. A field of another
+    kind (packed, binary, edited) cannot be split and stays whole."""
+    found: dict[int, list[int]] = {}
+    for idx, pf in enumerate(placed_fields):
+        if pf.spec.category is not cobol_api.FieldCategory.ALPHANUMERIC:
+            continue
+        covered = sorted(
+            {
+                pos - pf.offset
+                for start, length in spans
+                for pos in range(
+                    max(start, pf.offset), min(start + length, pf.offset + pf.length)
+                )
+            }
+        )
+        if covered and len(covered) < pf.length:
+            found[idx] = covered
+    return found
+
+
+def _restore_key_characters(
+    rows: list[list[str]],
+    original: list[list[str]],
+    specs: list[Any],
+    partial: dict[int, list[int]],
+) -> None:
+    for row, before in zip(rows, original, strict=True):
+        for idx, positions in partial.items():
+            if idx >= len(row) or row[idx] == before[idx]:
+                continue
+            size = int(specs[idx].size)
+            masked = list(str(row[idx]).ljust(size)[:size])
+            kept = str(before[idx]).ljust(size)
+            for pos in positions:
+                if pos < size:
+                    masked[pos] = kept[pos]
+            row[idx] = "".join(masked)
+
+
 def _reencode_records(
     specs: list[Any],
     rows: list[list[str]],
@@ -296,10 +341,13 @@ def _write_converted_layout(
     rows = [[fld.value for fld in rec.fields] for rec in decoded.records]
     masked_map: dict[str, str] = {}
     if mask_pii:
-        skip = _protected_indices(placed, keep_spans)
+        original = rows
+        partial = _partly_protected(placed, keep_spans)
+        skip = _protected_indices(placed, keep_spans) - set(partial)
         rows, masked_map = cobol_api.mask_rows(
             specs, rows, skip_indices=skip, categories=categories
         )
+        _restore_key_characters(rows, original, specs, partial)
     encoded = _reencode_records(
         specs, rows, signs=signs, line_sequential=line_sequential
     )
@@ -482,10 +530,25 @@ def _records_of(data: bytes, lrecl: int, line_sequential: bool | None) -> list[b
     return _slice_fixed(data, lrecl)
 
 
+def _is_line_record(data: bytes, lrecl: int, line_sequential: bool | None) -> bool:
+    framed = line_framed(data, lrecl) if line_sequential is None else line_sequential
+    return bool(framed) and data.endswith(b"\n")
+
+
+def _key_bytes(record: bytes, offset: int, length: int, lines: bool) -> bytes:
+    """The key a link compares: *length* bytes of the record's body. A line
+    record's body is the line without its line ending, padded with spaces
+    as the reading program sees it; a fixed record is compared as it is."""
+    if not lines:
+        return record[offset : offset + length]
+    return record.rstrip(b"\r\n")[offset : offset + length].ljust(length, b" ")
+
+
 def _keep_matching(
     records_by_ds: dict[str, list[bytes]],
     links: Sequence[Any],
     pinned: dict[str, set[bytes]] | None = None,
+    lines: frozenset[str] = frozenset(),
 ) -> bool:
     """Drop every record of a link's source whose key bytes no record of
     its target holds, except a *pinned* one. Whether a record went."""
@@ -496,12 +559,14 @@ def _keep_matching(
             continue
         s_off, s_len = link.source.offset, link.source.length
         t_off, t_len = link.target.offset, link.target.length
-        held = {r[t_off : t_off + t_len] for r in records_by_ds[tgt_ds]}
+        held = {
+            _key_bytes(r, t_off, t_len, tgt_ds in lines) for r in records_by_ds[tgt_ds]
+        }
         keep = (pinned or {}).get(src_ds, set())
         kept = [
             r
             for r in records_by_ds[src_ds]
-            if r[s_off : s_off + s_len] in held or r in keep
+            if _key_bytes(r, s_off, s_len, src_ds in lines) in held or r in keep
         ]
         if len(kept) != len(records_by_ds[src_ds]):
             records_by_ds[src_ds] = kept
@@ -510,7 +575,10 @@ def _keep_matching(
 
 
 def _pinned(
-    records_by_ds: dict[str, list[bytes]], links: Sequence[Any], frozen: set[str]
+    records_by_ds: dict[str, list[bytes]],
+    links: Sequence[Any],
+    frozen: set[str],
+    lines: frozenset[str] = frozenset(),
 ) -> dict[str, set[bytes]]:
     """Dataset -> the records a file this run does not cut (*frozen*)
     depends on: those its records look up, those these look up in turn, and
@@ -529,12 +597,16 @@ def _pinned(
                 continue
             s_off, s_len = link.source.offset, link.source.length
             t_off, t_len = link.target.offset, link.target.length
-            wanted = {record[s_off : s_off + s_len] for record in pinned[src_ds]}
+            wanted = {
+                _key_bytes(record, s_off, s_len, src_ds in lines)
+                for record in pinned[src_ds]
+            }
             have = pinned.setdefault(tgt_ds, set())
             more = {
                 record
                 for record in records_by_ds[tgt_ds]
-                if record[t_off : t_off + t_len] in wanted and record not in have
+                if _key_bytes(record, t_off, t_len, tgt_ds in lines) in wanted
+                and record not in have
             }
             if more:
                 have.update(more)
@@ -574,12 +646,16 @@ def subset_linked_inputs(
     records_by_ds: dict[str, list[bytes]] = {}
     before: dict[str, int] = {}
     frozen: set[str] = set()
+    line_files: dict[str, bool] = {}
     for dataset, lrecl in sorted(lrecls.items()):
         name = dataset.upper()
         if name not in files:
             continue
-        recs = _records_of(files[name].read_bytes(), lrecl, (framing or {}).get(name))
+        data = files[name].read_bytes()
+        known = (framing or {}).get(name)
+        recs = _records_of(data, lrecl, known)
         if recs:
+            line_files[name] = _is_line_record(data, lrecl, known)
             records_by_ds[name] = recs
             before[name] = len(recs)
             if only is not None and name not in only:
@@ -594,14 +670,15 @@ def subset_linked_inputs(
     ]
     sources = {source for source, _ in ends}
     targets = {target for _, target in ends}
-    pinned = _pinned(records_by_ds, links, frozen)
+    lines = frozenset(filter(line_files.get, line_files))
+    pinned = _pinned(records_by_ds, links, frozen, lines)
     for dataset in records_by_ds:
         if dataset not in frozen and (dataset in targets or dataset not in sources):
             records_by_ds[dataset] = _cut(
                 records_by_ds[dataset], limit, pinned.get(dataset, set())
             )
     cuttable = [link for link in links if link.source.dataset.upper() not in frozen]
-    while _keep_matching(records_by_ds, cuttable, pinned):
+    while _keep_matching(records_by_ds, cuttable, pinned, lines):
         pass
     changed: dict[str, tuple[int, int]] = {}
     contents: dict[Path, bytes] = {}

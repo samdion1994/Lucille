@@ -2063,3 +2063,7 @@ by `dsl/parser.py`) opts a `.cut` suite into a reusable mock set defined under
 `engine/profiles.py` expands active profiles as `BEFORE-EACH` defaults while
 preserving case-level `MOCK` overrides.
 
+`USE PROFILE` and `USE REAL SQL` inside a `TESTCASE` are refused after any
+PERFORM of that case, an earlier call included (`_has_performed`: the open
+PERFORM or one already moved into `case.steps`), since they configure the whole
+case.

@@ -694,7 +694,7 @@ from a job/app execution trace and optional runtime-broker boundary recording.
 | `--trace-dir DIR` | none | Trace directory written by `lu mock app run --trace` or `lu mock job --trace`. |
 | `--boundaries FILE` | none | Optional recorded boundary events JSON from the runtime broker. |
 | `-o`, `--output FILE` | `<PROGRAM>.carved.cut` | Output `.cut` file path. |
-| `--max-inline-rows N` | `20` | Maximum inline `ROWS` entries per mock before spilling to a companion `FROM CSV` file. |
+| `--max-inline-rows N` | `10` | Maximum inline `ROWS` entries per mock before spilling to a companion `FROM CSV` file. |
 | `--force` | off | Overwrite an existing output `.cut` file. |
 | `--json` | off | Print the carve summary as JSON. |
 

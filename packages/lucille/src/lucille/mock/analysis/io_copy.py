@@ -48,6 +48,22 @@ class DataLayout:
     #: Uppercased FD/SD file name -> every data-name declared under any of
     #: its records (`splicer.file_keys`: a RECORD KEY must be one of them).
     file_names: dict[str, frozenset[str]] = field(default_factory=dict)
+    #: Uppercased names of the elementary items that hold a number (a
+    #: numeric PICTURE, or a floating-point usage): what the broker splice
+    #: sends and receives as a decimal, not as text.
+    numeric: set[str] = field(default_factory=set)
+
+
+_PIC_REPEAT_RE = re.compile(r"\(\d+\)")
+_FLOAT_USAGES = frozenset({"COMP-1", "COMP-2", "COMPUTATIONAL-1", "COMPUTATIONAL-2"})
+
+
+def _holds_number(item: Any) -> bool:
+    picture = getattr(item, "picture_clause", None)
+    if picture is None:
+        return str(getattr(item, "usage", "") or "").upper() in _FLOAT_USAGES
+    symbols = _PIC_REPEAT_RE.sub("", getattr(picture, "pattern", "") or "").upper()
+    return "9" in symbols and not any(c in "XANG" for c in symbols)
 
 
 def data_layout(program: Any) -> DataLayout:
@@ -68,7 +84,7 @@ def data_layout(program: Any) -> DataLayout:
             if name and file_name not in layout.file_records:
                 layout.file_records[file_name] = name
         for item in items:
-            names = _collect_subtree(item, layout.subtrees)
+            names = _collect_subtree(item, layout.subtrees, layout.numeric)
             metadata = getattr(item, "_metadata", None) or {}
             file_name = str(metadata.get("fd_file_name") or "").upper()
             if file_name:
@@ -105,12 +121,16 @@ def longest_record_per_file(items: Any) -> list[Any]:
     return [item for _, item in best.values()]
 
 
-def _collect_subtree(item: Any, subtrees: dict[str, frozenset[str]]) -> frozenset[str]:
+def _collect_subtree(
+    item: Any, subtrees: dict[str, frozenset[str]], numeric: set[str] | None = None
+) -> frozenset[str]:
     name = str(getattr(item, "name", "") or "").upper()
     names = {name} if name and name != "FILLER" else set()
+    if numeric is not None and name and _holds_number(item):
+        numeric.add(name)
     for child in getattr(item, "children", []):
         if getattr(child, "level", None) is not None:
-            names |= _collect_subtree(child, subtrees)
+            names |= _collect_subtree(child, subtrees, numeric)
     frozen = frozenset(names)
     if name and name != "FILLER":
         # A name declared twice keeps the union: either may be meant.

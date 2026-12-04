@@ -9,13 +9,29 @@ precedence over brokered live dispatch.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
-from lucille.mock.runtime.broker import REQ_PREFIX
+from lucille.mock.runtime.broker import REQ_PREFIX, RES_PREFIX, encode_value
 
 #: Prefix for synthesized broker fields (cannot collide with user variables).
 BROKER_PREFIX = "UT-BROKER-"
+
+#: What a numeric field's name carries on the wire, so the handler binds a
+#: number and not its text (`#` cannot be part of a COBOL name).
+NUMERIC_MARK = "#N"
+
+#: The request field naming the test case that sent it (no COBOL name
+#: starts with an underscore).
+CASE_FIELD = "__CASE"
+
+#: Characters of a literal per generated line.
+_LITERAL_CHUNK = 60
+
+# What `broker.encode_value` / `decode_value` do, as SUBSTITUTE operands
+# (one left-to-right pass, so a replacement is never replaced again).
+_ENCODE_OPERANDS = '"%" "%25" "|" "%7C" "=" "%3D" X"0D" "%0D" X"0A" "%0A"'
+_DECODE_OPERANDS = '"%7C" "|" "%3D" "=" "%0D" X"0D" "%0A" X"0A" "%25" "%"'
 
 
 def broker_working_storage_lines() -> list[str]:
@@ -28,6 +44,11 @@ def broker_working_storage_lines() -> list[str]:
         "       01  UT-BROKER-RSEQ          PIC X(16) VALUE SPACES.",
         "       01  UT-BROKER-STATUS        PIC X(32) VALUE SPACES.",
         "       01  UT-BROKER-PTR           PIC 9(5) VALUE 1.",
+        "       01  UT-BROKER-SKIP          PIC X VALUE SPACE.",
+        "       01  UT-BROKER-VAL           PIC X(4096) VALUE SPACES.",
+        "       01  UT-BROKER-PART          PIC X(4096) VALUE SPACES.",
+        "       01  UT-BROKER-CNT           PIC 9(4) VALUE 0.",
+        "       01  UT-BROKER-NUM           PIC -(18)9.9(9).",
     ]
 
 
@@ -35,27 +56,82 @@ def _escape_cobol_lit(text: str) -> str:
     return text.replace('"', '""')
 
 
-def _string_field_lines(in_fields: Sequence[str]) -> list[str]:
-    lines: list[str] = []
-    for field_name in in_fields:
-        upper = field_name.upper()
-        lines.append(f'               "|{upper}=" DELIMITED BY SIZE')
-        lines.append(f"               FUNCTION TRIM({upper}) DELIMITED BY SIZE")
-    return lines
+def _cobol_ref(name: str) -> str:
+    """A host variable as COBOL names it: `:GROUP.FIELD` is FIELD OF GROUP."""
+    parts = name.upper().split(".")
+    return " OF ".join(reversed(parts))
 
 
-def _unstring_lines(out_fields: Sequence[str], status_field: str | None) -> list[str]:
-    targets = ["UT-BROKER-TAG", "UT-BROKER-RSEQ", "UT-BROKER-STATUS"]
-    targets.extend(f.upper() for f in out_fields)
-    lines = ['           UNSTRING UT-BROKER-RES DELIMITED BY "|" INTO']
-    for target in targets:
-        lines.append(f"               {target}")
-    lines.append("           END-UNSTRING")
-    if status_field:
-        lines.append(
-            f"           MOVE FUNCTION NUMVAL(UT-BROKER-STATUS) TO {status_field.upper()}"
-        )
-    return lines
+def _is_numeric(name: str, numeric: Collection[str]) -> bool:
+    return name.upper().rpartition(".")[2] in numeric
+
+
+def _literal_lines(text: str) -> list[str]:
+    """*text* as STRING operands, a piece per line (a long SQL statement
+    would pass the compiler's line limit as one literal)."""
+    pieces = [
+        text[at : at + _LITERAL_CHUNK] for at in range(0, len(text), _LITERAL_CHUNK)
+    ]
+    return [
+        f'               "{_escape_cobol_lit(piece)}" DELIMITED BY SIZE'
+        for piece in pieces
+    ]
+
+
+def _send_field_lines(field_name: str, numeric: bool) -> list[str]:
+    """Add one `|NAME=value` to the request, the value encoded as
+    `broker.encode_value` encodes it. A text field keeps its leading
+    spaces; a numeric one goes as a signed decimal under a marked name."""
+    ref = _cobol_ref(field_name)
+    wire = field_name.upper()
+    if numeric:
+        return [
+            f"           MOVE {ref} TO UT-BROKER-NUM",
+            "           STRING",
+            f'               "|{wire}{NUMERIC_MARK}=" DELIMITED BY SIZE',
+            "               FUNCTION TRIM(UT-BROKER-NUM) DELIMITED BY SIZE",
+            "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+            "           END-STRING",
+        ]
+    return [
+        "           STRING",
+        f'               "|{wire}=" DELIMITED BY SIZE',
+        f"               FUNCTION SUBSTITUTE(FUNCTION TRIM({ref} TRAILING)",
+        f"                   {_ENCODE_OPERANDS})",
+        "                   DELIMITED BY SIZE",
+        "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+        "           END-STRING",
+    ]
+
+
+def _receive_field_lines(wire_name: str, target: str, numeric: bool) -> list[str]:
+    """Assign the response's `|NAME=value` segment to *target*, by name:
+    the order the handler sent its fields in does not matter, and a field
+    it did not send (a null's host variable) leaves *target* as it was."""
+    assign = (
+        [f"               MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO {target}"]
+        if numeric
+        else [
+            "               MOVE FUNCTION SUBSTITUTE(",
+            "                   FUNCTION TRIM(UT-BROKER-PART TRAILING)",
+            f"                   {_DECODE_OPERANDS})",
+            f"                   TO {target}",
+        ]
+    )
+    return [
+        "           MOVE 0 TO UT-BROKER-CNT",
+        "           MOVE SPACES TO UT-BROKER-VAL UT-BROKER-PART",
+        f'           UNSTRING UT-BROKER-RES DELIMITED BY "|{wire_name.upper()}="',
+        "               INTO UT-BROKER-SKIP UT-BROKER-VAL",
+        "               TALLYING IN UT-BROKER-CNT",
+        "           END-UNSTRING",
+        "           IF UT-BROKER-CNT > 1",
+        '               UNSTRING UT-BROKER-VAL DELIMITED BY "|"',
+        "                   INTO UT-BROKER-PART",
+        "               END-UNSTRING",
+        *assign,
+        "           END-IF",
+    ]
 
 
 def broker_dispatch_lines(
@@ -65,11 +141,26 @@ def broker_dispatch_lines(
     in_fields: Sequence[str] = (),
     out_fields: Sequence[str] = (),
     status_field: str | None = None,
+    numeric: Collection[str] = (),
+    named_outputs: Sequence[tuple[str, str, bool]] = (),
+    case_id: str | None = None,
+    no_answer_status: str | None = None,
 ) -> list[str]:
-    """Emit fixed-format COBOL lines that send one broker request and unpack
-    the response into *status_field* and *out_fields*."""
-    cat_lit = _escape_cobol_lit(category.upper())
-    key_lit = _escape_cobol_lit(key)
+    """Emit COBOL lines that send one broker request and unpack the response.
+
+    The request's key and field values are percent-encoded as
+    :func:`lucille.mock.runtime.broker.encode_value` does. The response's
+    status goes to *status_field*; each of *out_fields* is assigned from the
+    ``NAME=value`` segment that carries its name. *numeric* names the fields
+    (upper case) that hold numbers. *named_outputs* adds ``(wire name,
+    COBOL target, numeric)`` assignments for response fields that are not
+    host variables (``SQLSTATE``, ``SQLERRD3``). *case_id* tells the handler
+    which test case is asking. *no_answer_status* is the status to report
+    when no broker answered.
+    """
+    head = f"|{encode_value(category.upper())}|{encode_value(key)}"
+    if case_id is not None:
+        head += f"|{CASE_FIELD}={encode_value(case_id)}"
     lines = [
         "           ADD 1 TO UT-BROKER-SEQ",
         "           MOVE SPACES TO UT-BROKER-REQ",
@@ -77,15 +168,43 @@ def broker_dispatch_lines(
         "           STRING",
         f'               "{REQ_PREFIX}" DELIMITED BY SIZE',
         "               UT-BROKER-SEQ DELIMITED BY SIZE",
-        f'               "|{cat_lit}|{key_lit}" DELIMITED BY SIZE',
-        *_string_field_lines(in_fields),
+        *_literal_lines(head),
         "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
         "           END-STRING",
+    ]
+    for field_name in in_fields:
+        lines.extend(_send_field_lines(field_name, _is_numeric(field_name, numeric)))
+    lines += [
         "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
         "           MOVE SPACES TO UT-BROKER-RES",
         "           ACCEPT UT-BROKER-RES",
-        *_unstring_lines(out_fields, status_field),
+        '           UNSTRING UT-BROKER-RES DELIMITED BY "|" INTO',
+        "               UT-BROKER-TAG",
+        "               UT-BROKER-RSEQ",
+        "               UT-BROKER-STATUS",
+        "           END-UNSTRING",
     ]
+    if no_answer_status is not None:
+        # Run with nothing on the other side of the pipe (a pipeline that
+        # starts no broker), the ACCEPT reads nothing: that is a failure,
+        # not a blank status that reads as success.
+        lines += [
+            f'           IF UT-BROKER-TAG NOT = "{RES_PREFIX.rstrip("|")}"',
+            f'               MOVE "{no_answer_status}" TO UT-BROKER-STATUS',
+            "           END-IF",
+        ]
+    if status_field:
+        lines.append(
+            f"           MOVE FUNCTION NUMVAL(UT-BROKER-STATUS) TO {status_field.upper()}"
+        )
+    for wire_name, target, is_number in named_outputs:
+        lines.extend(_receive_field_lines(wire_name, target, is_number))
+    for field_name in out_fields:
+        lines.extend(
+            _receive_field_lines(
+                field_name, _cobol_ref(field_name), _is_numeric(field_name, numeric)
+            )
+        )
     return lines
 
 

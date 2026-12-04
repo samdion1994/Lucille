@@ -34,6 +34,7 @@ SQLCODE_OK = 0
 SQLCODE_NOT_FOUND = 100
 SQLCODE_NO_SUCH_TABLE = -204
 SQLCODE_NO_SUCH_COLUMN = -206
+SQLCODE_NULL_WITHOUT_INDICATOR = -305
 SQLCODE_NOT_NULL = -407
 SQLCODE_CURSOR_NOT_OPEN = -501
 SQLCODE_CURSOR_ALREADY_OPEN = -502
@@ -43,6 +44,24 @@ SQLCODE_FK_DELETE_VIOLATION = -532
 SQLCODE_DUPLICATE_KEY = -803
 SQLCODE_CARDINALITY = -811
 SQLCODE_UNTRANSLATABLE = -901
+
+#: The SQLSTATE Db2 pairs with each SQLCODE the engine returns.
+SQLSTATE_BY_SQLCODE: dict[int, str] = {
+    SQLCODE_OK: "00000",
+    SQLCODE_NOT_FOUND: "02000",
+    SQLCODE_NO_SUCH_TABLE: "42704",
+    SQLCODE_NO_SUCH_COLUMN: "42703",
+    SQLCODE_NULL_WITHOUT_INDICATOR: "22002",
+    SQLCODE_NOT_NULL: "23502",
+    SQLCODE_CURSOR_NOT_OPEN: "24501",
+    SQLCODE_CURSOR_ALREADY_OPEN: "24502",
+    SQLCODE_CURSOR_NOT_DECLARED: "34000",
+    SQLCODE_FK_VIOLATION: "23503",
+    SQLCODE_FK_DELETE_VIOLATION: "23504",
+    SQLCODE_DUPLICATE_KEY: "23505",
+    SQLCODE_CARDINALITY: "21000",
+    SQLCODE_UNTRANSLATABLE: "58004",
+}
 
 _SUPPORTED_VERBS = frozenset(
     {
@@ -82,6 +101,12 @@ _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
         "DB2 connection/session control statement",
     ),
     (
+        # A partial rollback keeps the work done before the savepoint; run
+        # as a plain ROLLBACK it would silently undo all of it.
+        re.compile(r"^ROLLBACK\s+(?:WORK\s+)?TO\b", re.IGNORECASE),
+        "ROLLBACK TO SAVEPOINT",
+    ),
+    (
         re.compile(r"^DECLARE\s+GLOBAL\s+TEMPORARY\s+TABLE\b", re.IGNORECASE),
         "DECLARE GLOBAL TEMPORARY TABLE",
     ),
@@ -117,6 +142,7 @@ _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
 _LINE_COMMENT_RE = re.compile(r"--[^\n]*")
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
+_MASK_RE = re.compile(r"__LU_STR_(\d+)__")
 _HOST_VAR_RE = re.compile(
     r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?)"
     r"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?))?",
@@ -130,15 +156,15 @@ _DECLARE_CURSOR_RE = re.compile(
 _OPEN_CURSOR_RE = re.compile(r"^OPEN\s+(?P<name>[A-Za-z0-9_#$@-]+)$", re.IGNORECASE)
 _CLOSE_CURSOR_RE = re.compile(r"^CLOSE\s+(?P<name>[A-Za-z0-9_#$@-]+)$", re.IGNORECASE)
 _FETCH_CURSOR_RE = re.compile(
-    r"^FETCH\s+(?:(?:NEXT\s+)?(?:FROM\s+)?)?(?P<name>[A-Za-z0-9_#$@-]+)\s+INTO\s+(?P<into>.+)$",
+    r"^FETCH\s+(?:(?:NEXT\s+)?(?:FROM\s+)?)?(?P<name>[A-Za-z0-9_#$@-]+)\s+INTO\s*(?P<into>:.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 _SELECT_INTO_RE = re.compile(
-    r"^SELECT\s+(?P<select>.+?)\s+INTO\s+(?P<into>.+?)\s+FROM\s+(?P<rest>.+)$",
+    r"^SELECT\s+(?P<select>.+?)\s+INTO\s*(?P<into>:.+?)\s+FROM\s+(?P<rest>.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 _VALUES_INTO_RE = re.compile(
-    r"^VALUES\s*\(?(?P<expr>.+?)\)?\s+INTO\s+(?P<into>.+)$",
+    r"^VALUES\s*\(?(?P<expr>.+?)\)?\s+INTO\s*(?P<into>:.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 _FETCH_FIRST_RE = re.compile(
@@ -187,12 +213,13 @@ class SqlExecResult:
 
 
 def _strip_sql_comments(sql_text: str) -> str:
-    """Remove SQL comments outside string literals and collapse whitespace."""
+    """Remove SQL comments and collapse whitespace, both outside string
+    literals only: `'A  B'` keeps its two spaces."""
     masked, literals = _mask_string_literals(sql_text)
     cleaned = _BLOCK_COMMENT_RE.sub(" ", masked)
     cleaned = _LINE_COMMENT_RE.sub(" ", cleaned)
-    cleaned = _unmask_string_literals(cleaned, literals)
-    return " ".join(cleaned.split()).strip().rstrip(";").strip()
+    cleaned = " ".join(cleaned.split()).strip().rstrip(";").strip()
+    return _unmask_string_literals(cleaned, literals)
 
 
 def _mask_string_literals(text: str) -> tuple[str, list[str]]:
@@ -206,10 +233,8 @@ def _mask_string_literals(text: str) -> tuple[str, list[str]]:
 
 
 def _unmask_string_literals(text: str, literals: Sequence[str]) -> str:
-    out = text
-    for idx, literal in enumerate(literals):
-        out = out.replace(f"__LU_STR_{idx}__", literal)
-    return out
+    # One pass, so a literal whose own text looks like a mask stays as it is.
+    return _MASK_RE.sub(lambda m: literals[int(m.group(1))], text)
 
 
 def _suggest_mock_sql(cleaned_sql: str) -> str:
@@ -289,11 +314,11 @@ def _rewrite_db2_idioms(
     masked = _CURRENT_TIME_RE.sub("__LU_CURRENT_TIME()", masked)
     if schema_map:
         for qual in sorted(schema_map, key=len, reverse=True):
-            if "." not in qual:
-                continue
             target = schema_map[qual]
+            if target == qual:
+                continue  # an unqualified name SQLite knows as written
             pat = re.compile(
-                rf"(?<![A-Za-z0-9_]){re.escape(qual)}(?![A-Za-z0-9_])", re.I
+                rf'(?<![A-Za-z0-9_."]){re.escape(qual)}(?![A-Za-z0-9_."])', re.I
             )
             masked = pat.sub(f'"{target}"', masked)
     in_vars: list[tuple[str, str | None]] = []
@@ -305,8 +330,7 @@ def _rewrite_db2_idioms(
         return "?"
 
     masked = _HOST_VAR_RE.sub(_replace_host, masked)
-    restored = _unmask_string_literals(masked, literals)
-    return " ".join(restored.split()), tuple(in_vars)
+    return _unmask_string_literals(" ".join(masked.split()), literals), tuple(in_vars)
 
 
 def translate_db2_sql(
@@ -317,13 +341,21 @@ def translate_db2_sql(
     if issue is not None:
         raise ValueError(f"{issue.code}: {issue.reason} ({issue.suggestion})")
     cleaned = _strip_sql_comments(sql_text)
-    upper = cleaned.upper()
+    # Clause keywords are looked for with the literals masked, so the INTO
+    # of `SELECT 'A INTO B' INTO :X` is the second one; the text handed on
+    # carries the literals again.
+    shape, literals = _mask_string_literals(cleaned)
+
+    def text(part: str) -> str:
+        return _unmask_string_literals(part, literals)
+
+    upper = shape.upper()
     if upper == "COMMIT" or upper.startswith("COMMIT "):
         return TranslatedSql(kind="COMMIT", sql="COMMIT")
     if upper == "ROLLBACK" or upper.startswith("ROLLBACK "):
         return TranslatedSql(kind="ROLLBACK", sql="ROLLBACK")
-    if (m := _DECLARE_CURSOR_RE.match(cleaned)) is not None:
-        sql, in_vars = _rewrite_db2_idioms(m.group("body"), schema_map)
+    if (m := _DECLARE_CURSOR_RE.match(shape)) is not None:
+        sql, in_vars = _rewrite_db2_idioms(text(m.group("body")), schema_map)
         return TranslatedSql(
             kind="DECLARE",
             sql=sql,
@@ -331,19 +363,19 @@ def translate_db2_sql(
             cursor_name=m.group("name").upper(),
             with_hold=bool(m.group("hold")),
         )
-    if (m := _OPEN_CURSOR_RE.match(cleaned)) is not None:
+    if (m := _OPEN_CURSOR_RE.match(shape)) is not None:
         return TranslatedSql(kind="OPEN", sql="", cursor_name=m.group("name").upper())
-    if (m := _CLOSE_CURSOR_RE.match(cleaned)) is not None:
+    if (m := _CLOSE_CURSOR_RE.match(shape)) is not None:
         return TranslatedSql(kind="CLOSE", sql="", cursor_name=m.group("name").upper())
-    if (m := _FETCH_CURSOR_RE.match(cleaned)) is not None:
+    if (m := _FETCH_CURSOR_RE.match(shape)) is not None:
         return TranslatedSql(
             kind="FETCH",
             sql="",
             out_vars=_parse_into_targets(m.group("into")),
             cursor_name=m.group("name").upper(),
         )
-    if (m := _SELECT_INTO_RE.match(cleaned)) is not None:
-        select_sql = f"SELECT {m.group('select')} FROM {m.group('rest')}"
+    if (m := _SELECT_INTO_RE.match(shape)) is not None:
+        select_sql = f"SELECT {text(m.group('select'))} FROM {text(m.group('rest'))}"
         sql, in_vars = _rewrite_db2_idioms(select_sql, schema_map)
         return TranslatedSql(
             kind="SELECT_INTO",
@@ -351,8 +383,10 @@ def translate_db2_sql(
             in_vars=in_vars,
             out_vars=_parse_into_targets(m.group("into")),
         )
-    if (m := _VALUES_INTO_RE.match(cleaned)) is not None:
-        sql, in_vars = _rewrite_db2_idioms(f"SELECT {m.group('expr')}", schema_map)
+    if (m := _VALUES_INTO_RE.match(shape)) is not None:
+        sql, in_vars = _rewrite_db2_idioms(
+            f"SELECT {text(m.group('expr'))}", schema_map
+        )
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
@@ -364,16 +398,83 @@ def translate_db2_sql(
     return TranslatedSql(kind=verb, sql=sql, in_vars=in_vars)
 
 
+def real_sql_text(site: Any) -> str:
+    """The SQL of a boundary site as the program wrote it, comments out and
+    whitespace collapsed outside its literals. The site's match text will
+    not do: it is upper-cased, literals included."""
+    written = getattr(getattr(site, "statement", None), "sql_text", "") or ""
+    return _strip_sql_comments(written or getattr(site, "match_text", "") or "")
+
+
+_EXEC_DECLARE_CURSOR_RE = re.compile(
+    r"\bEXEC\s+SQL\s+(DECLARE\s+[A-Za-z0-9_#$@-]+\s+CURSOR\b.*?)\s*END-EXEC",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def declared_cursors(source_lines: Sequence[str]) -> dict[str, str]:
+    """The text of every `EXEC SQL DECLARE c CURSOR FOR ...` of a program
+    (normalized lines), by cursor name. A DECLARE is not a statement the
+    program runs, so the engine is handed these once its schema is loaded
+    and the splice sends each one's host variables with its OPEN."""
+    text = "\n".join(
+        line.split("*>", 1)[0] for line in source_lines if line[:1] not in ("*", "/")
+    )
+    out: dict[str, str] = {}
+    for match in _EXEC_DECLARE_CURSOR_RE.finditer(text):
+        declaration = _strip_sql_comments(match.group(1))
+        try:
+            translated = translate_db2_sql(declaration)
+        except ValueError:
+            continue  # an untranslatable cursor: its OPEN answers -504
+        if translated.kind == "DECLARE" and translated.cursor_name:
+            out[translated.cursor_name] = declaration
+    return out
+
+
 # ---------------------------------------------------------------------------
 # DDL -> SQLite schema conversion
 # ---------------------------------------------------------------------------
+
+
+#: Digits SQLite keeps exactly: a 64-bit integer holds any 18-digit value,
+#: and a binary64 REAL gives back any decimal of 15 significant digits.
+_EXACT_INTEGER_DIGITS = 18
+_EXACT_REAL_DIGITS = 15
+_DECIMAL_TYPES = ("DECIMAL", "DEC", "NUMERIC", "NUM")
+_DECIMAL_SHAPE_RE = re.compile(r"\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)")
+
+
+class UnsupportedDdl(ValueError):
+    """The DDL holds something the SQLite emulation cannot keep exactly."""
+
+
+def _decimal_type(db2_type: str) -> str:
+    """The SQLite type that holds a fixed-point column exactly, or
+    `UnsupportedDdl`: a value rounded on the way in would read back wrong
+    with SQLCODE 0."""
+    shape = _DECIMAL_SHAPE_RE.search(db2_type)
+    precision = int(shape.group(1)) if shape else 5
+    scale = int(shape.group(2) or 0) if shape else 0
+    if scale == 0:
+        if precision <= _EXACT_INTEGER_DIGITS:
+            return "INTEGER"
+    elif precision <= _EXACT_REAL_DIGITS:
+        return "REAL"
+    raise UnsupportedDdl(
+        f"{db2_type.strip()} cannot be kept exactly by the SQLite emulation "
+        f"(up to {_EXACT_INTEGER_DIGITS} digits without a scale, "
+        f"{_EXACT_REAL_DIGITS} with one)"
+    )
 
 
 def _sqlite_type(db2_type: str) -> str:
     base = db2_type.upper().split("(", 1)[0].strip()
     if base in ("SMALLINT", "INTEGER", "INT", "BIGINT"):
         return "INTEGER"
-    if base in ("DECIMAL", "DEC", "NUMERIC", "NUM", "FLOAT", "DOUBLE", "REAL"):
+    if base in _DECIMAL_TYPES:
+        return _decimal_type(db2_type)
+    if base in ("FLOAT", "DOUBLE", "REAL"):
         return "REAL"
     if base in ("BLOB", "BINARY", "VARBINARY"):
         return "BLOB"
@@ -387,22 +488,32 @@ def _sqlite_default(col: DdlColumn, col_type: str) -> str:
         return " DEFAULT 0" if col_type in ("INTEGER", "REAL") else " DEFAULT ''"
     raw = col.default.strip()
     upper = raw.upper()
+    # The emulator's clock, as a statement naming the register reads it.
     if upper in ("CURRENT DATE", "CURRENT_DATE"):
-        return " DEFAULT ''"
+        return " DEFAULT (__LU_CURRENT_DATE())"
+    if upper in ("CURRENT TIME", "CURRENT_TIME"):
+        return " DEFAULT (__LU_CURRENT_TIME())"
     if upper in ("CURRENT TIMESTAMP", "CURRENT_TIMESTAMP"):
-        return " DEFAULT ''"
+        return " DEFAULT (__LU_CURRENT_TIMESTAMP())"
     if upper == "NULL":
         return " DEFAULT NULL"
     return f" DEFAULT {raw}"
 
 
 def _table_sqlite_name(ddl_name: str, existing: set[str]) -> str:
+    """A SQLite name no other table has: the short name, then the schema
+    joined to it, then that with a number (`BANK.ACCOUNT`, `AUDIT.ACCOUNT`
+    and a table really called `AUDIT__ACCOUNT` are three tables)."""
     schema, _, short = ddl_name.upper().rpartition(".")
-    if not schema:
-        return short
-    if short not in existing:
-        return short
-    return f"{schema}__{short}"
+    candidates = [short] + ([f"{schema}__{short}"] if schema else [])
+    for name in candidates:
+        if name not in existing:
+            return name
+    base = candidates[-1]
+    number = 2
+    while f"{base}__{number}" in existing:
+        number += 1
+    return f"{base}__{number}"
 
 
 def _build_create_table_sql(
@@ -455,6 +566,19 @@ def _resolve_clock(current_date: str | None) -> _dt.datetime:
     return _dt.datetime(2026, 1, 1, 0, 0, 0)
 
 
+def _exact_number(value: Any) -> int | float | None:
+    """DEC(x): a whole number stays an integer (a float would round one
+    past 15 digits)."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    if re.fullmatch(r"[+-]?\d+", text):
+        return int(text)
+    return float(text)
+
+
 def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) -> None:
     def _value(*args: Any) -> Any:
         for item in args:
@@ -501,8 +625,8 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
         lambda s, n: None if s is None else str(s)[-int(n) :] if int(n) > 0 else "",
     )
     conn.create_function("CHAR", 1, lambda v: None if v is None else str(v))
-    conn.create_function("DEC", 1, lambda v: None if v is None else float(v))
-    conn.create_function("DECIMAL", 1, lambda v: None if v is None else float(v))
+    conn.create_function("DEC", 1, _exact_number)
+    conn.create_function("DECIMAL", 1, _exact_number)
     conn.create_function("INT", 1, lambda v: None if v is None else int(float(v)))
     conn.create_function("INTEGER", 1, lambda v: None if v is None else int(float(v)))
     conn.create_function(
@@ -590,15 +714,29 @@ def _is_negative_indicator(raw: Any) -> bool:
 
 def _unpack_row(
     row: Sequence[Any], out_vars: Sequence[tuple[str, str | None]]
-) -> tuple[dict[str, str], dict[str, int]]:
+) -> SqlExecResult:
+    """One row into its host variables, as Db2 hands a null over: the
+    indicator goes to -1 and the host variable is left as it was (no value
+    is sent for it), and a null with no indicator to carry it is SQLCODE
+    -305 with nothing assigned."""
     outputs: dict[str, str] = {}
     indicators: dict[str, int] = {}
     for idx, (var, ind) in enumerate(out_vars):
         val = row[idx] if idx < len(row) else None
+        if val is None:
+            if ind is None:
+                return SqlExecResult(
+                    sqlcode=SQLCODE_NULL_WITHOUT_INDICATOR,
+                    message=f"null value for {var}, which has no indicator",
+                )
+            indicators[ind] = -1
+            continue
         outputs[var] = _format_cell(val)
         if ind is not None:
-            indicators[ind] = -1 if val is None else 0
-    return outputs, indicators
+            indicators[ind] = 0
+    return SqlExecResult(
+        sqlcode=SQLCODE_OK, sqlerrd3=1, outputs=outputs, indicators=indicators
+    )
 
 
 class Db2SqliteEngine:
@@ -737,13 +875,7 @@ class Db2SqliteEngine:
         if kind == "ROLLBACK":
             return self._do_rollback()
         if kind == "DECLARE":
-            assert translated.cursor_name is not None
-            self._declared_cursors[translated.cursor_name] = _DeclaredCursor(
-                name=translated.cursor_name,
-                sql=translated.sql,
-                in_vars=translated.in_vars,
-                with_hold=translated.with_hold,
-            )
+            self.declare(translated)
             return SqlExecResult(sqlcode=SQLCODE_OK)
         if kind == "OPEN":
             return self._do_open(translated.cursor_name or "", host_vars)
@@ -754,6 +886,16 @@ class Db2SqliteEngine:
         if kind == "SELECT_INTO":
             return self._do_select_into(translated, host_vars)
         return self._do_dml(translated, host_vars)
+
+    def declare(self, translated: TranslatedSql) -> None:
+        """Register a cursor from its translated DECLARE."""
+        assert translated.cursor_name is not None
+        self._declared_cursors[translated.cursor_name] = _DeclaredCursor(
+            name=translated.cursor_name,
+            sql=translated.sql,
+            in_vars=translated.in_vars,
+            with_hold=translated.with_hold,
+        )
 
     def _do_commit(self) -> SqlExecResult:
         if self._in_txn:
@@ -809,8 +951,7 @@ class Db2SqliteEngine:
             return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND)
         row = open_cur.rows[open_cur.position]
         open_cur.position += 1
-        outputs, indicators = _unpack_row(row, out_vars)
-        return SqlExecResult(sqlcode=SQLCODE_OK, outputs=outputs, indicators=indicators)
+        return _unpack_row(row, out_vars)
 
     def _do_close(self, cursor_name: str) -> SqlExecResult:
         if cursor_name not in self._open_cursors:
@@ -827,7 +968,8 @@ class Db2SqliteEngine:
         params = _bind_params(translated.in_vars, host_vars)
         try:
             cur = self._conn.execute(translated.sql, params)
-            rows = cur.fetchall()
+            # Two rows tell "one" from "more than one"; the rest stay unread.
+            rows = cur.fetchmany(2)
         except sqlite3.Error as exc:
             return SqlExecResult(
                 sqlcode=_map_sqlite_error(exc, "SELECT"), message=str(exc)
@@ -837,10 +979,9 @@ class Db2SqliteEngine:
         if len(rows) > 1:
             return SqlExecResult(
                 sqlcode=SQLCODE_CARDINALITY,
-                message=f"SELECT INTO returned {len(rows)} rows (expected 1)",
+                message="SELECT INTO returned more than one row",
             )
-        outputs, indicators = _unpack_row(rows[0], translated.out_vars)
-        return SqlExecResult(sqlcode=SQLCODE_OK, outputs=outputs, indicators=indicators)
+        return _unpack_row(rows[0], translated.out_vars)
 
     def _do_dml(
         self, translated: TranslatedSql, host_vars: Mapping[str, Any]
@@ -859,6 +1000,26 @@ class Db2SqliteEngine:
         return SqlExecResult(sqlcode=SQLCODE_OK, sqlerrd3=affected)
 
 
+#: The mark `splicer.broker_splice` puts on a numeric field's name.
+_NUMERIC_MARK = "#N"
+
+
+def _host_value(name: str, value: str) -> tuple[str, Any]:
+    """A request field as the engine binds it: one marked numeric becomes a
+    number (a whole one an integer, so 18 digits stay exact)."""
+    if not name.endswith(_NUMERIC_MARK):
+        return name, value
+    name = name[: -len(_NUMERIC_MARK)]
+    text = value.strip()
+    whole, _, fraction = text.partition(".")
+    try:
+        if not fraction.strip("0"):
+            return name, int(whole or "0")
+        return name, float(text)
+    except ValueError:
+        return name, value
+
+
 class Db2SqliteBrokerHandler:
     """Phase 2 broker handler dispatching ``category="SQL"`` to
     :class:`Db2SqliteEngine`."""
@@ -868,10 +1029,17 @@ class Db2SqliteBrokerHandler:
 
     def handle(self, request: BrokerRequest) -> BrokerResponse:
         sql_text = request.fields.get("SQL") or request.key
-        host_vars = {k: v for k, v in request.fields.items() if k.upper() != "SQL"}
+        host_vars = dict(
+            _host_value(k, v)
+            for k, v in request.fields.items()
+            if k.upper() != "SQL" and not k.startswith("__")
+        )
         result = self.engine.execute_sql(sql_text, host_vars)
         fields: dict[str, str] = {
             "SQLCODE": str(result.sqlcode),
+            "SQLSTATE": SQLSTATE_BY_SQLCODE.get(
+                result.sqlcode, "00000" if result.sqlcode >= 0 else "58004"
+            ),
             "SQLERRD3": str(result.sqlerrd3),
         }
         fields.update(result.outputs)

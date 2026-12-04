@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,7 +104,9 @@ def _collect_controlm_conditions(
 ) -> None:
     for child in elem:
         ctag = child.tag.split("}")[-1].upper()
-        cname = (child.attrib.get("NAME") or "").strip().upper()
+        # Condition names are case-sensitive in Control-M: `ready` and
+        # `READY` are two conditions (job names are folded, these are not).
+        cname = (child.attrib.get("NAME") or "").strip()
         if not cname:
             continue
         if ctag == "OUTCOND":
@@ -149,13 +151,16 @@ def _parse_controlm_xml(
     return jobs, edges, []
 
 
-_CA7_JOB_RE = re.compile(r"\bJOB\s*[:=]\s*([A-Z0-9@#$]{1,8})\b", re.IGNORECASE)
+# A job name ends where its characters end: `\b` would cut `LOAD#` to
+# `LOAD`, the national characters being no word characters.
+_JOB_NAME = r"([A-Z0-9@#$]{1,8})(?![A-Z0-9@#$])"
+_CA7_JOB_RE = re.compile(rf"\bJOB\s*[:=]\s*{_JOB_NAME}", re.IGNORECASE)
 _CA7_PRED_RE = re.compile(
-    r"\b(?:PRED|PREDECESSOR|TRGD\s+BY)\s*[:=]?\s*([A-Z0-9@#$]{1,8})\b",
+    rf"\b(?:PRED|PREDECESSOR|TRGD\s+BY)\s*[:=]?\s*{_JOB_NAME}",
     re.IGNORECASE,
 )
 _CA7_SUCC_RE = re.compile(
-    r"\b(?:SUCC|SUCCESSOR|TRIGGERS?)\s*[:=]?\s*([A-Z0-9@#$]{1,8})\b",
+    rf"\b(?:SUCC|SUCCESSOR|TRIGGERS?)\s*[:=]?\s*{_JOB_NAME}",
     re.IGNORECASE,
 )
 
@@ -188,67 +193,118 @@ def _parse_ca7(text: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
     return jobs, edges, []
 
 
-_TWS_ADOP_RE = re.compile(r"^\s*ADOP\b", re.IGNORECASE)
-_TWS_ADDEP_RE = re.compile(r"^\s*ADDEP\b", re.IGNORECASE)
-_TWS_ADSTART_RE = re.compile(r"^\s*ADSTART\b", re.IGNORECASE)
+_TWS_STATEMENT_RE = re.compile(r"^\s*(AD[A-Z]+|OPTIONS|CPSTART|CPOP|CPDEP)\b", re.I)
+_TWS_ADID_RE = re.compile(r"\bADID\s*\(\s*([^)\s]+)\s*\)", re.IGNORECASE)
 _TWS_JOBN_RE = re.compile(r"\bJOBN\s*\(\s*([A-Z0-9@#$]+)\s*\)", re.IGNORECASE)
 _TWS_OPNO_RE = re.compile(r"\bOPNO\s*\(\s*(\d+)\s*\)", re.IGNORECASE)
 _TWS_PREOPNO_RE = re.compile(r"\bPREOPNO\s*\(\s*(\d+)\s*\)", re.IGNORECASE)
 _TWS_PREJOBN_RE = re.compile(r"\bPREJOBN\s*\(\s*([A-Z0-9@#$]+)\s*\)", re.IGNORECASE)
+_TWS_PREADID_RE = re.compile(r"\bPREADID\s*\(\s*([^)\s]+)\s*\)", re.IGNORECASE)
 
 
-def _flush_tws_deps(
-    pending: list[tuple[int | None, str | None, str]],
-    op_to_job: dict[int, str],
-    jobs: list[str],
-    edges: list[tuple[str, str]],
-) -> None:
-    for pre_op, pre_job, succ in pending:
-        pred = pre_job or (op_to_job.get(pre_op) if pre_op is not None else None)
-        if pred:
-            if pred not in jobs:
-                jobs.append(pred)
-            edges.append((pred, succ))
-    pending.clear()
+@dataclass(frozen=True)
+class _TwsDependency:
+    """A predecessor one ADOP or ADDEP names: an operation number (in the
+    application `adid`) or a job name, and the job that waits for it."""
+
+    adid: str
+    opno: int | None
+    job: str | None
+    successor: str
 
 
-def _parse_tws(text: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
-    jobs: list[str] = []
-    edges: list[tuple[str, str]] = []
-    op_to_job: dict[int, str] = {}
-    pending_deps: list[tuple[int | None, str | None, str]] = []
-    current_job: str | None = None
+def _tws_statements(text: str) -> list[str]:
+    """The batch loader's statements, one string each. A statement may run
+    over several records with no continuation character: a record that does
+    not begin with a statement name belongs to the one before it."""
+    statements: list[str] = []
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith(("*", "/*", "//")):
             continue
-        if _TWS_ADSTART_RE.match(line):
-            _flush_tws_deps(pending_deps, op_to_job, jobs, edges)
-            op_to_job = {}
+        if _TWS_STATEMENT_RE.match(line) or not statements:
+            statements.append(line)
+        else:
+            statements[-1] += " " + line
+    return statements
+
+
+def _tws_predecessor(
+    statement: str, adid: str, successor: str
+) -> _TwsDependency | None:
+    """The predecessor *statement* (an ADOP, which may name one internal
+    predecessor itself, or an ADDEP) declares for *successor*. PREADID names
+    the application an external predecessor's operation number is in;
+    without it the current application applies."""
+    opno = _TWS_PREOPNO_RE.search(statement)
+    job = _TWS_PREJOBN_RE.search(statement)
+    if opno is None and job is None:
+        return None
+    other = _TWS_PREADID_RE.search(statement)
+    return _TwsDependency(
+        adid=other.group(1).upper() if other else adid,
+        opno=int(opno.group(1)) if opno else None,
+        job=job.group(1).upper() if job else None,
+        successor=successor,
+    )
+
+
+def _parse_tws(text: str) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    jobs: list[str] = []
+    #: Application id -> operation number -> job, so an operation number is
+    #: looked up in the application that owns it.
+    operations: dict[str, dict[int, str]] = defaultdict(dict)
+    pending: list[_TwsDependency] = []
+    adid = ""
+    unnamed = 0
+    current_job: str | None = None
+    for statement in _tws_statements(text):
+        verb = statement.split(None, 1)[0].upper()
+        if verb == "ADSTART":
+            named = _TWS_ADID_RE.search(statement)
+            unnamed += 1
+            adid = named.group(1).upper() if named else f"#{unnamed}"
             current_job = None
-            continue
-        if _TWS_ADOP_RE.match(line):
-            jm = _TWS_JOBN_RE.search(line)
-            om = _TWS_OPNO_RE.search(line)
-            if jm is not None:
-                current_job = jm.group(1).upper()
-                if current_job not in jobs:
-                    jobs.append(current_job)
-                if om is not None:
-                    op_to_job[int(om.group(1))] = current_job
-            continue
-        if _TWS_ADDEP_RE.match(line) and current_job is not None:
-            pom = _TWS_PREOPNO_RE.search(line)
-            pjm = _TWS_PREJOBN_RE.search(line)
-            pending_deps.append(
-                (
-                    int(pom.group(1)) if pom else None,
-                    pjm.group(1).upper() if pjm else None,
-                    current_job,
-                )
-            )
-    _flush_tws_deps(pending_deps, op_to_job, jobs, edges)
-    return jobs, edges, []
+        elif verb == "ADOP":
+            job = _TWS_JOBN_RE.search(statement)
+            if job is None:
+                continue
+            current_job = job.group(1).upper()
+            if current_job not in jobs:
+                jobs.append(current_job)
+            opno = _TWS_OPNO_RE.search(statement)
+            if opno is not None:
+                operations[adid][int(opno.group(1))] = current_job
+            dependency = _tws_predecessor(statement, adid, current_job)
+            if dependency is not None:
+                pending.append(dependency)
+        elif verb == "ADDEP" and current_job is not None:
+            dependency = _tws_predecessor(statement, adid, current_job)
+            if dependency is not None:
+                pending.append(dependency)
+    return jobs, _tws_edges(pending, operations, jobs), []
+
+
+def _tws_edges(
+    pending: list[_TwsDependency],
+    operations: Mapping[str, Mapping[int, str]],
+    jobs: list[str],
+) -> list[tuple[str, str]]:
+    """Resolved once every application is read, so a predecessor declared
+    further down, or in another application, is still found. A predecessor
+    no ADOP named joins *jobs*."""
+    edges: list[tuple[str, str]] = []
+    for dependency in pending:
+        pred = dependency.job or (
+            operations.get(dependency.adid, {}).get(dependency.opno)
+            if dependency.opno is not None
+            else None
+        )
+        if pred:
+            if pred not in jobs:
+                jobs.append(pred)
+            edges.append((pred, dependency.successor))
+    return edges
 
 
 register_scheduler_importer("controlm", _parse_controlm_xml)

@@ -920,6 +920,15 @@ binary with a stderr reader thread and `kill_tree` timeout guard, forwarding
 non-broker stdout lines verbatim; `native_toolchain.run_binary(..., broker_handler=)`
 delegates to it when a handler is supplied.
 
+The child cannot fill this process's memory or disk: stdout and stderr are kept
+up to the same caps as an unbrokered run (`_proc`'s capped readers; what was cut
+is named in a note), a line is read in bounded pieces, and `file_cap` /
+`file_cap_note` put the trace disk limit on a brokered run too
+(`_watch_file_cap`). A handler that raises kills and reaps the child before the
+error leaves. `docker_toolchain.run_binary(..., broker_handler=)` runs
+`docker exec -i` through the same function, so `USE REAL SQL` answers under
+Docker as well (not exercised without Docker).
+
 # Compiled-binary cache (2026-12-03)
 
 `runtime/binary_cache.py` caches host-native compiled binaries under
@@ -933,6 +942,16 @@ on miss. Caching is skipped automatically for `coverage=True` (gcov `.gcno` side
 and `debug=True` (DWARF sandbox paths). `lu mock clean --cache` (or `--all`) clears
 cached slots via `clear_binary_cache`.
 
+A cached binary is run as it is found, so the cache is used only when it is
+this user's alone (`cache_is_private`: the root, the slot and the binary owned
+by the user and writable by no group or other; directories are made `0o700`).
+A source that still has a live `COPY` is compiled every time (`reads_copybooks`,
+checked in `native_toolchain._cache_key_for`): the key covers source bytes, not
+a copybook `cobc` reads beside them. `lookup_binary` treats a binary removed
+between its checks as a miss. `clear_binary_cache` returns `(removed, failed)`,
+and `lu mock clean --cache` names the slots it could not remove and exits with
+findings.
+
 # Stateful boundary emulators (2026-12-03)
 
 * **SQLite DB2 (`runtime/db2_sqlite.py`)**: `Db2SqliteEngine` loads DB2 DDL via
@@ -945,6 +964,25 @@ cached slots via `clear_binary_cache`.
   `-504`), `SQLERRD(3)`, null indicators, and `WITH HOLD` cursor / `COMMIT` /
   `ROLLBACK` semantics. `validate_db2_sql` fails closed on untranslatable DB2
   constructs. `Db2SqliteBrokerHandler` connects it to `runtime/broker.py`.
+  Details that hold since the fourth review of PR 86:
+  - Text inside a string literal is never rewritten: comments are stripped,
+    whitespace collapsed and DB2 idioms translated on a copy with literals
+    masked (`_MASK_RE`), and the statement shape is matched on that copy.
+  - `DECIMAL(p,0)` up to 18 digits is INTEGER and `DECIMAL(p,s)` up to 15
+    digits REAL; a wider one raises `UnsupportedDdl`
+    (`REAL_SQL_DDL_UNSUPPORTED`) and is never rounded silently. Date, time and
+    timestamp defaults read the pinned clock.
+  - Two schemas with one table name get distinct SQLite names, and an
+    unqualified reference to a renamed table is rewritten too.
+  - A NULL fetched into a host variable with no indicator is `-305`; with one,
+    the indicator is `-1` and the host variable is left alone. A SELECT INTO
+    reads at most two rows to tell `-811`. `ROLLBACK TO SAVEPOINT` is refused.
+  - The handler answers with `SQLSTATE` and `SQLERRD3` beside `SQLCODE`,
+    converts fields marked `NAME#N` to numbers, and drops `__`-prefixed fields
+    (`__CASE`, the routing key). `declared_cursors` maps each cursor to its
+    DECLARE text so OPEN can send that statement's host variables;
+    `real_sql_text(site)` is the statement as written (the site's match text
+    is upper-cased, literals included).
 * **Stateful CICS (`runtime/cics_session.py`)**: `CicsSession` loads CSD
   (`parse_csd`) and BMS (`parse_bms`) definitions, models `COMMAREA`,
   `CHANNEL`/`CONTAINER`, `TSQ`/`TDQ`, `ASSIGN`, `ASKTIME`/`FORMATTIME`, BMS
@@ -953,18 +991,31 @@ cached slots via `clear_binary_cache`.
   control. `CicsBrokerHandler` plugs into the broker and `CicsChainRunner`
   steps scripted multi-turn user scenarios across chained CICS programs while
   recording `RecordedEvent` traces.
+  A LINK runs the callee's XCTL chain to its end before the caller resumes
+  (`max_link_hops`); a chain past its hop limit with an XCTL still pending
+  abends `AICA` instead of stopping quietly. The program is validated before
+  the COMMAREA or channel is replaced. ENDBR of a browse that is not open is
+  INVREQ and touches no file; REWRITE on a missing queue is QIDERR; a bad
+  ITEM is ITEMERR and a bad ABSTIME is ERROR, never a Python exception.
 * **VSAM KSDS & duplicate-key AIX (`runtime/vsam_store.py`)**: `VsamStore`
   provides SQLite-backed KSDS and unique/non-unique AIX storage (`stage_from_file`,
   `unload_to_file`, `open`/`close`/`write`/`read_key`/`start`/`read_next`/
   `read_previous`/`rewrite`/`delete`) with authentic two-character `FILE STATUS`
   codes including `"02"` (duplicate alternate key) and `"22"` (duplicate primary
   or unique AIX key), exposed to the broker via `VsamBrokerHandler`.
+  The browse position is logical (`_CursorPos`: key, value, inclusive), not a
+  row number, so a record written or deleted during a browse does not shift
+  what READ NEXT returns. `stage_records` loads in primary-key order; under a
+  non-unique alternate key, records written later come after the staged ones
+  with the same key value.
 
 # Shop compiler dialect parity (`runtime/dialect.py`) (2026-12-03)
 
 `DialectConfig` validates `[mock.dialect]` (`trunc`, `collating`, `signs`,
 `codepage`, `arith`), emits matching GnuCOBOL flags (`-fbinary-truncate` /
-`-fno-binary-truncate`, `-febcdic-table=default`, `-fsign=EBCDIC`,
+`-fno-binary-truncate`, `-fdefault-colseq=EBCDIC` with
+`-febcdic-table=default` (the collating sequence and the table it is built
+from; the table alone leaves comparisons in ASCII order), `-fsign=EBCDIC`,
 `-farithmetic-osvs` / `-fno-arithmetic-osvs`) wired into
 `native_toolchain.py` (`_compile_flags` / `compile_source`, folded into the
 binary cache key), and reports which `dialect_risk` codes are genuinely
