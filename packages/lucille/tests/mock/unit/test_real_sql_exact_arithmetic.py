@@ -258,6 +258,10 @@ def test_sum_over_a_value_that_is_not_finite() -> None:
         ('"S"."T"."A" + 1.50', '__LU_ADD("S"."T"."A", 1.50)'),
         ("A || B + 1", "__LU_ADD(A || B, 1)"),
         ("A || - 1", "A || - 1"),
+        ("X + A || -B", "__LU_ADD(X, A || -B)"),
+        ("A || -1 + 2", "__LU_ADD(A || -1, 2)"),
+        ("X + A || FROM", "X + A || FROM"),
+        ("- -A * 2", "__LU_MUL(- -A, 2)"),
         ("LEFT(N, 2 + 1)", "LEFT(N, __LU_ADD(2, 1))"),
         ("T LEFT JOIN U ON T.I = U.I + 1", "T LEFT JOIN U ON T.I = __LU_ADD(U.I, 1)"),
         (
@@ -294,6 +298,21 @@ def test_what_the_rewriter_cannot_follow_is_left_as_written(written: str) -> Non
         assert rewrite_arithmetic(written) == "CASE WHEN A THEN __LU_ADD(1, 2)"
     else:
         assert rewrite_arithmetic(written) == written
+
+
+def test_nesting_too_deep_to_follow_is_left_as_written() -> None:
+    deep = "(" * 5000 + "A + 1" + ")" * 5000
+    assert rewrite_arithmetic(deep) == deep
+
+
+def test_a_whole_number_in_text_too_long_for_an_integer_is_a_decimal() -> None:
+    long_text = "9" * 5000
+    assert exact_binary(ADD)(long_text, 1) == math.inf
+    assert exact_binary(ADD)("9" * 19, 1) == 1e19
+    conn = sqlite3.connect(":memory:")
+    register_exact_arithmetic(conn)
+    assert conn.execute("SELECT SUM(?)", (long_text,)).fetchone() == (math.inf,)
+    conn.close()
 
 
 def test_text_in_a_literal_is_not_arithmetic() -> None:

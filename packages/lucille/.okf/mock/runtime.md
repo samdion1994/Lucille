@@ -991,8 +991,11 @@ findings.
     parentheses, `CASE ... END`, `||`) and passes every other token through
     as written; `_KEYWORDS` lists the words that are not a value, so
     `SELECT *`, `COUNT(*)`, `T.*` and `THEN -1` are left alone. A statement
-    it cannot tokenize, or whose parentheses do not pair, is left to SQLite's
-    floating point as before. What remains inexact: a result of more than 15
+    it cannot tokenize, whose parentheses do not pair, or that nests too
+    deep to follow is left to SQLite's floating point as before. A sign
+    binds tighter than `||`, and a `||` with no value on its right is not
+    read at all, so nothing around it is regrouped. A whole number in text
+    longer than 18 characters is read as a decimal, not an integer. What remains inexact: a result of more than 15
     significant digits (a long product) is rounded to the nearest binary64
     number before a column cuts it, and a quotient is cut at 31 digits.
   - Every value written to a fixed-point column is brought to its scale by a

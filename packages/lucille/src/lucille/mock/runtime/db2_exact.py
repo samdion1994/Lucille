@@ -36,6 +36,9 @@ FLOAT_DIGITS = 15
 _DB2_DECIMAL_DIGITS = 31
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
+#: Characters of a whole number in text that is surely a 64-bit integer; a
+#: longer one is read as a decimal and ends a float, as SQLite reads it.
+_INT_TEXT = 18
 
 ADD, SUB, MUL, DIV = "__LU_ADD", "__LU_SUB", "__LU_MUL", "__LU_DIV"
 
@@ -65,7 +68,7 @@ def _number(value: Any) -> int | Decimal | float:
     prefix = _NUMERIC_PREFIX_RE.match(text)
     if prefix is None:
         return 0
-    if _WHOLE_RE.fullmatch(prefix.group(1)):
+    if _WHOLE_RE.fullmatch(prefix.group(1)) and len(prefix.group(1)) <= _INT_TEXT:
         return int(prefix.group(1))
     return Decimal(prefix.group(1))
 
@@ -299,29 +302,33 @@ class _Rewriter:
         return self._binary(index, stop, _ADDITIVE, self._multiplicative)
 
     def _multiplicative(self, index: int, stop: int) -> _Parsed | None:
-        return self._binary(index, stop, _MULTIPLICATIVE, self._signed)
-
-    def _signed(self, index: int, stop: int) -> _Parsed | None:
-        if index < stop and self.tokens[index].is_op("+", "-"):
-            inner = self._signed(index + 1, stop)
-            if inner is None:
-                return None
-            return self.tokens[index].raw + inner[0], inner[1]
-        return self._concatenated(index, stop)
+        return self._binary(index, stop, _MULTIPLICATIVE, self._concatenated)
 
     def _concatenated(self, index: int, stop: int) -> _Parsed | None:
-        """`A || B` binds tighter than arithmetic."""
-        left = self._value(index, stop)
+        """`A || B` binds tighter than arithmetic, and a sign tighter still.
+        One whose right side is no value is not read at all, so nothing
+        around it is regrouped."""
+        left = self._signed(index, stop)
         if left is None:
             return None
         text, index = left
         while index < stop and self.tokens[index].is_op("||"):
-            right = self._value(index + 1, stop)
+            right = self._signed(index + 1, stop)
             if right is None:
-                break
+                return None
             text += self.tokens[index].raw + right[0]
             index = right[1]
         return text, index
+
+    def _signed(self, index: int, stop: int) -> _Parsed | None:
+        signs = ""
+        while index < stop and self.tokens[index].is_op("+", "-"):
+            signs += self.tokens[index].raw
+            index += 1
+        value = self._value(index, stop)
+        if value is None:
+            return None
+        return signs + value[0], value[1]
 
     def _value(self, index: int, stop: int) -> _Parsed | None:
         if index >= stop:
@@ -405,4 +412,7 @@ def rewrite_arithmetic(sql: str) -> str:
     pairs = _match_parentheses(tokens)
     if pairs is None:
         return sql
-    return _Rewriter(tokens, pairs).render(0, len(tokens)) + trailing
+    try:
+        return _Rewriter(tokens, pairs).render(0, len(tokens)) + trailing
+    except RecursionError:
+        return sql  # nested too deep to follow: SQLite's to accept or refuse
