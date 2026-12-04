@@ -176,7 +176,16 @@ def test_a_wide_decimal_column_still_cuts_extra_decimals() -> None:
     eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (1, 100.059)")
     eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (2, 0.29)")
     eng.execute_sql("UPDATE W SET BAL = BAL - 0.28 WHERE ID = 2")
-    assert [r["BAL"] for r in eng.dump_table("W")] == [100.05, 0.01]
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (3, 1000000000000.059)")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (4, -1000000000000.059)")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (5, 9999999999999.99)")
+    assert [r["BAL"] for r in eng.dump_table("W")] == [
+        100.05,
+        0.01,
+        1000000000000.05,
+        -1000000000000.05,
+        9999999999999.99,
+    ]
 
 
 def test_the_smallest_integer_is_refused_not_an_engine_error(

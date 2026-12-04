@@ -662,20 +662,26 @@ def _float_decimal(value: float) -> Decimal:
     return Decimal(f"{value:.{_FLOAT_DIGITS}g}")
 
 
-def _sound_decimals(number: Decimal, precision: int, scale: int) -> int:
-    """The decimal places of *number* that are not floating-point noise.
+#: Decimal places past which even a small value is taken as noise.
+_MAX_SOUND_DECIMALS = 13
+
+
+def _sound_decimals(value: float, precision: int, scale: int) -> int:
+    """The decimal places of *value* that are not floating-point noise.
 
     Noise is relative to the operands, and a column's operands are as large
     as its whole digits allow: DECIMAL(9,2) leaves 7 sound decimals, which
     tells 0.29 - 0.28 (0.009999999999999953) from 0.00. A column of 14 or
     15 digits leaves none past its scale, so the value's own size decides:
-    100.059 is still cut to 100.05, but a difference of two large amounts
-    may lose a unit in the last place there."""
+    the places wider than the gap to the next binary64 number are sound.
+    1000000000000.059 is still cut to 1000000000000.05; a difference of
+    two large amounts may lose a unit in the last place there, and past
+    14 whole digits the number holds no third decimal at all."""
     by_column = _FLOAT_DIGITS - (precision - scale) - 1
     if by_column > scale:
         return by_column
-    whole = max(number.adjusted() + 1, 1)
-    return max(scale, _FLOAT_DIGITS - whole - 1)
+    by_value = math.floor(-math.log10(math.ulp(abs(value) or 1.0)))
+    return max(scale, min(by_value, _MAX_SOUND_DECIMALS))
 
 
 def _to_scale(value: Any, precision: Any, scale: Any) -> Any:
@@ -688,7 +694,7 @@ def _to_scale(value: Any, precision: Any, scale: Any) -> Any:
     if isinstance(value, float) and not math.isfinite(value):
         return value
     number = Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
-    sound = _sound_decimals(number, int(precision), int(scale))
+    sound = _sound_decimals(float(value), int(precision), int(scale))
     with localcontext() as ctx:
         ctx.prec = 60  # a binary64 number has at most 17 significant digits
         clean = number.quantize(Decimal(1).scaleb(-sound), rounding=ROUND_HALF_EVEN)
