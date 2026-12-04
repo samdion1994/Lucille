@@ -883,3 +883,257 @@ def test_sort_date_filter_ignores_date_inside_a_text_constant():
     assert _sort_filters_dates(
         [" INCLUDE COND=(1,4,CH,EQ,C'SORT',AND,5,8,CH,GE,C'20200101')"]
     )
+
+
+# -- 7. Second review round ----------------------------------------------------
+
+
+def test_mask_pii_refuses_a_file_with_no_layout_instead_of_copying_it(tmp_path: Path):
+    src = tmp_path / "APP.RAW"
+    src.write_bytes(b"123-45-6789 alice@example.com\n")
+    inputs = tmp_path / "inputs"
+
+    res = convert_real_input(src, inputs, "APP.RAW", record=None, mask_pii=True)
+
+    assert res.refused and "cannot be told apart to mask" in (res.detail or "")
+    assert not (inputs / "APP.RAW").exists()
+    # Without --mask-pii the same file is copied, as before.
+    assert not convert_real_input(src, inputs, "APP.RAW", record=None).refused
+
+
+def test_mask_pii_keeps_the_bytes_a_key_link_reads(tmp_path: Path):
+    """A child's CUST-SSN that looks a customer up must still find it."""
+    record = _parse_record(
+        """\
+       01  PAY-REC.
+           05  PAY-ID             PIC X(4).
+           05  PAY-CUST-SSN       PIC X(11).
+           05  PAY-EMAIL          PIC X(20).
+"""
+    )
+    src = tmp_path / "APP.PAY"
+    src.write_bytes(b"P001123-45-6789" + b"alice@example.com".ljust(20))
+    inputs = tmp_path / "inputs"
+
+    res = convert_real_input(
+        src, inputs, "APP.PAY", record=record, mask_pii=True, keep_spans=[(4, 11)]
+    )
+
+    written = (inputs / "APP.PAY").read_bytes()
+    assert written[4:15] == b"123-45-6789"
+    assert b"alice@example.com" not in written
+    assert "PAY-CUST-SSN" not in res.masked_fields
+
+
+def test_link_spans_come_from_the_scan(tmp_path: Path):
+    from lucille.mock.jobstream.linked_inputs import link_spans
+
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "cbl" / "POSTPROG.cbl").write_text(_ACCT_TRAN_COBOL)
+    (tmp_path / "jcl" / "POSTJOB.jcl").write_text(_ACCT_TRAN_JCL)
+
+    spans = link_spans(tmp_path)
+
+    assert (4, 6) in spans["APP.TRAN"]
+    assert (0, 6) in spans["APP.ACCT"]
+
+
+def test_masked_ascii_file_reports_native_signs_and_normalizes_by_view(
+    tmp_path: Path,
+):
+    from lucille.mock.jobstream.real_data import normalize_signs
+
+    record = _parse_record(
+        """\
+       01  S-REC.
+           05  S-SSN              PIC X(11).
+           05  S-AMT              PIC S9(3).
+"""
+    )
+    src = tmp_path / "APP.S"
+    src.write_bytes(b"123-45-678901r")
+    inputs = tmp_path / "inputs"
+    res = convert_real_input(src, inputs, "APP.S", record=record, mask_pii=True)
+    assert res.native_signs is True
+    assert (inputs / "APP.S").read_bytes().endswith(b"01r")
+    assert normalize_signs(inputs / "APP.S", record, False) is True
+    assert (inputs / "APP.S").read_bytes().endswith(b"01K")
+
+    # A REDEFINES record brought in with a view is normalized through it.
+    multi = _parse_record(
+        """\
+       01  M-REC.
+           05  M-TYPE             PIC X(1).
+           05  M-TEXT             PIC X(3).
+           05  M-NUM REDEFINES M-TEXT PIC S9(3).
+"""
+    )
+    views = cobol_api.build_record_views(
+        multi, cobol_api.DataGeneratorOptions().for_record_image()
+    )
+    path = tmp_path / "APP.M"
+    path.write_bytes(b"N01r")
+    assert normalize_signs(path, multi, False) is False
+    assert normalize_signs(path, multi, False, views.overlays[0].name) is True
+    assert path.read_bytes() == b"N01K"
+
+
+def test_subset_cuts_a_text_file_by_whole_lines(tmp_path: Path):
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "T").write_bytes(b"A1\nB2\n")
+    assert subset_linked_inputs(inputs, [], {"T": 2}, 2, framing={"T": True}) == {}
+    assert (inputs / "T").read_bytes() == b"A1\nB2\n"
+
+    assert subset_linked_inputs(inputs, [], {"T": 2}, 1) == {"T": (2, 1)}
+    assert (inputs / "T").read_bytes() == b"A1\n"
+
+
+def test_subset_keeps_what_a_file_it_does_not_cut_looks_up(tmp_path: Path):
+    """PAYMENT is the user's own file and points at the second customer:
+    that customer stays, beyond the limit, and PAYMENT is not touched."""
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "CUSTOMER").write_bytes(b"1" + b"2" + b"3")
+    (inputs / "PAYMENT").write_bytes(b"x2")
+    links = [_Link(_End("PAYMENT", 1, 1), _End("CUSTOMER", 0, 1))]
+
+    changed = subset_linked_inputs(
+        inputs, links, {"CUSTOMER": 1, "PAYMENT": 2}, 1, only={"CUSTOMER"}
+    )
+
+    assert (inputs / "CUSTOMER").read_bytes() == b"12"
+    assert (inputs / "PAYMENT").read_bytes() == b"x2"
+    assert changed == {"CUSTOMER": (3, 2)}
+
+
+def test_init_force_replaces_an_app_toml_of_the_wrong_shape(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    from lucille.mock.cli.main import main
+
+    data_dir = _keyed_pii_app(tmp_path)
+    (tmp_path / "app.toml").write_text("app = 1\n")
+
+    code = main(
+        ["app", "init", str(tmp_path), "--data", str(data_dir), "--no-mocks", "--force"]
+    )
+
+    assert code == 0
+    assert "replaced without reading" in capsys.readouterr().err
+    assert load_app_toml(tmp_path / "app.toml").inputs
+
+
+def test_refused_masked_reimport_removes_the_unmasked_copy_whatever_its_case(
+    tmp_path: Path,
+):
+    """The copy an earlier init made is what --mask-pii replaces: if it
+    cannot be written again masked, it does not stay, upper or lower case."""
+    for name in ("APP.CUST", "app.cust"):
+        root = tmp_path / name
+        root.mkdir()
+        data_dir = _keyed_pii_app(root)
+        (data_dir / "APP.CUST").write_bytes(b"too short")
+        old = root / "app" / "inputs" / name
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"123-45-6789" + b"alice@example.com".ljust(20))
+
+        app = map_application(
+            root,
+            data=[data_dir],
+            mask_pii=True,
+            linked_inputs=False,
+            reimport={"APP.CUST"},
+        )
+
+        assert not old.exists()
+        assert any("earlier unmasked copy" in n for n in app.notes)
+
+
+def test_view_set_after_generated_records_brings_the_real_file_in(tmp_path: Path):
+    """The first init refused the REDEFINES file and generated records in
+    its place; with the view set, the real file replaces them."""
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    cobol = f"""\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. READMULT.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT M-FILE ASSIGN TO MDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  M-FILE.
+{_COPYBOOK_REDEFINES}\
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN INPUT M-FILE
+           READ M-FILE
+           CLOSE M-FILE
+           STOP RUN.
+"""
+    (tmp_path / "cbl" / "READMULT.cbl").write_text(cobol)
+    (tmp_path / "jcl" / "MJOB.jcl").write_text(
+        "//MJOB JOB 1\n//S1 EXEC PGM=READMULT\n//MDD DD DSN=APP.MULTI,DISP=SHR\n"
+    )
+    data_dir = tmp_path.parent / (tmp_path.name + "-data")
+    data_dir.mkdir()
+    real = b"A" + b"REALRECORD"
+    (data_dir / "APP.MULTI").write_bytes(real)
+    generated = tmp_path / "app" / "inputs" / "APP.MULTI"
+    generated.parent.mkdir(parents=True)
+    generated.write_bytes(b"G" + b"GENERATED!")
+
+    kept = map_application(
+        tmp_path,
+        data=[data_dir],
+        linked_inputs=False,
+        input_views={"APP.MULTI": "MULTI-REC"},
+    )
+    assert generated.read_bytes().startswith(b"G")
+    assert next(i for i in kept.inputs if i.dataset == "APP.MULTI").generate != "file"
+
+    app = map_application(
+        tmp_path,
+        data=[data_dir],
+        linked_inputs=False,
+        input_views={"APP.MULTI": "MULTI-REC"},
+        view_retry={"APP.MULTI"},
+    )
+    assert generated.read_bytes() == real
+    assert next(i for i in app.inputs if i.dataset == "APP.MULTI").generate == "file"
+
+
+def test_appended_records_of_another_layout_get_no_field_names(tmp_path: Path):
+    """DISP=MOD after a step with another record layout: no one layout
+    names the fields of all the records, so the diff falls back to bytes."""
+    from types import SimpleNamespace
+
+    from lucille.mock.jobstream.runner import JobRun
+
+    path = tmp_path / "D"
+    path.write_bytes(b"AA11")
+    first, second = ("first",), ("second",)
+    run = SimpleNamespace(
+        base_of=lambda key: key,
+        _dataset_path=lambda key: path,
+        deleted=set(),
+        field_specs={"D": first},
+    )
+
+    def step_file(disp: str, holds_existing: bool = False) -> SimpleNamespace:
+        card = SimpleNamespace(
+            is_dummy=False, dataset="D", disposition=disp, sysout=None
+        )
+        return SimpleNamespace(cards=[card], holds_existing=holds_existing)
+
+    assert JobRun._earlier_layout(run, step_file("(MOD,KEEP)")) == first
+    assert JobRun._earlier_layout(run, step_file("(NEW,CATLG)")) is None
+    assert JobRun._earlier_layout(run, step_file("SHR", holds_existing=True)) == first
+    run.field_specs.clear()
+    assert JobRun._earlier_layout(run, step_file("(MOD,KEEP)")) == ()
+    path.write_bytes(b"")
+    assert JobRun._earlier_layout(run, step_file("(MOD,KEEP)")) is None
+    assert second not in (None, first)

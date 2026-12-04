@@ -45,7 +45,10 @@ the review fixes: a text file of lines kept or masked line by line, the record k
 the mask, `init --force` reading `view` and masking what an earlier init copied, native-signed
 files rewritten when `mainframe` is auto-selected, subsetting through two parents and a chain,
 no linked inputs against a real parent, `diff_specs` refusing variable layouts, and `DATE`
-inside a text constant),
+inside a text constant; and a second round: no unmasked copy without a layout, key-link
+bytes kept by the mask, signs of masked and `REDEFINES`-view files, subsetting by lines and
+around files it does not cut, a refused masked re-import, a view set after generated records,
+and appended records of another layout),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,

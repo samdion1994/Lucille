@@ -121,6 +121,20 @@ class _Program:
     moves: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: COBOL file name -> the datasets jobs bind it to.
     datasets: dict[str, set[str]] = field(default_factory=dict)
+    #: COBOL file name -> the datasets it is bound to where the program
+    #: reads it (a file written in another job is not what a reader sees).
+    reads: dict[str, set[str]] = field(default_factory=dict)
+    #: COBOL file name -> dataset -> the (job, step) executions binding it.
+    runs: dict[str, dict[str, set[tuple[str, str]]]] = field(default_factory=dict)
+
+    def together(self, fd: str, dataset: str, other_fd: str, other: str) -> bool:
+        """Whether one execution binds *fd* to *dataset* and *other_fd* to
+        *other*: a link between two datasets no single job step holds
+        together is one no run supports. True when the scan recorded no
+        job for either."""
+        mine = self.runs.get(fd, {}).get(dataset, set())
+        theirs = self.runs.get(other_fd, {}).get(other, set())
+        return not mine or not theirs or bool(mine & theirs)
 
     def record_length(self, record: str) -> int:
         item = self.items.get(record)
@@ -225,17 +239,24 @@ def _detail(raw: str | None) -> dict[str, Any]:
 def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
     programs: dict[int, _Program] = {}
     paths = dict(_rows(con, "SELECT id, path FROM files"))
-    for file_id, name, target, raw in _rows(
+    for file_id, name, target, raw, kind in _rows(
         con,
-        "SELECT source_file_id, source_name, target_name, detail_json "
+        "SELECT source_file_id, source_name, target_name, detail_json, type "
         "FROM connections WHERE type IN (?, ?) ORDER BY id",
         (_READS, _WRITES),
     ):
-        dataset, fd = dataset_name(target), _detail(raw).get("cobol_file_name")
+        detail = _detail(raw)
+        dataset, fd = dataset_name(target), detail.get("cobol_file_name")
         if dataset is None or not fd or file_id not in paths:
             continue
         program = programs.setdefault(file_id, _Program(name, file_id, paths[file_id]))
         program.datasets.setdefault(str(fd), set()).add(dataset)
+        if kind == _READS:
+            program.reads.setdefault(str(fd), set()).add(dataset)
+        if detail.get("job"):
+            program.runs.setdefault(str(fd), {}).setdefault(dataset, set()).add(
+                (str(detail["job"]), str(detail.get("step") or ""))
+            )
     for program in programs.values():
         _load_items(con, program)
         _load_files(con, program)
@@ -376,7 +397,9 @@ def _candidates(
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
         if program.name not in reader_names:
             continue
-        for fd, datasets in sorted(program.datasets.items()):
+        # Only a file the program reads the dataset through: one it writes
+        # the same dataset through elsewhere has the writer's record.
+        for fd, datasets in sorted(program.reads.items()):
             record = program.record_for(fd) if dataset in datasets else None
             if record is not None:
                 yield program, fd, record
@@ -471,6 +494,8 @@ def _program_links(program: _Program) -> Iterator[Link]:
                 for held in program.file_of(source.record):
                     for one in sorted(program.datasets[held]):
                         for other in sorted(datasets):
+                            if not program.together(held, one, fd, other):
+                                continue
                             yield Link(
                                 Column(one, source.offset, source.length),
                                 Column(other, target.offset, target.length),

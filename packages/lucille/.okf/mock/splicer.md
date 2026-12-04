@@ -1975,3 +1975,6 @@ on its largest record (`plan_real_files`), which is not used for naming fields.
 `JobRun.field_specs[dataset]` is dropped whenever the dataset is written
 (`_write_output`), recreated or deleted, and set again by a COBOL step after its
 write: a SORT with `OUTREC` over a COBOL step's output leaves no layout behind.
+A COBOL step that appends (DISP=MOD, or OPEN EXTEND / I-O on a dataset holding
+records) sets its layout only when the records already there had the same one
+(`JobRun._earlier_layout`).

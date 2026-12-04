@@ -161,8 +161,25 @@ def write_linked_inputs(
     return sorted(written)
 
 
+def link_spans(root: Path) -> dict[str, list[tuple[int, int]]]:
+    """Dataset (upper case) -> the (offset, length) of every field a key
+    link of the repository scan reads or is read by. `--mask-pii` leaves
+    those bytes alone: a masked `CUSTOMER-SSN` in one file would no longer
+    find its record in another. Empty when the scan fails."""
+    plan = _scan_plan(root)
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for link in plan.links if plan is not None else []:
+        for end in (link.source, link.target):
+            spans.setdefault(end.dataset.upper(), []).append((end.offset, end.length))
+    return spans
+
+
 def apply_real_subset(
-    app: Any, inputs: Path, limit: int, only: set[str] | None = None
+    app: Any,
+    inputs: Path,
+    limit: int,
+    only: set[str] | None = None,
+    framing: dict[str, bool] | None = None,
 ) -> None:
     """Referentially subset real files in *inputs* to at most *limit* anchor
     records using discovered scan key links. *only*: the datasets (upper
@@ -177,7 +194,9 @@ def apply_real_subset(
     for entry in app.inputs:
         if entry.lrecl and entry.dataset.upper() not in lrecls:
             lrecls[entry.dataset.upper()] = entry.lrecl
-    changed = subset_linked_inputs(inputs, links, lrecls, limit, only=only)
+    changed = subset_linked_inputs(
+        inputs, links, lrecls, limit, only=only, framing=framing
+    )
     if changed:
         summary = ", ".join(
             f"{ds} ({old}->{new})" for ds, (old, new) in sorted(changed.items())

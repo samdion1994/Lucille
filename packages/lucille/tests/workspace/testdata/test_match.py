@@ -278,3 +278,77 @@ def test_a_rebuild_does_not_cut_a_column_matched_in_a_whole_key() -> None:
     assert _tuples(rate, [1, 2]) <= _tuples(catg, [0, 1])
     assert len(group.data.rows) == 1
     assert any("GROUP: its key is fed by" in note for note in result.notes)
+
+
+def test_a_feeding_file_keyed_by_the_matched_fields_keeps_its_keys() -> None:
+    """PRICE is itself keyed by type and category. Drawing both from CATG
+    would give several PRICE records one key, and all but one be dropped."""
+    catg = _table(
+        "CATG", [2, 4, 10], (0, 6), [[f"T{i}", f"{i:04d}", "x"] for i in range(3)]
+    )
+    price = _table(
+        "PRICE",
+        [2, 4, 5],
+        (0, 6),
+        [[f"T{i % 3}", f"{i:04d}", "p"] for i in range(12)],
+    )
+    before = [list(row) for row in price.data.rows]
+    result = Result()
+    pairs = [(("PRICE", 0), ("CATG", 0)), (("PRICE", 1), ("CATG", 1))]
+    match_keys({"CATG": catg, "PRICE": price}, pairs, 12, 1, result)
+    assert price.data.rows == before
+    assert len(_tuples(price, [0, 1])) == 12
+    assert any("PRICE hold a key no record of CATG has" in n for n in result.notes)
+
+
+def test_a_key_field_is_drawn_when_the_rest_of_the_key_tells_records_apart() -> None:
+    """BAL is keyed by account, type and category; the account alone is
+    unique, so its type and category can still be drawn from CATG."""
+    catg = _table(
+        "CATG", [2, 4, 10], (0, 6), [[f"T{i}", f"{i:04d}", "x"] for i in range(3)]
+    )
+    bal = _table(
+        "BAL",
+        [6, 2, 4],
+        (0, 12),
+        [[f"{i:06d}", f"T{i % 3}", f"{(i + 1) % 3:04d}"] for i in range(12)],
+    )
+    result = Result()
+    pairs = [(("BAL", 1), ("CATG", 0)), (("BAL", 2), ("CATG", 1))]
+    match_keys({"CATG": catg, "BAL": bal}, pairs, 12, 1, result)
+    assert _tuples(bal, [1, 2]) <= _tuples(catg, [0, 1])
+    assert len(_tuples(bal, [0, 1, 2])) == 12
+    assert result.notes == []
+
+
+def test_a_later_match_keeps_what_an_earlier_one_drew() -> None:
+    """TRAN is looked up in AREA by category and region, and in CATG by type
+    and category. Matching CATG must not draw the category again: the pair
+    AREA was matched on would no longer exist."""
+    area = _table(
+        "AREA",
+        [4, 3, 5],
+        (0, 7),
+        [[f"{i % 5:04d}", f"R{i:02d}", "a"] for i in range(10)],
+    )
+    catg = _table(
+        "CATG", [2, 4, 10], (0, 6), [[f"T{i}", f"{i % 5:04d}", "x"] for i in range(10)]
+    )
+    tran = _table(
+        "TRAN",
+        [8, 2, 4, 3],
+        None,
+        [[f"ID{i:06d}", "ZZ", "9999", "ZZZ"] for i in range(40)],
+    )
+    tables = {"AREA": area, "CATG": catg, "TRAN": tran}
+    pairs = [
+        (("TRAN", 2), ("AREA", 0)),
+        (("TRAN", 3), ("AREA", 1)),
+        (("TRAN", 1), ("CATG", 0)),
+        (("TRAN", 2), ("CATG", 1)),
+    ]
+    result = Result()
+    match_keys(tables, pairs, 40, 1, result)
+    assert _tuples(tran, [2, 3]) <= _tuples(area, [0, 1])
+    assert _tuples(tran, [1, 2]) <= _tuples(catg, [0, 1])
+    assert result.notes == []

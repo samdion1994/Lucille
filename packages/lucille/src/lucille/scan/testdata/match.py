@@ -17,9 +17,15 @@ whose key has two or more linked parts:
   a category from the balance file): the keyed file is rebuilt to hold every
   combination of what those files hold, each first cut to a few distinct
   values so the product stays near ``PRODUCT_ROWS`` times the rows asked
-  for. A feeding column that is the whole key of its own file is never
-  rewritten: when it has too many values the keyed file is left as it was
-  and a note says so.
+  for. A feeding column is never rewritten when that could give two
+  records of its own file one key (one of them would be dropped): the
+  whole key, or a field of the key unless the key's other fields, none of
+  them drawn before, already tell every record apart. When such a column
+  has too many values the keyed file is left as it was and a note says so.
+
+A column already drawn for one keyed file is not drawn again for another:
+a later file's combinations are chosen among those that agree with it, and
+a record with none keeps its values.
 
 ``result.notes`` gets a line for every pair of files whose combinations
 still do not all exist.
@@ -111,19 +117,44 @@ def _tuples(table: Table, columns: list[int]) -> list[tuple[str, ...]]:
     )
 
 
+def _keeps_keys_apart(
+    name: str,
+    table: Table,
+    columns: list[int],
+    drawn: Collection[tuple[str, int]] = (),
+) -> bool:
+    """Whether *columns* of *table* can be rewritten without giving two
+    records one key (`finish` would then keep only one). Never the whole
+    key. A field of the key only when the key's other fields, leaving out
+    those already *drawn*, tell every record apart on their own."""
+    if any(table.is_key(column) for column in columns):
+        return False
+    parts = _key_parts(table)
+    if not parts.intersection(columns):
+        return True
+    rest = sorted(
+        part for part in parts if part not in columns and (name, part) not in drawn
+    )
+    rows = table.data.rows
+    return len({tuple(row[c] for c in rest) for row in rows}) == len(rows)
+
+
 def _can_cut(
-    table: Table, feed: _Feed, limit: int, bound: Collection[tuple[str, int]] = ()
+    table: Table,
+    feed: _Feed,
+    limit: int,
+    bound: Collection[tuple[str, int]] = (),
+    drawn: Collection[tuple[str, int]] = (),
 ) -> bool:
     """True when *feed*'s columns already have at most *limit* distinct
-    combinations, or may be redrawn: not the file's whole key, and not
-    matched as part of a whole key elsewhere (*bound*), which redrawing
-    them alone would break."""
+    combinations, or may be redrawn: the file's keys stay apart
+    (:func:`_keeps_keys_apart`), and none is matched as part of a whole
+    key elsewhere (*bound*), which redrawing them alone would break."""
     if len(_tuples(table, feed.columns)) <= limit:
         return True
-    return not any(
-        table.is_key(column) or (feed.source, column) in bound
-        for column in feed.columns
-    )
+    if any((feed.source, column) in bound for column in feed.columns):
+        return False
+    return _keeps_keys_apart(feed.source, table, feed.columns, drawn)
 
 
 def _cut(table: Table, feed: _Feed, limit: int, rng: random.Random) -> None:
@@ -147,6 +178,7 @@ def _rebuild(
     rows: int,
     rng: random.Random,
     bound: Collection[tuple[str, int]] = (),
+    settled: set[tuple[str, int]] | None = None,
 ) -> bool:
     """Give *target* a record for every combination of what the *cover*
     files hold in its key parts (module doc); False when it was left as it
@@ -157,7 +189,10 @@ def _rebuild(
         return False
     budget = PRODUCT_ROWS * max(rows, 1)
     limit = max(2, int(budget ** (1 / len(cover))))
-    if not all(_can_cut(tables[feed.source], feed, limit, bound) for feed in cover):
+    drawn = settled or set()
+    if not all(
+        _can_cut(tables[feed.source], feed, limit, bound, drawn) for feed in cover
+    ):
         return False
     # With many feeds the floor of two values each is itself too many.
     sizes = [
@@ -166,7 +201,10 @@ def _rebuild(
     if math.prod(sizes) > budget:
         return False
     for feed in cover:
-        _cut(tables[feed.source], feed, limit, rng)
+        if len(_tuples(tables[feed.source], feed.columns)) > limit:
+            _cut(tables[feed.source], feed, limit, rng)
+            if settled is not None:
+                settled.update((feed.source, column) for column in feed.columns)
     choices = [_tuples(tables[feed.source], feed.columns) for feed in cover]
     made = []
     for number, combination in enumerate(itertools.product(*choices)):
@@ -180,18 +218,45 @@ def _rebuild(
 
 
 def _copy(
-    tables: dict[str, Table], target: str, feed: _Feed, rng: random.Random
+    tables: dict[str, Table],
+    target: str,
+    feed: _Feed,
+    rng: random.Random,
+    settled: set[tuple[str, int]] | None = None,
 ) -> None:
     """Each record of *feed*'s file takes its key parts from one record of
-    *target*, together. A column that is the whole key of its own file is
-    left alone."""
+    *target*, together, unless that could give two of its records one
+    key (:func:`_keeps_keys_apart`). *settled*: the (file, column) already drawn for another keyed
+    file; a record only takes a combination that agrees with those, and
+    keeps its values when *target* holds none. The columns drawn here are
+    added to it."""
     source = tables[feed.source]
     held = _tuples(tables[target], feed.parts)
-    if not held or any(source.is_key(column) for column in feed.columns):
+    if not held or not _keeps_keys_apart(
+        feed.source, source, feed.columns, settled or ()
+    ):
         return
+    fixed = [
+        place
+        for place, column in enumerate(feed.columns)
+        if settled and (feed.source, column) in settled
+    ]
     for row in source.data.rows:
-        for column, value in zip(feed.columns, rng.choice(held), strict=True):
+        if fixed:
+            agreeing = [
+                values
+                for values in held
+                if all(values[i] == row[feed.columns[i]] for i in fixed)
+            ]
+            if not agreeing:
+                continue
+            chosen = rng.choice(agreeing)
+        else:
+            chosen = rng.choice(held)
+        for column, value in zip(feed.columns, chosen, strict=True):
             row[column] = value
+    if settled is not None:
+        settled.update((feed.source, column) for column in feed.columns)
 
 
 def _order(feeds: dict[str, list[_Feed]]) -> list[str]:
@@ -239,13 +304,15 @@ def match_keys(
         if len(feed.parts) > 1
         for column in feed.columns
     }
+    #: Columns a keyed file already drew, not to be drawn again for another.
+    settled: set[tuple[str, int]] = set()
     for target in _order(feeds):
         cover = _cover(feeds[target])
         # what redrawing a column for this file would break in another
         bound = {(source, column) for source, column, to in pairs_of if to != target}
         if len(cover) == 1:
-            _copy(tables, target, cover[0], rng)
-        elif _rebuild(tables, target, cover, rows, rng, bound):
+            _copy(tables, target, cover[0], rng, settled)
+        elif _rebuild(tables, target, cover, rows, rng, bound, settled):
             rebuilt.add(target)
         else:
             if tables[target].data.rows:
@@ -266,7 +333,7 @@ def match_keys(
                 target in rebuilt and (feed.source, feed.columns[0]) not in bound
             )
             if whole and feed.source not in covering:
-                _copy(tables, target, feed, rng)
+                _copy(tables, target, feed, rng, settled)
     for target in sorted(feeds):
         for feed in feeds[target]:
             missing = _missing(tables, target, feed)

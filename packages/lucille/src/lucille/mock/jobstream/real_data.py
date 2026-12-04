@@ -210,16 +210,16 @@ def _decode_errors_summary(decoded: Any) -> str | None:
 
 
 def _protected_indices(
-    placed_fields: Sequence[Any], key_span: tuple[int, int] | None
+    placed_fields: Sequence[Any], spans: Sequence[tuple[int, int]]
 ) -> set[int]:
-    if key_span is None:
-        return set()
-    k_start, k_len = key_span
-    k_end = k_start + k_len
+    """The fields that overlap one of *spans* (offset, length): the record
+    key and the bytes a key link reads or is read by, which the mask leaves
+    as they are so files still match each other."""
     return {
         idx
         for idx, pf in enumerate(placed_fields)
-        if pf.offset < k_end and k_start < pf.offset + pf.length
+        for start, length in spans
+        if pf.offset < start + length and start < pf.offset + pf.length
     }
 
 
@@ -283,7 +283,7 @@ def _write_converted_layout(
     ebcdic: bool,
     mask_pii: bool,
     signs: str,
-    key_span: tuple[int, int] | None,
+    keep_spans: Sequence[tuple[int, int]],
     pii_map: dict[str, str],
     line_sequential: bool = False,
 ) -> RealInputResult:
@@ -291,7 +291,7 @@ def _write_converted_layout(
     rows = [[fld.value for fld in rec.fields] for rec in decoded.records]
     masked_map: dict[str, str] = {}
     if mask_pii:
-        skip = _protected_indices(placed, key_span)
+        skip = _protected_indices(placed, keep_spans)
         rows, masked_map = cobol_api.mask_rows(specs, rows, skip_indices=skip)
     encoded = _reencode_records(
         specs, rows, signs=signs, line_sequential=line_sequential
@@ -304,6 +304,8 @@ def _write_converted_layout(
         masked_fields=masked_map,
         detected_mainframe_signs=ebcdic,
         records_written=len(rows),
+        # Written in GnuCOBOL's form: rewritten if the module switches.
+        native_signs=signs != MAINFRAME,
         line_sequential=line_sequential,
     )
 
@@ -333,19 +335,23 @@ def _copy_unchanged(
     )
 
 
-def normalize_signs(path: Path, record: Any, line_sequential: bool) -> bool:
-    """Rewrite the signed DISPLAY fields of the file at *path* (copied as it
-    was, in GnuCOBOL's form) in the mainframe's form, through *record*'s
-    layout. Whether the file changed."""
+def normalize_signs(
+    path: Path, record: Any, line_sequential: bool, view: str | None = None
+) -> bool:
+    """Rewrite the signed DISPLAY fields of the file at *path* (written in
+    GnuCOBOL's form) in the mainframe's form, through *record*'s layout:
+    its one view, or the `REDEFINES` view named *view* that the file was
+    brought in with. Whether the file changed."""
     try:
         views = cobol_api.build_record_views(
             record, cobol_api.DataGeneratorOptions().for_record_image()
         )
     except cobol_api.CopybookLayoutError:
         return False
-    if len(views.views) != 1:
+    selected, problem = _select_view(views, view, path.name)
+    if problem is not None:
         return False
-    specs = [placed.spec for placed in views.views[0].fields]
+    specs = [placed.spec for placed in selected.fields]
     data = path.read_bytes()
     rewritten = to_mainframe(data, specs, line_sequential=line_sequential)
     if rewritten == data:
@@ -365,10 +371,21 @@ def convert_real_input(
     signs: str = NATIVE,
     auto_signs: bool = False,
     key_span: tuple[int, int] | None = None,
+    keep_spans: Sequence[tuple[int, int]] = (),
 ) -> RealInputResult:
     """Copy or convert *source* into ``inputs / dataset`` using *record* when
     available. Fails honest on decode errors, trailing bytes, or ambiguous
-    ``REDEFINES`` layouts."""
+    ``REDEFINES`` layouts. With `mask_pii`, the bytes of *key_span* and of
+    *keep_spans* (what key links read) are left as they are, and a file
+    with no layout to find its fields by is refused, never copied unmasked."""
+    if record is None and mask_pii:
+        return RealInputResult(
+            REFUSED_DECODE,
+            detail=(
+                f"{dataset}: no reading program's record layout was found, so "
+                "its PII fields cannot be told apart to mask; nothing written"
+            ),
+        )
     if record is None:
         outcome = copy_real_input(source, inputs, dataset)
         return RealInputResult(
@@ -431,7 +448,7 @@ def convert_real_input(
         ebcdic=ebcdic,
         mask_pii=mask_pii,
         signs=effective_signs,
-        key_span=key_span,
+        keep_spans=[*([key_span] if key_span else []), *keep_spans],
         pii_map=pii_map,
         line_sequential=line_sequential,
     )
@@ -441,6 +458,16 @@ def _slice_fixed(data: bytes, lrecl: int) -> list[bytes]:
     if lrecl <= 0 or len(data) % lrecl != 0:
         return []
     return [data[i : i + lrecl] for i in range(0, len(data), lrecl)]
+
+
+def _records_of(data: bytes, lrecl: int, line_sequential: bool | None) -> list[bytes]:
+    """The records of an inputs file: whole lines, each with its newline,
+    for a text file (as it was brought in, or by `line_framed` when that is
+    not known), else *lrecl*-byte records. Empty when neither fits."""
+    framed = line_framed(data, lrecl) if line_sequential is None else line_sequential
+    if framed and data.endswith(b"\n"):
+        return [line + b"\n" for line in data[:-1].split(b"\n")]
+    return _slice_fixed(data, lrecl)
 
 
 def _keep_matching(records_by_ds: dict[str, list[bytes]], links: Sequence[Any]) -> bool:
@@ -461,52 +488,96 @@ def _keep_matching(records_by_ds: dict[str, list[bytes]], links: Sequence[Any]) 
     return changed
 
 
+def _needed_by_others(
+    dataset: str,
+    records_by_ds: dict[str, list[bytes]],
+    links: Sequence[Any],
+    frozen: set[str],
+) -> set[tuple[int, int, bytes]]:
+    """(offset, length, key bytes) of every key of *dataset* that a record
+    of a file this run does not cut looks up."""
+    needed: set[tuple[int, int, bytes]] = set()
+    for link in links:
+        src_ds, tgt_ds = link.source.dataset.upper(), link.target.dataset.upper()
+        if tgt_ds != dataset or src_ds not in frozen:
+            continue
+        s_off, s_len = link.source.offset, link.source.length
+        for record in records_by_ds[src_ds]:
+            needed.add(
+                (link.target.offset, link.target.length, record[s_off : s_off + s_len])
+            )
+    return needed
+
+
+def _cut(
+    records: list[bytes], limit: int, needed: set[tuple[int, int, bytes]]
+) -> list[bytes]:
+    spans = {(offset, length) for offset, length, _ in needed}
+    return records[:limit] + [
+        record
+        for record in records[limit:]
+        if any(
+            (offset, length, record[offset : offset + length]) in needed
+            for offset, length in spans
+        )
+    ]
+
+
 def subset_linked_inputs(
     inputs: Path,
     links: Sequence[Any],
     lrecls: dict[str, int],
     limit: int,
     only: set[str] | None = None,
+    framing: dict[str, bool] | None = None,
 ) -> dict[str, tuple[int, int]]:
     """Keep at most *limit* records of every file a link looks up (its
     target) and of every file no link touches, and of a file that looks
     others up only the records whose keys every one of its targets still
     holds: each link is checked until nothing more goes, so no record is
-    left pointing at one that was cut. *only*: the datasets (upper case)
-    to touch, the files this run brought in; a file the user put in the
-    inputs folder is never cut. Returns ``{dataset: (before, after)}`` for
-    datasets that shrank."""
+    left pointing at one that was cut.
+
+    *only*: the datasets (upper case) to cut, the files this run brought
+    in. Any other file of the folder (one the user wrote) is never changed,
+    and the records it looks up are kept beyond *limit*, so it is not left
+    pointing at a cut record either. *framing*: dataset -> whether it was
+    brought in as a text file of lines; such a file is cut by whole lines.
+    Returns ``{dataset: (before, after)}`` for datasets that shrank."""
     if limit <= 0 or not inputs.is_dir():
         return {}
     files = {path.name.upper(): path for path in inputs.iterdir() if path.is_file()}
     records_by_ds: dict[str, list[bytes]] = {}
     before: dict[str, int] = {}
+    frozen: set[str] = set()
     for dataset, lrecl in sorted(lrecls.items()):
         name = dataset.upper()
-        if name not in files or (only is not None and name not in only):
+        if name not in files:
             continue
-        recs = _slice_fixed(files[name].read_bytes(), lrecl)
+        recs = _records_of(files[name].read_bytes(), lrecl, (framing or {}).get(name))
         if recs:
             records_by_ds[name] = recs
             before[name] = len(recs)
-    if not records_by_ds:
+            if only is not None and name not in only:
+                frozen.add(name)
+    if not set(records_by_ds) - frozen:
         return {}
-    sources = {
-        link.source.dataset.upper()
+    ends = [
+        (link.source.dataset.upper(), link.target.dataset.upper())
         for link in links
         if link.target.dataset.upper() in records_by_ds
         and link.source.dataset.upper() in records_by_ds
-    }
-    targets = {
-        link.target.dataset.upper()
-        for link in links
-        if link.target.dataset.upper() in records_by_ds
-        and link.source.dataset.upper() in records_by_ds
-    }
+    ]
+    sources = {source for source, _ in ends}
+    targets = {target for _, target in ends}
     for dataset in records_by_ds:
-        if dataset in targets or dataset not in sources:
-            records_by_ds[dataset] = records_by_ds[dataset][:limit]
-    while _keep_matching(records_by_ds, links):
+        if dataset not in frozen and (dataset in targets or dataset not in sources):
+            records_by_ds[dataset] = _cut(
+                records_by_ds[dataset],
+                limit,
+                _needed_by_others(dataset, records_by_ds, links, frozen),
+            )
+    cuttable = [link for link in links if link.source.dataset.upper() not in frozen]
+    while _keep_matching(records_by_ds, cuttable):
         pass
     changed: dict[str, tuple[int, int]] = {}
     for dataset, recs in records_by_ds.items():

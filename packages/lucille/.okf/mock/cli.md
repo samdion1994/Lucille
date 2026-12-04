@@ -2651,17 +2651,32 @@ files that look it up. An ASCII file of newline-ended records that does not deco
 as fixed-length records (`utilities.line_framed`) is a text file: copied as it is
 without `--mask-pii` (as before layouts were used; the run hands it to a
 fixed-length file record by record), decoded line by line and written back as lines
-with it. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
+with it.
+
+What `--mask-pii` guarantees: a dataset with no reader layout is refused, never
+copied unmasked (`convert_real_input`, `record is None`). Besides the record key,
+the mask leaves the bytes key links read (`linked_inputs.link_spans`, one scan of the
+repository when the first file is masked; `keep_spans`), so a child's `CUST-SSN`
+still finds its customer. A re-import that is refused removes the earlier unmasked
+copy, whatever the case of its name, and says so (`app._after_real_input`); the
+source in `--data` is untouched. `reimport` and `view_retry` only come from an
+app.toml whose inputs folder is this run's. `view_retry` is the datasets with a
+`view` that the earlier init generated records for (`linked`, `scenarios`): the real
+file replaces them, where otherwise an existing file stops the import. Without a COBOL reader layout, `copy_real_input` falls back to CP037 text
 conversion (`CONVERTED`) and refuses binary bytes (`holds_binary` / `REFUSED`).
 When `--signs` is omitted on `app init`, `signs.detect_mainframe_signs` and EBCDIC
 conversions auto-select `signs = "mainframe"` with a note (passing `--signs native`
 keeps native); the files copied earlier as they were, in GnuCOBOL's form, are then
 rewritten in the mainframe's (`real_data.normalize_signs`, `app._signs_to_mainframe`),
-since one mode holds for the whole module. `--subset N` (`real_data.subset_linked_inputs`,
+since one mode holds for the whole module; that covers a file `--mask-pii` wrote
+again in GnuCOBOL's form and one brought in through a `REDEFINES` view. `--subset N` (`real_data.subset_linked_inputs`,
 `linked_inputs.apply_real_subset`) cuts every file a link looks up (and every file no
 link touches) to `N` records and keeps of a file that looks others up only the records
 every one of its targets still holds, each link checked until nothing more goes; only
-the datasets this run brought in are cut. When outside
+the datasets this run brought in are cut. A file already in the folder is read but
+never changed, and the records it looks up are kept beyond `N`
+(`real_data._needed_by_others`). A text file is cut by whole lines (the framing each
+file was brought in with is passed on). When outside
 datasets remain unpopulated and share cross-file keys in the scan (`linked_inputs.write_linked_inputs`
 via `lucille.scan.api.build_testdata(charset=Charset.ASCII)`), `app init` writes
 key-linked synthetic inputs (`generate = "linked"`) before falling back to per-program
