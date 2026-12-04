@@ -337,6 +337,25 @@ def test_text_past_the_range_of_a_float_is_infinity_or_zero() -> None:
     conn.close()
 
 
+def test_aggregates_at_the_edge_of_a_float() -> None:
+    conn = sqlite3.connect(":memory:")
+    register_exact_arithmetic(conn)
+    conn.execute("CREATE TABLE T (V)")
+    # A finite total too large for a float does not cancel an infinity.
+    conn.executemany("INSERT INTO T VALUES (?)", [(math.inf,), (-1e308,), (-1e308,)])
+    assert conn.execute("SELECT SUM(V), AVG(V) FROM T").fetchone() == (
+        math.inf,
+        math.inf,
+    )
+    conn.execute("DELETE FROM T")
+    # The average divides before it becomes a float.
+    conn.executemany("INSERT INTO T VALUES (?)", [("1e-401",), (1e308,), (1e308,)])
+    total, average = conn.execute("SELECT SUM(V), AVG(V) FROM T").fetchone()
+    assert total == math.inf
+    assert average == pytest.approx(6.666666666666667e307)
+    conn.close()
+
+
 def test_text_in_a_literal_is_not_arithmetic() -> None:
     translated = translate_db2_sql(
         "UPDATE T SET NOTE = 'A - B * C', N = N + :STEP WHERE K = 'x+y'"

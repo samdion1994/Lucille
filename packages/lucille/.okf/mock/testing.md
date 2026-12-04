@@ -608,7 +608,8 @@ and precision, wide columns with large amounts (and the one-step-under-a-cent ca
 SET clauses, predicates, cursors, `SUM` and `AVG`, random amounts on
 `DECIMAL(15,2)`, the functions of `runtime/db2_exact.py`, and what
 `rewrite_arithmetic` rewrites and leaves alone, deep nesting, integer text up to
-the 64-bit range and numbers in text past a float's range included), `test_emulators_review.py`
+the 64-bit range and numbers in text past a float's range and
+aggregates at the edge of a float included), `test_emulators_review.py`
 (CICS, VSAM browse position, IDCAMS paths, scheduler importers) and
 `test_checks_review.py` (mock contracts, profile order, carve, binary cache,
 L4 oracle, linked-record keys, overlay masking). `test_real_data_review.py` covers
