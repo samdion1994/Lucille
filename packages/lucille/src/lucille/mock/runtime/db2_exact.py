@@ -1,0 +1,408 @@
+"""Exact decimal arithmetic for the SQLite Db2 emulation (`USE REAL SQL`).
+
+SQLite computes `BAL - :AMT` in binary floating point: 9438.38 - 7588.91 is
+1849.4699999999993, a cent short once a DECIMAL(15,2) column cuts it, and
+`WHERE BAL - :AMT = 0` misses a balance that is paid off. Db2 computes
+fixed-point numbers exactly.
+
+A binary64 number gives back any decimal of 15 significant digits, which is
+all a fixed-point column of the emulation holds, so the stored values are
+sound and only the arithmetic is not. :func:`rewrite_arithmetic` turns every
+`+`, `-`, `*` and `/` of a statement into a call of a function registered by
+:func:`register_exact_arithmetic`, which reads each operand as the decimal it
+stands for, computes with :mod:`decimal`, and hands back the nearest binary64
+number (an integer when both operands are integers, as SQLite does). `SUM`
+and `AVG` add up the same way.
+
+The limit that remains: a result of more than 15 significant digits (a long
+product) is rounded to the nearest binary64 number before a column cuts it.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal, localcontext
+from typing import Any
+
+#: Significant digits a binary64 number gives back as the decimal that was
+#: meant: past them is the noise of floating-point arithmetic.
+FLOAT_DIGITS = 15
+
+#: Digits of a Db2 DECIMAL at its widest; a quotient is cut there.
+_DB2_DECIMAL_DIGITS = 31
+_INT64_MIN = -(2**63)
+_INT64_MAX = 2**63 - 1
+
+ADD, SUB, MUL, DIV = "__LU_ADD", "__LU_SUB", "__LU_MUL", "__LU_DIV"
+
+
+def float_decimal(value: float) -> Decimal:
+    """The decimal a finite binary64 number stands for."""
+    return Decimal(f"{value:.{FLOAT_DIGITS}g}")
+
+
+# ---------------------------------------------------------------------------
+# The functions SQLite calls
+# ---------------------------------------------------------------------------
+
+_NUMERIC_PREFIX_RE = re.compile(r"\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+_WHOLE_RE = re.compile(r"[+-]?\d+")
+
+
+def _number(value: Any) -> int | Decimal | float:
+    """An operand as SQLite's arithmetic reads it, exactly: an integer, the
+    decimal a float or a text stands for (text counts by its numeric
+    prefix, else as 0), or the float itself when it is not finite."""
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return float_decimal(value) if math.isfinite(value) else value
+    text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
+    prefix = _NUMERIC_PREFIX_RE.match(text)
+    if prefix is None:
+        return 0
+    if _WHOLE_RE.fullmatch(prefix.group(1)):
+        return int(prefix.group(1))
+    return Decimal(prefix.group(1))
+
+
+def _result(value: int | Decimal) -> int | float:
+    """What SQLite is handed back: an integer that fits 64 bits stays one,
+    anything else is the nearest binary64 number."""
+    if isinstance(value, int) and _INT64_MIN <= value <= _INT64_MAX:
+        return value
+    return float(value) + 0.0  # -0.0 + 0.0 is 0.0
+
+
+def _divide(left: int | Decimal, right: int | Decimal) -> int | Decimal | None:
+    """Db2's division; by zero it is null, as SQLite answers. Two integers
+    divide to an integer, cut toward zero."""
+    if right == 0:
+        return None
+    if isinstance(left, int) and isinstance(right, int):
+        quotient = abs(left) // abs(right)
+        return quotient if (left < 0) == (right < 0) else -quotient
+    with localcontext() as ctx:
+        ctx.prec = _DB2_DECIMAL_DIGITS
+        ctx.rounding = ROUND_DOWN
+        return Decimal(left) / Decimal(right)
+
+
+_EXACT: dict[str, Callable[[Any, Any], Any]] = {
+    ADD: lambda left, right: left + right,
+    SUB: lambda left, right: left - right,
+    MUL: lambda left, right: left * right,
+    DIV: _divide,
+}
+_FLOAT: dict[str, Callable[[float, float], float]] = {
+    ADD: lambda left, right: left + right,
+    SUB: lambda left, right: left - right,
+    MUL: lambda left, right: left * right,
+    DIV: lambda left, right: left / right if right else math.nan,
+}
+
+
+def exact_binary(name: str) -> Callable[[Any, Any], int | float | None]:
+    """The function behind one arithmetic operator (`ADD`, `SUB`, `MUL` or
+    `DIV`): null in is null out, as in SQL."""
+    exact, inexact = _EXACT[name], _FLOAT[name]
+
+    def compute(left: Any, right: Any) -> int | float | None:
+        if left is None or right is None:
+            return None
+        first, second = _number(left), _number(right)
+        if isinstance(first, float) or isinstance(second, float):
+            # An infinity or a NaN has no decimal: SQLite's own answer.
+            answer = inexact(float(first), float(second))
+            return None if math.isnan(answer) else answer
+        with localcontext() as ctx:
+            ctx.prec = 4 * FLOAT_DIGITS  # a product of two operands is exact
+            value = exact(first, second)
+        return None if value is None else _result(value)
+
+    return compute
+
+
+class ExactSum:
+    """`SUM`: the exact total of the non-null values, null over none."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.total: int | Decimal = 0
+        self.not_finite: float | None = None
+
+    def step(self, value: Any) -> None:
+        if value is None:
+            return
+        self.count += 1
+        number = _number(value)
+        if isinstance(number, float):
+            self.not_finite = (self.not_finite or 0.0) + number
+            return
+        with localcontext() as ctx:
+            ctx.prec = 4 * FLOAT_DIGITS
+            self.total = self.total + number
+
+    def finalize(self) -> int | float | None:
+        if not self.count:
+            return None
+        if self.not_finite is not None:
+            return None if math.isnan(self.not_finite) else self.not_finite
+        return _result(self.total)
+
+
+class ExactAvg(ExactSum):
+    """`AVG`: the exact total over the count, a float as SQLite's is."""
+
+    def finalize(self) -> int | float | None:
+        if not self.count or self.not_finite is not None:
+            return super().finalize()
+        return float(Decimal(self.total) / self.count) + 0.0
+
+
+def register_exact_arithmetic(conn: sqlite3.Connection) -> None:
+    """Register what :func:`rewrite_arithmetic` calls, and exact `SUM` and
+    `AVG` over SQLite's own."""
+    for name in (ADD, SUB, MUL, DIV):
+        conn.create_function(name, 2, exact_binary(name), deterministic=True)
+    conn.create_aggregate("SUM", 1, ExactSum)  # type: ignore[arg-type]
+    conn.create_aggregate("AVG", 1, ExactAvg)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Rewriting a statement's operators into those functions
+# ---------------------------------------------------------------------------
+
+_TOKEN_RE = re.compile(
+    r"""(?P<lead>\s*)(?:
+        (?P<num>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)
+      | (?P<name>[A-Za-z_\#$@][A-Za-z0-9_\#$@]*|"[^"]*")
+      | (?P<op>\|\||<>|<=|>=|!=|\^=|[-+*/(),.;=<>?])
+    )""",
+    re.VERBOSE,
+)
+
+#: Words that are not a value: an operator after one is a sign (`THEN -1`)
+#: or a select-all (`SELECT *`), and a parenthesis after one is not a call
+#: (`WHERE (A) - 1`). `LEFT` and `RIGHT` are functions before a parenthesis.
+_KEYWORDS = frozenset(
+    """
+    ALL AND ANY AS ASC BETWEEN BY CASE CROSS DELETE DESC DISTINCT
+    ELSE END ESCAPE EXCEPT EXISTS FROM FULL GROUP HAVING IN INNER INSERT
+    INTERSECT INTO IS JOIN LEFT LIKE LIMIT NOT OFFSET ON OR ORDER OUTER RIGHT
+    SELECT SET SOME THEN UNION UPDATE USING VALUES WHEN WHERE WITH
+    """.split()
+)
+_CALLABLE_KEYWORDS = frozenset({"LEFT", "RIGHT"})
+_ADDITIVE = {"+": ADD, "-": SUB}
+_MULTIPLICATIVE = {"*": MUL, "/": DIV}
+
+#: A parsed stretch: its text, and the index of the token after it.
+_Parsed = tuple[str, int]
+
+
+@dataclass(frozen=True)
+class _Token:
+    lead: str  # the whitespace before it, so untouched text comes back as written
+    text: str
+    kind: str  # "num", "name" or "op"
+
+    @property
+    def raw(self) -> str:
+        return self.lead + self.text
+
+    def is_op(self, *texts: str) -> bool:
+        return self.kind == "op" and self.text in texts
+
+
+def _tokenize(sql: str) -> tuple[list[_Token], str] | None:
+    """The tokens of *sql* and its trailing whitespace, or None when it
+    holds a character this reader does not know."""
+    tokens: list[_Token] = []
+    pos = 0
+    while pos < len(sql):
+        match = _TOKEN_RE.match(sql, pos)
+        if match is None:
+            rest = sql[pos:]
+            return None if rest.strip() else (tokens, rest)
+        kind = match.lastgroup or "op"
+        tokens.append(_Token(match.group("lead"), match.group(kind), kind))
+        pos = match.end()
+    return tokens, ""
+
+
+def _match_parentheses(tokens: list[_Token]) -> dict[int, int] | None:
+    """Each opening parenthesis's closing one, or None when they do not pair."""
+    pairs: dict[int, int] = {}
+    stack: list[int] = []
+    for index, token in enumerate(tokens):
+        if token.is_op("("):
+            stack.append(index)
+        elif token.is_op(")"):
+            if not stack:
+                return None
+            pairs[stack.pop()] = index
+    return None if stack else pairs
+
+
+def _call(function: str, left: str, right: str) -> str:
+    lead = left[: len(left) - len(left.lstrip())]
+    return f"{lead}{function}({left.strip()}, {right.strip()})"
+
+
+class _Rewriter:
+    """Reads the arithmetic of one statement by precedence. It knows values
+    (names, numbers, `?`, calls, parentheses, CASE) and the four operators;
+    every other token passes through as written."""
+
+    def __init__(self, tokens: list[_Token], pairs: dict[int, int]) -> None:
+        self.tokens = tokens
+        self.pairs = pairs
+
+    def render(self, start: int, stop: int) -> str:
+        out: list[str] = []
+        index = start
+        while index < stop:
+            parsed = self._additive(index, stop)
+            if parsed is None:
+                out.append(self.tokens[index].raw)
+                index += 1
+            else:
+                out.append(parsed[0])
+                index = parsed[1]
+        return "".join(out)
+
+    def _binary(
+        self,
+        index: int,
+        stop: int,
+        operators: dict[str, str],
+        operand: Callable[[int, int], _Parsed | None],
+    ) -> _Parsed | None:
+        left = operand(index, stop)
+        if left is None:
+            return None
+        text, index = left
+        while index < stop and self.tokens[index].is_op(*operators):
+            right = operand(index + 1, stop)
+            if right is None:
+                break  # `COUNT(*)`, `T.*`: no value follows
+            text = _call(operators[self.tokens[index].text], text, right[0])
+            index = right[1]
+        return text, index
+
+    def _additive(self, index: int, stop: int) -> _Parsed | None:
+        return self._binary(index, stop, _ADDITIVE, self._multiplicative)
+
+    def _multiplicative(self, index: int, stop: int) -> _Parsed | None:
+        return self._binary(index, stop, _MULTIPLICATIVE, self._signed)
+
+    def _signed(self, index: int, stop: int) -> _Parsed | None:
+        if index < stop and self.tokens[index].is_op("+", "-"):
+            inner = self._signed(index + 1, stop)
+            if inner is None:
+                return None
+            return self.tokens[index].raw + inner[0], inner[1]
+        return self._concatenated(index, stop)
+
+    def _concatenated(self, index: int, stop: int) -> _Parsed | None:
+        """`A || B` binds tighter than arithmetic."""
+        left = self._value(index, stop)
+        if left is None:
+            return None
+        text, index = left
+        while index < stop and self.tokens[index].is_op("||"):
+            right = self._value(index + 1, stop)
+            if right is None:
+                break
+            text += self.tokens[index].raw + right[0]
+            index = right[1]
+        return text, index
+
+    def _value(self, index: int, stop: int) -> _Parsed | None:
+        if index >= stop:
+            return None
+        token = self.tokens[index]
+        if token.kind == "num" or token.is_op("?"):
+            return token.raw, index + 1
+        if token.is_op("("):
+            return self._group(index)
+        if token.kind != "name":
+            return None
+        word = token.text.upper()
+        if word == "CASE":
+            return self._case(index, stop)
+        if word == "NULL":
+            return token.raw, index + 1
+        if word in _KEYWORDS and not self._is_call(word, index, stop):
+            return None
+        return self._reference(index, stop)
+
+    def _is_call(self, word: str, index: int, stop: int) -> bool:
+        return (
+            word in _CALLABLE_KEYWORDS
+            and index + 1 < stop
+            and self.tokens[index + 1].is_op("(")
+        )
+
+    def _group(self, index: int) -> _Parsed:
+        close = self.pairs[index]
+        inner = self.render(index + 1, close)
+        return self.tokens[index].raw + inner + self.tokens[close].raw, close + 1
+
+    def _reference(self, index: int, stop: int) -> _Parsed:
+        """A name, qualified or not, with its arguments when it is a call."""
+        text = self.tokens[index].raw
+        index += 1
+        while (
+            index + 1 < stop
+            and self.tokens[index].is_op(".")
+            and self.tokens[index + 1].kind == "name"
+        ):
+            text += self.tokens[index].raw + self.tokens[index + 1].raw
+            index += 2
+        if index < stop and self.tokens[index].is_op("("):
+            group, index = self._group(index)
+            text += group
+        return text, index
+
+    def _case(self, index: int, stop: int) -> _Parsed | None:
+        """`CASE ... END` is one value; its branches are read in turn."""
+        depth = 0
+        cursor = index + 1
+        while cursor < stop:
+            token = self.tokens[cursor]
+            if token.is_op("("):
+                cursor = self.pairs[cursor]
+            elif token.kind == "name" and token.text.upper() == "CASE":
+                depth += 1
+            elif token.kind == "name" and token.text.upper() == "END":
+                if depth == 0:
+                    inner = self.render(index + 1, cursor)
+                    return self.tokens[index].raw + inner + token.raw, cursor + 1
+                depth -= 1
+            cursor += 1
+        return None
+
+
+def rewrite_arithmetic(sql: str) -> str:
+    """*sql* with each `+`, `-`, `*` and `/` between two values as a call of
+    its exact function, by SQL's precedence: `A - B * C` is
+    `__LU_SUB(A, __LU_MUL(B, C))`. String literals must be masked and host
+    variables already `?`. Text with no arithmetic comes back as it was, and
+    so does a statement this reader cannot follow (SQLite then computes it
+    in floating point, as before)."""
+    if not any(char in sql for char in "+-*/"):
+        return sql
+    read = _tokenize(sql)
+    if read is None:
+        return sql
+    tokens, trailing = read
+    pairs = _match_parentheses(tokens)
+    if pairs is None:
+        return sql
+    return _Rewriter(tokens, pairs).render(0, len(tokens)) + trailing
