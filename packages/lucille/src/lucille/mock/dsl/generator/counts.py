@@ -196,6 +196,11 @@ def _render_expectation(
             # `run --record-expectations` could never fill it (issue #255).
             directive = _describe_boundary_ref(expectation.ref)
             return [f"*> STUB EXPECT {key} -- last record written by {directive}"]
+        if pair is not None and pair[0] is MockCategory.CICS and source is not None:
+            # Not a data name, so never recordable: the case's count of the
+            # command and the fields it sends (`cics_sent_stub_lines`) are
+            # the checks.
+            return []
         return [f"*> STUB EXPECT {_describe_boundary_ref(expectation.ref)}{note}"]
     return [
         f"*> STUB EXPECT {_expect_name(expectation.ref, source) or expectation.ref}{note}"

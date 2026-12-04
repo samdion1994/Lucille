@@ -306,3 +306,36 @@ def test_stub_in_provider_case_with_extra_spaces_is_skipped_as_provider():
     scan = scan_stub_expectations(text, parse_cut(text))
     assert scan.stubs == []
     assert "PROVIDER-templated" in scan.skipped[0].reason
+
+
+COUNT_CASE = """\
+TESTSUITE "S"
+
+TESTCASE "screen"
+    MOCK CICS "SEND MAP"
+    END-MOCK
+    MOCK CICS "RETURN"
+    END-MOCK
+    *> VERIFY CICS "RETURN" WAS CALLED <count not exact above the PERFORM>
+    PERFORM MAIN-PARA
+    *> VERIFY CICS "SEND MAP" WAS CALLED <count not exact by construction -- x>
+    *> VERIFY CICS  "RETURN"  WAS CALLED <count not exact ahead of the run>
+    VERIFY CICS "RETURN" WAS CALLED 1 TIMES
+"""
+
+
+def test_count_comments_below_the_perform_are_found_in_order():
+    result, _ = _scan(COUNT_CASE)
+    assert [(c.line, c.directive, c.case_index) for c in result.counts] == [
+        (10, 'CICS "SEND MAP"', 1),
+        (11, 'CICS "RETURN"', 1),
+    ]
+    assert result.stubs == []
+    assert result.skipped == []
+
+
+def test_count_comment_of_a_case_not_run_is_left_alone():
+    text = COUNT_CASE + '\nTESTCASE "other"\n    PERFORM MAIN-PARA\n'
+    suite = parse_cut(text)
+    del suite.test_cases[0]
+    assert scan_stub_expectations(text, suite).counts == []

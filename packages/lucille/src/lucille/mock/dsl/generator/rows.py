@@ -26,6 +26,13 @@ from lucille.mock.splicer.reset import _POINTER_USAGES
 logger = logging.getLogger(__name__)
 
 
+#: The longest text literal a generated value is written as. GnuCOBOL
+#: refuses one over 8191 characters ("invalid literal"), so a generated
+#: value for a longer field (a 32,767-byte DFHCOMMAREA) is cut here; the
+#: MOVE fills the rest of the field with spaces.
+MAX_TEXT_LITERAL = 8000
+
+
 def _bundle_rendered_value(
     raw_value: str, field_category: str, decimal_comma: bool = False
 ) -> str:
@@ -44,8 +51,8 @@ def _bundle_rendered_value(
     ):
         # A byte no source character spells (`IF EIBAID = X'F3'`): a hex
         # literal, so the field holds that byte rather than its UTF-8 form.
-        return "X'" + raw_value.encode("latin-1").hex().upper() + "'"
-    escaped = raw_value.replace('"', '""')
+        return "X'" + raw_value[:MAX_TEXT_LITERAL].encode("latin-1").hex().upper() + "'"
+    escaped = raw_value[:MAX_TEXT_LITERAL].replace('"', '""')
     return f'"{escaped}"'
 
 

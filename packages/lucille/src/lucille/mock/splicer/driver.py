@@ -240,6 +240,7 @@ def build_driver(
     program_end: str | None = None,
     call_frame: bool = False,
     missing_branches: Mapping[str, str] | None = None,
+    count_targets: Mapping[int, Sequence[tuple[Any, str]]] | None = None,
 ) -> DriverArtifact:
     """`program_end` (`refusal.program_end_thru`): the program's last
     paragraph when a terminator ends the main line at `UT-PROGRAM-END`;
@@ -278,7 +279,7 @@ def build_driver(
     # Scratch field for VERIFY failure messages: tallies are PIC 9(9), so
     # displaying one directly prints "000000003"; moving it through this
     # Z-edited field and TRIMming yields a plain "3" in the FAIL line.
-    if any(case.verifications for case in suite.test_cases):
+    if count_targets or any(case.verifications for case in suite.test_cases):
         working_storage.append("01  UT-TALLY-EDITED        PIC Z(8)9.")
     if registry.ordered_keys():
         # Ordering VERIFYs: the case's call counter, and two edited copies
@@ -404,6 +405,7 @@ def build_driver(
                 numeric_edited=numeric_edited,
                 call_frame=call_frame,
                 missing_branches=missing_branches or {},
+                count_keys=(count_targets or {}).get(index, ()),
             )
         )
         procedure.append("")
@@ -605,6 +607,7 @@ def _build_testcase_paragraph(
     numeric_edited: frozenset[str] | set[str] = frozenset(),
     call_frame: bool = False,
     missing_branches: Mapping[str, str] | None = None,
+    count_keys: Sequence[tuple[Any, str]] = (),
 ) -> list[str]:
     case_id = f"{index:03d}"
     case_mocks = {(mock.category, mock.key) for mock in case.mocks}
@@ -861,6 +864,11 @@ def _build_testcase_paragraph(
         lines.extend(f"    {line}" for line in record)
         lines.append("           END-IF")
 
+    # --record-expectations only: how many times the case called each mock
+    # a `*> VERIFY ... WAS CALLED <count not exact ...>` comment names, in
+    # the comments' own order (`stub_expectations.CountStub`).
+    lines.extend(_count_record_lines(case_id, count_keys, registry))
+
     if any(step.kind == "PERFORM" for step in after_each):
         # Nor may one the case's PERFORM reached cut AFTER-EACH short: a
         # hook paragraph on a terminator chain checks this flag too.
@@ -868,6 +876,23 @@ def _build_testcase_paragraph(
         lines.extend(_site_phase_lines("HOOK", registry))
     lines.extend(_step_lines(after_each))
     lines.append(f'           DISPLAY "__LUCILLE__ CASE {case_id} END".')
+    return lines
+
+
+def _count_record_lines(
+    case_id: str, count_keys: Sequence[tuple[Any, str]], registry: TallyRegistry
+) -> list[str]:
+    """One COUNT marker per mock of `count_keys`: the calls the case made
+    to it, numbered by position."""
+    lines: list[str] = []
+    for position, (category, key) in enumerate(count_keys, start=1):
+        tally = registry.name(category, key)
+        base = registry.base_name(category, key)
+        lines.append(f"           COMPUTE UT-TALLY-EDITED = {tally} - {base}")
+        lines.append(
+            f'           DISPLAY "__LUCILLE__ COUNT {case_id} {position}: "'
+            " FUNCTION TRIM(UT-TALLY-EDITED)"
+        )
     return lines
 
 

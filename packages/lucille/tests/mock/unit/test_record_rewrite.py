@@ -865,3 +865,84 @@ def test_unreached_capture_is_skipped_not_recorded_issue_384() -> None:
     (skipped,) = report.skipped
     assert skipped.data_name == "UT-CAP-EOFHOOK-1"
     assert "not reached in this case" in skipped.reason
+
+
+def test_count_comments_become_verify_lines_with_the_counts_of_the_run():
+    from lucille.mock.dsl.parser import parse_cut
+    from lucille.mock.dsl.stub_expectations import scan_stub_expectations
+    from lucille.mock.model import MockCategory
+    from lucille.mock.report.record_rewrite import (
+        RecordingReport,
+        count_targets,
+        recorded_counts,
+        rewrite_cut_text,
+    )
+    from lucille.mock.report.results import parse_stdout
+
+    text = (
+        'TESTSUITE "S"\n\n'
+        'TESTCASE "screen"\n'
+        '    MOCK CICS "SEND MAP"\n    END-MOCK\n'
+        '    MOCK CICS "RETURN"\n    END-MOCK\n'
+        "    PERFORM MAIN-PARA\n"
+        '    *> VERIFY CICS "SEND MAP" WAS CALLED <count not exact -- x>\n'
+        '    *> VERIFY CICS "GONE" WAS CALLED <count not exact -- no such mock>\n'
+        '    *> VERIFY CICS "RETURN" WAS CALLED <count not exact -- x>\n'
+    )
+    suite = parse_cut(text)
+    scan = scan_stub_expectations(text, suite)
+    assert count_targets(scan, suite) == {
+        1: [(MockCategory.CICS, "SEND MAP"), (MockCategory.CICS, "RETURN")]
+    }
+    result = parse_stdout(
+        "__LUCILLE__ TESTSUITE: S\n"
+        "__LUCILLE__ CASE 001 START: screen\n"
+        "__LUCILLE__ COUNT 001 1: 2\n"
+        "__LUCILLE__ COUNT 001 2: 0\n"
+        "__LUCILLE__ CASE 001 END\n"
+        "__LUCILLE__ SUMMARY: RUN=1 FAILURES=0\n"
+    )
+    report = RecordingReport(counts=recorded_counts(scan, suite, result))
+    rewritten = rewrite_cut_text(text, report)
+    assert rewritten is not None
+    assert '    VERIFY CICS "SEND MAP" WAS CALLED 2 TIMES\n' in rewritten
+    assert '    VERIFY CICS "RETURN" WAS CALLED 0 TIMES\n' in rewritten
+    # A comment naming no mock of the case stays a comment.
+    assert '*> VERIFY CICS "GONE" WAS CALLED <count not exact' in rewritten
+    assert "CHARACTERIZATION" in rewritten
+    parse_cut(rewritten)
+
+
+def test_a_crashed_case_keeps_its_count_comments():
+    from lucille.mock.dsl.parser import parse_cut
+    from lucille.mock.dsl.stub_expectations import scan_stub_expectations
+    from lucille.mock.report.record_rewrite import recorded_counts
+    from lucille.mock.report.results import parse_stdout
+
+    text = (
+        'TESTSUITE "S"\n\nTESTCASE "screen"\n'
+        '    MOCK CICS "RETURN"\n    END-MOCK\n    PERFORM MAIN-PARA\n'
+        '    *> VERIFY CICS "RETURN" WAS CALLED <count not exact -- x>\n'
+    )
+    suite = parse_cut(text)
+    scan = scan_stub_expectations(text, suite)
+    result = parse_stdout(
+        "__LUCILLE__ TESTSUITE: S\n__LUCILLE__ CASE 001 START: screen\n"
+    )
+    assert recorded_counts(scan, suite, result) == []
+
+
+def test_a_value_with_control_bytes_is_skipped_not_quoted():
+    from lucille.mock.dsl.stub_expectations import StubExpectation, StubScanResult
+    from lucille.mock.report.record_rewrite import build_recording_report
+    from lucille.mock.report.results import parse_stdout
+
+    scan = StubScanResult(stubs=[StubExpectation(5, "ERRMSGO", None, 1)], skipped=[])
+    result = parse_stdout(
+        "__LUCILLE__ TESTSUITE: S\n__LUCILLE__ CASE 001 START: c\n"
+        "__LUCILLE__ RECORD 001 ERRMSGO: \x00\x00\x00\n__LUCILLE__ VALUE-END\n"
+        "__LUCILLE__ CASE 001 END\n"
+    )
+    report = build_recording_report(scan, result)
+    assert report.recorded == []
+    assert "LOW-VALUES" in report.skipped[0].reason

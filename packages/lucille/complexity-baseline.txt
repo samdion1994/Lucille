@@ -297,7 +297,7 @@ src/lucille/mock/report/formatters.py::format_console 17
 src/lucille/mock/report/html_report.py::_call_graph_svg 23
 src/lucille/mock/report/journal.py::parse_batch 15
 src/lucille/mock/report/record_rewrite.py::build_recording_report 14
-src/lucille/mock/report/results.py::parse_stdout 35
+src/lucille/mock/report/results.py::parse_stdout 34
 src/lucille/mock/report/sweep.py::classify_output 13
 src/lucille/mock/report/test_report.py::_findings 33
 src/lucille/mock/runner/jobs.py::serve 14

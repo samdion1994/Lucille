@@ -19,7 +19,7 @@ the file.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from lucille.core.lines import split_source_lines
 from lucille.mock.dsl.parser import _DOTTED_NAME_RE, _SUBSCRIPTED_NAME, _TESTCASE_RE
@@ -45,6 +45,16 @@ _STUB_RE = re.compile(
 # scaffolds wrote `*> STUB EXPECT WRITE OUT-REC -- ...`).
 _ANY_STUB_RE = re.compile(r"^\s*\*>\s*STUB EXPECT\b\s*(?P<rest>.*?)\s*$")
 
+#: What `generate` writes in place of a call count it cannot know ahead of
+#: the run (`dsl.generator.counts._render_expectation`): the mock is called
+#: under a condition, in a loop, after a possible stop.
+COUNT_NOT_EXACT = "<count not exact"
+# `*> VERIFY CICS "SEND MAP" WAS CALLED <count not exact by construction
+# -- ...>`: `directive` is `MockDirective.describe()` of the mock it counts.
+_COUNT_STUB_RE = re.compile(
+    rf"^\s*\*>\s*VERIFY\s+(?P<directive>.+?)\s+WAS CALLED\s+{COUNT_NOT_EXACT}\b"
+)
+
 
 @dataclass
 class StubExpectation:
@@ -56,6 +66,18 @@ class StubExpectation:
     note: str | None
     #: 1-based position in MockTestSuite.test_cases -- the same index
     #: driver.py's UT-TESTCASE-{index:03d} / case-id convention uses.
+    case_index: int
+
+
+@dataclass
+class CountStub:
+    """One `*> VERIFY <mock> WAS CALLED <count not exact ...>` comment of
+    a recordable TESTCASE: `run --record-expectations` counts the calls the
+    case makes and writes the real `VERIFY ... WAS CALLED n TIMES`."""
+
+    line: int  # 1-based .cut line of the comment
+    #: The mock as the comment names it (`MockDirective.describe()`).
+    directive: str
     case_index: int
 
 
@@ -73,6 +95,8 @@ class SkippedStub:
 class StubScanResult:
     stubs: list[StubExpectation]
     skipped: list[SkippedStub]
+    #: Call-count comments to record, in line order.
+    counts: list[CountStub] = field(default_factory=list)
 
 
 def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResult:
@@ -135,6 +159,9 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
 
     stubs: list[StubExpectation] = []
     skipped: list[SkippedStub] = []
+    counts = _count_stubs(
+        raw_lines, headers, perform_line_by_header, case_index_by_line
+    )
     in_mock = False
     for line_no, text in enumerate(raw_lines, start=1):
         if in_mock:
@@ -239,7 +266,59 @@ def scan_stub_expectations(cut_text: str, suite: MockTestSuite) -> StubScanResul
             continue
         stubs.append(StubExpectation(line_no, name, note, case_index))
 
-    return StubScanResult(stubs=stubs, skipped=skipped)
+    return StubScanResult(stubs=stubs, skipped=skipped, counts=counts)
+
+
+def _count_stubs(
+    raw_lines: list[str],
+    headers: list[tuple[int, str]],
+    perform_line_by_header: dict[int, int],
+    case_index_by_line: dict[int, int],
+) -> list[CountStub]:
+    """Every recordable count comment outside a MOCK body, in line order."""
+    counts: list[CountStub] = []
+    in_mock = False
+    for line_no, text in enumerate(raw_lines, start=1):
+        if in_mock:
+            in_mock = _MOCK_CLOSE_RE.match(text) is None
+            continue
+        if _MOCK_OPEN_RE.match(text):
+            in_mock = True
+            continue
+        counted = _COUNT_STUB_RE.match(text)
+        stub = counted and _count_stub(
+            line_no,
+            counted.group("directive"),
+            headers,
+            perform_line_by_header,
+            case_index_by_line,
+        )
+        if stub:
+            counts.append(stub)
+    return counts
+
+
+def _count_stub(
+    line_no: int,
+    directive: str,
+    headers: list[tuple[int, str]],
+    perform_line_by_header: dict[int, int],
+    case_index_by_line: dict[int, int],
+) -> CountStub | None:
+    """The count comment at `line_no` as a `CountStub`, or None when it
+    is not below the PERFORM of an ordinary TESTCASE this run executes (a
+    VERIFY above the PERFORM, in a PROVIDER-templated case or in a case
+    --case / --tag left out cannot be written back). It stays a comment,
+    which is what it was before any run recorded counts."""
+    owning = [header for header in headers if header[0] <= line_no]
+    if not owning or owning[-1][1] != "case":
+        return None
+    header_line = owning[-1][0]
+    perform_line = perform_line_by_header.get(header_line)
+    case_index = case_index_by_line.get(header_line)
+    if perform_line is None or line_no < perform_line or case_index is None:
+        return None
+    return CountStub(line_no, " ".join(directive.split()), case_index)
 
 
 def skip_unsubscripted_table_stubs(
@@ -268,4 +347,4 @@ def skip_unsubscripted_table_stubs(
             )
         else:
             kept.append(stub)
-    return StubScanResult(stubs=kept, skipped=skipped)
+    return StubScanResult(stubs=kept, skipped=skipped, counts=scan.counts)

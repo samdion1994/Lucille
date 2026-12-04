@@ -35,6 +35,9 @@ _MOCK_RE = re.compile(r"^__LUCILLE__ MOCK: (?P<label>.+)$")
 _RECORD_RE = re.compile(
     rf"^__LUCILLE__ RECORD (?P<id>\S+) (?P<name>{_SUBSCRIPTED_NAME}): (?P<value>.*)$"
 )
+# Emitted only by --record-expectations: how many times the case called
+# the mock its N-th count comment names (`stub_expectations.CountStub`).
+_COUNT_RE = re.compile(r"^__LUCILLE__ COUNT (?P<id>\S+) (?P<n>\d+): (?P<count>\d+)$")
 # Emitted instead of a RECORD marker for a CAPTURE target whose mocked
 # CALL never ran in the case (issue #384): recorded as a None value.
 _UNREACHED_RE = re.compile(
@@ -95,6 +98,9 @@ class TestResult:
     #: --record-expectations run. The value is None for a CAPTURE target
     #: whose mocked CALL never ran in the case (an UNREACHED marker).
     recorded: list[tuple[str, str | None]] = field(default_factory=list)
+    #: Position of a count comment in the case (from 1) -> the calls the
+    #: case made to the mock it names. Only a --record-expectations run.
+    counts: dict[int, int] = field(default_factory=dict)
     #: Mocked boundary firings, in order. Only populated by a baseline run.
     events: list[BehaviourEvent] = field(default_factory=list)
     #: The RETURN-CODE the case ended with. Only set by a baseline run.
@@ -218,6 +224,22 @@ class _OutputCap:
         self._over.clear()
 
 
+def _case_fact(line: str, by_id: dict[str, TestResult]) -> bool:
+    """Take an RC or COUNT marker (a fact about a case, by its id); False
+    when `line` is neither."""
+    if (m := _RC_RE.match(line)) is not None:
+        target = by_id.get(m.group("id"))
+        if target is not None:
+            target.return_code = m.group("rc").strip()
+        return True
+    if (m := _COUNT_RE.match(line)) is not None:
+        target = by_id.get(m.group("id"))
+        if target is not None:
+            target.counts[int(m.group("n"))] = int(m.group("count"))
+        return True
+    return False
+
+
 def parse_stdout(stdout: str) -> TestSuiteResult:
     """Parse a compiled test binary's captured stdout into a TestSuiteResult.
 
@@ -314,10 +336,8 @@ def parse_stdout(stdout: str) -> TestSuiteResult:
         elif (m := _DATA_RE.match(line)) is not None:
             if open_case is not None and open_case.events:
                 open_case.events[-1].data.append(m.group("hex"))
-        elif (m := _RC_RE.match(line)) is not None:
-            target = by_id.get(m.group("id"))
-            if target is not None:
-                target.return_code = m.group("rc").strip()
+        elif _case_fact(line, by_id):
+            pass
         elif (m := _RECORD_RE.match(line)) is not None:
             target = by_id.get(m.group("id"))
             if target is not None:

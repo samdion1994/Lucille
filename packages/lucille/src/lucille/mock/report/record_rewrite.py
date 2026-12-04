@@ -19,10 +19,12 @@ from lucille.mock.dsl.pictures import (
     render_expect_value,
 )
 from lucille.mock.dsl.stub_expectations import (
+    CountStub,
     SkippedStub,
     StubExpectation,
     StubScanResult,
 )
+from lucille.mock.model import MockCategory, MockTestSuite
 from lucille.mock.report.results import TestSuiteResult
 
 
@@ -39,9 +41,61 @@ class RecordedExpectation:
 
 
 @dataclass
+class RecordedCount:
+    """A count comment and the calls its case made to the mock it names."""
+
+    stub: CountStub
+    count: int
+
+
+@dataclass
 class RecordingReport:
     recorded: list[RecordedExpectation] = field(default_factory=list)
     skipped: list[SkippedStub] = field(default_factory=list)
+    counts: list[RecordedCount] = field(default_factory=list)
+
+
+def count_targets(
+    scan: StubScanResult, suite: MockTestSuite
+) -> dict[int, list[tuple[MockCategory, str]]]:
+    """Case index -> the (category, key) of each count comment's mock, in
+    comment order: what the driver counts (`build_driver`'s
+    `count_targets`). A comment naming no mock of its own case (edited by
+    hand, or its MOCK deleted) is left out, here and in `recorded_counts`
+    alike, so positions agree."""
+    targets: dict[int, list[tuple[MockCategory, str]]] = {}
+    for stub, key in _resolved_counts(scan, suite):
+        targets.setdefault(stub.case_index, []).append(key)
+    return targets
+
+
+def _resolved_counts(
+    scan: StubScanResult, suite: MockTestSuite
+) -> list[tuple[CountStub, tuple[MockCategory, str]]]:
+    resolved = []
+    for stub in scan.counts:
+        case = suite.test_cases[stub.case_index - 1]
+        for mock in case.mocks:
+            if " ".join(mock.describe().split()) == stub.directive:
+                resolved.append((stub, (mock.category, mock.key)))
+                break
+    return resolved
+
+
+def recorded_counts(
+    scan: StubScanResult, suite: MockTestSuite, suite_result: TestSuiteResult
+) -> list[RecordedCount]:
+    """Each count comment with the count its case printed; a case that
+    crashed before its checks printed none and keeps its comments."""
+    by_case = {result.case_id: result.counts for result in suite_result.results}
+    position: dict[int, int] = {}
+    recorded = []
+    for stub, _ in _resolved_counts(scan, suite):
+        position[stub.case_index] = position.get(stub.case_index, 0) + 1
+        count = by_case.get(f"{stub.case_index:03d}", {}).get(position[stub.case_index])
+        if count is not None:
+            recorded.append(RecordedCount(stub, count))
+    return recorded
 
 
 def build_recording_report(
@@ -193,25 +247,37 @@ def build_recording_report(
                 )
             )
             continue
-        if "\ufffd" in value:
-            # The run's stdout is decoded with errors="replace", so a byte
-            # that is not UTF-8 (HIGH-VALUES' X'FF', packed data) arrives
-            # as U+FFFD and the real bytes are gone. Quoting the
-            # replacement text wrote a golden that failed the next run
-            # (issue #146): skip it, and say why.
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "its value holds bytes that are not text (HIGH-VALUES, "
-                    "binary or packed data) and the run's output could not "
-                    "carry them -- write this EXPECT by hand (e.g. TO BE "
-                    "HIGH-VALUES)",
-                )
-            )
+        not_text = _not_text_reason(value)
+        if not_text is not None:
+            report.skipped.append(SkippedStub(stub.line, stub.data_name, not_text))
             continue
         report.recorded.append(RecordedExpectation(stub=stub, value=value))
     return report
+
+
+def _not_text_reason(value: str) -> str | None:
+    """Why `value` cannot be written as a quoted EXPECT value, or None."""
+    if any(ord(char) < 32 for char in value):
+        # LOW-VALUES and other control bytes (a BMS map the program
+        # cleared and never filled): a quoted literal cannot hold them.
+        return (
+            "its value holds LOW-VALUES or other control bytes, which a "
+            "quoted value cannot carry -- write this EXPECT by hand (e.g. "
+            "TO BE LOW-VALUES)"
+        )
+    if "\ufffd" in value:
+        # The run's stdout is decoded with errors="replace", so a byte
+        # that is not UTF-8 (HIGH-VALUES' X'FF', packed data) arrives
+        # as U+FFFD and the real bytes are gone. Quoting the
+        # replacement text wrote a golden that failed the next run
+        # (issue #146): skip it, and say why.
+        return (
+            "its value holds bytes that are not text (HIGH-VALUES, "
+            "binary or packed data) and the run's output could not "
+            "carry them -- write this EXPECT by hand (e.g. TO BE "
+            "HIGH-VALUES)"
+        )
+    return None
 
 
 def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:
@@ -277,11 +343,18 @@ def rewrite_cut_text(
     caller must read without newline translation and write with
     `newline=""`.
     """
-    if not report.recorded:
+    if not report.recorded and not report.counts:
         return None
 
     lines = split_source_lines(cut_text)
     recorded_lines: set[int] = set()
+    for counted in report.counts:
+        original = lines[counted.stub.line - 1]
+        indent = original[: len(original) - len(original.lstrip())]
+        lines[counted.stub.line - 1] = (
+            f"{indent}VERIFY {counted.stub.directive} WAS CALLED {counted.count} TIMES"
+        )
+        recorded_lines.add(counted.stub.line)
     for item in report.recorded:
         stub = item.stub
         original = lines[stub.line - 1]

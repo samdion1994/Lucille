@@ -611,3 +611,10 @@ what `app init` records about the files it writes (digests, sign-only rewrites,
 views), masking again without `--data`, case variants, the all-or-nothing linked
 set, a failed scan under `--subset`, CRLF text and the byte fallback of the field
 diff.
+
+`tests/mock/unit/test_generator_cics_sent.py` (what a generated online case
+names: map fields, text, COMMAREA, next transaction, a count line per CICS
+mock; the literal cap) and `tests/mock/integration/test_record_cics_screen.py`
+(`init` on an online program records the checks and the suite passes on a
+second run) cover the 2026-12-04 screen checks; count comments are in
+`test_stub_expectations.py` and `test_record_rewrite.py`.

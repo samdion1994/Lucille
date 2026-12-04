@@ -23,6 +23,7 @@ from lucille.mock.dsl.generator._context import (
 )
 from lucille.mock.dsl.generator.branch_reach import branch_reach_lines
 from lucille.mock.dsl.generator.bundle import _bundle_mock_directives
+from lucille.mock.dsl.generator.cics_sent import cics_sent_stub_lines
 from lucille.mock.dsl.generator.counts import (
     _AFTER_STOP_REASON,
     _CONDITIONAL_SITE_REASON,
@@ -733,6 +734,17 @@ def _scaffold_with_bundle(
                     continue
                 rendered.add(line)
                 lines.append(f"    {line}")
+        # What the case's CICS commands send (map fields, message text,
+        # COMMAREA, next transaction): the checks an online program's case
+        # otherwise lacks.
+        lines.extend(
+            f"    {line}"
+            for line in cics_sent_stub_lines(
+                sorted(declared_keys, key=lambda pair: (pair[0].value, pair[1])),
+                source,
+                rendered,
+            )
+        )
         body = _case_identity(lines[case_start + 1 :])
         if body in emitted_bodies:
             del lines[case_start:]
