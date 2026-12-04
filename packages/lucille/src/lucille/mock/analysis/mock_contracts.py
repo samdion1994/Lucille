@@ -24,7 +24,7 @@ Cross-checks ``MOCK CALL`` and ``MOCK SQL`` directives against real callee
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,10 +34,6 @@ from lucille.defs.api import parse_ddl
 from lucille.mock.analysis.refusal._gates import directive_matches_site
 from lucille.mock.model import MockCategory, MockDirective, MockTestSuite
 
-_FROM_TABLE_RE = re.compile(
-    r"\b(?:FROM|JOIN|INTO|UPDATE)\s+([A-Za-z][A-Za-z0-9_@#$]*(?:\.[A-Za-z][A-Za-z0-9_@#$]*)?)",
-    re.IGNORECASE,
-)
 _SELECT_COLS_RE = re.compile(
     r"\bSELECT\s+(?:DISTINCT\s+)?(?P<cols>.+?)\s+(?:INTO|FROM)\b",
     re.IGNORECASE | re.DOTALL,
@@ -51,7 +47,7 @@ _UPDATE_SET_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _SIMPLE_COL_RE = re.compile(
-    r"^(?:[A-Za-z0-9_@#$]+\.)?(?P<col>[A-Za-z][A-Za-z0-9_@#$]*)$"
+    r"^(?P<qual>(?:[A-Za-z0-9_@#$]+\.)*)(?P<col>[A-Za-z][A-Za-z0-9_@#$]*)$"
 )
 _SQL_KEYWORDS = frozenset(
     {
@@ -296,117 +292,220 @@ def check_call_contracts(
 # SQL mock-vs-DDL contract checking
 # ---------------------------------------------------------------------------
 
+_NAME = r"[A-Za-z][A-Za-z0-9_@#$]*"
+_TABLE_KEYWORD_RE = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\b", re.IGNORECASE)
+_TABLE_REF_RE = re.compile(
+    rf"\s*(?P<table>{_NAME}(?:\.{_NAME})?)"
+    rf"(?:\s+(?:AS\s+)?(?P<alias>{_NAME}))?",
+    re.IGNORECASE,
+)
+#: Text that is not SQL structure: string literals, quoted identifiers and
+#: comments. Blanked (same length) before any table or column is read, so
+#: `WHERE NOTE = 'FROM GHOST'` names no table.
+_NOT_STRUCTURE_RE = re.compile(
+    r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", re.DOTALL
+)
+#: Words that follow a table name and are not its correlation name.
+_NOT_AN_ALIAS = frozenset(
+    {
+        "WHERE", "SET", "ON", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS",
+        "OUTER", "ORDER", "GROUP", "HAVING", "VALUES", "FOR", "FETCH", "UNION",
+        "WITH", "USING", "NATURAL", "EXCEPT", "INTERSECT", "LIMIT", "SELECT",
+        "DEFAULT", "INTO", "FROM",
+    }
+)  # fmt: skip
+#: Words after FROM/INTO/UPDATE that are not a table (`FOR UPDATE OF col`).
+_NOT_A_TABLE = _SQL_KEYWORDS | {"OF", "SELECT", "TABLE", "FINAL", "LATERAL"}
 
-def _ddl_table_columns(ddl_source: str | Path) -> dict[str, set[str]]:
+
+@dataclass(frozen=True)
+class _TableRef:
+    name: str  # as written, upper-cased, with its schema when it has one
+    alias: str  # correlation name, or ""
+
+
+@dataclass(frozen=True)
+class _DdlTables:
+    """DDL tables by full name, and the full names sharing each short name."""
+
+    columns: dict[str, set[str]]
+    by_short: dict[str, list[str]]
+
+    def resolve(self, ref: str) -> set[str] | None:
+        """Columns of the table *ref* names, or None when the DDL has none.
+
+        A schema-qualified reference matches that schema only, or a table
+        the DDL declares without a schema (it takes the current one). An
+        unqualified reference matches its short name in any schema; when
+        several schemas define it, a column of any of them is accepted.
+        """
+        if ref in self.columns:
+            return self.columns[ref]
+        schema, _, short = ref.rpartition(".")
+        if schema:
+            return self.columns.get(short)
+        names = self.by_short.get(short, ())
+        if not names:
+            return None
+        merged: set[str] = set()
+        for name in names:
+            merged |= self.columns[name]
+        return merged
+
+
+def _ddl_tables(ddl_source: str | Path) -> _DdlTables:
     text = (
         ddl_source.read_text(encoding="utf-8", errors="replace")
         if isinstance(ddl_source, Path)
         else ddl_source
     )
     parsed = parse_ddl(text)
-    mapping: dict[str, set[str]] = {}
+    columns: dict[str, set[str]] = {}
+    by_short: dict[str, list[str]] = {}
     for tbl in parsed.tables:
-        cols = {c.name.upper() for c in tbl.columns}
         full = tbl.name.upper()
-        short = full.rpartition(".")[2]
-        mapping[full] = cols
-        mapping.setdefault(short, cols)
-    return mapping
+        columns[full] = {c.name.upper() for c in tbl.columns}
+        by_short.setdefault(full.rpartition(".")[2], []).append(full)
+    return _DdlTables(columns, by_short)
 
 
-def _extract_sql_tables(sql_text: str) -> list[str]:
-    tables: list[str] = []
-    for match in _FROM_TABLE_RE.finditer(sql_text):
-        token = match.group(1).strip().upper()
-        if token.startswith(":") or token in _SQL_KEYWORDS:
-            continue
-        if token not in tables:
-            tables.append(token)
-    return tables
+def _sql_structure(sql_text: str) -> str:
+    """*sql_text* with literals, quoted identifiers and comments blanked."""
+    return _NOT_STRUCTURE_RE.sub(lambda m: " " * len(m.group(0)), sql_text)
 
 
-def _extract_sql_columns(sql_text: str) -> list[str]:
-    cols: list[str] = []
-    if (m := _INSERT_COLS_RE.search(sql_text)) is not None:
+def _table_refs(structure: str) -> list[_TableRef]:
+    refs: list[_TableRef] = []
+    for keyword in _TABLE_KEYWORD_RE.finditer(structure):
+        pos = keyword.end()
+        listed = keyword.group(0).upper() == "FROM"
+        while (m := _TABLE_REF_RE.match(structure, pos)) is not None:
+            name = m.group("table").upper()
+            if name in _NOT_A_TABLE:
+                break
+            alias = (m.group("alias") or "").upper()
+            end = m.end()
+            if alias in _NOT_AN_ALIAS:
+                alias, end = "", m.end("table")
+            ref = _TableRef(name, alias)
+            if ref not in refs:
+                refs.append(ref)
+            rest = structure[end:].lstrip()
+            if not (listed and rest.startswith(",")):
+                break
+            pos = len(structure) - len(rest) + 1
+    return refs
+
+
+def _sql_column_refs(structure: str) -> list[tuple[str, str]]:
+    """`(qualifier, column)` per simple column the statement names."""
+    if (m := _INSERT_COLS_RE.search(structure)) is not None:
         raw_list = m.group("cols").split(",")
-    elif (m := _UPDATE_SET_RE.search(sql_text)) is not None:
+    elif (m := _UPDATE_SET_RE.search(structure)) is not None:
         raw_list = [part.split("=", 1)[0] for part in m.group("sets").split(",")]
-    elif (m := _SELECT_COLS_RE.search(sql_text)) is not None:
+    elif (m := _SELECT_COLS_RE.search(structure)) is not None:
         raw_list = m.group("cols").split(",")
     else:
         return []
+    refs: list[tuple[str, str]] = []
     for raw in raw_list:
         item = raw.strip()
-        if not item or item == "*" or "(" in item or item.startswith((":", "'")):
+        if not item or item == "*" or "(" in item or item.startswith(":"):
             continue
         if (cm := _SIMPLE_COL_RE.fullmatch(item)) is not None:
             col = cm.group("col").upper()
             if col not in _SQL_KEYWORDS:
-                cols.append(col)
-    return cols
+                refs.append(((cm.group("qual") or "").rstrip(".").upper(), col))
+    return refs
+
+
+def _qualifier_tables(refs: list[_TableRef]) -> dict[str, str]:
+    """What a column qualifier may be: a correlation name, a table's full
+    name, or its short name when the statement gives it no correlation."""
+    owners: dict[str, str] = {}
+    for ref in refs:
+        owners.setdefault(ref.name, ref.name)
+        if ref.alias:
+            owners[ref.alias] = ref.name
+        else:
+            owners.setdefault(ref.name.rpartition(".")[2], ref.name)
+    return owners
+
+
+def _site_sql_issues(site: Any, ddl: _DdlTables) -> list[ContractIssue]:
+    structure = _sql_structure((site.match_text or "").strip())
+    refs = _table_refs(structure)
+    known: dict[str, set[str]] = {}
+    issues: list[ContractIssue] = []
+    for ref in refs:
+        cols = ddl.resolve(ref.name)
+        if cols is None:
+            issues.append(
+                ContractIssue(
+                    code="MOCK_CONTRACT_UNKNOWN_TABLE",
+                    severity="error",
+                    message=(
+                        f"EXEC SQL at line {site.line} references unknown DDL "
+                        f"table {ref.name}"
+                    ),
+                    line=site.line,
+                )
+            )
+        else:
+            known[ref.name] = cols
+    if issues or not known:
+        return issues
+    owners = _qualifier_tables(refs)
+    every: set[str] = set().union(*known.values())
+    listed = ", ".join(dict.fromkeys(ref.name for ref in refs))
+    for qualifier, col in _sql_column_refs(structure):
+        owner = owners.get(qualifier) if qualifier else None
+        if owner is not None:
+            missing, where = col not in known[owner], owner
+        else:
+            missing, where = col not in every, listed
+        if missing:
+            shown = f"{qualifier}.{col}" if qualifier else col
+            issues.append(
+                ContractIssue(
+                    code="MOCK_CONTRACT_UNKNOWN_COLUMN",
+                    severity="error",
+                    message=(
+                        f"EXEC SQL at line {site.line} references unknown "
+                        f"column {shown} not declared in DDL table(s) {where}"
+                    ),
+                    line=site.line,
+                )
+            )
+    return issues
 
 
 def check_sql_contracts(
     surface: Any,
     suite: MockTestSuite,
     ddl_source: str | Path,
+    cases: Sequence[Any] | None = None,
 ) -> list[ContractIssue]:
-    """Cross-check mocked/real SQL sites against DB2 DDL tables and columns."""
-    ddl_tables = _ddl_table_columns(ddl_source)
-    if not ddl_tables:
+    """Cross-check mocked/real SQL sites against DB2 DDL tables and columns.
+
+    *cases* limits the check to the sites those cases' directives match
+    (the cases that use this DDL); every case of *suite* otherwise.
+    """
+    ddl = _ddl_tables(ddl_source)
+    if not ddl.columns:
         return []
-    sql_sites = [s for s in surface.boundary_sites if s.category is MockCategory.SQL]
+    checked = suite.test_cases if cases is None else cases
+    directives = [d for case in checked for d in case.mocks]
     issues: list[ContractIssue] = []
     seen: set[tuple[str, str]] = set()
-    active_sites = [
-        site
-        for site in sql_sites
-        if any(
-            directive_matches_site(d, site)
-            for case in suite.test_cases
-            for d in case.mocks
-        )
-    ]
-    for site in active_sites:
-        sql_text = (site.match_text or "").strip()
-        tables = _extract_sql_tables(sql_text)
-        known_cols: set[str] = set()
-        missing_table = False
-        for tbl in tables:
-            cols = ddl_tables.get(tbl) or ddl_tables.get(tbl.rpartition(".")[2])
-            if cols is None:
-                missing_table = True
-                msg = f"EXEC SQL at line {site.line} references unknown DDL table {tbl}"
-                key = ("MOCK_CONTRACT_UNKNOWN_TABLE", msg)
-                if key not in seen:
-                    seen.add(key)
-                    issues.append(
-                        ContractIssue(
-                            code="MOCK_CONTRACT_UNKNOWN_TABLE",
-                            severity="error",
-                            message=msg,
-                            line=site.line,
-                        )
-                    )
-            else:
-                known_cols |= cols
-        if missing_table or not known_cols:
+    for site in surface.boundary_sites:
+        if site.category is not MockCategory.SQL:
             continue
-        for col in _extract_sql_columns(sql_text):
-            if col not in known_cols:
-                msg = (
-                    f"EXEC SQL at line {site.line} references unknown column "
-                    f"{col} not declared in DDL table(s) {', '.join(tables)}"
-                )
-                key = ("MOCK_CONTRACT_UNKNOWN_COLUMN", msg)
-                if key not in seen:
-                    seen.add(key)
-                    issues.append(
-                        ContractIssue(
-                            code="MOCK_CONTRACT_UNKNOWN_COLUMN",
-                            severity="error",
-                            message=msg,
-                            line=site.line,
-                        )
-                    )
+        if not any(directive_matches_site(d, site) for d in directives):
+            continue
+        for issue in _site_sql_issues(site, ddl):
+            key = (issue.code, issue.message)
+            if key not in seen:
+                seen.add(key)
+                issues.append(issue)
     return issues

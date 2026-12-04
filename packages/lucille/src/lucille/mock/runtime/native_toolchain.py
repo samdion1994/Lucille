@@ -714,11 +714,19 @@ def _cache_key_for(
     coverage: bool,
     debug: bool,
 ) -> str | None:
-    from lucille.mock.runtime.binary_cache import cache_enabled, compute_cache_key
+    from lucille.mock.runtime.binary_cache import (
+        cache_enabled,
+        compute_cache_key,
+        reads_copybooks,
+    )
 
     if coverage or debug or not cache_enabled():
         return None
     try:
+        # A COPY left for cobc reads a file the key does not cover: a
+        # changed copybook would run the old binary.
+        if reads_copybooks([source_path, *extra_sources]):
+            return None
         version = cobc_version()
         return compute_cache_key(
             source_path, extra_sources, compiler_version=version, flags=cmd_flags
@@ -860,6 +868,9 @@ def run_binary(
                 env=env,
                 handler=broker_handler,
                 timeout_seconds=timeout_seconds,
+                # The trace's disk limit holds here as in `_run_capped`.
+                file_cap=target.file_cap,
+                file_cap_note=_trace_cap_note(),
             )
         else:
             result = _run_traced(

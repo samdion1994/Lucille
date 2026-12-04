@@ -16,6 +16,8 @@ case against :func:`~lucille.mock.runtime.db2_sqlite.validate_db2_sql`:
 
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +31,11 @@ from lucille.mock.model import (
     MockTestSuite,
     RealSql,
 )
+from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.db2_sqlite import (
     Db2SqliteBrokerHandler,
     Db2SqliteEngine,
+    UnsupportedDdl,
     validate_db2_sql,
 )
 
@@ -74,7 +78,15 @@ def _check_real_sql_path(
     return None
 
 
-def _reachable_sql_sites(ast: Any, surface: Any, case: MockTestCase) -> list[Any]:
+def _reachable_sql_sites(
+    ast: Any,
+    surface: Any,
+    case: MockTestCase,
+    hook_steps: Sequence[Any] = (),
+) -> list[Any]:
+    """The SQL sites *case* reaches: through its own PERFORMs and through
+    the BEFORE-EACH / AFTER-EACH PERFORMs (*hook_steps*), which run inside
+    the case with the case's mocks."""
     sql_sites = [
         site for site in surface.boundary_sites if site.category is MockCategory.SQL
     ]
@@ -82,7 +94,9 @@ def _reachable_sql_sites(ast: Any, surface: Any, case: MockTestCase) -> list[Any
         return []
     reachable: set[str] = set()
     targets: list[tuple[str, str | None]] = [
-        (step.target, step.thru) for step in case.steps if step.kind == "PERFORM"
+        (step.target, step.thru)
+        for step in (*hook_steps, *case.steps)
+        if step.kind == "PERFORM"
     ]
     if case.perform_target:
         targets.append((case.perform_target, case.perform_thru))
@@ -98,12 +112,27 @@ def _reachable_sql_sites(ast: Any, surface: Any, case: MockTestCase) -> list[Any
     ]
 
 
+def _ddl_problem(ddl_path: Path) -> str | None:
+    """Why the SQLite emulation cannot load *ddl_path* as it stands (a
+    fixed-point column it could not keep exactly), found at check time so
+    the run never returns a rounded value as a success."""
+    engine = Db2SqliteEngine()
+    try:
+        engine.load_ddl(ddl_path)
+    except (UnsupportedDdl, sqlite3.Error) as exc:
+        return str(exc)
+    finally:
+        engine.close()
+    return None
+
+
 def _expand_case_real_sql(
     case: MockTestCase,
     ast: Any,
     surface: Any,
     cut_dir: Path,
     anchor: Path,
+    hook_steps: Sequence[Any] = (),
 ) -> tuple[list[str], bool]:
     real_sql = case.real_sql
     if real_sql is None:
@@ -122,9 +151,17 @@ def _expand_case_real_sql(
             problems.append(err)
     if problems:
         return problems, False
+    if real_sql.ddl is not None:
+        unsupported = _ddl_problem(cut_dir / real_sql.ddl)
+        if unsupported is not None:
+            return [
+                f"refused (REAL_SQL_DDL_UNSUPPORTED): TESTCASE {case.name!r} "
+                f"(.cut line {real_sql.line}): USE REAL SQL FROM "
+                f"{real_sql.ddl!r}: {unsupported}"
+            ], False
     own: list[MockDirective] = []
     seen_forms: set[str] = set()
-    for site in _reachable_sql_sites(ast, surface, case):
+    for site in _reachable_sql_sites(ast, surface, case, hook_steps):
         if matching_directives(case.mocks, site):
             # Explicit MOCK SQL takes precedence (hybrid coexistence).
             continue
@@ -173,7 +210,12 @@ def expand_real_sql(
         if case.real_sql is None:
             continue
         case_problems, case_broker = _expand_case_real_sql(
-            case, ast, surface, cut_dir, anchor
+            case,
+            ast,
+            surface,
+            cut_dir,
+            anchor,
+            [*suite.before_each_steps, *suite.after_each_steps],
         )
         problems.extend(case_problems)
         uses_broker = uses_broker or case_broker
@@ -187,8 +229,13 @@ def build_real_sql_handler(
     cut_dir: Path,
     *,
     current_date: str | None = None,
+    cursors: Mapping[str, str] | None = None,
 ) -> Db2SqliteBrokerHandler:
-    """Instantiate an isolated :class:`Db2SqliteBrokerHandler` for *real_sql*."""
+    """Instantiate an isolated :class:`Db2SqliteBrokerHandler` for *real_sql*.
+
+    *cursors* (`db2_sqlite.declared_cursors`): the program's cursor
+    declarations, registered once the schema is loaded, since a DECLARE is
+    not a statement the program runs."""
     engine = Db2SqliteEngine(current_date=current_date)
     if real_sql.ddl is not None:
         engine.load_ddl(cut_dir / real_sql.ddl)
@@ -198,4 +245,57 @@ def build_real_sql_handler(
             engine.seed_json(seed_path)
         else:
             engine.seed_csv(seed_path.stem.upper(), seed_path)
+    for declaration in (cursors or {}).values():
+        engine.execute_sql(declaration)
     return Db2SqliteBrokerHandler(engine)
+
+
+#: The request field `splicer.broker_splice` names the asking case in.
+_CASE_FIELD = "__CASE"
+
+
+class RealSqlCaseRouter:
+    """The broker handler of a `lu mock run`: each `USE REAL SQL` test case
+    gets its own database, built from its FROM and SEED the first time the
+    case asks, so no case sees what another one wrote."""
+
+    def __init__(
+        self,
+        suite: MockTestSuite,
+        cut_dir: Path,
+        cursors: Mapping[str, str] | None = None,
+    ) -> None:
+        self._real = {
+            f"{index:03d}": case.real_sql
+            for index, case in enumerate(suite.test_cases, start=1)
+            if case.real_sql is not None
+        }
+        self._cut_dir = cut_dir
+        self._cursors = dict(cursors or {})
+        self._handlers: dict[str, Db2SqliteBrokerHandler] = {}
+
+    def handle(self, request: BrokerRequest) -> BrokerResponse:
+        case_id = request.fields.get(_CASE_FIELD, "")
+        handler = self._handlers.get(case_id)
+        if handler is None:
+            real_sql = self._real.get(case_id)
+            if real_sql is None:
+                return BrokerResponse(
+                    seq=request.seq,
+                    status="-901",
+                    fields={
+                        "SQLCODE": "-901",
+                        "SQLSTATE": "58004",
+                        "SQLERRMC": f"no USE REAL SQL database for case {case_id}",
+                    },
+                )
+            handler = build_real_sql_handler(
+                real_sql, self._cut_dir, cursors=self._cursors
+            )
+            self._handlers[case_id] = handler
+        return handler.handle(request)
+
+    def close(self) -> None:
+        for handler in self._handlers.values():
+            handler.engine.close()
+        self._handlers.clear()

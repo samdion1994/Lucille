@@ -335,6 +335,10 @@ class _SiteDispatch:
     cursor_hosts: dict[str, list[str]] | None
     sqlcode: bool
     dibstat: bool
+    sqlerrd: bool = False
+    #: Cursor name -> the (host variable, indicator) pairs of its DECLARE,
+    #: for the cursors a `USE REAL SQL` case opens.
+    real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
 
     def _matches(self, case_id: str, mocks: Any) -> list[MockDirective]:
         site = self.site
@@ -369,7 +373,7 @@ class _SiteDispatch:
         if directive.is_real or directive.real_file is not None:
             return lines + self._real_lines(directive)
         if directive.real_sql:
-            return lines + self._real_sql_lines()
+            return lines + self._real_sql_lines(case_id)
         if self.lifted_clauses:
             lines.append(f'{_BRANCH}MOVE "00" TO {OUTCOME_FIELD}')
         lines.extend(self._success_lines(directive))
@@ -385,29 +389,42 @@ class _SiteDispatch:
         lines.extend(self._answer_lines(directive, matches))
         return lines + self._closing_lines(directive)
 
-    def _real_sql_lines(self) -> list[str]:
-        """Emit broker dispatch lines for one ``USE REAL SQL`` site."""
-        from lucille.mock.runtime.db2_sqlite import translate_db2_sql
+    def _real_sql_lines(self, case_id: str) -> list[str]:
+        """Emit broker dispatch lines for one ``USE REAL SQL`` site.
+
+        The statement goes out as the program wrote it (the site's match
+        text is upper-cased, which would change its literals). An ``OPEN``
+        sends the host variables of its cursor's DECLARE as they are at the
+        OPEN, which is when Db2 reads them. The response's SQLCODE, SQLSTATE
+        and SQLERRD(3) go to the SQLCA fields the program has."""
+        from lucille.mock.runtime.db2_sqlite import real_sql_text, translate_db2_sql
         from lucille.mock.splicer.broker_splice import broker_dispatch_lines
 
-        raw_sql = (self.site.match_text or "").strip()
+        raw_sql = real_sql_text(self.site)
         translated = translate_db2_sql(raw_sql)
-        in_fields: list[str] = []
-        for var, ind in translated.in_vars:
-            in_fields.append(var)
-            if ind:
-                in_fields.append(ind)
-        out_fields: list[str] = []
-        for var, ind in translated.out_vars:
-            out_fields.append(var)
-            if ind:
-                out_fields.append(ind)
+        in_vars = translated.in_vars
+        if translated.kind == "OPEN":
+            in_vars = (self.real_cursors or {}).get(translated.cursor_name or "", ())
+        if translated.kind == "DECLARE":
+            in_vars = ()  # read at the OPEN, not here
+        in_fields = [name for pair in in_vars for name in pair if name]
+        out_fields = [name for pair in translated.out_vars for name in pair if name]
+        indicators = {ind for _, ind in (*in_vars, *translated.out_vars) if ind}
+        named: list[tuple[str, str, bool]] = []
+        if self.sqlstate:
+            named.append(("SQLSTATE", "SQLSTATE", False))
+        if self.sqlerrd:
+            named.append(("SQLERRD3", "SQLERRD(3)", True))
         dispatched = broker_dispatch_lines(
             "SQL",
             raw_sql,
             in_fields=in_fields,
             out_fields=out_fields,
-            status_field="SQLCODE",
+            status_field="SQLCODE" if self.sqlcode else None,
+            numeric=(self.layout.numeric if self.layout else set()) | indicators,
+            named_outputs=named,
+            case_id=case_id,
+            no_answer_status="-901",
         )
         return _in_branch([line.lstrip() for line in dispatched])
 
@@ -745,8 +762,14 @@ def build_site_dispatch(
     cursor_hosts: dict[str, list[str]] | None = None,
     sqlcode: bool = False,
     dibstat: bool = False,
+    sqlerrd: bool = False,
+    real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None,
 ) -> list[str]:
     """EVALUATE block replacing one mocked boundary statement.
+
+    `sqlerrd` (the program has an SQLCA with SQLERRD) and `real_cursors`
+    (each cursor's DECLARE host variables) serve a `USE REAL SQL` branch:
+    see `_SiteDispatch._real_sql_lines`.
 
     Every mocked statement starts from the outcome the real one reports on
     success, as the CICS RESP defaults below do, so a value an earlier
@@ -873,6 +896,8 @@ def build_site_dispatch(
         cursor_hosts=cursor_hosts,
         sqlcode=sqlcode,
         dibstat=dibstat,
+        sqlerrd=sqlerrd,
+        real_cursors=real_cursors,
     )
     lines = []
     if lifted_clauses:

@@ -241,7 +241,12 @@ def watch_affected(
             time.sleep(max(0.05, interval))
             cycles += 1
             current = _snapshot_watched(root)
-            changed = sorted(p for p, mtime in current.items() if last.get(p) != mtime)
+            # New and modified files, and deleted ones: a copybook that
+            # went still changes the suites that COPY it.
+            changed = sorted(
+                {p for p, mtime in current.items() if last.get(p) != mtime}
+                | (last.keys() - current.keys())
+            )
             last = current
             if not changed:
                 continue

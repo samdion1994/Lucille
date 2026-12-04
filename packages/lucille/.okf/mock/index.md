@@ -101,3 +101,11 @@ fail-closed utility degradation (`--allow-degraded`), offline L4 mainframe
 oracle (`report/l4_oracle.py`), and pluggable scheduler importers
 (`jobstream/schedulers.py`).
 
+Order in `engine/checks.stage_surface`: profiles are expanded first
+(`_expand_profiles`), so clock promotion, `expand_real_sql` and the contracts
+all see a profile's mocks; `_check_contracts` runs last. In
+`engine/profiles.py` a static `MOCK CALL` key keeps its case when profiles are
+merged and overridden (`_slot`), and a profile file that is not UTF-8 is an
+`INVALID_MOCK_PROFILE` problem. `engine/real_sql.py` also checks the hook steps
+for reachability, refuses a schema the emulator cannot hold
+(`REAL_SQL_DDL_UNSUPPORTED`) and provides `RealSqlCaseRouter`.

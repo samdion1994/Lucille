@@ -699,6 +699,11 @@ class _StaticChecks:
         if ast is None:  # a failed parse refused in step 2
             out.problems.append(f"{self.source_path.name}: no AST to analyze")
             return False
+        # Profiles first: a profile's mocks are the suite's mocks, so every
+        # pass below (clock promotion, USE REAL SQL, the contracts) must see
+        # them. A case's own MOCK still wins over a profile's.
+        if not self._stop(self._expand_profiles()):
+            return False
         surface = analyze(ast)
         # A clock ACCEPT (FROM DATE/TIME/DAY/DAY-OF-WEEK) is mockable only
         # when a MOCK names it (issue #240): an opt-in site, spliced only
@@ -731,40 +736,73 @@ class _StaticChecks:
 
             if not self._stop(expand_real_sql(suite, ast, surface, self.cut_path, out)):
                 return False
-        if not self._stop(self._expand_profiles_and_contracts()):
+        if not self._stop(self._check_contracts()):
             return False
         self._note_unreset_items()
         self.lines = self._normalized_lines()
         return True
 
-    def _expand_profiles_and_contracts(self) -> list[str]:
-        problems: list[str] = []
-        if self.suite.profiles:
-            from lucille.mock.engine.profiles import apply_profiles
-            from lucille.mock.project.config import load_config
+    def _expand_profiles(self) -> list[str]:
+        if not self.suite.profiles:
+            return []
+        from lucille.mock.engine.profiles import apply_profiles
+        from lucille.mock.project.config import load_config
 
-            cfg = load_config(self.cut_path.parent)
-            prof_problems, prof_notes, active = apply_profiles(self.suite, cfg.profiles)
-            problems.extend(prof_problems)
-            self.out.notes.extend(prof_notes)
-            self.out.active_profiles.extend(active)
-        ddl_paths = {
-            self.cut_path.resolve().parent / case.real_sql.ddl
-            for case in self.suite.test_cases
-            if case.real_sql is not None and case.real_sql.ddl is not None
-        }
-        if ddl_paths:
-            from lucille.mock.analysis.mock_contracts import check_sql_contracts
-
-            for ddl_path in sorted(ddl_paths):
-                if not ddl_path.is_file():
-                    continue
-                for issue in check_sql_contracts(self.surface, self.suite, ddl_path):
-                    if issue.severity == "error":
-                        problems.append(issue.format())
-                    else:
-                        self.out.warnings.append(issue.format())
+        cfg = load_config(self.cut_path.parent)
+        problems, notes, active = apply_profiles(self.suite, cfg.profiles)
+        self.out.notes.extend(notes)
+        self.out.active_profiles.extend(active)
         return problems
+
+    def _check_contracts(self) -> list[str]:
+        """The mock contracts: SQL against each case's own DDL, and a
+        mocked CALL against the callee's source when it sits beside the
+        program."""
+        from lucille.mock.analysis.mock_contracts import (
+            check_call_contracts,
+            check_sql_contracts,
+        )
+
+        issues = []
+        by_ddl: dict[Path, list[Any]] = {}
+        for case in self.suite.test_cases:
+            if case.real_sql is not None and case.real_sql.ddl is not None:
+                ddl_path = self.cut_path.resolve().parent / case.real_sql.ddl
+                by_ddl.setdefault(ddl_path, []).append(case)
+        for ddl_path in sorted(by_ddl):
+            if ddl_path.is_file():
+                # Each schema is checked against the cases that use it only.
+                issues += check_sql_contracts(
+                    self.surface, self.suite, ddl_path, by_ddl[ddl_path]
+                )
+        callees = self._mocked_callee_sources()
+        if callees:
+            issues += check_call_contracts(
+                self.parse_result.ast, self.surface, self.suite, callees
+            )
+        problems: list[str] = []
+        for issue in issues:
+            if issue.severity == "error":
+                problems.append(issue.format())
+            else:
+                self.out.warnings.append(issue.format())
+        return problems
+
+    def _mocked_callee_sources(self) -> dict[str, Path]:
+        from lucille.mock.model import MockCategory
+        from lucille.mock.project.discovery import sibling_source
+
+        program = self.source_origin or self.source_path
+        found: dict[str, Path] = {}
+        for case in self.suite.test_cases:
+            for directive in case.mocks:
+                if directive.category is not MockCategory.CALL or directive.is_real:
+                    continue
+                if directive.key not in found:
+                    source = sibling_source(directive.key, program)
+                    if source is not None:
+                        found[directive.key] = source
+        return found
 
     def _note_unreset_items(self) -> None:
         # Items the between-case reset cannot put back carry one case's

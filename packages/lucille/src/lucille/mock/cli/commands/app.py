@@ -194,22 +194,27 @@ def _report_init(app: Any, output: Path, inputs: str) -> int:
             f"  {len(probed)} probe files (scenario records each program also reads "
             f"where an earlier stage feeds it): {', '.join(probed)}"
         )
-    linked = [i.dataset for i in app.inputs if i.generate == "linked"]
+    # What this init wrote: a forced init keeps earlier files and their
+    # `generate`, and those are not new writes.
+    wrote = app.written_now
+    if wrote is None:
+        wrote = {i.dataset: i.generate for i in app.inputs}
+    linked = [name for name, how in wrote.items() if how == "linked"]
     if linked:
         print(
             f"  wrote {len(linked)} key-linked outside datasets into {inputs}: "
             + ", ".join(linked)
         )
-    written = [i.dataset for i in app.inputs if i.generate == "scenarios"]
+    written = [name for name, how in wrote.items() if how == "scenarios"]
     if written:
         print(
             f"  wrote {len(written)} outside datasets from lucille cobol's fixture "
             f"scenarios into {inputs}: {', '.join(written)}"
         )
-    real = [i.dataset for i in app.inputs if i.generate == "file"]
+    real = [name for name, how in wrote.items() if how == "file"]
     if real:
         print(f"  copied {len(real)} real data files into {inputs}: " + ", ".join(real))
-    members = [i.dataset for i in app.inputs if i.generate == "member"]
+    members = [name for name, how in wrote.items() if how == "member"]
     if members:
         print(
             f"  copied {len(members)} control-library members into {inputs}: "

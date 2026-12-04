@@ -1460,18 +1460,69 @@ def test_files_of_a_set_are_all_written_or_none(
     replace = os.replace
 
     def failing(src: Path, dst: Path) -> None:
-        if moves:
-            raise OSError("disk full")
         moves.append(dst)
+        if len(moves) == 2:  # the second file's move into place
+            raise OSError("disk full")
         replace(src, dst)
 
     monkeypatch.setattr(real_data.os, "replace", failing)
     three = tmp_path / "THREE"
     with pytest.raises(OSError, match="disk full"):
         real_data.publish_together({one: b"newer", three: b"new3"})
+    # ONE was put back by renaming its backup over it, not by a new write.
     assert one.read_bytes() == b"new1"
     assert not three.exists()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["ONE", "TWO"]
+
+
+def test_a_file_that_cannot_be_put_back_keeps_its_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from lucille.mock.jobstream import real_data
+
+    one, three = tmp_path / "ONE", tmp_path / "THREE"
+    one.write_bytes(b"old1")
+    moves = []
+    replace = os.replace
+
+    def failing(src: Path, dst: Path) -> None:
+        moves.append(dst)
+        if len(moves) >= 2:  # the second move, and the rollback after it
+            raise OSError("disk full")
+        replace(src, dst)
+
+    monkeypatch.setattr(real_data.os, "replace", failing)
+    with pytest.raises(OSError, match="disk full") as caught:
+        real_data.publish_together({one: b"new1", three: b"new3"})
+    notes = "\n".join(getattr(caught.value, "__notes__", []))
+    assert "ONE could not be put back" in notes
+    backups = [p for p in tmp_path.iterdir() if p.name.endswith(".lucille-backup")]
+    assert len(backups) == 1 and backups[0].read_bytes() == b"old1"
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".lucille-staged")]
+
+
+def test_a_staged_file_is_cleaned_up_when_its_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from lucille.mock.jobstream import real_data
+
+    real_open = open
+
+    def opening(path, mode="r", *args, **kwargs):
+        handle = real_open(path, mode, *args, **kwargs)
+        if str(path).endswith(".lucille-staged") and len(seen) == 1:
+            handle.close()
+            raise OSError("no space left")
+        seen.append(path)
+        return handle
+
+    seen: list[object] = []
+    monkeypatch.setattr("builtins.open", opening)
+    one, two = tmp_path / "ONE", tmp_path / "TWO"
+    with pytest.raises(OSError, match="no space left"):
+        real_data.publish_together({one: b"1", two: b"2"})
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_field_diffs_do_not_print_the_values_of_personal_data(

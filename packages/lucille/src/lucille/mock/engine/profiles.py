@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from lucille.mock.dsl.parser import CutParseError, parse_cut
-from lucille.mock.model import MockDirective, MockTestSuite
+from lucille.mock.model import MockCategory, MockDirective, MockTestSuite
 from lucille.mock.project.config import MockProfile
 
 
@@ -49,11 +49,20 @@ def resolve_profile_mocks(profile: MockProfile) -> list[MockDirective]:
     return directives
 
 
+def _slot(directive: MockDirective) -> tuple[object, str]:
+    """What one directive mocks. A static CALL literal matches its site
+    exactly (`"worker"` and `"WORKER"` are two programs); every other
+    category matches without regard to case."""
+    if directive.category is MockCategory.CALL:
+        return (directive.category, directive.key)
+    return (directive.category, directive.key.upper())
+
+
 def _dedup_directives(directives: list[MockDirective]) -> list[MockDirective]:
     seen: set[tuple[object, str]] = set()
     out: list[MockDirective] = []
     for d in directives:
-        key = (d.category, d.key.upper())
+        key = _slot(d)
         if key not in seen:
             seen.add(key)
             out.append(d)
@@ -85,7 +94,8 @@ def apply_profiles(
             continue
         try:
             directives = resolve_profile_mocks(profile)
-        except (FileNotFoundError, OSError, CutParseError) as exc:
+        except (OSError, CutParseError, UnicodeError) as exc:
+            # UnicodeError: a profile .cut that is not UTF-8.
             problems.append(
                 f"refused (INVALID_MOCK_PROFILE): USE PROFILE {name!r}{loc}: {exc}"
             )
@@ -98,10 +108,10 @@ def apply_profiles(
     if merged:
         suite.before_each_mocks = _dedup_directives([*suite.before_each_mocks, *merged])
         for case in suite.test_cases:
-            existing = {(d.category, d.key.upper()) for d in case.mocks}
+            existing = {_slot(d) for d in case.mocks}
             for d in merged:
-                if (d.category, d.key.upper()) not in existing:
+                if _slot(d) not in existing:
                     case.mocks.append(d)
-                    existing.add((d.category, d.key.upper()))
+                    existing.add(_slot(d))
     notes = [f"active mock profile(s): {', '.join(active)}"] if active else []
     return [], notes, active

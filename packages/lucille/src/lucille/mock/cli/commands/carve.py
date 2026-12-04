@@ -50,6 +50,8 @@ def _cmd_carve(args: argparse.Namespace) -> int:
     print(f"lu mock carve: wrote {len(result.routes)} route test case(s) -> {output}")
     if result.csv_files:
         print(f"  companion CSV file(s): {', '.join(p.name for p in result.csv_files)}")
+    for note in result.notes:
+        print(f"  note: {note}")
     return OK
 
 

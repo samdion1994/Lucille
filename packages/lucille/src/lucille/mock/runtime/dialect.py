@@ -3,9 +3,10 @@
 Maps IBM Enterprise COBOL compiler options (``TRUNC``, ``COLLATING``,
 ``SIGNS``, ``CODEPAGE``, ``ARITH``) to GnuCOBOL compile flags and identifies
 which :mod:`lucille.mock.analysis.dialect_risk` findings are genuinely
-neutralized by the active compiler configuration while keeping un-neutralized
-risks (``HEX_LITERAL``, ``INTERMEDIATE_PRECISION``, etc.) visible and blocking
-L3.
+neutralized by the active compiler configuration. The risks no option
+neutralizes stay visible; of those, the ones `dialect_risk` marks as blocking
+(``HEX_LITERAL``, ``INTERMEDIATE_PRECISION``, etc.) block L3, and the
+informational ones (``NUMERIC_EDITED``, ``INTRINSIC``) do not.
 """
 
 from __future__ import annotations
@@ -84,6 +85,10 @@ class DialectConfig:
                 "-fbinary-truncate" if self.trunc == "STD" else "-fno-binary-truncate"
             )
         if self.collating == "EBCDIC":
+            # Two settings: the program's default collating sequence, and
+            # the table that sequence is built from. The table alone leaves
+            # comparisons in native (ASCII) order.
+            flags.append("-fdefault-colseq=EBCDIC")
             flags.append("-febcdic-table=default")
         if self.signs == "mainframe":
             flags.append("-fsign=EBCDIC")

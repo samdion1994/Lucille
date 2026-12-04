@@ -1969,6 +1969,8 @@ When a record differs in `compare_file`, `splicer/semantic_diff.py`
 unless `LUCILLE_MOCK_SHOW_PII=1`) decodes up to `MAX_SHOWN_FIELDS` (3) differing fields via
 `lucille.cobol.api.decode_field` (reporting field name, `PIC`, non-`DISPLAY` usage
 such as `COMP-3`/`COMP`, 1-based byte span, and decoded expected vs. actual values,
+adding the bytes of both slices when they decode to the same value, such as a
+trailing NUL against a space,
 padding trimmed `LINE SEQUENTIAL` records and falling back to hex on decode errors
 or to raw byte previews when no layout matches).
 
@@ -1993,9 +1995,27 @@ records) sets its layout only when the records already there had the same one
 into `(static_mocked, brokered)` so explicit static `.cut` `MOCK` directives
 always take precedence over live broker dispatch.
 
+Fields travel by name, not position: a request field is `NAME=value`, a numeric
+one `NAME#N=value` (`NUMERIC_MARK`; `io_copy.DataLayout.numeric` says which host
+variables hold numbers, sent through `UT-BROKER-NUM`), and the response is read
+back by name with `UNSTRING ... TALLYING`, so a missing or reordered field
+cannot land in the wrong host variable. Values and the key are percent-encoded
+both ways (`% | = CR LF`), the key literal is emitted in 60-character chunks,
+and `__CASE` carries the case number. A response that is missing, out of
+sequence or `ERR` sets `no_answer_status` instead of leaving the old value.
+
 When `directive.real_sql` is set (`USE REAL SQL`), `splicer/injector.py`
 (`_real_sql_lines`) translates the site via `runtime/db2_sqlite.translate_db2_sql`
 and emits `broker_dispatch_lines("SQL", ...)` passing host inputs and unpacking
 `SQLCODE` plus host outputs and null indicators; `engine/checks.extra_working_storage`
 includes `broker_working_storage_lines()` whenever `StaticCheckResult.uses_broker`
 is True.
+
+`_real_sql_lines` sends the statement as written (`real_sql_text`), the host
+variables of a cursor's DECLARE on its OPEN (`_SiteDispatch.real_cursors`,
+collected by `orchestrator._Splice` when a directive is `real_sql`), and reads
+`SQLSTATE` and `SQLERRD(3)` back beside `SQLCODE`; no answer is `-901`.
+`engine/real_sql.RealSqlCaseRouter` keeps one database per case (`__CASE`), and
+`cli/commands/run.py` (`_real_sql_broker`) hands it to the run: before this the
+emitted requests had no handler in `lu mock run`. `mutate`, `debug` and `export`
+still pass none, so a real-SQL site answers `-901` there.

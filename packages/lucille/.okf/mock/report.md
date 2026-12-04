@@ -775,3 +775,10 @@ timing — the driver protocol has no timestamps to derive it from (audit
   `summary.assertionQuality` (intent/characterization/unlabelled + vacuous
   case counts) when `cut_text` is provided.
 
+An L4 confirmation says what it rests on. Results are matched by case name,
+and a name is confirmed only when every case of that name passed on both sides
+(a later pass does not hide an earlier failure). A local output with no file of
+its name under `--mainframe-output` is an error and blocks every confirmation
+(`missing_datasets`). When no output datasets were given, `datasetComparison`
+is `"not performed"` and the level's reason and the summary say the confirmation
+rests on the spool's case results alone.

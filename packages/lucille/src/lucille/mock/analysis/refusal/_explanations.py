@@ -85,6 +85,13 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "exist. Point FROM at a readable .sql/.ddl schema member inside the "
         "project tree."
     ),
+    "REAL_SQL_DDL_UNSUPPORTED": (
+        "The USE REAL SQL schema declares a column the SQLite emulator "
+        "cannot hold exactly: a DECIMAL with more digits than a 64-bit "
+        "integer (scale 0, over 18 digits) or a double (with a scale, over "
+        "15 digits) keeps. Mock the statements that read that column with "
+        "MOCK SQL, or narrow the column in the test schema."
+    ),
     "REAL_SQL_SEED_NOT_FOUND": (
         'A USE REAL SQL SEED "<path>" names a seed fixture file (JSON/CSV) '
         "that does not exist. Point SEED at a readable fixture inside the "

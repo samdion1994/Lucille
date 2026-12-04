@@ -1,0 +1,50 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SQLRUN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           EXEC SQL INCLUDE SQLCA END-EXEC.
+       01  WS-ID      PIC X(4) VALUE "0001".
+       01  WS-NAME    PIC X(20) VALUE SPACES.
+       01  WS-BAL     PIC S9(7)V99 COMP-3 VALUE 0.
+       01  WS-NOTE    PIC X(30) VALUE "UNTOUCHED".
+       01  WS-NOTE-I  PIC S9(4) COMP VALUE 0.
+       01  WS-MIN     PIC S9(7)V99 COMP-3 VALUE 0.
+       01  WS-COUNT   PIC 9(4) VALUE 0.
+       01  WS-ROWS    PIC S9(9) COMP VALUE 0.
+       01  WS-STATE   PIC X(5) VALUE SPACES.
+           EXEC SQL DECLARE C1 CURSOR FOR
+               SELECT ACCT_ID, CUST_NAME FROM BANK.ACCOUNT
+               WHERE BALANCE >= :WS-MIN ORDER BY ACCT_ID
+           END-EXEC.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL
+               SELECT CUST_NAME, BALANCE, NOTE
+               INTO :WS-NAME, :WS-BAL, :WS-NOTE :WS-NOTE-I
+               FROM BANK.ACCOUNT
+               WHERE ACCT_ID = :WS-ID
+           END-EXEC.
+           MOVE SQLSTATE TO WS-STATE.
+       UPDATE-PARA.
+           EXEC SQL
+               UPDATE BANK.ACCOUNT SET BALANCE = BALANCE + :WS-BAL
+               WHERE NOTE = 'a  b'
+           END-EXEC.
+           MOVE SQLERRD(3) TO WS-ROWS.
+       CURSOR-PARA.
+           MOVE 200 TO WS-MIN.
+           EXEC SQL OPEN C1 END-EXEC.
+           PERFORM UNTIL SQLCODE NOT = 0
+               EXEC SQL FETCH C1 INTO :WS-ID, :WS-NAME END-EXEC
+               IF SQLCODE = 0
+                   ADD 1 TO WS-COUNT
+               END-IF
+           END-PERFORM.
+           EXEC SQL CLOSE C1 END-EXEC.
+       MISSING-PARA.
+           MOVE "9999" TO WS-ID.
+           EXEC SQL
+               SELECT CUST_NAME INTO :WS-NAME
+               FROM BANK.ACCOUNT WHERE ACCT_ID = :WS-ID
+           END-EXEC.
+           MOVE SQLSTATE TO WS-STATE.

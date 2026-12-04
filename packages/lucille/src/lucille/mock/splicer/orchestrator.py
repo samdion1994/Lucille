@@ -238,6 +238,8 @@ class _Splice:
     sqlcode: bool = False
     dibstat: bool = False
     cursor_hosts: dict[str, list[str]] | None = None
+    sqlerrd: bool = False
+    real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
     open_rewinds: dict[int, list[str]] = dataclasses.field(default_factory=dict)
     # Pass 1: which sites get a splice, and how ("mock", "exec", "trap").
     kinds: dict[int, tuple[BoundarySite, str]] = dataclasses.field(default_factory=dict)
@@ -264,6 +266,20 @@ class _Splice:
         # because the program references DIBSTAT).
         self.sqlcode = bool({"SQLCA", "SQLCODE"} & program_words)
         self.dibstat = "DIBSTAT" in program_words
+        # USE REAL SQL: SQLERRD(3) is written where the program has the
+        # field (the generated SQLCA, or its own), and an OPEN sends its
+        # cursor's DECLARE host variables.
+        self.sqlerrd = bool({"SQLCA", "SQLERRD"} & program_words)
+        if any(d.real_sql for case in self.suite.test_cases for d in case.mocks):
+            from lucille.mock.runtime.db2_sqlite import (
+                declared_cursors,
+                translate_db2_sql,
+            )
+
+            self.real_cursors = {
+                name: translate_db2_sql(text).in_vars
+                for name, text in declared_cursors(lines).items()
+            }
         # Baselines: a mocked `OPEN cursor` also records the cursor's
         # DECLARE host variables (splicer.behaviour).
         self.cursor_hosts = cursor_host_variables(lines) if self.behaviour else None
@@ -438,6 +454,8 @@ class _Splice:
             real_statement=_statement_lines(own, 1, len(own)),
             behaviour=self.behaviour,
             cursor_hosts=self.cursor_hosts,
+            sqlerrd=self.sqlerrd,
+            real_cursors=self.real_cursors,
         )
 
     def splice_sites(self, cics_terminators: dict[int, TerminatorPlan]) -> None:

@@ -66,6 +66,15 @@ class VsamAlternateIndex:
     key_length: int
     unique: bool = False
     path_name: str | None = None
+    #: Every path defined over the index (`path_name` is the first): two
+    #: paths may name one index, and both stay valid names for it.
+    path_names: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.path_name and self.path_name not in self.path_names:
+            object.__setattr__(self, "path_names", (self.path_name, *self.path_names))
+        elif self.path_names and not self.path_name:
+            object.__setattr__(self, "path_name", self.path_names[0])
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -74,6 +83,7 @@ class VsamAlternateIndex:
             "key_length": self.key_length,
             "unique": self.unique,
             "path_name": self.path_name,
+            "path_names": list(self.path_names),
         }
 
     @classmethod
@@ -84,6 +94,7 @@ class VsamAlternateIndex:
             key_length=int(data.get("key_length") or 0),
             unique=bool(data.get("unique")),
             path_name=str(data["path_name"]) if data.get("path_name") else None,
+            path_names=tuple(str(name) for name in data.get("path_names") or ()),
         )
 
     def key(self, record: bytes) -> bytes:
@@ -137,8 +148,8 @@ class VsamCluster:
     def find_alternate_index(self, name: str) -> VsamAlternateIndex | None:
         upper = name.upper()
         for aix in self.alternate_indexes:
-            if aix.name.upper() == upper or (
-                aix.path_name is not None and aix.path_name.upper() == upper
+            if aix.name.upper() == upper or any(
+                path.upper() == upper for path in aix.path_names
             ):
                 return aix
         return None
@@ -581,37 +592,43 @@ class Idcams:
         current records (CC 4 on duplicate keys for UNIQUEKEY; CC 0 for
         NONUNIQUEKEY or unique keys)."""
         fields = dict(ops)
-        in_name = self._bldindex_dataset(fields, "INDATASET", "INFILE")
-        out_name = self._bldindex_dataset(fields, "OUTDATASET", "OUTFILE")
-        if not in_name or not out_name:
+        in_names = self._bldindex_datasets(fields, "INDATASET", "INFILE")
+        out_names = self._bldindex_datasets(fields, "OUTDATASET", "OUTFILE")
+        if not in_names or not out_names:
             return 0
+        in_name = in_names[0]
         cluster = self.catalog.vsam.get(in_name)
-        if cluster is None:
+        if cluster is None or not self.catalog.exists(in_name):
             return 0
-        aix = cluster.find_alternate_index(out_name)
-        if aix is None or not aix.unique or not self.catalog.exists(in_name):
-            return 0
-        seen: set[bytes] = set()
-        for rec in self.catalog.read_records(in_name):
-            k = aix.key(rec)
-            if k in seen:
+        # Every output is built, so every one is checked: OUTDATASET(GOOD
+        # BAD) is not clean because GOOD is.
+        code = 0
+        records: list[bytes] | None = None
+        for out_name in out_names:
+            aix = cluster.find_alternate_index(out_name)
+            if aix is None or not aix.unique:
+                continue
+            if records is None:
+                records = self.catalog.read_records(in_name)
+            keys = [aix.key(rec) for rec in records]
+            if len(set(keys)) != len(keys):
                 self.notes.append(
                     f"IDCAMS BLDINDEX {out_name}: duplicate key for UNIQUEKEY AIX"
                 )
-                return 4
-            seen.add(k)
-        return 0
+                code = 4
+        return code
 
-    def _bldindex_dataset(
+    def _bldindex_datasets(
         self, fields: dict[str, list[Any] | None], by_ds: str, by_dd: str
-    ) -> str | None:
+    ) -> list[str]:
+        """The datasets a BLDINDEX operand names, by name or through DDs."""
         if fields.get(by_ds):
-            return _flat(fields[by_ds] or [])[0].strip("'").upper()
-        if fields.get(by_dd):
-            dd = _flat(fields[by_dd] or [])[0]
-            if self.catalog.dd_exists(dd):
-                return self.catalog.dd_dataset(dd).upper()
-        return None
+            return [name.strip("'").upper() for name in _flat(fields[by_ds] or [])]
+        return [
+            self.catalog.dd_dataset(dd).upper()
+            for dd in _flat(fields.get(by_dd) or [])
+            if self.catalog.dd_exists(dd)
+        ]
 
     def _listcat(self, ops: list[tuple[str, list[Any] | None]]) -> int:
         """4 when an entry LISTCAT names is not cataloged (IDC3012I ENTRY
@@ -798,20 +815,32 @@ class Idcams:
         kept = [a for a in cluster.alternate_indexes if a.name.upper() != name]
         kept.append(aix)
         cluster.alternate_indexes = tuple(kept)
+        self._metadata_changed(base)
+
+    def _metadata_changed(self, base: str) -> None:
+        """Tell the job run the base cluster's definition changed, so the
+        carry to the next job writes it though no step wrote its records."""
+        changed = getattr(self.catalog, "metadata_changed", None)
+        if changed is not None:
+            changed(base)
 
     def _record_path(self, path_name: str, aix_name: str) -> None:
-        for cluster in self.catalog.vsam.values():
+        for base, cluster in self.catalog.vsam.items():
             updated: list[VsamAlternateIndex] = []
             changed = False
             for aix in cluster.alternate_indexes:
                 if aix.name.upper() == aix_name:
+                    # Added to the paths the index already has: an earlier
+                    # path stays a name for it.
+                    paths = tuple(dict.fromkeys((*aix.path_names, path_name)))
                     updated.append(
                         VsamAlternateIndex(
                             name=aix.name,
                             key_offset=aix.key_offset,
                             key_length=aix.key_length,
                             unique=aix.unique,
-                            path_name=path_name,
+                            path_name=paths[0],
+                            path_names=paths,
                         )
                     )
                     changed = True
@@ -819,6 +848,7 @@ class Idcams:
                     updated.append(aix)
             if changed:
                 cluster.alternate_indexes = tuple(updated)
+                self._metadata_changed(base)
                 return
 
     def _repro(self, ops: list[tuple[str, list[Any] | None]]) -> int:

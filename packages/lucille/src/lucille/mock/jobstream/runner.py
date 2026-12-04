@@ -840,12 +840,17 @@ class JobRun:
             return StepResult(name, program, "utility", "gap", detail=why or reason)
         data = source.read_bytes()
         reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
+        # A copy keeps its input's framing, as `_run_utility` keeps it:
+        # dropped, a newline-framed input whose size happens to divide by
+        # the next reader's LRECL is read with the newlines inside records.
+        layouts = self._framings(bindings[source_dd])
         self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
             target_dd,
             bindings[target_dd],
             data,
+            line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=self._sortin_lrecl(bindings[source_dd]),
         )
         self._apply_dispositions(step, True)
@@ -864,6 +869,16 @@ class JobRun:
             reads=reads,
             writes=[written] if written else [],
         )
+
+    def _framings(self, cards: list[Any]) -> set[bool | None]:
+        """How the datasets of one DD concatenation are framed (True:
+        newline-framed, False: fixed-length, None: not known). One value
+        means the whole input is framed that way."""
+        return {
+            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
+            for dd in cards
+            if not dd.is_dummy
+        }
 
     def _write_output(
         self,
@@ -987,11 +1002,7 @@ class JobRun:
                     data = refit_records(data, in_lrecl, out_lrecl)
         reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
         # A copy or a sort keeps its input's framing.
-        layouts = {
-            self.layouts.get(dataset_key(dd.dataset)) if dd.dataset else False
-            for dd in bindings[source_dd]
-            if not dd.is_dummy
-        }
+        layouts = self._framings(bindings[source_dd])
         self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
@@ -1862,6 +1873,13 @@ class _StepCatalog:
     def relate(self, name: str, target: str) -> None:
         """See `Idcams._relate`."""
         self.run.paths[dataset_key(name)] = dataset_key(target)
+
+    def metadata_changed(self, dataset: str) -> None:
+        """A cluster's definition changed with no record written (an
+        alternate index or a path defined over it): the carry still has to
+        write the dataset's `vsam` entry, or the next job sees the cluster
+        as it was."""
+        self.run._metadata_dirty.add(self.run.base_of(dataset_key(dataset)))
 
     def read_records(self, dataset: str) -> list[bytes]:
         key = self.run.base_of(dataset_key(dataset))

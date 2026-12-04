@@ -714,6 +714,7 @@ def run_binary(
     binary_path: Path,
     timeout_seconds: int = 30,
     trace_path: Path | None = None,
+    broker_handler: Any | None = None,
 ) -> ExecutionResult:
     """Run a compiled binary inside the container, from its own sandbox
     directory. coreutils `timeout` enforces the limit container-side and
@@ -761,6 +762,30 @@ def run_binary(
     host_timeout = timeout_seconds + 15
     if trace_path is not None:
         host_timeout += _TRACE_COPY_SECONDS
+    if broker_handler is not None:
+        # `USE REAL SQL`: the binary's requests are answered over the
+        # `docker exec -i` pipes, as the native toolchain answers them.
+        from lucille.mock.runtime.broker import run_brokered_process
+
+        try:
+            brokered, _ = run_brokered_process(
+                [
+                    _docker_program(),
+                    "exec",
+                    "-i",
+                    "-w",
+                    container_dir,
+                    *trace_env,
+                    CONTAINER,
+                    *command,
+                ],
+                cwd=Path.cwd(),
+                handler=broker_handler,
+                timeout_seconds=int(host_timeout),
+            )
+        except DockerNotAvailableError as exc:
+            return ExecutionResult(NOT_FOUND_EXIT_CODE, "", f"{exc}\n")
+        return brokered
     try:
         result = _exec_binary(
             [
