@@ -320,6 +320,7 @@ def build_json_report(
     program_file: str | None = None,
     pictures: dict[str, str] | None = None,
     decimal_comma: bool = False,
+    cut_text: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the report dict. `cut_suite` is the parsed (and, under
     --case/--tag, already filtered) .cut model; when provided it supplies
@@ -384,6 +385,20 @@ def build_json_report(
                 }
             )
 
+    summary: dict[str, Any] = {
+        "testsRun": suite_result.tests_run or len(suite_result.results),
+        "casesFailed": sum(
+            1 for r in suite_result.results if r.failure_reasons and not r.crashed
+        ),
+        "casesCrashed": sum(1 for r in suite_result.results if r.crashed),
+        "casesNotRun": not_run,
+        "casesRisky": sum(1 for case in cases if case["risky"]),
+    }
+    if cut_text is not None:
+        from lucille.mock.analysis.assertion_labels import summarize_assertion_quality
+
+        summary["assertionQuality"] = summarize_assertion_quality(cut_text, cut_suite)
+
     return {
         "version": JSON_REPORT_VERSION,
         "suite": {
@@ -416,15 +431,7 @@ def build_json_report(
             {"caseId": case_id, "dataName": name, "value": value}
             for case_id, name, value in suite_result.orphan_records
         ],
-        "summary": {
-            "testsRun": suite_result.tests_run or len(suite_result.results),
-            "casesFailed": sum(
-                1 for r in suite_result.results if r.failure_reasons and not r.crashed
-            ),
-            "casesCrashed": sum(1 for r in suite_result.results if r.crashed),
-            "casesNotRun": not_run,
-            "casesRisky": sum(1 for case in cases if case["risky"]),
-        },
+        "summary": summary,
     }
 
 

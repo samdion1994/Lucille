@@ -131,6 +131,8 @@ def _map(
         input_views=input_views,
         reimport=reimport,
         view_retry=view_retry,
+        scheduler=(Path(args.scheduler) if getattr(args, "scheduler", None) else None),
+        scheduler_format=getattr(args, "scheduler_format", "auto") or "auto",
     )
 
 
@@ -221,6 +223,7 @@ def _cmd_app_run(args: argparse.Namespace) -> int:
         only=args.job or None,
         progress=progress,
         trace_dir=Path(args.trace) if args.trace else None,
+        allow_degraded=bool(getattr(args, "allow_degraded", False)),
     )
     print(format_app_console(report))
     if args.json_report:
@@ -538,6 +541,20 @@ def register_app(
         ),
     )
     init.add_argument(
+        "--scheduler",
+        metavar="FILE",
+        help=(
+            "Read-only batch scheduler export (Control-M XML, CA-7, TWS/IWS) used "
+            "to derive job run order automatically when --order is not given"
+        ),
+    )
+    init.add_argument(
+        "--scheduler-format",
+        choices=("auto", "controlm", "ca7", "tws"),
+        default="auto",
+        help="Format of --scheduler file (default: auto-detect)",
+    )
+    init.add_argument(
         "--data",
         action="append",
         metavar="DIR",
@@ -622,6 +639,14 @@ def register_app(
             "Record what executed: DIR/path.json lists every step in run "
             "order, and each COBOL step writes its statement trace and its "
             "paragraph, branch and statement coverage under DIR/<JOB>/"
+        ),
+    )
+    run.add_argument(
+        "--allow-degraded",
+        action="store_true",
+        help=(
+            "Allow unsupported utility steps (such as unemulated SORT cards) "
+            "to copy input through instead of failing closed; downgrades trust_verdict"
         ),
     )
     run.add_argument(

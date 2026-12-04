@@ -103,6 +103,7 @@ mock setup	0	usage: lu mock setup
 mock runner	0	usage: lu mock runner
 mock job	0	usage: lu mock job
 mock app	0	usage: lu mock app
+mock carve	0	usage: lu mock carve
 mock datasets	0	usage: lu mock datasets
 mock skills	0	usage: lu mock skills
 mcp	0	usage: lu mcp

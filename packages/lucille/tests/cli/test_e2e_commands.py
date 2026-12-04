@@ -351,6 +351,13 @@ CASES: dict[str, Case] = {
         cwd="appflow",
         creates=("e2e-app.toml",),
     ),
+    "mock carve": Case(
+        ("CUSTPROG.cbl", "--trace", "carve.trace.json", "-o", "carved.cut"),
+        0,
+        "wrote 1 route test case(s)",
+        cwd="custprog",
+        creates=("carved.cut",),
+    ),
     "mock datasets": Case(
         ("src/CUSTEXT.cbl", "--src", "src", "-o", "out"),
         0,
@@ -487,6 +494,10 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             root / example,
             ignore=shutil.ignore_patterns(".lucille"),
         )
+    (root / "custprog" / "carve.trace.json").write_text(
+        json.dumps({"path": [{"paragraph": "MAIN-PROCESS", "line": 10}]}),
+        encoding="utf-8",
+    )
     (root / "cfg").mkdir()
     (root / "cfg" / "cobol.yml").write_text("copybook_paths:\n  - copy\n")
     home = tmp_path / "home"

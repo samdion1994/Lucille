@@ -57,6 +57,7 @@ def _cmd_job(args: argparse.Namespace) -> int:
         command=cli_main,
         trace_dir=Path(args.trace) if args.trace else None,
         signs=args.signs,
+        allow_degraded=args.allow_degraded,
     )
     report = run_job_stream(options)
     if options.trace_dir is not None:
@@ -164,6 +165,15 @@ def register_job(
             "native (GnuCOBOL's form, the default) or mainframe ({ and A-I "
             "positive, } and J-R negative, as in a z/OS file transcoded to "
             "ASCII); see lu mock run --signs"
+        ),
+    )
+    job_parser.add_argument(
+        "--allow-degraded",
+        action="store_true",
+        help=(
+            "On unsupported SORT/IEBGENER control cards, copy input through "
+            "instead of refusing, downgrading the run's trust verdict to "
+            "degraded and naming every degraded step"
         ),
     )
     job_parser.set_defaults(func=_cmd_job)

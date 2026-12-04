@@ -49,6 +49,11 @@ inside a text constant; and a second round: no unmasked copy without a layout, k
 bytes kept by the mask, signs of masked and `REDEFINES`-view files, subsetting by lines and
 around files it does not cut, a refused masked re-import, a view set after generated records,
 and appended records of another layout),
+`test_phase2_broker_carve_cache.py` (COBOL<->Python runtime broker wire framing, routing,
+recording/replay, live subprocess IPC + timeout, splicer broker codegen + hybrid precedence,
+route-minimized `lu mock carve` `.cut` round-trip + `FROM CSV` spilling + `CHARACTERIZATION`
+labels, compiled-binary cache LRU/eviction/`compile_source`/`clean --cache`, and
+`affected --watch`),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,
@@ -574,3 +579,15 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 `doctor` and `collect` still run but `lu mock --help` lists `setup --check` and `suites --cases` instead (`lucille.cli.RETIRED`): `unit/test_entry_point.py` expects the help to list every mock command but those two, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.
 
 `tests/mock/unit/test_mainframe_export.py` pins that the export header names no `design/mock/` path.
+
+`tests/mock/unit/test_phase3_stateful_emulators.py` covers `runtime/db2_sqlite.py`,
+`USE REAL SQL` DSL/lint/splicer integration, `runtime/cics_session.py` (BMS/CSD
+and multi-turn `CicsChainRunner`), `runtime/vsam_store.py` (KSDS + duplicate-key
+AIX), and `jobstream/idcams.py` AIX/`BLDINDEX` validation without requiring Docker.
+
+`tests/mock/unit/test_phase4_dialect_profiles_l4_schedulers.py` covers
+`[mock.dialect]` flags and `dialect_risk` clearance, `USE PROFILE` expansion
+and refusals, static CALL/SQL contract lint, assertion-quality summaries,
+fail-closed utility emulation (`--allow-degraded`), offline L4 mainframe oracle
+promotion, and pluggable scheduler importers (Control-M XML, CA-7, TWS/IWS)
+without requiring Docker.

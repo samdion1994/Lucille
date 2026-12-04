@@ -282,3 +282,29 @@ def summarize_labels(items: list[LabelledAssertion]) -> dict[str, int]:
         CHARACTERIZATION: sum(1 for i in items if i.label == CHARACTERIZATION),
         "unlabelled": sum(1 for i in items if i.label is None),
     }
+
+
+def summarize_assertion_quality(cut_text: str, suite: Any) -> dict[str, Any]:
+    """Assertion provenance counts plus vacuous (0-assertion) test cases for
+    standard ``lu mock run`` console and JSON summaries."""
+    counts = summarize_labels(scan_assertion_labels(cut_text))
+    vacuous = [
+        case.name
+        for case in (getattr(suite, "test_cases", None) or ())
+        if getattr(case, "assertion_count", 0) == 0
+    ]
+    return {
+        **counts,
+        "vacuousCases": len(vacuous),
+        "vacuousCaseNames": vacuous,
+    }
+
+
+def format_assertion_quality_line(summary: dict[str, Any]) -> str:
+    """One concise console summary line for ``lu mock run``."""
+    return (
+        f"lu mock run: assertions: {summary['total']} total "
+        f"({summary[INTENT]} intent, {summary[CHARACTERIZATION]} characterization, "
+        f"{summary['unlabelled']} unlabelled); "
+        f"{summary['vacuousCases']} vacuous case(s)"
+    )

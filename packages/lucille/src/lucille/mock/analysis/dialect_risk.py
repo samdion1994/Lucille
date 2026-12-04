@@ -256,10 +256,28 @@ def _is_alphanumeric_operand(operand: Any, items: dict[str, _Item]) -> bool:
     return item is not None and item.alphanumeric
 
 
+def apply_dialect_filter(
+    risks: list[DialectRisk], dialect: Any | None
+) -> tuple[list[DialectRisk], list[DialectRisk]]:
+    """Partition *risks* into ``(active_risks, neutralized_risks)`` using
+    ``[mock.dialect]`` (if configured). Risks such as ``HEX_LITERAL`` and
+    ``INTERMEDIATE_PRECISION`` are never neutralized."""
+    if dialect is None:
+        return list(risks), []
+    neutralized_codes = dialect.neutralized_risk_codes()
+    if not neutralized_codes:
+        return list(risks), []
+    active = [r for r in risks if r.code not in neutralized_codes]
+    cleared = [r for r in risks if r.code in neutralized_codes]
+    return active, cleared
+
+
 def find_dialect_risks(
     ast: Any,
     original_lines: list[str],
     line_map: dict[int, int] | None = None,
+    *,
+    dialect: Any | None = None,
 ) -> list[DialectRisk]:
     """Every dialect risk in `ast`'s PROCEDURE DIVISION.
 
@@ -268,6 +286,11 @@ def find_dialect_risks(
     1-based line in `original_lines`; `None` means the AST was parsed from
     `original_lines` itself. A statement with no original line (it came
     from a copybook) is still reported, with `line` None.
+
+    When *dialect* (:class:`~lucille.mock.runtime.dialect.DialectConfig`) is
+    supplied, risks genuinely neutralized by the active compiler configuration
+    are filtered out while un-neutralized risks (``HEX_LITERAL``,
+    ``INTERMEDIATE_PRECISION``, etc.) remain active.
     """
     items = _data_dictionary(ast)
 
@@ -423,6 +446,7 @@ def find_dialect_risks(
                 )
             )
 
+    risks, _ = apply_dialect_filter(risks, dialect)
     risks.sort(
         key=lambda r: (
             SEVERITY_ORDER[r.severity],

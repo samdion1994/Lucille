@@ -198,10 +198,69 @@ def _toolchain_problem() -> str | None:
     return None
 
 
+def _snapshot_watched(root: Path) -> dict[Path, float]:
+    """Map every watched COBOL/copybook/.cut file under *root* to its mtime."""
+    import os
+
+    from lucille.mock.project.affected import is_watched
+
+    snap: dict[Path, float] = {}
+    skip = {".git", ".lucille", ".venv", "__pycache__", "node_modules"}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in skip and not d.startswith(".")
+        )
+        for name in filenames:
+            path = Path(dirpath) / name
+            if not is_watched(path):
+                continue
+            try:
+                snap[path] = path.stat().st_mtime
+            except OSError:
+                continue
+    return snap
+
+
+def watch_affected(
+    args: argparse.Namespace,
+    *,
+    interval: float = 0.5,
+    max_cycles: int | None = None,
+) -> int:
+    """Poll watched files under the project root and re-run affected suites
+    whenever any COBOL, copybook, or `.cut` file changes."""
+    import time
+
+    layout = _layout(args)
+    root = layout.root
+    last = _snapshot_watched(root)
+    code = _affected(args)
+    cycles = 0
+    try:
+        while max_cycles is None or cycles < max_cycles:
+            time.sleep(max(0.05, interval))
+            cycles += 1
+            current = _snapshot_watched(root)
+            changed = sorted(p for p, mtime in current.items() if last.get(p) != mtime)
+            last = current
+            if not changed:
+                continue
+            run_args = argparse.Namespace(**vars(args))
+            run_args.files = [str(p) for p in changed]
+            code = _affected(run_args)
+    except KeyboardInterrupt:
+        return OK
+    return code
+
+
 def _cmd_affected(args: argparse.Namespace) -> int:
-    """`lu mock affected [FILE ...] [--since REF] [--hook] [--list]`.
+    """`lu mock affected [FILE ...] [--since REF] [--hook] [--list] [--run] [--watch]`.
     As a hook, its own crash must never block the agent: exit 1 shows the
     error to the user only."""
+    if getattr(args, "run", False):
+        args.list = False
+    if getattr(args, "watch", False) and not args.hook:
+        return watch_affected(args, interval=float(getattr(args, "interval", 0.5)))
     if not args.hook:
         return _affected(args)
     try:
@@ -524,6 +583,23 @@ def register_affected(
     )
     parser.add_argument(
         "--list", action="store_true", help="List the affected suites, run nothing"
+    )
+    parser.add_argument(
+        "--run",
+        action="store_true",
+        help="Run the affected suites (default; overrides --list)",
+    )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="Watch COBOL, copybook, and .cut files and re-run affected suites on edit",
+    )
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=0.5,
+        metavar="SEC",
+        help="Poll interval in seconds for --watch (default 0.5)",
     )
     parser.add_argument(
         "--no-baseline",
