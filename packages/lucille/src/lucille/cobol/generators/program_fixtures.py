@@ -383,6 +383,7 @@ class ProgramFixtureGenerator:
             options or DataGeneratorOptions(), include_condition_filler=True
         )
         self.entry_parameters = entry_parameters
+        self._field_cache: dict[tuple[int, str], list[FieldSpec]] | None = None
 
     def generate(
         self,
@@ -396,6 +397,23 @@ class ProgramFixtureGenerator:
         ast = ctx.ast
         bundle_seed = seed if seed is not None else random.randrange(2**31)
         self._add_cics_interface(index, report)
+        own_cache = self._field_cache is None
+        if own_cache:
+            self._field_cache = {}
+        try:
+            return self._generate_happy(ctx, ast, index, report, bundle_seed)
+        finally:
+            if own_cache:
+                self._field_cache = None
+
+    def _generate_happy(
+        self,
+        ctx: ProgramContext,
+        ast: CobolProgram,
+        index: ProgramLayoutIndex,
+        report: BoundaryReport,
+        bundle_seed: int,
+    ) -> FixtureBundle:
         scenario = Scenario(
             name=_SCENARIO_NAME,
             intent="layout-valid values for every boundary, no branch targeting",
@@ -497,6 +515,27 @@ class ProgramFixtureGenerator:
             return self.generate(ctx, index, report, seed=seed)
 
         bundle_seed = seed if seed is not None else random.randrange(2**31)
+        own_cache = self._field_cache is None
+        if own_cache:
+            self._field_cache = {}
+        try:
+            return self._generate_with_scenarios_body(
+                ctx, ast, index, report, mode=mode, bundle_seed=bundle_seed
+            )
+        finally:
+            if own_cache:
+                self._field_cache = None
+
+    def _generate_with_scenarios_body(
+        self,
+        ctx: ProgramContext,
+        ast: CobolProgram,
+        index: ProgramLayoutIndex,
+        report: BoundaryReport,
+        *,
+        mode: str,
+        bundle_seed: int,
+    ) -> FixtureBundle:
         happy = self.generate(ctx, index, report, seed=bundle_seed)
         constraint_report = ConstraintExtractor().extract(
             ctx,
@@ -1014,13 +1053,25 @@ class ProgramFixtureGenerator:
         A whole record named by READ INTO or CALL USING is the layout the
         program works through, so a record that itself REDEFINES another 01
         keeps its fields (#254); a REDEFINES nested inside it does not."""
+        cache = self._field_cache
+        if cache is not None:
+            key = (id(index), name.upper())
+            cached = cache.get(key)
+            if cached is not None:
+                return list(cached)
         resolved = index.resolve(name)
         if resolved:
-            return [resolved.spec]
-        record = index.record_named(name)
-        if record:
-            return flatten_record(record, self.options, ignore_root_redefines=True)
-        return []
+            result = [resolved.spec]
+        else:
+            record = index.record_named(name)
+            result = (
+                flatten_record(record, self.options, ignore_root_redefines=True)
+                if record
+                else []
+            )
+        if cache is not None:
+            cache[(id(index), name.upper())] = result
+        return list(result)
 
     def _record_view(
         self,

@@ -755,8 +755,8 @@ Flow (`_cmd_generate`):
    is honored rather than treated as falsy), then
    `.generate_with_scenarios_from_file(program, mode=args.scenarios,
    seed=args.seed, copybook_paths=...)` on it directly (no subprocess —
-   lu mock calls the Python API) and loads its `.to_dict()` output the
-   same way. A bundle with zero
+   lu mock calls the Python API) and loads its `.to_dict(bundle_version=1)`
+   output the same way (avoiding a v2→v1 round-trip). A bundle with zero
    scenarios (possible for `--scenarios branches|all` on a program with no
    branch arms; `happy` always produces exactly one) refuses with a
    printed message and exit 1 — nothing to scaffold a TESTCASE from.
