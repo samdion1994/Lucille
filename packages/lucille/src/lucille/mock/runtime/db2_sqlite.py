@@ -534,7 +534,7 @@ def _decimal_check(col: DdlColumn) -> str:
     return (
         f' CONSTRAINT "{_DECIMAL_CHECK_PREFIX}{name}"'
         f" CHECK (TYPEOF(\"{name}\") NOT IN ('integer', 'real')"
-        f' OR ABS("{name}") < {limit})'
+        f' OR ("{name}" > -{limit} AND "{name}" < {limit}))'
     )
 
 
@@ -561,11 +561,7 @@ def _decimal_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
                 "OID leaves the SQLite emulation no way to name one row"
             )
         name = col.name.upper()
-        precision, scale = shape
-        # Noise is relative to the largest value the column holds, so the
-        # digits a binary64 number keeps past its whole digits are sound.
-        sound = max(scale, _FLOAT_DIGITS - (precision - scale) - 1)
-        fixed = f'__LU_TO_SCALE(NEW."{name}", {sound}, {scale})'
+        fixed = f'__LU_TO_SCALE(NEW."{name}", {shape[0]}, {shape[1]})'
         for event in ("INSERT", f'UPDATE OF "{name}"'):
             trigger = f"__LU_DEC.{sqlite_name}.{name}.{event.split()[0]}"
             out.append(
@@ -666,23 +662,36 @@ def _float_decimal(value: float) -> Decimal:
     return Decimal(f"{value:.{_FLOAT_DIGITS}g}")
 
 
-def _to_scale(value: Any, sound: Any, scale: Any) -> Any:
-    """*value* as a fixed-point column of *scale* decimals stores it: it is
-    rounded at *sound* decimals, where floating-point noise starts for a
-    column of that size (0.29 - 0.28 is 0.009999999999999953, which is
-    0.01), then the decimals past the scale are cut (Db2 truncates on
-    assignment). Anything that is not a number is left for SQLite's own
-    rules."""
+def _sound_decimals(number: Decimal, precision: int, scale: int) -> int:
+    """The decimal places of *number* that are not floating-point noise.
+
+    Noise is relative to the operands, and a column's operands are as large
+    as its whole digits allow: DECIMAL(9,2) leaves 7 sound decimals, which
+    tells 0.29 - 0.28 (0.009999999999999953) from 0.00. A column of 14 or
+    15 digits leaves none past its scale, so the value's own size decides:
+    100.059 is still cut to 100.05, but a difference of two large amounts
+    may lose a unit in the last place there."""
+    by_column = _FLOAT_DIGITS - (precision - scale) - 1
+    if by_column > scale:
+        return by_column
+    whole = max(number.adjusted() + 1, 1)
+    return max(scale, _FLOAT_DIGITS - whole - 1)
+
+
+def _to_scale(value: Any, precision: Any, scale: Any) -> Any:
+    """*value* as a DECIMAL(*precision*, *scale*) column stores it: it is
+    rounded where floating-point noise starts (`_sound_decimals`), then
+    the decimals past the scale are cut (Db2 truncates on assignment).
+    Anything that is not a number is left for SQLite's own rules."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return value
     if isinstance(value, float) and not math.isfinite(value):
         return value
     number = Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+    sound = _sound_decimals(number, int(precision), int(scale))
     with localcontext() as ctx:
         ctx.prec = 60  # a binary64 number has at most 17 significant digits
-        clean = number.quantize(
-            Decimal(1).scaleb(-int(sound)), rounding=ROUND_HALF_EVEN
-        )
+        clean = number.quantize(Decimal(1).scaleb(-sound), rounding=ROUND_HALF_EVEN)
         cut = clean.quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_DOWN)
     if int(scale) == 0:
         return int(cut)
@@ -901,10 +910,12 @@ class Db2SqliteEngine:
             self.schema_map.setdefault(short, sqlite_name)
         for table in parsed.tables:
             sqlite_name = self.schema_map[table.name.upper()]
+            # Built first: a table the triggers refuse is not created.
+            triggers = _decimal_triggers(table, sqlite_name)
             self._conn.execute(
                 _build_create_table_sql(table, sqlite_name, self.schema_map)
             )
-            for trigger in _decimal_triggers(table, sqlite_name):
+            for trigger in triggers:
                 self._conn.execute(trigger)
             created.append(sqlite_name)
         self._create_indexes(parsed.indexes)

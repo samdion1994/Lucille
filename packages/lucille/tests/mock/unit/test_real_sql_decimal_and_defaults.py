@@ -166,3 +166,23 @@ def test_a_quoted_default_that_reads_like_the_sentinel_is_text() -> None:
         "V": "(type default)",
         "W": "",
     }
+
+
+def test_a_wide_decimal_column_still_cuts_extra_decimals() -> None:
+    """DECIMAL(15,2) has no spare digit by its own size; a small value
+    still keeps its decimals long enough to be cut, not rounded."""
+    eng = Db2SqliteEngine()
+    eng.load_ddl("CREATE TABLE W (ID INTEGER NOT NULL PRIMARY KEY, BAL DECIMAL(15,2));")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (1, 100.059)")
+    eng.execute_sql("INSERT INTO W (ID, BAL) VALUES (2, 0.29)")
+    eng.execute_sql("UPDATE W SET BAL = BAL - 0.28 WHERE ID = 2")
+    assert [r["BAL"] for r in eng.dump_table("W")] == [100.05, 0.01]
+
+
+def test_the_smallest_integer_is_refused_not_an_engine_error(
+    engine: Db2SqliteEngine,
+) -> None:
+    result = engine.execute_sql(
+        "INSERT INTO ACCT (ID, BAL, QTY) VALUES (8, 1, -9223372036854775808)"
+    )
+    assert result.sqlcode == SQLCODE_NUMERIC_RANGE
