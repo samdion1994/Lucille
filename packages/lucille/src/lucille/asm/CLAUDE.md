@@ -32,7 +32,7 @@ HLASM (High Level Assembler) parser for IBM mainframe source code. Primary goal 
 
 The parser produces structured output (AST + JSON) suitable for dependency graph generation and modernization analysis. Inspired by `lucille.cobol` in the same package.
 
-**Version:** 0.1.0 | **License:** AGPL-3.0-or-later | **Python:** >=3.11 (declared and tested; lint/type targets stay py313) | **No runtime dependencies**
+**Version:** the one `lucille` version (`src/lucille/__init__.py`) | **License:** AGPL-3.0-or-later | **Python:** >=3.11 (ruff and mypy target 3.11) | **No runtime dependencies**
 
 ## Backend
 
@@ -124,7 +124,7 @@ ASTNode (base — node_type, location, children, parent, metadata, to_dict())
 3. **Error Recovery Modes**: `FAIL_FAST` (the library default) and `COLLECT_ALL` (the CLI default, `--error-recovery`) via `ErrorRecoveryMode` enum (`HlasmParser(recovery_mode=...)`); `COLLECT_ALL` recovers per statement and returns the partial AST with every error (`.okf/asm/parser.md`).
 4. **Dependency-first design**: The `DependencyExtractor` is the primary consumer of the AST — dependency detection logic is separate from parsing.
 5. **TDD**: Tests live in `tests/asm/unit/`, `tests/asm/integration/`, `tests/asm/contracts/`.
-6. **Pure Python**: Zero runtime dependencies. Dev tools are optional extras.
+6. **Pure Python**: Zero runtime dependencies. Dev tools live in the workspace's dev dependency group.
 
 ### HLASM Source Format
 
@@ -196,12 +196,12 @@ json.dumps(result.to_dict(), indent=2)
 
 ## Testing
 
-**479 tests, all passing** (2026-11-19; per-file counts in `.okf/asm/testing.md`). Organized as:
+**616 tests** (`pytest tests/asm --collect-only -q --no-cov`, 2026-12-03; per-file notes in `.okf/asm/testing.md`). Organized as:
 - `tests/asm/unit/` — lexer tokens, parser results, AST hierarchy, dependency nodes, config classes
   - `test_lexer.py` — tokenization (empty source, comments, opcodes, labels, multiline, line numbers)
   - `test_parser.py` — parse result shape, AST structure, statistics, filename, error modes
   - `test_ast_base.py` — parent/child, metadata, traversal, JSON serialization
-  - `test_dependencies.py` — all 7 dependency types, to_dict output
+  - `test_dependencies.py` — the dependency types, to_dict output
   - `test_plugins_core.py` — ErrorRecoveryMode, ParseError, ParseStatistics, MemoryConfiguration, SerializationConfig
   - `test_error_recovery.py` — COLLECT_ALL per-statement recovery, FAIL_FAST unchanged
   - `test_entry_points.py` — every IMS/MQ entry point and service-call branch
@@ -222,10 +222,9 @@ json.dumps(result.to_dict(), indent=2)
 ## Documentation
 
 - `src/lucille/asm/README.md` — Overview, quickstart, API reference
-- `doc/getting-started.md` — Installation and basic usage
+- `docs/asm/README.md`, `docs/asm/commands.md` — `lu asm` command examples
 - `design/asm/dependency-extraction.md` — Detailed dependency detection patterns with examples
-- `doc/json-output.md` — JSON serialization format and batch processing
-- `doc/error-handling.md` — Error recovery modes
+- `docs/getting-started.md` — Installation and first commands, for every language
 
 ## Code Quality Configuration
 

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import bisect
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.wrappers import Wrapper
 from lucille.scan import cobol_data, cobol_sql, measures, rules, traits
 from lucille.scan.model import (
     CALLS,
@@ -32,6 +33,9 @@ from lucille.scan.model import (
 from lucille.scan.systems import PRECOMPILER_COPYBOOKS, STANDARD_ENTRIES, SYSTEM_CALLS
 
 logger = logging.getLogger(__name__)
+
+#: The declared wrapper programs, by name (``lucille.core.wrappers``).
+Wrappers = Mapping[str, Wrapper]
 
 #: The CICS commands whose PROGRAM option names a program to run.
 CICS_PROGRAM_COMMANDS = frozenset({"LINK", "XCTL", "LOAD"})
@@ -384,21 +388,34 @@ def _entry_connections(ast: Any, units: _Units, names: list[str]) -> list[Connec
     return rows
 
 
-def _dli_calls(ast: Any) -> list[Any]:
+def _mark_wrappers(rows: Iterable[Connection], wrappers: Wrappers) -> None:
+    """Say on each ``calls`` row to a declared wrapper what it wraps
+    (``detail.wraps``, ``detail.system_type``): the scan then knows the
+    program is an interface to that subsystem, in the repository or not."""
+    for row in rows:
+        found = wrappers.get(row.target_name) if row.type == CALLS else None
+        if found is not None and row.target_kind == "program":
+            row.detail.update(
+                wraps=found.wraps, is_wrapper=True, system_type=found.system_type
+            )
+
+
+def _dli_calls(ast: Any, wrappers: Wrappers) -> list[Any]:
     try:
-        return list(cobol_api.IMSSegmentAnalyzer().analyze(ast))
+        return list(cobol_api.IMSSegmentAnalyzer(wrappers).analyze(ast))
     except Exception:  # an analyzer failure costs only the IMS rows
         logger.debug("IMS segment analysis failed", exc_info=True)
         return []
 
 
 def _ast_connections(
-    ast: Any, units: _Units, names: list[str]
+    ast: Any, units: _Units, names: list[str], wrappers: Wrappers
 ) -> tuple[list[Connection], dict[str, Any]]:
     """The program's connections and traits."""
     rows = _entry_connections(ast, units, names)
     for node in ast.find_all_by_type("CallStatement"):
         rows.extend(_call_connections(node, units))
+    _mark_wrappers(rows, wrappers)
     cobol_data.add_mq_detail(rows)
     cics_nodes = list(ast.find_all_by_type("ExecCicsStatement"))
     cics: list[Connection] = []
@@ -417,7 +434,7 @@ def _ast_connections(
     rows.extend(
         cobol_data.cics_file_connections(cics_nodes, units.unit_at, units.resolve)
     )
-    dli_calls = _dli_calls(ast)
+    dli_calls = _dli_calls(ast, wrappers)
     rows.extend(cobol_data.ims_connections(dli_calls, units.unit_at))
     try:
         found = traits.cobol_traits(ast, cics_nodes, dli_calls, rows)
@@ -428,11 +445,17 @@ def _ast_connections(
 
 
 def extract_program(
-    text: str, rel: str, stem: str, copybook_dirs: Sequence[str] = ()
+    text: str,
+    rel: str,
+    stem: str,
+    copybook_dirs: Sequence[str] = (),
+    wrappers: Wrappers | None = None,
 ) -> CobolExtract:
     """Parse the program in *text* (file *rel*, member *stem*) and list its
     names and connections. A parse that fails, or raises, still reports its
-    COPYs (and so the incremental context of the members they name)."""
+    COPYs (and so the incremental context of the members they name).
+    *wrappers* are the site's wrapper programs (``[wrappers]`` in
+    ``lucille.toml``): a CALL to one is read like the interface it wraps."""
     note: str | None = None
     try:
         result, note = _parse(text, rel, copybook_dirs)
@@ -449,7 +472,7 @@ def extract_program(
     else:
         if error:
             out.status, out.error = PARTIAL, error
-        rows, out.traits = _ast_connections(ast, units, names)
+        rows, out.traits = _ast_connections(ast, units, names, wrappers or {})
         out.connections.extend(rows)
         out.rules = rules.program_rules(result, rel)
         out.measures = measures.program_measures(result, rel)

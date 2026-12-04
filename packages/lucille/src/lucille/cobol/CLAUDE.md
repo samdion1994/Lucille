@@ -147,15 +147,15 @@ Per-analyzer and per-generator APIs, with examples: the OKF topic for that area.
 
 Layout, markers, fixtures and the per-directory breakdown: `.okf/cobol/tests.md`. `tests/cobol/samples/` holds the shared COBOL fixtures (`tests/cobol/samples/enterprise/` has one program per IBM Enterprise COBOL program type, see [`design/cobol/enterprise-program-types.md`](../../../design/cobol/enterprise-program-types.md)); `examples/cobol/cobol/` holds the NIST COBOL-85 suite and the shamrice examples, which must parse cleanly.
 
-**Coverage:** `--cov-fail-under=90` with branch coverage, from `pyproject.toml`'s `addopts`. A subset run fails the floor; that is expected.
+**Coverage:** `--cov-fail-under=92` over all of `lucille`, with branch coverage, from `pyproject.toml`'s `addopts`; cobol's own floor is 90% (`tools/coverage_floors.py`). A subset run fails the global floor; that is expected.
 
 ## CI/CD
 
-`.github/workflows/ci.yml` runs its lint job (ruff, the mypy ratchet, import contracts, OKF content) on every push to `main` and pull request, and with it the test shards and the coverage job (global and per-language floors, every test ran). It can also be started by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`.
+`.github/workflows/ci.yml` runs its lint job (ruff, the mypy, complexity and silent-except ratchets, import contracts, OKF content) on every push to `main` and pull request, and with it the test shards and the coverage job (global and per-language floors, every test ran). It can also be started by hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`.
 
 ## Release & Distribution
 
-lucille.cobol ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. lucille is not published to PyPI; install it from the repository. CI runs lint, tests and coverage on push and PR (see CI/CD above); run the commands above locally before pushing.
+lucille.cobol ships inside the one `lucille` distribution (AGPL-3.0-or-later, `LICENSE` at the repository root), with one version. `release-please` (root `release-please-config.json`, Conventional Commits) bumps it and writes `packages/lucille/CHANGELOG.md`. A release publishes it to PyPI (Trusted Publishing, `.github/workflows/release-please.yml`). CI runs lint, tests and coverage on push and PR (see CI/CD above); run the commands above locally before pushing.
 
 ## Code Style and Conventions
 

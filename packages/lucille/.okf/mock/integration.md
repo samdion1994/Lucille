@@ -8,21 +8,13 @@ timestamp: 2026-10-04T00:00:00Z
 
 # Overview
 
-lu mock is a one-way consumer of `lucille.cobol`: lu mock depends on lucille.cobol,
-lucille.cobol has zero knowledge of mockymock. Since lu cobol started
-publishing to PyPI as `lu cobol` (see [publishing.md](publishing.md);
-first as closed-source wheels, source-visible since its 2026-10-03
-relicense to AGPL-3.0-or-later),
-`lucille.cobol` resolves as an ordinary versioned PyPI dependency
-(`pyproject.toml`'s `dependencies`: currently `lu cobol>=4.0.0,<5`) — no sibling
-checkout, no separate CI cross-repo checkout step, one place to bump. That
-pin is a floor, not a substitute for the interface contract below — any
-change to a symbol below is still a breaking change for this repo even
-though the pin only catches it once re-bumped. A local editable sibling
-checkout (`pip install -e ../cobol-parser`) still works for day-to-day
-lu cobol development that needs to be exercised against lu mock
-before its own release ships, but is no longer required or documented as
-the default setup.
+lu mock is a one-way consumer of `lucille.cobol`: `lucille.mock` imports
+`lucille.cobol`, and `lucille.cobol` has zero knowledge of `lucille.mock`
+(an import-linter contract in `.importlinter`). Both ship in the one
+`lucille` distribution with one version, so there is no pin between them
+and no sibling checkout: a change to a symbol below lands in the same
+commit as the mock code that reads it, and is still a breaking change for
+the interface contract below.
 
 **Two kinds of dependency, since Phase 8 of the gen-fixtures initiative**:
 this file's table below covers the low-level AST surface `mock_surface.py`

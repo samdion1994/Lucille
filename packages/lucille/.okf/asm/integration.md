@@ -12,7 +12,7 @@ This concept documents the exact API that `lucille.asm` exposes and that the bac
 
 > Full canonical contract: [interface-contract.md](../../design/asm/interface-contract.md)
 
-**Integration method:** `lu asm` is an **editable install** (`pip install -e ../hlasm-parser`). Changes to `src/lucille/asm/` propagate immediately to the backend — no copy step needed.
+**Integration method:** the backend still installs the old `hlasm-parser` repository (an editable install of it), so a change to `src/lucille/asm/` does not reach the backend until the backend phase moves it onto lucille.
 
 **Import path in backend:**
 ```python

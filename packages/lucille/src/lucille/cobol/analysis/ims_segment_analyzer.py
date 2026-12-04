@@ -23,9 +23,11 @@ with a parenthesised field/operator/value expression.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from lucille.core.wrappers import DLI, Wrapper
 
 from ..dialects.ibm_enterprise import IBMEnterpriseCobol
 from ..models.ast_base import ASTNode, SourceLocation
@@ -230,9 +232,19 @@ class IMSSegmentAnalyzer:
             print(call.interface, call.function_code, call.segment_names)
 
         all_segments = analyzer.get_all_segment_names(dli_calls)
+
+    *wrappers* are the site's own front ends to DL/I (the ``[wrappers]``
+    tables of ``lucille.toml``, :mod:`lucille.core.wrappers`), by program
+    name: a CALL to one is read like a CALL to ``CBLTDLI``, with the
+    arguments where its table says they are.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, wrappers: Mapping[str, Wrapper] | None = None) -> None:
+        self._wrappers: dict[str, Wrapper] = {
+            name.upper(): wrapper
+            for name, wrapper in (wrappers or {}).items()
+            if wrapper.wraps == DLI
+        }
         self._data_items: dict[str, CobolDataItem] = {}
         self._variable_values: dict[str, set[str]] = {}
         # Values a variable received via MOVE only (no VALUE clauses).
@@ -273,7 +285,9 @@ class IMSSegmentAnalyzer:
         calls and resolved segments (what the ``ims-dli`` command prints)."""
         calls = self.analyze(ast)
         return IMSDLIReport(
-            is_ims_program=ast.has_ims() or ast.uses_ims_interface(),
+            is_ims_program=ast.has_ims()
+            or ast.uses_ims_interface()
+            or any(call.interface in self._wrappers for call in calls),
             entry_points=self.get_entry_points(ast),
             calls=calls,
             caveats=merge_caveats(input_caveats(ast), _unresolved_call_caveats(calls)),
@@ -410,7 +424,9 @@ class IMSSegmentAnalyzer:
 
     def _build_dli_calls(self, ast: CobolProgram) -> list[IMSDLICall]:
         results: list[IMSDLICall] = self._build_exec_dli_calls(ast)
-        for stmt in ast.get_ims_interface_calls():
+        direct = ast.get_ims_interface_calls()
+        results.extend(self._build_wrapper_calls(ast, {id(s) for s in direct}))
+        for stmt in direct:
             if not isinstance(stmt, CallStatement):
                 # Bare CobolStatement stubs (e.g. from unit-test fixtures) are
                 # skipped; only fully-parsed CallStatement nodes are processed.
@@ -451,6 +467,65 @@ class IMSSegmentAnalyzer:
             )
         results.sort(key=lambda call: (call.location.line, call.location.column))
         return results
+
+    def _build_wrapper_calls(
+        self, ast: CobolProgram, direct: set[int]
+    ) -> list[IMSDLICall]:
+        """One :class:`IMSDLICall` per CALL to a declared wrapper, read with
+        the wrapper's argument positions and fixed values. *direct* are the
+        CALLs already read as an IBM interface (by ``id``)."""
+        if not self._wrappers:
+            return []
+        calls: list[IMSDLICall] = []
+        for stmt in ast.get_all_statements():
+            if not isinstance(stmt, CallStatement) or id(stmt) in direct:
+                continue
+            wrapper = self._wrapper_of(stmt)
+            if wrapper is None:
+                continue
+            names = [p.name for p in stmt.using_parameters]
+
+            def arg(position: int | None, names: list[str] = names) -> str | None:
+                if position is None or position > len(names):
+                    return None
+                return names[position - 1]
+
+            func_var = arg(wrapper.function_arg)
+            ssa_names = names[wrapper.ssa_arg - 1 :] if wrapper.ssa_arg else []
+            segments: list[str | None] = [
+                self._resolve_ssa_segment(n) for n in ssa_names
+            ]
+            if wrapper.segments:
+                # Fixed segments stand in for the SSAs the caller never
+                # passes, so the call does not read as an unqualified one.
+                ssa_names = list(wrapper.segments)
+                segments = list(wrapper.segments)
+            calls.append(
+                IMSDLICall(
+                    location=stmt.location,
+                    interface=wrapper.program,
+                    function_code=wrapper.function or self._resolve_func_code(func_var),
+                    function_code_var=func_var,
+                    pcb_name=arg(wrapper.pcb_arg),
+                    io_area_name=arg(wrapper.io_area_arg),
+                    ssa_names=ssa_names,
+                    segment_names=segments,
+                )
+            )
+        return calls
+
+    def _wrapper_of(self, stmt: CallStatement) -> Wrapper | None:
+        """The declared wrapper *stmt* calls: by its literal name, or, for
+        ``CALL variable``, by a value the variable can hold."""
+        target = (_strip_quotes(stmt.called_program or "") or "").strip().upper()
+        if not stmt.is_dynamic:
+            return self._wrappers.get(target)
+        values = [*stmt.possible_values, *sorted(self._variable_values.get(target, ()))]
+        for value in values:
+            found = self._wrappers.get(value.strip(" '\"").upper())
+            if found is not None:
+                return found
+        return None
 
     def _build_exec_dli_calls(self, ast: CobolProgram) -> list[IMSDLICall]:
         """One :class:`IMSDLICall` per ``EXEC DLI`` statement.

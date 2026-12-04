@@ -12,16 +12,17 @@ The suite lives under `tests/cobol/` and runs with plain pytest: **~17,580 tests
 collected from 833 `test_*.py` files** (`python -m pytest tests/cobol
 --collect-only -q --no-cov`, 2026-11-24). Configuration is `[tool.pytest.ini_options]` in
 `pyproject.toml` (`testpaths = ["tests"]`, `--strict-markers`, coverage on by
-default with a **90% floor**, branch coverage enabled). Four shared fixtures
+default with a global **92% floor** and a 90% floor for cobol, branch coverage enabled). Four shared fixtures
 (`parser`, `samples_dir`, `cobol_program`, `parse_source`) come from
 `tests/cobol/conftest.py`; four markers
 (`integration`, `slow`, `contract`, `io`), three of them applied structurally
 by per-directory `conftest.py` files.
 
-Getting started: `pip install -e ".[dev]"`, then `python -m pytest
-tests/unit/test_lexer.py --no-cov` for a single file (`--no-cov`, because a
-subset always fails the 90% floor), or `python -m pytest tests/ -n auto` for
-the whole suite with coverage (`pytest-xdist` is in `[dev]`). The library is
+Getting started: `uv sync --all-packages` at the repository root, then, from
+`packages/lucille`, `python -m pytest tests/cobol/unit/test_lexer.py --no-cov`
+for a single file (`--no-cov`, because a subset always fails the floor), or
+`python -m pytest -n auto` for the whole suite with coverage (`pytest-xdist`
+is in the dev dependency group). The library is
 pure Python, so coverage sees every line.
 
 Where to put a new test: `tests/cobol/unit/` (one component; analyzers under
@@ -89,7 +90,7 @@ tests/
       test_decode_cli.py       # decode: CSV/JSON/hex, --view / --list-views, gen-data -> decode round trip, paging, trailing bytes, --strict, a Latin-1 copybook decodes (#496, #367); dclgen-check subcommand and lint rule
       test_gen_fixtures_cli.py # gen-fixtures: flags, --list-boundaries, --format json|csv-dir, --strict exit codes, a copybook / JCL member / empty file / directory / FIFO refused (#248), `_require_program` fallback and cause
     flowchart_generator/             # Mermaid/DOT flowcharts (test_mermaid, test_dot_and_branches, test_end_to_end, test_labels_and_ids): label fidelity, quoting, escaping (see generators.md)
-    generators/                # 20 files (incl. bug-hunt r11, cross-record correlation, entry parameters, row witnesses, scenario verification, VSAM FILE STATUS scenarios, test_cut_emitter.py, test_schema_and_codecs.py [incl. COMP-5 & trailing-P bounds, sync_unmodelled refusal, Java javac with `java` component], test_convert_and_masking.py [incl. REDEFINES & FILLER redaction, record_errors, --strict records_written=0, same-path refusal]; `gen-schema` and `convert` in `test_debugging_mode_lines.py` record-layout allowlist; + data/)
+    generators/                # 20 files (incl. bug-hunt r11, cross-record correlation, entry parameters, row witnesses, scenario verification, VSAM FILE STATUS scenarios, test_cut_emitter.py [incl. field_equals & file-I/O status quoting], test_schema_and_codecs.py [incl. COMP-5 & trailing-P bounds, sync_unmodelled refusal, Java javac with `java` component], test_convert_and_masking.py [incl. REDEFINES & FILLER redaction, record_errors, --strict records_written=0, same-path refusal]; `gen-schema` and `convert` in `test_debugging_mode_lines.py` record-layout allowlist; + data/)
       data/                    # 11 files: compare, decoding, editing, encoding, layout, layout_offsets, program_layout_conditions, storage, values, variable_length, views
         test_generate_view.py  # generate_from_record(view=) and gen-data --view: the record through a REDEFINES overlay; options a view cannot honour and an overlay over a DEPENDING ON counter refused
         test_views.py          # build_record_views(): running offsets vs real encoded bytes, REDEFINES overlays (every occurrence inside OCCURS, FILLER padding, nested overlays #296), short-name lookup, ODO ambiguity, contiguity property
@@ -199,7 +200,7 @@ still opt in explicitly (e.g. `tests/cobol/unit/ims_segment_analyzer/`,
 ## Running Tests
 
 ```bash
-# All tests with coverage (90% min); -n auto (pytest-xdist) is optional
+# All tests with coverage (92% min over lucille); -n auto (pytest-xdist) is optional
 python -m pytest tests/ -v
 
 # Single file / single test (--no-cov: a subset always misses the floor)
@@ -471,16 +472,17 @@ From `pyproject.toml`:
 
 ```toml
 addopts = [
+    "--import-mode=importlib",
     "--strict-markers",
-    "--cov=lucille.cobol",
-    "--cov-report=term-missing",
-    "--cov-report=html:htmlcov",
-    "--cov-fail-under=90",
+    "--cov=lucille",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=92",
 ]
 ```
 
-Branch coverage is also enabled (`[tool.coverage.run] branch = true`,
-`source = ["lucille.cobol"]`). No coverage baselines are stored in the repo
+That floor is global, over all of `lucille`; cobol's own floor is 90%
+(`[tool.lucille.coverage-floors]`, checked by `tools/coverage_floors.py`
+after a full run). Branch coverage is also enabled (`[tool.coverage.run] branch = true`). No coverage baselines are stored in the repo
 (there is no `baselines/` directory); the floor above is the only gate.
 
 `tests/core/test_profiling.py` tests `lucille.core.profiling` once (it
@@ -520,7 +522,7 @@ lint, the mypy ratchet and the full suite (`pytest -n auto` from
 `python tools/coverage_floors.py` for the cobol floor of 90%) locally. The old cobol-parser CI ran only on manual dispatch, and its
 release workflow published to PyPI; both are history (`log.md`).
 release-please runs at the repository root for the one `lucille`
-distribution, which is not published to PyPI.
+distribution; merging its release PR publishes to PyPI.
 
 ## Nested statement bodies guard
 

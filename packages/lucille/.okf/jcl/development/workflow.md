@@ -75,7 +75,7 @@ The backend still vendors the old `jcl-parser` repository until the backend phas
 
 # Version and Release
 
-One version for the whole distribution: `src/lucille/__init__.py` holds `__version__` and `lucille.jcl` re-exports it. release-please, at the repository root (`release-please-config.json`, Conventional Commits), bumps it with `packages/lucille/pyproject.toml`. lucille is not published to PyPI.
+One version for the whole distribution: `src/lucille/__init__.py` holds `__version__` and `lucille.jcl` re-exports it. release-please, at the repository root (`release-please-config.json`, Conventional Commits), bumps it with `packages/lucille/pyproject.toml`. A release publishes lucille to PyPI (`.github/workflows/release-please.yml`).
 
 # Module Inventory
 

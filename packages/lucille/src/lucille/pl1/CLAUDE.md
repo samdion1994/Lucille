@@ -16,6 +16,9 @@ This repo uses a structured knowledge base at `.okf/pl1/`. **Load `.okf/pl1/inde
 | Parser, `ParseResult`, error recovery modes | `.okf/pl1/parser.md` |
 | AST node hierarchy, `PL1Program`, `to_dict()` | `.okf/pl1/ast-models.md` |
 | Test layout, nesting tests, coverage | `.okf/pl1/testing.md` |
+| `lu pl1` verbs and flags | `.okf/pl1/cli.md` |
+| Known traps (EXEC SQL, margins, ...) | `.okf/pl1/gotchas.md` |
+| Backend adapter contract | `.okf/pl1/integration.md` |
 
 The OKF is more specific and more current than this file for the above topics. When they conflict, trust the OKF.
 
@@ -112,7 +115,7 @@ from lucille.pl1.plugins.options import MemoryConfiguration, SerializationConfig
 ## Test Layout
 
 ```
-tests/
+tests/pl1/                      (the main files; `.okf/pl1/testing.md` lists all)
 ├── test_lexer.py               ← token types, strings, comments, directives
 ├── test_parser.py              ← CALL/FETCH/%INCLUDE/PROC/ENTRY extraction
 ├── test_nesting.py             ← IF/ELSE/DO/SELECT nesting context on calls
@@ -124,8 +127,8 @@ tests/
 
 Run specific suites:
 ```bash
-pytest tests/test_lexer.py -v
-pytest tests/test_enterprise.py -v --tb=short
+pytest tests/pl1/test_lexer.py -v --no-cov
+pytest tests/pl1/test_enterprise.py -v --tb=short --no-cov
 # markers slow/integration/contract are declared but no test uses them
 ```
 
@@ -136,7 +139,7 @@ pytest tests/test_enterprise.py -v --tb=short
 - **DECLARE** statements carry heavy type information (`CHAR(80) VARYING`, `FIXED BINARY(31)`)
 - **CALL**, **FETCH** and **%INCLUDE/%COPY** are the dependency-producing constructs; `ON` conditions are not recognized
 - **DB2 SQL** embedded via `EXEC SQL ...;` is not recognized — no dependency is produced (see `.okf/pl1/gotchas.md` §1)
-- **IMS/CICS** entry points mirror HLASM patterns; look at `hlasm-parser/CLAUDE.md` for context
+- **IMS/CICS** entry points mirror HLASM patterns; look at `src/lucille/asm/CLAUDE.md` for context
 
 ## Code Style
 
