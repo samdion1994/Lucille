@@ -151,10 +151,25 @@ def _row_moves(
     return lines
 
 
-def _status_moves(status: dict[str, str], indent: str) -> list[str]:
+_FILE_IO_CATEGORIES: frozenset[str] = frozenset(
+    {"OPEN", "CLOSE", "READ", "WRITE", "REWRITE", "DELETE", "START", "UNLOCK"}
+)
+
+
+def _status_category(category: str, field_name: str) -> FieldCategory | None:
+    upper_cat = category.upper()
+    upper_name = field_name.upper()
+    if upper_name in _SPECIAL_REGISTERS:
+        return FieldCategory.NUMERIC
+    if upper_cat in _FILE_IO_CATEGORIES:
+        return FieldCategory.ALPHANUMERIC
+    return None
+
+
+def _status_moves(category: str, status: dict[str, str], indent: str) -> list[str]:
     lines: list[str] = []
     for field_name, val in status.items():
-        lit = _format_literal(val)
+        lit = _format_literal(val, _status_category(category, field_name))
         lines.append(f"{indent}MOVE {lit} TO {field_name}")
     return lines
 
@@ -167,7 +182,8 @@ def _non_default_status_pairs(category: str, status: dict[str, str]) -> list[str
             continue
         if category == "READ" and val.strip() == "00":
             continue
-        pairs.append(f"{field_name} = {_format_literal(val)}")
+        lit = _format_literal(val, _status_category(category, field_name))
+        pairs.append(f"{field_name} = {lit}")
     return pairs
 
 
@@ -191,7 +207,7 @@ def _render_rows_block(
             lines.append(f"        ( {', '.join(pairs)} )")
     if category != "SQL" and fixture.terminal:
         term_pairs = ", ".join(
-            f"{field_name} = {_format_literal(val)}"
+            f"{field_name} = {_format_literal(val, _status_category(category, field_name))}"
             for field_name, val in fixture.terminal.items()
         )
         lines.append(f"        TERMINAL ( {term_pairs} )")
@@ -212,9 +228,9 @@ def _render_mock(fixture: BoundaryFixture, ambiguous: set[str]) -> list[str]:
             _row_moves(fixture.layout, fixture.sequence[0], "        ", ambiguous)
         )
     if fixture.status:
-        lines.extend(_status_moves(fixture.status, "        "))
+        lines.extend(_status_moves(category, fixture.status, "        "))
     elif fixture.terminal and not fixture.sequence:
-        lines.extend(_status_moves(fixture.terminal, "        "))
+        lines.extend(_status_moves(category, fixture.terminal, "        "))
     lines.append("    END-MOCK")
     return lines
 
@@ -242,9 +258,35 @@ def _render_output_only_mocks(
     return lines
 
 
+def _build_field_lookup(
+    bundle: FixtureBundle,
+) -> tuple[dict[str, FieldSpec], set[str]]:
+    """Map uppercased qualified_name -> FieldSpec and collect ambiguous bare names."""
+    by_qname: dict[str, FieldSpec] = {}
+    paths_by_name: dict[str, set[tuple[str, ...]]] = {}
+    all_specs: list[FieldSpec] = []
+    for specs in bundle.layouts.values():
+        all_specs.extend(specs)
+    for scenario in bundle.scenarios:
+        if scenario.entry_parameters is not None:
+            all_specs.extend(scenario.entry_parameters.layout)
+        for fixture in scenario.fixtures:
+            all_specs.extend(fixture.layout)
+    for spec in all_specs:
+        if spec.is_filler:
+            continue
+        by_qname.setdefault(spec.qualified_name.upper(), spec)
+        upper_path = tuple(p.upper() for p in spec.path)
+        paths_by_name.setdefault(spec.name.upper(), set()).add(upper_path)
+    ambiguous = {name for name, paths in paths_by_name.items() if len(paths) > 1}
+    return by_qname, ambiguous
+
+
 def _render_expectation(
     expectation: Expectation,
     declared_mocks: set[tuple[str, str]],
+    field_lookup: dict[str, FieldSpec],
+    ambiguous_names: set[str],
 ) -> list[str]:
     if expectation.kind == "call_count":
         cat_raw, _, key = expectation.ref.partition(":")
@@ -256,6 +298,23 @@ def _render_expectation(
         return [f"    VERIFY {target} WAS CALLED {expectation.value} TIMES"]
     if expectation.kind == "field_equals" and expectation.value is not None:
         raw = str(expectation.value)
+        base, paren, rest = expectation.ref.partition("(")
+        suffix = f"({rest}" if paren else ""
+        spec = field_lookup.get(base.strip().upper())
+        if spec is not None:
+            if spec.name.upper() in ambiguous_names and "." in base:
+                return [
+                    f"    *> STUB EXPECT {expectation.ref} -- ambiguous name; "
+                    f"EXPECT takes no OF qualification (expected {raw})"
+                ]
+            ref_name = f"{spec.name}{suffix}"
+            lit = _format_literal(raw, spec.category)
+            return [f"    EXPECT {ref_name} TO BE {lit}"]
+        if "." in base:
+            return [
+                f"    *> STUB EXPECT {expectation.ref} -- unresolved qualified name "
+                f"(expected {raw})"
+            ]
         lit = _format_literal(raw)
         return [f"    EXPECT {expectation.ref} TO BE {lit}"]
     note = f" -- {_sanitize_comment(expectation.note)}" if expectation.note else ""
@@ -278,7 +337,11 @@ def _dedupe_fixtures(fixtures: list[BoundaryFixture]) -> list[BoundaryFixture]:
     return kept
 
 
-def _render_scenario(scenario: Scenario) -> list[str]:
+def _render_scenario(
+    scenario: Scenario,
+    field_lookup: dict[str, FieldSpec],
+    ambiguous_names: set[str],
+) -> list[str]:
     ambiguous = _ambiguous_field_names(scenario)
     lines: list[str] = [f'TESTCASE "{_escape_cut_string(scenario.name)}"']
     if scenario.intent:
@@ -311,7 +374,9 @@ def _render_scenario(scenario: Scenario) -> list[str]:
         lines.append("    *> PERFORM <entry-paragraph>")
 
     for expectation in scenario.expectations:
-        lines.extend(_render_expectation(expectation, declared))
+        lines.extend(
+            _render_expectation(expectation, declared, field_lookup, ambiguous_names)
+        )
 
     return lines
 
@@ -351,7 +416,8 @@ def emit_cut_suite(
         lines.append(
             f"*> Note: {len(bundle.unresolved)} unresolved item(s) in fixture bundle"
         )
+    field_lookup, ambiguous_names = _build_field_lookup(bundle)
     for scenario in bundle.scenarios:
         lines.append("")
-        lines.extend(_render_scenario(scenario))
+        lines.extend(_render_scenario(scenario, field_lookup, ambiguous_names))
     return "\n".join(lines) + "\n"

@@ -19,10 +19,15 @@ directly into a runnable `lu mock` `.cut` test suite (pure `lucille.cobol`, no
 `lucille.mock` import; emitting `PROGRAM "<path>"` resolved relative to
 `output_path` when given, `ROWS` with non-default `status` overrides,
 placeholder mocks for expectation-only output boundaries, case-preserving
-static `CALL` keys, bare `DYNCALL` targets, bare COBOL special registers, and
-`OF`-qualified ambiguous record field refs) via `gen-fixtures --emit-test` or
-`--format cut` (CLI `commands/data.py` passes `--output` to `emit_cut_suite`). CLI:
-`gen-fixtures` ([cli.md](../cli.md)); JSON shape:
+static `CALL` keys, bare `DYNCALL` targets, bare COBOL special registers,
+`OF`-qualified ambiguous record field refs, file-I/O status values quoted as
+alphanumeric, and `field_equals` expectations resolved against `bundle.layouts`
+for bare COBOL names, category-aware quoting, and `*> STUB EXPECT` fallback on
+ambiguous/unresolved refs) via `gen-fixtures --emit-test` or `--format cut`
+(CLI `commands/data.py` passes `--output` to `emit_cut_suite`).
+`ProgramFixtureGenerator` caches resolved/flattened `_fields_for_name` lists
+across scenarios during a single `generate` / `generate_with_scenarios` run.
+CLI: `gen-fixtures` ([cli.md](../cli.md)); JSON shape:
 [`design/cobol/fixture-bundle-schema.md`](../../../design/cobol/fixture-bundle-schema.md). Start
 with [Program fixtures](#program-fixtures).
 

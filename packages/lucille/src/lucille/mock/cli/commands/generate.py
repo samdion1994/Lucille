@@ -357,7 +357,7 @@ def _generated_bundle(args: argparse.Namespace, source_path: Path) -> tuple[bool
         add_entry_parameters,
         fixture_generator,
     )
-    from lucille.mock.dsl.fixture_bundle import inline_fixtures, load_fixture_bundle
+    from lucille.mock.dsl.fixture_bundle import load_fixture_bundle
     from lucille.mock.project.discovery import copybook_not_found_hint
 
     try:
@@ -371,7 +371,7 @@ def _generated_bundle(args: argparse.Namespace, source_path: Path) -> tuple[bool
             copybook_paths=args.copybook_path,
         )
         bundle_data = add_entry_parameters(
-            inline_fixtures(cp_bundle.to_dict()),
+            cp_bundle.to_dict(bundle_version=1),
             str(source_path),
             args.copybook_path,
         )

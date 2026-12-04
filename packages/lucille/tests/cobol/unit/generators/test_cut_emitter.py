@@ -337,3 +337,76 @@ def test_emit_cut_suite_program_dyncall_case_status_qual_and_occurs(
     finally:
         os.chdir(old_cwd)
     assert 'PROGRAM "../src/EDGE.cbl"' in rel_cut
+
+
+def test_emit_cut_suite_field_equals_and_file_status_quoting() -> None:
+    from lucille.cobol.analysis.boundary_inventory import BoundaryRef
+    from lucille.cobol.generators.data.bundle import (
+        BoundaryFixture,
+        Expectation,
+        FixtureBundle,
+        Scenario,
+    )
+    from lucille.cobol.layout.fields import FieldCategory, FieldSpec
+
+    def _fspec(
+        name: str,
+        parent: str,
+        cat: FieldCategory,
+    ) -> FieldSpec:
+        return FieldSpec(
+            name=name,
+            path=(parent, name),
+            column=f"{parent}_{name}",
+            level=5,
+            picture="X(4)" if cat is FieldCategory.ALPHANUMERIC else "9(4)",
+            usage="DISPLAY",
+            category=cat,
+            size=4,
+            integer_digits=0 if cat is FieldCategory.ALPHANUMERIC else 4,
+            decimal_digits=0,
+            is_signed=False,
+        )
+
+    code_spec = _fspec("WS-CODE", "WS-REC", FieldCategory.ALPHANUMERIC)
+    num_spec = _fspec("WS-NUM", "WS-REC", FieldCategory.NUMERIC)
+    dup_a = _fspec("WS-DUP", "REC-A", FieldCategory.ALPHANUMERIC)
+    dup_b = _fspec("WS-DUP", "REC-B", FieldCategory.ALPHANUMERIC)
+
+    bundle = FixtureBundle(
+        program_name="QUOTETEST",
+        seed=1,
+        layouts={"WS-REC": [code_spec, num_spec], "REC-A": [dup_a], "REC-B": [dup_b]},
+        scenarios=[
+            Scenario(
+                name="s1",
+                intent="check quoting",
+                entry="MAIN",
+                fixtures=[
+                    BoundaryFixture(
+                        ref=BoundaryRef(
+                            category="READ", key="INFILE", paragraph="MAIN", line=10
+                        ),
+                        direction="IN",
+                        layout=[code_spec],
+                        sequence=[{"WS-REC_WS-CODE": "0042"}],
+                        status={"WS-STATUS": "23"},
+                        terminal={"WS-STATUS": "10"},
+                    )
+                ],
+                expectations=[
+                    Expectation(kind="field_equals", ref="WS-REC.WS-CODE", value="007"),
+                    Expectation(kind="field_equals", ref="WS-REC.WS-NUM", value="42"),
+                    Expectation(kind="field_equals", ref="REC-A.WS-DUP", value="OK"),
+                ],
+            )
+        ],
+    )
+    cut = emit_cut_suite(bundle, program_path="QUOTETEST.cbl")
+    assert 'WS-CODE = "0042"' in cut
+    assert 'WS-STATUS = "23"' in cut
+    assert 'TERMINAL ( WS-STATUS = "10" )' in cut
+    assert 'EXPECT WS-CODE TO BE "007"' in cut
+    assert "EXPECT WS-NUM TO BE 42" in cut
+    assert "*> STUB EXPECT REC-A.WS-DUP -- ambiguous name" in cut
+    assert "WS-REC.WS-CODE" not in cut
