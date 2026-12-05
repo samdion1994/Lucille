@@ -50,7 +50,8 @@ def parse_disposition(disposition: object) -> Disposition:
         tokens = [str(token).strip().upper() for token in disposition]
     else:
         tokens = [
-            token.strip().upper() for token in str(disposition).strip("()").split(",")
+            token.strip().upper()
+            for token in str(disposition).strip().strip("()").split(",")
         ]
     tokens += [""] * (3 - len(tokens))
     return Disposition(tokens[0] or "NEW", tokens[1], tokens[2])

@@ -105,7 +105,7 @@ Line counts as of 2026-10-29 (`wc -l`).
 | `validators.py` | 653 | Structural validation |
 | `condition_parser.py` | 559 | `// IF` condition AST, `NOT_RUN` |
 | `dataset_lifecycle.py` | 595 | Cross-step dataset lifecycle analysis |
-| `disposition.py` | 100 | The one `DISP=` reader: `parse_disposition`, `effective_disposition`, `disposition_role` (`tests/jcl/unit/test_disposition.py`) |
+| `disposition.py` | 100 | The one `DISP=` reader: `parse_disposition`, `effective_disposition`, `disposition_role` (`tests/jcl/unit/test_disposition.py`, a string padded with spaces included) |
 | `rc_analysis.py` | 555 | RC feasibility (`compute_feasible_paths`) |
 | `metrics.py` | 170 | `compute_metrics` |
 | `lineage.py` | 498 | Cross-job dataset lineage: `load_job_stream()`, `build_lineage()`, DOT / Mermaid |
