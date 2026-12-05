@@ -957,16 +957,17 @@ Runs one user session at a CICS terminal against the real compiled
 programs: what the user types, the key pressed, what the screen must show
 next. Nothing is mocked; a session answers the programs' `EXEC CICS`
 commands and keeps the screen, the COMMAREA and the files across turns,
-`XCTL`, `LINK` and `RETURN TRANSID`. Use it to check that online programs
+`XCTL` and `RETURN TRANSID` (`LINK` is not emulated yet and fails the scenario). Use it to check that online programs
 work together; use `lu mock run` for one program and one turn.
 
 The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
 `COPYBOOKS`, `MAPS` folders, `RESOURCES "<csd>"` or `TRANSACTION <t> RUNS
 <program>`, `FILE <name> FROM "<path>" RECORD <length> KEY <position>
-<length>`, `START <transaction>`), then `TURN "<name>"` blocks with
+<length> [FIXED|LINES]`, `START <transaction>`), then `TURN "<name>"` blocks with
 `TYPE "<text>" INTO <field>`, `PRESS <key>` and `EXPECT MAP | FIELD <f> [NOT]
 TO BE|CONTAIN "<text>" | SCREEN ... | PROGRAMS ... | NEXT TRANSACTION <t> |
 NO NEXT TRANSACTION | ABEND <code> | NO ABEND`. Paths are relative to the file.
+An abend no `EXPECT ABEND <code>` line expects fails its turn.
 
 | Option | Default | Meaning |
 |---|---|---|

@@ -2921,7 +2921,9 @@ format of the file is in `dsl.md`, the session in `runtime.md`, the COBOL in
 `splicer.md`. Order: read and parse the file (missing or unreadable: exit 2,
 on stderr); `prepare_session` builds the `CicsSession` and reports what the
 setup lines name wrongly (a missing CSD or FILE, no transaction, no program
-for START) before any compiler is looked for; then `ensure_toolchain`, a
+for START, a PROGRAMS / COPYBOOKS / MAPS path that is not there, a FILE
+that reads both as lines and as blocks with neither LINES nor FIXED) before
+any compiler is looked for; then `ensure_toolchain`, a
 sandbox under the toolchain's `WORK_ROOT` (`--keep-sandbox` keeps it), a
 `ProgramBuilder` and `run_screens`. Copybook paths: the file's COPYBOOKS, then
 `--copybook-path`, the project config only when both are empty, the system
@@ -2938,7 +2940,9 @@ program that is refused or does not compile is returned as its reasons.
 with a `CicsTask` as broker handler; a program that cannot run abends the task
 with `AEI0` and its reasons go to the journal. `check_turns` pairs each TURN
 with its transcript and checks the EXPECT lines against the last screen, the
-programs that ran, the last RETURN's TRANSID and the abend code.
+programs that ran, the last RETURN's TRANSID and the abend code; an abend no
+`EXPECT ABEND <code>` line of the turn expects adds a failed check
+(`_unexpected_abend`: a RETURN TRANSID nothing runs gives ATNI with no program).
 `ScreensResult.passed` needs every turn to have run and passed and no problem
 in the journal (a command not emulated, a failure the program does not
 handle, a file with no FILE line, a non-zero exit).
@@ -2947,10 +2951,10 @@ Report: text (`_text_report`: a PASS / FAIL / SKIP line per turn, each check
 with its line, the screen of a failed turn, or of every turn with
 `--show-screens`, then `problems:` and a count) or `--format json`
 (`ScreensResult.to_dict`). Exit 0 passed, 1 failed or could not run, 2 bad
-file. Known limits (2026-12-05, CardDemo): a program with a CALL to a
-subprogram is refused (UNMOCKED_CALL), as is one whose paragraph names repeat
-across SECTIONs; HANDLE ABEND LABEL to a paragraph is accepted but the label
-is never taken.
+file. Known limits (2026-12-05, CardDemo: 13 of 18 online programs build): a
+program with a CALL to a subprogram is refused (UNMOCKED_CALL), as is one
+whose paragraph names repeat across SECTIONs; LINK is not emulated; HANDLE
+labels are never taken (an ABEND under a HANDLE ABEND is a problem).
 
 ## `lu mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
 

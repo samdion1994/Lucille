@@ -2040,7 +2040,12 @@ operand the command reads (`FUNCTION HEX-OF`, or a number for LENGTH-like
 options and numeric items), send the command (`UT-CICS-CMD`, built with
 STRING in 50-character pieces), move the RESP to EIBRESP and the RESP /
 RESP2 items, and GET each operand the command writes (`_WRITTEN`; FORMATTIME
-writes everything but ABSTIME, DATESEP and TIMESEP). A SEND MAP / RECEIVE MAP
+writes everything but ABSTIME, DATESEP and TIMESEP). A RIDFLD always travels
+as bytes, so a numeric key keeps its leading zeros; an operand is a number
+only when the whole of it is a numeric literal (`1-RECORD` is a data name);
+the operands of HANDLE / IGNORE / PUSH / POP are paragraph labels and only
+their names travel (`HEX-OF` a paragraph crashed cobc); UT-CICS-PUT tells the
+session when an operand is over 32,767 bytes before sending it cut. A SEND MAP / RECEIVE MAP
 with a literal MAP and no FROM / INTO gets the implied `<map>O` / `<map>I`
 area when the program declares it. `support_paragraphs(eib, commarea)` adds
 UT-CICS-EXEC, -PUT, -PUT-PIECE, -PUTN, -GET, -GET-PIECE, -GETN and

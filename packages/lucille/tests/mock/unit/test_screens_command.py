@@ -12,7 +12,7 @@ import pytest
 from lucille.mock.cli.commands.screens import _text_report
 from lucille.mock.cli.main import main
 from lucille.mock.dsl.screen_script import parse_screens
-from lucille.mock.engine.screen_chain import ProgramBuilder, run_screens
+from lucille.mock.engine.screen_chain import ProgramBuilder, _records, run_screens
 from lucille.mock.project.discovery import with_system_copybooks
 from lucille.mock.runtime.broker import BrokerRequest
 
@@ -60,6 +60,34 @@ def test_what_the_file_names_is_checked_before_any_compiler(bank: Path, capsys):
     assert any("FILE X" in p for p in document["problems"])
 
 
+def test_a_path_that_is_not_there_is_said_not_skipped(bank: Path, capsys):
+    scenario = bank / "signon.screens"
+    scenario.write_text(
+        scenario.read_text()
+        .replace('MAPS "bms"', 'MAPS "bsm"')
+        .replace('PROGRAMS "src"', 'PROGRAMS "source"')
+    )
+    assert main(["screens", str(scenario)]) == 1
+    out = capsys.readouterr().out
+    assert "MAPS 'bsm': no such folder or file" in out
+    assert "PROGRAMS 'source': no such folder or file" in out
+
+
+def test_a_file_is_read_as_lines_or_blocks_and_never_guessed():
+    assert _records(b"AB  \nC\n", 4) == [b"AB  ", b"C   "]
+    assert _records(b"ABCDEFGH", 4) == [b"ABCD", b"EFGH"]
+    # 12 bytes: three lines that fit, or three blocks holding the newlines.
+    both = b"AB\nCDE\nFGHI\n"
+    with pytest.raises(ValueError, match="LINES or FIXED"):
+        _records(both, 4)
+    assert _records(both, 4, "FIXED") == [b"AB\nC", b"DE\nF", b"GHI\n"]
+    assert _records(both, 4, "LINES") == [b"AB  ", b"CDE ", b"FGHI"]
+    with pytest.raises(ValueError, match="line 2 is longer"):
+        _records(b"AB\nCDEFG\n", 4, "LINES")
+    with pytest.raises(ValueError, match="not a whole number"):
+        _records(b"ABCDE", 4, "FIXED")
+
+
 def test_the_text_report_shows_a_failed_turn_and_its_screen():
     document = {
         "name": "s",
@@ -87,7 +115,6 @@ def test_the_text_report_shows_a_failed_turn_and_its_screen():
         '  FAIL  TURN "one" (SGON: no program)',
         "          ok    line 3: map SIGNMAP",
         "          FAIL  line 4: no abend, got ASRA",
-        "          the task abended with ASRA",
         "          +------+",
         "          |  BANK|",
         "          |      |",
@@ -299,6 +326,31 @@ def test_a_program_that_cannot_run_abends_the_task_and_says_why(
     document = _run(bank, Programs(), tmp_path)
     assert document["turns"][0]["abend"] == "AEI0"
     assert document["problems"]
+
+
+def test_an_abend_nobody_expected_fails_the_turn(bank: Path, tmp_path: Path):
+    text = (
+        SCENARIO.split("TURN")[0].replace("TRANSACTION SGON RUNS BANKSGN\n", "")
+        + "TRANSACTION OPEN RUNS BANKSGN\n"
+    ).replace("START SGON", "START OPEN")
+    text += 'TURN "the sign-on screen"\n    EXPECT MAP SIGNMAP\nTURN "the next key"\n'
+    document = _run(bank, Programs(), tmp_path, text)
+
+    first, second = document["turns"]
+    assert first["passed"] is True
+    # BANKSGN returned TRANSID SGON, which nothing runs here.
+    assert second["programs"] == [] and second["passed"] is False
+    assert second["checks"][-1]["text"] == (
+        "the task abended with ATNI, no program runs transaction SGON"
+    )
+
+    expected = text + "    EXPECT ABEND ATNI\n"
+    assert _run(bank, Programs(), tmp_path, expected)["passed"] is True
+
+    document = _run(bank, Programs(compiles=False), tmp_path, text)
+    assert document["turns"][0]["checks"][-1]["text"] == (
+        "the task abended with AEI0, which no EXPECT ABEND line expects"
+    )
 
 
 def test_a_program_that_ends_badly_is_a_problem(bank: Path, tmp_path: Path):

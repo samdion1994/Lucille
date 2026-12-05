@@ -77,9 +77,11 @@ class ScreenTurn:
 
 @dataclass(frozen=True)
 class ScreenFile:
-    """`FILE <name> FROM "<path>" RECORD <length> KEY <position> <length>`:
-    a keyed file the programs read, loaded from fixed-length records (or
-    one record per line). `key_position` counts from 1."""
+    """`FILE <name> FROM "<path>" RECORD <length> KEY <position> <length>
+    [FIXED|LINES]`: a keyed file the programs read. `layout` is "FIXED"
+    (blocks of `record_length` bytes, every byte kept), "LINES" (one record
+    per line, padded with spaces) or "" (told from the file, and refused
+    when both readings are possible). `key_position` counts from 1."""
 
     name: str
     path: str
@@ -87,6 +89,7 @@ class ScreenFile:
     key_position: int
     key_length: int
     line: int
+    layout: str = ""
 
 
 @dataclass
@@ -224,14 +227,16 @@ class _Parser:
 def _file(rest: list[str], line_no: int) -> ScreenFile:
     usage = (
         f'line {line_no}: FILE <name> FROM "<path>" RECORD <length> '
-        f"KEY <position> <length>"
+        f"KEY <position> <length> [FIXED|LINES]"
     )
     upper = [word.upper() for word in rest]
+    layout = upper[8] if len(rest) == 9 else ""
     if (
-        len(rest) != 8
+        len(rest) not in (8, 9)
         or upper[1] != "FROM"
         or upper[3] != "RECORD"
         or upper[5] != "KEY"
+        or layout not in ("", "FIXED", "LINES")
     ):
         raise ScreenScriptError(usage)
     record = _number(rest[4], "the record length", line_no)
@@ -249,6 +254,7 @@ def _file(rest: list[str], line_no: int) -> ScreenFile:
         position,
         length,
         line_no,
+        layout,
     )
 
 

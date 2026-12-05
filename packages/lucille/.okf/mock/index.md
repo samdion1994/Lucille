@@ -103,7 +103,9 @@ the EXPECT lines; [cli.md](cli.md)), `splicer/cics_wire.py`
 `model.py` carries the internal `real_cics` flag on `MockTestCase` and
 `MockDirective`; `engine/real_sql.reachable_sites` is shared by both
 expansions; `StaticCheckResult.uses_cics_session` makes `engine/build.py` pass
-`cics_session` to the driver.
+`cics_session` to the driver. A scenario fails closed: an abend no `EXPECT ABEND`
+line names, `LINK`, a rollback after a change, a file with no `FILE` line and
+a missing `PROGRAMS`, `COPYBOOKS` or `MAPS` path all fail it.
 
 Phase 4 adds shop dialect parity (`runtime/dialect.py`), opt-in mock profiles
 (`engine/profiles.py`, `MockTestSuite.profiles`), static mock-vs-callee/DDL

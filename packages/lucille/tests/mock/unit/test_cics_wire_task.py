@@ -225,6 +225,10 @@ def test_what_is_only_set_up_is_accepted_and_the_rest_is_a_problem():
     assert wire.journal.problems == []
     assert wire.command("START", TRANSID="X", HANDLED="1") != 0
     assert wire.journal.problems == ["PROG line 7: EXEC CICS START is not emulated"]
+    wire.put("COMMAREA", b"x")
+    assert wire.command("LINK", PROGRAM="BANKMENU", HANDLED="1") != 0
+    assert wire.journal.problems[-1] == "PROG line 7: EXEC CICS LINK is not emulated"
+    wire.journal.problems.pop()
     # The same problem is kept once.
     wire.command("START", TRANSID="X", HANDLED="1")
     assert len(wire.journal.problems) == 1
@@ -261,3 +265,78 @@ def test_map_area_leaves_an_empty_field_as_low_values():
     assert struct.unpack(">h", area[12:14]) == (8,)
     assert area[23:34] == bytes(11)
     assert _map_area([], {}) == b""
+
+
+def test_an_abend_a_handler_would_take_is_a_problem():
+    wire = Wire()
+    assert wire.command("HANDLE", ABEND="1", CANCEL="1") == 0
+    assert wire.command("ABEND", ABCODE="A001") == 0
+    assert wire.journal.problems == []
+
+    assert wire.command("HANDLE", ABEND="1", **{"LABEL@": "ERR-PARA"}) == 0
+    assert wire.command("ABEND", ABCODE="A002") == 0
+    assert "ABEND with a HANDLE ABEND in effect" in wire.journal.problems[0]
+    assert wire.session.pending_transition.abend_code == "A002"
+
+
+def test_a_file_the_scenario_does_not_give_is_a_problem_beside_one_it_gives(
+    bank: Wire,
+):
+    bank.put("RIDFLD", b"ALICE   ")
+    assert bank.command("READ", FILE="OTHER", HANDLED="1") == 12
+    assert "the scenario gives no FILE OTHER" in bank.journal.problems[0]
+
+
+def test_a_rollback_that_would_undo_a_change_is_a_problem(bank: Wire):
+    assert bank.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert bank.journal.problems == []
+    bank.put("RIDFLD", b"CAROL   ")
+    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
+    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT") == 0
+    assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
+    assert (
+        "SYNCPOINT ROLLBACK after a file or queue was changed"
+        in (bank.journal.problems[0])
+    )
+
+
+def test_a_separator_held_in_a_data_item_is_read_not_written():
+    wire = Wire()
+    wire.put("DATESEP", b"-")
+    resp = wire.command(
+        "FORMATTIME",
+        ABSTIME="0",
+        **{"DATESEP@": "WS-SEP", "YYYYMMDD@": "WS-DATE", "ABSTIME@": "WS-ABS"},
+    )
+    assert resp == 0
+    assert wire.get("YYYYMMDD", 10).count(b"-") == 2
+    assert wire.journal.problems == []
+
+
+def test_an_operand_too_long_for_the_wire_is_a_problem():
+    wire = Wire()
+    assert wire.send("PUT", N="FROM", L="1").status == "0"
+    assert (
+        "the FROM operand of a command is longer than 32,767 bytes"
+        in (wire.journal.problems[0])
+    )
+
+
+def test_a_commarea_the_program_cannot_receive_is_a_problem():
+    wire = Wire()
+    wire.session.commarea = "ALICE"
+    wire.send("TASK")
+    wire.number("EIBCALEN")
+    assert wire.command("RETURN") == 0
+    assert (
+        "started with a COMMAREA of 5 bytes but declares no DFHCOMMAREA"
+        in (wire.journal.problems[0])
+    )
+
+    taken = Wire()
+    taken.session.commarea = "ALICE"
+    taken.send("TASK")
+    taken.get("COMMAREA")
+    assert taken.command("RETURN") == 0
+    assert taken.journal.problems == []

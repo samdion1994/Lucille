@@ -1,6 +1,6 @@
 # Test CICS screens end to end
 
-`lu mock screens` runs one user session at a CICS terminal against the real programs: what the user types, the key they press, and what the screen must show next. The programs are compiled and run as they are. Lucille answers their `EXEC CICS` commands from a session that keeps the screen, the COMMAREA and the files from one turn to the next, across `XCTL`, `LINK` and `RETURN TRANSID`. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)).
+`lu mock screens` runs one user session at a CICS terminal against the real programs: what the user types, the key they press, and what the screen must show next. The programs are compiled and run as they are. Lucille answers their `EXEC CICS` commands from a session that keeps the screen, the COMMAREA and the files from one turn to the next, across `XCTL` and `RETURN TRANSID`. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)).
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
 
@@ -85,7 +85,7 @@ The lines before the first `TURN` say what the session runs on. Paths are relati
 | `MAPS "<folder or file>"...` | The BMS map sources (`.bms`). |
 | `RESOURCES "<csd file>"` | A CSD file: which program each transaction runs, and the dataset behind each file. |
 | `TRANSACTION <transaction> RUNS <program>` | The same for one transaction, when there is no CSD. |
-| `FILE <name> FROM "<path>" RECORD <length> KEY <position> <length>` | A keyed file the programs read: fixed-length records, or one record per line. The key position counts from 1. |
+| `FILE <name> FROM "<path>" RECORD <length> KEY <position> <length> [FIXED\|LINES]` | A keyed file the programs read. `LINES`: one record per line, padded with spaces. `FIXED`: blocks of the record length, every byte kept. With neither, the file says which, and a file that reads both ways is refused until you say. The key position counts from 1. |
 | `START <transaction>` | The transaction the user starts with. |
 
 Each `TURN "<name>"` is one press of a key.
@@ -99,7 +99,7 @@ Each `TURN "<name>"` is one press of a key.
 | `EXPECT SCREEN [NOT] TO BE\|CONTAIN "<text>"` | The whole screen's text. |
 | `EXPECT PROGRAMS <program>...` | The programs that ran in the turn, in order. |
 | `EXPECT NEXT TRANSACTION <transaction>` / `EXPECT NO NEXT TRANSACTION` | What `RETURN TRANSID` left for the next key. |
-| `EXPECT ABEND <code>` / `EXPECT NO ABEND` | Whether the task abended. |
+| `EXPECT ABEND <code>` / `EXPECT NO ABEND` | Whether the task abended. An abend that no `EXPECT ABEND <code>` line expects fails the turn. |
 
 ## Options
 
@@ -114,11 +114,16 @@ Each `TURN "<name>"` is one press of a key.
 
 ## What is emulated
 
-`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `LINK`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
+`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
 
 A scenario never passes on something Lucille could not run as CICS would. Each of these is listed under `problems:` and fails the scenario:
 
-- a command that is not emulated (`START`, for example);
+- a command that is not emulated (`LINK` and `START`, for example);
+- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), and a `SYNCPOINT ROLLBACK` after a file or queue was changed (the change is kept);
+- a task started with a COMMAREA in a program that declares no `DFHCOMMAREA`;
+- an operand longer than 32,767 bytes;
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);
 - a file command on a file with no `FILE` line;
-- a program that cannot be built for a scenario yet. Today that is a program that `CALL`s a subprogram, and a few paragraph layouts.
+- a program that cannot be built for a scenario yet. Today that is a program that `CALL`s a subprogram, or one whose paragraph names repeat across SECTIONs.
+
+A `PROGRAMS`, `COPYBOOKS` or `MAPS` path that is not there, and a `FILE` that cannot be read as its line says, stop the scenario before anything is compiled.

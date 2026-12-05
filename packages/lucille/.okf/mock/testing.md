@@ -593,7 +593,9 @@ compiled programs would, so `ProgramBuilder`, `TaskExecutor` and `check_turns`
 are covered wherever GnuCOBOL is missing, plus the command's exit codes and
 text report. `tests/mock/unit/test_cics_wire_task.py` drives `CicsTask`
 request by request (each emulated command, the journal's problems, operands
-in pieces), and `tests/mock/unit/test_screen_script.py` the `.screens` parser
+in pieces), `tests/mock/integration/test_screens_operands.py` compiles a
+program with a zero-padded numeric RIDFLD, a data name starting with a digit,
+a DATESEP data item and an ABEND under HANDLE ABEND, and `tests/mock/unit/test_screen_script.py` the `.screens` parser
 and its error lines.
 
 ## Retired command names

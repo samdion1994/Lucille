@@ -1092,14 +1092,22 @@ offset, length) triples of the group the program names in FROM / INTO
 (`engine.screen_chain._group_layouts`); SEND MAP sends each `...O` field that
 is not LOW-VALUES, RECEIVE MAP fills the `...I` fields and their `...L`
 halfwords (`_map_area`). Emulated: SEND MAP / TEXT, RECEIVE MAP, RETURN, XCTL,
-LINK, ABEND, SYNCPOINT, ASSIGN, ASKTIME, FORMATTIME, PUT / GET / DELETE
+ABEND, SYNCPOINT, ASSIGN, ASKTIME, FORMATTIME, PUT / GET / DELETE
 CONTAINER, the file commands (through the session's `VsamStore`; READNEXT /
 READPREV also return the record's key in RIDFLD, `VsamStore.key_of`), WRITEQ /
 READQ / DELETEQ TS and TD, INQUIRE PROGRAM; HANDLE, IGNORE, PUSH and POP are
 accepted and change nothing. `CicsJournal` keeps every command with its RESP
-and the problems: a command not emulated (answered INVREQ), a map area with
-no layout, a file command with no file in the scenario, and a failed command
-with no RESP or NOHANDLE. A scenario with a problem fails.
+and the problems: a command not emulated (answered INVREQ; LINK is one, since
+the linked program would have to share the caller's COMMAREA and end the
+caller's task on an abend), a map area with no layout, a file command on a
+file the scenario does not give (no store, or FILENOTFOUND), a failed command
+with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
+effect, a SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE /
+WRITEQ / DELETEQ (the store keeps the change), a task started with a
+COMMAREA the program never asks for (it declares no DFHCOMMAREA), and an
+operand over 32,767 bytes (`PUT ... L=1` from the spliced program). A
+scenario with a problem fails. FORMATTIME reads ABSTIME, DATESEP and TIMESEP
+(a separator held in a data item arrives as bytes) and writes the rest.
 
 `CicsSession` gained `send_text` (the screen a SEND TEXT leaves), `clock()`
 (the session's fixed date and time, for the EIB) and the FORMATTIME forms

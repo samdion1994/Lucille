@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.cics_session import (
+    RESP_FILENOTFOUND,
     RESP_INVREQ,
     RESP_NORMAL,
     RESP_PGMIDERR,
@@ -34,6 +35,9 @@ from lucille.mock.runtime.cics_session import (
 
 #: Bytes of an operand per GET response, as `splicer.cics_wire.GET_CHUNK`.
 GET_CHUNK = 1000
+#: The largest operand the spliced program sends, as
+#: `splicer.cics_wire.MAX_OPERAND`.
+MAX_OPERAND = 32767
 
 #: The byte EIBAID holds for each attention key (DFHAID's values).
 AID_BYTES: dict[str, str] = {
@@ -77,7 +81,12 @@ _FILE_COMMANDS = frozenset(
     {"READ", "WRITE", "REWRITE", "DELETE", "STARTBR", "READNEXT", "READPREV", "ENDBR"}
 )
 _QUEUE_COMMANDS = frozenset({"WRITEQ", "READQ", "DELETEQ"})
+#: Commands whose success changes a file or a queue: what a SYNCPOINT
+#: ROLLBACK would have to undo.
+_CHANGING_COMMANDS = frozenset({"WRITE", "REWRITE", "DELETE", "WRITEQ", "DELETEQ"})
 _REQUEST_FIELDS = frozenset({"LINE", "HANDLED", "__CASE"})
+#: What FORMATTIME reads; every other operand it writes.
+_FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
 
 #: One field of a map area: (name, offset, length).
 MapField = tuple[str, int, int]
@@ -168,6 +177,11 @@ class CicsTask:
         #: What the last command wrote: option -> (bytes, pad to the item).
         self._out: dict[str, tuple[bytes, bool]] = {}
         self._numbers: dict[str, int] = {}
+        #: A HANDLE ABEND LABEL / PROGRAM is in effect: an ABEND would go
+        #: to it, which is not emulated.
+        self._abend_handler = False
+        #: The task started with a COMMAREA the program has not taken yet.
+        self._commarea_waiting = False
 
     # -- the wire ------------------------------------------------------------
 
@@ -197,6 +211,13 @@ class CicsTask:
 
     def _run(self, verb: str, request: BrokerRequest) -> BrokerResponse:
         command = self._command(verb, request.fields)
+        if self._commarea_waiting:
+            self._commarea_waiting = False
+            self.journal.problem(
+                f"{self.program} was started with a COMMAREA of "
+                f"{len(self.session.commarea)} bytes but declares no DFHCOMMAREA "
+                f"to receive it: it ran as if it had none"
+            )
         self._out, self._numbers = {}, {}
         resp = self._execute(command)
         self._finish(command, resp)
@@ -204,7 +225,13 @@ class CicsTask:
 
     def _put(self, request: BrokerRequest) -> BrokerResponse:
         name = request.fields.get("N", "").upper()
-        if "V" in request.fields:
+        if "L" in request.fields:
+            # The spliced program holds more than the wire carries.
+            self.journal.problem(
+                f"{self.program}: the {name} operand of a command is longer than "
+                f"{MAX_OPERAND:,} bytes, the most a scenario carries; it was cut"
+            )
+        elif "V" in request.fields:
             self._pending_text[name] = request.fields["V"]
         else:
             try:
@@ -216,6 +243,8 @@ class CicsTask:
 
     def _get(self, request: BrokerRequest) -> BrokerResponse:
         fields = request.fields
+        if fields.get("N", "").upper() == "COMMAREA":
+            self._commarea_waiting = False
         held = self._out.get(fields.get("N", "").upper())
         if held is None:
             return BrokerResponse(seq=request.seq, status="1")
@@ -291,18 +320,25 @@ class CicsTask:
             "EIBTIME": moment.hour * 10000 + moment.minute * 100 + moment.second,
             "EIBTASKN": len(self.journal.commands) + 1,
         }
+        self._commarea_waiting = bool(commarea)
 
     # -- commands ------------------------------------------------------------
 
     def _execute(self, command: _Command) -> int:
         verb = command.verb
         if verb in _ACCEPTED:
+            if verb == "HANDLE" and command.has("ABEND"):
+                self._abend_handler = command.has("LABEL") or command.has("PROGRAM")
             return RESP_NORMAL
+        if verb == "LINK":
+            # The linked program would have to share the caller's COMMAREA
+            # and end the caller's task when it abends; neither is done.
+            return self._not_emulated(command, "EXEC CICS LINK")
         if verb == "SEND":
             return self._send(command)
         if verb == "RECEIVE":
             return self._receive(command)
-        if verb in ("RETURN", "XCTL", "LINK", "ABEND", "SYNCPOINT"):
+        if verb in ("RETURN", "XCTL", "ABEND", "SYNCPOINT"):
             return self._control(command)
         if verb in ("ASSIGN", "ASKTIME", "FORMATTIME"):
             return self._system(command)
@@ -375,9 +411,21 @@ class CicsTask:
         if verb == "SYNCPOINT":
             if command.has("ROLLBACK"):
                 args["ROLLBACK"] = "1"
+                if self._changed_something():
+                    return self._not_emulated(
+                        command,
+                        "SYNCPOINT ROLLBACK after a file or queue was changed "
+                        "(the change is kept)",
+                    )
         elif verb == "ABEND":
             if command.has("ABCODE"):
                 args["ABCODE"] = command.name("ABCODE")
+            if self._abend_handler:
+                self.journal.problem(
+                    f"{self.program} line {command.line}: ABEND with a HANDLE "
+                    f"ABEND in effect: under CICS control goes to the handler, "
+                    f"which is not emulated"
+                )
         else:
             # With no COMMAREA the next program starts with none: the
             # session must not hand on the one this task was given.
@@ -387,9 +435,13 @@ class CicsTask:
                 if command.has(option):
                     args[option] = command.name(option)
         resp, _ = self.session.execute_command(verb, args)
-        if verb == "LINK" and resp == RESP_NORMAL and command.has("COMMAREA"):
-            self._out["COMMAREA"] = (self.session.commarea.encode("latin-1"), False)
         return resp
+
+    def _changed_something(self) -> bool:
+        return any(
+            verb in _CHANGING_COMMANDS and resp == RESP_NORMAL
+            for _program, _line, verb, resp in self.journal.commands
+        )
 
     def _system(self, command: _Command) -> int:
         args: dict[str, str] = {}
@@ -397,7 +449,10 @@ class CicsTask:
             if command.has("ABSTIME"):
                 args["ABSTIME"] = str(command.number("ABSTIME") or 0)
             for option, default in (("DATESEP", "/"), ("TIMESEP", ":")):
-                if command.has(option):
+                if option in command.data:
+                    # A separator the program holds in a data item.
+                    args[option] = _text(command.data[option])[:1] or default
+                elif command.has(option):
                     given = command.text.get(option, "1")
                     args[option] = default if given == "1" else given
         resp, out = self.session.execute_command(command.verb, args)
@@ -405,7 +460,7 @@ class CicsTask:
             return resp
         for option in command.names:
             if option not in out:
-                if command.verb == "FORMATTIME" and option == "ABSTIME":
+                if command.verb == "FORMATTIME" and option in _FORMATTIME_READ:
                     continue
                 return self._not_emulated(command, f"EXEC CICS {command.verb} {option}")
             self._write(option, out[option], pad=True)
@@ -440,7 +495,7 @@ class CicsTask:
         if command.has("EQUAL"):
             args["EQUAL"] = "1"
         resp, out = session.execute_command(command.verb, args)
-        if session.vsam_store is None or "ERROR" in out:
+        if session.vsam_store is None or "ERROR" in out or resp == RESP_FILENOTFOUND:
             self.journal.problem(
                 f"{self.program} line {command.line}: {command.verb} of file "
                 f"{name or '?'}: the scenario gives no FILE {name or '?'}, so "

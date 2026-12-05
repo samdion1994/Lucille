@@ -51,6 +51,10 @@ NUMERIC_OPTIONS = frozenset(
 )
 #: Options that say how a failure is reported, not what the command does.
 _HANDLING_OPTIONS = frozenset({"RESP", "RESP2", "NOHANDLE"})
+#: Commands whose operands are paragraph labels (`HANDLE ABEND LABEL(p)`,
+#: `HANDLE CONDITION NOTFND(p)`, `HANDLE AID PF3(p)`), never data: only
+#: their names travel.
+_LABEL_COMMANDS = frozenset({"HANDLE", "IGNORE", "PUSH", "POP"})
 #: command verb -> the options the command may write (its other options
 #: are only read).
 _WRITTEN: dict[str, frozenset[str]] = {
@@ -72,6 +76,8 @@ _FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
 _WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 _EXEC_RE = re.compile(r"\bEXEC\s+CICS\b(.*?)(?:\bEND-EXEC\b|\Z)", re.I | re.S)
 _LENGTH_OF_RE = re.compile(r"^LENGTH\s+OF\b", re.I)
+#: A whole numeric literal: `1-RECORD` is a data name, not a number.
+_NUMBER_RE = re.compile(r"^[+-]?(\d+([.,]\d+)?|[.,]\d+)$")
 
 
 @dataclass(frozen=True)
@@ -91,7 +97,7 @@ class CicsOperand:
             return "flag"
         if self.text[:1] in "\"'":
             return "text"
-        if self.text[:1] in "0123456789+-" or _LENGTH_OF_RE.match(self.text):
+        if _NUMBER_RE.match(self.text) or _LENGTH_OF_RE.match(self.text):
             return "number"
         return "data"
 
@@ -185,11 +191,11 @@ def _is_read(verb: str, option: str) -> bool:
 
 
 def _is_number(operand: CicsOperand, numeric: Collection[str]) -> bool:
-    return (
-        operand.kind == "number"
-        or operand.option in NUMERIC_OPTIONS
-        or operand.data_name in numeric
-    )
+    if operand.kind == "number" or operand.option in NUMERIC_OPTIONS:
+        return True
+    # A record key travels as the bytes the item holds: sent as a number,
+    # `0007` in a PIC 9(4) would reach the file as `7`.
+    return operand.option != "RIDFLD" and operand.data_name in numeric
 
 
 def _implied_map_area(
@@ -304,8 +310,9 @@ def real_cics_site_lines(
         if op.option in ("RESP", "RESP2") and op.text
     }
     operands = [op for op in operands if op.option not in _HANDLING_OPTIONS]
+    data_operands = [] if verb in _LABEL_COMMANDS else operands
     lines: list[str] = []
-    for operand in operands:
+    for operand in data_operands:
         if operand.kind in ("flag", "text") or not _is_read(verb, operand.option):
             continue
         is_length_of = bool(_LENGTH_OF_RE.match(operand.text or ""))
@@ -322,7 +329,7 @@ def real_cics_site_lines(
     for option, value in (("RESP", "UT-CICS-RESP"), ("RESP2", "0")):
         if option in responses:
             lines.append(f"MOVE {value} TO {responses[option]}")
-    for operand in operands:
+    for operand in data_operands:
         if operand.kind != "data" or not _is_written(verb, operand.option):
             continue
         lines.extend(
@@ -413,8 +420,14 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
     lines += _paragraph(
         "UT-CICS-PUT",
         [
+            # More than the scratch fields hold: the session is told, and
+            # fails the scenario, before the cut operand is sent.
             f"IF UT-CICS-LEN > {MAX_OPERAND}",
             f"    MOVE {MAX_OPERAND} TO UT-CICS-LEN",
+            "    ADD 1 TO UT-BROKER-SEQ",
+            f'    {_REQUEST}PUT" {_CASE}',
+            '        "|N=" FUNCTION TRIM(UT-CICS-NAME) "|L=1"',
+            *(f"    {line}" for line in exchange),
             "END-IF",
             "MOVE 0 TO UT-CICS-GOT",
             "PERFORM UT-CICS-PUT-PIECE WITH TEST AFTER",

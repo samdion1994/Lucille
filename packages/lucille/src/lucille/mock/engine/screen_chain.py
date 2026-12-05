@@ -114,13 +114,47 @@ def _files_under(paths: Sequence[Path], suffixes: tuple[str, ...]) -> list[Path]
     return found
 
 
-def _records(data: bytes, length: int) -> list[bytes]:
-    """The records of a file's bytes: one per line when every line fits a
-    record (a text file of records), else fixed blocks of `length`."""
+def _records(data: bytes, length: int, layout: str = "") -> list[bytes]:
+    """The records of a file's bytes. "LINES": one per line, padded with
+    spaces. "FIXED": blocks of `length`, every byte kept. With no `layout`
+    the file says which: lines when every line fits a record, blocks when
+    the bytes divide into whole records. A file that reads both ways (or
+    neither) raises ValueError: the keys would differ."""
     lines = [line.rstrip(b"\r") for line in data.split(b"\n")]
-    if b"\n" in data and all(len(line) <= length for line in lines):
+    as_lines = b"\n" in data and all(len(line) <= length for line in lines)
+    as_blocks = len(data) % length == 0
+    if not layout:
+        if as_lines and as_blocks:
+            raise ValueError(
+                f"the file reads as lines and as blocks of {length} bytes; "
+                f"end the FILE line with LINES or FIXED"
+            )
+        layout = "LINES" if as_lines else "FIXED"
+    if layout == "LINES":
+        long = next((n for n, line in enumerate(lines, 1) if len(line) > length), 0)
+        if long:
+            raise ValueError(f"line {long} is longer than a record of {length}")
         return [line.ljust(length, b" ") for line in lines if line]
+    if not as_blocks:
+        raise ValueError(
+            f"{len(data)} bytes is not a whole number of {length}-byte records"
+        )
     return [data[at : at + length] for at in range(0, len(data), length)]
+
+
+def _missing_paths(script: ScreenScript, base: Path) -> list[str]:
+    """Every PROGRAMS / COPYBOOKS / MAPS path that is not there: a typo
+    would otherwise run the scenario with no maps or no sources."""
+    return [
+        f"{keyword} {raw!r}: no such folder or file"
+        for keyword, paths in (
+            ("PROGRAMS", script.programs),
+            ("COPYBOOKS", script.copybooks),
+            ("MAPS", script.maps),
+        )
+        for raw in paths
+        if not (base / raw).exists()
+    ]
 
 
 def build_session(script: ScreenScript, base: Path) -> tuple[CicsSession, list[str]]:
@@ -128,7 +162,7 @@ def build_session(script: ScreenScript, base: Path) -> tuple[CicsSession, list[s
     not be read. Paths are relative to `base`, the script's folder."""
     from lucille.mock.runtime.vsam_store import VsamFileSpec, VsamKeySpec, VsamStore
 
-    problems: list[str] = []
+    problems = _missing_paths(script, base)
     session = CicsSession()
     for raw in script.resources:
         path = base / raw
@@ -154,7 +188,8 @@ def build_session(script: ScreenScript, base: Path) -> tuple[CicsSession, list[s
             store.define_file(VsamFileSpec(target, item.record_length, key))
             try:
                 store.stage_records(
-                    target, _records(path.read_bytes(), item.record_length)
+                    target,
+                    _records(path.read_bytes(), item.record_length, item.layout),
                 )
             except ValueError as exc:
                 problems.append(f"line {item.line}: FILE {item.name}: {exc}")
@@ -403,6 +438,23 @@ def _same(
     return ScreenCheck(expect.line, got == wanted, text)
 
 
+def _unexpected_abend(
+    turn: ScreenTurn, transcript: CicsTurnTranscript
+) -> list[ScreenCheck]:
+    """A failed check for an abend no `EXPECT ABEND <code>` line of the
+    turn expects: the turn fails whatever else it checks, since its
+    transaction may not even have started."""
+    code = transcript.abend_code
+    if not code or any(e.kind == "ABEND" and e.values for e in turn.expects):
+        return []
+    why = (
+        "which no EXPECT ABEND line expects"
+        if transcript.programs
+        else f"no program runs transaction {transcript.transid}"
+    )
+    return [ScreenCheck(turn.line, False, f"the task abended with {code}, {why}")]
+
+
 def check_turns(
     script: ScreenScript, chain: CicsChainResult, session: CicsSession
 ) -> list[TurnOutcome]:
@@ -422,6 +474,7 @@ def check_turns(
             outcome.checks = [
                 _check(expect, outcome, session.bms_maps) for expect in turn.expects
             ]
+            outcome.checks.extend(_unexpected_abend(turn, transcript))
         outcomes.append(outcome)
     return outcomes
 

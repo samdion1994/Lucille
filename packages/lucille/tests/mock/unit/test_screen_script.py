@@ -16,7 +16,7 @@ def test_a_whole_file():
         'MAPS "bms"\n'
         'RESOURCES "csd/APP.CSD"\n'
         "TRANSACTION sgon RUNS banksgn\n"
-        'FILE users FROM "data/users.txt" RECORD 36 KEY 1 8\n'
+        'FILE users FROM "data/users.txt" RECORD 36 KEY 1 8 lines\n'
         "START SGON\n"
         "\n"
         'TURN "first"\n'
@@ -45,6 +45,7 @@ def test_a_whole_file():
         36,
     )
     assert (users.key_position, users.key_length) == (1, 8)
+    assert users.layout == "LINES"
     first, second = script.turns
     assert first.aid == "DFHENTER" and first.inputs == {}
     assert first.expects[0].kind == "MAP" and first.expects[0].values == ("SIGNMAP",)
@@ -82,6 +83,10 @@ def test_a_whole_file():
         ('SCREENS "s"\nTRANSACTION A B C\n', "line 2: TRANSACTION <transaction> RUNS"),
         ('SCREENS "s"\nPRESS ENTER\n', "PRESS is not a setup line"),
         ('SCREENS "s"\nFILE F FROM "x" RECORD 10\n', "line 2: FILE <name> FROM"),
+        (
+            'SCREENS "s"\nFILE F FROM "x" RECORD 10 KEY 1 2 BLOCKS\n',
+            "[FIXED|LINES]",
+        ),
         ('SCREENS "s"\nFILE F FROM "x" RECORD 0 KEY 1 2\n', "the record length"),
         ('SCREENS "s"\nFILE F FROM "x" RECORD 10 KEY 8 4\n', "does not fit"),
         ('SCREENS "s"\nMAPS "open\n', "line 2:"),

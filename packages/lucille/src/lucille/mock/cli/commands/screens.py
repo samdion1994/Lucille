@@ -34,8 +34,6 @@ def _turn_lines(turn: dict[str, Any], show_screens: bool) -> list[str]:
     for check in turn["checks"]:
         mark = "ok  " if check["passed"] else "FAIL"
         lines.append(f"          {mark}  line {check['line']}: {check['text']}")
-    if turn["abend"] and turn["passed"] is False:
-        lines.append(f"          the task abended with {turn['abend']}")
     if turn["screen"] and (show_screens or not turn["passed"]):
         lines.extend(f"          {row}" for row in _screen_lines(turn["screen"]))
     return lines
@@ -53,7 +51,8 @@ def _text_report(document: dict[str, Any], show_screens: bool) -> str:
         return "\n".join([*lines, "the scenario did not run"])
     passed = sum(1 for turn in turns if turn["passed"])
     skipped = sum(1 for turn in turns if not turn["ran"])
-    summary = f"{len(turns)} turns, {passed} passed, {len(turns) - passed} failed"
+    count = "1 turn" if len(turns) == 1 else f"{len(turns)} turns"
+    summary = f"{count}, {passed} passed, {len(turns) - passed} failed"
     if skipped:
         summary += f" ({skipped} never ran)"
     lines.append(summary)
@@ -144,14 +143,14 @@ def register_screens(
             "Runs one user session at a CICS terminal. The .screens file names "
             "where the programs, copybooks and BMS maps are, which program each "
             "transaction runs (a CSD file, or TRANSACTION <t> RUNS <program> "
-            "lines), the keyed files the programs read, and the transaction the "
+            "lines), the keyed files the programs read (FILE ... [FIXED|LINES]), and the transaction the "
             'user starts with. Each TURN is one press of a key: TYPE "<text>" '
             "INTO <field> lines, PRESS <key> (ENTER when none), then EXPECT "
             "lines on the map, a field, the screen text, the programs that ran, "
             "the next transaction or an abend. The real programs are compiled "
             "and run; EXEC CICS commands are answered by a CICS session that "
             "keeps the screen, the COMMAREA and the files from one turn to the "
-            "next, across XCTL, LINK and RETURN TRANSID."
+            "next, across XCTL and RETURN TRANSID."
         ),
     )
     p.add_argument("file", help="The .screens scenario file")

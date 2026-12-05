@@ -2142,7 +2142,8 @@ comment outside quotes, keywords in any case, names upper-cased. Setup lines
 before the first TURN: `SCREENS "<name>"` (first line), `PROGRAMS`,
 `COPYBOOKS`, `MAPS`, `RESOURCES` (paths, relative to the file),
 `TRANSACTION <t> RUNS <program>`, `FILE <name> FROM "<path>" RECORD <length>
-KEY <position> <length>` (position from 1; the key must fit the record),
+KEY <position> <length> [FIXED|LINES]` (position from 1; the key must fit the
+record; `ScreenFile.layout` is "" when neither is written),
 `START <transaction>`. A `TURN "<name>"` holds `TYPE "<text>" INTO <field>`,
 `PRESS ENTER|CLEAR|PA1-3|PF1-24` (default ENTER, stored as the `DFH...` AID
 name) and `EXPECT` lines: `MAP <map>`, `FIELD <field> [NOT] TO BE|CONTAIN
