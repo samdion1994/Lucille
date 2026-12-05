@@ -107,3 +107,12 @@ def test_what_cannot_be_read_names_its_line(text: str, message: str):
     with pytest.raises(ScreenScriptError) as raised:
         parse_screens(text)
     assert message in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("press", "aid"),
+    [("clear", "DFHCLEAR"), ("pa3", "DFHPA3"), ("pf24", "DFHPF24")],
+)
+def test_terminal_key_boundaries_are_normalized(press: str, aid: str):
+    script = parse_screens(HEAD + TURN + f"PRESS {press}\n")
+    assert script.turns[0].aid == aid

@@ -433,3 +433,72 @@ def test_a_commarea_the_program_cannot_receive_is_a_problem():
     taken.get("COMMAREA")
     assert taken.command("RETURN") == 0
     assert taken.journal.problems == []
+
+
+def test_send_text_wraps_and_overlays_until_erased():
+    wire = Wire()
+    wire.put("FROM", b"A" * 80 + b"second row")
+    assert wire.command("SEND", TEXT="1") == 0
+    first = wire.session.screens[-1]
+    assert first.grid[:2] == ("A" * 80, "second row".ljust(80))
+
+    wire.put("FROM", b"B\x00C")
+    assert wire.command("SEND", TEXT="1") == 0
+    overlay = wire.session.screens[-1]
+    assert overlay.grid[:2] == ("B C" + "A" * 77, first.grid[1])
+    assert first.grid[0] == "A" * 80  # Earlier screens remain in the transcript.
+
+    wire.put("FROM", b"clear")
+    assert wire.command("SEND", TEXT="1", ERASE="1") == 0
+    assert wire.session.screens[-1].grid == ("clear".ljust(80),) + (" " * 80,) * 23
+
+
+@pytest.mark.parametrize(
+    ("separator", "expected"),
+    [
+        ({}, (b"02292024", b"29022024", b"240229")),
+        ({"DATESEP": "-"}, (b"02-29-2024", b"29-02-2024", b"24-02-29")),
+    ],
+)
+def test_formattime_returns_each_new_date_order_on_leap_day(separator, expected):
+    wire = Wire(CicsSession(current_date="2024-02-29"))
+    assert wire.command("ASKTIME", **{"ABSTIME@": "WS-NOW"}) == 0
+    # ABSTIME should still win even if the session clock has moved on.
+    stamp = wire.number("ABSTIME")
+    assert stamp is not None
+    wire.session.current_date = "2024-03-01"
+
+    options = ("MMDDYYYY", "DDMMYYYY", "YYMMDD")
+    outputs = {f"{option}@": f"WS-{option}" for option in options}
+    assert wire.command("FORMATTIME", ABSTIME=str(stamp), **separator, **outputs) == 0
+    assert (
+        tuple(
+            wire.get(option, len(value))
+            for option, value in zip(options, expected, strict=True)
+        )
+        == expected
+    )
+    assert wire.journal.problems == []
+
+
+def test_file_writes_preserve_binary_records_and_report_duplicate_keys(bank: Wire):
+    record = b"CAROL   " + bytes(range(28))
+    key = record[:8]
+    options = {"FILE": "USERS", "HANDLED": "1"}
+
+    bank.put("FROM", record + b"outside the record")
+    assert bank.command("WRITE", LENGTH="36", **options) == 0
+
+    bank.put("FROM", key + b"x" * 28)
+    assert bank.command("WRITE", **options) == 14  # DUPREC
+    bank.put("RIDFLD", key)
+    assert bank.command("READ", **options) == 0
+    assert bank.get("INTO", 36) == record
+
+    replacement = key + b"\xff" * 28
+    bank.put("FROM", replacement)
+    assert bank.command("REWRITE", **options) == 0
+    bank.put("RIDFLD", key)
+    assert bank.command("READ", **options) == 0
+    assert bank.get("INTO", 36) == replacement
+    assert bank.journal.problems == []

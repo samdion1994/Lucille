@@ -358,3 +358,76 @@ def test_a_program_that_ends_badly_is_a_problem(bank: Path, tmp_path: Path):
     assert "BANKSGN ended with exit code 3 libcob: boom" in document["problems"]
     assert "BANKSGN:  FAIL: a check" in document["problems"]
     assert document["passed"] is False
+
+
+def test_csd_routes_the_start_transaction_and_resolves_the_file_alias(
+    bank: Path, tmp_path: Path
+):
+    (bank / "resources.csd").write_text(
+        "DEFINE TRANSACTION(SGON) GROUP(BANK) PROGRAM(BANKSGN)\n"
+        "DEFINE FILE(USERS) GROUP(BANK) DSNAME(BANK.USERS.KSDS)\n",
+        encoding="utf-8",
+    )
+    setup = SCENARIO.split('TURN "the sign-on screen"')[0].replace(
+        "TRANSACTION SGON RUNS BANKSGN", 'RESOURCES "resources.csd"'
+    )
+    document = _run(
+        bank,
+        Programs(),
+        tmp_path,
+        setup
+        + 'TURN "open"\n    EXPECT MAP SIGNMAP\n'
+        + 'TURN "sign on"\n    TYPE "ALICE" INTO USERID\n'
+        + "    EXPECT PROGRAMS BANKSGN BANKMENU\n"
+        + '    EXPECT FIELD UNAME TO BE "Alice Martin"\n',
+    )
+
+    assert document["problems"] == []
+    assert document["passed"] is True
+
+
+def test_cli_passes_timeout_and_reports_turns_skipped_after_return(
+    bank: Path, tmp_path: Path, monkeypatch, capsys
+):
+    from lucille.mock.runtime import toolchain
+
+    class ReturningPrograms(Programs):
+        WORK_ROOT = tmp_path
+
+        def ensure_toolchain(self):
+            pass
+
+        def run_binary(self, binary, *, timeout_seconds, broker_handler):
+            assert timeout_seconds == 7
+            return super().run_binary(
+                binary, timeout_seconds=timeout_seconds, broker_handler=broker_handler
+            )
+
+        def banksgn(self, task, commarea, aid):
+            if not commarea:
+                super().banksgn(task, commarea, aid)
+            else:
+                assert self.ask(task, "RETURN", LINE="1").status == "0"
+
+    programs = ReturningPrograms()
+    monkeypatch.setattr(toolchain, "active", lambda: programs)
+    scenario = bank / "return.screens"
+    scenario.write_text(
+        SCENARIO.split('TURN "the sign-on screen"')[0]
+        + 'TURN "open"\n    EXPECT MAP SIGNMAP\n'
+        + 'TURN "return without refreshing the screen"\n'
+        + "    EXPECT MAP SIGNMAP\n    EXPECT NO NEXT TRANSACTION\n"
+        + 'TURN "never reached"\n    EXPECT MAP SIGNMAP\n',
+        encoding="utf-8",
+    )
+
+    assert main(["screens", str(scenario), "--json", "--timeout", "7"]) == 1
+    document = json.loads(capsys.readouterr().out)
+    first, second, third = document["turns"]
+    assert document["problems"] == []
+    assert document["passed"] is False
+    assert first["passed"] and second["passed"]
+    assert second["screen"] == first["screen"]
+    assert second["next_transaction"] is None
+    assert (third["ran"], third["passed"], third["checks"]) == (False, False, [])
+    assert programs.compiled == ["BANKSGN"]
