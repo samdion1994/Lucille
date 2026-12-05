@@ -25,7 +25,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, localcontext
+from decimal import ROUND_DOWN, Decimal, InvalidOperation, localcontext
 from typing import Any
 
 #: Significant digits a binary64 number gives back as the decimal that was
@@ -36,9 +36,13 @@ FLOAT_DIGITS = 15
 _DB2_DECIMAL_DIGITS = 31
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
-#: Characters of a whole number in text that is surely a 64-bit integer; a
-#: longer one is read as a decimal and ends a float, as SQLite reads it.
-_INT_TEXT = 18
+#: Digits of the widest 64-bit integer. A whole number in text with more
+#: (leading zeros apart) is read as a decimal and ends a float, as SQLite
+#: reads it, and `int()` never meets thousands of digits.
+_INT64_DIGITS = 19
+#: A decimal whose exponent is past this is past binary64 too (1e308): it is
+#: read as what it rounds to there, infinity or zero.
+_FLOAT_EXPONENT = 400
 
 ADD, SUB, MUL, DIV = "__LU_ADD", "__LU_SUB", "__LU_MUL", "__LU_DIV"
 
@@ -59,7 +63,8 @@ _WHOLE_RE = re.compile(r"[+-]?\d+")
 def _number(value: Any) -> int | Decimal | float:
     """An operand as SQLite's arithmetic reads it, exactly: an integer, the
     decimal a float or a text stands for (text counts by its numeric
-    prefix, else as 0), or the float itself when it is not finite."""
+    prefix, else as 0), or a float that is not finite and so has no
+    decimal to compute with."""
     if isinstance(value, int):
         return value
     if isinstance(value, float):
@@ -68,9 +73,26 @@ def _number(value: Any) -> int | Decimal | float:
     prefix = _NUMERIC_PREFIX_RE.match(text)
     if prefix is None:
         return 0
-    if _WHOLE_RE.fullmatch(prefix.group(1)) and len(prefix.group(1)) <= _INT_TEXT:
-        return int(prefix.group(1))
-    return Decimal(prefix.group(1))
+    return _text_number(prefix.group(1))
+
+
+def _text_number(numeral: str) -> int | Decimal | float:
+    if _WHOLE_RE.fullmatch(numeral):
+        digits = numeral.lstrip("+-").lstrip("0")
+        if len(digits) <= _INT64_DIGITS:
+            whole = -int(digits or "0") if numeral[0] == "-" else int(digits or "0")
+            if _INT64_MIN <= whole <= _INT64_MAX:
+                return whole
+    try:
+        number = Decimal(numeral)
+    except InvalidOperation:  # an exponent past what Decimal itself holds
+        number = None
+    if number is None or abs(number.adjusted()) > _FLOAT_EXPONENT:
+        # Infinity, or a zero that stays exact: only what is not finite
+        # leaves decimal arithmetic.
+        rounded = float(numeral)
+        return rounded if math.isinf(rounded) else Decimal(0)
+    return number
 
 
 def _result(value: int | Decimal) -> int | float:
@@ -119,7 +141,7 @@ def exact_binary(name: str) -> Callable[[Any, Any], int | float | None]:
             return None
         first, second = _number(left), _number(right)
         if isinstance(first, float) or isinstance(second, float):
-            # An infinity or a NaN has no decimal: SQLite's own answer.
+            # No decimal to compute with: SQLite's own answer.
             answer = inexact(float(first), float(second))
             return None if math.isnan(answer) else answer
         with localcontext() as ctx:
@@ -136,7 +158,7 @@ class ExactSum:
     def __init__(self) -> None:
         self.count = 0
         self.total: int | Decimal = 0
-        self.not_finite: float | None = None
+        self.not_finite: float | None = None  # infinities met, NaN once opposed
 
     def step(self, value: Any) -> None:
         if value is None:
@@ -154,6 +176,7 @@ class ExactSum:
         if not self.count:
             return None
         if self.not_finite is not None:
+            # No finite total moves an infinity.
             return None if math.isnan(self.not_finite) else self.not_finite
         return _result(self.total)
 

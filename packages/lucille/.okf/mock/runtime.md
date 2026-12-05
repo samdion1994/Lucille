@@ -995,7 +995,10 @@ findings.
     deep to follow is left to SQLite's floating point as before. A sign
     binds tighter than `||`, and a `||` with no value on its right is not
     read at all, so nothing around it is regrouped. A whole number in text
-    longer than 18 characters is read as a decimal, not an integer. What remains inexact: a result of more than 15
+    past the 64-bit range is read as a decimal, not an integer, and text
+    past binary64's range (`1e999999999`, or an exponent `decimal` itself
+    refuses) as infinity or an exact decimal zero; in
+    `SUM` and `AVG` an infinity stands whatever the finite total. What remains inexact: a result of more than 15
     significant digits (a long product) is rounded to the nearest binary64
     number before a column cuts it, and a quotient is cut at 31 digits.
   - Every value written to a fixed-point column is brought to its scale by a
