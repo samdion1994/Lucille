@@ -1,0 +1,66 @@
+*> Credit cards: list, view, update and save, on three cards made by hand
+*> (data/), so the list, the card and its account agree.
+SCREENS "Credit cards: list, view, update"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+FILE CARDDAT FROM "data/carddata.dat" RECORD 150 KEY 1 16
+FILE CARDAIX FROM "data/carddata.dat" RECORD 150 KEY 17 11
+FILE CCXREF FROM "data/cardxref.dat" RECORD 50 KEY 1 16
+FILE CXACAIX FROM "data/cardxref.dat" RECORD 50 KEY 26 11
+FILE ACCTDAT FROM "data/acctdata.dat" RECORD 300 KEY 1 11
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "sign on"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT MAP COMEN1A
+
+TURN "option 3 lists the cards"
+    TYPE "3" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COCRDLIC
+    EXPECT MAP CCRDLIA
+    EXPECT FIELD CRDNUM1 TO BE "4111111111111111"
+    EXPECT SCREEN TO CONTAIN "4333333333333333"
+    EXPECT SCREEN TO CONTAIN "NO MORE RECORDS TO SHOW"
+
+TURN "S beside the first card shows it"
+    TYPE "S" INTO CRDSEL1
+    PRESS ENTER
+    EXPECT PROGRAMS COCRDLIC COCRDSLC
+    EXPECT MAP CCRDSLA
+    EXPECT SCREEN TO CONTAIN "MARY SMITH"
+    EXPECT SCREEN TO CONTAIN "Displaying requested details"
+
+TURN "PF3 goes back to the list"
+    PRESS PF3
+    EXPECT PROGRAMS COCRDSLC COCRDLIC
+    EXPECT MAP CCRDLIA
+
+TURN "U beside the first card opens it for update"
+    TYPE "U" INTO CRDSEL1
+    PRESS ENTER
+    EXPECT PROGRAMS COCRDLIC COCRDUPC
+    EXPECT MAP CCRDUPA
+    EXPECT SCREEN TO CONTAIN "Details of selected card shown above"
+
+TURN "a new name is validated"
+    TYPE "MARY JONES" INTO CRDNAME
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "Changes validated.Press F5 to save"
+
+TURN "PF5 saves it"
+    PRESS PF5
+    EXPECT SCREEN TO CONTAIN "Changes committed to database"
+    EXPECT SCREEN TO CONTAIN "MARY JONES"
+
+TURN "the saved name is what the card shows now"
+    PRESS PF3
+    EXPECT MAP CCRDLIA

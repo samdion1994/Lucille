@@ -9,7 +9,9 @@ runtime/docker_toolchain.py via `docker exec ... timeout N <binary>`.
 
 from __future__ import annotations
 
+import datetime as _dt
 import os
+import re
 from dataclasses import dataclass
 
 # Conventional exit codes so ExecutionResult.exit_code stays a plain int and
@@ -46,6 +48,41 @@ def fixed_clock_env() -> dict[str, str]:
     if value.lower() == "real":
         return {}
     return {"COB_CURRENT_DATE": value}
+
+
+def fixed_now(given: str | None = None, *, hour: int = 0) -> _dt.datetime:
+    """The instant the emulated CICS and DB2 answer with: *given*, else the
+    same clock the test binaries run on (a COB_CURRENT_DATE the user set,
+    else LUCILLE_MOCK_CURRENT_DATE, else DEFAULT_CURRENT_DATE), so EXEC
+    CICS ASKTIME or SQL CURRENT DATE and FUNCTION CURRENT-DATE agree.
+    "real" is the wall clock; a date with no time is at *hour*."""
+    raw = (
+        given
+        or os.environ.get("COB_CURRENT_DATE")
+        or os.environ.get(CURRENT_DATE_ENV)
+        or DEFAULT_CURRENT_DATE
+    ).strip()
+    if raw.lower() == "real":
+        return _dt.datetime.now().replace(microsecond=0)
+    moment = _parse_instant(raw, hour)
+    return moment or _parse_instant(DEFAULT_CURRENT_DATE, hour) or _dt.datetime.now()
+
+
+def _parse_instant(raw: str, hour: int) -> _dt.datetime | None:
+    digits = re.sub(r"[^0-9]", "", raw)
+    if len(digits) < 8:
+        return None
+    try:
+        return _dt.datetime(
+            int(digits[:4]),
+            int(digits[4:6]),
+            int(digits[6:8]),
+            int(digits[8:10]) if len(digits) >= 10 else hour,
+            int(digits[10:12]) if len(digits) >= 12 else 0,
+            int(digits[12:14]) if len(digits) >= 14 else 0,
+        )
+    except ValueError:
+        return None
 
 
 def binary_run_env() -> dict[str, str]:

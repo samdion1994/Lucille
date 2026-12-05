@@ -1,0 +1,84 @@
+*> Administration: the user list, update a user, add one, delete one.
+SCREENS "Administration: users"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "an administrator signs on to the admin menu"
+    TYPE "ADMIN001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT PROGRAMS COSGN00C COADM01C
+    EXPECT MAP COADM1A
+
+TURN "option 1 lists users"
+    TYPE "1" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COADM01C COUSR00C
+    EXPECT MAP COUSR0A
+    EXPECT SCREEN TO CONTAIN "ADMIN001"
+
+TURN "U beside the first opens it"
+    TYPE "U" INTO SEL0001
+    PRESS ENTER
+    EXPECT PROGRAMS COUSR00C COUSR02C
+    EXPECT SCREEN TO CONTAIN "Press PF5 key to save your updates ..."
+
+TURN "a new first name, PF5 saves it"
+    TYPE "MAGGIE" INTO FNAME
+    PRESS PF5
+    EXPECT SCREEN TO CONTAIN "User ADMIN001 has been updated ..."
+
+TURN "PF3 goes back to the list"
+    PRESS PF3
+    EXPECT MAP COUSR0A
+
+TURN "PF3 goes back to the admin menu"
+    PRESS PF3
+    EXPECT MAP COADM1A
+
+TURN "option 2 adds a user"
+    TYPE "2" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COADM01C COUSR01C
+    EXPECT MAP COUSR1A
+
+TURN "the new user is added"
+    TYPE "NEW" INTO FNAME
+    TYPE "PERSON" INTO LNAME
+    TYPE "USER0099" INTO USERID
+    TYPE "SECRET99" INTO PASSWD
+    TYPE "U" INTO USRTYPE
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "User USER0099 has been added ..."
+
+TURN "PF3 goes back to the admin menu again"
+    PRESS PF3
+    EXPECT MAP COADM1A
+
+TURN "the user list"
+    TYPE "1" INTO OPTION
+    PRESS ENTER
+    EXPECT MAP COUSR0A
+
+TURN "PF8 shows the new user on the second page"
+    PRESS PF8
+    EXPECT SCREEN TO CONTAIN "USER0099"
+    EXPECT SCREEN TO CONTAIN "Page: 00000002"
+
+TURN "D beside the new user opens the delete screen"
+    TYPE "D" INTO SEL0001
+    PRESS ENTER
+    EXPECT PROGRAMS COUSR00C COUSR03C
+    EXPECT MAP COUSR3A
+    EXPECT SCREEN TO CONTAIN "PERSON"
+
+TURN "PF5 deletes the user"
+    PRESS PF5
+    EXPECT SCREEN TO CONTAIN "User USER0099 has been deleted ..."

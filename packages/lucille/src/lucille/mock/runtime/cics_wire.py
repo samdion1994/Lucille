@@ -425,8 +425,28 @@ class CicsTask:
                 # screen keeps what it shows there.
                 if name.endswith("O") and value.strip(b"\x00"):
                     args[name] = _text(value).rstrip()
+            args.update(self._attributes(command.names.get("FROM", ""), area))
         resp, _ = self.session.execute_command("SEND MAP", args)
         return resp
+
+    def _attributes(self, area_name: str, area: bytes) -> dict[str, str]:
+        """The attribute bytes the program set in the map area it sends
+        (`<field>A` of the input structure the output one redefines), by
+        field: they replace the map's own attributes, the modified tag too."""
+        name = area_name.upper()
+        fields = self._layout(f"{name[:-1]}I") if name.endswith("O") else None
+        names = {item for item, _, _ in fields or ()}
+        found: dict[str, str] = {}
+        for item, offset, length in fields or ():
+            byte = area[offset : offset + 1]
+            if (
+                length == 1
+                and item.endswith("A")
+                and f"{item[:-1]}I" in names
+                and byte not in (b"", b"\x00")
+            ):
+                found[item] = byte.decode("latin-1")
+        return found
 
     def _receive(self, command: _Command) -> int:
         if not command.has("MAP"):

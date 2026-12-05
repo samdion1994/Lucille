@@ -4,6 +4,8 @@
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
 
+A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs five scenarios over AWS CardDemo (47 turns, 86 checks, 13 of its 17 online programs, about 11 seconds).
+
 ## `lu mock screens`
 
 ```bash
@@ -115,7 +117,9 @@ Each `TURN "<name>"` is one press of a key.
 
 ## What is emulated
 
-`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
+`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`; a `STARTBR` key of HIGH-VALUES starts at the end of the file, for a `READPREV` of the last record), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
+
+`RECEIVE MAP` returns what the user typed and every field whose modified tag is on: a field the map defines `FSET`, or one whose attribute byte the program set to a value with the tag (`DFHBMFSE`, for example), comes back with what the screen shows. A dark field (`DRK`, or an attribute byte such as `DFHBMDAR`) is blank on the screen a check reads. `ASKTIME`, `FORMATTIME` and DB2's `CURRENT DATE` read the same clock as the compiled programs: 2026-01-15 10:30 unless `LUCILLE_MOCK_CURRENT_DATE` or `COB_CURRENT_DATE` says otherwise.
 
 A scenario never passes on something Lucille could not run as CICS would. Each of these is listed under `problems:` and fails the scenario:
 

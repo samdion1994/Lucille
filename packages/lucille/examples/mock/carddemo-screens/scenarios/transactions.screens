@@ -1,0 +1,53 @@
+*> Transactions: the list lu testdata filled, a page forward and back, one
+*> transaction's detail.
+SCREENS "Transactions: list and view"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+TESTDATA "testdata"
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "sign on"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT MAP COMEN1A
+
+TURN "option 6 lists transactions"
+    TYPE "6" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COTRN00C
+    EXPECT MAP COTRN0A
+    EXPECT SCREEN TO CONTAIN "TRA0000000000001"
+    EXPECT SCREEN TO CONTAIN "Page: 00000001"
+
+TURN "PF8 pages forward"
+    PRESS PF8
+    EXPECT SCREEN TO CONTAIN "TRA0000000000011"
+    EXPECT SCREEN TO CONTAIN "Page: 00000002"
+
+TURN "PF7 pages back"
+    PRESS PF7
+    EXPECT SCREEN TO CONTAIN "TRA0000000000001"
+    EXPECT SCREEN TO CONTAIN "Page: 00000001"
+
+TURN "S beside the first shows it"
+    TYPE "S" INTO SEL0001
+    PRESS ENTER
+    EXPECT PROGRAMS COTRN00C COTRN01C
+    EXPECT MAP COTRN1A
+    EXPECT SCREEN TO CONTAIN "TRA0000000000001"
+
+TURN "PF3 goes back to the list"
+    PRESS PF3
+    EXPECT PROGRAMS COTRN01C COTRN00C
+    EXPECT MAP COTRN0A
+
+TURN "PF3 goes back to the menu"
+    PRESS PF3
+    EXPECT MAP COMEN1A

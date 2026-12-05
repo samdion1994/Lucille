@@ -19,8 +19,6 @@ Extends the Phase 2 runtime broker with an in-memory CICS transaction context:
 from __future__ import annotations
 
 import datetime as _dt
-import os
-import re
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +33,7 @@ from lucille.mock.runtime.broker import (
     RecordedEvent,
     RecordingBrokerHandler,
 )
+from lucille.mock.runtime.executor import fixed_now
 from lucille.mock.runtime.vsam_store import VsamResult, VsamStore
 
 #: Standard CICS EIBRESP numeric codes.
@@ -189,18 +188,7 @@ class CicsChainResult:
 
 
 def _resolve_cics_clock(current_date: str | None) -> _dt.datetime:
-    raw = (current_date or os.environ.get("LUCILLE_MOCK_CURRENT_DATE") or "").strip()
-    digits = re.sub(r"[^0-9]", "", raw)
-    if len(digits) >= 8:
-        try:
-            year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
-            hour = int(digits[8:10]) if len(digits) >= 10 else 12
-            minute = int(digits[10:12]) if len(digits) >= 12 else 0
-            second = int(digits[12:14]) if len(digits) >= 14 else 0
-            return _dt.datetime(year, month, day, hour, minute, second)
-        except ValueError:
-            pass
-    return _dt.datetime(2026, 1, 1, 12, 0, 0)
+    return fixed_now(current_date, hour=12)
 
 
 def _abstime_from_dt(moment: _dt.datetime) -> int:
@@ -210,6 +198,30 @@ def _abstime_from_dt(moment: _dt.datetime) -> int:
 
 def _dt_from_abstime(abstime_ms: int) -> _dt.datetime:
     return _ABSTIME_EPOCH + _dt.timedelta(milliseconds=abstime_ms)
+
+
+def _modified_tag(attributes: Sequence[str], attribute_byte: str | None) -> bool:
+    """Whether a sent field's modified data tag is on: the attribute byte
+    the program set (an EBCDIC code, held as the ASCII character of the
+    same letter, low bit is the tag), else FSET in the map."""
+    if attribute_byte:
+        try:
+            return bool(attribute_byte.encode("cp037")[0] & 0x01)
+        except UnicodeEncodeError:
+            return False
+    return "FSET" in attributes
+
+
+def _dark(attributes: Sequence[str], attribute_byte: str | None) -> bool:
+    """Whether a field is nondisplay: the attribute byte the program set
+    (intensity bits X'0C' both on, as DFHBMDAR), else DRK in the map. A
+    terminal shows nothing there, so neither does the screen a check reads."""
+    if attribute_byte:
+        try:
+            return attribute_byte.encode("cp037")[0] & 0x0C == 0x0C
+        except UnicodeEncodeError:
+            return False
+    return "DRK" in attributes
 
 
 def _render_bms_grid(
@@ -235,6 +247,8 @@ def _render_bms_grid(
                 f"{name_up}O",
                 upper_vals.get(name_up, fld.initial or ""),
             )
+            if _dark(fld.attributes, upper_vals.get(f"{name_up}A")):
+                text = ""
         elif fld.initial:
             text = fld.initial
         max_len = fld.length if fld.length is not None else len(text)
@@ -442,8 +456,8 @@ class CicsSession:
         return screen
 
     def clock(self) -> _dt.datetime:
-        """The session's date and time (`current_date`, else
-        `LUCILLE_MOCK_CURRENT_DATE`, else a fixed day)."""
+        """The session's date and time: `current_date`, else the clock the
+        compiled programs run on (`executor.fixed_now`)."""
         return _resolve_cics_clock(self.current_date)
 
     def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
@@ -457,21 +471,44 @@ class CicsSession:
         bms_map = self.bms_maps.get((mapset, map_name))
         out: dict[str, str] = {"EIBAID": self.eibaid}
         if bms_map is not None:
+            shown = self._shown_fields(map_name)
             for fld in bms_map.fields:
-                if fld.name and fld.kind == "input":
-                    fname = fld.name.upper()
+                if not fld.name:
+                    continue
+                fname = fld.name.upper()
+                # A field the map defines protected can be typed in: the
+                # program may unprotect it through its attribute byte.
+                typed = (
+                    fname in self._active_inputs or f"{fname}I" in self._active_inputs
+                )
+                if typed:
                     val = self._active_inputs.get(
                         fname, self._active_inputs.get(f"{fname}I", "")
                     )
-                    out[f"{fname}I"] = val
-                    out[f"{fname}L"] = str(len(val))
-                    out[fname] = val
+                elif _modified_tag(fld.attributes, shown.get(f"{fname}A")):
+                    # FSET (or an attribute byte the program set with the
+                    # modified tag on) makes the terminal return what it shows.
+                    val = shown.get(f"{fname}O", shown.get(fname, fld.initial or ""))
+                elif fld.kind == "input":
+                    val = ""
+                else:
+                    continue
+                out[f"{fname}I"] = val
+                out[f"{fname}L"] = str(len(val))
+                out[fname] = val
         for key, val in self._active_inputs.items():
             out.setdefault(key, val)
             if not key.endswith(("I", "L", "F")):
                 out.setdefault(f"{key}I", val)
                 out.setdefault(f"{key}L", str(len(val)))
         return RESP_NORMAL, out
+
+    def _shown_fields(self, map_name: str) -> dict[str, str]:
+        """What the screen shows in each field, when it shows *map_name*."""
+        screen = self._active_screen
+        if screen is None or screen.map_name != map_name:
+            return {}
+        return {key.upper(): value for key, value in screen.fields.items()}
 
     # -- Program control -----------------------------------------------------
 
@@ -766,16 +803,31 @@ class CicsSession:
         if cmd == "DELETE":
             return store.delete(target, key_bytes or None)
         if cmd == "STARTBR":
-            op = "=" if args.get("EQUAL") else ">="
-            started = store.start(target, key_bytes, op=op, key_name=key_name)
-            if started.status == "00":
-                self._browsing.add(target)
-            return started
+            return self._start_browse(target, key_bytes, key_name, args)
         if cmd == "READNEXT":
             return store.read_next(target)
         if cmd == "READPREV":
             return store.read_previous(target)
         return _INVALID_REQUEST
+
+    def _start_browse(
+        self, target: str, key: bytes, key_name: str | None, args: dict[str, str]
+    ) -> VsamResult:
+        assert self.vsam_store is not None
+        store = self.vsam_store
+        op = "=" if args.get("EQUAL") else ">="
+        started = store.start(target, key, op=op, key_name=key_name)
+        if started.status == "23" and op != "=" and _all_high(key):
+            # A key of all X'FF' starts the browse at the end of the
+            # file, for a READPREV of the last record.
+            started = store.start_at_end(target, key_name=key_name)
+        if started.status == "00":
+            self._browsing.add(target)
+        return started
+
+
+def _all_high(key: bytes) -> bool:
+    return bool(key) and key.count(0xFF) == len(key)
 
 
 class CicsBrokerHandler:

@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-12-05T21:45:00Z
+timestamp: 2026-12-06T00:30:00Z
 ---
 # Overview
 
@@ -598,8 +598,13 @@ in pieces), `tests/mock/integration/test_screens_operands.py` (also: a short LEN
 the rollback count (a write, a file DELETE, a TD read and an ABEND's backout included), a COMMAREA never taken by a
 program that issues no command, and the reply length cap) compiles a
 program with a zero-padded numeric RIDFLD, a data name starting with a digit,
-a DATESEP data item and an ABEND under HANDLE ABEND, and `tests/mock/unit/test_screen_script.py` the `.screens` parser
-and its error lines.
+a DATESEP data item (dated the binaries' own day, 2026-01-15) and an ABEND under HANDLE ABEND, and `tests/mock/unit/test_screen_script.py` the `.screens` parser
+and its error lines. Found running CardDemo (2026-12-05):
+`test_cics_fset_fields.py` (RECEIVE MAP returns FSET fields and fields whose
+attribute byte the program set), `test_mock_clock_agrees.py` (CICS, DB2 and
+the binaries read one clock) and `test_cics_browse_from_end.py` (STARTBR with
+HIGH-VALUES, then READPREV, reads the last record). The first also checks that
+a dark field is blank on the rendered screen.
 
 ## CICS exits in generated cases (#109)
 

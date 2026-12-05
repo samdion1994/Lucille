@@ -1,7 +1,8 @@
 """End to end: operands a compiled program hands `lu mock screens` reach
 the session as CICS would see them -- a numeric key keeps its leading
 zeros, a data name that starts with a digit is a data name, and a
-FORMATTIME separator held in a data item is used."""
+FORMATTIME separator held in a data item is used, on the day the
+compiled programs run on."""
 
 from pathlib import Path
 
@@ -56,7 +57,7 @@ START KEYD
 
 TURN "the item is found by its zero-padded key"
     EXPECT SCREEN TO CONTAIN "WIDGET"
-    EXPECT SCREEN TO CONTAIN "-01-"
+    EXPECT SCREEN TO CONTAIN "2026-01-15"
     EXPECT NO NEXT TRANSACTION
 """
 
