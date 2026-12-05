@@ -377,8 +377,11 @@ reached no fixture, and a case named for a branch behind `IF
 CDEMO-PGM-REENTER` took the first-time path. `commarea_copies(ast, index)`
 finds the copies whose place is exact: a single target that is a whole
 non-LINKAGE record of known length, a start of `1` (or no reference
-modifier) or `LENGTH OF <record> + 1`, fitting the declared DFHCOMMAREA; a
-record copied from two places is left out. `_attach_entry_parameters` then
+modifier) or `LENGTH OF <record> + 1`, an extent that takes in the whole
+record (none, `LENGTH OF` the record, a number at least its length, or
+`EIBCALEN` from byte 1), fitting the declared DFHCOMMAREA. A record that
+any MOVE fills from an inexact place or from two places is left out, and
+so are records copied from overlapping bytes. `_attach_entry_parameters` then
 adds each pinned field of a copied record to the `entry_parameters` layout
 and row (`_commarea_carried`), lists the copies used in
 `Scenario.entry_copies` (`{"from", "to", "start", "length"}`, key absent

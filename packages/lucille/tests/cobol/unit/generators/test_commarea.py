@@ -111,6 +111,45 @@ def test_a_record_copied_from_two_places_is_left_out():
     assert _copies(source) == []
 
 
+def test_an_inexact_second_copy_takes_the_record_out():
+    source = HEAD + (
+        "           MOVE DFHCOMMAREA(1:9) TO WS-COMMAREA\n"
+        "           MOVE DFHCOMMAREA(WS-PAGE:9) TO WS-COMMAREA\n"
+        "           EXEC CICS RETURN END-EXEC.\n"
+    )
+    assert _copies(source) == []
+
+
+def test_a_copy_shorter_than_the_record_is_left_out():
+    """`MOVE DFHCOMMAREA(1:1) TO WS-COMMAREA` reads one byte and pads the
+    rest with spaces: a witness on WS-CONTEXT (byte 9) would not arrive."""
+    for extent in ("1", "WS-PAGE", "LENGTH OF WS-OWN"):
+        source = HEAD + (
+            f"           MOVE DFHCOMMAREA(1:{extent}) TO WS-COMMAREA\n"
+            "           EXEC CICS RETURN END-EXEC.\n"
+        )
+        assert _copies(source) == [], extent
+
+
+def test_an_extent_that_takes_in_the_record_is_kept():
+    for extent in ("9", "200", "EIBCALEN", "LENGTH OF WS-COMMAREA", ""):
+        source = HEAD + (
+            f"           MOVE DFHCOMMAREA(1:{extent}) TO WS-COMMAREA\n"
+            "           EXEC CICS RETURN END-EXEC.\n"
+        )
+        assert _copies(source) == [CommareaCopy("WS-COMMAREA", 1, 9)], extent
+
+
+def test_records_copied_from_the_same_bytes_are_left_out():
+    """Setting WS-OWN would overwrite WS-COMMAREA's first three bytes."""
+    source = HEAD + (
+        "           MOVE DFHCOMMAREA(1:9) TO WS-COMMAREA\n"
+        "           MOVE DFHCOMMAREA(1:3) TO WS-OWN\n"
+        "           EXEC CICS RETURN END-EXEC.\n"
+    )
+    assert _copies(source) == []
+
+
 def test_a_record_longer_than_the_declared_commarea_is_left_out():
     source = MENU.replace("OCCURS 1 TO 200 TIMES", "OCCURS 1 TO 5 TIMES")
     assert _copies(source) == []

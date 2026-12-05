@@ -10,8 +10,9 @@ covers it. This module finds those copies; `ProgramFixtureGenerator` uses
 them to hand the witnesses to the scenario's entry parameters.
 
 Only a copy whose place is exact is reported: a start of ``1`` or
-``LENGTH OF <record> + 1``, into a whole record with a known length that
-fits the declared DFHCOMMAREA. Anything else is left out.
+``LENGTH OF <record> + 1``, an extent that takes in the whole record, into
+a whole record with a known length that fits the declared DFHCOMMAREA, and
+no other record copied from the same bytes. Anything else is left out.
 """
 
 from __future__ import annotations
@@ -28,8 +29,10 @@ COMMAREA = "DFHCOMMAREA"
 EIBCALEN = "DFHEIBLK.EIBCALEN"
 
 _SOURCE_RE = re.compile(
-    r"^DFHCOMMAREA\s*(?:\(\s*(?P<start>[^:]+?)\s*:.*\))?$", re.IGNORECASE | re.DOTALL
+    r"^DFHCOMMAREA\s*(?:\(\s*(?P<start>[^:]+?)\s*:\s*(?P<length>.*?)\s*\))?$",
+    re.IGNORECASE | re.DOTALL,
 )
+_LENGTH_OF_RE = re.compile(r"^LENGTH\s+OF\s+(?P<name>[A-Z0-9-]+)$", re.IGNORECASE)
 _AFTER_RECORD_RE = re.compile(
     r"^LENGTH\s+OF\s+(?P<name>[A-Z0-9-]+)\s*\+\s*1$", re.IGNORECASE
 )
@@ -84,35 +87,76 @@ def _start_of(text: str | None, index: ProgramLayoutIndex) -> int | None:
     return None if before is None else before + 1
 
 
+def _covers(text: str | None, record: str, length: int, start: int) -> bool:
+    """Whether a reference modifier's length *text* takes in the whole
+    record: none written (the rest of the COMMAREA), ``LENGTH OF`` the
+    record itself, a number at least as large, or ``EIBCALEN`` from byte 1
+    (the whole COMMAREA, which the scenario makes long enough). A shorter
+    or unknown extent leaves the record's tail as spaces."""
+    text = (text or "").strip().upper()
+    if not text:
+        return True
+    if text.isdigit():
+        return int(text) >= length
+    if text == "EIBCALEN":
+        return start == 1
+    match = _LENGTH_OF_RE.match(text)
+    return match is not None and match.group("name").upper() == record
+
+
+def _exact_copy(
+    match: re.Match[str], record: str, index: ProgramLayoutIndex, capacity: int
+) -> CommareaCopy | None:
+    """The copy into *record* a MOVE's source describes, when its place is
+    exact and it fits the declared DFHCOMMAREA."""
+    start = _start_of(match.group("start"), index)
+    length = _record_length(index, record)
+    if start is None or length is None or start + length - 1 > capacity:
+        return None
+    if not _covers(match.group("length"), record, length, start):
+        return None
+    return CommareaCopy(record=record, start=start, length=length)
+
+
+def _apart(copies: list[CommareaCopy]) -> list[CommareaCopy]:
+    """*copies* without those whose bytes of DFHCOMMAREA overlap another's:
+    setting one record would overwrite the other's values."""
+    return [
+        copy
+        for copy in copies
+        if not any(
+            other is not copy and other.start <= copy.end and copy.start <= other.end
+            for other in copies
+        )
+    ]
+
+
 def commarea_copies(ast: CobolProgram, index: ProgramLayoutIndex) -> list[CommareaCopy]:
     """The records `ast` copies DFHCOMMAREA into, in source order. A record
-    copied from two different places is left out: which bytes it holds
-    depends on the path taken."""
+    that any MOVE fills from a place that is not exact, or from two
+    different places, is left out (which bytes it holds depends on the
+    path taken), and so are records copied from overlapping bytes."""
     capacity = _record_length(index, COMMAREA)
     if capacity is None:
         return []
+    linkage = index.linkage_records()
     found: dict[str, CommareaCopy | None] = {}
     for move in ast.find_all_by_type("MoveStatement"):
         source = str(getattr(move, "source", "") or "").strip()
-        targets = list(getattr(move, "targets", ()) or ())
         match = _SOURCE_RE.match(source)
-        if (
-            match is None
-            or len(targets) != 1
-            or getattr(move, "is_corresponding", False)
-        ):
+        if match is None:
             continue
-        name = str(targets[0]).strip().upper()
-        record = index.record_named(name)
-        if record is None or any(record is r for r in index.linkage_records()):
-            continue
-        start = _start_of(match.group("start"), index)
-        length = _record_length(index, name)
-        if start is None or length is None or start + length - 1 > capacity:
-            continue
-        copy = CommareaCopy(record=name, start=start, length=length)
-        found[name] = copy if found.get(name, copy) == copy else None
-    return [copy for copy in found.values() if copy is not None]
+        targets = [str(t).strip().upper() for t in getattr(move, "targets", ()) or ()]
+        plain = len(targets) == 1 and not getattr(move, "is_corresponding", False)
+        for name in targets:
+            record = index.record_named(name)
+            if record is None or any(record is r for r in linkage):
+                continue
+            copy = _exact_copy(match, name, index, capacity) if plain else None
+            found[name] = (
+                copy if copy is not None and found.get(name, copy) == copy else None
+            )
+    return _apart([copy for copy in found.values() if copy is not None])
 
 
 def clamp_length(value: str) -> str:
