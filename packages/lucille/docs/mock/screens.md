@@ -119,7 +119,7 @@ Each `TURN "<name>"` is one press of a key.
 A scenario never passes on something Lucille could not run as CICS would. Each of these is listed under `problems:` and fails the scenario:
 
 - a command that is not emulated (`LINK` and `START`, for example);
-- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), and a `SYNCPOINT ROLLBACK` while a change to a file or a queue (a `READQ TD` included, since it takes the item off the queue) has not been committed by a `SYNCPOINT` or the end of the task (the change is kept; a container is not recoverable under CICS either, so it does not count);
+- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), an `ABEND` while a change to a file or a queue is uncommitted (CICS would back it out), and a `SYNCPOINT ROLLBACK` while a change to a file or a queue (a `READQ TD` included, since it takes the item off the queue) has not been committed by a `SYNCPOINT` or the end of the task (the change is kept; a container is not recoverable under CICS either, so it does not count);
 - a task started with a COMMAREA in a program that declares no `DFHCOMMAREA`;
 - an operand longer than 32,767 bytes (the length the command gives, `FLENGTH` or `LENGTH`, when that is shorter than the data item);
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);

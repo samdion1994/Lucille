@@ -458,6 +458,14 @@ class CicsTask:
         elif verb == "ABEND":
             if command.has("ABCODE"):
                 args["ABCODE"] = command.name("ABCODE")
+            if self.journal.uncommitted:
+                # CICS backs out what the task changed; the store keeps it.
+                self.journal.uncommitted = 0
+                self.journal.problem(
+                    f"{self.program} line {command.line}: ABEND after a file or "
+                    f"queue was changed: under CICS the change is backed out, "
+                    f"which is not emulated (the change is kept)"
+                )
             if self._abend_handler:
                 self.journal.problem(
                     f"{self.program} line {command.line}: ABEND with a HANDLE "

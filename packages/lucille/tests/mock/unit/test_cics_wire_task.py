@@ -329,6 +329,23 @@ def test_a_rollback_would_put_back_what_a_td_read_took(bank: Wire):
     )
 
 
+def test_an_abend_would_back_out_an_uncommitted_change(bank: Wire):
+    bank.put("RIDFLD", b"CAROL   ")
+    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
+    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
+    bank.command("ABEND", ABCODE="ABCD")
+    assert "ABEND after a file or queue was changed" in bank.journal.problems[0]
+
+
+def test_an_abend_after_a_syncpoint_backs_out_nothing(bank: Wire):
+    bank.put("RIDFLD", b"CAROL   ")
+    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
+    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT") == 0
+    bank.command("ABEND", ABCODE="ABCD")
+    assert bank.journal.problems == []
+
+
 def test_a_reply_is_never_longer_than_an_operand(bank: Wire):
     bank.send("TASK")
     answer = bank.send("GET", N="EIBTRMID", O="0", M="999999999")

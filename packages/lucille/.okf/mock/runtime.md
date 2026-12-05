@@ -1105,7 +1105,8 @@ with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
 effect (PUSH HANDLE sets the handler aside, POP HANDLE brings it back), a
 SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE / WRITEQ /
 DELETEQ or READQ TD that no SYNCPOINT or RETURN has committed (`CicsJournal.uncommitted`;
-the store keeps the change; containers do not count), a task started with a
+the store keeps the change; containers do not count), an ABEND with such
+an uncommitted change (CICS would back it out), a task started with a
 COMMAREA the program never asks for (it declares no DFHCOMMAREA), and an
 operand over 32,767 bytes (`PUT ... L=1` from the spliced program, or more
 pieces than that for one operand, which `_put` drops). A
