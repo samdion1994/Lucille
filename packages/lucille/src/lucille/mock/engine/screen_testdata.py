@@ -99,8 +99,10 @@ def _served(cics_file: str, folder: Path, entry: dict[str, Any]) -> ServedFile |
             f"{name} has no record key in {MANIFEST}; name the file on a FILE "
             f"line with its key instead"
         )
-    path = folder / name
-    if not path.is_file() or path.resolve().parent != folder.resolve():
+    # The resolved path is the one checked and the one later read, so a
+    # link swapped in between cannot point the read outside the folder.
+    path = (folder / name).resolve()
+    if not path.is_file() or path.parent != folder.resolve():
         return f"no file {name} in the folder"
     return ServedFile(
         cics_file, str(entry.get("dataset") or name), path, length, key[0], key[1]

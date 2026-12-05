@@ -86,7 +86,41 @@ def test_a_covered_key_whose_fixture_has_records_says_they_are_unused(capsys):
         data_keys={longer},
     )
     text = capsys.readouterr().err
-    assert "carry records that are not used" in text
+    assert "carry records or a status that are not used" in text
     assert "    CICS READ FILE ( A ) UPDATE" in text
     # Not a mismatch: the shorter MOCK does answer the statement.
     assert "boundary key mismatch" not in text
+
+
+def test_a_covered_status_only_fixture_with_a_failure_status_is_unused():
+    from types import SimpleNamespace
+
+    from lucille.mock.dsl.generator.keys import _bundle_data_keys
+
+    def fixture(key: str, direction: str, status: dict[str, str]) -> object:
+        return SimpleNamespace(
+            category="SQL",
+            key=key,
+            direction=direction,
+            layout=[],
+            sequence=[],
+            status=status,
+        )
+
+    bundle = SimpleNamespace(
+        scenarios=[
+            SimpleNamespace(
+                fixtures=[
+                    fixture("FETCH C1 INTO :A", "STATUS_ONLY", {"SQLCODE": "100"}),
+                    fixture("FETCH C1 INTO :B", "STATUS_ONLY", {"SQLCODE": "0"}),
+                    fixture("READ X", "IN", {"FILE-STATUS": "00"}),
+                    fixture("READ Y", "IN", {"RESP": "DFHRESP(NORMAL)"}),
+                    fixture("READ Z", "IN", {"RESP": "NOTFND"}),
+                ]
+            )
+        ]
+    )
+    assert _bundle_data_keys(bundle) == {  # type: ignore[arg-type]
+        ("SQL", "FETCH C1 INTO :A"),
+        ("SQL", "READ Z"),
+    }

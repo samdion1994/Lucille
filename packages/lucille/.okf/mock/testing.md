@@ -615,8 +615,9 @@ generated suite: 10 cases pass.
 program with a short and a long form of one CICS command prints no "boundary
 key mismatch" warning; a longer bundle key a MOCK key prefixes is matched; a
 key nothing answers (`FETCH C10` against `FETCH C1`, another command, a CALL)
-still warns; a covered key whose fixture carries records gets the "records
-that are not used" warning.
+still warns; a covered key whose fixture carries records, or a status other
+than success (a STATUS_ONLY SQLCODE 100, RESP NOTFND), gets the "records or a
+status that are not used" warning.
 
 ## Screens on `lu testdata` files
 

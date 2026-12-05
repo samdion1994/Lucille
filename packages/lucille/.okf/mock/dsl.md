@@ -1316,8 +1316,9 @@ paragraph-grouped path described above, unchanged. A real
   that a generated MOCK key is a whole-name prefix of (`_exec_prefix_matches`),
   as with `RETURN TRANSID ( X )` and `RETURN TRANSID ( X ) COMMAREA` in one
   program, which one MOCK answers. When such a longer key's fixture carries
-  records (`_bundle_data_keys`: not STATUS_ONLY, a layout and rows), they are
-  not used, since the MOCK is written from its own key's fixture, and a
+  records (`_bundle_data_keys`: not STATUS_ONLY, a layout and rows) or a
+  status other than success (`_non_default_status`: anything but 0, 00,
+  NORMAL and the like), they are not used, since the MOCK is written from its own key's fixture, and a
   separate warning names the key. This exact comparison is pinned by
   `tests/mock/unit/test_fixture_bundle_contract.py`, parametrized over the
   `examples/*/` corpus — a mismatch there must be root-caused (nested-site

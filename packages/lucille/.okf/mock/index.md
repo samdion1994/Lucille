@@ -105,6 +105,8 @@ whose dataset no FILE line gives (two CICS files over one DSNAME share the
 FILE line's records), plus the problems. `screen_chain._stage_testdata`
 defines and stages them in the session's `VsamStore` as FIXED records; a
 `stage_records` error (two records with one key) is a problem of the line.
+The record path is resolved once, and that resolved path is both checked
+(inside the folder) and read.
 
 `lu mock screens` (2026-12-05) runs compiled CICS programs as the tasks of one
 `CicsSession`, turn by turn: `dsl/screen_script.py` (the `.screens` file,

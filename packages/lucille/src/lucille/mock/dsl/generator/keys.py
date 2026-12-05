@@ -247,16 +247,31 @@ def _bundle_boundary_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
     return keys
 
 
+#: Status values that say the command worked: a fixture holding only these
+#: asks nothing a shorter MOCK's own body does not already give.
+_DEFAULT_STATUS = frozenset({"", "0", "+0", "00", "000", "00000", "NORMAL"})
+
+
+def _non_default_status(status: dict[str, str]) -> bool:
+    return any(
+        value.strip().upper().removeprefix("DFHRESP(").rstrip(")")
+        not in _DEFAULT_STATUS
+        for value in status.values()
+    )
+
+
 def _bundle_data_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
-    """The (category, key) pairs of the fixtures that carry records for the
-    program to read (a layout and at least one row), not only a status.
-    A shorter MOCK key answers such a site, but the MOCK is written from
-    its own key's fixture, so these records would not reach it (#110)."""
+    """The (category, key) pairs of the fixtures that ask for something of
+    their own: records for the program to read (a layout and at least one
+    row), or a status other than success (a STATUS_ONLY SQLCODE 100, a
+    FILE STATUS 23). A shorter MOCK key answers such a site, but the MOCK is
+    written from its own key's fixture, so these would not reach it (#110)."""
     return {
         (fixture.category, fixture.key)
         for scenario in bundle.scenarios
         for fixture in scenario.fixtures
-        if fixture.direction != "STATUS_ONLY" and fixture.layout and fixture.sequence
+        if (fixture.direction != "STATUS_ONLY" and fixture.layout and fixture.sequence)
+        or _non_default_status(fixture.status)
     }
 
 
@@ -398,9 +413,9 @@ def _warn_on_key_mismatch(
     if unused_data:
         print(
             "lu mock generate --with-data: WARNING: these fixtures carry "
-            "records that are not used: a MOCK written for a shorter form "
-            "of the same command answers the statement, with that form's "
-            "own data:",
+            "records or a status that are not used: a MOCK written for a "
+            "shorter form of the same command answers the statement, with "
+            "that form's own data and status:",
             file=sys.stderr,
         )
         for category, key in sorted(unused_data):
