@@ -309,6 +309,16 @@ def test_a_rollback_after_a_syncpoint_has_nothing_to_undo(bank: Wire):
     assert bank.journal.problems == []
 
 
+def test_a_rollback_would_undo_a_file_delete(bank: Wire):
+    bank.put("RIDFLD", b"ALICE   ")
+    assert bank.command("DELETE", FILE="USERS", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
+    assert (
+        "SYNCPOINT ROLLBACK after a file or queue was changed"
+        in (bank.journal.problems[0])
+    )
+
+
 def test_a_rollback_keeps_a_container_as_cics_does(bank: Wire):
     bank.put("FROM", b"hello")
     assert bank.command("PUT", CONTAINER="BOX", HANDLED="1") == 0
