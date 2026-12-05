@@ -101,12 +101,18 @@ def _served(cics_file: str, folder: Path, entry: dict[str, Any]) -> ServedFile |
         )
     # The resolved path is the one checked and the one later read, so a
     # link swapped in between cannot point the read outside the folder.
-    path = (folder / name).resolve()
+    try:
+        path = (folder / name).resolve()
+    except (OSError, RuntimeError) as error:
+        return f"cannot open {name} in the folder: {error}"
     if not path.is_file() or path.parent != folder.resolve():
         return f"no file {name} in the folder"
-    return ServedFile(
-        cics_file, str(entry.get("dataset") or name), path, length, key[0], key[1]
+    # The label is printed in the report: keep it to one plain line.
+    label = "".join(
+        char if char.isprintable() else "?"
+        for char in str(entry.get("dataset") or name)
     )
+    return ServedFile(cics_file, label, path, length, key[0], key[1])
 
 
 def served_files(

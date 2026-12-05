@@ -102,7 +102,9 @@ contract: `version` 1, `encoding`, and per file `file`, `dataset`,
 `record_length`, `key` as `[offset, length]`) and returns a `ServedFile` per
 CICS file whose CSD DSNAME is a dataset (or flat file name) of the folder and
 whose dataset no FILE line gives (two CICS files over one DSNAME share the
-FILE line's records), plus the problems. `screen_chain._stage_testdata`
+FILE line's records), plus the problems. Each file is read through the
+resolved path it was checked on (a path that cannot resolve is a problem),
+and its dataset label is kept to printable characters for the report. `screen_chain._stage_testdata`
 defines and stages them in the session's `VsamStore` as FIXED records; a
 `stage_records` error (two records with one key) is a problem of the line.
 The record path is resolved once, and that resolved path is both checked

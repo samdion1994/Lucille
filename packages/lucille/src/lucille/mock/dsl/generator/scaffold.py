@@ -50,6 +50,7 @@ from lucille.mock.dsl.generator.directives import _directive_for
 from lucille.mock.dsl.generator.keys import (
     _bundle_boundary_keys,
     _bundle_data_keys,
+    _bundle_statuses,
     _known_unmockable_keys,
     _mock_boundary_keys,
     _program_supplied_call_keys,
@@ -552,6 +553,7 @@ def _scaffold_with_bundle(
         _known_unmockable_keys(surface),
         _program_supplied_call_keys(source.program if source is not None else None),
         _bundle_data_keys(bundle),
+        _bundle_statuses(bundle),
     )
     fallback_entry = _first_paragraph(source.program) if source is not None else None
     registry = _build_shadow_tally_registry(bundle, mock_keys, fallback_entry)

@@ -186,3 +186,22 @@ def test_the_report_lists_the_files_served() -> None:
         False,
     )
     assert "  data  ACCTS: 2 records" in text
+
+
+def test_a_link_that_cannot_resolve_is_a_problem_not_a_crash(tmp_path: Path) -> None:
+    base = _folder(tmp_path, file="LOOP")
+    (base / "data" / "LOOP").symlink_to("LOOP")
+    served, problems = served_files(
+        "data", 3, base, {"ACCTS": "LOOP"}, set(), mainframe_signs=False
+    )
+    assert served == []
+    assert len(problems) == 1 and "LOOP" in problems[0]
+
+
+def test_the_dataset_label_is_one_plain_line(tmp_path: Path) -> None:
+    base = _folder(tmp_path, file="APP.ACCT.PS", dataset="FAKE\nPASS\x1b[2J")
+    served, problems = served_files(
+        "data", 3, base, {"ACCTS": "APP.ACCT.PS"}, set(), mainframe_signs=False
+    )
+    assert problems == []
+    assert [item.dataset for item in served] == ["FAKE?PASS?[2J"]

@@ -92,35 +92,66 @@ def test_a_covered_key_whose_fixture_has_records_says_they_are_unused(capsys):
     assert "boundary key mismatch" not in text
 
 
-def test_a_covered_status_only_fixture_with_a_failure_status_is_unused():
+def _status_bundle(fixtures: list[tuple[str, str, dict[str, str]]]) -> object:
     from types import SimpleNamespace
 
-    from lucille.mock.dsl.generator.keys import _bundle_data_keys
-
-    def fixture(key: str, direction: str, status: dict[str, str]) -> object:
-        return SimpleNamespace(
-            category="SQL",
-            key=key,
-            direction=direction,
-            layout=[],
-            sequence=[],
-            status=status,
-        )
-
-    bundle = SimpleNamespace(
+    return SimpleNamespace(
         scenarios=[
             SimpleNamespace(
                 fixtures=[
-                    fixture("FETCH C1 INTO :A", "STATUS_ONLY", {"SQLCODE": "100"}),
-                    fixture("FETCH C1 INTO :B", "STATUS_ONLY", {"SQLCODE": "0"}),
-                    fixture("READ X", "IN", {"FILE-STATUS": "00"}),
-                    fixture("READ Y", "IN", {"RESP": "DFHRESP(NORMAL)"}),
-                    fixture("READ Z", "IN", {"RESP": "NOTFND"}),
+                    SimpleNamespace(
+                        category="SQL",
+                        key=key,
+                        direction=direction,
+                        layout=[],
+                        sequence=[],
+                        status=status,
+                    )
+                    for key, direction, status in fixtures
                 ]
             )
         ]
     )
-    assert _bundle_data_keys(bundle) == {  # type: ignore[arg-type]
-        ("SQL", "FETCH C1 INTO :A"),
-        ("SQL", "READ Z"),
-    }
+
+
+def _status_warning(fixtures: list[tuple[str, str, dict[str, str]]], capsys) -> str:
+    from lucille.mock.dsl.generator.keys import _bundle_data_keys, _bundle_statuses
+
+    bundle = _status_bundle(fixtures)
+    _warn_on_key_mismatch(
+        {(MockCategory.SQL, "FETCH C1"): None},  # type: ignore[arg-type]
+        {("SQL", key) for key, _, _ in fixtures},
+        set(),
+        data_keys=_bundle_data_keys(bundle),  # type: ignore[arg-type]
+        statuses=_bundle_statuses(bundle),  # type: ignore[arg-type]
+    )
+    return capsys.readouterr().err
+
+
+def test_a_covered_status_only_fixture_with_a_failure_status_is_unused(capsys):
+    text = _status_warning(
+        [
+            ("FETCH C1", "STATUS_ONLY", {"SQLCODE": "0"}),
+            ("FETCH C1 INTO :A", "STATUS_ONLY", {"SQLCODE": "100"}),
+            ("FETCH C1 INTO :B", "STATUS_ONLY", {"SQLCODE": "+0"}),
+        ],
+        capsys,
+    )
+    assert "    SQL FETCH C1 INTO :A" in text
+    # Success under a MOCK that returns success: nothing is lost.
+    assert "FETCH C1 INTO :B" not in text
+    assert "boundary key mismatch" not in text
+
+
+def test_a_covered_success_under_a_failing_mock_is_unused(capsys):
+    text = _status_warning(
+        [
+            ("FETCH C1", "STATUS_ONLY", {"SQLCODE": "100"}),
+            ("FETCH C1 INTO :A", "STATUS_ONLY", {"SQLCODE": "0"}),
+            ("FETCH C1 INTO :B", "STATUS_ONLY", {"SQLCODE": "100"}),
+        ],
+        capsys,
+    )
+    assert "    SQL FETCH C1 INTO :A" in text
+    # The same status the covering MOCK returns: nothing is lost.
+    assert "FETCH C1 INTO :B" not in text
