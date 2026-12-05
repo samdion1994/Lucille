@@ -3,7 +3,7 @@ type: Module
 title: Workspace commands (cross-language)
 description: lucille.workspace -- the commands that compose COBOL with JCL, PL/I, HLASM and the definitions over a checkout: the question subcommands (`lu cobol analyze slice|brief|callers-of|where-from|find-statements|change-scope|dataset-users|jobs-running`), `lu ask`, `lu init`, `lu defs` and `lu jcl analyze programs`, built into lucille cobol's command line through its slots; and `lu floorplan build|describe`, an interactive map of a checkout drawn by floorplan's vendored viewer from a `lu scan` database, named by an agent through architecture.json and descriptions files.
 tags: [workspace, cross-language, ask, init, defs, questions, jcl, cli, layers, floorplan, map]
-timestamp: 2026-11-30T00:00:00Z
+timestamp: 2026-12-05T18:00:00Z
 ---
 
 # Workspace commands (cross-language)
@@ -339,8 +339,20 @@ programs, ready to upload to z/OS, from the scan database and the programs'
 record layouts.
 
 ```text
-lu testdata [--out DIR] [--rows N] [--seed N] [--db FILE] [--repo DIR] [--format text|json]
+lu testdata [--out DIR] [--rows N] [--seed N] [--db FILE] [--repo DIR] [--encoding ebcdic|ascii] [--format text|json]
 ```
+
+`--encoding ascii` (2026-12-05) builds with `Charset.ASCII` (`build.ASCII`):
+the records as a program compiled by GnuCOBOL reads them, for tests on this
+machine. The README then says so and has no upload section. Every run also
+writes `testdata.json` (`cli.MANIFEST`, `cli.manifest(rep)`): `version` 1,
+`encoding`, `code_page`, `rows`, `seed` and per file `file`, `dataset`,
+`records`, `record_length`, `key` (`[offset, length]` or null), `record`,
+`program`, with no path of the machine. `lu mock screens` reads it for a
+scenario's `TESTDATA` line (`lucille/mock/engine/screen_testdata.py`); the
+file is the only link between the two packages. Tests:
+`test_ascii_files_are_what_gnucobol_reads`,
+`test_the_manifest_of_an_upload_folder_says_ebcdic`.
 
 | Module | Role |
 |---|---|

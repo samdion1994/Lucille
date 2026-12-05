@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-12-05T16:30:00Z
+timestamp: 2026-12-05T18:00:00Z
 ---
 
 # Overview
@@ -2148,7 +2148,9 @@ before the first TURN: `SCREENS "<name>"` (first line), `PROGRAMS`,
 `TRANSACTION <t> RUNS <program>`, `FILE <name> FROM "<path>" RECORD <length>
 KEY <position> <length> [FIXED|LINES]` (position from 1; the key must fit the
 record; `ScreenFile.layout` is "" when neither is written),
-`START <transaction>`. A `TURN "<name>"` holds `TYPE "<text>" INTO <field>`,
+`TESTDATA "<folder>"` (once; `ScreenScript.testdata` is `(folder, line)`:
+the folder `lu testdata --encoding ascii` wrote, read by
+`engine/screen_testdata.py`), `START <transaction>`. A `TURN "<name>"` holds `TYPE "<text>" INTO <field>`,
 `PRESS ENTER|CLEAR|PA1-3|PF1-24` (default ENTER, stored as the `DFH...` AID
 name) and `EXPECT` lines: `MAP <map>`, `FIELD <field> [NOT] TO BE|CONTAIN
 "<text>"`, `SCREEN [NOT] TO BE|CONTAIN "<text>"`, `PROGRAMS <program>...`,

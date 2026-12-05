@@ -963,7 +963,9 @@ work together; use `lu mock run` for one program and one turn.
 The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
 `COPYBOOKS`, `MAPS` folders, `RESOURCES "<csd>"` or `TRANSACTION <t> RUNS
 <program>`, `FILE <name> FROM "<path>" RECORD <length> KEY <position>
-<length> [FIXED|LINES]`, `START <transaction>`), then `TURN "<name>"` blocks with
+<length> [FIXED|LINES]`, `TESTDATA "<folder>"` for the folder `lu testdata
+--encoding ascii` wrote (every CICS file whose CSD DSNAME is one of its
+datasets takes its records from it), `START <transaction>`), then `TURN "<name>"` blocks with
 `TYPE "<text>" INTO <field>`, `PRESS <key>` and `EXPECT MAP | FIELD <f> [NOT]
 TO BE|CONTAIN "<text>" | SCREEN ... | PROGRAMS ... | NEXT TRANSACTION <t> |
 NO NEXT TRANSACTION | ABEND <code> | NO ABEND`. Paths are relative to the file.

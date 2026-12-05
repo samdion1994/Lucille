@@ -3,7 +3,7 @@ type: Module
 title: CLI
 description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets, screens) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
-timestamp: 2026-12-05T15:00:00Z
+timestamp: 2026-12-05T18:00:00Z
 ---
 
 # Overview
@@ -2922,7 +2922,10 @@ format of the file is in `dsl.md`, the session in `runtime.md`, the COBOL in
 on stderr); `prepare_session` builds the `CicsSession` and reports what the
 setup lines name wrongly (a missing CSD or FILE, no transaction, no program
 for START, a PROGRAMS / COPYBOOKS / MAPS path that is not there, a FILE
-that reads both as lines and as blocks with neither LINES nor FIXED) before
+that reads both as lines and as blocks with neither LINES nor FIXED, a
+TESTDATA folder `engine/screen_testdata.served_files` cannot use: no
+`testdata.json`, written as EBCDIC, read with `--signs mainframe`, a file
+with no key, or no CICS file answered) before
 any compiler is looked for; then `ensure_toolchain`, a
 sandbox under the toolchain's `WORK_ROOT` (`--keep-sandbox` keeps it), a
 `ProgramBuilder` and `run_screens`. Copybook paths: the file's COPYBOOKS, then
@@ -2955,6 +2958,12 @@ file. Known limits (2026-12-05, CardDemo: 13 of 18 online programs build): a
 program with a CALL to a subprogram is refused (UNMOCKED_CALL), as is one
 whose paragraph names repeat across SECTIONs; LINK is not emulated; HANDLE
 labels are never taken (an ABEND under a HANDLE ABEND is a problem).
+
+`TESTDATA "<folder>"` (2026-12-05): `prepare_session(script, base, *,
+mainframe_signs, data)` passes the run's `--signs` and a list that takes one
+line per CICS file the folder answered; `run_screens(..., data=)` puts them
+in `ScreensResult.data` (`"data"` in the JSON, `  data  ...` lines before
+`problems:` in the text report).
 
 ## `lu mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
 

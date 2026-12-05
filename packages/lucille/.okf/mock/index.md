@@ -94,6 +94,16 @@ Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
 documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
 and [splicer.md](splicer.md).
 
+`engine/screen_testdata.py` (2026-12-05) is a scenario's `TESTDATA "<folder>"`
+line: `served_files(raw, line, base, file_to_dsname, declared, *,
+mainframe_signs)` reads the folder's `testdata.json` (what `lu testdata`
+writes; `lucille.mock` does not import `lucille.workspace`, the file is the
+contract: `version` 1, `encoding`, and per file `file`, `dataset`,
+`record_length`, `key` as `[offset, length]`) and returns a `ServedFile` per
+CICS file whose CSD DSNAME is a dataset (or flat file name) of the folder and
+that no FILE line names, plus the problems. `screen_chain._stage_testdata`
+defines and stages them in the session's `VsamStore` as FIXED records.
+
 `lu mock screens` (2026-12-05) runs compiled CICS programs as the tasks of one
 `CicsSession`, turn by turn: `dsl/screen_script.py` (the `.screens` file,
 [dsl.md](dsl.md)), `engine/screen_chain.py` and `engine/real_cics.py` (build

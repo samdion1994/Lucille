@@ -43,6 +43,8 @@ def _text_report(document: dict[str, Any], show_screens: bool) -> str:
     lines = [f'SCREENS "{document["name"]}"']
     for turn in document["turns"]:
         lines.extend(_turn_lines(turn, show_screens))
+    for note in document.get("data", []):
+        lines.append(f"  data  {note}")
     if document["problems"]:
         lines.append("problems:")
         lines.extend(f"  {problem}" for problem in document["problems"])
@@ -101,7 +103,10 @@ def _cmd_screens(args: argparse.Namespace) -> int:
     _apply_config_to_args(args)
 
     # What the file names is checked before any compiler is looked for.
-    session, problems = prepare_session(script, base)
+    data: list[str] = []
+    session, problems = prepare_session(
+        script, base, mainframe_signs=args.signs == "mainframe", data=data
+    )
     if problems:
         return _emit(args, ScreensResult(script, problems=problems).to_dict())
 
@@ -124,7 +129,7 @@ def _cmd_screens(args: argparse.Namespace) -> int:
             mainframe_signs=args.signs == "mainframe",
         )
         result = run_screens(
-            script, base, builder, timeout=args.timeout, session=session
+            script, base, builder, timeout=args.timeout, session=session, data=data
         )
     return _emit(args, result.to_dict())
 
@@ -143,7 +148,9 @@ def register_screens(
             "Runs one user session at a CICS terminal. The .screens file names "
             "where the programs, copybooks and BMS maps are, which program each "
             "transaction runs (a CSD file, or TRANSACTION <t> RUNS <program> "
-            "lines), the keyed files the programs read (FILE ... [FIXED|LINES]), and the transaction the "
+            "lines), the keyed files the programs read (FILE ... [FIXED|LINES], "
+            "or TESTDATA <folder> for the files `lu testdata --encoding ascii` "
+            "wrote), and the transaction the "
             'user starts with. Each TURN is one press of a key: TYPE "<text>" '
             "INTO <field> lines, PRESS <key> (ENTER when none), then EXPECT "
             "lines on the map, a field, the screen text, the programs that ran, "
