@@ -69,7 +69,7 @@ from ..models.statements.misc import (
     ReturnStatement,
 )
 from ..models.walk import all_paragraphs, own_statements
-from ._cics import cics_identifier_options
+from ._cics import cics_exit_kind, cics_identifier_options
 from ._loop_entry import (
     first_test,
     initial_value,
@@ -4058,11 +4058,12 @@ def _until_keys(procedure: CobolDivision, index: ProgramLayoutIndex) -> set[str]
 def _statements_end(
     statements: list[Any], until: set[str], index: ProgramLayoutIndex
 ) -> bool:
-    """Whether running `statements` may end the run or a loop: a STOP RUN or
-    GOBACK, or a MOVE/SET to an item a loop's UNTIL tests, anywhere in them
-    (a nested arm included -- merging is refused on "may")."""
+    """Whether running `statements` may end the run or a loop: a STOP RUN,
+    GOBACK or EXEC CICS RETURN / XCTL / ABEND, or a MOVE/SET to an item a
+    loop's UNTIL tests, anywhere in them (a nested arm included -- merging
+    is refused on "may")."""
     for statement in statements or []:
-        if isinstance(statement, GobackStatement):
+        if isinstance(statement, GobackStatement) or cics_exit_kind(statement):
             return True
         if isinstance(statement, StopStatement) and (
             str(getattr(statement, "stop_type", "") or "").upper() == "RUN"
@@ -4450,14 +4451,16 @@ def _same_value(a: str, b: str) -> bool:
 def _leaves_list(statement: Any) -> bool:
     """Whether *statement* always ends the statement list it sits in: a
     plain ``GO TO p``, ``GOBACK``, ``STOP RUN``, ``EXIT PARAGRAPH`` /
-    ``EXIT SECTION``. Nothing after it in the same list runs on that pass.
+    ``EXIT SECTION``, or an ``EXEC CICS RETURN`` / ``XCTL`` / ``ABEND``
+    (which leaves the program whenever it succeeds, and always does in a
+    test that mocks it). Nothing after it in the same list runs on that pass.
 
     ``GO TO ... DEPENDING ON`` falls through when the index is out of
     range, ``EXIT PROGRAM`` is a no-op in a main program, ``STOP literal``
     waits and continues: none of them count."""
     if isinstance(statement, GoStatement):
         return bool(statement.target_paragraphs) and not statement.depending_on_variable
-    if isinstance(statement, GobackStatement):
+    if isinstance(statement, GobackStatement) or cics_exit_kind(statement):
         return True
     if isinstance(statement, StopStatement):
         return str(getattr(statement, "stop_type", "") or "").upper() == "RUN"
