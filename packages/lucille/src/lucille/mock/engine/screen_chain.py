@@ -355,6 +355,7 @@ class TaskExecutor:
         executed = self.builder.toolchain.run_binary(
             built.binary, timeout_seconds=self.timeout, broker_handler=task
         )
+        task.ended()
         if executed.exit_code != 0:
             detail = (executed.stderr or "").strip().splitlines()[-1:] or [""]
             self.journal.problem(

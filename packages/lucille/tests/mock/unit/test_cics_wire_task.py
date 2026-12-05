@@ -397,6 +397,15 @@ def test_an_operand_too_long_for_the_wire_is_a_problem():
     )
 
 
+def test_a_commarea_never_taken_by_a_program_with_no_command_is_a_problem():
+    wire = Wire()
+    wire.session.commarea = "ALICE"
+    wire.send("TASK")
+    assert wire.journal.problems == []
+    wire.task.ended()
+    assert "started with a COMMAREA of 5 bytes" in wire.journal.problems[0]
+
+
 def test_a_commarea_the_program_cannot_receive_is_a_problem():
     wire = Wire()
     wire.session.commarea = "ALICE"

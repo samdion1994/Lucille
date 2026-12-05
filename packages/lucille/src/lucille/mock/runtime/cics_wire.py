@@ -186,6 +186,7 @@ class CicsTask:
         self._pushed_handlers: list[bool] = []
         #: The task started with a COMMAREA the program has not taken yet.
         self._commarea_waiting = False
+        self._commarea_waiting_length = 0
 
     # -- the wire ------------------------------------------------------------
 
@@ -215,17 +216,23 @@ class CicsTask:
 
     def _run(self, verb: str, request: BrokerRequest) -> BrokerResponse:
         command = self._command(verb, request.fields)
-        if self._commarea_waiting:
-            self._commarea_waiting = False
-            self.journal.problem(
-                f"{self.program} was started with a COMMAREA of "
-                f"{len(self.session.commarea)} bytes but declares no DFHCOMMAREA "
-                f"to receive it: it ran as if it had none"
-            )
+        self.ended()
         self._out, self._numbers = {}, {}
         resp = self._execute(command)
         self._finish(command, resp)
         return BrokerResponse(seq=request.seq, status=str(resp))
+
+    def ended(self) -> None:
+        """Report a COMMAREA the program never took. Called before each
+        command, and by the runner once the program has ended (a program
+        that issues no command at all would otherwise pass unnoticed)."""
+        if self._commarea_waiting:
+            self._commarea_waiting = False
+            self.journal.problem(
+                f"{self.program} was started with a COMMAREA of "
+                f"{self._commarea_waiting_length} bytes but declares no "
+                f"DFHCOMMAREA to receive it: it ran as if it had none"
+            )
 
     def _put(self, request: BrokerRequest) -> BrokerResponse:
         name = request.fields.get("N", "").upper()
@@ -360,6 +367,7 @@ class CicsTask:
             "EIBTASKN": len(self.journal.commands) + 1,
         }
         self._commarea_waiting = bool(commarea)
+        self._commarea_waiting_length = len(commarea)
 
     # -- commands ------------------------------------------------------------
 
