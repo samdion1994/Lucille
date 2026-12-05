@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-11-30T09:00:00Z
+timestamp: 2026-12-04T12:00:00Z
 ---
 
 # Overview
@@ -687,6 +687,32 @@ comment naming none (edited by hand, its MOCK deleted), one above the
 case's last PERFORM (a VERIFY above a PERFORM does not parse), in a PROVIDER-templated case or in a case `--case` / `--tag` left
 out stays a comment. Any category, not CICS alone: a generated batch case
 gets the counts of its conditional CALLs and reads the same way.
+
+**The COMMAREA an online program is started with (2026-12-04).** A case for
+an online program used to set EIBCALEN and nothing else, so every case
+behind `IF CDEMO-PGM-REENTER` took the first-time path. The bundle's
+scenario now carries the witness as a column of `entry_parameters` (the
+WORKING-STORAGE field the program copies DFHCOMMAREA into) and names the
+copy in `Scenario.entry_copies` (`fixture_bundle.py`; `[]` for an older
+bundle). `scaffold._entry_parameter_lines` writes the MOVEs, EIBCALEN
+first, then `_entry_copy_lines` writes
+`MOVE <record> TO DFHCOMMAREA(<start>:<length>)` ahead of the PERFORM; a
+copy whose names are not plain data names or whose numbers are not positive
+integers is not written. On CardDemo's 22 online programs that run, the
+reach checks `init` keeps went from 89 to 169
+(595 cases written before, 699 after). Tests:
+`tests/mock/unit/test_entry_copies.py`,
+`tests/mock/integration/test_commarea_reaches_branch.py`.
+
+**A loop-end count and several sites (2026-12-04).** In
+`_scaffold_with_bundle` a count taken from a loop's end (a browse's
+READNEXT: one row, then ENDFILE, 2 calls) gave way to a "not exact" comment
+only for the conditional-site and unreached-site reasons. A key called from
+several sites, some behind a branch (`_SEVERAL_SITES_REASON`: CardDemo
+COCRDLIC reads forward in two places and backward in two) kept the exact 2
+and the generated suite failed on arrival. That reason now demotes the
+count too, and `run --record-expectations` records the real one. Test:
+`tests/mock/unit/test_exact_counts.py`.
 
 **What an online program sends (2026-12-04, `dsl/generator/cics_sent.py`).**
 A mocked EXEC CICS command returns nothing a test can read, so a generated

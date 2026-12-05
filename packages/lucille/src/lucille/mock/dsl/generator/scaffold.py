@@ -29,6 +29,7 @@ from lucille.mock.dsl.generator.counts import (
     _CONDITIONAL_SITE_REASON,
     _EARLY_EXIT_READ_REASON,
     _NO_END_READ_REASON,
+    _SEVERAL_SITES_REASON,
     _UNREACHED_SITE_REASON,
     _USE_PROCEDURE_REASON,
     _after_possible_stop,
@@ -442,7 +443,37 @@ def _entry_parameter_lines(
     )
     if not moves:
         return []
-    return [f"*> what the caller of {parameters.key} passes (USING)", *moves]
+    return [
+        f"*> what the caller of {parameters.key} passes (USING)",
+        *moves,
+        *_entry_copy_lines(scenario),
+    ]
+
+
+_DATA_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+
+
+def _entry_copy_lines(scenario: Scenario) -> list[str]:
+    """The copies that carry the values above to where the program reads
+    them: an online program tests the WORKING-STORAGE record it fills from
+    DFHCOMMAREA, so the record's fields are set and the record is copied
+    into the COMMAREA the program is started with."""
+    lines: list[str] = []
+    for copy in scenario.entry_copies:
+        source, target = str(copy.get("from") or ""), str(copy.get("to") or "")
+        start, length = copy.get("start"), copy.get("length")
+        if (
+            not _DATA_NAME_RE.match(source)
+            or not _DATA_NAME_RE.match(target)
+            or type(start) is not int
+            or type(length) is not int
+            or start < 1
+            or length < 1
+        ):
+            continue
+        lines.append(f"*> {source} is what the program copies from {target}")
+        lines.append(f"MOVE {source} TO {target}({start}:{length})")
+    return lines
 
 
 _MOCK_CALL_LINE = re.compile(r'^\s*MOCK\s+CALL\s+("?)([^"\s]+)\1', re.IGNORECASE)
@@ -635,7 +666,15 @@ def _scaffold_with_bundle(
             existing = call_count_overrides.get(key_pair)
             if existing is None or (
                 existing.demote_reason is None
-                and reason in (_CONDITIONAL_SITE_REASON, _UNREACHED_SITE_REASON)
+                and reason
+                in (
+                    _CONDITIONAL_SITE_REASON,
+                    _UNREACHED_SITE_REASON,
+                    # Several sites, some behind a branch (COCRDLIC reads
+                    # forward in two places and backward in two): the
+                    # loop-end count is one site's loop, run once.
+                    _SEVERAL_SITES_REASON,
+                )
                 and source is not None
                 and any(
                     _site_under_branch(site, source.program)

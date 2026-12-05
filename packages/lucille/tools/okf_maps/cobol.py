@@ -327,6 +327,10 @@ OKF_MAP = [
         [".okf/cobol/generators/flowchart.md"],
     ),
     (
+        "src/lucille/cobol/generators/commarea.py",
+        [".okf/cobol/generators/fixtures.md"],
+    ),
+    (
         "src/lucille/cobol/generators/program_fixtures.py",
         [".okf/cobol/generators/fixtures.md"],
     ),

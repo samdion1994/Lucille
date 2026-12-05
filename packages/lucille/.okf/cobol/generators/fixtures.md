@@ -3,7 +3,7 @@ type: Module
 title: Program Fixtures
 description: The gen-fixtures program-scoped test-data stack in generators/ — ProgramLayoutIndex (data/program_layout.py), ProgramFixtureGenerator and the FixtureBundle shapes (program_fixtures.py, data/bundle.py), scenario-mode generation, self-verification (verification.py), path conditions, call_count/field_equals expectations, and ScenarioPlanner (scenarios.py).
 tags: [generators, fixtures, gen-fixtures, program-layout, scenarios, verification, expectations, bundle, lu mock]
-timestamp: 2026-11-24T00:00:00Z
+timestamp: 2026-12-04T00:00:00Z
 ---
 
 # Program Fixtures
@@ -367,6 +367,34 @@ parameters are planned; `verify_scenario` and `_single_row_seeds` read the
 row too. Off by default: no `entry_parameters` key, identical values.
 Layout registered under `layouts["ENTRY:<PROGRAM-ID>"]`. Tests:
 `tests/cobol/unit/generators/test_entry_parameters.py`.
+
+**The COMMAREA a program copies (2026-12-04, `generators/commarea.py`).** An
+online program rarely tests DFHCOMMAREA itself: it copies it into a
+WORKING-STORAGE record (`MOVE DFHCOMMAREA(1:EIBCALEN) TO CARDDEMO-COMMAREA`)
+and branches on that record. The record is fed (it is also the COMMAREA of
+the program's own RETURN / XCTL), so witnesses on its fields existed but
+reached no fixture, and a case named for a branch behind `IF
+CDEMO-PGM-REENTER` took the first-time path. `commarea_copies(ast, index)`
+finds the copies whose place is exact: a single target that is a whole
+non-LINKAGE record of known length, a start of `1` (or no reference
+modifier) or `LENGTH OF <record> + 1`, an extent that takes in the whole
+record (none, `LENGTH OF` the record, a number at least its length, or
+`EIBCALEN` from byte 1), fitting the declared DFHCOMMAREA. A record that
+any MOVE fills from an inexact place or from two places is left out, and
+so are records copied from overlapping bytes. `_attach_entry_parameters` then
+adds each pinned field of a copied record to the `entry_parameters` layout
+and row (`_commarea_carried`), lists the copies used in
+`Scenario.entry_copies` (`{"from", "to", "start", "length"}`, key absent
+when empty), and `_pass_commarea_length` makes the row's EIBCALEN cover
+them (added to the row when the scenario did not pin it). A scenario that
+pins EIBCALEN to 0 passes no COMMAREA and gets no copy. EIBCALEN is never
+negative (`clamp_length`): the solver answers `EIBCALEN <= 0` with -5000,
+which broke `OCCURS ... DEPENDING ON EIBCALEN` in the next case of a
+compiled suite (CardDemo COCRDLIC). `_value_for` clamps it in every
+fixture, so a CALL that is handed DFHEIBLK (COTRTLIC's DSNTIAC) cannot draw
+a negative one for its mock row either. The consumer sets the fields, then
+writes `MOVE <record> TO DFHCOMMAREA(<start>:<length>)`. Tests:
+`tests/cobol/unit/generators/test_commarea.py`.
 
 **CICS programs (2026-11-02).** With `entry_parameters=True` and a CICS
 boundary, `_add_cics_interface` calls `ProgramLayoutIndex.add_cics_interface()`

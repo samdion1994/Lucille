@@ -178,6 +178,14 @@ class Scenario:
     #: generator was asked for it (``entry_parameters=True``), so a bundle
     #: that never asked keeps its shape: the key is absent, not null.
     entry_parameters: BoundaryFixture | None = None
+    #: Records to copy into a USING item once `entry_parameters` is set, in
+    #: order: ``{"from": record, "to": "DFHCOMMAREA", "start": first byte
+    #: (1-based), "length": bytes}``. A CICS program copies DFHCOMMAREA into
+    #: a WORKING-STORAGE record and tests that record, so a witness on one of
+    #: its fields is a row value of `entry_parameters` (the field itself)
+    #: and reaches the program through this copy. The key is absent when
+    #: there is none (``generators.commarea``).
+    entry_copies: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -192,6 +200,8 @@ class Scenario:
             result["verification"] = self.verification
         if self.entry_parameters is not None:
             result["entry_parameters"] = self.entry_parameters.to_dict()
+        if self.entry_copies:
+            result["entry_copies"] = [dict(copy) for copy in self.entry_copies]
         return result
 
 

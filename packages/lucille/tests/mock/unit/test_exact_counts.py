@@ -431,3 +431,42 @@ def test_once_only_sites_and_the_read_loop_keep_their_counts_issue_290(
     assert 'VERIFY CALL "CALLC" WAS CALLED 1 TIMES' in cut
     assert "    VERIFY OPEN IN-FILE WAS CALLED 1 TIMES" in cut
     assert "    VERIFY READ IN-FILE WAS CALLED " in cut
+
+
+def test_a_loop_end_count_gives_way_to_several_sites_under_a_branch(tmp_path) -> None:
+    """CardDemo's COCRDLIC reads forward in two places: the browse loop and
+    a single read, each behind a branch. The count the loop's end gives
+    (one row, then ENDFILE: 2) holds for the loop's site alone, so
+    `generate` wrote `WAS CALLED 2 TIMES` and the suite failed on arrival
+    for every case that took the other branch."""
+    cbl = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. BRW.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-REC  PIC X(10).
+       01  WS-KEY  PIC X(4).
+       01  WS-RESP PIC S9(8) COMP.
+       01  WS-DIR  PIC X VALUE "F".
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           IF WS-DIR = "F"
+               PERFORM FWD-PARA
+           ELSE
+               PERFORM ONE-PARA
+           END-IF
+           EXEC CICS RETURN END-EXEC.
+       FWD-PARA.
+           PERFORM UNTIL WS-RESP NOT = 0
+               EXEC CICS READNEXT FILE('CARDS') INTO(WS-REC)
+                   RIDFLD(WS-KEY) RESP(WS-RESP)
+               END-EXEC
+           END-PERFORM.
+       ONE-PARA.
+           EXEC CICS READNEXT FILE('CARDS') INTO(WS-REC)
+               RIDFLD(WS-KEY) RESP(WS-RESP)
+           END-EXEC.
+"""
+    cut = _generate_2(tmp_path, cbl)
+    assert 'RESP ( WS-RESP )" WAS CALLED 2 TIMES' not in cut
+    assert '*> VERIFY CICS "READNEXT FILE ( CARDS )' in cut

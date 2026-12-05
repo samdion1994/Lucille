@@ -44,6 +44,7 @@ from ..layout.values import ValueFactory
 from ..models.program import CobolProgram
 from ..models.statements.call import CallStatement
 from ..models.statements.control import PerformStatement
+from .commarea import EIBCALEN, CommareaCopy, clamp_length, commarea_copies
 from .data.bundle import (
     BoundaryFixture,
     CoverageSummary,
@@ -897,6 +898,25 @@ class ProgramFixtureGenerator:
         property of the sequence rather than of a single record (see
         `PlannedScenario.row_witnesses`).
         """
+        value = ProgramFixtureGenerator._pinned_or_generated(
+            spec, factory, row, override, default, alias
+        )
+        # A COMMAREA length is never negative, whoever sets it: a random
+        # value in a CALL that is handed the EIB breaks the program's
+        # `OCCURS ... DEPENDING ON EIBCALEN` just as a witness does.
+        if spec.qualified_name.upper() == EIBCALEN:
+            return clamp_length(value)
+        return value
+
+    @staticmethod
+    def _pinned_or_generated(
+        spec: FieldSpec,
+        factory: ValueFactory,
+        row: int,
+        override: PlannedScenario | None,
+        default: str | None,
+        alias: str | None,
+    ) -> str:
         # Drawn even when a pin replaces it, so a pin never shifts the
         # values of the fields after it: an unpinned field reads the same
         # in every scenario as in the happy path.
@@ -1406,32 +1426,39 @@ class ProgramFixtureGenerator:
             if not self._fields_for_name(name, index)
         ]
         pinned = override.witnesses if override is not None else {}
-        fields = [
+        carried, copies = self._commarea_carried(ast, index, pinned)
+        using = [
             spec
             for spec in self._fields_for_names(names, index)
-            # An EIB field is set only when a scenario's branch needs it.
-            if spec.path[0].upper() != "DFHEIBLK" or spec.qualified_name in pinned
+            # An EIB field is set only when a scenario's branch needs it, or
+            # the COMMAREA it describes is filled.
+            if spec.path[0].upper() != "DFHEIBLK"
+            or spec.qualified_name in pinned
+            or (copies and spec.qualified_name.upper() == EIBCALEN)
         ]
+        columns = self._unique_columns(using + carried) if carried else using
+        fields = columns[: len(using)]
         ref = BoundaryRef(
             category="ENTRY",
             key=program,
             paragraph=scenario.entry,
             line=procedure.location.line if procedure is not None else None,
         )
-        if fields:
+        if columns:
             rng = random.Random(_sub_seed(bundle_seed, "ENTRY", program))
             factory = ValueFactory(rng, self.options)
+            row = {
+                spec.column: self._value_for(spec, factory, 0, override)
+                for spec in columns
+            }
+            _pass_commarea_length(columns, row, copies, EIBCALEN in pinned)
             scenario.entry_parameters = BoundaryFixture(
                 ref=ref,
                 direction="BIDIRECTIONAL",
-                layout=fields,
-                sequence=[
-                    {
-                        spec.column: self._value_for(spec, factory, 0, override)
-                        for spec in fields
-                    }
-                ],
+                layout=columns,
+                sequence=[row],
             )
+            scenario.entry_copies = [copy.to_dict() for copy in copies]
             layouts.setdefault(f"ENTRY:{program}", fields)
         written = self._written_linkage_names(ctx)
         for name, record in self._names_written_through_overlays(index, names, written):
@@ -1452,6 +1479,30 @@ class ProgramFixtureGenerator:
             for spec in self._unique_columns(outputs)
         )
         return unresolved
+
+    @staticmethod
+    def _commarea_carried(
+        ast: CobolProgram, index: ProgramLayoutIndex, pinned: dict[str, str]
+    ) -> tuple[list[FieldSpec], list[CommareaCopy]]:
+        """The pinned fields of records the program fills from DFHCOMMAREA,
+        and the copies that carry them there (``generators.commarea``).
+        None when the scenario passes no COMMAREA (EIBCALEN pinned to 0):
+        the program then never reads it."""
+        length = pinned.get(EIBCALEN)
+        if not pinned or (length is not None and clamp_length(length) == "0"):
+            return [], []
+        by_record = {copy.record: copy for copy in commarea_copies(ast, index)}
+        carried: list[FieldSpec] = []
+        used: set[str] = set()
+        for name in pinned if by_record else ():
+            resolved = index.resolve(name)
+            if resolved is None:
+                continue
+            record = resolved.record.name.upper()
+            if record in by_record:
+                carried.append(resolved.spec)
+                used.add(record)
+        return carried, [c for c in by_record.values() if c.record in used]
 
     @staticmethod
     def _written_linkage_names(ctx: ProgramContext) -> dict[str, set[str | None]]:
@@ -1614,6 +1665,25 @@ class ProgramFixtureGenerator:
 
 
 __all__ = ["ProgramFixtureGenerator"]
+
+
+def _pass_commarea_length(
+    columns: list[FieldSpec],
+    row: dict[str, str],
+    copies: list[CommareaCopy],
+    pinned: bool,
+) -> None:
+    """Make the row's EIBCALEN a length CICS can pass: never negative, and
+    long enough for every record of *copies*. A value the scenario did not
+    pin becomes exactly that length."""
+    needed = max((copy.end for copy in copies), default=0)
+    for spec in columns:
+        if spec.qualified_name.upper() != EIBCALEN:
+            continue
+        value = clamp_length(row[spec.column])
+        if copies and (not pinned or not value.isdigit() or int(value) < needed):
+            value = str(needed)
+        row[spec.column] = value
 
 
 def _call_direction(call_args: Any) -> str:
