@@ -228,6 +228,7 @@ def test_ascii_files_are_what_gnucobol_reads(
     assert "what a test reads as `APP.ACCT.KSDS`" in page
     manifest = json.loads((out / cli_module.MANIFEST).read_text("utf-8"))
     assert manifest["encoding"] == "ascii" and manifest["version"] == 1
+    assert manifest["code_page"] is None
     assert manifest["files"][0] == {
         "file": "APP.ACCT.PS",
         "dataset": "APP.ACCT.KSDS",
@@ -249,6 +250,22 @@ def test_the_manifest_of_an_upload_folder_says_ebcdic(
     # No path of this machine: the folder can be moved or committed.
     assert str(tmp_path) not in json.dumps(manifest)
     assert [f["file"] for f in manifest["files"]] == ["APP.ACCT.PS", "APP.TRAN.DAILY"]
+
+
+def test_a_run_that_stops_leaves_no_manifest(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    assert _run(repo, out, "--rows", "5", "--encoding", "ascii") == 0
+    assert (out / cli_module.MANIFEST).is_file()
+
+    def refuse(self: Path, data: bytes) -> int:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", refuse)
+    assert _run(repo, out, "--rows", "5") == 2
+    # The old manifest would vouch for files this run did not finish.
+    assert not (out / cli_module.MANIFEST).exists()
 
 
 def test_same_seed_same_files(repo: Path, tmp_path: Path) -> None:

@@ -83,6 +83,34 @@ def test_a_file_line_keeps_its_own_data(tmp_path: Path) -> None:
     assert store.read_key("APP.ACCT.KSDS", b"000009").record is not None
 
 
+def test_a_file_line_keeps_its_dataset_for_every_cics_file_over_it(
+    tmp_path: Path,
+) -> None:
+    base = _folder(tmp_path)
+    (base / "app.csd").write_text(
+        CSD + "DEFINE FILE(ACCTALT) GROUP(APP)\n       DSNAME(APP.ACCT.KSDS)\n"
+    )
+    (base / "mine.dat").write_bytes(b"000009Z..........")
+    text = SCENARIO.replace(
+        "START", 'FILE ACCTS FROM "mine.dat" RECORD 17 KEY 1 6 FIXED\nSTART'
+    )
+    session, problems = build_session(parse_screens(text), base)
+    assert len(problems) == 1 and "gives the session no data" in problems[0]
+    store = session.vsam_store
+    assert store is not None
+    store.open("APP.ACCT.KSDS", "INPUT")
+    assert store.read_key("APP.ACCT.KSDS", b"000009").record is not None
+    assert store.read_key("APP.ACCT.KSDS", b"000001").record is None
+
+
+def test_two_records_with_one_key_are_a_problem_not_a_crash(tmp_path: Path) -> None:
+    base = _folder(tmp_path)
+    (base / "data" / "APP.ACCT.PS").write_bytes(ACCOUNTS[:17] * 2)
+    problems = _problems(base)
+    assert len(problems) == 1
+    assert problems[0].startswith("line 3: TESTDATA 'data': ACCTS: ")
+
+
 def test_the_flat_file_name_is_found_too(tmp_path: Path) -> None:
     base = _folder(tmp_path)
     served, problems = served_files(

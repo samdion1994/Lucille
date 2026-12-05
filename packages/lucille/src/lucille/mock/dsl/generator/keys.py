@@ -247,6 +247,19 @@ def _bundle_boundary_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
     return keys
 
 
+def _bundle_data_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
+    """The (category, key) pairs of the fixtures that carry records for the
+    program to read (a layout and at least one row), not only a status.
+    A shorter MOCK key answers such a site, but the MOCK is written from
+    its own key's fixture, so these records would not reach it (#110)."""
+    return {
+        (fixture.category, fixture.key)
+        for scenario in bundle.scenarios
+        for fixture in scenario.fixtures
+        if fixture.direction != "STATUS_ONLY" and fixture.layout and fixture.sequence
+    }
+
+
 def _known_unmockable_keys(surface: MockSurface) -> set[tuple[str, str]]:
     """(category, key) pairs whose only sites are nested inside a clause
     body with no span -- the shape lu mock already reports as "not
@@ -351,6 +364,7 @@ def _warn_on_key_mismatch(
     bundle_keys: set[tuple[str, str]],
     unmockable_keys: set[tuple[str, str]],
     program_supplied_keys: set[tuple[str, str]] | None = None,
+    data_keys: set[tuple[str, str]] | None = None,
 ) -> None:
     """Loud, never-silent warning when the two independent boundary walks
     (lucille mock's own `mock_surface.analyze()` and lucille cobol's bundle)
@@ -374,11 +388,23 @@ def _warn_on_key_mismatch(
     }
     # A key lu mock already lists as "not mockable" is an expected gap,
     # not a disagreement between the two walks.
-    only_in_bundle = {
-        pair
-        for pair in bundle_keys - mock_set - unmockable_keys
-        if not _covered_by_shorter_key(pair, mock_set)
-    }
+    # A key a shorter MOCK key answers is no mismatch, unless its fixture
+    # carries records: the MOCK is written from its own key's fixture, so
+    # those records are not used, and that is said (`data_keys`).
+    unanswered = bundle_keys - mock_set - unmockable_keys
+    covered = {pair for pair in unanswered if _covered_by_shorter_key(pair, mock_set)}
+    unused_data = covered & (data_keys or set())
+    only_in_bundle = unanswered - covered
+    if unused_data:
+        print(
+            "lu mock generate --with-data: WARNING: these fixtures carry "
+            "records that are not used: a MOCK written for a shorter form "
+            "of the same command answers the statement, with that form's "
+            "own data:",
+            file=sys.stderr,
+        )
+        for category, key in sorted(unused_data):
+            print(f"    {category} {key}", file=sys.stderr)
     if not only_in_mock and not only_in_bundle:
         return
     print(

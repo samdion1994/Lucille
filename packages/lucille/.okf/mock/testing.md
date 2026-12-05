@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-12-05T18:00:00Z
+timestamp: 2026-12-05T21:45:00Z
 ---
 # Overview
 
@@ -615,7 +615,8 @@ generated suite: 10 cases pass.
 program with a short and a long form of one CICS command prints no "boundary
 key mismatch" warning; a longer bundle key a MOCK key prefixes is matched; a
 key nothing answers (`FETCH C10` against `FETCH C1`, another command, a CALL)
-still warns.
+still warns; a covered key whose fixture carries records gets the "records
+that are not used" warning.
 
 ## Screens on `lu testdata` files
 
@@ -623,8 +624,9 @@ still warns.
 `testdata.json`, a CSD and `build_session`: the file the CSD names is staged
 and found by key, a FILE line keeps its own data, and each thing that makes
 the folder a problem (EBCDIC, another version, no key, a file outside the
-folder, bytes that are not whole records, `--signs mainframe`, nothing
-served). `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+folder, bytes that are not whole records, two records with one key,
+`--signs mainframe`, nothing served), and a FILE line keeping its dataset
+for a second CICS file over the same DSNAME. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values

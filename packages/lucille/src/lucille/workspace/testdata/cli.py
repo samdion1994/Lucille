@@ -144,7 +144,11 @@ def report(
         "readme": str(out / "README.md"),
         "rows": args.rows,
         "seed": args.seed,
-        "code_page": build_module.CODE_PAGE,
+        "code_page": (
+            build_module.CODE_PAGE
+            if getattr(args, "encoding", EBCDIC) == EBCDIC
+            else None
+        ),
         "encoding": getattr(args, "encoding", EBCDIC),
         "files": [_entry(t) for t in result.tables],
         "linked": [
@@ -321,6 +325,10 @@ def _blocked(out: Path) -> bool:
 
 
 def write(out: Path, result: build_module.Result, rep: dict[str, Any]) -> None:
+    """The files, then ``testdata.json`` last: the old one goes first, so a
+    run that stops part way leaves no manifest that vouches for files it
+    did not finish (``lu mock screens`` trusts what the manifest says)."""
+    (out / MANIFEST).unlink(missing_ok=True)
     (out / "readable").mkdir(parents=True, exist_ok=True)
     for table in result.tables:
         name = file_name(table.layout)
@@ -336,7 +344,8 @@ def write(out: Path, result: build_module.Result, rep: dict[str, Any]) -> None:
 
 def manifest(rep: dict[str, Any]) -> dict[str, Any]:
     """What ``testdata.json`` holds: the folder's facts with no path of
-    this machine, so the folder can be moved or committed."""
+    this machine, so the folder can be moved or committed. ``code_page`` is
+    ``IBM-037`` for EBCDIC files and null for ASCII ones."""
     keys = ("file", "dataset", "records", "record_length", "key", "record", "program")
     return {
         "version": 1,

@@ -191,11 +191,12 @@ def _stage_testdata(
         key = VsamKeySpec("PRIMARY", item.key_offset, item.key_length)
         try:
             records = _records(item.path.read_bytes(), item.record_length, "FIXED")
+            store.define_file(VsamFileSpec(target, item.record_length, key))
+            # Raises on two records with one key: a folder edited by hand.
+            store.stage_records(target, records)
         except (OSError, ValueError) as exc:
             problems.append(f"line {line}: TESTDATA {raw!r}: {item.cics_file}: {exc}")
             continue
-        store.define_file(VsamFileSpec(target, item.record_length, key))
-        store.stage_records(target, records)
         notes.append(item.note(len(records)))
     return notes, problems
 

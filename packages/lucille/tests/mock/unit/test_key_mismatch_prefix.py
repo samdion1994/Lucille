@@ -74,3 +74,19 @@ def test_a_key_nothing_answers_still_warns(capsys):
         text = _warning({pair}, capsys)
         assert "boundary key mismatch" in text
         assert f"    {pair[0]} {pair[1]}" in text
+
+
+def test_a_covered_key_whose_fixture_has_records_says_they_are_unused(capsys):
+    mock_keys = {(MockCategory.CICS, "READ FILE ( A )"): None}
+    longer = ("CICS", "READ FILE ( A ) UPDATE")
+    _warn_on_key_mismatch(
+        mock_keys,  # type: ignore[arg-type]
+        {("CICS", "READ FILE ( A )"), longer},
+        set(),
+        data_keys={longer},
+    )
+    text = capsys.readouterr().err
+    assert "carry records that are not used" in text
+    assert "    CICS READ FILE ( A ) UPDATE" in text
+    # Not a mismatch: the shorter MOCK does answer the statement.
+    assert "boundary key mismatch" not in text

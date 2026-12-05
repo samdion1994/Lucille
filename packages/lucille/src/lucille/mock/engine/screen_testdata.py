@@ -129,9 +129,12 @@ def served_files(
     entries = _entries(document)
     served: list[ServedFile] = []
     problems: list[str] = []
+    # A FILE line keeps its dataset, whichever CICS file names it: two CICS
+    # files over one DSNAME share the records the line gave.
+    kept = {file_to_dsname.get(name, name).upper() for name in declared}
     for cics_file, dsname in sorted(file_to_dsname.items()):
         entry = entries.get(dsname.upper())
-        if entry is None or cics_file in declared:
+        if entry is None or dsname.upper() in kept:
             continue
         result = _served(cics_file, folder, entry)
         if isinstance(result, str):

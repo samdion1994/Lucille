@@ -3,7 +3,7 @@ type: Module
 title: Workspace commands (cross-language)
 description: lucille.workspace -- the commands that compose COBOL with JCL, PL/I, HLASM and the definitions over a checkout: the question subcommands (`lu cobol analyze slice|brief|callers-of|where-from|find-statements|change-scope|dataset-users|jobs-running`), `lu ask`, `lu init`, `lu defs` and `lu jcl analyze programs`, built into lucille cobol's command line through its slots; and `lu floorplan build|describe`, an interactive map of a checkout drawn by floorplan's vendored viewer from a `lu scan` database, named by an agent through architecture.json and descriptions files.
 tags: [workspace, cross-language, ask, init, defs, questions, jcl, cli, layers, floorplan, map]
-timestamp: 2026-12-05T18:00:00Z
+timestamp: 2026-12-05T21:45:00Z
 ---
 
 # Workspace commands (cross-language)
@@ -348,11 +348,14 @@ machine. The README then says so and has no upload section. Every run also
 writes `testdata.json` (`cli.MANIFEST`, `cli.manifest(rep)`): `version` 1,
 `encoding`, `code_page`, `rows`, `seed` and per file `file`, `dataset`,
 `records`, `record_length`, `key` (`[offset, length]` or null), `record`,
-`program`, with no path of the machine. `lu mock screens` reads it for a
+`program`, with no path of the machine; `code_page` is `IBM-037` for EBCDIC
+and null for ASCII. `write` removes the old manifest first and writes the new
+one last, so a run that stops leaves none. `lu mock screens` reads it for a
 scenario's `TESTDATA` line (`lucille/mock/engine/screen_testdata.py`); the
 file is the only link between the two packages. Tests:
 `test_ascii_files_are_what_gnucobol_reads`,
-`test_the_manifest_of_an_upload_folder_says_ebcdic`.
+`test_the_manifest_of_an_upload_folder_says_ebcdic`,
+`test_a_run_that_stops_leaves_no_manifest`.
 
 | Module | Role |
 |---|---|
