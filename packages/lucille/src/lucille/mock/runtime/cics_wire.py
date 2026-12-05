@@ -107,6 +107,8 @@ class CicsJournal:
     commands: list[tuple[str, int, str, int]] = field(default_factory=list)
     """(program, source line, command, RESP) per command, in order."""
     problems: list[str] = field(default_factory=list)
+    uncommitted: int = 0
+    """Changes to a file or a queue since the last SYNCPOINT or RETURN."""
 
     def problem(self, text: str) -> None:
         if text not in self.problems:
@@ -180,6 +182,8 @@ class CicsTask:
         #: A HANDLE ABEND LABEL / PROGRAM is in effect: an ABEND would go
         #: to it, which is not emulated.
         self._abend_handler = False
+        #: What PUSH HANDLE set aside, for POP HANDLE to bring back.
+        self._pushed_handlers: list[bool] = []
         #: The task started with a COMMAREA the program has not taken yet.
         self._commarea_waiting = False
 
@@ -238,7 +242,15 @@ class CicsTask:
                 piece = bytes.fromhex(request.fields.get("X", ""))
             except ValueError:
                 piece = b""
-            self._pending_bytes.setdefault(name, bytearray()).extend(piece)
+            held = self._pending_bytes.setdefault(name, bytearray())
+            if len(held) + len(piece) > MAX_OPERAND:
+                # Never more than the wire's own limit, whatever is sent.
+                self.journal.problem(
+                    f"{self.program}: more than {MAX_OPERAND:,} bytes were sent "
+                    f"for the {name} operand of a command; the rest was dropped"
+                )
+            else:
+                held.extend(piece)
         return BrokerResponse(seq=request.seq, status="0")
 
     def _get(self, request: BrokerRequest) -> BrokerResponse:
@@ -287,6 +299,12 @@ class CicsTask:
 
     def _finish(self, command: _Command, resp: int) -> None:
         self.journal.commands.append((self.program, command.line, command.verb, resp))
+        if resp == RESP_NORMAL:
+            if command.verb in ("SYNCPOINT", "RETURN"):
+                self.journal.uncommitted = 0
+            elif command.verb in _CHANGING_COMMANDS and not command.has("CONTAINER"):
+                # A container is not recoverable: a rollback keeps it.
+                self.journal.uncommitted += 1
         if resp != RESP_NORMAL and not command.handled:
             self.journal.problem(
                 f"{self.program} line {command.line}: {command.verb} ended with "
@@ -294,6 +312,18 @@ class CicsTask:
                 f"CICS the task would abend there or take a HANDLE CONDITION "
                 f"label, which is not emulated"
             )
+
+    def _handlers(self, command: _Command) -> None:
+        """Whether an ABEND would go to a handler, through HANDLE ABEND and
+        the PUSH HANDLE / POP HANDLE that set it aside and bring it back."""
+        verb = command.verb
+        if verb == "HANDLE" and command.has("ABEND"):
+            self._abend_handler = command.has("LABEL") or command.has("PROGRAM")
+        elif verb == "PUSH":
+            self._pushed_handlers.append(self._abend_handler)
+            self._abend_handler = False
+        elif verb == "POP" and self._pushed_handlers:
+            self._abend_handler = self._pushed_handlers.pop()
 
     def _not_emulated(self, command: _Command, what: str) -> int:
         self.journal.problem(
@@ -327,8 +357,7 @@ class CicsTask:
     def _execute(self, command: _Command) -> int:
         verb = command.verb
         if verb in _ACCEPTED:
-            if verb == "HANDLE" and command.has("ABEND"):
-                self._abend_handler = command.has("LABEL") or command.has("PROGRAM")
+            self._handlers(command)
             return RESP_NORMAL
         if verb == "LINK":
             # The linked program would have to share the caller's COMMAREA
@@ -411,7 +440,7 @@ class CicsTask:
         if verb == "SYNCPOINT":
             if command.has("ROLLBACK"):
                 args["ROLLBACK"] = "1"
-                if self._changed_something():
+                if self.journal.uncommitted:
                     return self._not_emulated(
                         command,
                         "SYNCPOINT ROLLBACK after a file or queue was changed "
@@ -436,12 +465,6 @@ class CicsTask:
                     args[option] = command.name(option)
         resp, _ = self.session.execute_command(verb, args)
         return resp
-
-    def _changed_something(self) -> bool:
-        return any(
-            verb in _CHANGING_COMMANDS and resp == RESP_NORMAL
-            for _program, _line, verb, resp in self.journal.commands
-        )
 
     def _system(self, command: _Command) -> int:
         args: dict[str, str] = {}

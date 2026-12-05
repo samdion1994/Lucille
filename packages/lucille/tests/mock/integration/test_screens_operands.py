@@ -91,3 +91,39 @@ def test_an_abend_under_a_handler_fails_the_scenario(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert "ok    line 10: abend BOOM" in out
     assert "ABEND with a HANDLE ABEND in effect" in out
+
+
+@requires_docker
+def test_a_short_length_of_a_large_buffer_is_all_that_travels(tmp_path: Path, capsys):
+    program = KEYED.replace(
+        "       01  WS-SEP ",
+        "       01  WS-BIG                  PIC X(40000) VALUE 'ABC'.\n"
+        "       01  WS-SEP ",
+    ).replace(
+        "           EXEC CICS RETURN END-EXEC.",
+        "           EXEC CICS WRITEQ TS QUEUE('NOTES') FROM(WS-BIG)\n"
+        "               LENGTH(10) END-EXEC\n"
+        "           EXEC CICS RETURN END-EXEC.",
+    )
+
+    assert main(["screens", str(_write(tmp_path, program))]) == 0
+
+    assert "1 turn, 1 passed, 0 failed" in capsys.readouterr().out
+
+
+@requires_docker
+def test_a_whole_buffer_past_the_limit_still_fails(tmp_path: Path, capsys):
+    program = KEYED.replace(
+        "       01  WS-SEP ",
+        "       01  WS-BIG                  PIC X(40000) VALUE 'ABC'.\n"
+        "       01  WS-SEP ",
+    ).replace(
+        "           EXEC CICS RETURN END-EXEC.",
+        "           EXEC CICS WRITEQ TS QUEUE('NOTES') FROM(WS-BIG)\n"
+        "               NOHANDLE END-EXEC\n"
+        "           EXEC CICS RETURN END-EXEC.",
+    )
+
+    assert main(["screens", str(_write(tmp_path, program))]) == 1
+
+    assert "longer than 32,767 bytes" in capsys.readouterr().out

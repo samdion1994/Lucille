@@ -2045,7 +2045,9 @@ as bytes, so a numeric key keeps its leading zeros; an operand is a number
 only when the whole of it is a numeric literal (`1-RECORD` is a data name);
 the operands of HANDLE / IGNORE / PUSH / POP are paragraph labels and only
 their names travel (`HEX-OF` a paragraph crashed cobc); UT-CICS-PUT tells the
-session when an operand is over 32,767 bytes before sending it cut. A SEND MAP / RECEIVE MAP
+session when an operand is over 32,767 bytes before sending it cut; a FROM
+sends at most its FLENGTH / LENGTH and a COMMAREA at most its LENGTH
+(`_area_length`). A SEND MAP / RECEIVE MAP
 with a literal MAP and no FROM / INTO gets the implied `<map>O` / `<map>I`
 area when the program declares it. `support_paragraphs(eib, commarea)` adds
 UT-CICS-EXEC, -PUT, -PUT-PIECE, -PUTN, -GET, -GET-PIECE, -GETN and

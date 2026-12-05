@@ -251,14 +251,39 @@ def _move_literal(text: str, target: str) -> list[str]:
     return [*lines, f"    INTO {target}", "END-STRING"]
 
 
-def _put_lines(operand: CicsOperand, number: bool) -> list[str]:
+#: The option that says how much of a data area a command takes.
+_AREA_LENGTH = {"FROM": ("FLENGTH", "LENGTH"), "COMMAREA": ("LENGTH",)}
+
+
+def _area_length(operand: CicsOperand, operands: Sequence[CicsOperand]) -> str:
+    """What the command gives as the length of `operand`'s area, or ""."""
+    for option in _AREA_LENGTH.get(operand.option, ()):
+        for other in operands:
+            if other.option == option and other.text:
+                return other.text
+    return ""
+
+
+def _put_lines(operand: CicsOperand, number: bool, length: str = "") -> list[str]:
     text = operand.text or ""
     name = f'MOVE "{operand.option}" TO UT-CICS-NAME'
     if number:
         return [name, f"MOVE {text} TO UT-CICS-NUMV", "PERFORM UT-CICS-PUTN"]
+    # The command's own length, when shorter than the item, is all that
+    # travels: a 10-byte FLENGTH of a large buffer is 10 bytes.
+    shorter = (
+        [
+            f"IF {length} >= 0 AND {length} < UT-CICS-LEN",
+            f"    MOVE {length} TO UT-CICS-LEN",
+            "END-IF",
+        ]
+        if length
+        else []
+    )
     return [
         name,
         f"MOVE LENGTH OF {text} TO UT-CICS-LEN",
+        *shorter,
         f"MOVE FUNCTION HEX-OF({text}) TO UT-CICS-HEX",
         "PERFORM UT-CICS-PUT",
     ]
@@ -318,7 +343,13 @@ def real_cics_site_lines(
         is_length_of = bool(_LENGTH_OF_RE.match(operand.text or ""))
         if operand.kind == "number" and not is_length_of:
             continue  # a numeric literal travels with the command
-        lines.extend(_put_lines(operand, _is_number(operand, numeric)))
+        lines.extend(
+            _put_lines(
+                operand,
+                _is_number(operand, numeric),
+                _area_length(operand, operands),
+            )
+        )
     lines.extend(
         _move_literal(_command_text(verb, line, operands, handled), "UT-CICS-CMD")
     )

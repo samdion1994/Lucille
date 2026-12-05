@@ -1102,10 +1102,13 @@ the linked program would have to share the caller's COMMAREA and end the
 caller's task on an abend), a map area with no layout, a file command on a
 file the scenario does not give (no store, or FILENOTFOUND), a failed command
 with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
-effect, a SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE /
-WRITEQ / DELETEQ (the store keeps the change), a task started with a
+effect (PUSH HANDLE sets the handler aside, POP HANDLE brings it back), a
+SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE / WRITEQ /
+DELETEQ that no SYNCPOINT or RETURN has committed (`CicsJournal.uncommitted`;
+the store keeps the change; containers do not count), a task started with a
 COMMAREA the program never asks for (it declares no DFHCOMMAREA), and an
-operand over 32,767 bytes (`PUT ... L=1` from the spliced program). A
+operand over 32,767 bytes (`PUT ... L=1` from the spliced program, or more
+pieces than that for one operand, which `_put` drops). A
 scenario with a problem fails. FORMATTIME reads ABSTIME, DATESEP and TIMESEP
 (a separator held in a data item arrives as bytes) and writes the rest.
 

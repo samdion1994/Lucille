@@ -293,12 +293,51 @@ def test_a_rollback_that_would_undo_a_change_is_a_problem(bank: Wire):
     bank.put("RIDFLD", b"CAROL   ")
     bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
     assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT") == 0
     assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
     assert (
         "SYNCPOINT ROLLBACK after a file or queue was changed"
         in (bank.journal.problems[0])
     )
+
+
+def test_a_rollback_after_a_syncpoint_has_nothing_to_undo(bank: Wire):
+    bank.put("RIDFLD", b"CAROL   ")
+    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
+    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT") == 0
+    assert bank.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert bank.journal.problems == []
+
+
+def test_a_rollback_keeps_a_container_as_cics_does(bank: Wire):
+    bank.put("FROM", b"hello")
+    assert bank.command("PUT", CONTAINER="BOX", HANDLED="1") == 0
+    assert bank.command("DELETE", CONTAINER="BOX", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert bank.journal.problems == []
+
+
+def test_a_popped_abend_handler_is_in_effect_again(bank: Wire):
+    assert bank.command("HANDLE", ABEND="1", LABEL="1") == 0
+    assert bank.command("PUSH", HANDLE="1") == 0
+    assert bank.command("HANDLE", ABEND="1", CANCEL="1") == 0
+    assert bank.command("POP", HANDLE="1") == 0
+    bank.command("ABEND", ABCODE="ABCD")
+    assert "ABEND with a HANDLE ABEND in effect" in bank.journal.problems[0]
+
+
+def test_a_pushed_abend_handler_is_set_aside(bank: Wire):
+    assert bank.command("HANDLE", ABEND="1", LABEL="1") == 0
+    assert bank.command("PUSH", HANDLE="1") == 0
+    bank.command("ABEND", ABCODE="ABCD")
+    assert bank.journal.problems == []
+
+
+def test_no_more_than_an_operand_is_kept_whatever_is_sent(bank: Wire):
+    for _ in range(40):
+        bank.put("FROM", b"x" * 1000)
+    assert len(bank.task._pending_bytes["FROM"]) == 32000
+    assert "more than 32,767 bytes were sent" in bank.journal.problems[0]
 
 
 def test_a_separator_held_in_a_data_item_is_read_not_written():
