@@ -946,6 +946,43 @@ arguments.
 | `--random` | off | Only random records from the layout, no branch scenarios. |
 | `--force` | off | Replace files already there. |
 
+## `lu mock screens`
+
+```bash
+lu mock screens signon.screens                 # run the scenario
+lu mock screens signon.screens --show-screens  # with the screen of every turn
+```
+
+Runs one user session at a CICS terminal against the real compiled
+programs: what the user types, the key pressed, what the screen must show
+next. Nothing is mocked; a session answers the programs' `EXEC CICS`
+commands and keeps the screen, the COMMAREA and the files across turns,
+`XCTL` and `RETURN TRANSID` (`LINK` is not emulated yet and fails the scenario). Use it to check that online programs
+work together; use `lu mock run` for one program and one turn.
+
+The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
+`COPYBOOKS`, `MAPS` folders, `RESOURCES "<csd>"` or `TRANSACTION <t> RUNS
+<program>`, `FILE <name> FROM "<path>" RECORD <length> KEY <position>
+<length> [FIXED|LINES]`, `START <transaction>`), then `TURN "<name>"` blocks with
+`TYPE "<text>" INTO <field>`, `PRESS <key>` and `EXPECT MAP | FIELD <f> [NOT]
+TO BE|CONTAIN "<text>" | SCREEN ... | PROGRAMS ... | NEXT TRANSACTION <t> |
+NO NEXT TRANSACTION | ABEND <code> | NO ABEND`. Paths are relative to the file.
+An abend no `EXPECT ABEND <code>` line expects fails its turn.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--copybook-path DIR` (repeatable) | the file's COPYBOOKS, else config | More copybook folders. |
+| `--show-screens` | off | Print the screen at the end of every turn (a failed turn always does). |
+| `--signs native\|mainframe` | `native` | `mainframe` when the FILE records are transcoded z/OS data. |
+| `--timeout S` | 30 | Seconds one program may run. |
+| `--keep-sandbox` | off | Keep the instrumented sources and binaries. |
+| `--format text\|json` / `--json` | text | The result as JSON: turns, checks, programs, screens. |
+
+Exit 0 every turn passed; 1 a check failed, or something could not run as
+CICS would (listed under `problems:`: a command not emulated, a failure with
+no RESP, a file with no FILE line, a program that cannot be built); 2 the
+file is missing or cannot be read.
+
 ## `lu mcp`
 
 ```bash
@@ -991,6 +1028,7 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `job` | yes | `--src`, `--data`, `--expected`, `--record`, `--generate-inputs`, `--rows`, `--copybook-path`, `--proclib`, `--seed`, `--timeout`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--signs`, `--allow-degraded` |
 | `app init` | no (generates mocks) | `--jcl`, `--src`, `--copybook-path`, `--proclib`, `--inputs`, `--expected`, `--rows`, `--seed`, `--no-mocks`, `--random-inputs`, `--no-probes`, `--order`, `--scheduler`, `--scheduler-format`, `--data`, `--signs`, `--mask-pii`, `--subset`, `-o`, `--force` |
 | `datasets` | no | `-o`, `--root`, `--src`, `--copybook-path`, `--proclib`, `--rows`, `--seed`, `--random`, `--force` |
+| `screens` | yes | `--copybook-path`, `--show-screens`, `--signs`, `--timeout`, `--keep-sandbox`, `--format` |
 | `lu mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
 | `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--allow-degraded`, `--quiet` |
 | `app diff` | yes | `--base`, `--inputs`, `--order`, `--all-jobs`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |

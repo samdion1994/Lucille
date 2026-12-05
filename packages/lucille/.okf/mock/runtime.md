@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
 tags: [runtime, docker, gnucobol, native]
-timestamp: 2026-11-30T17:40:00Z
+timestamp: 2026-12-05T15:00:00Z
 ---
 
 # Overview
@@ -1066,3 +1066,54 @@ from; the table alone leaves comparisons in ASCII order), `-fsign=EBCDIC`,
 binary cache key), and reports which `dialect_risk` codes are genuinely
 neutralized while keeping `UNNEUTRALIZABLE_RISK_CODES` active.
 
+## CICS session tasks (`runtime/cics_wire.py`, 2026-12-05)
+
+`CicsTask(session, program, journal, layout=, program_known=)` is the broker
+handler of one compiled program running as one task of a `CicsSession`
+(`lu mock screens`). The program was spliced by `splicer/cics_wire.py`; the
+wire is a few requests per command, category `CICS`:
+
+* `TASK`: the task starts. Then `GETN` EIBCALEN / EIBDATE / EIBTIME /
+  EIBTASKN and `GET` EIBAID / EIBTRNID / EIBTRMID / COMMAREA.
+* `PUT N=<option> X=<hex>` (in pieces, appended) or `V=<number>`: one operand
+  the next command reads.
+* the command: key = the verb, `LINE=<source line>`, `HANDLED=1` when it has
+  RESP or NOHANDLE, each literal operand and flag, and `OPTION@=<data name>`
+  for each data operand. The response status is the RESP. A request with
+  `LINE` is always a command, which is what tells `EXEC CICS PUT / GET
+  CONTAINER` from the wire's own PUT and GET.
+* `GET N=<option> O=<offset> M=<item length>` -> `T=<total>` and `X=` 1,000
+  bytes of hex; `GETN N=<option>` -> `V=`. Status 1 when the command wrote no
+  such operand.
+
+Bytes travel as hex, so a COMMAREA or record arrives as it is in storage. A
+map is the one operand read by field: `layout(name)` gives the (field,
+offset, length) triples of the group the program names in FROM / INTO
+(`engine.screen_chain._group_layouts`); SEND MAP sends each `...O` field that
+is not LOW-VALUES, RECEIVE MAP fills the `...I` fields and their `...L`
+halfwords (`_map_area`). Emulated: SEND MAP / TEXT, RECEIVE MAP, RETURN, XCTL,
+ABEND, SYNCPOINT, ASSIGN, ASKTIME, FORMATTIME, PUT / GET / DELETE
+CONTAINER, the file commands (through the session's `VsamStore`; READNEXT /
+READPREV also return the record's key in RIDFLD, `VsamStore.key_of`), WRITEQ /
+READQ / DELETEQ TS and TD, INQUIRE PROGRAM; HANDLE, IGNORE, PUSH and POP are
+accepted and change nothing. `CicsJournal` keeps every command with its RESP
+and the problems: a command not emulated (answered INVREQ; LINK is one, since
+the linked program would have to share the caller's COMMAREA and end the
+caller's task on an abend), a map area with no layout, a file command on a
+file the scenario does not give (no store, or FILENOTFOUND), a failed command
+with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
+effect (PUSH HANDLE sets the handler aside, POP HANDLE brings it back), a
+SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE / WRITEQ /
+DELETEQ or READQ TD that no SYNCPOINT or RETURN has committed (`CicsJournal.uncommitted`;
+the store keeps the change; containers do not count), an ABEND with such
+an uncommitted change (CICS would back it out), a task started with a
+COMMAREA the program never asks for (it declares no DFHCOMMAREA; checked
+before each command and by `CicsTask.ended()` when the program ends), and an
+operand over 32,767 bytes (`PUT ... L=1` from the spliced program, or more
+pieces than that for one operand, which `_put` drops). A
+scenario with a problem fails. FORMATTIME reads ABSTIME, DATESEP and TIMESEP
+(a separator held in a data item arrives as bytes) and writes the rest.
+
+`CicsSession` gained `send_text` (the screen a SEND TEXT leaves), `clock()`
+(the session's fixed date and time, for the EIB) and the FORMATTIME forms
+MMDDYYYY, DDMMYYYY and YYMMDD.

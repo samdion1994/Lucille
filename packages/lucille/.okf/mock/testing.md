@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-12-04T12:00:00Z
+timestamp: 2026-12-05T15:00:00Z
 ---
 # Overview
 
@@ -580,6 +580,26 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 - [runtime](runtime.md) -- generated SQLCA, tally fields, and other
   runtime-support scaffolding that mock bodies (like INVUPDT's `READ` tally
   and `SQLCODE` sets) depend on.
+
+## Screens (`examples/mock/screens/`)
+
+Two CICS programs (BANKSGN, BANKMENU), one mapset and `signon.screens`, the
+scenario for `lu mock screens`. `tests/mock/integration/test_screens_example.py`
+runs it compiled (passes; a wrong EXPECT fails and prints the screen; a
+command the session does not emulate fails the scenario).
+`tests/mock/unit/test_screens_command.py` runs the same engine with no
+compiler: a stand-in toolchain whose `run_binary` sends the session what the
+compiled programs would, so `ProgramBuilder`, `TaskExecutor` and `check_turns`
+are covered wherever GnuCOBOL is missing, plus the command's exit codes and
+text report. `tests/mock/unit/test_cics_wire_task.py` drives `CicsTask`
+request by request (each emulated command, the journal's problems, operands
+in pieces), `tests/mock/integration/test_screens_operands.py` (also: a short LENGTH of a
+40,000-byte buffer passes, the whole buffer fails; `test_cics_wire_task.py` covers
+the rollback count (a write, a file DELETE, a TD read and an ABEND's backout included), a COMMAREA never taken by a
+program that issues no command, and the reply length cap) compiles a
+program with a zero-padded numeric RIDFLD, a data name starting with a digit,
+a DATESEP data item and an ABEND under HANDLE ABEND, and `tests/mock/unit/test_screen_script.py` the `.screens` parser
+and its error lines.
 
 ## Retired command names
 

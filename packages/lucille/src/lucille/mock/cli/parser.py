@@ -34,6 +34,7 @@ from lucille.mock.cli.commands import (
     report,
     run,
     runner,
+    screens,
     skills,
     suites,
 )
@@ -77,6 +78,7 @@ commands, grouped by how often you'll reach for them:
     app        map a whole batch application (jobs, inputs, mocks) and run it end to end
     carve      carve route-minimized .cut unit tests from a job/app trace
     datasets   write every dataset a program or JCL job reads, from its copybooks
+    screens    run a CICS user session, screen by screen, against the real programs
 
 Quick start:
   lu mock setup --check                     is GnuCOBOL ready?
@@ -268,6 +270,7 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
     app.register_app(subparsers)
     carve.register_carve(subparsers)
     datasets.register_datasets(subparsers)
+    screens.register_screens(subparsers)
     export.register_export(subparsers)
     skills.register_skills(subparsers)
 

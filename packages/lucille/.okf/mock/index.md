@@ -94,6 +94,20 @@ Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
 documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
 and [splicer.md](splicer.md).
 
+`lu mock screens` (2026-12-05) runs compiled CICS programs as the tasks of one
+`CicsSession`, turn by turn: `dsl/screen_script.py` (the `.screens` file,
+[dsl.md](dsl.md)), `engine/screen_chain.py` and `engine/real_cics.py` (build
+each program with `run_static_checks(real_cics=True)`, run the turns, check
+the EXPECT lines; [cli.md](cli.md)), `splicer/cics_wire.py`
+([splicer.md](splicer.md)) and `runtime/cics_wire.py` ([runtime.md](runtime.md)).
+`model.py` carries the internal `real_cics` flag on `MockTestCase` and
+`MockDirective`; `engine/real_sql.reachable_sites` is shared by both
+expansions; `StaticCheckResult.uses_cics_session` makes `engine/build.py` pass
+`cics_session` to the driver. A scenario fails closed: an abend no `EXPECT ABEND`
+line names, `LINK`, a rollback after a change, a file with no `FILE` line and
+a missing `PROGRAMS`, `COPYBOOKS` or `MAPS` path all fail it; `TaskExecutor`
+calls `CicsTask.ended()` after each program for a COMMAREA it never took.
+
 Phase 4 adds shop dialect parity (`runtime/dialect.py`), opt-in mock profiles
 (`engine/profiles.py`, `MockTestSuite.profiles`), static mock-vs-callee/DDL
 contract checks (`analysis/mock_contracts.py`, wired in `engine/checks.py`),

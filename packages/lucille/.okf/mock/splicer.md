@@ -3,7 +3,7 @@ type: Module
 title: Splicer
 description: Turns mock_surface boundary sites into spliced COBOL source — dispatch blocks, tally fields, WORKING-STORAGE reset, and the generated SQLCA.
 tags: [splicer, injection, cobol-source]
-timestamp: 2026-11-24T17:00:00Z
+timestamp: 2026-12-05T15:00:00Z
 ---
 
 # Overview
@@ -2028,3 +2028,33 @@ markers, `_count_record_lines` prints one
 `__LUCILLE__ COUNT <id> <n>: <tally - baseline>` per entry, n being the
 entry's position. `UT-TALLY-EDITED` is declared when there are count
 targets too. See [report](report.md) for the reader.
+
+## CICS session wire (`splicer/cics_wire.py`, 2026-12-05)
+
+For a case with `real_cics` (set by `lu mock screens`, never by a `.cut`),
+`_SiteDispatch._real_cics_lines` replaces each EXEC CICS site whose directive
+has `real_cics` by `real_cics_site_lines`: `parse_cics_command` reads the verb
+and options from the statement's own source (the parsed statement has lost
+the quotes that tell a literal from a data name), then the lines PUT each
+operand the command reads (`FUNCTION HEX-OF`, or a number for LENGTH-like
+options and numeric items), send the command (`UT-CICS-CMD`, built with
+STRING in 50-character pieces), move the RESP to EIBRESP and the RESP /
+RESP2 items, and GET each operand the command writes (`_WRITTEN`; FORMATTIME
+writes everything but ABSTIME, DATESEP and TIMESEP). A RIDFLD always travels
+as bytes, so a numeric key keeps its leading zeros; an operand is a number
+only when the whole of it is a numeric literal (`1-RECORD` is a data name);
+the operands of HANDLE / IGNORE / PUSH / POP are paragraph labels and only
+their names travel (`HEX-OF` a paragraph crashed cobc); UT-CICS-PUT tells the
+session when an operand is over 32,767 bytes before sending it cut; a FROM
+sends at most its FLENGTH / LENGTH and a COMMAREA at most its LENGTH
+(`_area_length`). A SEND MAP / RECEIVE MAP
+with a literal MAP and no FROM / INTO gets the implied `<map>O` / `<map>I`
+area when the program declares it. `support_paragraphs(eib, commarea)` adds
+UT-CICS-EXEC, -PUT, -PUT-PIECE, -PUTN, -GET, -GET-PIECE, -GETN and
+`UT-CICS-TASK-START`, which the case PERFORMs before the program
+(`driver._task_start_lines`) to set the EIB and DFHCOMMAREA from the session;
+`working_storage_lines` adds the scratch fields (operands up to 32,767 bytes).
+`build_driver(cics_session=(has EIB, COMMAREA name))` carries the paragraphs
+(`engine.build._cics_session`). The session's side is `runtime/cics_wire.py`
+(see `runtime.md`). An explicit `MOCK CICS` still wins over the synthesized
+directive (`refusal._gates.matching_directives`).

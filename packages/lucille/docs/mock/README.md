@@ -11,6 +11,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 - [Install GnuCOBOL](install-gnucobol.md)
 - [Project setup and housekeeping](project.md)
 - [Jobs and applications](jobs-and-apps.md)
+- [Test CICS screens end to end](screens.md)
 - [Use case: run a whole application and record what executed](whole-app.md)
 
 ## Commands
@@ -42,4 +43,5 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | [`lu mock job`](jobs-and-apps.md#lucille-mock-job) | Runs a whole JCL job against sample data: utilities run for real, COBOL steps run with their mocks. |
 | [`lu mock app`](jobs-and-apps.md#lucille-mock-app) | Describes an application as an ordered list of jobs (`app.toml`) and runs it end to end. `init` writes the file. |
 | [`lu mock datasets`](jobs-and-apps.md#lucille-mock-datasets) | Generates the input datasets a program needs, one file per DD name, from its copybooks. |
+| [`lu mock screens`](screens.md#lucille-mock-screens) | Runs a user session at a CICS terminal, screen by screen, against the real compiled programs. Needs GnuCOBOL. |
 

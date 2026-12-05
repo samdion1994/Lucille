@@ -78,18 +78,17 @@ def _check_real_sql_path(
     return None
 
 
-def _reachable_sql_sites(
+def reachable_sites(
     ast: Any,
     surface: Any,
     case: MockTestCase,
     hook_steps: Sequence[Any] = (),
+    category: MockCategory = MockCategory.SQL,
 ) -> list[Any]:
-    """The SQL sites *case* reaches: through its own PERFORMs and through
-    the BEFORE-EACH / AFTER-EACH PERFORMs (*hook_steps*), which run inside
-    the case with the case's mocks."""
-    sql_sites = [
-        site for site in surface.boundary_sites if site.category is MockCategory.SQL
-    ]
+    """The sites of *category* *case* reaches: through its own PERFORMs and
+    through the BEFORE-EACH / AFTER-EACH PERFORMs (*hook_steps*), which run
+    inside the case with the case's mocks."""
+    sql_sites = [site for site in surface.boundary_sites if site.category is category]
     if not sql_sites:
         return []
     reachable: set[str] = set()
@@ -105,11 +104,7 @@ def _reachable_sql_sites(
         reachable.update(name.upper() for name in found)
     if not reachable:
         return sql_sites
-    return [
-        site
-        for site in surface.sites_in(reachable)
-        if site.category is MockCategory.SQL
-    ]
+    return [site for site in surface.sites_in(reachable) if site.category is category]
 
 
 def _ddl_problem(ddl_path: Path) -> str | None:
@@ -161,7 +156,7 @@ def _expand_case_real_sql(
             ], False
     own: list[MockDirective] = []
     seen_forms: set[str] = set()
-    for site in _reachable_sql_sites(ast, surface, case, hook_steps):
+    for site in reachable_sites(ast, surface, case, hook_steps):
         if matching_directives(case.mocks, site):
             # Explicit MOCK SQL takes precedence (hybrid coexistence).
             continue
