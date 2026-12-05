@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-12-05T16:00:00Z
+timestamp: 2026-12-05T21:45:00Z
 ---
 # Overview
 
@@ -608,6 +608,34 @@ on a program that returns early when EIBCALEN is 0 writes that arm as a case
 of its own and one case per later branch (RETURN, RETURN with RESP, XCTL,
 ABEND). `tests/mock/integration/test_cics_return_ends_arm.py` runs the
 generated suite: 10 cases pass.
+
+## Key mismatch warning and prefix keys (#110)
+
+`tests/mock/unit/test_key_mismatch_prefix.py`: `generate --with-data` on a
+program with a short and a long form of one CICS command prints no "boundary
+key mismatch" warning; a longer bundle key a MOCK key prefixes is matched; a
+key nothing answers (`FETCH C10` against `FETCH C1`, another command, a CALL)
+still warns; a covered key whose fixture carries records, or a status the
+covering MOCK does not return (SQLCODE 100 under a MOCK returning 0, or 0
+under one returning 100), gets the "records or a status that are not used"
+warning, compared scenario by scenario; the same status as the covering MOCK
+gets none.
+
+## Screens on `lu testdata` files
+
+`tests/mock/unit/test_screen_testdata.py` (no compiler; also a self-linked
+file is a problem, not a crash, and the folder's dataset and file names reach
+the report as one plain line): a hand-written
+`testdata.json`, a CSD and `build_session`: the file the CSD names is staged
+and found by key, a FILE line keeps its own data, and each thing that makes
+the folder a problem (EBCDIC, another version, no key, a file outside the
+folder, bytes that are not whole records, two records with one key,
+`--signs mainframe`, nothing served), and a FILE line keeping its dataset
+for a second CICS file over the same DSNAME. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+--encoding ascii` on a small checkout, then a compiled CICS program that
+browses the file through the CSD's DSNAME and shows a zoned key, a packed
+amount, a binary count and a signed zoned field: the screen holds the values
+of the CSV beside the file.
 
 ## Retired command names
 

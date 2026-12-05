@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-12-05T15:00:00Z
+timestamp: 2026-12-05T21:45:00Z
 ---
 
 # Overview
@@ -1311,7 +1311,18 @@ paragraph-grouped path described above, unchanged. A real
   (#262, never in a bundle), and a CALL / DYNCALL whose every argument the
   program supplies (#300, `_program_supplied_call_keys`: lucille cobol's own
   `BoundaryInventoryAnalyzer`, each `call_args` direction OUT -- the
-  bundle counts it but has nothing to generate for it). This exact comparison is pinned by
+  bundle counts it but has nothing to generate for it). One bundle-only shape
+  is expected too (#110, `_covered_by_shorter_key`): an SQL / CICS / DLI key
+  that a generated MOCK key is a whole-name prefix of (`_exec_prefix_matches`),
+  as with `RETURN TRANSID ( X )` and `RETURN TRANSID ( X ) COMMAREA` in one
+  program, which one MOCK answers. When such a longer key's fixture carries
+  records (`_bundle_data_keys`: not STATUS_ONLY, a layout and rows) or a
+  status the covering MOCK's own fixture does not give in the same scenario
+  (`_status_dropped` over `_bundle_statuses`, kept per scenario since each
+  scenario's MOCK comes from that scenario's fixture; success, meaning 0, 00, NORMAL and the like,
+  counts as one outcome, so SQLCODE 100 under a MOCK returning 0 and 0
+  under a MOCK returning 100 are both named), they are not used, since the MOCK is written from its own key's fixture, and a
+  separate warning names the key. This exact comparison is pinned by
   `tests/mock/unit/test_fixture_bundle_contract.py`, parametrized over the
   `examples/*/` corpus — a mismatch there must be root-caused (nested-site
   span annotation missing, a real lu cobol gap, etc.), not silently
@@ -2144,7 +2155,9 @@ before the first TURN: `SCREENS "<name>"` (first line), `PROGRAMS`,
 `TRANSACTION <t> RUNS <program>`, `FILE <name> FROM "<path>" RECORD <length>
 KEY <position> <length> [FIXED|LINES]` (position from 1; the key must fit the
 record; `ScreenFile.layout` is "" when neither is written),
-`START <transaction>`. A `TURN "<name>"` holds `TYPE "<text>" INTO <field>`,
+`TESTDATA "<folder>"` (once; `ScreenScript.testdata` is `(folder, line)`:
+the folder `lu testdata --encoding ascii` wrote, read by
+`engine/screen_testdata.py`), `START <transaction>`. A `TURN "<name>"` holds `TYPE "<text>" INTO <field>`,
 `PRESS ENTER|CLEAR|PA1-3|PF1-24` (default ENTER, stored as the `DFH...` AID
 name) and `EXPECT` lines: `MAP <map>`, `FIELD <field> [NOT] TO BE|CONTAIN
 "<text>"`, `SCREEN [NOT] TO BE|CONTAIN "<text>"`, `PROGRAMS <program>...`,

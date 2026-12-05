@@ -67,6 +67,8 @@ class ScreensResult:
     turns: list[TurnOutcome] = field(default_factory=list)
     #: Why the scenario could not run, or could not be trusted as run.
     problems: list[str] = field(default_factory=list)
+    #: The files a TESTDATA folder answered, a line each.
+    data: list[str] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -77,6 +79,7 @@ class ScreensResult:
             "name": self.script.name,
             "passed": self.passed,
             "problems": list(self.problems),
+            "data": list(self.data),
             "turns": [
                 {
                     "name": outcome.turn.name,
@@ -157,9 +160,57 @@ def _missing_paths(script: ScreenScript, base: Path) -> list[str]:
     ]
 
 
-def build_session(script: ScreenScript, base: Path) -> tuple[CicsSession, list[str]]:
+def _stage_testdata(
+    script: ScreenScript,
+    base: Path,
+    session: CicsSession,
+    mainframe_signs: bool,
+) -> tuple[list[str], list[str]]:
+    """Give the session the files the TESTDATA folder answers: (a line per
+    file served, what is wrong with the folder)."""
+    from lucille.mock.engine.screen_testdata import served_files
+    from lucille.mock.runtime.vsam_store import VsamFileSpec, VsamKeySpec, VsamStore
+
+    assert script.testdata is not None
+    raw, line = script.testdata
+    served, problems = served_files(
+        raw,
+        line,
+        base,
+        session.file_to_dsname,
+        {item.name for item in script.files},
+        mainframe_signs=mainframe_signs,
+    )
+    notes: list[str] = []
+    if served and session.vsam_store is None:
+        session.vsam_store = VsamStore()
+    for item in served:
+        store = session.vsam_store
+        assert store is not None
+        target = session.file_to_dsname[item.cics_file]
+        key = VsamKeySpec("PRIMARY", item.key_offset, item.key_length)
+        try:
+            records = _records(item.path.read_bytes(), item.record_length, "FIXED")
+            store.define_file(VsamFileSpec(target, item.record_length, key))
+            # Raises on two records with one key: a folder edited by hand.
+            store.stage_records(target, records)
+        except (OSError, ValueError) as exc:
+            problems.append(f"line {line}: TESTDATA {raw!r}: {item.cics_file}: {exc}")
+            continue
+        notes.append(item.note(len(records)))
+    return notes, problems
+
+
+def build_session(
+    script: ScreenScript,
+    base: Path,
+    *,
+    mainframe_signs: bool = False,
+    data: list[str] | None = None,
+) -> tuple[CicsSession, list[str]]:
     """The session `script`'s setup lines describe, and what of them could
-    not be read. Paths are relative to `base`, the script's folder."""
+    not be read. Paths are relative to `base`, the script's folder. `data`,
+    when given, takes a line per file the TESTDATA folder answered."""
     from lucille.mock.runtime.vsam_store import VsamFileSpec, VsamKeySpec, VsamStore
 
     problems = _missing_paths(script, base)
@@ -193,6 +244,11 @@ def build_session(script: ScreenScript, base: Path) -> tuple[CicsSession, list[s
                 )
             except ValueError as exc:
                 problems.append(f"line {item.line}: FILE {item.name}: {exc}")
+    if script.testdata is not None:
+        notes, wrong = _stage_testdata(script, base, session, mainframe_signs)
+        problems.extend(wrong)
+        if data is not None:
+            data.extend(notes)
     return session, problems
 
 
@@ -480,12 +536,22 @@ def check_turns(
     return outcomes
 
 
-def prepare_session(script: ScreenScript, base: Path) -> tuple[CicsSession, list[str]]:
+def prepare_session(
+    script: ScreenScript,
+    base: Path,
+    *,
+    mainframe_signs: bool = False,
+    data: list[str] | None = None,
+) -> tuple[CicsSession, list[str]]:
     """The session `script`'s setup lines describe, and what is wrong with
     them (a file that is missing, no program for the START transaction).
     Nothing is compiled: this is what can be said before a toolchain is
-    needed."""
-    session, problems = build_session(script, base)
+    needed. `mainframe_signs`: the run's `--signs mainframe`, which a
+    TESTDATA folder cannot be read with. `data` takes a line per file that
+    folder answered."""
+    session, problems = build_session(
+        script, base, mainframe_signs=mainframe_signs, data=data
+    )
     if not session.transid_to_program:
         problems.append(
             'no transaction is known: add RESOURCES "<csd file>" or '
@@ -506,12 +572,19 @@ def run_screens(
     *,
     timeout: int = 30,
     session: CicsSession | None = None,
+    data: list[str] | None = None,
 ) -> ScreensResult:
     """Run `script` and check it. `base` is the script's folder; `session`
-    is `prepare_session`'s, when the caller already made it."""
-    result = ScreensResult(script)
+    is `prepare_session`'s, when the caller already made it, and `data`
+    what that call said the TESTDATA folder answered."""
+    result = ScreensResult(script, data=list(data or []))
     if session is None:
-        session, problems = prepare_session(script, base)
+        session, problems = prepare_session(
+            script,
+            base,
+            mainframe_signs=builder.mainframe_signs,
+            data=result.data,
+        )
         result.problems.extend(problems)
     if result.problems:
         return result

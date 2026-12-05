@@ -205,6 +205,69 @@ def test_files_are_ebcdic_keyed_and_linked(repo: Path, tmp_path: Path) -> None:
     assert int(csv[1].split(",")[0]) == int(keys[0].decode("cp037"))
 
 
+def test_ascii_files_are_what_gnucobol_reads(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    assert _run(repo, out, "--rows", "50", "--encoding", "ascii") == 0
+    text = capsys.readouterr().out
+    assert "encoding: ASCII as GnuCOBOL reads it, not for upload" in text
+    assert "code page" not in text
+    accounts = _records(out / "APP.ACCT.PS", 40)
+    keys = [r[:6] for r in accounts]
+    assert keys == sorted(set(keys)) and len(keys) == 50
+    for record in accounts:
+        assert record[:6].isdigit() and record[6:7] in (b"A", b"C")
+        assert record[11] & 0x0F in (0x0C, 0x0D)  # packed stays packed
+        assert record[14:] == b" " * 26
+    transactions = _records(out / "APP.TRAN.DAILY", 30)
+    assert {r[8:14] for r in transactions} <= set(keys)
+    page = (out / "README.md").read_text("utf-8")
+    assert "--encoding ascii" in page and "not for upload to z/OS" in page
+    assert "## Upload" not in page and "quote site" not in page
+    assert "what a test reads as `APP.ACCT.KSDS`" in page
+    manifest = json.loads((out / cli_module.MANIFEST).read_text("utf-8"))
+    assert manifest["encoding"] == "ascii" and manifest["version"] == 1
+    assert manifest["code_page"] is None
+    assert manifest["files"][0] == {
+        "file": "APP.ACCT.PS",
+        "dataset": "APP.ACCT.KSDS",
+        "records": 50,
+        "record_length": 40,
+        "key": [0, 6],
+        "record": "ACCOUNT-RECORD",
+        "program": "POSTPGM",
+    }
+
+
+def test_the_manifest_of_an_upload_folder_says_ebcdic(
+    repo: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    assert _run(repo, out, "--rows", "5") == 0
+    manifest = json.loads((out / cli_module.MANIFEST).read_text("utf-8"))
+    assert manifest["encoding"] == "ebcdic" and manifest["code_page"] == "IBM-037"
+    # No path of this machine: the folder can be moved or committed.
+    assert str(tmp_path) not in json.dumps(manifest)
+    assert [f["file"] for f in manifest["files"]] == ["APP.ACCT.PS", "APP.TRAN.DAILY"]
+
+
+def test_a_run_that_stops_leaves_no_manifest(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    assert _run(repo, out, "--rows", "5", "--encoding", "ascii") == 0
+    assert (out / cli_module.MANIFEST).is_file()
+
+    def refuse(self: Path, data: bytes) -> int:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", refuse)
+    assert _run(repo, out, "--rows", "5") == 2
+    # The old manifest would vouch for files this run did not finish.
+    assert not (out / cli_module.MANIFEST).exists()
+
+
 def test_same_seed_same_files(repo: Path, tmp_path: Path) -> None:
     one, two, three = tmp_path / "1", tmp_path / "2", tmp_path / "3"
     assert _run(repo, one) == _run(repo, two) == _run(repo, three, "--seed", "9") == 0

@@ -61,6 +61,10 @@ AGT7Y94GKFHMZ4HR,785782,751131,
 AI9B7QXO8U0S0W7K,507784,974664,
 ```
 
+## The same files for tests on your machine
+
+`lu testdata --encoding ascii` writes the same records the way a program compiled by GnuCOBOL reads them: ASCII text, and signed, packed and binary fields in GnuCOBOL's own form. Those files are for tests here and are not for upload. A [`lu mock screens`](../mock/screens.md#the-same-data-as-the-batch-tests) scenario takes the folder with one `TESTDATA "<folder>"` line, so the CICS programs read the files the batch jobs load. Each folder also holds `testdata.json`, which names every file's dataset, record length, key and encoding for a program to read.
+
 ## Which code page
 
 The text is in EBCDIC code page 037 (IBM-037, US and Canada). It is the only code page Lucille writes or reads: `lu testdata`, `lu cobol generate data --charset ebcdic` and `lu cobol generate decode --charset ebcdic` all use it, with no option for another.

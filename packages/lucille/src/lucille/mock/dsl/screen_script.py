@@ -7,6 +7,7 @@ terminal, turn by turn.
     MAPS "../bms"
     RESOURCES "../csd/CARDDEMO.CSD"
     FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+    TESTDATA "../testdata"
     START CC00
 
     TURN "the sign-on screen appears"
@@ -23,7 +24,9 @@ terminal, turn by turn.
 The lines before the first TURN say what the session runs on: where the
 programs, copybooks and BMS maps are, which program each transaction runs
 (a CSD file, or `TRANSACTION CC00 RUNS COSGN00C` lines), the files the
-programs read, and the transaction the user starts with. Each TURN is one
+programs read (a FILE line each, or TESTDATA for the folder `lu testdata
+--encoding ascii` wrote: every CICS file whose DSNAME the folder holds takes
+its records from it), and the transaction the user starts with. Each TURN is one
 press of an attention key: what the user typed first, the key (ENTER when
 none is named), then what the screen and the session must look like once
 the programs have answered. Paths are relative to the file. `*>` starts a
@@ -102,6 +105,8 @@ class ScreenScript:
     resources: list[str] = field(default_factory=list)
     transactions: dict[str, str] = field(default_factory=dict)
     files: list[ScreenFile] = field(default_factory=list)
+    #: `TESTDATA "<folder>"`: the folder and the line it is on.
+    testdata: tuple[str, int] | None = None
     turns: list[ScreenTurn] = field(default_factory=list)
 
 
@@ -192,11 +197,18 @@ class _Parser:
             )
         elif keyword == "FILE":
             script.files.append(_file(rest, line_no))
+        elif keyword == "TESTDATA":
+            if len(rest) != 1 or script.testdata is not None:
+                raise ScreenScriptError(
+                    f'line {line_no}: one TESTDATA "<folder>" line names the '
+                    f"folder `lu testdata --encoding ascii` wrote"
+                )
+            script.testdata = (rest[0], line_no)
         else:
             raise ScreenScriptError(
                 f"line {line_no}: {keyword} is not a setup line (PROGRAMS, "
-                f"COPYBOOKS, MAPS, RESOURCES, TRANSACTION, FILE, START) and no "
-                f"TURN has started"
+                f"COPYBOOKS, MAPS, RESOURCES, TRANSACTION, FILE, TESTDATA, START) "
+                f"and no TURN has started"
             )
 
     def _step(self, keyword: str, words: list[tuple[str, bool]], line_no: int) -> None:

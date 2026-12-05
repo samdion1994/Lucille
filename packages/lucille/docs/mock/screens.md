@@ -86,6 +86,7 @@ The lines before the first `TURN` say what the session runs on. Paths are relati
 | `RESOURCES "<csd file>"` | A CSD file: which program each transaction runs, and the dataset behind each file. |
 | `TRANSACTION <transaction> RUNS <program>` | The same for one transaction, when there is no CSD. |
 | `FILE <name> FROM "<path>" RECORD <length> KEY <position> <length> [FIXED\|LINES]` | A keyed file the programs read. `LINES`: one record per line, padded with spaces. `FIXED`: blocks of the record length, every byte kept. With neither, the file says which, and a file that reads both ways is refused until you say. The key position counts from 1. |
+| `TESTDATA "<folder>"` | The folder `lu testdata --encoding ascii` wrote. Every CICS file whose DSNAME in the CSD is a dataset of that folder takes its records, record length and key from it, unless a `FILE` line names the file. See [the same data as the batch tests](#the-same-data-as-the-batch-tests). |
 | `START <transaction>` | The transaction the user starts with. |
 
 Each `TURN "<name>"` is one press of a key.
@@ -123,7 +124,31 @@ A scenario never passes on something Lucille could not run as CICS would. Each o
 - a task started with a COMMAREA in a program that declares no `DFHCOMMAREA`;
 - an operand longer than 32,767 bytes (the length the command gives, `FLENGTH` or `LENGTH`, when that is shorter than the data item);
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);
-- a file command on a file with no `FILE` line;
+- a file command on a file with no `FILE` line and no data from the `TESTDATA` folder;
 - a program that cannot be built for a scenario yet. Today that is a program that `CALL`s a subprogram, or one whose paragraph names repeat across SECTIONs.
 
-A `PROGRAMS`, `COPYBOOKS` or `MAPS` path that is not there, and a `FILE` that cannot be read as its line says, stop the scenario before anything is compiled.
+A `PROGRAMS`, `COPYBOOKS` or `MAPS` path that is not there, a `FILE` that cannot be read as its line says, and a `TESTDATA` folder that cannot be used stop the scenario before anything is compiled.
+
+## The same data as the batch tests
+
+[`lu testdata`](../use-cases/test-data.md) writes one file per dataset the batch programs of a checkout read, with keys that agree across files. With `--encoding ascii` it writes them as a program compiled by GnuCOBOL reads them, and a scenario takes the whole folder on one line:
+
+```bash
+lu testdata --encoding ascii --out testdata
+```
+
+```text
+RESOURCES "csd/CARDDEMO.CSD"
+TESTDATA "testdata"
+```
+
+The folder's `testdata.json` names each file's dataset, record length and key. The CSD says which dataset is behind each CICS file, so a file such as `ACCTDAT` (DSNAME `AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS`) is answered from the file the batch job loads into that dataset. The report lists what was taken:
+
+```text
+  data  ACCTDAT: 100 records of AWS.M2.CARDDEMO.ACCTDATA.VSAM.KSDS from AWS.M2.CARDDEMO.ACCTDATA.PS (lu testdata)
+  data  TRANSACT: 100 records of AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS from AWS.M2.CARDDEMO.DALYTRAN.PS.INIT (lu testdata)
+```
+
+On CardDemo the folder answers five of the eight CICS files (accounts, cards, customers, the card cross-reference and transactions). The other three need a `FILE` line: the user file, which no batch program reads, and the two alternate index paths, whose key is not the file's own.
+
+The scenario does not run, and says why, when the folder has no `testdata.json`, was written for z/OS (EBCDIC, the default of `lu testdata`), is used with `--signs mainframe` (its signed fields are GnuCOBOL's), holds a file with no key for a CICS file, or answers no CICS file at all. A file with no CSD entry can still be named on a `FILE` line with `FIXED`, pointing into the folder.

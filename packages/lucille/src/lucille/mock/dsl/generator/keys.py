@@ -247,6 +247,62 @@ def _bundle_boundary_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
     return keys
 
 
+#: Status values that say the command worked: a fixture holding only these
+#: asks nothing a shorter MOCK's own body does not already give.
+_DEFAULT_STATUS = frozenset({"", "0", "+0", "00", "000", "00000", "NORMAL"})
+
+
+def _non_default_status(status: dict[str, str]) -> bool:
+    return any(
+        value.strip().upper().removeprefix("DFHRESP(").rstrip(")")
+        not in _DEFAULT_STATUS
+        for value in status.values()
+    )
+
+
+def _bundle_data_keys(bundle: FixtureBundle) -> set[tuple[str, str]]:
+    """The (category, key) pairs of the fixtures that carry records for the
+    program to read (a layout and at least one row). A shorter MOCK key
+    answers such a site, but the MOCK is written from its own key's
+    fixture, so these records would not reach it (#110)."""
+    return {
+        (fixture.category, fixture.key)
+        for scenario in bundle.scenarios
+        for fixture in scenario.fixtures
+        if fixture.direction != "STATUS_ONLY" and fixture.layout and fixture.sequence
+    }
+
+
+def _status_outcome(status: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    """A fixture's status as the program sees it: empty when it says the
+    command worked, else its (name, value) pairs."""
+    if not _non_default_status(status):
+        return ()
+    return tuple(
+        sorted((name, value.strip().upper()) for name, value in status.items())
+    )
+
+
+_Outcomes = set[tuple[tuple[str, str], ...]]
+
+
+def _bundle_statuses(
+    bundle: FixtureBundle,
+) -> list[dict[tuple[str, str], _Outcomes]]:
+    """Per scenario, per (category, key), the status outcomes its fixtures
+    declare. Kept per scenario: each scenario's MOCK is written from that
+    scenario's own fixture."""
+    statuses: list[dict[tuple[str, str], _Outcomes]] = []
+    for scenario in bundle.scenarios:
+        outcomes: dict[tuple[str, str], _Outcomes] = {}
+        for fixture in scenario.fixtures:
+            outcomes.setdefault((fixture.category, fixture.key), set()).add(
+                _status_outcome(fixture.status)
+            )
+        statuses.append(outcomes)
+    return statuses
+
+
 def _known_unmockable_keys(surface: MockSurface) -> set[tuple[str, str]]:
     """(category, key) pairs whose only sites are nested inside a clause
     body with no span -- the shape lu mock already reports as "not
@@ -325,11 +381,64 @@ def _program_supplied_call_keys(program: Any) -> set[tuple[str, str]]:
     return keys
 
 
+_EXEC_CATEGORY_NAMES = frozenset(category.value for category in EXEC_CATEGORIES)
+
+
+def _covering_keys(
+    pair: tuple[str, str], mock_set: set[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """The generated MOCK keys that answer the SQL / CICS / DLI bundle key
+    *pair*: a MOCK key matches a site by prefix, so a program with `EXEC
+    CICS RETURN TRANSID('X')` and `EXEC CICS RETURN TRANSID('X')
+    COMMAREA(...)` gets one `MOCK CICS "RETURN TRANSID ( X )"` for both,
+    while the bundle keys each command by its own text (issue #110)."""
+    category, key = pair
+    if category not in _EXEC_CATEGORY_NAMES:
+        return []
+    text = _exec_match_form(key)
+    return [
+        (other, mock_key)
+        for other, mock_key in mock_set
+        if other == category and _exec_prefix_matches(_exec_match_form(mock_key), text)
+    ]
+
+
+def _covered_by_shorter_key(
+    pair: tuple[str, str], mock_set: set[tuple[str, str]]
+) -> bool:
+    """Whether a generated MOCK key already answers *pair* (`_covering_keys`)."""
+    return bool(_covering_keys(pair, mock_set))
+
+
+def _status_dropped(
+    pair: tuple[str, str],
+    mock_set: set[tuple[str, str]],
+    statuses: list[dict[tuple[str, str], _Outcomes]],
+) -> bool:
+    """Whether, in some scenario, the covering MOCK returns a status other
+    than the one *pair*'s fixture declares there: the MOCK is written from
+    its own key's fixture, so a longer key's SQLCODE 100, or its success
+    under a covering MOCK that returns 100, would not reach the program."""
+    covers = _covering_keys(pair, mock_set)
+    for outcomes in statuses:
+        own = outcomes.get(pair)
+        if not own:
+            continue
+        given: _Outcomes = set()
+        for cover in covers:
+            given |= outcomes.get(cover, {()})
+        if given != own:
+            return True
+    return False
+
+
 def _warn_on_key_mismatch(
     mock_keys: dict[tuple[MockCategory, str], BoundarySite],
     bundle_keys: set[tuple[str, str]],
     unmockable_keys: set[tuple[str, str]],
     program_supplied_keys: set[tuple[str, str]] | None = None,
+    data_keys: set[tuple[str, str]] | None = None,
+    statuses: list[dict[tuple[str, str], _Outcomes]] | None = None,
 ) -> None:
     """Loud, never-silent warning when the two independent boundary walks
     (lucille mock's own `mock_surface.analyze()` and lucille cobol's bundle)
@@ -353,7 +462,26 @@ def _warn_on_key_mismatch(
     }
     # A key lu mock already lists as "not mockable" is an expected gap,
     # not a disagreement between the two walks.
-    only_in_bundle = bundle_keys - mock_set - unmockable_keys
+    # A key a shorter MOCK key answers is no mismatch, unless its fixture
+    # carries records or a status the covering MOCK does not return: the
+    # MOCK is written from its own key's fixture, so those are not used,
+    # and that is said (`data_keys`, `statuses`).
+    unanswered = bundle_keys - mock_set - unmockable_keys
+    covered = {pair for pair in unanswered if _covered_by_shorter_key(pair, mock_set)}
+    unused_data = (covered & (data_keys or set())) | {
+        pair for pair in covered if _status_dropped(pair, mock_set, statuses or [])
+    }
+    only_in_bundle = unanswered - covered
+    if unused_data:
+        print(
+            "lu mock generate --with-data: WARNING: these fixtures carry "
+            "records or a status that are not used: a MOCK written for a "
+            "shorter form of the same command answers the statement, with "
+            "that form's own data and status:",
+            file=sys.stderr,
+        )
+        for category, key in sorted(unused_data):
+            print(f"    {category} {key}", file=sys.stderr)
     if not only_in_mock and not only_in_bundle:
         return
     print(

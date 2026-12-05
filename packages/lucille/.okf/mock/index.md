@@ -94,6 +94,23 @@ Phase 3 stateful boundary emulators live under `src/lucille/mock/runtime/`
 documented in [runtime.md](runtime.md), [dsl.md](dsl.md), [analysis.md](analysis.md),
 and [splicer.md](splicer.md).
 
+`engine/screen_testdata.py` (2026-12-05) is a scenario's `TESTDATA "<folder>"`
+line: `served_files(raw, line, base, file_to_dsname, declared, *,
+mainframe_signs)` reads the folder's `testdata.json` (what `lu testdata`
+writes; `lucille.mock` does not import `lucille.workspace`, the file is the
+contract: `version` 1, `encoding`, and per file `file`, `dataset`,
+`record_length`, `key` as `[offset, length]`) and returns a `ServedFile` per
+CICS file whose CSD DSNAME is a dataset (or flat file name) of the folder and
+whose dataset no FILE line gives (two CICS files over one DSNAME share the
+FILE line's records), plus the problems. Each file is read through the
+resolved path it was checked on (a path that cannot resolve is a problem),
+and its names reach the report with control characters shown as `?`
+(`_plain`). `screen_chain._stage_testdata`
+defines and stages them in the session's `VsamStore` as FIXED records; a
+`stage_records` error (two records with one key) is a problem of the line.
+The record path is resolved once, and that resolved path is both checked
+(inside the folder) and read.
+
 `lu mock screens` (2026-12-05) runs compiled CICS programs as the tasks of one
 `CicsSession`, turn by turn: `dsl/screen_script.py` (the `.screens` file,
 [dsl.md](dsl.md)), `engine/screen_chain.py` and `engine/real_cics.py` (build
