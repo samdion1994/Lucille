@@ -3,7 +3,7 @@ type: Module
 title: Fixture-Generation Analyses
 description: The analyses behind gen-fixtures -- BoundaryInventoryAnalyzer (boundary_inventory.py, every mockable touchpoint and its CALL argument directions), ConstraintExtractor + domains.solve (constraints.py / domains.py, branch conditions on boundary data and witness values), ConstantFolder (const_fold.py, field_equals expectations) and count_invocations (invocation_counts.py, call_count expectations).
 tags: [analysis, fixtures, gen-fixtures, boundary-inventory, constraints, domains, const-fold, invocation-counts]
-timestamp: 2026-11-26T00:00:00Z
+timestamp: 2026-12-05T16:00:00Z
 ---
 
 # Fixture-Generation Analyses
@@ -596,7 +596,10 @@ and is unmodeled only when some arm has no usable conjunct.
 
 **An arm that ends the run or a loop is never merged.**
 `_mark_ending_arms` fills `BranchConstraints.ending_arms`: an arm whose
-statements (nested ones included) hold a `STOP RUN` / `GOBACK` or a MOVE /
+statements (nested ones included) hold a `STOP RUN` / `GOBACK`, an `EXEC
+CICS RETURN` / `XCTL` / `ABEND` (`_cics.cics_exit_kind`, with or without RESP:
+a test that mocks the command ends there; #109, where "return when EIBCALEN
+is 0" was merged with the branches after it) or a MOVE /
 SET to an item some `PERFORM ... UNTIL` tests (`_until_keys`, names compared
 through `_name_key`). The planner's scenario carries `ends_run`, and
 `_merge_candidates` merges nothing into or out of it: `1000-INITIALIZE: WHEN
@@ -1326,3 +1329,7 @@ characters, `X'41'` is `A`), and `_is_literal_operand` accepts one (#331).
 * [../parser.md](../parser.md) -- `_conditions.py`, EVALUATE selectors, SEARCH
   WHEN condition trees
 * [history](../history/analysis.md) -- dated fix write-ups behind these rules
+
+`_leaves_list` (an arm that always leaves its statement list, so what follows
+needs another arm) counts the same three CICS commands with GO TO, GOBACK,
+STOP RUN and EXIT PARAGRAPH / SECTION (#109).

@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-12-05T15:00:00Z
+timestamp: 2026-12-05T16:00:00Z
 ---
 # Overview
 
@@ -600,6 +600,14 @@ program that issues no command, and the reply length cap) compiles a
 program with a zero-padded numeric RIDFLD, a data name starting with a digit,
 a DATESEP data item and an ABEND under HANDLE ABEND, and `tests/mock/unit/test_screen_script.py` the `.screens` parser
 and its error lines.
+
+## CICS exits in generated cases (#109)
+
+`tests/mock/unit/test_cics_return_ends_arm.py`: `generate --scenarios branches`
+on a program that returns early when EIBCALEN is 0 writes that arm as a case
+of its own and one case per later branch (RETURN, RETURN with RESP, XCTL,
+ABEND). `tests/mock/integration/test_cics_return_ends_arm.py` runs the
+generated suite: 10 cases pass.
 
 ## Retired command names
 

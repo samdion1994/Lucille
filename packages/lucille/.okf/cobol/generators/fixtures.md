@@ -3,7 +3,7 @@ type: Module
 title: Program Fixtures
 description: The gen-fixtures program-scoped test-data stack in generators/ — ProgramLayoutIndex (data/program_layout.py), ProgramFixtureGenerator and the FixtureBundle shapes (program_fixtures.py, data/bundle.py), scenario-mode generation, self-verification (verification.py), path conditions, call_count/field_equals expectations, and ScenarioPlanner (scenarios.py).
 tags: [generators, fixtures, gen-fixtures, program-layout, scenarios, verification, expectations, bundle, lu mock]
-timestamp: 2026-12-04T00:00:00Z
+timestamp: 2026-12-05T16:00:00Z
 ---
 
 # Program Fixtures
@@ -578,7 +578,8 @@ before solving. Consequences:
   would let the merged scenario report `verified` while an arm it claims is
   not pinned — the silent false positive `path_gaps` exists to prevent.
 * **`_merge_candidates` never merges an `ends_run` scenario** (its arm is in
-  `BranchConstraints.ending_arms`: STOP RUN / GOBACK, or a write to an item a
+  `BranchConstraints.ending_arms`: STOP RUN / GOBACK / EXEC CICS RETURN, XCTL
+  or ABEND (#109), or a write to an item a
   `PERFORM ... UNTIL` tests), in either direction: what the other arm needs
   comes after the run or the loop ended.
 * A guard arm id joining several staying arms (`WHEN_1|WHEN_2`,
