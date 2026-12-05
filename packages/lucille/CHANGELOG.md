@@ -4,6 +4,41 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.3.0](https://github.com/samdion1994/Lucille/compare/v2.2.0...v2.3.0) (2026-12-05)
+
+
+### Features
+
+* **mock,cobol:** DFHVALUE/REPORTING mock support, fixture-to-.cut emission, schemas/codecs, data conversion, and PII masking ([#81](https://github.com/samdion1994/Lucille/issues/81)) ([d618d64](https://github.com/samdion1994/Lucille/commit/d618d64f4c5c3e31102f32d32ddab5f0721c854d))
+* **mock,scan:** phase 1 truthful data, key-linked app inputs, and semantic diffs ([#86](https://github.com/samdion1994/Lucille/issues/86)) ([13a9085](https://github.com/samdion1994/Lucille/commit/13a9085a454947675f5433cf328fa8889083bce2))
+* **mock:** generated tests for CICS programs check what the screen sends back ([#104](https://github.com/samdion1994/Lucille/issues/104)) ([ee91430](https://github.com/samdion1994/Lucille/commit/ee914305597f8d4d4a3e7ee1ea4fd5de6ee56bc9))
+* **mock:** lu mock screens runs CICS programs screen to screen ([#111](https://github.com/samdion1994/Lucille/issues/111)) ([6ded12f](https://github.com/samdion1994/Lucille/commit/6ded12f0fcee1119999837ce671398342d652983))
+* optimize AI hooks, Windows init/diff speed, and add Hydrogen scale charts ([#74](https://github.com/samdion1994/Lucille/issues/74)) ([735d7bb](https://github.com/samdion1994/Lucille/commit/735d7bbcf9b88dac36f21d610c64961b899f5c26))
+* **scan,cobol:** declare site wrapper programs in lucille.toml ([#85](https://github.com/samdion1994/Lucille/issues/85)) ([2a994e4](https://github.com/samdion1994/Lucille/commit/2a994e4cbf268008d669210678864d2e6363fc69))
+* **site:** add low-hanging fruit migration candidate demo ([#71](https://github.com/samdion1994/Lucille/issues/71)) ([53f5e8d](https://github.com/samdion1994/Lucille/commit/53f5e8d0bef94f023afcb4f03a8fd5f82521ae52))
+
+
+### Bug Fixes
+
+* **cobol,mock:** fix cut_emitter field_equals/status quoting and optimize fixture generation ([#93](https://github.com/samdion1994/Lucille/issues/93)) ([4521f8b](https://github.com/samdion1994/Lucille/commit/4521f8b494a964ae62c64be2419c688f1013af5a))
+* dataset read/write direction, composite test-data keys, control-card datasets and lu ask routing ([#73](https://github.com/samdion1994/Lucille/issues/73)) ([89b61f7](https://github.com/samdion1994/Lucille/commit/89b61f719bed5a515ae1d050fef7a8ac6d64d436))
+* **jcl:** parse_disposition reads a DISP string padded with spaces ([#108](https://github.com/samdion1994/Lucille/issues/108)) ([fef0bc8](https://github.com/samdion1994/Lucille/commit/fef0bc86793c0efd96bbeec7a57cff94031d5dbe))
+* **mock:** compute USE REAL SQL arithmetic exactly, inside a statement too ([#103](https://github.com/samdion1994/Lucille/issues/103)) ([848441b](https://github.com/samdion1994/Lucille/commit/848441b89a65c2836908fd924b67fbe8c9cec6bb))
+* **mock:** generated CICS tests fill the COMMAREA and stop failing on arrival ([#107](https://github.com/samdion1994/Lucille/issues/107)) ([04ab6fc](https://github.com/samdion1994/Lucille/commit/04ab6fc788b6454956cbdd946f3a66e0e5d9d92a))
+* **mock:** read whole-number text up to the 64-bit range as an integer in exact SQL arithmetic ([#105](https://github.com/samdion1994/Lucille/issues/105)) ([e9e3837](https://github.com/samdion1994/Lucille/commit/e9e383713031a4266a46c901a101c4e4c6121fc8))
+* resolve security, COBOL, JCL, PL/I, ASM, defs, mock, scan, and workspace audit bugs ([#78](https://github.com/samdion1994/Lucille/issues/78)) ([0e6b9b3](https://github.com/samdion1994/Lucille/commit/0e6b9b376a15b5c8535cbae00f9f7b97d7ad79f9))
+* resolve security, COBOL, JCL, PL/I, defs, mock, core, and workspace audit bugs ([#80](https://github.com/samdion1994/Lucille/issues/80)) ([469bb4d](https://github.com/samdion1994/Lucille/commit/469bb4d4995751e633ff4a1c6d687e09789f8fe0))
+* resolve security, parser, analysis, mock, and workspace audit bugs ([#75](https://github.com/samdion1994/Lucille/issues/75)) ([29a2c17](https://github.com/samdion1994/Lucille/commit/29a2c17713aba953ad382bfe30affa82da4924de))
+* **scan:** populate data_items and field_flows on fresh auto-scan ([#79](https://github.com/samdion1994/Lucille/issues/79)) ([2f99d47](https://github.com/samdion1994/Lucille/commit/2f99d4790b6281505e0274d6d0b9c58fe97fbdba))
+* the seven open bug-finder issues (SQL emulator decimals and defaults, convert, generated tests, wrappers) ([#101](https://github.com/samdion1994/Lucille/issues/101)) ([8cec224](https://github.com/samdion1994/Lucille/commit/8cec2248b4c33e2bf643ad2782808875e50bd690))
+
+
+### Documentation
+
+* add inferred cost panel to Hydrogen scale benchmark charts ([#76](https://github.com/samdion1994/Lucille/issues/76)) ([ee3f2fd](https://github.com/samdion1994/Lucille/commit/ee3f2fd7b51184e9056bdf9828ce330bbe961d9f))
+* bring CLAUDE.md files and OKF pages up to date ([#84](https://github.com/samdion1994/Lucille/issues/84)) ([ef9dca2](https://github.com/samdion1994/Lucille/commit/ef9dca282f0c89aa8375532f6815edaaf6a76cc4))
+* document lu scan SQLite database and link from README ([408420b](https://github.com/samdion1994/Lucille/commit/408420b09cf01a38d452bc0a09fd945b0196727c))
+
 ## [2.2.0](https://github.com/samdion1994/Lucille/compare/v2.1.0...v2.2.0) (2026-11-30)
 
 
