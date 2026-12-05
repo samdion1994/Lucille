@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-12-05T15:00:00Z
+timestamp: 2026-12-05T16:30:00Z
 ---
 
 # Overview
@@ -1311,7 +1311,11 @@ paragraph-grouped path described above, unchanged. A real
   (#262, never in a bundle), and a CALL / DYNCALL whose every argument the
   program supplies (#300, `_program_supplied_call_keys`: lucille cobol's own
   `BoundaryInventoryAnalyzer`, each `call_args` direction OUT -- the
-  bundle counts it but has nothing to generate for it). This exact comparison is pinned by
+  bundle counts it but has nothing to generate for it). One bundle-only shape
+  is expected too (#110, `_covered_by_shorter_key`): an SQL / CICS / DLI key
+  that a generated MOCK key is a whole-name prefix of (`_exec_prefix_matches`),
+  as with `RETURN TRANSID ( X )` and `RETURN TRANSID ( X ) COMMAREA` in one
+  program, which one MOCK answers. This exact comparison is pinned by
   `tests/mock/unit/test_fixture_bundle_contract.py`, parametrized over the
   `examples/*/` corpus — a mismatch there must be root-caused (nested-site
   span annotation missing, a real lu cobol gap, etc.), not silently

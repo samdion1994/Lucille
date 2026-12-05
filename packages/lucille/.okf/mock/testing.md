@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing
 description: Unit vs. integration split, the Docker-availability skip guard, the fixtures/ corpus, and the worked GnuCOBOL examples (INVUPDT, ORDRPROC, CUSTINQ, RATERTE, CUSTPROG, CLAIMSEG, FLOWMOCK, TAXFILE, STATELKUP, REGNAVG, CPYPROC, plus the real-world/ and nist-cobol85/ example sets covered by their own READMEs).
 tags: [testing, ci, examples, fixtures]
-timestamp: 2026-12-05T16:00:00Z
+timestamp: 2026-12-05T16:30:00Z
 ---
 # Overview
 
@@ -608,6 +608,14 @@ on a program that returns early when EIBCALEN is 0 writes that arm as a case
 of its own and one case per later branch (RETURN, RETURN with RESP, XCTL,
 ABEND). `tests/mock/integration/test_cics_return_ends_arm.py` runs the
 generated suite: 10 cases pass.
+
+## Key mismatch warning and prefix keys (#110)
+
+`tests/mock/unit/test_key_mismatch_prefix.py`: `generate --with-data` on a
+program with a short and a long form of one CICS command prints no "boundary
+key mismatch" warning; a longer bundle key a MOCK key prefixes is matched; a
+key nothing answers (`FETCH C10` against `FETCH C1`, another command, a CALL)
+still warns.
 
 ## Retired command names
 

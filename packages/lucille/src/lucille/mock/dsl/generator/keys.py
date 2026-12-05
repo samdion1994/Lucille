@@ -325,6 +325,27 @@ def _program_supplied_call_keys(program: Any) -> set[tuple[str, str]]:
     return keys
 
 
+_EXEC_CATEGORY_NAMES = frozenset(category.value for category in EXEC_CATEGORIES)
+
+
+def _covered_by_shorter_key(
+    pair: tuple[str, str], mock_set: set[tuple[str, str]]
+) -> bool:
+    """Whether a generated MOCK key already answers the SQL / CICS / DLI
+    bundle key *pair*: a MOCK key matches a site by prefix, so a program
+    with `EXEC CICS RETURN TRANSID('X')` and `EXEC CICS RETURN TRANSID('X')
+    COMMAREA(...)` gets one `MOCK CICS "RETURN TRANSID ( X )"` for both,
+    while the bundle keys each command by its own text (issue #110)."""
+    category, key = pair
+    if category not in _EXEC_CATEGORY_NAMES:
+        return False
+    text = _exec_match_form(key)
+    return any(
+        other == category and _exec_prefix_matches(_exec_match_form(mock_key), text)
+        for other, mock_key in mock_set
+    )
+
+
 def _warn_on_key_mismatch(
     mock_keys: dict[tuple[MockCategory, str], BoundarySite],
     bundle_keys: set[tuple[str, str]],
@@ -353,7 +374,11 @@ def _warn_on_key_mismatch(
     }
     # A key lu mock already lists as "not mockable" is an expected gap,
     # not a disagreement between the two walks.
-    only_in_bundle = bundle_keys - mock_set - unmockable_keys
+    only_in_bundle = {
+        pair
+        for pair in bundle_keys - mock_set - unmockable_keys
+        if not _covered_by_shorter_key(pair, mock_set)
+    }
     if not only_in_mock and not only_in_bundle:
         return
     print(
