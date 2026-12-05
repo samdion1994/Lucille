@@ -29,6 +29,7 @@ pytestmark = pytest.mark.unit
         ("(,CATLG,DELETE)", ("NEW", "CATLG", "DELETE")),
         ("(,,DELETE)", ("NEW", "", "DELETE")),
         ("( mod , keep )", ("MOD", "KEEP", "")),
+        (" (NEW,CATLG,DELETE) ", ("NEW", "CATLG", "DELETE")),
     ],
 )
 def test_parse_disposition(raw, expected):
