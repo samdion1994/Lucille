@@ -414,6 +414,38 @@ class CicsSession:
         self.screens.append(screen)
         return RESP_NORMAL, {"MAP": map_name, "MAPSET": mapset}
 
+    def send_text(self, text: str, *, erase: bool = True) -> CicsScreenState:
+        """The screen a `SEND TEXT` (or a SEND with no map) leaves: the
+        text from the top left, a row per 80 characters, over what was
+        there unless *erase*."""
+        rows, cols = 24, 80
+        previous = self._active_screen
+        if previous is not None and not erase:
+            rows, cols = previous.rows, previous.cols
+            canvas = [list(row.ljust(cols)[:cols]) for row in previous.grid]
+            canvas += [[" "] * cols for _ in range(rows - len(canvas))]
+        else:
+            canvas = [[" "] * cols for _ in range(rows)]
+        for index, char in enumerate(text[: rows * cols]):
+            if char.isprintable():
+                canvas[index // cols][index % cols] = char
+        screen = CicsScreenState(
+            mapset="",
+            map_name="",
+            rows=rows,
+            cols=cols,
+            fields={"TEXT": text},
+            grid=tuple("".join(row) for row in canvas),
+        )
+        self._active_screen = screen
+        self.screens.append(screen)
+        return screen
+
+    def clock(self) -> _dt.datetime:
+        """The session's date and time (`current_date`, else
+        `LUCILLE_MOCK_CURRENT_DATE`, else a fixed day)."""
+        return _resolve_cics_clock(self.current_date)
+
     def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         map_name = args.get("MAP", "").upper()
         mapset = args.get("MAPSET", map_name).upper()
@@ -674,6 +706,9 @@ class CicsSession:
         julian = f"{moment.strftime('%y')}{moment.timetuple().tm_yday:03d}"
         return RESP_NORMAL, {
             "YYYYMMDD": f"{moment:%Y}{dsep}{moment:%m}{dsep}{moment:%d}",
+            "MMDDYYYY": f"{moment:%m}{dsep}{moment:%d}{dsep}{moment:%Y}",
+            "DDMMYYYY": f"{moment:%d}{dsep}{moment:%m}{dsep}{moment:%Y}",
+            "YYMMDD": f"{moment:%y}{dsep}{moment:%m}{dsep}{moment:%d}",
             "MMDDYY": f"{moment:%m}{dsep}{moment:%d}{dsep}{moment:%y}",
             "DDMMYY": f"{moment:%d}{dsep}{moment:%m}{dsep}{moment:%y}",
             "YYDDD": julian,

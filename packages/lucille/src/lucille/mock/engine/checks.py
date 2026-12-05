@@ -126,6 +126,9 @@ class StaticCheckResult:
     real_programs: list[PreparedReal] = field(default_factory=list)
     #: True when any case uses the Phase 2/3 runtime broker (e.g. `USE REAL SQL`).
     uses_broker: bool = False
+    #: True when a case runs as a CICS session task (`engine.real_cics`):
+    #: the driver then carries `splicer.cics_wire`'s fields and paragraphs.
+    uses_cics_session: bool = False
     #: Explicit opt-in mock profile names expanded from `USE PROFILE "<name>"`.
     active_profiles: list[str] = field(default_factory=list)
 
@@ -173,6 +176,10 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
     )
     if checked.uses_broker:
         lines.extend(line.lstrip() for line in broker_working_storage_lines())
+    if checked.uses_cics_session:
+        from lucille.mock.splicer.cics_wire import working_storage_lines
+
+        lines.extend(working_storage_lines())
     return lines or None
 
 
@@ -415,6 +422,7 @@ def run_static_checks(
     case_positions: list[int] | None = None,
     *,
     source_origin: Path | None = None,
+    real_cics: bool = False,
 ) -> StaticCheckResult:
     """Faithful transcription of `_cmd_run`'s pre-toolchain check sequence,
     including its short-circuit behavior: each numbered stage stops the
@@ -422,7 +430,11 @@ def run_static_checks(
     which accumulates across every case before returning.
 
     Refusal problems and notes name lines of the `.cbl` (or copybook) the
-    user has open, not of the copybook-expanded source (issue #241)."""
+    user has open, not of the copybook-expanded source (issue #241).
+
+    `real_cics` (`lu mock screens`): every case runs as one task of a CICS
+    session, which answers each EXEC CICS command no MOCK does
+    (`engine.real_cics`)."""
     out = _run_static_checks(
         source_path,
         cut_path,
@@ -433,6 +445,7 @@ def run_static_checks(
         model_rebinds,
         case_positions,
         source_origin=source_origin,
+        real_cics=real_cics,
     )
     relabel = source_line_relabeler(out.source_location_map)
     out.problems = [
@@ -473,6 +486,7 @@ class _StaticChecks:
     model_rebinds: bool
     case_positions: list[int] | None
     source_origin: Path | None = None
+    real_cics: bool = False
     out: StaticCheckResult = field(default_factory=StaticCheckResult)
     raw_source: str = ""
     program_source: str = ""
@@ -647,6 +661,10 @@ class _StaticChecks:
         # The unselected cases still count towards whether a BEFORE-EACH/
         # BEFORE-ALL mock is reached at all (step 8's sweep, issue #250).
         self.all_cases = list(suite.test_cases)
+        if self.real_cics:
+            # `lu mock screens`: each case is one task of a CICS session.
+            for case in suite.test_cases:
+                case.real_cics = True
         if not self._stop(
             filter_suite_cases(
                 suite, self.case_names, self.tag_names, self.case_positions
@@ -736,6 +754,10 @@ class _StaticChecks:
 
             if not self._stop(expand_real_sql(suite, ast, surface, self.cut_path, out)):
                 return False
+        if any(case.real_cics for case in suite.test_cases):
+            from lucille.mock.engine.real_cics import expand_real_cics
+
+            expand_real_cics(suite, ast, surface, out)
         if not self._stop(self._check_contracts()):
             return False
         self._note_unreset_items()
@@ -1387,6 +1409,7 @@ def _run_static_checks(
     case_positions: list[int] | None = None,
     *,
     source_origin: Path | None = None,
+    real_cics: bool = False,
 ) -> StaticCheckResult:
     run = _StaticChecks(
         source_path,
@@ -1398,6 +1421,7 @@ def _run_static_checks(
         model_rebinds,
         case_positions,
         source_origin=source_origin,
+        real_cics=real_cics,
     )
     stages = (
         run.stage_read_source,

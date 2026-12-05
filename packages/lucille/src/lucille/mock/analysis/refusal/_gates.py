@@ -198,7 +198,7 @@ def directive_matches_site(directive: MockDirective, site: BoundarySite) -> bool
     if site.category is not directive.category:
         return False
     if directive.category in EXEC_CATEGORIES:
-        if directive.real_sql:
+        if directive.real_sql or directive.real_cics:
             return _exec_match_form(directive.key) == _exec_match_form(
                 site.match_text or ""
             )
@@ -250,10 +250,11 @@ def matching_directives(
     EXTEND` over `MOCK OPEN F`): a qualified MOCK takes its form away from
     the bare one. Each file of a multi-file OPEN keeps its own best.
     An explicit `MOCK SQL` always overrides a synthesized `USE REAL SQL`
-    directive for the same site."""
+    directive for the same site, and an explicit `MOCK CICS` a synthesized
+    session one (`MockDirective.real_cics`)."""
     matches = [d for d in mocks if directive_matches_site(d, site)]
-    if len(matches) > 1 and site.category is MockCategory.SQL:
-        explicit = [d for d in matches if not d.real_sql]
+    if len(matches) > 1 and site.category in (MockCategory.SQL, MockCategory.CICS):
+        explicit = [d for d in matches if not (d.real_sql or d.real_cics)]
         if explicit:
             matches = explicit
     if len(matches) > 1 and site.category in (MockCategory.READ, MockCategory.OPEN):

@@ -1,0 +1,513 @@
+"""COBOL for a program that runs as one task of a CICS session.
+
+`lu mock screens` runs each online program compiled, once per task, against
+a `runtime.cics_session.CicsSession`. Every EXEC CICS command a case does
+not mock is replaced by the lines built here: they send the command and its
+operands through the runtime broker (`runtime.cics_wire.CicsTask`
+answers), then take back the response code and whatever the command
+returns.
+
+The exchange is a few small requests per command, so no line limit of the
+compiler's ACCEPT (8,191 characters in GnuCOBOL 3.2) or of a request buffer
+bounds an operand:
+
+* ``PUT``  one operand the command reads: its bytes as hex (``X=``, in
+  10,000-byte pieces), or a number (``V=``).
+* the command itself: its verb, its source line (``LINE=``, which no
+  ``PUT`` or ``GET`` of the wire has, so EXEC CICS PUT CONTAINER is told
+  from them), its literal operands and flags, and the data name behind each operand (``OPTION@=NAME``). The
+  response's status is the command's RESP.
+* ``GET`` / ``GETN``  one operand the command wrote, in 1,000-byte pieces
+  of hex, or as a number.
+
+Bytes travel as hex because a COMMAREA or a record holds binary fields and
+LOW-VALUES, which a text line would not carry.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+
+from lucille.mock.runtime.broker import REQ_PREFIX, RES_PREFIX, encode_value
+
+#: The request field naming the test case that sent it.
+CASE_FIELD = "__CASE"
+#: The key of the request that starts a task (the session answers with the
+#: EIB values and the COMMAREA the task starts with).
+TASK_KEY = "TASK"
+#: Bytes of an operand per GET response (2,000 hex characters).
+GET_CHUNK = 1000
+#: Bytes of an operand per PUT request: the broker reads a line of at most
+#: 64 KiB at once, and this keeps a request well under it.
+PUT_CHUNK = 10000
+#: The largest operand the scratch fields hold, CICS's own COMMAREA limit.
+MAX_OPERAND = 32767
+
+#: Options whose operand is a number, whatever the item's own type.
+NUMERIC_OPTIONS = frozenset(
+    {"LENGTH", "FLENGTH", "KEYLENGTH", "ITEM", "NUMITEMS", "ABSTIME", "MAXLENGTH"}
+)
+#: Options that say how a failure is reported, not what the command does.
+_HANDLING_OPTIONS = frozenset({"RESP", "RESP2", "NOHANDLE"})
+#: command verb -> the options the command may write (its other options
+#: are only read).
+_WRITTEN: dict[str, frozenset[str]] = {
+    "READ": frozenset({"INTO", "LENGTH", "RIDFLD"}),
+    "READNEXT": frozenset({"INTO", "LENGTH", "RIDFLD"}),
+    "READPREV": frozenset({"INTO", "LENGTH", "RIDFLD"}),
+    "READQ": frozenset({"INTO", "LENGTH", "NUMITEMS"}),
+    "WRITEQ": frozenset({"ITEM", "NUMITEMS"}),
+    "RECEIVE": frozenset({"INTO", "LENGTH"}),
+    "LINK": frozenset({"COMMAREA"}),
+    "GET": frozenset({"INTO", "FLENGTH"}),
+    "ASKTIME": frozenset({"ABSTIME"}),
+}
+#: Options a command that writes them never reads.
+_WRITE_ONLY = frozenset({"INTO", "NUMITEMS"})
+#: FORMATTIME reads these and writes every other operand.
+_FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
+
+_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+_EXEC_RE = re.compile(r"\bEXEC\s+CICS\b(.*?)(?:\bEND-EXEC\b|\Z)", re.I | re.S)
+_LENGTH_OF_RE = re.compile(r"^LENGTH\s+OF\b", re.I)
+
+
+@dataclass(frozen=True)
+class CicsOperand:
+    """One option of an EXEC CICS command as the program wrote it. `text`
+    is the operand between the parentheses (None for a flag such as
+    ERASE)."""
+
+    option: str
+    text: str | None = None
+
+    @property
+    def kind(self) -> str:
+        """ "flag", "text" (a quoted literal), "number" (a numeric literal
+        or a `LENGTH OF` expression) or "data" (a data reference)."""
+        if self.text is None:
+            return "flag"
+        if self.text[:1] in "\"'":
+            return "text"
+        if self.text[:1] in "0123456789+-" or _LENGTH_OF_RE.match(self.text):
+            return "number"
+        return "data"
+
+    @property
+    def literal(self) -> str:
+        """A quoted literal's own text."""
+        text = self.text or ""
+        return text[1:-1] if len(text) >= 2 and text[0] == text[-1] else text
+
+    @property
+    def data_name(self) -> str:
+        """The data name a data reference starts with, upper case."""
+        match = _WORD_RE.match(self.text or "")
+        return match.group(0).upper() if match else ""
+
+
+def _without_comment(line: str) -> str:
+    """`line` up to an inline `*>` comment that is outside a literal."""
+    quote = ""
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif line.startswith("*>", index):
+            return line[:index]
+    return line
+
+
+def _balanced(text: str, start: int) -> int:
+    """The index after the parenthesis closing the one at `start`, quotes
+    respected (the end of the text when it never closes)."""
+    depth = 0
+    quote = ""
+    for index in range(start, len(text)):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return len(text)
+
+
+def parse_cics_command(statement_text: str) -> tuple[str, list[CicsOperand]]:
+    """(verb, options) of the EXEC CICS command in `statement_text`, the
+    statement's own source lines. Read from the source and not from the
+    parsed statement, whose option values have lost their quotes: a
+    literal `'COSGN0A'` and a data name `COSGN0A` are the same there."""
+    text = " ".join(_without_comment(line) for line in statement_text.splitlines())
+    match = _EXEC_RE.search(text)
+    body = match.group(1) if match else text
+    operands: list[CicsOperand] = []
+    index = 0
+    while index < len(body):
+        word = _WORD_RE.match(body, index)
+        if word is None:
+            index += 1
+            continue
+        index = word.end()
+        rest = len(body) - len(body[index:].lstrip())
+        operand: str | None = None
+        if rest < len(body) and body[rest] == "(":
+            index = _balanced(body, rest)
+            operand = " ".join(body[rest + 1 : index - 1].split())
+        operands.append(CicsOperand(word.group(0).upper(), operand))
+    if not operands:
+        return "", []
+    return operands[0].option, operands[1:]
+
+
+def _is_written(verb: str, option: str) -> bool:
+    if verb == "ASSIGN":
+        return True
+    if verb == "FORMATTIME":
+        return option not in _FORMATTIME_READ
+    return option in _WRITTEN.get(verb, frozenset())
+
+
+def _is_read(verb: str, option: str) -> bool:
+    if not _is_written(verb, option):
+        return True
+    return verb not in ("ASSIGN", "FORMATTIME") and option not in _WRITE_ONLY
+
+
+def _is_number(operand: CicsOperand, numeric: Collection[str]) -> bool:
+    return (
+        operand.kind == "number"
+        or operand.option in NUMERIC_OPTIONS
+        or operand.data_name in numeric
+    )
+
+
+def _implied_map_area(
+    verb: str, operands: Sequence[CicsOperand], known: Collection[str]
+) -> CicsOperand | None:
+    """The map area BMS implies when SEND MAP names no FROM and RECEIVE MAP
+    no INTO: the literal map name followed by O, or by I."""
+    option, suffix = ("FROM", "O") if verb == "SEND" else ("INTO", "I")
+    if verb not in ("SEND", "RECEIVE") or any(op.option == option for op in operands):
+        return None
+    if any(op.option == "MAPONLY" for op in operands):
+        return None
+    for operand in operands:
+        if operand.option == "MAP" and operand.kind == "text":
+            name = f"{operand.literal.strip().upper()}{suffix}"
+            return CicsOperand(option, name) if name in known else None
+    return None
+
+
+def _command_text(
+    verb: str, line: int, operands: Sequence[CicsOperand], handled: bool
+) -> str:
+    """The command request's key and literal fields, as the wire carries
+    them (values percent-encoded)."""
+    fields = [("LINE", str(line))]
+    if handled:
+        fields.append(("HANDLED", "1"))
+    for operand in operands:
+        kind = operand.kind
+        if kind == "flag":
+            fields.append((operand.option, "1"))
+        elif kind == "text":
+            fields.append((operand.option, operand.literal))
+        elif kind == "number" and not _LENGTH_OF_RE.match(operand.text or ""):
+            fields.append((operand.option, operand.text or ""))
+        elif kind == "data":
+            fields.append((f"{operand.option}@", operand.data_name))
+    return "|".join(
+        [
+            encode_value(verb),
+            *(f"{name}={encode_value(value)}" for name, value in fields),
+        ]
+    )
+
+
+def _move_literal(text: str, target: str) -> list[str]:
+    """MOVE a long literal to `target`, a piece per line."""
+    pieces = [text[at : at + 50] for at in range(0, len(text), 50)] or [""]
+    lines = [f"MOVE SPACES TO {target}", "STRING"]
+    lines += [
+        '    "' + piece.replace('"', '""') + '" DELIMITED BY SIZE' for piece in pieces
+    ]
+    return [*lines, f"    INTO {target}", "END-STRING"]
+
+
+def _put_lines(operand: CicsOperand, number: bool) -> list[str]:
+    text = operand.text or ""
+    name = f'MOVE "{operand.option}" TO UT-CICS-NAME'
+    if number:
+        return [name, f"MOVE {text} TO UT-CICS-NUMV", "PERFORM UT-CICS-PUTN"]
+    return [
+        name,
+        f"MOVE LENGTH OF {text} TO UT-CICS-LEN",
+        f"MOVE FUNCTION HEX-OF({text}) TO UT-CICS-HEX",
+        "PERFORM UT-CICS-PUT",
+    ]
+
+
+def _get_lines(option: str, target: str, number: bool) -> list[str]:
+    name = f'MOVE "{option}" TO UT-CICS-NAME'
+    if number:
+        return [
+            name,
+            "PERFORM UT-CICS-GETN",
+            'IF UT-CICS-FOUND = "Y"',
+            f"    MOVE UT-CICS-NUMV TO {target}",
+            "END-IF",
+        ]
+    return [
+        name,
+        f"MOVE LENGTH OF {target} TO UT-CICS-MAX",
+        "PERFORM UT-CICS-GET",
+        'IF UT-CICS-FOUND = "Y" AND UT-CICS-LEN > 0',
+        f"    MOVE UT-CICS-BUF(1:UT-CICS-LEN) TO {target}",
+        "END-IF",
+    ]
+
+
+def real_cics_site_lines(
+    statement_text: str,
+    line: int,
+    *,
+    numeric: Collection[str] = (),
+    known: Collection[str] = (),
+    eib_names: Sequence[str] = (),
+) -> list[str]:
+    """The lines that run one EXEC CICS command against the session, with
+    no indentation: send what the command reads, the command, then take
+    its response code and what it wrote.
+
+    `numeric` names the program's numeric items, `known` every data name
+    it declares (to find the map area a SEND MAP or RECEIVE MAP implies),
+    `eib_names` whichever of EIBRESP / EIBRESP2 it has."""
+    verb, operands = parse_cics_command(statement_text)
+    implied = _implied_map_area(verb, operands, known)
+    if implied is not None:
+        operands = [*operands, implied]
+    handled = any(op.option in _HANDLING_OPTIONS for op in operands)
+    responses = {
+        op.option: op.text
+        for op in operands
+        if op.option in ("RESP", "RESP2") and op.text
+    }
+    operands = [op for op in operands if op.option not in _HANDLING_OPTIONS]
+    lines: list[str] = []
+    for operand in operands:
+        if operand.kind in ("flag", "text") or not _is_read(verb, operand.option):
+            continue
+        is_length_of = bool(_LENGTH_OF_RE.match(operand.text or ""))
+        if operand.kind == "number" and not is_length_of:
+            continue  # a numeric literal travels with the command
+        lines.extend(_put_lines(operand, _is_number(operand, numeric)))
+    lines.extend(
+        _move_literal(_command_text(verb, line, operands, handled), "UT-CICS-CMD")
+    )
+    lines.append("PERFORM UT-CICS-EXEC")
+    for eib, value in (("EIBRESP", "UT-CICS-RESP"), ("EIBRESP2", "0")):
+        if eib in eib_names:
+            lines.append(f"MOVE {value} TO {eib}")
+    for option, value in (("RESP", "UT-CICS-RESP"), ("RESP2", "0")):
+        if option in responses:
+            lines.append(f"MOVE {value} TO {responses[option]}")
+    for operand in operands:
+        if operand.kind != "data" or not _is_written(verb, operand.option):
+            continue
+        lines.extend(
+            _get_lines(operand.option, operand.text or "", _is_number(operand, numeric))
+        )
+    return lines
+
+
+def working_storage_lines() -> list[str]:
+    """The scratch fields the lines above and the paragraphs below use, on
+    top of `broker_splice.broker_working_storage_lines`."""
+    return [
+        "01  UT-CICS-CMD            PIC X(2048) VALUE SPACES.",
+        "01  UT-CICS-NAME           PIC X(40) VALUE SPACES.",
+        "01  UT-CICS-LEN            PIC 9(9) VALUE 0.",
+        "01  UT-CICS-MAX            PIC 9(9) VALUE 0.",
+        "01  UT-CICS-TOT            PIC 9(9) VALUE 0.",
+        "01  UT-CICS-GOT            PIC 9(9) VALUE 0.",
+        "01  UT-CICS-NUMV           PIC S9(18) VALUE 0.",
+        "01  UT-CICS-NUMED          PIC -(18)9.",
+        "01  UT-CICS-EDIT           PIC Z(8)9.",
+        "01  UT-CICS-EDIT2          PIC Z(8)9.",
+        "01  UT-CICS-RESP           PIC S9(9) VALUE 0.",
+        '01  UT-CICS-FOUND          PIC X VALUE "N".',
+        "01  UT-CICS-TOTX           PIC X(40) VALUE SPACES.",
+        f"01  UT-CICS-PART           PIC X({GET_CHUNK * 2 + 2}) VALUE SPACES.",
+        f"01  UT-CICS-HEXIN          PIC X({GET_CHUNK * 2}) VALUE SPACES.",
+        f"01  UT-CICS-CHUNK          PIC X({GET_CHUNK}) VALUE SPACES.",
+        f"01  UT-CICS-HEX            PIC X({MAX_OPERAND * 2}) VALUE SPACES.",
+        f"01  UT-CICS-BUF            PIC X({MAX_OPERAND}) VALUE SPACES.",
+    ]
+
+
+_REQUEST = f'DISPLAY "{REQ_PREFIX}" UT-BROKER-SEQ "|CICS|'
+_CASE = f'"|{CASE_FIELD}=" FUNCTION TRIM(UT-CURRENT-CASE)'
+_ANSWERED = f'UT-BROKER-TAG = "{RES_PREFIX.rstrip("|")}"'
+
+
+def _paragraph(name: str, body: Sequence[str]) -> list[str]:
+    lines = [f"       {name}."]
+    lines += [f"           {text}" for text in body[:-1]]
+    return [*lines, f"           {body[-1]}.", ""]
+
+
+def _task_start_body(eib: bool, commarea: str | None) -> list[str]:
+    body = [f'MOVE "{TASK_KEY}" TO UT-CICS-CMD', "PERFORM UT-CICS-EXEC"]
+    if eib:
+        for name in ("EIBCALEN", "EIBDATE", "EIBTIME", "EIBTASKN"):
+            body.extend(_get_lines(name, name, number=True))
+        for name in ("EIBAID", "EIBTRNID", "EIBTRMID"):
+            body.extend(_get_lines(name, name, number=False))
+    if commarea:
+        body.extend(_get_lines("COMMAREA", commarea, number=False))
+    return body
+
+
+def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
+    """The paragraphs the site lines PERFORM, and `UT-CICS-TASK-START`,
+    which a case PERFORMs before the program: it asks the session what the
+    task starts with and sets the EIB (when the program has one, `eib`)
+    and the COMMAREA (`commarea`, the name the program declares it by)."""
+    exchange = [
+        "MOVE SPACES TO UT-BROKER-RES UT-BROKER-TAG UT-BROKER-STATUS",
+        "MOVE SPACES TO UT-CICS-TOTX UT-CICS-PART",
+        "ACCEPT UT-BROKER-RES",
+        'UNSTRING UT-BROKER-RES DELIMITED BY "|" INTO',
+        "    UT-BROKER-TAG UT-BROKER-RSEQ UT-BROKER-STATUS",
+        "    UT-CICS-TOTX UT-CICS-PART",
+        "END-UNSTRING",
+    ]
+    lines: list[str] = []
+    lines += _paragraph(
+        "UT-CICS-EXEC",
+        [
+            "ADD 1 TO UT-BROKER-SEQ",
+            f'{_REQUEST}" FUNCTION TRIM(UT-CICS-CMD)',
+            f"    {_CASE}",
+            *exchange,
+            # With no session on the other side of the pipe the command
+            # fails as an invalid request, never as a success.
+            f"IF {_ANSWERED}",
+            "    MOVE FUNCTION NUMVAL(UT-BROKER-STATUS) TO UT-CICS-RESP",
+            "ELSE",
+            "    MOVE 16 TO UT-CICS-RESP",
+            "END-IF",
+        ],
+    )
+    lines += _paragraph(
+        "UT-CICS-PUT",
+        [
+            f"IF UT-CICS-LEN > {MAX_OPERAND}",
+            f"    MOVE {MAX_OPERAND} TO UT-CICS-LEN",
+            "END-IF",
+            "MOVE 0 TO UT-CICS-GOT",
+            "PERFORM UT-CICS-PUT-PIECE WITH TEST AFTER",
+            "    UNTIL UT-CICS-GOT >= UT-CICS-LEN",
+        ],
+    )
+    lines += _paragraph(
+        "UT-CICS-PUT-PIECE",
+        [
+            "ADD 1 TO UT-BROKER-SEQ",
+            "COMPUTE UT-CICS-TOT = UT-CICS-LEN - UT-CICS-GOT",
+            f"IF UT-CICS-TOT > {PUT_CHUNK}",
+            f"    MOVE {PUT_CHUNK} TO UT-CICS-TOT",
+            "END-IF",
+            "IF UT-CICS-TOT = 0",
+            f'    {_REQUEST}PUT" {_CASE}',
+            '        "|N=" FUNCTION TRIM(UT-CICS-NAME) "|X="',
+            "ELSE",
+            f'    {_REQUEST}PUT" {_CASE}',
+            '        "|N=" FUNCTION TRIM(UT-CICS-NAME) "|X="',
+            "        UT-CICS-HEX(UT-CICS-GOT * 2 + 1:UT-CICS-TOT * 2)",
+            "END-IF",
+            "ADD UT-CICS-TOT TO UT-CICS-GOT",
+            *exchange,
+        ],
+    )
+    lines += _paragraph(
+        "UT-CICS-PUTN",
+        [
+            "ADD 1 TO UT-BROKER-SEQ",
+            "MOVE UT-CICS-NUMV TO UT-CICS-NUMED",
+            f'{_REQUEST}PUT" {_CASE}',
+            '    "|N=" FUNCTION TRIM(UT-CICS-NAME)',
+            '    "|V=" FUNCTION TRIM(UT-CICS-NUMED)',
+            *exchange,
+        ],
+    )
+    lines += _paragraph(
+        "UT-CICS-GETN",
+        [
+            "ADD 1 TO UT-BROKER-SEQ",
+            'MOVE "N" TO UT-CICS-FOUND',
+            f'{_REQUEST}GETN" {_CASE}',
+            '    "|N=" FUNCTION TRIM(UT-CICS-NAME)',
+            *exchange,
+            f'IF {_ANSWERED} AND UT-BROKER-STATUS = "0"',
+            '    MOVE "Y" TO UT-CICS-FOUND',
+            "    MOVE FUNCTION NUMVAL(UT-CICS-TOTX(3:)) TO UT-CICS-NUMV",
+            "END-IF",
+        ],
+    )
+    lines += _paragraph(
+        "UT-CICS-GET",
+        [
+            "MOVE 0 TO UT-CICS-LEN",
+            'MOVE "N" TO UT-CICS-FOUND',
+            f"IF UT-CICS-MAX > {MAX_OPERAND}",
+            f"    MOVE {MAX_OPERAND} TO UT-CICS-MAX",
+            "END-IF",
+            "MOVE 1 TO UT-CICS-TOT",
+            "PERFORM UT-CICS-GET-PIECE",
+            "    UNTIL UT-CICS-LEN >= UT-CICS-TOT",
+        ],
+    )
+    lines += _paragraph(
+        "UT-CICS-GET-PIECE",
+        [
+            "ADD 1 TO UT-BROKER-SEQ",
+            "MOVE UT-CICS-LEN TO UT-CICS-EDIT",
+            "MOVE UT-CICS-MAX TO UT-CICS-EDIT2",
+            f'{_REQUEST}GET" {_CASE}',
+            '    "|N=" FUNCTION TRIM(UT-CICS-NAME)',
+            '    "|O=" FUNCTION TRIM(UT-CICS-EDIT)',
+            '    "|M=" FUNCTION TRIM(UT-CICS-EDIT2)',
+            *exchange,
+            f'IF {_ANSWERED} AND UT-BROKER-STATUS = "0"',
+            '    MOVE "Y" TO UT-CICS-FOUND',
+            "    MOVE FUNCTION NUMVAL(UT-CICS-TOTX(3:)) TO UT-CICS-TOT",
+            "ELSE",
+            "    MOVE UT-CICS-LEN TO UT-CICS-TOT",
+            "END-IF",
+            "IF UT-CICS-TOT > UT-CICS-LEN",
+            "    COMPUTE UT-CICS-GOT = UT-CICS-TOT - UT-CICS-LEN",
+            f"    IF UT-CICS-GOT > {GET_CHUNK}",
+            f"        MOVE {GET_CHUNK} TO UT-CICS-GOT",
+            "    END-IF",
+            f"    MOVE UT-CICS-PART(3:{GET_CHUNK * 2}) TO UT-CICS-HEXIN",
+            "    MOVE FUNCTION HEX-TO-CHAR(UT-CICS-HEXIN) TO UT-CICS-CHUNK",
+            "    MOVE UT-CICS-CHUNK(1:UT-CICS-GOT)",
+            "        TO UT-CICS-BUF(UT-CICS-LEN + 1:UT-CICS-GOT)",
+            "    ADD UT-CICS-GOT TO UT-CICS-LEN",
+            "END-IF",
+        ],
+    )
+    lines += _paragraph("UT-CICS-TASK-START", _task_start_body(eib, commarea))
+    return lines

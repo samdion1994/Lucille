@@ -3,7 +3,7 @@ type: Module
 title: DSL (.cut test files)
 description: MockTestSuite/MockTestCase/MockDirective model, the parser that reads .cut text into it, and the generator that scaffolds .cut files from a MockSurface.
 tags: [dsl, parser, cut-file]
-timestamp: 2026-12-04T12:00:00Z
+timestamp: 2026-12-05T15:00:00Z
 ---
 
 # Overview
@@ -2132,3 +2132,23 @@ preserving case-level `MOCK` overrides.
 PERFORM of that case, an earlier call included (`_has_performed`: the open
 PERFORM or one already moved into `case.steps`), since they configure the whole
 case.
+
+## The `.screens` file (`dsl/screen_script.py`, 2026-12-05)
+
+The scenario `lu mock screens` runs; it is not a `.cut` file and has its own
+small parser, `parse_screens(text) -> ScreenScript`. Line based, words split
+with `shlex` (quotes kept so a quoted text is told from a name), `*>` starts a
+comment outside quotes, keywords in any case, names upper-cased. Setup lines
+before the first TURN: `SCREENS "<name>"` (first line), `PROGRAMS`,
+`COPYBOOKS`, `MAPS`, `RESOURCES` (paths, relative to the file),
+`TRANSACTION <t> RUNS <program>`, `FILE <name> FROM "<path>" RECORD <length>
+KEY <position> <length>` (position from 1; the key must fit the record),
+`START <transaction>`. A `TURN "<name>"` holds `TYPE "<text>" INTO <field>`,
+`PRESS ENTER|CLEAR|PA1-3|PF1-24` (default ENTER, stored as the `DFH...` AID
+name) and `EXPECT` lines: `MAP <map>`, `FIELD <field> [NOT] TO BE|CONTAIN
+"<text>"`, `SCREEN [NOT] TO BE|CONTAIN "<text>"`, `PROGRAMS <program>...`,
+`NEXT TRANSACTION <t>`, `NO NEXT TRANSACTION`, `ABEND <code>`, `NO ABEND`
+(`ScreenExpect`: kind, values, name, operator IS / CONTAINS, negated, line).
+Every error is a `ScreenScriptError` naming the line; a file needs a START
+and at least one TURN. There is no `.cut` grammar for a session task: the
+`real_cics` flag on `MockTestCase` / `MockDirective` is set by the engine only.

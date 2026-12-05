@@ -1,0 +1,308 @@
+"""`lu mock screens` without a compiler: the command line, the report, and
+the engine with a stand-in toolchain that sends what the compiled programs
+would (`lucille.mock.engine.screen_chain`)."""
+
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from lucille.mock.cli.commands.screens import _text_report
+from lucille.mock.cli.main import main
+from lucille.mock.dsl.screen_script import parse_screens
+from lucille.mock.engine.screen_chain import ProgramBuilder, run_screens
+from lucille.mock.project.discovery import with_system_copybooks
+from lucille.mock.runtime.broker import BrokerRequest
+
+EXAMPLE = Path(__file__).parents[3] / "examples" / "mock" / "screens"
+
+
+@pytest.fixture
+def bank(tmp_path: Path) -> Path:
+    shutil.copytree(EXAMPLE, tmp_path / "bank")
+    return tmp_path / "bank"
+
+
+def test_a_missing_or_unreadable_file_is_a_usage_error(tmp_path: Path, capsys):
+    assert main(["screens", str(tmp_path / "none.screens")]) == 2
+    assert "no such file" in capsys.readouterr().err
+    bad = tmp_path / "bad.screens"
+    bad.write_text('SCREENS "s"\nSTART SGON\nTURN "t"\n    PRESS F3\n')
+    assert main(["screens", str(bad)]) == 2
+    assert "bad.screens: line 4: PRESS takes ENTER" in capsys.readouterr().err
+
+
+def test_what_the_file_names_is_checked_before_any_compiler(bank: Path, capsys):
+    scenario = bank / "signon.screens"
+    text = scenario.read_text()
+    scenario.write_text(
+        text.replace("data/users.txt", "data/nobody.txt").replace(
+            "START SGON", "START NOPE"
+        )
+    )
+    assert main(["screens", str(scenario)]) == 1
+    out = capsys.readouterr().out
+    assert "FILE USERS: no 'data/nobody.txt'" in out
+    assert "START NOPE: no program runs transaction NOPE" in out
+    assert out.endswith("the scenario did not run\n")
+
+    scenario.write_text(
+        'SCREENS "s"\nRESOURCES "none.csd"\nSTART SGON\n'
+        'FILE X FROM "none.txt" RECORD 7 KEY 1 2\nTURN "t"\n'
+    )
+    assert main(["screens", str(scenario), "--format", "json"]) == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document["passed"] is False
+    assert "RESOURCES 'none.csd': no such file" in document["problems"]
+    assert any("no transaction is known" in p for p in document["problems"])
+    assert any("FILE X" in p for p in document["problems"])
+
+
+def test_the_text_report_shows_a_failed_turn_and_its_screen():
+    document = {
+        "name": "s",
+        "passed": False,
+        "problems": ["BANKSGN line 9: EXEC CICS START is not emulated"],
+        "turns": [
+            {
+                "name": "one",
+                "ran": True,
+                "passed": False,
+                "transaction": "SGON",
+                "programs": [],
+                "abend": "ASRA",
+                "screen": ["  BANK  ", "", "  x", "", ""],
+                "checks": [
+                    {"line": 3, "passed": True, "text": "map SIGNMAP"},
+                    {"line": 4, "passed": False, "text": "no abend, got ASRA"},
+                ],
+            },
+            {"name": "two", "ran": False, "passed": False},
+        ],
+    }
+    assert _text_report(document, show_screens=False).splitlines() == [
+        'SCREENS "s"',
+        '  FAIL  TURN "one" (SGON: no program)',
+        "          ok    line 3: map SIGNMAP",
+        "          FAIL  line 4: no abend, got ASRA",
+        "          the task abended with ASRA",
+        "          +------+",
+        "          |  BANK|",
+        "          |      |",
+        "          |  x   |",
+        "          +------+",
+        '  SKIP  TURN "two" (the session ended before it)',
+        "problems:",
+        "  BANKSGN line 9: EXEC CICS START is not emulated",
+        "2 turns, 0 passed, 2 failed (1 never ran)",
+    ]
+
+
+class Programs:
+    """A toolchain that compiles nothing and "runs" a program by sending
+    the session what the compiled BANKSGN / BANKMENU would."""
+
+    WORK_ROOT = None
+
+    def __init__(self, compiles: bool = True, exit_code: int = 0):
+        self.compiles, self.exit_code = compiles, exit_code
+        self.seq = 0
+        self.compiled: list[str] = []
+        self.options: dict = {}
+
+    def compile_source(self, path: Path, **options):
+        self.compiled.append(path.stem)
+        self.options = options
+        assert "UT-CICS-EXEC" in path.read_text()
+        return SimpleNamespace(
+            success=self.compiles,
+            binary_path=path.with_suffix(""),
+            stderr="BANK.cbl:1: error: no",
+        )
+
+    def ask(self, task, key: str, **fields: str):
+        self.seq += 1
+        fields = {name.replace("_AT", "@"): value for name, value in fields.items()}
+        return task.handle(BrokerRequest(self.seq, "CICS", key, fields))
+
+    def put(self, task, name: str, data: bytes) -> None:
+        self.ask(task, "PUT", N=name, X=data.hex())
+
+    def run_binary(self, binary: Path, *, timeout_seconds: int, broker_handler):
+        task = broker_handler
+        self.ask(task, "TASK")
+        length = int(self.ask(task, "GETN", N="EIBCALEN").fields["V"])
+        area = self.ask(task, "GET", N="COMMAREA", O="0", M="28").fields["X"]
+        commarea = bytes.fromhex(area)[:length]
+        aid = bytes.fromhex(self.ask(task, "GET", N="EIBAID", O="0", M="1").fields["X"])
+        getattr(self, binary.name.lower())(task, commarea, aid[:1])
+        return SimpleNamespace(
+            exit_code=self.exit_code,
+            stderr="libcob: boom",
+            stdout="x\n__LUCILLE__ FAIL: a check\n" if self.exit_code else "",
+        )
+
+    def banksgn(self, task, commarea: bytes, aid: bytes) -> None:
+        if commarea:
+            got = self.ask(
+                task,
+                "RECEIVE",
+                LINE="40",
+                MAP="SIGNMAP",
+                MAPSET="BANKSET",
+                INTO_AT="SIGNMAPI",
+                HANDLED="1",
+            )
+            assert got.status == "0"
+            area = bytes.fromhex(
+                self.ask(task, "GET", N="INTO", O="0", M="77").fields["X"]
+            )
+            self.put(task, "RIDFLD", area[15:23])
+            found = self.ask(task, "READ", LINE="46", FILE="USERS", HANDLED="1")
+            if found.status == "0":
+                record = bytes.fromhex(
+                    self.ask(task, "GET", N="INTO", O="0", M="36").fields["X"]
+                )
+                self.put(task, "COMMAREA", record[:8] + record[16:36])
+                self.ask(task, "XCTL", LINE="64", PROGRAM="BANKMENU")
+                return
+            message = b"User not found"
+        else:
+            message = b""
+        out = bytearray(77)
+        out[37 : 37 + len(message)] = message
+        self.put(task, "FROM", bytes(out))
+        self.ask(
+            task,
+            "SEND",
+            LINE="72",
+            MAP="SIGNMAP",
+            MAPSET="BANKSET",
+            FROM_AT="SIGNMAPO",
+            ERASE="1",
+        )
+        self.put(task, "COMMAREA", b" " * 28)
+        self.ask(task, "RETURN", LINE="33", TRANSID="SGON")
+
+    def bankmenu(self, task, commarea: bytes, aid: bytes) -> None:
+        out = bytearray(35)
+        out[15:35] = commarea[8:28]
+        self.put(task, "FROM", bytes(out))
+        self.ask(
+            task,
+            "SEND",
+            LINE="30",
+            MAP="MENUMAP",
+            MAPSET="BANKSET",
+            FROM_AT="MENUMAPO",
+            ERASE="1",
+        )
+        self.put(task, "COMMAREA", commarea)
+        self.ask(task, "RETURN", LINE="36", TRANSID="MENU")
+
+
+SCENARIO = """SCREENS "bank"
+PROGRAMS "src"
+COPYBOOKS "copybooks"
+MAPS "bms"
+TRANSACTION SGON RUNS BANKSGN
+TRANSACTION MENU RUNS BANKMENU
+FILE USERS FROM "data/users.txt" RECORD 36 KEY 1 8
+START SGON
+
+TURN "the sign-on screen"
+    EXPECT MAP SIGNMAP
+    EXPECT MAP MENUMAP
+    EXPECT FIELD MSG TO BE ""
+    EXPECT FIELD NOSUCH TO BE "x"
+    EXPECT SCREEN TO CONTAIN "USER ID:"
+    EXPECT NO NEXT TRANSACTION
+    EXPECT ABEND ASRA
+
+TURN "an unknown user"
+    TYPE "CAROL" INTO USERID
+    EXPECT FIELD MSG TO CONTAIN "not found"
+    EXPECT FIELD MSG NOT TO CONTAIN "not found"
+    EXPECT PROGRAMS BANKMENU
+
+TURN "Alice signs on"
+    TYPE "ALICE" INTO USERID
+    EXPECT PROGRAMS BANKSGN BANKMENU
+    EXPECT FIELD UNAME TO BE "Alice Martin"
+    EXPECT NEXT TRANSACTION MENU
+    EXPECT NO ABEND
+"""
+
+
+def _run(bank: Path, toolchain: Programs, tmp_path: Path, text: str = SCENARIO):
+    script = parse_screens(text)
+    builder = ProgramBuilder(
+        toolchain,
+        tmp_path / "work",
+        [bank / "src"],
+        with_system_copybooks([str(bank / "copybooks")]),
+        mainframe_signs=True,
+    )
+    return run_screens(script, bank, builder).to_dict()
+
+
+def test_a_scenario_runs_turn_by_turn_and_checks_each_expect(
+    bank: Path, tmp_path: Path
+):
+    toolchain = Programs()
+    document = _run(bank, toolchain, tmp_path)
+
+    assert document["problems"] == []
+    assert toolchain.compiled == ["BANKSGN", "BANKMENU"]
+    assert toolchain.options == {"mainframe_signs": True}
+    first, second, third = document["turns"]
+    assert [(c["passed"], c["text"]) for c in first["checks"]] == [
+        (True, "map SIGNMAP"),
+        (False, "map MENUMAP, got SIGNMAP"),
+        (True, "field MSG to be ''"),
+        (False, "field NOSUCH: the screen has no such field"),
+        (True, "screen to contain 'USER ID:'"),
+        (False, "no next transaction, got SGON"),
+        (False, "abend ASRA, got none"),
+    ]
+    assert first["map"] == "SIGNMAP" and first["next_transaction"] == "SGON"
+    assert [(c["passed"], c["text"]) for c in second["checks"]] == [
+        (True, "field MSG to contain 'not found'"),
+        (False, "field MSG not to contain 'not found', got 'User not found'"),
+        (False, "programs BANKMENU, got BANKSGN"),
+    ]
+    assert third["passed"] is True
+    assert third["programs"] == ["BANKSGN", "BANKMENU"]
+    assert any("Alice Martin" in row for row in third["screen"])
+    assert document["passed"] is False
+
+
+def test_a_program_that_cannot_run_abends_the_task_and_says_why(
+    bank: Path, tmp_path: Path
+):
+    document = _run(bank, Programs(compiles=False), tmp_path)
+    assert document["turns"][0]["abend"] == "AEI0"
+    assert document["problems"][:2] == [
+        "BANKSGN did not compile:",
+        "BANK.cbl:1: error: no",
+    ]
+
+    (bank / "src" / "BANKSGN.cbl").unlink()
+    document = _run(bank, Programs(), tmp_path)
+    assert document["problems"] == ["no source for program BANKSGN under PROGRAMS"]
+
+    (bank / "src" / "BANKSGN.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. BANKSGN.\n"
+    )
+    document = _run(bank, Programs(), tmp_path)
+    assert document["turns"][0]["abend"] == "AEI0"
+    assert document["problems"]
+
+
+def test_a_program_that_ends_badly_is_a_problem(bank: Path, tmp_path: Path):
+    document = _run(bank, Programs(exit_code=3), tmp_path)
+    assert "BANKSGN ended with exit code 3 libcob: boom" in document["problems"]
+    assert "BANKSGN:  FAIL: a check" in document["problems"]
+    assert document["passed"] is False

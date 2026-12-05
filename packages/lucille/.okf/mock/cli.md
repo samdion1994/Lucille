@@ -1,16 +1,16 @@
 ---
 type: Module
 title: CLI
-description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
+description: argparse entry point (setup, init, generate, fixtures, run, debug, lint, mutate, collect, dependencies, suites, affected, explain, dashboard, doctor, export, skills, report, journal, clean, runner, job, app, datasets, screens) that orchestrates the splicer, GnuCOBOL runtime, and report formatters.
 tags: [cli, entrypoint]
-timestamp: 2026-11-30T17:40:00Z
+timestamp: 2026-12-05T15:00:00Z
 ---
 
 # Overview
 
 `src/lucille/mock/cli/main.py` is the single argparse-based entry point (`prog="lu mock"`,
 `--version` from `lucille.mock.__version__`). It registers 24 subcommands —
-`setup`, `init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `collect`, `dependencies`, `suites`, `affected`, `explain`, `dashboard`, `doctor`, `export`, `skills`, `report`, `journal`, `clean`, `runner`, `job`, `app`, `datasets` (`cli/parser.py`) — each wired via `set_defaults(func=...)` and
+`setup`, `init`, `generate`, `fixtures`, `run`, `debug`, `lint`, `mutate`, `collect`, `dependencies`, `suites`, `affected`, `explain`, `dashboard`, `doctor`, `export`, `skills`, `report`, `journal`, `clean`, `runner`, `job`, `app`, `datasets`, `screens` (`cli/parser.py`) — each wired via `set_defaults(func=...)` and
 dispatched from `main()`. All heavy imports (`lucille.cobol`, `lucille.mock.analysis`,
 `lucille.mock.splicer`, `lucille.mock.runtime`, `lucille.mock.dsl`, `lucille.mock.report`,
 `lucille.mock.debug`, `lucille.mock.web`) are
@@ -2911,6 +2911,46 @@ first reader's `program_files` (one generate per program) or
 no file for that DD (with a note). Existing files are kept unless `--force`.
 `--random` is `scenarios="happy"`. Exit 0 written, 1 nothing written, 2 bad
 arguments (missing target, COBOL and JCL mixed, no lu jcl for JCL).
+
+## `lu mock screens FILE.screens` (2026-12-05)
+
+`cli/commands/screens.py` -> `dsl/screen_script.py` (`parse_screens`) and
+`engine/screen_chain.py` (`prepare_session`, `ProgramBuilder`, `run_screens`).
+One user session at a CICS terminal against the real compiled programs; the
+format of the file is in `dsl.md`, the session in `runtime.md`, the COBOL in
+`splicer.md`. Order: read and parse the file (missing or unreadable: exit 2,
+on stderr); `prepare_session` builds the `CicsSession` and reports what the
+setup lines name wrongly (a missing CSD or FILE, no transaction, no program
+for START) before any compiler is looked for; then `ensure_toolchain`, a
+sandbox under the toolchain's `WORK_ROOT` (`--keep-sandbox` keeps it), a
+`ProgramBuilder` and `run_screens`. Copybook paths: the file's COPYBOOKS, then
+`--copybook-path`, the project config only when both are empty, the system
+copybooks always (`_apply_config_to_args`). `--signs mainframe` compiles with
+mainframe signs for FILE records that are transcoded z/OS data.
+
+`engine/screen_chain.py`: `ProgramBuilder.build(program)` builds each program
+once: a one-case suite that PERFORMs the program's main line, checked with
+`run_static_checks(..., real_cics=True)` (every case becomes a session task,
+`engine/real_cics.expand_real_cics` gives it a `MockDirective(real_cics=True)`
+per reachable EXEC CICS site), `build_instrumented`, `compile_source`. A
+program that is refused or does not compile is returned as its reasons.
+`TaskExecutor` is the `CicsChainRunner` executor: one `run_binary` per hop
+with a `CicsTask` as broker handler; a program that cannot run abends the task
+with `AEI0` and its reasons go to the journal. `check_turns` pairs each TURN
+with its transcript and checks the EXPECT lines against the last screen, the
+programs that ran, the last RETURN's TRANSID and the abend code.
+`ScreensResult.passed` needs every turn to have run and passed and no problem
+in the journal (a command not emulated, a failure the program does not
+handle, a file with no FILE line, a non-zero exit).
+
+Report: text (`_text_report`: a PASS / FAIL / SKIP line per turn, each check
+with its line, the screen of a failed turn, or of every turn with
+`--show-screens`, then `problems:` and a count) or `--format json`
+(`ScreensResult.to_dict`). Exit 0 passed, 1 failed or could not run, 2 bad
+file. Known limits (2026-12-05, CardDemo): a program with a CALL to a
+subprogram is refused (UNMOCKED_CALL), as is one whose paragraph names repeat
+across SECTIONs; HANDLE ABEND LABEL to a paragraph is accepted but the label
+is never taken.
 
 ## `lu mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
 

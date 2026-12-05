@@ -175,6 +175,11 @@ class VsamStore:
             raise KeyError(f"VSAM file {name!r} is not defined")
         return spec
 
+    def key_of(self, file: str, record: bytes) -> bytes | None:
+        """*record*'s primary key in *file*, None for a file not defined."""
+        spec = self._specs.get(file.upper())
+        return None if spec is None else spec.primary_key.extract(record)
+
     def stage_records(self, file: str, records: Sequence[bytes]) -> int:
         """Clear *file* and load *records* (enforcing PK & unique AIX rules).
 

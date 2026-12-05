@@ -365,6 +365,11 @@ CASES: dict[str, Case] = {
         cwd="jobflow",
         creates=("out/CUSTIN",),
     ),
+    # The scenario names a file that is not there: said before any compiler
+    # is looked for.
+    "mock screens": Case(
+        ("nofile.screens",), 1, "FILE USERS: no 'data/nobody.txt'", cwd="screens"
+    ),
     "mock skills": Case(
         ("install", "--project", "--target", "claude", "--skill", "lucille-mock"),
         0,
@@ -488,12 +493,16 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copy(SAMPLES / "copybooks" / "CUSTOMER.cpy", root / "copy")
     # Without .lucille: the mock example tests run in place and leave their
     # run state there, which `mock clean` and friends would then report.
-    for example in ("custprog", "jobflow", "appflow"):
+    for example in ("custprog", "jobflow", "appflow", "screens"):
         shutil.copytree(
             MOCK_EXAMPLES / example,
             root / example,
             ignore=shutil.ignore_patterns(".lucille"),
         )
+    scenario = (MOCK_EXAMPLES / "screens" / "signon.screens").read_text("utf-8")
+    (root / "screens" / "nofile.screens").write_text(
+        scenario.replace("data/users.txt", "data/nobody.txt"), encoding="utf-8"
+    )
     (root / "custprog" / "carve.trace.json").write_text(
         json.dumps({"path": [{"paragraph": "MAIN-PROCESS", "line": 10}]}),
         encoding="utf-8",

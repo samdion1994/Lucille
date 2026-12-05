@@ -374,6 +374,8 @@ class _SiteDispatch:
             return lines + self._real_lines(directive)
         if directive.real_sql:
             return lines + self._real_sql_lines(case_id)
+        if directive.real_cics:
+            return lines + self._real_cics_lines()
         if self.lifted_clauses:
             lines.append(f'{_BRANCH}MOVE "00" TO {OUTCOME_FIELD}')
         lines.extend(self._success_lines(directive))
@@ -427,6 +429,22 @@ class _SiteDispatch:
             no_answer_status="-901",
         )
         return _in_branch([line.lstrip() for line in dispatched])
+
+    def _real_cics_lines(self) -> list[str]:
+        """Run the site's EXEC CICS command against the session the case
+        is a task of (`splicer.cics_wire`)."""
+        from lucille.mock.splicer.cics_wire import real_cics_site_lines
+
+        layout = self.layout
+        return _in_branch(
+            real_cics_site_lines(
+                self.statement_text,
+                self.site.line,
+                numeric=layout.numeric if layout else (),
+                known=layout.subtrees if layout else (),
+                eib_names=self.eib_resp_names,
+            )
+        )
 
     def _closing_lines(self, directive: MockDirective) -> list[str]:
         """After the answer: the CICS RESP mirror, then a lifted clause's

@@ -226,6 +226,26 @@ def _range_end(thru: str | None, program_end: str | None) -> str | None:
 _CASE_END_LINE_RE = re.compile(r'^\s*DISPLAY "__LUCILLE__ CASE (\S+) END"\.$')
 
 
+def _cics_session_paragraphs(
+    cics_session: tuple[bool, str | None] | None,
+) -> list[str]:
+    """`cics_wire.support_paragraphs` when some case runs as a task of a
+    CICS session (`build_driver`'s `cics_session`), else nothing."""
+    if cics_session is None:
+        return []
+    from lucille.mock.splicer.cics_wire import support_paragraphs
+
+    return support_paragraphs(*cics_session)
+
+
+def _task_start_lines(case: MockTestCase) -> list[str]:
+    """A session task first asks the session what it starts with (the EIB
+    and the COMMAREA)."""
+    if not case.real_cics:
+        return []
+    return ["           PERFORM UT-CICS-TASK-START"]
+
+
 def build_driver(
     suite: MockTestSuite,
     reset_lines: list[str],
@@ -241,8 +261,14 @@ def build_driver(
     call_frame: bool = False,
     missing_branches: Mapping[str, str] | None = None,
     count_targets: Mapping[int, Sequence[tuple[Any, str]]] | None = None,
+    cics_session: tuple[bool, str | None] | None = None,
 ) -> DriverArtifact:
-    """`program_end` (`refusal.program_end_thru`): the program's last
+    """`cics_session` (`engine.real_cics`): some case runs as a task of a
+    CICS session, so the driver carries `cics_wire.support_paragraphs`;
+    the pair is whether the program has an EIB, and the name it declares
+    its COMMAREA by (None for none).
+
+    `program_end` (`refusal.program_end_thru`): the program's last
     paragraph when a terminator ends the main line at `UT-PROGRAM-END`;
     every PERFORM THRU it then runs THRU `UT-PROGRAM-END` instead.
 
@@ -412,6 +438,7 @@ def build_driver(
     if call_frame:
         procedure.extend(call_frame_lines(suite))
         procedure.append("")
+    procedure.extend(_cics_session_paragraphs(cics_session))
 
     if behaviour:
         # Baselines (`splicer.behaviour`): each case also reports what it
@@ -655,6 +682,8 @@ def _build_testcase_paragraph(
             lines.append('           MOVE "N" TO UT-EARLY-EXIT')
     if hook_performs:
         lines.extend(_site_phase_lines("OWN", registry))
+
+    lines.extend(_task_start_lines(case))
 
     # A multi-call case's earlier calls. VERIFY counts these too: they are
     # the case's own code under test, unlike a BEFORE-EACH PERFORM's.

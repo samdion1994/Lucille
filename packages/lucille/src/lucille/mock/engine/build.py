@@ -79,6 +79,18 @@ class InstrumentedProgram:
         return insert_driver_with_origins(self.lines, self.artifact)
 
 
+def _cics_session(checked: StaticCheckResult) -> tuple[bool, str | None]:
+    """(the program has an EIB, the name it declares its COMMAREA by) for
+    a program that runs as a CICS session task."""
+    from lucille.mock.analysis.io_copy import data_layout
+
+    result = checked.parse_result
+    names = data_layout(result.ast if result is not None else None).subtrees
+    plan = checked.cics_eib
+    eib = "EIBCALEN" in names or bool(plan is not None and plan.referenced_names)
+    return eib, "DFHCOMMAREA" if "DFHCOMMAREA" in names else None
+
+
 def build_instrumented(
     checked: StaticCheckResult,
     options: BuildOptions,
@@ -200,6 +212,7 @@ def build_instrumented(
         returned=returned_items(result.ast) if options.behaviour else (),
         missing_branches=missing_branch_probes(result.ast, suite, source_lines),
         count_targets=options.count_targets,
+        cics_session=_cics_session(checked) if checked.uses_cics_session else None,
     )
 
     extra_sources: list[tuple[str, list[str]]] = []

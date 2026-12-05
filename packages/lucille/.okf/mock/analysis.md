@@ -3,7 +3,7 @@ type: Module
 title: Analysis
 description: mock_surface.py finds every mockable boundary statement in a COBOL program; the refusal/ package decides, per test case, what must be refused fail-closed; stub_expectations.py backs run --record-expectations.
 tags: [analysis, reachability, refusal, fail-closed]
-timestamp: 2026-11-14T23:30:00Z
+timestamp: 2026-12-05T15:00:00Z
 ---
 
 # Overview
@@ -669,4 +669,7 @@ refuse `REAL_SQL_DDL_NOT_FOUND`, `REAL_SQL_SEED_NOT_FOUND`, or
   count is over.
 * **`io_copy.py` (`DataLayout.numeric`)**: the host variables that hold a
   number, which the broker splice sends and receives as numbers.
-
+* **`refusal/_gates.py` and session tasks (2026-12-05)**: a directive with
+  `real_cics` (`engine/real_cics.py`, `lu mock screens`) matches its EXEC CICS
+  site by exact normalized text, as a `real_sql` one does, and an explicit
+  `MOCK CICS` for the same site overrides it (`matching_directives`).

@@ -314,6 +314,11 @@ class MockDirective:
     """Set on the directives `engine.checks.expand_real_sql` builds for a
     `USE REAL SQL` case: each translatable EXEC SQL site is dispatched
     through the Phase 2 runtime broker to the SQLite DB2 engine."""
+    real_cics: bool = False
+    """Set on the directives `engine.real_cics.expand_real_cics` builds for
+    a case that runs against a CICS session (`lu mock screens`): the EXEC
+    CICS site is sent through the runtime broker to the session, which
+    answers it."""
 
     @property
     def is_real(self) -> bool:
@@ -342,6 +347,8 @@ class MockDirective:
             return f"REAL FILE {self.real_file} ({self.category.keyword})"
         if self.real_sql:
             return f'REAL SQL "{self.key}"'
+        if self.real_cics:
+            return f'REAL CICS "{self.key}"'
         if (
             self.category in FILE_OP_CATEGORIES
             or self.category in FLOW_CATEGORIES
@@ -487,6 +494,9 @@ class MockTestCase:
     mocks: list[MockDirective] = field(default_factory=list)
     real_files: list[RealFile] = field(default_factory=list)
     real_sql: RealSql | None = None
+    real_cics: bool = False
+    """The case runs as one CICS task against a session (`lu mock
+    screens`): every EXEC CICS command no MOCK answers goes to it."""
     file_checks: list[FileCheck] = field(default_factory=list)
     setup_moves: list[tuple[str, str]] = field(default_factory=list)  # (value, target)
     setup_move_lines: list[int] = field(default_factory=list)
