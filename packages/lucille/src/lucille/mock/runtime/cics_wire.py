@@ -265,6 +265,8 @@ class CicsTask:
             offset, limit = int(fields.get("O", "0")), int(fields.get("M", "0"))
         except ValueError:
             return BrokerResponse(seq=request.seq, status="1")
+        # Never more than an operand, whatever length is asked for.
+        limit = max(0, min(limit, MAX_OPERAND))
         value = value[:limit]
         if pad:
             value = value.ljust(limit, b" ")
@@ -302,8 +304,7 @@ class CicsTask:
         if resp == RESP_NORMAL:
             if command.verb in ("SYNCPOINT", "RETURN"):
                 self.journal.uncommitted = 0
-            elif command.verb in _CHANGING_COMMANDS and not command.has("CONTAINER"):
-                # A container is not recoverable: a rollback keeps it.
+            elif self._changes(command):
                 self.journal.uncommitted += 1
         if resp != RESP_NORMAL and not command.handled:
             self.journal.problem(
@@ -312,6 +313,14 @@ class CicsTask:
                 f"CICS the task would abend there or take a HANDLE CONDITION "
                 f"label, which is not emulated"
             )
+
+    @staticmethod
+    def _changes(command: _Command) -> bool:
+        """Whether a rollback would have to undo `command`. A container is
+        not recoverable; reading a TD queue takes the item off it."""
+        if command.verb == "READQ":
+            return command.has("TD")
+        return command.verb in _CHANGING_COMMANDS and not command.has("CONTAINER")
 
     def _handlers(self, command: _Command) -> None:
         """Whether an ABEND would go to a handler, through HANDLE ABEND and

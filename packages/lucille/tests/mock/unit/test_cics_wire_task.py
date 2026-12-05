@@ -317,6 +317,24 @@ def test_a_rollback_keeps_a_container_as_cics_does(bank: Wire):
     assert bank.journal.problems == []
 
 
+def test_a_rollback_would_put_back_what_a_td_read_took(bank: Wire):
+    bank.put("FROM", b"line one")
+    assert bank.command("WRITEQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT") == 0
+    assert bank.command("READQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
+    assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
+    assert (
+        "SYNCPOINT ROLLBACK after a file or queue was changed"
+        in (bank.journal.problems[0])
+    )
+
+
+def test_a_reply_is_never_longer_than_an_operand(bank: Wire):
+    bank.send("TASK")
+    answer = bank.send("GET", N="EIBTRMID", O="0", M="999999999")
+    assert int(answer.fields["T"]) <= 32767
+
+
 def test_a_popped_abend_handler_is_in_effect_again(bank: Wire):
     assert bank.command("HANDLE", ABEND="1", LABEL="1") == 0
     assert bank.command("PUSH", HANDLE="1") == 0

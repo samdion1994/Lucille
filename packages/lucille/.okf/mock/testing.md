@@ -594,7 +594,8 @@ are covered wherever GnuCOBOL is missing, plus the command's exit codes and
 text report. `tests/mock/unit/test_cics_wire_task.py` drives `CicsTask`
 request by request (each emulated command, the journal's problems, operands
 in pieces), `tests/mock/integration/test_screens_operands.py` (also: a short LENGTH of a
-40,000-byte buffer passes, the whole buffer fails) compiles a
+40,000-byte buffer passes, the whole buffer fails; `test_cics_wire_task.py` covers
+the rollback count, a TD read included, and the reply length cap) compiles a
 program with a zero-padded numeric RIDFLD, a data name starting with a digit,
 a DATESEP data item and an ABEND under HANDLE ABEND, and `tests/mock/unit/test_screen_script.py` the `.screens` parser
 and its error lines.
