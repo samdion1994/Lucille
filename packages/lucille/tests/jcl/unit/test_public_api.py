@@ -126,6 +126,13 @@ EXPECTED = {
     "DatasetLineage",
     "DatasetUse",
     "JobDependency",
+    # What a DISP says
+    "Disposition",
+    "parse_disposition",
+    "effective_disposition",
+    "disposition_role",
+    "READ_STATUSES",
+    "WRITE_STATUSES",
     "DatasetEvent",
     "analyze_dataset_lifecycle",
     "validate_dataset_lifecycle",

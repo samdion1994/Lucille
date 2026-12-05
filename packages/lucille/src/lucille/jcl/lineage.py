@@ -54,6 +54,7 @@ from .dataset_lifecycle import (
     _Path,
     analyze_dataset_lifecycle,
 )
+from .disposition import disposition_role as _role
 from .errors import JCLParseError
 from .explosion import _job_proc_loader
 from .model import DDStatement, Job, Procedure, _dataset_dds, iter_execution_steps
@@ -65,8 +66,6 @@ from .proc_loader import (
 )
 from .utils import ProcBasePath, glob_files
 
-_WRITE_STATUSES = frozenset({"NEW", "MOD"})
-_READ_STATUSES = frozenset({"SHR", "OLD"})
 #: Normal dispositions that leave a dataset behind when the job ends.
 _KEEPING_DISPOSITIONS = frozenset({"KEEP", "CATLG", "CATALOG"})
 _RE_PAREN_SUFFIX = re.compile(r"^(?P<base>[^(]+)\((?P<inner>.*)\)$")
@@ -415,35 +414,6 @@ def _kept_later(events: Sequence[DatasetEvent], index: int) -> bool:
         evt.disp_normal in _KEEPING_DISPOSITIONS and _on_one_path(origin, evt.path)
         for evt in events[index + 1 :]
     )
-
-
-def _role(status: str, normal: str, *, kept: bool = False) -> str | None:
-    """``"write"``, ``"read"`` or ``None`` (not a lasting use) for a DISP.
-
-    A normal disposition of ``DELETE`` deletes the dataset: it must run after
-    the job that created it, so it counts as a read, whatever the status --
-    the IEFBR14 ``DISP=(MOD,DELETE)`` clean-up idiom is not a write.
-    A scratch dataset counts as neither: ``(NEW,DELETE)``, a ``NEW`` dataset
-    whose normal disposition is omitted (``DISP=NEW``, ``(NEW,,DELETE)``;
-    z/OS deletes it at step end), and ``(NEW,PASS)`` unless a later DD of
-    the job keeps or catalogs it (*kept*), as z/OS deletes an unkept passed
-    dataset at job end (#442).
-    """
-    if normal == "DELETE":
-        return None if status == "NEW" else "read"
-    if status == "NEW" and _scratch_new(normal, kept):
-        return None
-    if status in _WRITE_STATUSES:
-        return "write"
-    if status in _READ_STATUSES:
-        return "read"
-    return None
-
-
-def _scratch_new(normal: str, kept: bool) -> bool:
-    """True when a ``NEW`` dataset with normal disposition *normal* is gone
-    at job end: no disposition, or ``PASS`` that no later DD keeps."""
-    return not normal or (normal == "PASS" and not kept)
 
 
 def scratch_dds(job: Job) -> list[DDStatement]:

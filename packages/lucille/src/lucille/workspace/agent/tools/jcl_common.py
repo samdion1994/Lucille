@@ -13,6 +13,7 @@ from typing import Any
 from lucille.cobol.api import DDStatement, JclJob, JclParseResult, JobStep
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
+from lucille.jcl.api import READ_STATUSES, parse_disposition
 
 from ..envelope import Response, ToolError
 from ..workspace import ParsedProgram, Workspace, stdout_to_stderr
@@ -76,14 +77,13 @@ def _access(disposition: str | None) -> str:
 
     An omitted status (``DISP=(,CATLG)``, or no ``DISP`` at all) is NEW.
     """
-    status = (disposition or "").strip("()").split(",")[0].strip().upper()
+    status = parse_disposition(disposition).status
     return _ACCESS.get(status or "NEW", status.lower())
 
 
 def _normal_disposition(disposition: str | None) -> str:
     """The normal-termination part of ``DISP=(status,normal,abnormal)``."""
-    parts = (disposition or "").strip("()").split(",")
-    return parts[1].strip().upper() if len(parts) > 1 else ""
+    return parse_disposition(disposition).normal
 
 
 def _dd_row(
@@ -878,8 +878,7 @@ class _ProgramUses:
                 where = f"{file}:{line}" if line else file
                 said.append(f"{program} opens {file_name} {mode} ({where})")
         text = "; ".join(said)
-        status = (disposition or "").strip("()").split(",")[0].strip().upper()
-        if status in ("SHR", "OLD"):
+        if parse_disposition(disposition).status in READ_STATUSES:
             text += (
                 f"; DISP={disposition} only says how the dataset is shared, "
                 "not whether it is read or written"

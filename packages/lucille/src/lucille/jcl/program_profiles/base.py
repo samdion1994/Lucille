@@ -21,8 +21,8 @@ from typing import TYPE_CHECKING
 from ..dataset_lifecycle import (
     DatasetEvent,
     _action_from_disp,
-    _parse_disp_tokens,
 )
+from ..disposition import parse_disposition
 from ..utils import control_card_text
 
 if TYPE_CHECKING:
@@ -100,7 +100,7 @@ def _dd_event(
     states one that has not been substituted yet, e.g. ``DISP=&STATUS``, in
     which case the unresolved token is still reported verbatim).
     """
-    status, _, _ = _parse_disp_tokens(dd.disposition)
+    status, _, _ = parse_disposition(dd.disposition)
     status = status or default_status
     action = _action_from_disp(status)
     if action == "UNKNOWN":

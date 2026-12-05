@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from lucille.jcl.api import parse_disposition
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
 from lucille.workspace.floorplan.schedules import ScheduledChain
 
@@ -215,11 +216,8 @@ def _library(name: str) -> bool:
 def _disp(row: ScanLink) -> tuple[str, str]:
     """(status, normal disposition) of the DD's DISP; an omitted status is
     NEW."""
-    text = str(row.detail.get("disp") or "").upper().strip().strip("()")
-    parts = [p.strip() for p in text.split(",")]
-    status = parts[0] if text else ""
-    normal = parts[1] if len(parts) > 1 else ""
-    return status or ("NEW" if normal else ""), normal
+    parsed = parse_disposition(str(row.detail.get("disp") or "").strip())
+    return parsed.status, parsed.normal
 
 
 def _role(row: ScanLink) -> str | None:

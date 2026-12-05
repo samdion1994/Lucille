@@ -2402,7 +2402,9 @@ job whose last DD on a dataset deletes it after every other job that uses it;
 ties keep file order; a cycle is broken at its first job in file order, with a
 note. On parser-eval's six jclstream decks (37-39 jobs) the order breaks no
 `build_lineage` dependency, and the outside inputs equal its
-`external_inputs`. A DD's role comes from its DISP (`app._role`): NEW / MOD
+`external_inputs`. A DD's role comes from its DISP (`app._role`; the parts
+and their z/OS defaults from `lucille.jcl.api.effective_disposition`, which
+`runner._disposition` wraps): NEW / MOD
 write, OLD / SHR read, except a utility's output DD (SYSUT2, SORTOUT /
 SORTOFnn, SYSLMOD, a compiler's SYSLIN / SYSPUNCH) and a file the program
 only OPENs OUTPUT / EXTEND (`datasets.dd_open_modes`), which write in place;

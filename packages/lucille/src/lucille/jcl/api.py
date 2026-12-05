@@ -53,6 +53,14 @@ from .deck import (
     split_deck,
 )
 from .deps import deps
+from .disposition import (
+    READ_STATUSES,
+    WRITE_STATUSES,
+    Disposition,
+    disposition_role,
+    effective_disposition,
+    parse_disposition,
+)
 from .entry import command_help, main
 from .errors import (
     CircularProcedureError,
@@ -316,6 +324,13 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "JobDependency",
     "scratch_dds",
     # ── Tier 2: Dataset lifecycle analysis ───────────────────────────────────
+    # What a DISP says
+    "Disposition",
+    "parse_disposition",
+    "effective_disposition",
+    "disposition_role",
+    "READ_STATUSES",
+    "WRITE_STATUSES",
     "DatasetEvent",
     "analyze_dataset_lifecycle",
     "validate_dataset_lifecycle",
