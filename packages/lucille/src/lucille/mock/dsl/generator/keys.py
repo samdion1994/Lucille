@@ -283,16 +283,23 @@ def _status_outcome(status: dict[str, str]) -> tuple[tuple[str, str], ...]:
     )
 
 
+_Outcomes = set[tuple[tuple[str, str], ...]]
+
+
 def _bundle_statuses(
     bundle: FixtureBundle,
-) -> dict[tuple[str, str], set[tuple[tuple[str, str], ...]]]:
-    """Per (category, key), the status outcomes its fixtures declare."""
-    statuses: dict[tuple[str, str], set[tuple[tuple[str, str], ...]]] = {}
+) -> list[dict[tuple[str, str], _Outcomes]]:
+    """Per scenario, per (category, key), the status outcomes its fixtures
+    declare. Kept per scenario: each scenario's MOCK is written from that
+    scenario's own fixture."""
+    statuses: list[dict[tuple[str, str], _Outcomes]] = []
     for scenario in bundle.scenarios:
+        outcomes: dict[tuple[str, str], _Outcomes] = {}
         for fixture in scenario.fixtures:
-            statuses.setdefault((fixture.category, fixture.key), set()).add(
+            outcomes.setdefault((fixture.category, fixture.key), set()).add(
                 _status_outcome(fixture.status)
             )
+        statuses.append(outcomes)
     return statuses
 
 
@@ -406,19 +413,23 @@ def _covered_by_shorter_key(
 def _status_dropped(
     pair: tuple[str, str],
     mock_set: set[tuple[str, str]],
-    statuses: dict[tuple[str, str], set[tuple[tuple[str, str], ...]]],
+    statuses: list[dict[tuple[str, str], _Outcomes]],
 ) -> bool:
-    """Whether the covering MOCK can return a status other than one *pair*'s
-    fixtures declare: the MOCK is written from its own key's fixture, so a
-    longer key's SQLCODE 100, or its success under a covering MOCK that
-    returns 100, would not reach the program."""
-    own = statuses.get(pair, set())
-    if not own:
-        return False
-    given: set[tuple[tuple[str, str], ...]] = set()
-    for cover in _covering_keys(pair, mock_set):
-        given |= statuses.get(cover, {()})
-    return given != own
+    """Whether, in some scenario, the covering MOCK returns a status other
+    than the one *pair*'s fixture declares there: the MOCK is written from
+    its own key's fixture, so a longer key's SQLCODE 100, or its success
+    under a covering MOCK that returns 100, would not reach the program."""
+    covers = _covering_keys(pair, mock_set)
+    for outcomes in statuses:
+        own = outcomes.get(pair)
+        if not own:
+            continue
+        given: _Outcomes = set()
+        for cover in covers:
+            given |= outcomes.get(cover, {()})
+        if given != own:
+            return True
+    return False
 
 
 def _warn_on_key_mismatch(
@@ -427,7 +438,7 @@ def _warn_on_key_mismatch(
     unmockable_keys: set[tuple[str, str]],
     program_supplied_keys: set[tuple[str, str]] | None = None,
     data_keys: set[tuple[str, str]] | None = None,
-    statuses: dict[tuple[str, str], set[tuple[tuple[str, str], ...]]] | None = None,
+    statuses: list[dict[tuple[str, str], _Outcomes]] | None = None,
 ) -> None:
     """Loud, never-silent warning when the two independent boundary walks
     (lucille mock's own `mock_surface.analyze()` and lucille cobol's bundle)
@@ -458,7 +469,7 @@ def _warn_on_key_mismatch(
     unanswered = bundle_keys - mock_set - unmockable_keys
     covered = {pair for pair in unanswered if _covered_by_shorter_key(pair, mock_set)}
     unused_data = (covered & (data_keys or set())) | {
-        pair for pair in covered if _status_dropped(pair, mock_set, statuses or {})
+        pair for pair in covered if _status_dropped(pair, mock_set, statuses or [])
     }
     only_in_bundle = unanswered - covered
     if unused_data:

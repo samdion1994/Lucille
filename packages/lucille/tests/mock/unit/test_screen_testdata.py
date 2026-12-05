@@ -198,10 +198,20 @@ def test_a_link_that_cannot_resolve_is_a_problem_not_a_crash(tmp_path: Path) -> 
     assert len(problems) == 1 and "LOOP" in problems[0]
 
 
-def test_the_dataset_label_is_one_plain_line(tmp_path: Path) -> None:
+def test_the_folders_names_reach_the_report_as_one_plain_line(tmp_path: Path) -> None:
     base = _folder(tmp_path, file="APP.ACCT.PS", dataset="FAKE\nPASS\x1b[2J")
     served, problems = served_files(
         "data", 3, base, {"ACCTS": "APP.ACCT.PS"}, set(), mainframe_signs=False
     )
     assert problems == []
-    assert [item.dataset for item in served] == ["FAKE?PASS?[2J"]
+    assert [item.note(2) for item in served] == [
+        "ACCTS: 2 records of FAKE?PASS?[2J from APP.ACCT.PS (lu testdata)"
+    ]
+    (tmp_path / "b").mkdir()
+    base2 = _folder(tmp_path / "b", file="GONE\x1b[2J")
+    _, problems = served_files(
+        "data", 3, base2, {"ACCTS": "GONE\x1b[2J"}, set(), mainframe_signs=False
+    )
+    assert problems == [
+        "line 3: TESTDATA 'data': ACCTS: no file GONE?[2J in the folder"
+    ]

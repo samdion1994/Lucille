@@ -618,13 +618,14 @@ key nothing answers (`FETCH C10` against `FETCH C1`, another command, a CALL)
 still warns; a covered key whose fixture carries records, or a status the
 covering MOCK does not return (SQLCODE 100 under a MOCK returning 0, or 0
 under one returning 100), gets the "records or a status that are not used"
-warning; the same status as the covering MOCK gets none.
+warning, compared scenario by scenario; the same status as the covering MOCK
+gets none.
 
 ## Screens on `lu testdata` files
 
 `tests/mock/unit/test_screen_testdata.py` (no compiler; also a self-linked
-file is a problem, not a crash, and a dataset label with control characters
-is printed as one plain line): a hand-written
+file is a problem, not a crash, and the folder's dataset and file names reach
+the report as one plain line): a hand-written
 `testdata.json`, a CSD and `build_session`: the file the CSD names is staged
 and found by key, a FILE line keeps its own data, and each thing that makes
 the folder a problem (EBCDIC, another version, no key, a file outside the

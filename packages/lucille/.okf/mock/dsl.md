@@ -1317,8 +1317,9 @@ paragraph-grouped path described above, unchanged. A real
   as with `RETURN TRANSID ( X )` and `RETURN TRANSID ( X ) COMMAREA` in one
   program, which one MOCK answers. When such a longer key's fixture carries
   records (`_bundle_data_keys`: not STATUS_ONLY, a layout and rows) or a
-  status the covering MOCK's own fixture does not give (`_status_dropped`
-  over `_bundle_statuses`: success, meaning 0, 00, NORMAL and the like,
+  status the covering MOCK's own fixture does not give in the same scenario
+  (`_status_dropped` over `_bundle_statuses`, kept per scenario since each
+  scenario's MOCK comes from that scenario's fixture; success, meaning 0, 00, NORMAL and the like,
   counts as one outcome, so SQLCODE 100 under a MOCK returning 0 and 0
   under a MOCK returning 100 are both named), they are not used, since the MOCK is written from its own key's fixture, and a
   separate warning names the key. This exact comparison is pinned by

@@ -92,7 +92,10 @@ def test_a_covered_key_whose_fixture_has_records_says_they_are_unused(capsys):
     assert "boundary key mismatch" not in text
 
 
-def _status_bundle(fixtures: list[tuple[str, str, dict[str, str]]]) -> object:
+_Fixtures = list[tuple[str, str, dict[str, str]]]
+
+
+def _status_bundle(*scenarios: _Fixtures) -> object:
     from types import SimpleNamespace
 
     return SimpleNamespace(
@@ -110,17 +113,18 @@ def _status_bundle(fixtures: list[tuple[str, str, dict[str, str]]]) -> object:
                     for key, direction, status in fixtures
                 ]
             )
+            for fixtures in scenarios
         ]
     )
 
 
-def _status_warning(fixtures: list[tuple[str, str, dict[str, str]]], capsys) -> str:
+def _status_warning(fixtures: _Fixtures, capsys, *more: _Fixtures) -> str:
     from lucille.mock.dsl.generator.keys import _bundle_data_keys, _bundle_statuses
 
-    bundle = _status_bundle(fixtures)
+    bundle = _status_bundle(fixtures, *more)
     _warn_on_key_mismatch(
         {(MockCategory.SQL, "FETCH C1"): None},  # type: ignore[arg-type]
-        {("SQL", key) for key, _, _ in fixtures},
+        {("SQL", key) for scenario in (fixtures, *more) for key, _, _ in scenario},
         set(),
         data_keys=_bundle_data_keys(bundle),  # type: ignore[arg-type]
         statuses=_bundle_statuses(bundle),  # type: ignore[arg-type]
@@ -155,3 +159,20 @@ def test_a_covered_success_under_a_failing_mock_is_unused(capsys):
     assert "    SQL FETCH C1 INTO :A" in text
     # The same status the covering MOCK returns: nothing is lost.
     assert "FETCH C1 INTO :B" not in text
+
+
+def test_statuses_are_compared_within_each_scenario(capsys):
+    # Pooled over both scenarios the two keys declare the same outcomes;
+    # within each, the covering MOCK returns the opposite one.
+    text = _status_warning(
+        [
+            ("FETCH C1", "STATUS_ONLY", {"SQLCODE": "0"}),
+            ("FETCH C1 INTO :A", "STATUS_ONLY", {"SQLCODE": "100"}),
+        ],
+        capsys,
+        [
+            ("FETCH C1", "STATUS_ONLY", {"SQLCODE": "100"}),
+            ("FETCH C1 INTO :A", "STATUS_ONLY", {"SQLCODE": "0"}),
+        ],
+    )
+    assert "    SQL FETCH C1 INTO :A" in text

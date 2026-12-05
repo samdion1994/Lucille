@@ -34,10 +34,16 @@ class ServedFile:
     key_length: int
 
     def note(self, records: int) -> str:
-        return (
+        return _plain(
             f"{self.cics_file}: {records} records of {self.dataset} from "
             f"{self.path.name} (lu testdata)"
         )
+
+
+def _plain(text: str) -> str:
+    """*text* as one plain line: the folder's names reach the report, so a
+    line break or terminal control in them is shown as `?`."""
+    return "".join(char if char.isprintable() else "?" for char in text)
 
 
 def _manifest(folder: Path, where: str, mainframe_signs: bool) -> dict[str, Any] | str:
@@ -146,7 +152,7 @@ def served_files(
             continue
         result = _served(cics_file, folder, entry)
         if isinstance(result, str):
-            problems.append(f"{where}: {cics_file}: {result}")
+            problems.append(f"{where}: {cics_file}: {_plain(result)}")
         else:
             served.append(result)
     if not served and not problems:
