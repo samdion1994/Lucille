@@ -13,7 +13,7 @@ stores each program's result, so the question reads rows:
     it, so their answers are the ones a parse would give.
 ``data_items``
     Every data item of every program: its record, level, byte offset,
-    length and usage.
+    length, usage and PICTURE.
 ``field_flows``
     Every flow of a value from one field (or file, call argument, SQL
     column...) to another: the statement, its line and paragraph.
@@ -65,7 +65,8 @@ CREATE TABLE data_items (
     record TEXT NOT NULL DEFAULT '',
     offset INTEGER,
     length INTEGER,
-    usage TEXT NOT NULL DEFAULT ''
+    usage TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE field_flows (
     id INTEGER PRIMARY KEY,
@@ -177,7 +178,8 @@ CREATE INDEX ix_field_flows_file ON field_flows(file_id);
 )
 
 _ITEM_COLUMNS = (
-    "program, qualified_name, name, level, is_group, record, offset, length, usage"
+    "program, qualified_name, name, level, is_group, record, offset, length, usage,"
+    " picture"
 )
 _FLOW_COLUMNS = (
     "program, source_kind, source, source_field, target_kind, target,"
@@ -343,6 +345,7 @@ def _item_rows(file_id: int, report: dict[str, Any]) -> list[tuple[Any, ...]]:
             item.get("offset"),
             item.get("length"),
             str(item.get("usage") or ""),
+            str(item.get("picture") or ""),
         )
         for item in report.get("items") or []
         if isinstance(item, dict)
@@ -448,7 +451,7 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
                 flows = _flow_rows(file_id, report)
                 con.executemany(
                     f"INSERT INTO data_items (file_id, {_ITEM_COLUMNS})"  # noqa: S608
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     items,
                 )
                 con.executemany(

@@ -16,6 +16,9 @@ code page 037 (``CODE_PAGE``; the only one the generator writes), fixed length, 
    combination of theirs;
 3. an indexed file's records are put in key order with one record per key
    (:func:`finish`), as ``REPRO`` into a KSDS needs.
+
+Before all that, a field the plan says holds digits only (``Plan.digits``:
+moved to a numeric item of its length) gets digits (:func:`use_digits`).
 """
 
 from __future__ import annotations
@@ -108,6 +111,8 @@ class Result:
     #: The links applied, and what could not be done.
     links: list[Link] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: One line per field given digits only, with why.
+    digits: list[str] = field(default_factory=list)
 
 
 def _spans(specs: list[Any]) -> list[tuple[int, int]]:
@@ -305,6 +310,26 @@ def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) ->
             result.notes.append(f"{dataset}: masked PII field(s): {names}")
 
 
+def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
+    """Give the fields of *table* that *plan* says hold digits only (module
+    doc) digits: the file's key 1, 2, 3... (each record its own, in the
+    order a program adding one more expects), another field random digits,
+    the same for the same *seed*."""
+    for column, why in sorted(plan.digits.items()):
+        index = (
+            table.field_at(column) if column.dataset == table.layout.dataset else None
+        )
+        if index is None:
+            continue
+        rng = random.Random(f"{seed}:{column.dataset}:{column.offset}")
+        top = 10**column.length
+        for number, row in enumerate(table.data.rows, start=1):
+            value = number % top if table.is_key(index) else rng.randrange(top)
+            row[index] = str(value).zfill(column.length)
+        name = getattr(table.data.fields[index], "name", index)
+        result.digits.append(f"{column.dataset}: {name} holds digits ({why})")
+
+
 def build(
     plan: Plan,
     rows: int,
@@ -340,6 +365,7 @@ def build(
                 f"{layout.dataset}: {layout.record} generates {table.length} bytes, "
                 f"the scan says {layout.length}"
             )
+        use_digits(table, plan, seed, result)
         # One record per key before values are shared, so a key column gives
         # as many values as it has records.
         finish(table, charset=charset)

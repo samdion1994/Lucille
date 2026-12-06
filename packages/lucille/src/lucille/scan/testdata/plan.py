@@ -11,7 +11,17 @@ Nothing is parsed here. The rows used:
   file is ``READ ... INTO``, and each ``MOVE`` of a field into another file's
   key;
 - ``dataset_touches`` and the JCL text: the ``REPRO INFILE(..) OUTFILE(..)``
-  that loads a dataset from a flat file.
+  that loads a dataset from a flat file;
+- ``connections`` of type ``reads_file`` / ``writes_file`` to a CICS file,
+  with the CSD's ``depends_on_dataset`` of that file: the dataset an
+  ``EXEC CICS`` command reads, the record it reads ``INTO`` (or writes
+  ``FROM``) and the item its ``RIDFLD`` names. A field moved into that item
+  holds values of the file's key, as one moved into a batch file's key does.
+
+A field moved to a numeric item of its own length (``PIC X(16)`` to
+``PIC 9(16)``, at most ``MAX_HOPS`` MOVEs away) holds digits only
+(``Plan.digits``): a program that checks the value ``IS NUMERIC`` then
+finds what it expects.
 
 A dataset's layout is the record one reading program holds it in: the record
 it is ``READ ... INTO`` when that record is as long as the file's own, else
@@ -88,6 +98,8 @@ class Layout:
 class Plan:
     layouts: list[Layout] = field(default_factory=list)
     links: list[Link] = field(default_factory=list)
+    #: Columns that hold digits only, each with why (module doc).
+    digits: dict[Column, str] = field(default_factory=dict)
     #: ``(dataset, why)`` for a dataset programs read that has no layout.
     skipped: list[tuple[str, str]] = field(default_factory=list)
     root: Path = field(default_factory=Path)
@@ -100,6 +112,9 @@ class _Item:
     offset: int
     length: int
     is_group: bool
+    #: An elementary numeric item of USAGE DISPLAY (``PIC 9`` / ``S9``):
+    #: its bytes are digits.
+    numeric: bool = False
 
 
 @dataclass
@@ -119,6 +134,9 @@ class _Program:
     redefined: set[str] = field(default_factory=set)
     #: Target qualified name -> the sources MOVEd to it.
     moves: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    #: Source qualified name -> the items it is MOVEd to, a table element
+    #: (not exact) included: what a value is moved on to, whichever row.
+    onward: dict[str, set[str]] = field(default_factory=dict)
     #: COBOL file name -> the datasets jobs bind it to.
     datasets: dict[str, set[str]] = field(default_factory=dict)
     #: COBOL file name -> the datasets it is bound to where the program
@@ -126,6 +144,14 @@ class _Program:
     reads: dict[str, set[str]] = field(default_factory=dict)
     #: COBOL file name -> dataset -> the (job, step) executions binding it.
     runs: dict[str, dict[str, set[tuple[str, str]]]] = field(default_factory=dict)
+    #: CICS file name -> the items its commands read INTO or write FROM,
+    #: and the items their RIDFLD names, as the program spells them.
+    cics: dict[str, tuple[set[str], set[str]]] = field(default_factory=dict)
+    #: CICS file name -> the qualified names of its RIDFLD items.
+    cics_keys: dict[str, set[str]] = field(default_factory=dict)
+    #: The CICS files read through an alternate index path: their RIDFLD
+    #: is not the base cluster's key.
+    alternate: set[str] = field(default_factory=set)
 
     def together(self, fd: str, dataset: str, other_fd: str, other: str) -> bool:
         """Whether one execution binds *fd* to *dataset* and *other_fd* to
@@ -236,7 +262,9 @@ def _detail(raw: str | None) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
+def _load_programs(
+    con: sqlite3.Connection, root: Path | None = None
+) -> dict[int, _Program]:
     programs: dict[int, _Program] = {}
     paths = dict(_rows(con, "SELECT id, path FROM files"))
     for file_id, name, target, raw, kind in _rows(
@@ -257,22 +285,182 @@ def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
             program.runs.setdefault(str(fd), {}).setdefault(dataset, set()).add(
                 (str(detail["job"]), str(detail.get("step") or ""))
             )
+    _load_cics(con, programs, paths, root or repo_root(con))
     for program in programs.values():
         _load_items(con, program)
         _load_files(con, program)
         _load_flows(con, program)
+        _resolve_cics(program)
     return programs
 
 
-def _load_items(con: sqlite3.Connection, program: _Program) -> None:
-    for qualified, name, record, offset, length, group in _rows(
+_DEFINE = re.compile(r"\bDEF(?:INE)?\s+(ALTERNATEINDEX|AIX|PATH)\b", re.IGNORECASE)
+_OPERAND = re.compile(
+    r"\b(NAME|RELATE|PATHENTRY)\s*\(\s*'?([A-Z0-9@#$.\-]+)'?\s*\)", re.IGNORECASE
+)
+
+
+def _control_text(text: str) -> str:
+    """A JCL member's cards (columns 1-72) without comment cards, the IDCAMS
+    continuation dashes dropped, as one line."""
+    cards = [card[:72] for card in text.splitlines() if not card.startswith("//*")]
+    return " ".join(card.rstrip().removesuffix("-") for card in cards)
+
+
+def _relations(con: sqlite3.Connection, root: Path) -> dict[str, str]:
+    """Alternate index or path -> what it stands over: an IDCAMS ``DEFINE
+    AIX ... RELATE(base)`` or ``DEFINE PATH ... PATHENTRY(aix)`` in a job
+    the scan found defining it."""
+    paths = dict(_rows(con, "SELECT id, path FROM files"))
+    out: dict[str, str] = {}
+    for (file_id,) in _rows(
         con,
-        "SELECT qualified_name, name, record, offset, length, is_group "
-        "FROM data_items WHERE file_id = ?",
-        (program.file_id,),
+        "SELECT DISTINCT source_file_id FROM connections WHERE type = "
+        "'names_dataset' AND detail_json LIKE '%IDCAMS DEFINE%' ORDER BY 1",
     ):
+        try:
+            text = (root / paths[file_id]).read_text("utf-8", errors="replace")
+        except (OSError, KeyError):
+            continue
+        commands = _DEFINE.split(_control_text(text))
+        for operands in commands[2::2]:
+            found: dict[str, str] = {}
+            for keyword, value in _OPERAND.findall(operands):
+                # the first NAME is the entry's own, not its DATA or INDEX
+                found.setdefault(keyword.upper(), value.upper())
+            over = found.get("RELATE") or found.get("PATHENTRY")
+            name = dataset_name(found.get("NAME", ""))
+            if name and over and dataset_name(over):
+                out.setdefault(name, str(dataset_name(over)))
+    return out
+
+
+def _base(dataset: str, relations: dict[str, str]) -> str:
+    """The cluster *dataset* reads: itself, or the base an alternate index
+    path stands over."""
+    for _ in range(3):
+        if dataset not in relations:
+            break
+        dataset = relations[dataset]
+    return dataset
+
+
+def _cics_datasets(
+    con: sqlite3.Connection, root: Path
+) -> dict[str, tuple[set[str], bool]]:
+    """CICS file -> the datasets whose records it reads (``DSNAME`` in the
+    CSD, an alternate index path taken to its base cluster), and whether it
+    reads them by an alternate key."""
+    relations = _relations(con, root)
+    out: dict[str, tuple[set[str], bool]] = {}
+    for name, target in _rows(
+        con,
+        "SELECT source_name, target_name FROM connections "
+        "WHERE type = 'depends_on_dataset' AND source_kind = 'cics_file'",
+    ):
+        dataset = dataset_name(str(target or ""))
+        if dataset:
+            base = _base(dataset, relations)
+            held, alternate = out.get(str(name).upper(), (set(), False))
+            out[str(name).upper()] = (held | {base}, alternate or base != dataset)
+    return out
+
+
+def _load_cics(
+    con: sqlite3.Connection,
+    programs: dict[int, _Program],
+    paths: dict[int, str],
+    root: Path,
+) -> None:
+    """The CICS files each program's ``EXEC CICS`` commands name, bound to
+    the datasets the CSD gives them, with the items of their ``INTO`` /
+    ``FROM`` and ``RIDFLD`` (resolved by :func:`_resolve_cics`)."""
+    bound = _cics_datasets(con, root)
+    for file_id, name, kind, target, raw in _rows(
+        con,
+        "SELECT source_file_id, source_name, type, target_name, detail_json "
+        "FROM connections WHERE type IN ('reads_file', 'writes_file') "
+        "AND target_kind = 'cics_file' ORDER BY id",
+    ):
+        detail = _detail(raw)
+        fd = str(target).upper()
+        datasets, alternate = bound.get(fd, (set(), False))
+        if detail.get("access_method") != "CICS" or not datasets:
+            continue
+        if file_id not in paths:
+            continue
+        program = programs.setdefault(file_id, _Program(name, file_id, paths[file_id]))
+        program.datasets.setdefault(fd, set()).update(datasets)
+        if kind == "reads_file":
+            program.reads.setdefault(fd, set()).update(datasets)
+        if alternate:
+            program.alternate.add(fd)
+        records, keys = program.cics.setdefault(fd, (set(), set()))
+        records.update(str(r) for r in detail.get("records") or ())
+        keys.update(str(k) for k in detail.get("keys") or ())
+
+
+def _find(program: _Program, spelled: str) -> str | None:
+    """The qualified name of the item *spelled* names (``A``, ``A OF B``,
+    ``A(1)``), when exactly one item fits."""
+    words = re.sub(r"\(.*", "", spelled).split()
+    if not words:
+        return None
+    name, parents = words[0], [w for w in words[1:] if w not in ("OF", "IN")]
+    found = [
+        qualified
+        for qualified, item in program.items.items()
+        if item.name == name and all(f".{p}." in f".{qualified}." for p in parents)
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _resolve_cics(program: _Program) -> None:
+    """A CICS file's records are those of the items its commands read INTO
+    (or write FROM) that start a record, so a field sits where the
+    dataset's layout has it; its keys are its RIDFLD items."""
+    for fd, (records, keys) in program.cics.items():
+        for spelled in sorted(records):
+            qualified = _find(program, spelled)
+            item = program.items.get(qualified or "")
+            if item is not None and item.offset == 0:
+                program.fd_records.setdefault(fd, set()).add(item.record)
+        for spelled in sorted(keys):
+            qualified = _find(program, spelled)
+            if qualified is not None:
+                program.cics_keys.setdefault(fd, set()).add(qualified)
+
+
+#: The pictures whose bytes are digits only, as ``data_items`` spells them.
+_DIGITS = re.compile(r"^S?(?:9|9\(\d+\))+$")
+
+
+def _load_items(con: sqlite3.Connection, program: _Program) -> None:
+    try:
+        rows = con.execute(
+            "SELECT qualified_name, name, record, offset, length, is_group, usage, "
+            "picture FROM data_items WHERE file_id = ?",
+            (program.file_id,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        # A scan from before ``data_items.picture``: no item is known numeric.
+        rows = [
+            (*row, "", "")
+            for row in _rows(
+                con,
+                "SELECT qualified_name, name, record, offset, length, is_group "
+                "FROM data_items WHERE file_id = ?",
+                (program.file_id,),
+            )
+        ]
+    for qualified, name, record, offset, length, group, usage, picture in rows:
         if offset is not None and length is not None:
-            program.items[qualified] = _Item(name, record, offset, length, bool(group))
+            numeric = str(usage or "DISPLAY").upper() == "DISPLAY" and bool(
+                _DIGITS.match(str(picture or "").upper().replace(" ", ""))
+            )
+            program.items[qualified] = _Item(
+                name, record, offset, length, bool(group), numeric
+            )
 
 
 def _load_files(con: sqlite3.Connection, program: _Program) -> None:
@@ -327,8 +515,10 @@ def _load_move(
         for fd, records in program.fd_records.items():
             if program.items[source].record in records:
                 program.into.setdefault(fd, set()).add(program.items[target].record)
-    elif statement == "MOVE" and paragraph is not None:
-        program.moves.setdefault(target, []).append((source, paragraph))
+    elif statement == "MOVE":
+        program.onward.setdefault(source, set()).add(target)
+        if paragraph is not None:
+            program.moves.setdefault(target, []).append((source, paragraph))
 
 
 def _include_dirs(con: sqlite3.Connection) -> dict[int, list[str]]:
@@ -503,17 +693,136 @@ def _program_links(program: _Program) -> Iterator[Link]:
                             )
 
 
+def _held_columns(
+    program: _Program, source: _Item, skip: str | None = None
+) -> Iterator[tuple[str, str, Column]]:
+    """``(file, dataset, column)`` for each dataset whose data *source*'s
+    record holds, other than through file *skip*."""
+    for held in program.file_of(source.record):
+        if held == skip:
+            continue
+        for one in sorted(program.datasets[held]):
+            yield held, one, Column(one, source.offset, source.length)
+
+
+def _aliases(program: _Program, qualified: str) -> list[str]:
+    """*qualified* and the items over the same bytes of its record (one
+    that REDEFINES it, or that it redefines)."""
+    item = program.items[qualified]
+    return sorted(
+        name
+        for name, other in program.items.items()
+        if other.record == item.record
+        and (other.offset, other.length) == (item.offset, item.length)
+    )
+
+
+def _ridfld_sources(
+    program: _Program, fd: str, qualified: str
+) -> Iterator[tuple[_Item, str]]:
+    """The fields of another file's record that the RIDFLD *qualified* of
+    *fd* holds: itself when it is one, else those moved into it (or into
+    an item over its bytes); each with why."""
+    target = program.items[qualified]
+    if any(held != fd for held in program.file_of(target.record)):
+        yield target, f"reads {fd} by {target.name}"
+        return
+    for alias in _aliases(program, qualified):
+        for source_name, paragraph in _sources(program, alias):
+            source = program.items[source_name]
+            where = f" in {paragraph}" if paragraph else ""
+            yield (
+                source,
+                f"moves {source.name} to {program.items[alias].name}, "
+                f"the RIDFLD of {fd}{where}",
+            )
+
+
+def _cics_links(program: _Program, keys: dict[str, tuple[int, int]]) -> Iterator[Link]:
+    """A field of another file's record that reaches the RIDFLD of a CICS
+    command (moved into it, or named by it) holds values of that file's
+    key, when the RIDFLD is as long as the whole key."""
+    for fd, qualifieds in sorted(program.cics_keys.items()):
+        if fd in program.alternate:
+            continue
+        for qualified in sorted(qualifieds):
+            length = program.items[qualified].length
+            for source, why in _ridfld_sources(program, fd, qualified):
+                for dataset in sorted(program.datasets[fd]):
+                    key = keys.get(dataset)
+                    if key is None or not key[1] == length == source.length:
+                        continue
+                    for _, _, column in _held_columns(program, source, skip=fd):
+                        yield Link(
+                            column,
+                            Column(dataset, key[0], key[1]),
+                            f"{program.name} {why}",
+                        )
+
+
 def _links(programs: dict[int, _Program], plan: Plan) -> None:
     made = {layout.dataset for layout in plan.layouts}
+    keys = {layout.dataset: layout.key for layout in plan.layouts if layout.key}
     seen: set[tuple[Column, Column]] = set()
     for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
-        for link in _program_links(program):
+        for link in [*_program_links(program), *_cics_links(program, keys)]:
             pair = (link.source, link.target)
             same = link.source.dataset == link.target.dataset
             if same or pair in seen or not {pair[0].dataset, pair[1].dataset} <= made:
                 continue
             seen.add(pair)
             plan.links.append(link)
+
+
+def _numeric_reach(program: _Program, start: str) -> _Item | None:
+    """The numeric item of *start*'s length its value is moved to, at most
+    ``MAX_HOPS`` MOVEs (each to an item of that length) away."""
+    length = program.items[start].length
+    seen, todo = {start}, [start]
+    for _ in range(MAX_HOPS):
+        step = []
+        for name in todo:
+            for target in sorted(program.onward.get(name, ())):
+                item = program.items[target]
+                if target in seen or item.length != length or item.is_group:
+                    continue
+                if item.numeric:
+                    return item
+                seen.add(target)
+                step.append(target)
+        todo = step
+    return None
+
+
+def _program_digits(program: _Program, made: set[str]) -> Iterator[tuple[Column, str]]:
+    for qualified in sorted(program.onward):
+        item = program.items[qualified]
+        if item.is_group or item.numeric or not program.file_of(item.record):
+            continue
+        reached = _numeric_reach(program, qualified)
+        if reached is None:
+            continue
+        why = f"{program.name} moves {item.name} to the numeric {reached.name}"
+        for _, dataset, column in _held_columns(program, item):
+            if dataset in made:
+                yield column, why
+
+
+def _digits(programs: dict[int, _Program], plan: Plan) -> None:
+    """The columns that hold digits only (module doc), and every column
+    linked to one, which takes its values."""
+    made = {layout.dataset for layout in plan.layouts}
+    for program in sorted(programs.values(), key=lambda p: (p.name, p.path)):
+        for column, why in _program_digits(program, made):
+            plan.digits.setdefault(column, why)
+    grew = True
+    while grew:
+        grew = False
+        for link in plan.links:
+            for one, other in ((link.source, link.target), (link.target, link.source)):
+                if one in plan.digits and other not in plan.digits:
+                    plan.digits[other] = f"takes the values of {one.dataset}"
+                    grew = True
 
 
 _JCL_JOB_CARD = re.compile(r"^//([A-Z@#$][A-Z0-9@#$]{0,7})\s+JOB(?:\s|$)", re.I)
@@ -632,8 +941,9 @@ def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
     """The plan for the scan in *con*; *root* is the repository (default:
     the one the scan recorded)."""
     plan = Plan(root=root or repo_root(con))
-    programs = _load_programs(con)
+    programs = _load_programs(con, plan.root)
     _layouts(con, programs, plan)
     _links(programs, plan)
+    _digits(programs, plan)
     _loads(con, plan)
     return plan

@@ -323,6 +323,7 @@ def _cics_file_rows(
         "access_method": "CICS",
         "system_type": "CICS",
         "interface": "CICS",
+        **_cics_operands(fact.node),
     }
     if fact.literal:
         name = fact.file
@@ -374,27 +375,66 @@ def _cics_file_rows(
     ]
 
 
+#: The options of a CICS file command naming the data item that holds the
+#: record (``INTO`` / ``FROM``) and the one that holds its key (``RIDFLD``),
+#: under the detail key each is listed in.
+_CICS_OPERANDS = {"INTO": "records", "FROM": "records", "RIDFLD": "keys"}
+
+
+def _cics_operands(node: Any) -> dict[str, list[str]]:
+    """The data items an EXEC CICS file command reads its record into (or
+    writes it from) and holds its key in: ``records`` and ``keys``, as the
+    program spells them (``lu testdata`` links keys across files with them)."""
+    options = getattr(node, "options", None) or {}
+    out: dict[str, list[str]] = {}
+    for option, listed in _CICS_OPERANDS.items():
+        value = _name(options.get(option))
+        if value and value not in out.get(listed, []):
+            out.setdefault(listed, []).append(value)
+    return out
+
+
 def cics_file_connections(
     statements: Iterable[Any], unit_at: UnitAt, resolve: Resolver
 ) -> list[Connection]:
     """One row per program unit, CICS file and direction, at the first line;
-    its ``lines`` detail lists the line of every statement it stands for."""
+    its ``lines`` detail lists the line of every statement it stands for,
+    and its ``records`` / ``keys`` every statement's (``_cics_operands``)."""
     rows = [
         row
         for fact in cobol_api.cics_file_facts(statements)
         for row in _cics_file_rows(fact, unit_at, resolve)
     ]
-    return merge_lines(rows, lambda row: (row.source_name, row.type, row.target_name))
+    return merge_lines(
+        rows,
+        lambda row: (row.source_name, row.type, row.target_name),
+        lists=("records", "keys"),
+    )
+
+
+def _merge_lists(first: Connection, row: Connection, lists: Iterable[str]) -> None:
+    """Add *row*'s values of the *lists* detail keys to *first*'s, once each."""
+    for name in lists:
+        added = [
+            v for v in row.detail.get(name, ()) if v not in first.detail.get(name, ())
+        ]
+        if added:
+            first.detail = {**first.detail, name: [*first.detail.get(name, ()), *added]}
 
 
 def merge_lines(
-    rows: Iterable[Connection], key: Callable[[Connection], Hashable]
+    rows: Iterable[Connection],
+    key: Callable[[Connection], Hashable],
+    lists: Iterable[str] = (),
 ) -> list[Connection]:
     """The first row per *key*; when a key repeats, the kept row's ``lines``
-    detail lists every row's line (in source order, once each)."""
+    detail lists every row's line (in source order, once each), and each
+    detail key named in *lists* every row's values."""
     kept: dict[Hashable, Connection] = {}
     for row in rows:
         first = kept.setdefault(key(row), row)
+        if first is not row:
+            _merge_lists(first, row, lists)
         if first is row or row.line is None:
             continue
         if "lines" not in first.detail:

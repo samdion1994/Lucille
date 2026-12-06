@@ -28,31 +28,40 @@ is refused).
 
 Where the data comes from:
 
-- **Customers and transactions** (CUSTDAT, TRANSACT): `lu testdata --encoding ascii`,
-  read through the scenarios' `TESTDATA "testdata"` line, the same files a
-  batch test would use.
-- **Cards, cross references and accounts** (CARDDAT, CCXREF, ACCTDAT and their
-  alternate index paths CARDAIX, CXACAIX): three hand-made cards in `data/`,
-  on `FILE` lines. `lu testdata` does not yet make card numbers, account ids
-  and cross references that agree across these files, and it serves no
-  alternate index path.
+- **Cards, accounts, customers and transactions** (CARDDAT, CCXREF, ACCTDAT,
+  CUSTDAT, TRANSACT): `lu testdata --encoding ascii`, read through the
+  scenarios' `TESTDATA "testdata"` line, the same files a batch test would
+  use. `lu testdata` reads the CICS programs too: a field moved into an
+  `EXEC CICS READ`'s `RIDFLD` holds values of that file's key (COACTVWC's
+  customer id from the cross reference), and a field CardDemo moves to a
+  `PIC 9` item holds digits (card numbers and transaction ids, numbered 1, 2,
+  3... where they are the key).
+- **Bill payment's cards, cross references and accounts**: three hand-made
+  cards in `data/`, on `FILE` lines. COBIL00C reads the cross reference by
+  account through the alternate index path CXACAIX, and a `FILE` line cannot
+  hold the many cards one account has in generated data.
 - **Users** (USRSEC): CardDemo's own file, decoded from EBCDIC by `run.sh`; no
   batch program writes it. The password of every user is `PASSWORD`.
 
 ## Benchmark
 
-Measured 2026-12-05 in a 4-core Linux container with GnuCOBOL 3.2. The seconds
-include compiling every program a scenario runs; three later runs took 11 to
-16 seconds in all, so read them as a rough size.
+Measured 2026-12-06 in a 4-core Linux container with GnuCOBOL 3.2. The seconds
+include compiling every program a scenario runs; three runs took 11.0 to 12.6
+seconds in all, so read them as a rough size.
 
 | Scenario | Turns | Checks | Passed | Seconds |
 | --- | ---: | ---: | ---: | ---: |
 | Administration: users | 14 | 22 | 22 | 2.7 |
-| Bill payment | 9 | 13 | 13 | 2.3 |
-| Credit cards: list, view, update | 9 | 20 | 20 | 3.2 |
+| Bill payment | 10 | 14 | 14 | 2.0 |
+| Credit cards: list, view, update | 9 | 18 | 18 | 3.1 |
 | Sign on and sign off | 7 | 15 | 15 | 1.1 |
 | Transactions: list and view | 8 | 16 | 16 | 2.1 |
-| **All** | **47** | **86** | **86** | **11.2** |
+| **All** | **48** | **85** | **85** | **11.0** |
+
+The card screens on the files `lu testdata` made before it read CICS
+programs: the list showed card numbers such as `027ZJADAHL57BO67`, and
+selecting one ended in "Did not find cards for this search condition", since
+COCRDSLC checks the number IS NUMERIC.
 
 13 of CardDemo's 17 programs that issue EXEC CICS ran. The other four cannot
 run in a scenario yet:

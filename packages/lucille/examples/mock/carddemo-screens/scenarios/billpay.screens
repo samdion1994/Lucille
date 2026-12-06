@@ -1,6 +1,8 @@
 *> Bill payment: pays an account's balance, then finds nothing left to pay,
 *> and the payment is in the transaction list. Cards and accounts are made by
-*> hand (data/); customers and transactions come from lu testdata.
+*> hand (data/), since COBIL00C reads the cross reference by account through
+*> an alternate index path; customers and transactions come from lu testdata,
+*> whose transaction ids are 1 to 100, so the payment is number 101.
 SCREENS "Bill payment"
 PROGRAMS "carddemo/app/cbl"
 COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
@@ -46,6 +48,7 @@ TURN "Y pays it"
     TYPE "Y" INTO CONFIRM
     PRESS ENTER
     EXPECT SCREEN TO CONTAIN "Payment successful."
+    EXPECT SCREEN TO CONTAIN "Your Transaction ID is 0000000000000101"
     EXPECT NO ABEND
 
 TURN "nothing is left to pay"
@@ -57,8 +60,12 @@ TURN "PF3 back to the menu"
     PRESS PF3
     EXPECT MAP COMEN1A
 
-TURN "the payment is in the transaction list, dated today"
+TURN "option 6 lists transactions"
     TYPE "6" INTO OPTION
     PRESS ENTER
     EXPECT PROGRAMS COMEN01C COTRN00C
-    EXPECT SCREEN TO CONTAIN "01/15/26   BILL PAYMENT - ONLINE        +00000125.00"
+
+TURN "the payment is in the transaction list, dated today"
+    TYPE "0000000000000101" INTO TRNIDIN
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "0000000000000101   01/15/26   BILL PAYMENT - ONLINE        +00000125.00"
