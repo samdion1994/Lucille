@@ -2977,7 +2977,10 @@ helper) are written to `<work>/<program>/linked/` and passed to
 CardDemo's COACTUPC, CORPT00C and COTRN02C build this way (CSUTLDTC ->
 CEEDAYS). COACTVWC's two `0000-MAIN-EXIT. EXIT.` no longer refuse:
 `duplicated_paragraph_names` leaves out a name every body of which is only
-plain EXIT / CONTINUE (`_inert_body`).
+plain EXIT / CONTINUE (`_inert_body`). `_own_source` copies a callee only
+when its resolved path is under a PROGRAMS folder, and returns that resolved
+path, which `_link_calls` then reads (a link swapped after the check is not
+followed; CodeRabbit round 2 on PR 119).
 
 `TESTDATA "<folder>"` (2026-12-05): `prepare_session(script, base, *,
 mainframe_signs, data)` passes the run's `--signs` and a list that takes one

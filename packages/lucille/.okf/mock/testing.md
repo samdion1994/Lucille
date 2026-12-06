@@ -652,7 +652,7 @@ Lilian day of 2024-02-29 (161210) and message 2508 for 2023-02-29, and with
 the subprogram's source gone the program is refused with the `MOCK CALL` fix.
 `test_screens_command.py` covers `_unmocked_calls` / `_suite_text`;
 `test_ambiguous_paragraph.py` a duplicated name whose bodies are only
-EXIT / CONTINUE (not ambiguous) beside one that is, an inert name a GO TO, PERFORM or THRU names (still ambiguous) and a case PERFORMing an inert duplicated name (refused); `test_screens_command.py` a callee linked from outside PROGRAMS (not copied); `test_screens_calls.py` a CEEDAYS picture with MMM (2518, not 2520).
+EXIT / CONTINUE (not ambiguous) beside one that is, an inert name a GO TO, PERFORM or THRU names, or that opens a section a jump names (still ambiguous) and a case PERFORMing an inert duplicated name (refused); `test_screens_command.py` a callee linked from outside PROGRAMS (not copied) and one linked inside it (copied from the resolved target); `test_screens_calls.py` a CEEDAYS picture with MMM (2518, not 2520).
 
 ## Retired command names
 
