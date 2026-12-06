@@ -1,10 +1,13 @@
 // lucille: when `lu floorplan serve --engine copilot` answers the Ask bar, name GitHub Copilot
 // where floorplan's viewer (which knows Claude Code and Codex) says Claude Code: the engine tag,
 // its tooltip, the sign-in and install hints, the failure line and the flow form. Answers and map
-// text are left alone, even where they mention Claude.
+// text are left alone, even where they mention Claude. The provider can change while the page is
+// open (the Stitch shell's menu updates FLOORPLAN_SERVER in place), so each pass reads it again:
+// nothing is swapped while Claude Code answers.
 (() => {
   const SERVER = window.FLOORPLAN_SERVER;
-  if (!SERVER || SERVER.engine !== 'copilot' && SERVER.want !== 'copilot') return;
+  if (!SERVER) return;
+  const isCopilot = () => SERVER.engine === 'copilot' || (!SERVER.engine && SERVER.want === 'copilot');
   const DOCS = 'https://docs.github.com/copilot/how-tos/copilot-cli';
   const SWAPS = [
     [/Claude Code/g, 'GitHub Copilot'],
@@ -12,6 +15,7 @@
   ];
   const swap = (text) => SWAPS.reduce((t, [from, to]) => t.replace(from, to), text);
   const fixText = (root) => {
+    if (!isCopilot()) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (/Claude|claude/.test(n.nodeValue)) {

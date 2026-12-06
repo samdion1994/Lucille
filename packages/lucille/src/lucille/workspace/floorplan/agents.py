@@ -33,12 +33,14 @@ variables that would load them anyway are not passed on (:func:`cli_env`).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -250,7 +252,7 @@ _QUERY_WORDS = (
     re.compile(
         r"floorplan query (?:--db (?:'[^']*'|\"[^\"]*\"|\S+) )?\S+ (\w+)\s*(.*)$"
     ),
-    re.compile(rf"{WRAPPER}(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
+    re.compile(rf"{WRAPPER}(?:-[0-9a-f]{{16}})?(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
 )
 
 
@@ -505,10 +507,12 @@ def write_batch(file: Path, line: str) -> None:
     *line*'s exit code. Bytes, not ``write_text``: text mode on Windows would
     turn ``\\r\\n`` into ``\\r\\r\\n``."""
     try:
-        file.write_bytes(line.encode("oem"))
-        return
+        data = line.encode("oem")
     except (LookupError, UnicodeEncodeError):
-        pass
+        data = b""
+    if data:
+        write_atomic(file, data)
+        return
     command = line.rstrip("\r\n")
     lines = [
         '@for /f "tokens=2 delims=:" %%c in (\'chcp\') do @set "ZL_CP=%%c"',
@@ -518,7 +522,33 @@ def write_batch(file: Path, line: str) -> None:
         "@chcp %ZL_CP% >nul",
         "@exit /b %ZL_RC%",
     ]
-    file.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
+    write_atomic(file, ("\r\n".join(lines) + "\r\n").encode("utf-8"))
+
+
+def write_atomic(file: Path, data: bytes, mode: int = 0o644) -> None:
+    """Put *data* in *file* whole or not at all: a new file beside it
+    (created exclusively, never through a link) renamed over it, so a run
+    reading it meanwhile sees the old or the new one, and a symbolic link
+    planted at *file* is replaced, never followed. A file that already holds
+    *data* is left alone."""
+    if not file.is_symlink():
+        try:
+            # only a file of the same size is read (never a large one whole)
+            if file.stat().st_size == len(data) and file.read_bytes() == data:
+                if os.name != "nt" and file.stat().st_mode & 0o777 != mode:
+                    os.chmod(file, mode)  # same bytes, lost its mode
+                return
+        except OSError:
+            pass  # missing or unreadable: written below
+    fd, temp = tempfile.mkstemp(prefix=f".{file.name}.", dir=file.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(temp, mode)
+        os.replace(temp, file)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
 
 
 _UNSAFE_BATCH_CHARS = frozenset('"&|^<>\r\n')
@@ -548,8 +578,16 @@ class CopilotAgent(Agent):
     name: str = "GitHub Copilot"
 
     def wrapper(self) -> Path:
-        name = WRAPPER + (".cmd" if os.name == "nt" else "")
-        return self.out / ".cache" / name
+        """The query wrapper: one per scan database, so two servers on one
+        map with different ``--db`` files never rewrite each other's. Named
+        from ``--db`` as given (made absolute, links and ``..`` left as they are), so a link
+        pointed elsewhere later never renames the wrapper prepared for it."""
+        name = WRAPPER
+        if self.db:
+            given = os.path.join(os.getcwd(), self.db)  # `..` kept as given
+            digest = hashlib.sha256(given.encode()).hexdigest()
+            name += "-" + digest[:16]
+        return self.out / ".cache" / (name + (".cmd" if os.name == "nt" else ""))
 
     def prepare(self) -> None:
         file = self.wrapper()
@@ -565,12 +603,15 @@ class CopilotAgent(Agent):
             )
             return
         scan = f"--db {shlex.quote(db)} " if db else ""
-        file.write_text(
-            "#!/bin/sh\n# lu floorplan serve: lets GitHub Copilot query this map\n"
-            f'exec {shlex.join(lucille)} floorplan query {scan}{shlex.quote(out)} "$@"\n',
-            encoding="utf-8",
+        write_atomic(
+            file,
+            (
+                "#!/bin/sh\n# lu floorplan serve: lets GitHub Copilot query this map\n"
+                f"exec {shlex.join(lucille)} floorplan query {scan}"
+                f'{shlex.quote(out)} "$@"\n'
+            ).encode(),
+            0o755,
         )
-        file.chmod(0o755)
 
     def query(self) -> str:
         path = where(self.repo, self.wrapper())
