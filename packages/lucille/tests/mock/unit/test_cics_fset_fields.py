@@ -64,6 +64,8 @@ def test_another_map_on_screen_gives_no_shown_values() -> None:
     session.send_text("PLAIN TEXT")
     out = _receive(session, {})
     assert out["KEY1I"] == ""
+    # Nor its INITIAL: the map is not on the screen.
+    assert out["NOTEI"] == ""
 
 
 def test_a_protected_fset_field_the_user_typed_in_returns_the_typing() -> None:
@@ -113,3 +115,13 @@ def test_a_dark_field_shows_nothing_on_the_screen() -> None:
     assert "ROW00001" not in screen
     assert "SECRET" not in screen
     assert _receive(session, {})["NAME1I"] == "SECRET"
+
+
+def test_what_the_user_typed_comes_back_after_a_send_that_leaves_it_out() -> None:
+    session = _session()
+    assert _receive(session, {"SEL1": "S"})["SEL1I"] == "S"
+    # A SEND MAP without ERASE that does not name SEL1 keeps what was typed.
+    session.execute_command(
+        "SEND MAP", {"MAP": "LISTA", "MAPSET": "LIST", "NAME1O": "BOB"}
+    )
+    assert _receive(session, {})["SEL1I"] == "S"

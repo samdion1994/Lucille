@@ -21,11 +21,11 @@ from __future__ import annotations
 import datetime as _dt
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from lucille.defs.api import BmsMap, parse_bms, parse_csd
+from lucille.defs.api import BmsField, BmsMap, parse_bms, parse_csd
 from lucille.mock.runtime.broker import (
     BrokerHandler,
     BrokerRequest,
@@ -471,37 +471,62 @@ class CicsSession:
         bms_map = self.bms_maps.get((mapset, map_name))
         out: dict[str, str] = {"EIBAID": self.eibaid}
         if bms_map is not None:
+            on_screen = self._shows(map_name)
             shown = self._shown_fields(map_name)
+            typed_now: dict[str, str] = {}
             for fld in bms_map.fields:
                 if not fld.name:
                     continue
                 fname = fld.name.upper()
-                # A field the map defines protected can be typed in: the
-                # program may unprotect it through its attribute byte.
-                typed = (
-                    fname in self._active_inputs or f"{fname}I" in self._active_inputs
-                )
-                if typed:
-                    val = self._active_inputs.get(
-                        fname, self._active_inputs.get(f"{fname}I", "")
-                    )
-                elif _modified_tag(fld.attributes, shown.get(f"{fname}A")):
-                    # FSET (or an attribute byte the program set with the
-                    # modified tag on) makes the terminal return what it shows.
-                    val = shown.get(f"{fname}O", shown.get(fname, fld.initial or ""))
-                elif fld.kind == "input":
-                    val = ""
-                else:
+                val = self._received_value(fld, shown, on_screen)
+                if val is None:
                     continue
+                if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
+                    typed_now[f"{fname}O"] = val
                 out[f"{fname}I"] = val
                 out[f"{fname}L"] = str(len(val))
                 out[fname] = val
+            self._keep_typed(typed_now, on_screen)
         for key, val in self._active_inputs.items():
             out.setdefault(key, val)
             if not key.endswith(("I", "L", "F")):
                 out.setdefault(f"{key}I", val)
                 out.setdefault(f"{key}L", str(len(val)))
         return RESP_NORMAL, out
+
+    def _received_value(
+        self, fld: BmsField, shown: Mapping[str, str], on_screen: bool
+    ) -> str | None:
+        """What the terminal sends for *fld*, or None when it sends nothing."""
+        fname = (fld.name or "").upper()
+        # A field the map defines protected can be typed in: the program
+        # may unprotect it through its attribute byte.
+        if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
+            return self._active_inputs.get(
+                fname, self._active_inputs.get(f"{fname}I", "")
+            )
+        if _modified_tag(fld.attributes, shown.get(f"{fname}A")):
+            # FSET (or an attribute byte the program set with the modified
+            # tag on) makes the terminal return what it shows; a map that is
+            # not on the screen shows nothing, not even its INITIAL.
+            initial = (fld.initial or "") if on_screen else ""
+            return shown.get(f"{fname}O", shown.get(fname, initial))
+        if fld.kind == "input":
+            return ""
+        return None
+
+    def _keep_typed(self, typed: Mapping[str, str], on_screen: bool) -> None:
+        """What the user typed is what the screen shows now: a later RECEIVE
+        with nothing typed returns it, even after a SEND MAP without ERASE
+        that leaves the field out. The snapshot in `screens` stays as sent."""
+        screen = self._active_screen
+        if not typed or not on_screen or screen is None:
+            return
+        self._active_screen = replace(screen, fields={**screen.fields, **typed})
+
+    def _shows(self, map_name: str) -> bool:
+        screen = self._active_screen
+        return screen is not None and screen.map_name == map_name
 
     def _shown_fields(self, map_name: str) -> dict[str, str]:
         """What the screen shows in each field, when it shows *map_name*."""
@@ -817,9 +842,15 @@ class CicsSession:
         store = self.vsam_store
         op = "=" if args.get("EQUAL") else ">="
         started = store.start(target, key, op=op, key_name=key_name)
-        if started.status == "23" and op != "=" and _all_high(key):
-            # A key of all X'FF' starts the browse at the end of the
-            # file, for a READPREV of the last record.
+        if (
+            started.status == "23"
+            and op != "="
+            and _all_high(key)
+            and store.unload_records(target)
+        ):
+            # A key of all X'FF' starts the browse at the end of a file
+            # that has records, for a READPREV of the last one; an empty
+            # file stays NOTFND.
             started = store.start_at_end(target, key_name=key_name)
         if started.status == "00":
             self._browsing.add(target)

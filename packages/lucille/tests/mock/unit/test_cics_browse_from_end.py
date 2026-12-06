@@ -36,9 +36,16 @@ def test_high_values_start_a_browse_backwards_from_the_last_record() -> None:
     assert _run(session, "ENDBR")[0] == RESP_NORMAL
 
 
-def test_high_values_on_an_empty_file_read_the_end_of_file() -> None:
+def test_high_values_on_an_empty_file_are_not_found() -> None:
+    # GTEQ needs a record to stand on; an empty file has none.
     session = _session()
+    assert _run(session, "STARTBR", RIDFLD=HIGH)[0] == RESP_NOTFND
+
+
+def test_reading_back_past_the_first_record_is_the_end_of_file() -> None:
+    session = _session(b"01AA")
     assert _run(session, "STARTBR", RIDFLD=HIGH)[0] == RESP_NORMAL
+    assert _run(session, "READPREV")[1]["INTO"] == "01AA"
     assert _run(session, "READPREV")[0] == RESP_ENDFILE
 
 

@@ -15,6 +15,22 @@ WORK="${2:-$PWD/carddemo-screens-run}"
 mkdir -p "$WORK"
 WORK="$(cd "$WORK" && pwd)"
 
+# The folders below are emptied first: refuse a WORK_DIR that holds the clone.
+for target in carddemo testdata data reports; do
+  case "$CARDDEMO/" in
+    "$WORK/$target/"*)
+      echo "WORK_DIR $WORK would remove $CARDDEMO; choose another" >&2
+      exit 2
+      ;;
+  esac
+done
+case "$WORK/" in
+  "$CARDDEMO/"*)
+    echo "WORK_DIR $WORK is inside the clone $CARDDEMO; choose another" >&2
+    exit 2
+    ;;
+esac
+
 echo "1. copy CardDemo's app/ and write its lucille.toml"
 rm -rf "$WORK/carddemo" "$WORK/testdata" "$WORK/data" "$WORK/reports"
 mkdir -p "$WORK/carddemo" "$WORK/reports"

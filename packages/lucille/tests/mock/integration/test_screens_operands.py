@@ -6,6 +6,8 @@ compiled programs run on."""
 
 from pathlib import Path
 
+import pytest
+
 from lucille.mock.cli.main import main
 from tests.mock.integration._docker import requires_docker
 
@@ -60,6 +62,13 @@ TURN "the item is found by its zero-padded key"
     EXPECT SCREEN TO CONTAIN "2026-01-15"
     EXPECT NO NEXT TRANSACTION
 """
+
+
+@pytest.fixture(autouse=True)
+def _default_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The scenario expects the default day, whatever the caller's shell sets.
+    monkeypatch.delenv("COB_CURRENT_DATE", raising=False)
+    monkeypatch.setenv("LUCILLE_MOCK_CURRENT_DATE", "2026/01/15 10:30:00.00")
 
 
 def _write(tmp_path: Path, program: str) -> Path:

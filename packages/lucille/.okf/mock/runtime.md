@@ -1142,3 +1142,7 @@ A field the map defines DRK, or whose attribute byte is nondisplay
 (intensity bits X'0C', as DFHBMDAR), is blank on the rendered screen
 (`_dark`), so `EXPECT SCREEN` never finds a password or hidden key there; its
 value still travels in the map.
+A map that is not on the screen returns no INITIAL for its FSET fields, and
+what the user typed becomes what the screen shows (`_keep_typed`), so a later
+RECEIVE with nothing typed returns it. STARTBR with HIGH-VALUES on an empty
+file stays NOTFND.

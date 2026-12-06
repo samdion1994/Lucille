@@ -12,7 +12,9 @@ git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo
 ```
 
 Needs `lu`, `python3` and GnuCOBOL 3.2 or later (`lu mock setup --check`).
-About 25 seconds; the clone is not changed (its `app/` is copied into `out/`).
+About 25 seconds; the clone is not changed (its `app/` is copied into `out/`,
+and a `WORK_DIR` inside the clone, or one whose emptied folders would hold it,
+is refused).
 
 ## What it runs
 
@@ -40,7 +42,8 @@ Where the data comes from:
 ## Benchmark
 
 Measured 2026-12-05 in a 4-core Linux container with GnuCOBOL 3.2. The seconds
-include compiling every program a scenario runs.
+include compiling every program a scenario runs; three later runs took 11 to
+16 seconds in all, so read them as a rough size.
 
 | Scenario | Turns | Checks | Passed | Seconds |
 | --- | ---: | ---: | ---: | ---: |
