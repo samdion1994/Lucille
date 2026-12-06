@@ -199,7 +199,7 @@ def _stage_testdata(
             problems.append(f"line {line}: TESTDATA {raw!r}: {item.cics_file}: {count}")
             continue
         session.file_to_dsname[item.cics_file] = target
-        session.data_sources[target] = item.path
+        session.data_sources[target] = item.file
         if item.alternate is not None:
             session.file_key_names[item.cics_file] = item.alternate[0].upper()
         notes.append(item.note(count))

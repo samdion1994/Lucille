@@ -117,11 +117,18 @@ the DSNAME of a CICS file reading it by its own key, else the dataset;
 `_stage_base`: the spec carries a `VsamKeySpec` per path, `duplicates` unless
 UNIQUEKEY), points every CICS file over it at that store file, sets
 `session.file_key_names[cics] = PATH` for a path file and
-`session.data_sources[store file] = folder file`. `save_files(folder, out,
-store, sources)` is `lu mock screens --save-data DIR`: copies the folder,
-writes each served file back from `unload_records` (key order) and its count
-into `testdata.json`; refuses `out` == folder and a non-empty `out` with no
-manifest.
+`session.data_sources[store file] = its name in the manifest`
+(`ServedFile.file`; `path` is where it resolves, an in-folder link followed).
+`save_files(folder, out, store, sources)` is `lu mock screens --save-data
+DIR`: copies the manifest's files and README.md (`_copied_names`: each a plain
+file in the folder, read from the resolved path checked; nothing else),
+writes each served file back under its manifest name from `unload_records`
+(key order) and its count into `testdata.json`; refuses `out` == folder and an
+`out` holding a link or any file the save would not write (`_foreign`, with or
+without a manifest). The manifest goes first and comes back last, and every
+file is written beside its place and renamed over it (`_write_atomic`: a link
+is replaced, never followed), so a save cut short leaves no manifest: no
+scenario reads it, and the next save writes it again (CodeRabbit on PR 120).
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 

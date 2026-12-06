@@ -70,3 +70,20 @@ def test_each_aix_names_its_alternate_key() -> None:
 def test_a_step_with_no_aix_has_no_alternate_keys() -> None:
     (step,) = api.parse_jcl("//J JOB 1\n//S1 EXEC PGM=IDCAMS\n").steps
     assert api.idcams_aix_keys(step) == []
+
+
+def test_a_dataset_name_never_sets_uniqueness() -> None:
+    # A qualifier spelled like the operand is a name, not the operand.
+    job = (
+        "//J  JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSIN DD *\n"
+        "  DEFINE AIX (NAME(APP.NUNQK.AIX) RELATE(APP.BASE) KEYS(4 8) UNQK)\n"
+        "  DEFINE AIX (NAME(APP.UNQK.AIX) RELATE(APP.UNIQUEKEY) KEYS(4 8))\n"
+        "  DEFINE AIX (NAME(APP.C.AIX) RELATE(APP.C) NONUNIQUEKEY -\n"
+        "    DATA (NAME(APP.UNQK.DATA)))\n/*\n"
+    )
+    (step,) = api.parse_jcl(job).steps
+    assert api.idcams_aix_keys(step) == [
+        ("APP.NUNQK.AIX", 4, 8, True),
+        ("APP.UNQK.AIX", 4, 8, False),
+        ("APP.C.AIX", 64, 0, False),
+    ]

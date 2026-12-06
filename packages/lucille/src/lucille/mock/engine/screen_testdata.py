@@ -38,6 +38,9 @@ class ServedFile:
     #: For an alternate index path: (path dataset, offset, length, unique)
     #: of the alternate key it reads the base cluster by.
     alternate: tuple[str, int, int, bool] | None = None
+    #: The file's name in the manifest (`path` is where it resolves, a link
+    #: inside the folder followed): `--save-data` writes under this name.
+    file: str = ""
 
     def note(self, records: int) -> str:
         via = ""
@@ -132,7 +135,7 @@ def _served(cics_file: str, folder: Path, entry: dict[str, Any]) -> ServedFile |
         char if char.isprintable() else "?"
         for char in str(entry.get("dataset") or name)
     )
-    return ServedFile(cics_file, label, path, length, key[0], key[1])
+    return ServedFile(cics_file, label, path, length, key[0], key[1], file=name)
 
 
 def _paths(document: dict[str, Any]) -> dict[str, tuple[str, int, int, bool]]:
@@ -234,45 +237,103 @@ def served_files(
 
 
 def save_files(
-    folder: Path, out: Path, store: Any, sources: dict[str, Path]
+    folder: Path, out: Path, store: Any, sources: dict[str, str]
 ) -> list[str] | str:
     """Write a copy of the TESTDATA `folder` to `out` with each file the
-    session served (`sources`: store file -> its file in `folder`) as the
-    scenario left it: every record in key order, what WRITE, REWRITE and
-    DELETE did included, and its count in `testdata.json`. The other files
-    are copied as they are, so `out` is a folder a scenario or a batch test
-    reads as it read `folder`. A line per file written, or why nothing was:
-    `out` is `folder` itself (the next run would start from this one's
-    data), or a folder with files in it that `lu testdata` did not write."""
-    import shutil
+    session served (`sources`: store file -> its name in the manifest) as
+    the scenario left it: every record in key order, what WRITE, REWRITE
+    and DELETE did included, and its count in `testdata.json`. The other
+    files `lu testdata` writes (the manifest's files, README.md) are copied
+    as they are, so `out` is a folder a scenario or a batch test reads as
+    it read `folder`. A line per file written, or why nothing was: `out` is
+    `folder` itself (the next run would start from this one's data), or it
+    holds anything this save would not write, or a link.
 
+    The manifest is taken out first and written last, each file is written
+    beside its place and renamed over it (a link there is replaced, never
+    followed), so a save cut short leaves a folder with no manifest, which
+    no scenario reads and the next save writes again."""
     source, target = folder.resolve(), out.resolve()
     if source == target:
         return f"--save-data {out}: that is the TESTDATA folder; name another"
-    if target.exists() and (
-        not target.is_dir()
-        or (any(target.iterdir()) and not (target / MANIFEST).is_file())
-    ):
-        return (
-            f"--save-data {out}: it holds files `lu testdata` did not write; "
-            f"name an empty or new folder"
-        )
     document = json.loads((source / MANIFEST).read_text(encoding="utf-8"))
+    copied = _copied_names(source, document)
+    written = {MANIFEST, *copied, *sources.values()}
+    refusal = _foreign(out, target, written)
+    if refusal is not None:
+        return refusal
     target.mkdir(parents=True, exist_ok=True)
-    for child in source.iterdir():
-        if child.is_file() and child.name != MANIFEST:
-            shutil.copyfile(child, target / child.name)
+    (target / MANIFEST).unlink(missing_ok=True)
+    for name in sorted(set(copied) - set(sources.values())):
+        _write_atomic(target / name, copied[name].read_bytes())
     counts: dict[str, int] = {}
     lines: list[str] = []
-    for name, path in sorted(sources.items()):
-        records = store.unload_records(name)
-        (target / path.name).write_bytes(b"".join(records))
-        counts[path.name] = len(records)
-        lines.append(_plain(f"saved {path.name}: {len(records)} records"))
+    for store_file, name in sorted(sources.items(), key=lambda item: item[1]):
+        records = store.unload_records(store_file)
+        _write_atomic(target / name, b"".join(records))
+        counts[name] = len(records)
+        lines.append(_plain(f"saved {name}: {len(records)} records"))
     for entry in document.get("files") or []:
         if isinstance(entry, dict) and entry.get("file") in counts:
             entry["records"] = counts[entry["file"]]
-    (target / MANIFEST).write_text(
-        json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    text = json.dumps(document, indent=2) + "\n"
+    _write_atomic(target / MANIFEST, text.encode("utf-8"))
     return lines
+
+
+def _copied_names(source: Path, document: dict[str, Any]) -> dict[str, Path]:
+    """The files of `source` a save copies, by name, with the resolved path
+    checked (and then read): the manifest's data files and README.md, each
+    a plain file in the folder (a name that leads out of it, or to a link
+    pointing out of it, is left out)."""
+    names = {
+        entry["file"]
+        for entry in document.get("files") or []
+        if isinstance(entry, dict) and isinstance(entry.get("file"), str)
+    }
+    names.add("README.md")
+    found: dict[str, Path] = {}
+    for name in names:
+        if name in (MANIFEST, "", ".", "..") or Path(name).name != name:
+            continue
+        path = source / name
+        try:
+            real = path.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if real.parent == source and real.is_file():
+            found[name] = real
+    return found
+
+
+def _foreign(out: Path, target: Path, written: set[str]) -> str | None:
+    """Why `target` cannot take a save: not a folder, or it holds a link or
+    anything but the files this save writes."""
+    if out.is_symlink() or (target.exists() and not target.is_dir()):
+        return f"--save-data {out}: not a folder; name an empty or new folder"
+    if not target.exists():
+        return None
+    for child in target.iterdir():
+        if child.is_symlink() or not child.is_file() or child.name not in written:
+            return (
+                f"--save-data {out}: it holds {_plain(child.name)}, which this "
+                f"save would not write; name an empty or new folder"
+            )
+    return None
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write `data` to a new file beside `path` and rename it over `path`:
+    a link at `path` is replaced, not followed, and a reader never sees
+    half a file."""
+    import os
+    import tempfile
+
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise

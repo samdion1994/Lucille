@@ -130,7 +130,9 @@ class VsamStore:
         )
         self._specs: dict[str, VsamFileSpec] = {}
         self._open_modes: dict[str, str] = {}
-        self._cursors: dict[str, _CursorPos] = {}
+        # One browse position per (file, browse): CICS files over one
+        # dataset (a base cluster and a path over it) browse it apart.
+        self._cursors: dict[tuple[str, str], _CursorPos] = {}
         self._last_pk: dict[str, bytes | None] = {}
         self._seq = 0
 
@@ -165,7 +167,7 @@ class VsamStore:
         self._conn.execute("DELETE FROM vsam_records WHERE file = ?", (name,))
         self._conn.execute("DELETE FROM vsam_aix WHERE file = ?", (name,))
         self._conn.commit()
-        self._cursors.pop(name, None)
+        self._drop_cursors(name)
         self._last_pk.pop(name, None)
 
     def _spec(self, file: str) -> VsamFileSpec:
@@ -257,7 +259,7 @@ class VsamStore:
         self._open_modes[spec.name] = norm_mode
         self._last_pk[spec.name] = None
         if norm_mode in _READ_MODES:
-            self._cursors[spec.name] = _CursorPos(key_name=None)
+            self._cursors[(spec.name, spec.name)] = _CursorPos(key_name=None)
         return VsamResult("00")
 
     def close(self, file: str) -> VsamResult:
@@ -265,7 +267,7 @@ class VsamStore:
         if name not in self._open_modes:
             return VsamResult("42", message=f"{name} is not open")
         del self._open_modes[name]
-        self._cursors.pop(name, None)
+        self._drop_cursors(name)
         self._last_pk.pop(name, None)
         return VsamResult("00")
 
@@ -310,8 +312,23 @@ class VsamStore:
         self._conn.commit()
         return VsamResult("02" if has_dup_aix else "00", record=fitted)
 
+    def _drop_cursors(self, name: str) -> None:
+        for cursor_id in [cid for cid in self._cursors if cid[0] == name]:
+            del self._cursors[cursor_id]
+
+    @staticmethod
+    def _cursor_id(spec: VsamFileSpec, browse: str | None) -> tuple[str, str]:
+        """The browse position a request moves: `browse` names it (a CICS
+        file), else the file's own."""
+        return (spec.name, (browse or spec.name).upper())
+
     def read_key(
-        self, file: str, key_value: bytes, *, key_name: str | None = None
+        self,
+        file: str,
+        key_value: bytes,
+        *,
+        key_name: str | None = None,
+        browse: str | None = None,
     ) -> VsamResult:
         spec = self._spec(file)
         if self._open_modes.get(spec.name) not in _READ_MODES:
@@ -326,7 +343,7 @@ class VsamStore:
             self._last_pk[spec.name] = None
             return VsamResult("23", message="record not found")
         cursor = _CursorPos(key_name=_cursor_key(spec, key_spec))
-        self._cursors[spec.name] = cursor
+        self._cursors[self._cursor_id(spec, browse)] = cursor
         return self._fetch_entry(spec, cursor, entries, pos, direction=1)
 
     def start(
@@ -336,6 +353,7 @@ class VsamStore:
         *,
         op: str = ">=",
         key_name: str | None = None,
+        browse: str | None = None,
     ) -> VsamResult:
         spec = self._spec(file)
         if self._open_modes.get(spec.name) not in _READ_MODES:
@@ -349,9 +367,9 @@ class VsamStore:
         entries = self._entries_for_key(spec, key_spec)
         pos = _find_start_position(entries, target, op)
         if pos is None:
-            self._cursors.pop(spec.name, None)
+            self._cursors.pop(self._cursor_id(spec, browse), None)
             return VsamResult("23", message="no matching key for START")
-        self._cursors[spec.name] = _CursorPos(
+        self._cursors[self._cursor_id(spec, browse)] = _CursorPos(
             key_name=_cursor_key(spec, key_spec),
             at=_place(entries[pos]),
             inclusive=True,
@@ -365,7 +383,9 @@ class VsamStore:
         ).fetchone()
         return row is not None
 
-    def start_at_end(self, file: str, *, key_name: str | None = None) -> VsamResult:
+    def start_at_end(
+        self, file: str, *, key_name: str | None = None, browse: str | None = None
+    ) -> VsamResult:
         """Places the browse past the last record, so a read backwards
         returns the last one (CICS STARTBR with a key of all X'FF')."""
         spec = self._spec(file)
@@ -374,24 +394,26 @@ class VsamStore:
         key_spec = spec.key_spec(key_name)
         if key_spec is None:
             return VsamResult("23", message=f"unknown key {key_name}")
-        self._cursors[spec.name] = _CursorPos(
+        self._cursors[self._cursor_id(spec, browse)] = _CursorPos(
             key_name=_cursor_key(spec, key_spec),
             at=(b"\xff" * (key_spec.length + 1), 0),
             inclusive=False,
         )
         return VsamResult("00")
 
-    def read_next(self, file: str) -> VsamResult:
-        return self._read_sequential(file, direction=1)
+    def read_next(self, file: str, *, browse: str | None = None) -> VsamResult:
+        return self._read_sequential(file, direction=1, browse=browse)
 
-    def read_previous(self, file: str) -> VsamResult:
-        return self._read_sequential(file, direction=-1)
+    def read_previous(self, file: str, *, browse: str | None = None) -> VsamResult:
+        return self._read_sequential(file, direction=-1, browse=browse)
 
-    def _read_sequential(self, file: str, *, direction: int) -> VsamResult:
+    def _read_sequential(
+        self, file: str, *, direction: int, browse: str | None = None
+    ) -> VsamResult:
         spec = self._spec(file)
         if self._open_modes.get(spec.name) not in _READ_MODES:
             return VsamResult("47", message=f"{spec.name} not open for read")
-        cursor = self._cursors.get(spec.name)
+        cursor = self._cursors.get(self._cursor_id(spec, browse))
         if cursor is None:
             which = "NEXT" if direction > 0 else "PREVIOUS"
             return VsamResult("46", message=f"no valid position for READ {which}")
@@ -448,15 +470,33 @@ class VsamStore:
         self._conn.commit()
         return VsamResult("02" if has_dup_aix else "00", record=fitted)
 
-    def delete(self, file: str, key_value: bytes | None = None) -> VsamResult:
+    def delete(
+        self,
+        file: str,
+        key_value: bytes | None = None,
+        *,
+        key_name: str | None = None,
+    ) -> VsamResult:
+        """Delete the record `key_value` names by the key `key_name` (the
+        primary key when None), or with no key the record last read. By a
+        non-unique alternate key the first record of that key goes, as a
+        READ would return it, and status 02 (CICS DUPKEY) says another
+        record of the key follows."""
         spec = self._spec(file)
         if self._open_modes.get(spec.name) != "I-O":
             return VsamResult("49", message=f"{spec.name} not open for I-O")
-        pk = (
-            _fit_record(key_value, spec.primary_key.length)
-            if key_value is not None
-            else self._last_pk.get(spec.name)
-        )
+        status = "00"
+        if key_value is None:
+            pk = self._last_pk.get(spec.name)
+        else:
+            key_spec = spec.key_spec(key_name)
+            if key_spec is None:
+                return VsamResult("23", message=f"unknown key {key_name}")
+            found = self._pk_by_key(spec, key_spec, key_value)
+            if found is None:
+                return VsamResult("23", message="record not found for DELETE")
+            pk, more = found
+            status = "02" if more else "00"
         if pk is None:
             return VsamResult("43", message="no current record for DELETE")
         cur = self._conn.execute(
@@ -471,7 +511,22 @@ class VsamStore:
         )
         self._conn.commit()
         self._last_pk[spec.name] = None
-        return VsamResult("00")
+        return VsamResult(status)
+
+    def _pk_by_key(
+        self, spec: VsamFileSpec, key_spec: VsamKeySpec, key_value: bytes
+    ) -> tuple[bytes, bool] | None:
+        """The primary key of the first record `key_value` names by
+        `key_spec`, and whether another record of that key follows."""
+        target = _fit_record(key_value, key_spec.length)
+        if key_spec.name == spec.primary_key.name:
+            return target, False
+        matches = [
+            entry[1]
+            for entry in self._entries_for_key(spec, key_spec)
+            if entry[0] == target
+        ]
+        return (matches[0], len(matches) > 1) if matches else None
 
     # -- internal helpers ----------------------------------------------------
 

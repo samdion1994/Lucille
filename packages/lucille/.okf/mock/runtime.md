@@ -1058,7 +1058,15 @@ findings.
   or unique AIX key), exposed to the broker via `VsamBrokerHandler`.
   The browse position is logical (`_CursorPos`: key, value, inclusive), not a
   row number, so a record written or deleted during a browse does not shift
-  what READ NEXT returns. `stage_records` loads in primary-key order; under a
+  what READ NEXT returns. There is one position per (file, `browse`):
+  `read_key`, `start`, `start_at_end`, `read_next` and `read_previous` take
+  `browse=`, and `CicsSession._run_vsam_for_cics` passes the CICS file, so a
+  base cluster and a path over it (one store file) browse apart, and ENDBR
+  ends only that CICS file's browse (`_browsing` holds CICS files).
+  `delete(file, key, key_name=)` finds the record by that key (`_pk_by_key`):
+  a DELETE through a path deletes the record its alternate key names; by a
+  non-unique key the first, with status `02` (CICS DUPKEY) when another of
+  that key follows (CodeRabbit on PR 120). `stage_records` loads in primary-key order; under a
   non-unique alternate key, records written later come after the staged ones
   with the same key value.
 

@@ -230,13 +230,15 @@ def _copy(
     feed: _Feed,
     rng: random.Random,
     settled: set[tuple[str, int]] | None = None,
+    kept: Collection[tuple[str, int]] = (),
 ) -> None:
     """Each record of *feed*'s file takes its key parts from one record of
     *target*, together, unless that could give two of its records one
     key (:func:`keeps_keys_apart`). *settled*: the (file, column) already drawn for another keyed
     file; a record only takes a combination that agrees with those, and
     keeps its values when *target* holds none. The columns drawn here are
-    added to it."""
+    added to it. *kept* (the keys of alternate index paths) are held like
+    *settled* ones, so the distinct values `link` gave them stay."""
     source = tables[feed.source]
     held = _tuples(tables[target], feed.parts)
     if not held or not keeps_keys_apart(
@@ -246,7 +248,8 @@ def _copy(
     fixed = [
         place
         for place, column in enumerate(feed.columns)
-        if settled and (feed.source, column) in settled
+        if (settled and (feed.source, column) in settled)
+        or (feed.source, column) in kept
     ]
     # one lookup per call, not a scan of *held* per record
     by_fixed: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
@@ -320,7 +323,7 @@ def match_keys(
         # what redrawing a column for this file would break in another
         bound = {(source, column) for source, column, to in pairs_of if to != target}
         if len(cover) == 1:
-            _copy(tables, target, cover[0], rng, settled)
+            _copy(tables, target, cover[0], rng, settled, kept)
         elif _rebuild(tables, target, cover, rows, rng, bound, settled, kept):
             rebuilt.add(target)
         else:
@@ -342,7 +345,7 @@ def match_keys(
                 target in rebuilt and (feed.source, feed.columns[0]) not in bound
             )
             if whole and feed.source not in covering:
-                _copy(tables, target, feed, rng, settled)
+                _copy(tables, target, feed, rng, settled, kept)
     for target in sorted(feeds):
         for feed in feeds[target]:
             missing = _missing(tables, target, feed)

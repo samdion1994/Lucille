@@ -147,12 +147,16 @@ def _save_data(
     from lucille.mock.engine.screen_testdata import save_files
 
     assert script.testdata is not None
-    saved = save_files(
-        base / script.testdata[0],
-        Path(args.save_data),
-        session.vsam_store,
-        session.data_sources,
-    )
+    try:
+        saved = save_files(
+            base / script.testdata[0],
+            Path(args.save_data),
+            session.vsam_store,
+            session.data_sources,
+        )
+    except OSError as error:
+        # The scenario's own report still comes out, with this as a problem.
+        saved = f"--save-data {args.save_data}: cannot write it: {error}"
     if isinstance(saved, str):
         result.problems.append(saved)
     else:

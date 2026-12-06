@@ -329,7 +329,7 @@ def test_save_data_refuses_the_folder_itself_and_a_foreign_one(tmp_path: Path) -
     other.mkdir()
     (other / "mine.txt").write_text("keep")
     foreign = save_files(tmp_path / "data", other, store, sources)
-    assert isinstance(foreign, str) and "did not write" in foreign
+    assert isinstance(foreign, str) and "would not write" in foreign
     assert sorted(p.name for p in other.iterdir()) == ["mine.txt"]
 
 
@@ -357,3 +357,175 @@ def test_the_command_adds_what_it_saved_to_the_report(tmp_path: Path) -> None:
     args = SimpleNamespace(save_data=str(tmp_path / "data"))
     _save_data(args, script, tmp_path, session, result)
     assert len(result.problems) == 1 and "TESTDATA folder" in result.problems[0]
+
+
+# -- CodeRabbit round 1 on PR 120 ---------------------------------------------
+
+
+def test_a_path_and_its_base_browse_apart(tmp_path: Path) -> None:
+    # One store file, two CICS files: a browse through the path does not move
+    # the browse through the base.
+    session, problems = build_session(parse_screens(SCENARIO), _path_folder(tmp_path))
+    assert problems == []
+    run = session.execute_command
+    assert run("STARTBR", {"FILE": "ACCTS", "RIDFLD": "000001"})[0] == 0
+    assert run("STARTBR", {"FILE": "ACCTAIX", "RIDFLD": "C"})[0] == 0
+    resp, out = run("READNEXT", {"FILE": "ACCTS"})
+    assert resp == 0 and out["INTO"].encode("latin-1") == ACCOUNTS[:17]
+    resp, out = run("READNEXT", {"FILE": "ACCTAIX"})
+    assert resp == 0 and out["INTO"].encode("latin-1") == ACCOUNTS[17:]
+    assert run("ENDBR", {"FILE": "ACCTAIX"})[0] == 0
+    resp, out = run("READNEXT", {"FILE": "ACCTS"})
+    assert resp == 0 and out["INTO"].encode("latin-1") == ACCOUNTS[17:]
+
+
+def test_a_delete_through_a_path_finds_the_record_by_the_alternate_key(
+    tmp_path: Path,
+) -> None:
+    base = _path_folder(tmp_path, unique=True)
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    assert session.execute_command("DELETE", {"FILE": "ACCTAIX", "RIDFLD": "C"})[0] == 0
+    assert (
+        session.execute_command("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 13
+    )
+    assert (
+        session.execute_command("READ", {"FILE": "ACCTS", "RIDFLD": "000001"})[0] == 0
+    )
+    # A primary key is no alternate key: nothing has the alternate key "0".
+    assert (
+        session.execute_command("DELETE", {"FILE": "ACCTAIX", "RIDFLD": "0"})[0] == 13
+    )
+
+
+def test_a_delete_by_a_non_unique_key_takes_the_first_and_says_dupkey(
+    tmp_path: Path,
+) -> None:
+    base = _path_folder(tmp_path)
+    (base / "data" / "APP.ACCT.PS").write_bytes(ACCOUNTS + b"000003C..........")
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    assert (
+        session.execute_command("DELETE", {"FILE": "ACCTAIX", "RIDFLD": "C"})[0] == 15
+    )
+    assert (
+        session.execute_command("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 13
+    )
+    assert (
+        session.execute_command("READ", {"FILE": "ACCTS", "RIDFLD": "000003"})[0] == 0
+    )
+
+
+def test_save_data_refuses_a_saved_folder_holding_another_file(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    out = tmp_path / "saved"
+    assert not isinstance(save_files(tmp_path / "data", out, store, sources), str)
+    (out / "mine.txt").write_text("keep")
+    refused = save_files(tmp_path / "data", out, store, sources)
+    assert isinstance(refused, str) and "mine.txt" in refused
+    assert (out / "mine.txt").read_text() == "keep"
+
+
+def test_save_data_refuses_a_link_in_the_folder(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    out = tmp_path / "saved"
+    out.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    try:
+        (out / "APP.ACCT.PS").symlink_to(victim)
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    refused = save_files(tmp_path / "data", out, store, sources)
+    assert isinstance(refused, str) and "APP.ACCT.PS" in refused
+    assert victim.read_text() == "keep"
+
+
+def test_save_data_writes_under_the_manifest_name_of_a_linked_file(
+    tmp_path: Path,
+) -> None:
+    base = _folder(tmp_path)
+    data = base / "data"
+    (data / "APP.ACCT.PS").rename(data / "real.dat")
+    try:
+        (data / "APP.ACCT.PS").symlink_to("real.dat")
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    run = session.execute_command
+    assert (
+        run(
+            "WRITE", {"FILE": "ACCTS", "FROM": "000003N..........", "RIDFLD": "000003"}
+        )[0]
+        == 0
+    )
+    out = tmp_path / "saved"
+    lines = save_files(data, out, session.vsam_store, session.data_sources)
+    assert lines == ["saved APP.ACCT.PS: 3 records"]
+    assert (out / "APP.ACCT.PS").read_bytes() == ACCOUNTS + b"000003N.........."
+    assert not (out / "real.dat").exists()
+
+
+def test_save_data_leaves_out_files_the_manifest_does_not_name(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    (tmp_path / "data" / "scratch.bin").write_bytes(b"x")
+    out = tmp_path / "saved"
+    save_files(tmp_path / "data", out, session.vsam_store, session.data_sources)
+    assert sorted(p.name for p in out.iterdir()) == [
+        "APP.ACCT.PS",
+        "README.md",
+        MANIFEST,
+    ]
+
+
+def test_a_save_cut_short_leaves_no_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.mock.engine import screen_testdata
+
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    out = tmp_path / "saved"
+    save_files(tmp_path / "data", out, store, sources)
+    real = screen_testdata._write_atomic
+
+    def failing(path: Path, data: bytes) -> None:
+        if path.name == "APP.ACCT.PS":
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(screen_testdata, "_write_atomic", failing)
+    with pytest.raises(OSError):
+        save_files(tmp_path / "data", out, store, sources)
+    assert not (out / MANIFEST).exists()
+    monkeypatch.setattr(screen_testdata, "_write_atomic", real)
+    # The next save writes the folder again.
+    assert save_files(tmp_path / "data", out, store, sources) == [
+        "saved APP.ACCT.PS: 3 records"
+    ]
+
+
+def test_a_save_that_cannot_write_keeps_the_scenario_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from lucille.mock.cli.commands.screens import _save_data
+    from lucille.mock.engine import screen_testdata
+
+    def failing(*_: object) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(screen_testdata, "save_files", failing)
+    session = _changed_session(tmp_path)
+    result = SimpleNamespace(problems=[], data=[])
+    args = SimpleNamespace(save_data=str(tmp_path / "out"))
+    script = SimpleNamespace(testdata=("data", 3))
+    # The error becomes a problem of the result, which is still reported.
+    _save_data(args, script, tmp_path, session, result)
+    assert result.problems == [
+        f"--save-data {tmp_path / 'out'}: cannot write it: read-only"
+    ]

@@ -646,7 +646,12 @@ file the folder lacks is not served, a key past the record is a problem, a
 malformed `paths` entry is left out; `save_files` writes what a WRITE left
 and updates the count, leaves the folder alone, refuses the folder itself and
 a foreign folder; `--save-data` with no TESTDATA line and the command's
-`_save_data` report lines. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+`_save_data` report lines. CodeRabbit on PR 120: a path and its base browse
+apart, a DELETE through a path goes by the alternate key (DUPKEY for a
+non-unique one), a saved folder with another file or a link is refused, a
+linked file is saved under its manifest name, files the manifest does not
+name are left out, a save cut short leaves no manifest, and an `OSError`
+while saving keeps the report. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values

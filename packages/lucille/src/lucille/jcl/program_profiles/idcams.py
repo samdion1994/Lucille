@@ -182,6 +182,11 @@ def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
 
 _RE_KEYS = re.compile(r"\bKEYS\s*\(\s*(\d+)\s*[,\s]\s*(\d+)\s*\)", re.IGNORECASE)
 _RE_UNIQUE = re.compile(r"\b(NONUNIQUEKEY|NUNQK|UNIQUEKEY|UNQK)\b", re.IGNORECASE)
+#: The operands whose values are dataset names, left out of the search for
+#: UNIQUEKEY: a qualifier such as `APP.UNQK.AIX` is not the operand.
+_RE_DATASET_VALUE = re.compile(
+    r"\b(?:NAME|RELATE|REL|DATA|INDEX|CATALOG|CAT)\s*\([^)]*\)", re.IGNORECASE
+)
 
 
 def idcams_aix_keys(step: Step) -> list[tuple[str, int, int, bool]]:
@@ -204,7 +209,7 @@ def idcams_aix_keys(step: Step) -> list[tuple[str, int, int, bool]]:
             continue
         keys = _RE_KEYS.search(rest)
         length, offset = (int(keys.group(1)), int(keys.group(2))) if keys else (64, 0)
-        unique = _RE_UNIQUE.search(rest)
+        unique = _RE_UNIQUE.search(_RE_DATASET_VALUE.sub(" ", rest))
         is_unique = unique is not None and unique.group(1).upper() in (
             "UNIQUEKEY",
             "UNQK",
