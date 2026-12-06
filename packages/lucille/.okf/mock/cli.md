@@ -2668,7 +2668,10 @@ What `--mask-pii` guarantees: a dataset with no reader layout is refused, never
 copied unmasked (`convert_real_input`, `record is None`). Besides the record key,
 the mask leaves the bytes key links read (`linked_inputs.link_spans`, one scan of the
 repository when the first file is masked; `keep_spans`), so a child's `CUST-SSN`
-still finds its customer. The mask covers the fields the import classified
+still finds its customer. Only a link whose two datasets both have a real file
+(in `--data` or already in the inputs folder, `app._kept_spans`) keeps its bytes:
+one with an end that is generated or absent joins nothing real, so its fields are
+masked like any other. The mask covers the fields the import classified
 (`classify_view_fields`, passed to `mask_rows` as `categories`), so a field the
 selected `REDEFINES` view names innocently but another view names as PII is masked
 too. A re-import that is refused removes the earlier unmasked

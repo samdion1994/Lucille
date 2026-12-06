@@ -940,6 +940,11 @@ def test_link_spans_come_from_the_scan(tmp_path: Path):
     assert (4, 6) in spans["APP.TRAN"]
     assert (0, 6) in spans["APP.ACCT"]
 
+    # A link with an end that has no real file joins nothing real: its
+    # fields are masked like any other.
+    assert link_spans(tmp_path, {"APP.TRAN", "APP.ACCT"}) == spans
+    assert link_spans(tmp_path, {"APP.TRAN"}) == {}
+
 
 def test_masked_ascii_file_reports_native_signs_and_normalizes_by_view(
     tmp_path: Path,

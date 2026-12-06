@@ -1148,13 +1148,22 @@ class _RealRun:
     link_spans: dict[str, list[tuple[int, int]]] | None = None
 
 
-def _kept_spans(app: AppMap, run: _RealRun, dataset: str) -> list[tuple[int, int]]:
-    """The bytes of *dataset* that key links read, from one scan of the
+def _kept_spans(
+    app: AppMap, run: _RealRun, dataset: str, folders: list[Path], inputs: Path
+) -> list[tuple[int, int]]:
+    """The bytes of *dataset* that key links between two real files read
+    (one in `--data` or already in *inputs*), from one scan of the
     repository made when the first file is masked."""
     if run.link_spans is None:
         from lucille.mock.jobstream.linked_inputs import link_spans
 
-        run.link_spans = link_spans(app.root)
+        real = {
+            entry.dataset.upper()
+            for entry in app.inputs
+            if find_data_file(folders, entry.dataset) is not None
+            or _input_file(inputs, entry.dataset) is not None
+        }
+        run.link_spans = link_spans(app.root, real)
     return run.link_spans.get(dataset.upper(), [])
 
 
@@ -1328,7 +1337,11 @@ def _real_inputs(
             mask_pii=mask_pii,
             auto_signs=auto_signs,
             selected_view=entry.view,
-            keep_spans=_kept_spans(app, run, entry.dataset) if mask_pii else [],
+            keep_spans=(
+                _kept_spans(app, run, entry.dataset, folders, inputs)
+                if mask_pii
+                else []
+            ),
         )
         if _collect_real_outcome(
             entry,

@@ -178,15 +178,22 @@ def write_linked_inputs(
     return sorted(written)
 
 
-def link_spans(root: Path) -> dict[str, list[tuple[int, int]]]:
+def link_spans(
+    root: Path, among: set[str] | None = None
+) -> dict[str, list[tuple[int, int]]]:
     """Dataset (upper case) -> the (offset, length) of every field a key
     link of the repository scan reads or is read by. `--mask-pii` leaves
     those bytes alone: a masked `CUSTOMER-SSN` in one file would no longer
-    find its record in another. Empty when the scan fails."""
+    find its record in another. *among*: the datasets (upper case) with a
+    real file; a link with an end outside them joins nothing real, so its
+    fields are masked. Empty when the scan fails."""
     plan = _scan_plan(root)
     spans: dict[str, list[tuple[int, int]]] = {}
     for link in plan.links if plan is not None else []:
-        for end in (link.source, link.target):
+        ends = (link.source, link.target)
+        if among is not None and any(e.dataset.upper() not in among for e in ends):
+            continue
+        for end in ends:
             spans.setdefault(end.dataset.upper(), []).append((end.offset, end.length))
     return spans
 
