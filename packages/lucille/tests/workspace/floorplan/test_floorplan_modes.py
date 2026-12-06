@@ -620,6 +620,21 @@ def test_only_dataset_handoffs_are_marked(tmp_path: Path) -> None:
     assert "handoff" not in links[("f:c/R.cbl", "f:d/T1.ddl")]
 
 
+def test_a_handoff_stays_apart_from_a_direct_link() -> None:
+    """A direct data link and a dataset handoff between the same two files are
+    two links, so the handoff does not hide the direct dependency."""
+    from lucille.workspace.floorplan.graph import _Links
+
+    links = _Links()
+    links.add("f:a", "f:b", "data", name="F", label="F")
+    links.add("f:a", "f:b", "data", name="P.D", label="P.D", handoff=True)
+    out = links.as_json()
+    assert [(x["names"], x.get("handoff", False)) for x in out] == [
+        (["F"], False),
+        (["P.D"], True),
+    ]
+
+
 def test_the_shared_data_card_counts_a_member_once() -> None:
     """A program that reads and writes a store is one online user, not two."""
     shell = (Path(page.__file__).parent / "ui" / "95-stitch-shell.js").read_text(

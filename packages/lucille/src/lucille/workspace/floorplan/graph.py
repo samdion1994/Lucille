@@ -237,10 +237,11 @@ class _Link:
 
 
 class _Links:
-    """Links keyed by (from, to, kind), weights summed."""
+    """Links keyed by (from, to, kind, handoff), weights summed: a dataset
+    handoff never merges into a direct link between the same two files."""
 
     def __init__(self) -> None:
-        self._by_key: dict[tuple[str, str, str], _Link] = {}
+        self._by_key: dict[tuple[str, str, str, bool], _Link] = {}
 
     def add(
         self,
@@ -253,9 +254,10 @@ class _Links:
     ) -> None:
         if a == b:
             return
-        link = self._by_key.setdefault((a, b, k), _Link(a, b, k))
+        link = self._by_key.setdefault(
+            (a, b, k, handoff), _Link(a, b, k, handoff=handoff)
+        )
         link.w += 1
-        link.handoff = link.handoff or handoff
         if name and name not in link.names and len(link.names) < 40:
             link.names.append(name)
         if label and label not in link.labels and len(link.labels) < 40:
