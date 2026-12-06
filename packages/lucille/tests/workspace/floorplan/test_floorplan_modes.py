@@ -12,6 +12,7 @@ import pytest
 
 from lucille.workspace.floorplan import agents, page, serve
 from lucille.workspace.floorplan.cli import main
+from lucille.workspace.floorplan.datasets import _collect
 from lucille.workspace.floorplan.graph import build_graph
 from lucille.workspace.floorplan.modes import (
     MODES,
@@ -24,6 +25,7 @@ from lucille.workspace.floorplan.scan_data import (
     ScanData,
     ScanFile,
     ScanLink,
+    access_type,
     load_scan,
 )
 
@@ -200,6 +202,51 @@ def test_the_architect_board_splits_online_from_batch() -> None:
         "jobs": 1,
         "shared": 1,
     }
+
+
+def test_an_area_s_batch_members_stay_on_the_batch_side() -> None:
+    """A business area holds a screen's program and also the job and batch
+    programs of the same subject: only the screen's side is online."""
+    graph = _graph()
+    graph["files"][1]["n"] = "area.acct"  # BAT, run by JOB
+    graph["files"][2]["n"] = "area.acct"  # JOB itself
+    graph["files"].append(
+        {"p": "c/SUB.cbl", "n": "area.acct", "l": "COBOL", "loc": 5, "name": "SUB"}
+    )
+    scan = _scan()
+    scan.files.append(_file(4, "c/SUB.cbl", "program"))
+    scan.links.append(_link(2, "calls", "SUB", "program", to=4))  # BAT -> SUB
+    board = build_architect(graph, scan)
+    [acct] = board["data"]
+    assert acct["writers"] == {"online": ["f:c/ON.cbl"], "batch": ["f:c/BAT.cbl"]}
+    assert acct["readers"] == {"online": [], "batch": ["f:c/BAT.cbl"]}
+    assert board["counts"]["online_programs"] == 1  # not BAT, SUB or JOB
+    assert board["counts"]["batch_programs"] == 2
+
+
+def test_a_dd_a_utility_loads_is_a_write_whatever_its_disp() -> None:
+    """IDCAMS REPRO OUTFILE(dd) into a DISP=SHR cluster: the scan keeps the
+    DD a ``depends_on_dataset`` marked ``written_by``; the map counts the
+    job as the dataset's writer."""
+    loaded = ScanLink(
+        3,
+        "JOB",
+        "depends_on_dataset",
+        "P.ACCT",
+        "dataset",
+        None,
+        "external",
+        9,
+        {"ddname": "VSAM", "disp": "SHR", "written_by": "IDCAMS REPRO OUTFILE"},
+    )
+    assert access_type(loaded) == "creates_dataset"
+    plain = ScanLink(3, "JOB", "depends_on_dataset", "P.ACCT", "dataset", None, "x", 9)
+    assert access_type(plain) == "depends_on_dataset"
+    scan = _scan()
+    scan.links.append(loaded)
+    by_id = {f.id: f for f in scan.files}
+    found = _collect(scan, by_id, lambda n: n)
+    assert found["P.ACCT"].writers == ["j/JOB.jcl"] and not found["P.ACCT"].readers
 
 
 def test_schedules_fill_the_batch_lane() -> None:
@@ -500,3 +547,55 @@ def test_the_served_map_passes_the_mode_to_the_agent(
     assert READERS["developer"] in ask.instructions
     flow = state._ask({"question": "x", "mode": "flow", "audience": "developer"})
     assert READERS["developer"] not in flow.instructions
+
+
+def test_a_db2_schema_qualifier_is_no_ims_database(tmp_path: Path) -> None:
+    """``FROM CARDDEMO.TRANSACTION_TYPE``: the scan adds a ``reads_database``
+    row for the schema with its tables in the detail. The table is drawn;
+    the schema is no card of its own and never an IMS database. A DB2
+    subsystem a job names (no tables) is a DB2 card."""
+    scan = ScanData(
+        "/r",
+        "t",
+        [_file(1, "c/PGM.cbl", "program"), _file(2, "j/JOB.jcl", "job")],
+        [
+            ScanLink(1, "PGM", "reads_table", "SCH.T1", "table", None, "external", 5),
+            ScanLink(
+                1,
+                "PGM",
+                "reads_database",
+                "SCH",
+                "database",
+                None,
+                "external",
+                5,
+                {"tables": ["SCH.T1"]},
+            ),
+            ScanLink(
+                2, "JOB", "accesses_database", "DB2P", "database", None, "external", 3
+            ),
+        ],
+    )
+    graph = build_graph(scan, tmp_path)
+    ids = {n["id"] for n in graph["nodes"]}
+    assert not any(i.startswith("ext.ims") for i in ids)
+    assert "ext.db2.SCH.T1" in ids and "ext.db2.DB2P" in ids
+    assert "ext.db2.SCH" not in ids
+
+
+def test_members_that_only_share_a_dataset_are_listed_apart() -> None:
+    """The page lists a file-to-file ``data`` link under "Shares data with",
+    not "Used by" / "Depends on"."""
+    template = page.viewer_template()
+    assert "listSec('Shares data with'" in template
+    assert "inL.filter((l) => !shared(l))" in template
+
+
+def test_the_shared_data_card_counts_a_member_once() -> None:
+    """A program that reads and writes a store is one online user, not two."""
+    shell = (Path(page.__file__).parent / "ui" / "95-stitch-shell.js").read_text(
+        "utf-8"
+    )
+    assert "new Set([...(d.readers?.online || []), ...(d.writers?.online || [])])" in (
+        shell
+    )

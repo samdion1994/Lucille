@@ -61,7 +61,12 @@ from lucille.workspace.floorplan.nesting import Box, cap_boxes
 from lucille.workspace.floorplan.online import screen_titles
 from lucille.workspace.floorplan.purpose import purpose
 from lucille.workspace.floorplan.rules import build_rules
-from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
+from lucille.workspace.floorplan.scan_data import (
+    ScanData,
+    ScanFile,
+    ScanLink,
+    access_type,
+)
 from lucille.workspace.floorplan.screens import build_screens, mapsets
 
 _RawNode = tuple[str, str | None, str, str, str, list[str]]
@@ -146,7 +151,10 @@ _PART_OF_KIND = {
 #: Outside parts: id -> (label, summary).
 OUTSIDE = {
     "ext.db2": ("DB2 tables", "DB2 tables and views the programs use."),
-    "ext.ims": ("IMS databases", "IMS databases and segments the programs use."),
+    "ext.ims": (
+        "Other IMS databases",
+        "IMS databases and segments the programs use whose DBD is not here.",
+    ),
     "ext.datasets": (
         "Datasets",
         "The datasets jobs and programs read and write.",
@@ -191,7 +199,7 @@ _DATA_TARGETS = {
     "table": "ext.db2",
     "view": "ext.db2",
     "ims_segment": "ext.ims",
-    "database": "ext.ims",
+    "database": "ext.db2",
     "dataset": "ext.datasets",
     "cics_file": "ext.cics",
 }
@@ -337,6 +345,8 @@ def _outside_part(link: ScanLink) -> tuple[str, str] | None:
         return "ext.system", "call"
     if link.resolution == "unresolved" and link.target_kind in ("program", "copybook"):
         return "ext.missing", "import" if link.type in _INCLUDES else "call"
+    if link.target_kind == "database" and link.detail.get("tables"):
+        return None  # a DB2 schema qualifier: its tables are drawn instead
     outside = _DATA_TARGETS.get(link.target_kind)
     return (outside, "data") if outside else None
 
@@ -435,7 +445,7 @@ class _Builder:
             # a CSD DEFINE FILE names its dataset: it never reads or writes it
             if source is None or name is None or link.detail.get("definition") == "CSD":
                 continue
-            if link.type in _WRITES:
+            if access_type(link) in _WRITES:
                 writers[name].add(source.path)
             elif link.type in _READS:
                 readers[name].add(source.path)
@@ -516,7 +526,7 @@ def _describe(file: ScanFile, out_links: Counter[str], words: _Words) -> str:
 _NO_STATS: dict[str, Any] = {"files": 0, "loc": 0, "langs": {}, "repos": ["."]}
 _STORE_WORD = {
     "ext.datasets": "Dataset",
-    "ext.db2": "DB2 table",
+    "ext.db2": "DB2 table or subsystem",
     "ext.ims": "IMS database or segment",
     "ext.cics": "CICS file",
 }

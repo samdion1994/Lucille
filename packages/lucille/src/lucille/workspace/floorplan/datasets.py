@@ -34,7 +34,12 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.scan.api import MockDataError as MockDataError
-from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
+from lucille.workspace.floorplan.scan_data import (
+    ScanData,
+    ScanFile,
+    ScanLink,
+    access_type,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +254,7 @@ def _collect(
     found: dict[str, _Dataset] = {}
     files = cics_datasets(scan, normalize)
     for link in scan.links:
-        kind = link.type
+        kind = access_type(link)
         online = cics_dataset(link, files)
         if online is not None:  # EXEC CICS READ / WRITE ... FILE(name)
             source = by_id.get(link.source_id)
