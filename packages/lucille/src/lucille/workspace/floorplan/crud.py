@@ -65,6 +65,7 @@ _SQL = {
     "DELETE": "D",
     "TRUNCATE": "D",
 }
+_LITERALS = re.compile(r"'[^']*'")
 _MODIFYING = re.compile(r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE)\b")
 _DLI_CATEGORY = {"read": "R", "write": "C", "update": "U", "delete": "D"}
 _DLI = {"ISRT": "C", "REPL": "U", "DLET": "D"}
@@ -84,12 +85,16 @@ def _dataset(name: str) -> str | None:
 
 def _sql_letter(link: ScanLink) -> str:
     """A table's letter: a ``reads_table`` (a source table, even of an INSERT
-    ... SELECT) is R; a ``writes_table`` takes the statement's verb, or the
-    modifying verb inside it when the statement reads (``SELECT ... FROM
-    FINAL TABLE (INSERT INTO T ...)``)."""
+    ... SELECT) is R; a ``writes_table`` takes the scan's ``write_verb`` (the
+    verb that writes that table, nested ones included); for a scan without
+    it, the statement's verb or the modifying verb in its text."""
     if link.type == "reads_table":
         return "R"
-    text = str(link.detail.get("sql_text") or "").upper()
+    stored = str(link.detail.get("write_verb") or "").upper()
+    if stored in _SQL:
+        return _SQL[stored]
+    # a scan from before write_verb: the statement, then its text, literals out
+    text = _LITERALS.sub("''", str(link.detail.get("sql_text") or "")).upper()
     verb = str(link.detail.get("statement_type") or "").split("_")[0].upper()
     if verb not in _SQL:
         verb = text.split(" ")[0]

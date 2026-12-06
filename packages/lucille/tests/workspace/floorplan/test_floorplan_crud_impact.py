@@ -313,15 +313,25 @@ def test_sql_letters_follow_the_table_not_only_the_statement() -> None:
         "statement_type": "SELECT_SINGLE",
         "sql_text": "SELECT ID INTO :ID FROM FINAL TABLE (INSERT INTO T8 (ID) VALUES (1))",
     }
+    stored = {**final, "write_verb": "INSERT", "sql_text": "SELECT 'UPDATE' ..."}
+    literal = {**final, "sql_text": "SELECT 'UPDATE' FROM FINAL TABLE (INSERT INTO T9)"}
     links = [
         _link(1, "writes_table", "HIST", "table", insert),
         _link(1, "reads_table", "LIVE", "table", insert),
         _link(1, "writes_table", "T8", "table", final),
+        _link(1, "writes_table", "T7", "table", stored),  # the scan's write_verb
+        _link(1, "writes_table", "T9", "table", literal),  # older scan: literal skipped
     ]
     cells = _cells(
         build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
     )
-    assert cells == {("P", "HIST"): "C", ("P", "LIVE"): "R", ("P", "T8"): "C"}
+    assert cells == {
+        ("P", "HIST"): "C",
+        ("P", "LIVE"): "R",
+        ("P", "T8"): "C",
+        ("P", "T7"): "C",
+        ("P", "T9"): "C",
+    }
 
 
 def test_a_temporary_allocation_is_created_and_deleted() -> None:

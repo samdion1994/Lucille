@@ -167,7 +167,7 @@ variable nothing answers to). Unresolved rows are kept.
 | PL/I FETCH; an entry variable nothing resolves | `calls` | program | 0.9; 0.3 | `fetch` |
 | `ENTRY 'X'` (COBOL, PL/I, HLASM) | `subroutine` | entry | 0.95 | `internal` |
 | `COPY X`, `EXEC SQL INCLUDE X`, `%INCLUDE`, HLASM COPY | `includes` | copybook | 0.95 | `sql_include`, `library`, `precompiler_supplied` |
-| EXEC SQL SELECT / INSERT, UPDATE, DELETE, MERGE, TRUNCATE / CREATE, ALTER / DROP (COBOL, PL/I, HLASM) | `reads_table` / `writes_table` / `creates_table` / `drops_table` (`uses_view` when a scanned DDL defines it as a view) | table | 0.85 | `operation`, `statement_type`, `schema` |
+| EXEC SQL SELECT / INSERT, UPDATE, DELETE, MERGE, TRUNCATE / CREATE, ALTER / DROP (COBOL, PL/I, HLASM) | `reads_table` / `writes_table` / `creates_table` / `drops_table` (`uses_view` when a scanned DDL defines it as a view) | table | 0.85 | `operation`, `statement_type`, `schema`; a `writes_table` also `write_verb` (the verb that writes that table: the statement's own, or the nested one of `FROM FINAL TABLE (INSERT ...)`) |
 | EXEC SQL CALL | `uses_procedure` | procedure | 0.8 | `procedure_name` |
 | COMMIT, ROLLBACK, SET, LOCK, other statements | `executes_sql` | statement | 0.85 | `statement_type`, `operation` |
 | DECLARE / FETCH cursor; PREPARE / EXECUTE | `declares_cursor`, `fetches_cursor`; `prepares_statement`, `executes_statement` | cursor; statement | 0.85 | `EXECUTE IMMEDIATE` is `executes_sql` |
