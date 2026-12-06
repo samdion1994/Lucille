@@ -202,8 +202,8 @@ def _store_refs(graph: dict[str, Any]) -> dict[str, str]:
     refs: dict[str, str] = {}
     cards = {"n:" + n["id"] for n in graph.get("nodes", []) if n.get("parent")}
     for link in graph.get("links", []):
-        if link.get("k") != "data":
-            continue
+        if link.get("k") != "data" or link.get("handoff"):
+            continue  # a handoff ends at the reading member, not the store
         if not (link["b"].startswith("f:") or link["b"] in cards):
             continue  # a whole outside part, not the store's own card
         for name in link.get("names", []):
