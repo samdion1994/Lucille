@@ -1378,11 +1378,13 @@ html.zl-side-collapsed .zl-map-arrow {
         SC.refreshEngine?.();
         // a failure line still open is the old provider's: when the provider
         // changed and the Ask bar is empty, hand its question back there and
-        // put the sheet away; otherwise (a draft, or the same provider) keep it
+        // put the sheet away; otherwise (a draft, the same provider, or a
+        // failed flow, which the Ask bar cannot retry) keep it
         const sheet = document.getElementById('ask-sheet');
         const input = document.getElementById('ask-input');
         const failed = sheet?.querySelector('.err') && sheet.querySelector('.sh .q')?.title;
-        if (changed && sheet && !sheet.hidden && failed && input && !input.value.trim()) {
+        const isFlow = typeof failed === 'string' && failed.startsWith('New flow: ');
+        if (changed && sheet && !sheet.hidden && failed && !isFlow && input && !input.value.trim()) {
           input.value = failed;
           sheet.hidden = true;
         }
