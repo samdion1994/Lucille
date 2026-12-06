@@ -1,0 +1,60 @@
+*> Transaction reports: CORPT00C checks the dates of a custom range by
+*> CALLing CSUTLDTC (compiled from CardDemo's source, with Lucille's
+*> CEEDAYS), then writes the report job to the JOBS queue.
+SCREENS "Transaction reports"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+TESTDATA "testdata"
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "sign on"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT MAP COMEN1A
+
+TURN "option 9 opens the reports"
+    TYPE "9" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C CORPT00C
+    EXPECT MAP CORPT0A
+
+TURN "30 February is not a start date"
+    TYPE "X" INTO CUSTOM
+    TYPE "02" INTO SDTMM
+    TYPE "30" INTO SDTDD
+    TYPE "2024" INTO SDTYYYY
+    TYPE "12" INTO EDTMM
+    TYPE "31" INTO EDTDD
+    TYPE "2024" INTO EDTYYYY
+    PRESS ENTER
+    EXPECT FIELD ERRMSG TO BE "Start Date - Not a valid date..."
+
+TURN "a valid range asks to confirm"
+    TYPE "X" INTO CUSTOM
+    TYPE "02" INTO SDTMM
+    TYPE "29" INTO SDTDD
+    TYPE "2024" INTO SDTYYYY
+    TYPE "12" INTO EDTMM
+    TYPE "31" INTO EDTDD
+    TYPE "2024" INTO EDTYYYY
+    PRESS ENTER
+    EXPECT FIELD ERRMSG TO BE "Please confirm to print the Custom report..."
+
+TURN "Y submits it"
+    TYPE "X" INTO CUSTOM
+    TYPE "02" INTO SDTMM
+    TYPE "29" INTO SDTDD
+    TYPE "2024" INTO SDTYYYY
+    TYPE "12" INTO EDTMM
+    TYPE "31" INTO EDTDD
+    TYPE "2024" INTO EDTYYYY
+    TYPE "Y" INTO CONFIRM
+    PRESS ENTER
+    EXPECT FIELD ERRMSG TO BE "Custom report submitted for printing ..."

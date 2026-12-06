@@ -4,7 +4,7 @@
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
 
-A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs five scenarios over AWS CardDemo (48 turns, 85 checks, 13 of its 17 online programs, about 11 seconds).
+A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs six scenarios over AWS CardDemo (54 turns, 92 checks, 14 of its 17 online programs, about 15 seconds).
 
 ## `lu mock screens`
 
@@ -119,6 +119,8 @@ Each `TURN "<name>"` is one press of a key.
 
 `SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`; a `STARTBR` key of HIGH-VALUES starts at the end of the file, for a `READPREV` of the last record), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
 
+A static `CALL` runs the called program for real: its source, found under `PROGRAMS` like the online programs, is compiled and linked in, and so is every program it calls in turn. A call of the Language Environment service `CEEDAYS` (a date to a Lilian day number, which CardDemo's `CSUTLDTC` uses to check dates) runs Lucille's own COBOL version of it, which reads the pictures `YYYY`, `YY`, `MM`, `DD` and `DDD` with any separators and returns the condition token z/OS returns for a date that is not valid (message 2507, 2508, 2513, 2517, 2518 or 2520). A `CALL` of anything else is still refused, with the `MOCK CALL` that `lu mock run` would need.
+
 `RECEIVE MAP` returns what the user typed and every field whose modified tag is on: a field the map defines `FSET`, or one whose attribute byte the program set to a value with the tag (`DFHBMFSE`, for example), comes back with what the screen shows. A dark field (`DRK`, or an attribute byte such as `DFHBMDAR`) is blank on the screen a check reads. `ASKTIME`, `FORMATTIME` and DB2's `CURRENT DATE` read the same clock as the compiled programs: 2026-01-15 10:30 unless `LUCILLE_MOCK_CURRENT_DATE` or `COB_CURRENT_DATE` says otherwise.
 
 A scenario never passes on something Lucille could not run as CICS would. Each of these is listed under `problems:` and fails the scenario:
@@ -129,7 +131,7 @@ A scenario never passes on something Lucille could not run as CICS would. Each o
 - an operand longer than 32,767 bytes (the length the command gives, `FLENGTH` or `LENGTH`, when that is shorter than the data item);
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);
 - a file command on a file with no `FILE` line and no data from the `TESTDATA` folder;
-- a program that cannot be built for a scenario yet. Today that is a program that `CALL`s a subprogram, or one whose paragraph names repeat across SECTIONs.
+- a program that cannot be built for a scenario: one that `CALL`s a program with no source under `PROGRAMS` that Lucille does not emulate, or one that defines a paragraph name twice (in two SECTIONs) and reaches it. The one exception is a name whose every definition holds only a plain `EXIT` or `CONTINUE` and that no `PERFORM` or `GO TO` names, such as CardDemo's two `0000-MAIN-EXIT. EXIT.` in COACTVWC: control only falls into one of them.
 
 A `PROGRAMS`, `COPYBOOKS` or `MAPS` path that is not there, a `FILE` that cannot be read as its line says, and a `TESTDATA` folder that cannot be used stop the scenario before anything is compiled.
 

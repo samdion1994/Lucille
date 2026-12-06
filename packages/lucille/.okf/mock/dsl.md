@@ -20,6 +20,8 @@ before running, which paragraph to `PERFORM`, and what to assert after.
 MockSurface (static analysis) ──▶ generator/: scaffold_cut() ──▶ starter .cut text
 ```
 
+`scaffold_cut` (2026-12-06) skips every paragraph name two SECTIONs define, an inert one (only plain EXIT / CONTINUE) included (`duplicated_paragraph_names(program, every=True)`): an unqualified `PERFORM` of it does not compile.
+
 `model.py` holds no behavior beyond `describe()` and `all_mock_keys()` — it's
 the shared vocabulary between the parser (produces it, expanding `DFHRESP(...)`
 and `DFHVALUE(...)` CICS macros during `_prepare`, and accepting `OF`/`IN`-qualified

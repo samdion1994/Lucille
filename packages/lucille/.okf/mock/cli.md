@@ -2957,10 +2957,27 @@ Report: text (`_text_report`: a PASS / FAIL / SKIP line per turn, each check
 with its line, the screen of a failed turn, or of every turn with
 `--show-screens`, then `problems:` and a count) or `--format json`
 (`ScreensResult.to_dict`). Exit 0 passed, 1 failed or could not run, 2 bad
-file. Known limits (2026-12-05, CardDemo: 13 of 18 online programs build): a
-program with a CALL to a subprogram is refused (UNMOCKED_CALL), as is one
-whose paragraph names repeat across SECTIONs; LINK is not emulated; HANDLE
-labels are never taken (an ABEND under a HANDLE ABEND is a problem).
+file. Known limits (2026-12-05, CardDemo: 13 of 18 online programs build):
+LINK is not emulated; HANDLE labels are never taken (an ABEND under a HANDLE
+ABEND is a problem).
+
+Static CALLs (2026-12-06): `ProgramBuilder._check` re-runs the check until
+no refused CALL can be linked: `_unmocked_calls` reads the names from the
+UNMOCKED_CALL fixes (the entry program's in `unmocked_reasons`, a linked
+program's only in `problems`), `_link_calls` copies each callee's source (only one whose resolved path is under a PROGRAMS folder, `_own_source`: a link leading outside stays a refused CALL)
+beside the `.cut` (USE REAL CALL reads only paths under the `.cut`'s folder
+or the source's, relative) and `_suite_text` adds a `USE REAL CALL "X" FROM
+"X.cbl"` per callee. A callee is a program under PROGRAMS (`source_of`) or a
+Language Environment service in `LE_SERVICES` (today `CEEDAYS`,
+`runtime/le/CEEDAYS.cbl`: COBOL, pictures YYYY/YY/MM/DD/DDD, Lilian day,
+the z/OS condition token with "CEE" in EBCDIC bytes so CardDemo's hex 88s
+match). `build_instrumented`'s `extra_sources` (real programs, the hexdump
+helper) are written to `<work>/<program>/linked/` and passed to
+`compile_source(extra_sources=...)`; before 2026-12-06 they were dropped.
+CardDemo's COACTUPC, CORPT00C and COTRN02C build this way (CSUTLDTC ->
+CEEDAYS). COACTVWC's two `0000-MAIN-EXIT. EXIT.` no longer refuse:
+`duplicated_paragraph_names` leaves out a name every body of which is only
+plain EXIT / CONTINUE (`_inert_body`).
 
 `TESTDATA "<folder>"` (2026-12-05): `prepare_session(script, base, *,
 mainframe_signs, data)` passes the run's `--signs` and a list that takes one

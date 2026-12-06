@@ -646,6 +646,14 @@ browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values
 of the CSV beside the file.
 
+`tests/mock/integration/test_screens_calls.py` (2026-12-06): a CICS program
+CALLs a subprogram under PROGRAMS that CALLs CEEDAYS; the screen holds the
+Lilian day of 2024-02-29 (161210) and message 2508 for 2023-02-29, and with
+the subprogram's source gone the program is refused with the `MOCK CALL` fix.
+`test_screens_command.py` covers `_unmocked_calls` / `_suite_text`;
+`test_ambiguous_paragraph.py` a duplicated name whose bodies are only
+EXIT / CONTINUE (not ambiguous) beside one that is, an inert name a GO TO, PERFORM or THRU names (still ambiguous) and a case PERFORMing an inert duplicated name (refused); `test_screens_command.py` a callee linked from outside PROGRAMS (not copied); `test_screens_calls.py` a CEEDAYS picture with MMM (2518, not 2520).
+
 ## Retired command names
 
 `doctor` and `collect` still run but `lu mock --help` lists `setup --check` and `suites --cases` instead (`lucille.cli.RETIRED`): `unit/test_entry_point.py` expects the help to list every mock command but those two, `unit/test_cli_doctor.py` and `unit/test_cli_init.py` expect the `lu mock setup --check` wording, and `tests/cli/test_retired_commands.py` compares each old spelling with its replacement.
