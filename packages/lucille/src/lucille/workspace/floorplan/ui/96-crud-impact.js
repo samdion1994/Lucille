@@ -187,6 +187,14 @@
     });
   }
 
+  // a click, Enter or Space on a control that is not a native button
+  function activate(el, fn) {
+    el.addEventListener('click', fn);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
+    });
+  }
+
   // ---------- panel sections on the map ----------
   const letterChips = (letters) => [...letters].map((x) => `<span class="zl-crud-l zl-crud-${x}" title="${LETTERS[x]}">${x}</span>`).join('');
   function crudRows(id) {
@@ -204,7 +212,7 @@
     const rows = crudRows(id);
     const reach = impactOf(id);
     if (!rows.length && (!reach || !reach.total)) return null;
-    const list = rows.slice(0, 30).map((r) => `<a class="row" ${r.ref && SC.exists(r.ref) ? `data-go="${SC.hk(r.ref)}"` : ''}><span class="rt"><div class="rn">${h(r.name)}</div></span><span class="zl-crud-chips">${letterChips(r.letters)}</span></a>`).join('');
+    const list = rows.slice(0, 30).map((r) => `<a class="row" ${r.ref && SC.exists(r.ref) ? `data-go="${SC.hk(r.ref)}" tabindex="0" role="link"` : ''}><span class="rt"><div class="rn">${h(r.name)}</div></span><span class="zl-crud-chips">${letterChips(r.letters)}</span></a>`).join('');
     const counts = reach ? reach.groups.map((g) => `<div><b>${g.total}</b><span>${h(g.label.split(',')[0].toLowerCase())}</span></div>`).slice(0, 4).join('') : '';
     return {
       html: `${rows.length ? `<div class="sec"><h3>Data it touches</h3><div class="list">${list}</div>${rows.length > 30 ? `<p class="pd">and ${rows.length - 30} more in the CRUD matrix</p>` : ''}</div>` : ''}
@@ -212,7 +220,7 @@
           <div class="actions" style="margin-top:10px"><button class="btn soft" data-zl-impact-map>Show on map</button><button class="btn soft" data-zl-impact-page>All of it</button></div></div>` : ''}`,
       bind: (el) => {
         if (!el) return;
-        el.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', () => SC.reveal(a.dataset.go)));
+        el.querySelectorAll('[data-go]').forEach((a) => activate(a, () => SC.reveal(a.dataset.go)));
         el.querySelector('[data-zl-impact-map]')?.addEventListener('click', () => showOnMap(reach));
         el.querySelector('[data-zl-impact-page]')?.addEventListener('click', () => {
           impactState.target = canon(id);
@@ -323,13 +331,13 @@
       main.querySelector('#zl-crud-empty').hidden = members.length > 0;
       wrap.hidden = !members.length;
       main.querySelector('#zl-crud-count').textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (the ${MAX_COLS} most used shown; filter to see the rest)` : ''}`;
-      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" data-store="${s}" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(short(crud.stores[s].name, crud.stores[s].kind))}</th>`).join('')}</tr></thead>
-        <tbody>${members.map((m) => `<tr><th data-member="${m}" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${crud.members[m].kind === 'job' ? ' <span class="zl-cell-muted" style="font-size:10px">job</span>' : ''}</th>${shown.map((s) => {
+      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" data-store="${s}" tabindex="0" role="button" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(short(crud.stores[s].name, crud.stores[s].kind))}</th>`).join('')}</tr></thead>
+        <tbody>${members.map((m) => `<tr><th data-member="${m}" tabindex="0" role="button" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${crud.members[m].kind === 'job' ? ' <span class="zl-cell-muted" style="font-size:10px">job</span>' : ''}</th>${shown.map((s) => {
           const c = at.get(m + ',' + s);
           return c ? `<td title="${SC.hk(crud.members[m].name)} → ${SC.hk(crud.stores[s].name)}: ${[...c[0]].map((x) => LETTERS[x]).join(', ')}${c[1].length ? ` (lines ${c[1].join(', ')})` : ''}">${letterChips(c[0])}</td>` : '<td></td>';
         }).join('')}</tr>`).join('')}</tbody></table>`;
-      wrap.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => { impactState.target = crud.members[+el.dataset.member].ref; api.setView('impact'); }));
-      wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => { impactState.target = +el.dataset.store; api.setView('impact'); }));
+      wrap.querySelectorAll('[data-member]').forEach((el) => activate(el, () => { impactState.target = crud.members[+el.dataset.member].ref; api.setView('impact'); }));
+      wrap.querySelectorAll('[data-store]').forEach((el) => activate(el, () => { impactState.target = +el.dataset.store; api.setView('impact'); }));
     }
     api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; draw(); });
     main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { crudState.kind = b.dataset.kind; renderCrud(main, api); }));
@@ -385,8 +393,8 @@
       }
       out.innerHTML = `<p style="margin-top:16px">A change to <b>${h(result.target.name)}</b> may reach ${result.total} ${result.total === 1 ? 'item' : 'items'}.</p>
         <div class="zl-impact-groups">${result.groups.map((g) => `<section class="zl-impact-group"><h2>${h(g.label)}</h2><p>${g.total}${g.total > g.items.length ? `, the first ${g.items.length} listed` : ''}</p>
-          ${g.items.map((it) => `<div class="zl-impact-item" ${it.ref && SC.exists(it.ref) ? `data-ref="${SC.hk(it.ref)}"` : ''} title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`).join('')}</section>`).join('')}</div>`;
-      out.querySelectorAll('[data-ref]').forEach((el) => el.addEventListener('click', () => api.openInMap(el.dataset.ref)));
+          ${g.items.map((it) => `<div class="zl-impact-item" ${it.ref && SC.exists(it.ref) ? `data-ref="${SC.hk(it.ref)}" tabindex="0" role="link"` : ''} title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`).join('')}</section>`).join('')}</div>`;
+      out.querySelectorAll('[data-ref]').forEach((el) => activate(el, () => api.openInMap(el.dataset.ref)));
       mapBtn.onclick = () => { api.setView('map'); showOnMap(result); };
     }
     input.addEventListener('change', () => {

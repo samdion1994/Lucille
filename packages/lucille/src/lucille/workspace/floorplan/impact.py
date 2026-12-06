@@ -100,14 +100,17 @@ class _Index:
 
     def store_index(self, item: str) -> int | None:
         """A store by ``s:<index>``, by name, or by its card id when no other
-        store shares that card (several tables one DDL member defines)."""
+        store shares that card (several tables one DDL member defines);
+        -1 when several stores have that name (a dataset and a table)."""
         wanted = item.strip()
         if wanted.startswith("s:") and wanted[2:].isdigit():
             n = int(wanted[2:])
             return n if n < len(self.stores) else None
-        for i, s in enumerate(self.stores):
-            if wanted.upper() == s["name"].upper():
-                return i
+        named = [
+            i for i, s in enumerate(self.stores) if wanted.upper() == s["name"].upper()
+        ]
+        if named:
+            return named[0] if len(named) == 1 else -1
         by_ref = [
             i for i, s in enumerate(self.stores) if s["ref"] and s["ref"] == wanted
         ]
@@ -181,8 +184,8 @@ def _group(key: str, items: list[dict[str, str]]) -> dict[str, Any]:
 
 def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     """What a change to *item* (a member path or ``f:`` id or unique name,
-    a store's name, ``s:<index>`` or card id) may reach. ``{"error": ...}`` when the map
-    has no such member or store."""
+    a store's name, ``s:<index>`` or card id) may reach. ``{"error": ...}``
+    when the map has no such member or store, or several stores that name."""
     ix = _Index(graph)
     path = ix.path_of(item)
     store = ix.store_index(item)
@@ -190,6 +193,8 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         store = None  # a member's path wins over a store defined in it
     else:
         path = None
+    if store == -1:
+        return {"error": f"more than one store named {item!r}: use s:<index>"}
     if path is None and store is None:
         return {"error": f"no member or store named {item!r} on the map"}
     groups: dict[str, list[dict[str, str]]] = {}

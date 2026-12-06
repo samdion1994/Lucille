@@ -396,3 +396,50 @@ def test_a_lookup_that_finds_nothing_fails(tmp_path: Path, capsys: Any) -> None:
     for command in ("impact", "crud"):
         assert main(["query", str(tmp_path), command, "NOWHERE"]) == 1
         assert "NOWHERE" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_a_dataset_and_a_table_of_one_name_keep_their_own_cards() -> None:
+    files = [_file(1, "c/P.cbl", "program"), _file(2, "j/DAILY.jcl", "job")]
+    files[1] = ScanFile(2, "j/DAILY.jcl", "jcl", "job", "COMMON", "ok")
+    links = [
+        _link(1, "writes_table", "ACCOUNT", "table", {"statement_type": "INSERT"}),
+        _link(1, "COBOL_DATASET_READS", "ACCOUNT", "dataset"),
+        _link(2, "executes", "IEBGENER", "program", {"step": "S"}, resolution="system"),
+        _link(
+            2,
+            "depends_on_dataset",
+            "ACCOUNT",
+            "dataset",
+            {"step": "S", "ddname": "IN", "disp": "SHR"},
+        ),
+    ]
+    graph: dict[str, Any] = {
+        "files": [{"p": "d/A.ddl", "kind": "ddl"}],
+        "nodes": [
+            {"id": "ext.datasets", "parent": None},
+            {
+                "id": "ext.datasets.ACCOUNT",
+                "parent": "ext.datasets",
+                "dataset": "ACCOUNT",
+            },
+        ],
+        "links": [
+            {"a": "f:c/P.cbl", "b": "f:d/A.ddl", "k": "data", "names": ["ACCOUNT"]}
+        ],
+    }
+    crud = build_crud(graph, ScanData("/r", "t", files, links))
+    refs = {(s["name"], s["kind"]): s["ref"] for s in crud["stores"]}
+    assert refs == {
+        ("ACCOUNT", "dataset"): "n:ext.datasets.ACCOUNT",
+        ("ACCOUNT", "table"): "f:d/A.ddl",
+    }
+    # a job row is named by its JCL member, not its JOB card
+    assert [m["name"] for m in crud["members"]] == ["DAILY", "P"]
+    graph["crud"] = crud
+    graph["files"] += [
+        {"p": "c/P.cbl", "name": "P", "kind": "program"},
+        {"p": "j/DAILY.jcl", "name": "DAILY", "kind": "job"},
+    ]
+    assert crud_of(graph, "DAILY")["member"]["ref"] == "f:j/DAILY.jcl"
+    assert "more than one" in impact_of(graph, "ACCOUNT")["error"]
+    assert impact_of(graph, "n:ext.datasets.ACCOUNT")["target"]["kind"] == "dataset"

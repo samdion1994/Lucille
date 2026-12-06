@@ -24,14 +24,16 @@ From the scan's connection rows, one letter per kind of access:
   ...), ``&&`` temporaries and library members (``LIB(MEMBER)``) are left
   out.
 
-A store's ``ref`` is its card on the map (from the ``data`` links' names),
-else empty.
+A store's ``ref`` is its card on the map (from the ``data`` links' names, a
+dataset and a table of the same name each keeping its own), else empty. A
+job row is named by its JCL member, as on the map.
 """
 
 from __future__ import annotations
 
 import re
 from collections import defaultdict
+from pathlib import PurePosixPath
 from typing import Any
 
 from lucille.jcl.api import parse_disposition
@@ -212,22 +214,50 @@ def _job_access(
     return (name, "dataset"), _dd_letter(link)
 
 
-def _store_refs(graph: dict[str, Any]) -> dict[str, str]:
-    """A store name -> its card on the map, from the ``data`` links."""
-    refs: dict[str, str] = {}
+#: The store kind a card holds: by outside part, or by the defining member.
+_PART_KINDS = {
+    "ext.datasets": "dataset",
+    "ext.cics": "dataset",
+    "ext.db2": "table",
+    "ext.ims": "ims_segment",
+}
+_FILE_KINDS = {"ddl": "table", "dbd": "ims_segment", "psb": "ims_segment"}
+
+
+def _card_kind(ref: str, file_kinds: dict[str, str]) -> str:
+    if ref.startswith("f:"):
+        return _FILE_KINDS.get(file_kinds.get(ref[2:], ""), "")
+    part = ".".join(ref[2:].split(".")[:2])
+    return _PART_KINDS.get(part, "")
+
+
+def _store_refs(graph: dict[str, Any]) -> dict[tuple[str, str], str]:
+    """(store name, kind) -> its card on the map, from the ``data`` links;
+    kind "" where the card does not say (looked up for any kind)."""
+    refs: dict[tuple[str, str], str] = {}
     cards = {"n:" + n["id"] for n in graph.get("nodes", []) if n.get("parent")}
+    file_kinds = {str(f["p"]): str(f.get("kind", "")) for f in graph.get("files", [])}
     for link in graph.get("links", []):
         if link.get("k") != "data" or link.get("handoff"):
             continue  # a handoff ends at the reading member, not the store
         if not (link["b"].startswith("f:") or link["b"] in cards):
             continue  # a whole outside part, not the store's own card
+        kind = _card_kind(link["b"], file_kinds)
         for name in link.get("names", []):
             clean = _dataset(str(name)) or str(name).upper()
-            refs.setdefault(clean, link["b"])
+            refs.setdefault((clean, kind), link["b"])
     for node in graph.get("nodes", []):
         if node.get("dataset"):
-            refs[str(node["dataset"]).upper()] = "n:" + node["id"]
+            refs[(str(node["dataset"]).upper(), "dataset")] = "n:" + node["id"]
     return refs
+
+
+def _member_name(file: ScanFile) -> str:
+    """A job by its JCL member, as the map names it (``graph._member_name``:
+    many members share a JOB card name), anything else by its scan name."""
+    if file.kind == "job":
+        return PurePosixPath(file.path).stem.upper()
+    return file.name
 
 
 def build_crud(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
@@ -261,7 +291,9 @@ def _shape(
     files = {f.path: f for f in by_id.values()}
     refs = _store_refs(graph)
     stores = sorted({store for _, store in matrix.cells})
-    members = sorted({m for m, _ in matrix.cells}, key=lambda p: (files[p].name, p))
+    members = sorted(
+        {m for m, _ in matrix.cells}, key=lambda p: (_member_name(files[p]), p)
+    )
     s_index = {s: i for i, s in enumerate(stores)}
     m_index = {m: i for i, m in enumerate(members)}
     cells = [
@@ -277,13 +309,17 @@ def _shape(
     ]
     return {
         "stores": [
-            {"ref": refs.get(name, ""), "name": name, "kind": kind}
+            {
+                "ref": refs.get((name, kind)) or refs.get((name, ""), ""),
+                "name": name,
+                "kind": kind,
+            }
             for name, kind in stores
         ],
         "members": [
             {
                 "ref": "f:" + p,
-                "name": files[p].name,
+                "name": _member_name(files[p]),
                 "kind": "program" if files[p].kind == "program" else "job",
             }
             for p in members
