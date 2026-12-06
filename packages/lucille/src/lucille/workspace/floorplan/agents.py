@@ -252,7 +252,7 @@ _QUERY_WORDS = (
     re.compile(
         r"floorplan query (?:--db (?:'[^']*'|\"[^\"]*\"|\S+) )?\S+ (\w+)\s*(.*)$"
     ),
-    re.compile(rf"{WRAPPER}(?:-[0-9a-f]{{8}})?(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
+    re.compile(rf"{WRAPPER}(?:-[0-9a-f]{{16}})?(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
 )
 
 
@@ -585,7 +585,7 @@ class CopilotAgent(Agent):
         if self.db:
             given = os.path.join(os.getcwd(), self.db)  # `..` kept as given
             digest = hashlib.sha256(given.encode()).hexdigest()
-            name += "-" + digest[:8]
+            name += "-" + digest[:16]
         return self.out / ".cache" / (name + (".cmd" if os.name == "nt" else ""))
 
     def prepare(self) -> None:

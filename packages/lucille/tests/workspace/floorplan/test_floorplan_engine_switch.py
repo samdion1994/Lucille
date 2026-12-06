@@ -195,7 +195,7 @@ def test_a_dotdot_through_a_link_is_not_the_same_wrapper(
     assert via.wrapper() != direct.wrapper()
 
 
-@pytest.mark.parametrize("suffix", ["", "-0123abcd", "-0123abcd.cmd"])
+@pytest.mark.parametrize("suffix", ["", "-0123abcd0123abcd", "-0123abcd0123abcd.cmd"])
 def test_progress_names_a_search_through_any_wrapper(suffix: str) -> None:
     command = f"/map/.cache/{agents.WRAPPER}{suffix} find ACCT"
     assert agents._query_words(command) == 'Searching the map for "ACCT"'
