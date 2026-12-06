@@ -233,6 +233,20 @@ def _carry_file_results(con: sqlite3.Connection) -> None:
         )
 
 
+def _picked(con: sqlite3.Connection, table: str, columns: str) -> str:
+    """*columns* of ``previous.{table}``, as a select list: a column an
+    older database does not have (``picture`` before schema 9) is ``''``,
+    the default it gets now."""
+    have = {
+        str(row[1])
+        for row in con.execute(f"PRAGMA previous.table_info({table})")  # noqa: S608
+    }
+    return ", ".join(
+        f"t.{name}" if name in have else "''"
+        for name in (c.strip() for c in columns.split(","))
+    )
+
+
 def carry(con: sqlite3.Connection, previous: Path) -> None:
     """Copy the stored results of the database at *previous* into the new
     one *con* is writing: ``file_results`` rows for unchanged files (each
@@ -261,7 +275,7 @@ def carry(con: sqlite3.Connection, previous: Path) -> None:
         ):
             if not _has_table(con, "previous", table):
                 continue
-            picked = ", ".join(f"t.{c.strip()}" for c in columns.split(","))
+            picked = _picked(con, table, columns)
             con.execute(
                 f"INSERT INTO {table} (file_id, {columns})"  # noqa: S608
                 f" SELECT new.id, {picked}" + same.format(table=table)

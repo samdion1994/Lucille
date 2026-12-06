@@ -77,6 +77,9 @@ class Table:
     #: Per field, its ``(offset, length)`` in the record.
     spans: list[tuple[int, int]]
     raw: bytes = b""
+    #: Field index -> the level 88 digits it keeps to (empty: any digits),
+    #: for each field :func:`use_digits` gave digits.
+    digit_fields: dict[int, list[str]] = field(default_factory=dict)
 
     @property
     def length(self) -> int:
@@ -282,8 +285,12 @@ def _most_rows(tables: dict[str, Table]) -> int:
     return max((len(t.data.rows) for t in tables.values()), default=0)
 
 
-def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) -> None:
-    """Mask non-key, non-linked PII columns across generated tables."""
+def _mask_tables(
+    tables: dict[str, Table], links: list[Link], result: Result, seed: int = 0
+) -> None:
+    """Mask non-key, non-linked PII columns across generated tables; a
+    masked field that holds digits only (:func:`use_digits`) is masked with
+    digits."""
     protected: dict[str, set[int]] = {}
     for link in links:
         for col in (link.source, link.target):
@@ -304,30 +311,63 @@ def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) ->
         masked_rows, masked_fields = cobol_api.mask_rows(
             table.data.fields, table.data.rows, skip_indices=skip
         )
+        _digits_after_mask(table, masked_rows, seed)
         table.data.rows = masked_rows
         if masked_fields:
             names = ", ".join(sorted(masked_fields))
             result.notes.append(f"{dataset}: masked PII field(s): {names}")
 
 
+def _digits_after_mask(table: Table, masked: list[list[Any]], seed: int) -> None:
+    """Draw digits again into the fields of *table* that hold digits only
+    and that the mask changed (*masked* are its rows after the mask)."""
+    dataset = table.layout.dataset
+    for index, allowed in table.digit_fields.items():
+        length = table.spans[index][1]
+        rng = random.Random(f"mask:{seed}:{dataset}:{index}")
+        for number, (before, after) in enumerate(
+            zip(table.data.rows, masked, strict=True), start=1
+        ):
+            if after[index] != before[index]:
+                after[index] = _digits_for(length, number, False, rng, allowed)
+
+
 def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
     """Give the fields of *table* that *plan* says hold digits only (module
     doc) digits: the file's key 1, 2, 3... (each record its own, in the
     order a program adding one more expects), another field random digits,
-    the same for the same *seed*."""
+    the same for the same *seed*. A field with level 88 values keeps to
+    those of them that are digits, or is left as generated when none is."""
     for column, why in sorted(plan.digits.items()):
         index = (
             table.field_at(column) if column.dataset == table.layout.dataset else None
         )
         if index is None:
             continue
+        spec = table.data.fields[index]
+        domain = [str(v) for v in getattr(spec, "condition_values", None) or ()]
+        allowed = sorted({v for v in domain if v.isdigit() and len(v) == column.length})
+        if domain and not allowed:
+            continue
         rng = random.Random(f"{seed}:{column.dataset}:{column.offset}")
-        top = 10**column.length
         for number, row in enumerate(table.data.rows, start=1):
-            value = number % top if table.is_key(index) else rng.randrange(top)
-            row[index] = str(value).zfill(column.length)
-        name = getattr(table.data.fields[index], "name", index)
+            row[index] = _digits_for(
+                column.length, number, table.is_key(index), rng, allowed
+            )
+        table.digit_fields[index] = allowed
+        name = getattr(spec, "name", index)
         result.digits.append(f"{column.dataset}: {name} holds digits ({why})")
+
+
+def _digits_for(
+    length: int, number: int, key: bool, rng: random.Random, allowed: list[str]
+) -> str:
+    """The digits of record *number*: a key counts 1, 2, 3..., another field
+    draws at random; from *allowed* (level 88 values) when there are any."""
+    if allowed:
+        return allowed[(number - 1) % len(allowed)] if key else rng.choice(allowed)
+    top = 10**length
+    return str(number % top if key else rng.randrange(top)).zfill(length)
 
 
 def build(
@@ -373,7 +413,7 @@ def build(
     link(tables, plan.links, seed, result, rows)
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
-        _mask_tables(tables, result.links, result)
+        _mask_tables(tables, result.links, result, seed)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

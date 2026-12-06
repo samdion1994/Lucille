@@ -145,6 +145,40 @@ def idcams_dataset_uses(step: Step) -> list[tuple[str, str, str]]:
     return [use[:3] for use in idcams_command_uses(step)]
 
 
+#: What a ``DEFINE AIX`` or ``DEFINE PATH`` stands over: its base cluster
+#: (``RELATE``), or the alternate index the path reaches (``PATHENTRY``).
+_RELATION_OPERANDS = {"AIX": "RELATE", "PATH": "PATHENTRY"}
+
+
+def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
+    """The alternate indexes and paths an IDCAMS *step* defines, each with
+    what it stands over.
+
+    Returns ``(kind, name, over)`` in command order: ``("AIX", aix, base)``
+    for ``DEFINE AIX (NAME(aix) RELATE(base))`` and ``("PATH", path, aix)``
+    for ``DEFINE PATH (NAME(path) PATHENTRY(aix))``. Each command is read
+    on its own, after continuations are joined and comments dropped.
+    """
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    found: list[tuple[str, str, str]] = []
+    for line in text.splitlines():
+        define = _RE_DEFINE.match(line)
+        kind = _DEFINE_KINDS[define.group(1).upper()] if define else ""
+        operand = _RELATION_OPERANDS.get(kind)
+        if define is None or operand is None:
+            continue
+        rest = line[define.end() :]
+        name = _RE_NAME_PARAM.search(rest)
+        over = re.search(
+            rf"\b{operand}\s*\(\s*({_ENTRY_NAME})\s*\)", rest, re.IGNORECASE
+        )
+        if name and over:
+            found.append(
+                (kind, _strip_quotes(name.group(1)), _strip_quotes(over.group(1)))
+            )
+    return found
+
+
 def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
     """:func:`idcams_dataset_uses` with the command that makes each use.
 

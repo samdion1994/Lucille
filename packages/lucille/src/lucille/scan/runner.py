@@ -204,7 +204,8 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 9: datasets named in IDCAMS SYSIN (``names_dataset``), assembler ``=V()``
 #: literal calls, PL/I EXEC CICS and file I/O rows.
 #: 10: COBOL CICS file rows list their ``INTO`` / ``FROM`` and ``RIDFLD``
-#: items (``records``, ``keys``).
+#: items (``records``, ``keys``); an IDCAMS ``DEFINE AIX`` / ``PATH`` row
+#: carries ``relate`` (``DEFINE PATH`` gets a ``names_dataset`` row).
 EXTRACT_VERSION = 10
 
 

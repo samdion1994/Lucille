@@ -168,6 +168,7 @@ EXPECTED = {
     "LaunchedProgram",
     "launched_programs",
     "idcams_command_uses",
+    "idcams_relations",
     "dataset_key",
     "step_launched_programs",
     "TSO_LAUNCHERS",

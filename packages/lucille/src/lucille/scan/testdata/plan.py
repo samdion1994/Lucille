@@ -132,6 +132,9 @@ class _Program:
     into: dict[str, set[str]] = field(default_factory=dict)
     #: Qualified names other items redefine.
     redefined: set[str] = field(default_factory=set)
+    #: Qualified name -> the items over exactly its bytes in another record
+    #: (an ``01`` that REDEFINES another; the scan's exact REDEFINES flows).
+    overlays: dict[str, set[str]] = field(default_factory=dict)
     #: Target qualified name -> the sources MOVEd to it.
     moves: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: Source qualified name -> the items it is MOVEd to, a table element
@@ -262,9 +265,7 @@ def _detail(raw: str | None) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _load_programs(
-    con: sqlite3.Connection, root: Path | None = None
-) -> dict[int, _Program]:
+def _load_programs(con: sqlite3.Connection) -> dict[int, _Program]:
     programs: dict[int, _Program] = {}
     paths = dict(_rows(con, "SELECT id, path FROM files"))
     for file_id, name, target, raw, kind in _rows(
@@ -285,7 +286,7 @@ def _load_programs(
             program.runs.setdefault(str(fd), {}).setdefault(dataset, set()).add(
                 (str(detail["job"]), str(detail.get("step") or ""))
             )
-    _load_cics(con, programs, paths, root or repo_root(con))
+    _load_cics(con, programs, paths)
     for program in programs.values():
         _load_items(con, program)
         _load_files(con, program)
@@ -294,44 +295,20 @@ def _load_programs(
     return programs
 
 
-_DEFINE = re.compile(r"\bDEF(?:INE)?\s+(ALTERNATEINDEX|AIX|PATH)\b", re.IGNORECASE)
-_OPERAND = re.compile(
-    r"\b(NAME|RELATE|PATHENTRY)\s*\(\s*'?([A-Z0-9@#$.\-]+)'?\s*\)", re.IGNORECASE
-)
-
-
-def _control_text(text: str) -> str:
-    """A JCL member's cards (columns 1-72) without comment cards, the IDCAMS
-    continuation dashes dropped, as one line."""
-    cards = [card[:72] for card in text.splitlines() if not card.startswith("//*")]
-    return " ".join(card.rstrip().removesuffix("-") for card in cards)
-
-
-def _relations(con: sqlite3.Connection, root: Path) -> dict[str, str]:
-    """Alternate index or path -> what it stands over: an IDCAMS ``DEFINE
-    AIX ... RELATE(base)`` or ``DEFINE PATH ... PATHENTRY(aix)`` in a job
-    the scan found defining it."""
-    paths = dict(_rows(con, "SELECT id, path FROM files"))
+def _relations(con: sqlite3.Connection) -> dict[str, str]:
+    """Alternate index or path -> what it stands over, as the scan recorded
+    it from an IDCAMS ``DEFINE AIX ... RELATE(base)`` or ``DEFINE PATH ...
+    PATHENTRY(aix)`` (the ``relate`` of a ``names_dataset`` row)."""
     out: dict[str, str] = {}
-    for (file_id,) in _rows(
+    for name, raw in _rows(
         con,
-        "SELECT DISTINCT source_file_id FROM connections WHERE type = "
-        "'names_dataset' AND detail_json LIKE '%IDCAMS DEFINE%' ORDER BY 1",
+        "SELECT target_name, detail_json FROM connections WHERE type = "
+        "'names_dataset' AND detail_json LIKE '%\"relate\"%' ORDER BY id",
     ):
-        try:
-            text = (root / paths[file_id]).read_text("utf-8", errors="replace")
-        except (OSError, KeyError):
-            continue
-        commands = _DEFINE.split(_control_text(text))
-        for operands in commands[2::2]:
-            found: dict[str, str] = {}
-            for keyword, value in _OPERAND.findall(operands):
-                # the first NAME is the entry's own, not its DATA or INDEX
-                found.setdefault(keyword.upper(), value.upper())
-            over = found.get("RELATE") or found.get("PATHENTRY")
-            name = dataset_name(found.get("NAME", ""))
-            if name and over and dataset_name(over):
-                out.setdefault(name, str(dataset_name(over)))
+        over = dataset_name(str(_detail(raw).get("relate") or ""))
+        entry = dataset_name(str(name or ""))
+        if entry and over:
+            out.setdefault(entry, over)
     return out
 
 
@@ -345,13 +322,11 @@ def _base(dataset: str, relations: dict[str, str]) -> str:
     return dataset
 
 
-def _cics_datasets(
-    con: sqlite3.Connection, root: Path
-) -> dict[str, tuple[set[str], bool]]:
+def _cics_datasets(con: sqlite3.Connection) -> dict[str, tuple[set[str], bool]]:
     """CICS file -> the datasets whose records it reads (``DSNAME`` in the
     CSD, an alternate index path taken to its base cluster), and whether it
     reads them by an alternate key."""
-    relations = _relations(con, root)
+    relations = _relations(con)
     out: dict[str, tuple[set[str], bool]] = {}
     for name, target in _rows(
         con,
@@ -370,12 +345,11 @@ def _load_cics(
     con: sqlite3.Connection,
     programs: dict[int, _Program],
     paths: dict[int, str],
-    root: Path,
 ) -> None:
     """The CICS files each program's ``EXEC CICS`` commands name, bound to
     the datasets the CSD gives them, with the items of their ``INTO`` /
     ``FROM`` and ``RIDFLD`` (resolved by :func:`_resolve_cics`)."""
-    bound = _cics_datasets(con, root)
+    bound = _cics_datasets(con)
     for file_id, name, kind, target, raw in _rows(
         con,
         "SELECT source_file_id, source_name, type, target_name, detail_json "
@@ -432,7 +406,7 @@ def _resolve_cics(program: _Program) -> None:
 
 
 #: The pictures whose bytes are digits only, as ``data_items`` spells them.
-_DIGITS = re.compile(r"^S?(?:9|9\(\d+\))+$")
+_DIGITS = re.compile(r"^S?(?:9|9\(\d+\))+(?:V(?:9|9\(\d+\))+)?$")
 
 
 def _load_items(con: sqlite3.Connection, program: _Program) -> None:
@@ -502,6 +476,8 @@ def _load_flows(con: sqlite3.Connection, program: _Program) -> None:
     for _, source, _, target, statement, paragraph, exact in flows:
         if statement == "REDEFINES":
             program.redefined.add(source)
+            if exact and source in program.items and target in program.items:
+                program.overlays.setdefault(source, set()).add(target)
         elif source in program.items and target in program.items:
             _load_move(
                 program, source, target, statement, (paragraph or "") if exact else None
@@ -707,13 +683,17 @@ def _held_columns(
 
 def _aliases(program: _Program, qualified: str) -> list[str]:
     """*qualified* and the items over the same bytes of its record (one
-    that REDEFINES it, or that it redefines)."""
+    that REDEFINES it, or that it redefines), or over exactly its bytes in
+    another (an ``01`` REDEFINES)."""
     item = program.items[qualified]
     return sorted(
-        name
-        for name, other in program.items.items()
-        if other.record == item.record
-        and (other.offset, other.length) == (item.offset, item.length)
+        {
+            name
+            for name, other in program.items.items()
+            if other.record == item.record
+            and (other.offset, other.length) == (item.offset, item.length)
+        }
+        | program.overlays.get(qualified, set())
     )
 
 
@@ -941,7 +921,7 @@ def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
     """The plan for the scan in *con*; *root* is the repository (default:
     the one the scan recorded)."""
     plan = Plan(root=root or repo_root(con))
-    programs = _load_programs(con, plan.root)
+    programs = _load_programs(con)
     _layouts(con, programs, plan)
     _links(programs, plan)
     _digits(programs, plan)

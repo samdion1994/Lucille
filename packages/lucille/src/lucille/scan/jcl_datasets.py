@@ -83,13 +83,27 @@ def idcams_named_rows(
     control cards and on no DD: ``DEFINE ... NAME(X)``, ``DELETE X``,
     ``REPRO INDATASET(X)`` / ``OUTDATASET(X)``. The detail carries the
     ``command`` (``IDCAMS DELETE``) and the ``use`` (``define``, ``delete``,
-    ``read``, ``write``). A name with a symbol left in is skipped. A type
+    ``read``, ``write``); a ``DEFINE AIX`` or ``DEFINE PATH`` (a row of its
+    own) also ``relate``, what it stands over (``RELATE`` / ``PATHENTRY``).
+    A name with a symbol left in is skipped. A type
     of its own: the DD rows keep meaning a DD."""
     if (getattr(step, "program", None) or "").strip().upper() != "IDCAMS":
         return []
+    over = {
+        (name.strip().upper(), f"IDCAMS DEFINE {kind}"): target.strip().upper()
+        for kind, name, target in jcl_api.idcams_relations(step)
+    }
+    uses = [*jcl_api.idcams_command_uses(step)]
+    # A path is no dataset of its own (lineage leaves it out), but what it
+    # reaches is how a reader of the path finds the base cluster.
+    uses += [
+        ("write", name, "SYSIN", command.removeprefix("IDCAMS "))
+        for name, command in over
+        if command.endswith(" PATH")
+    ]
     rows = []
     seen: set[tuple[str, str]] = set()
-    for role, dsn, dd, verb in jcl_api.idcams_command_uses(step):
+    for role, dsn, dd, verb in uses:
         name, command = dsn.strip().upper(), f"IDCAMS {verb}"
         if dd.upper() != "SYSIN" or not name or "&" in name:
             continue
@@ -98,6 +112,9 @@ def idcams_named_rows(
         seen.add((name, command))
         use = "define" if " DEFINE" in command else role
         detail = {**base, "command": command, "use": use}
+        relate = over.get((name, command))
+        if relate and "&" not in relate:
+            detail["relate"] = relate
         rows.append(
             Connection(
                 source,

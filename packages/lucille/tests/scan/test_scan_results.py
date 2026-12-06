@@ -241,3 +241,40 @@ def test_carry_keeps_the_two_newest_results_of_a_file(tmp_path: Path) -> None:
     con.close()
     kept = _rows(new, "SELECT digest FROM file_results ORDER BY rowid")
     assert kept == [("digest-2",), ("digest-3",)]
+
+
+def test_carry_from_a_database_without_pictures_keeps_its_results(
+    tmp_path: Path,
+) -> None:
+    """A schema 8 database has no ``data_items.picture``: its unchanged
+    files' items come over with an empty one, and the stored results with
+    them (a failed item copy took both back)."""
+    old, new = tmp_path / "old.db", tmp_path / "new.db"
+    con = sqlite3.connect(old)
+    con.execute(RESULTS_TABLE)
+    con.execute(
+        "INSERT INTO file_results VALUES ('d', 'scan', '/shop/A.cbl', '{}', x'00')"
+    )
+    con.executescript(
+        "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, sha256 TEXT,"
+        " context TEXT);"
+        "INSERT INTO files VALUES (1, 'A.cbl', 'h', 'c');"
+        "CREATE TABLE data_items (id INTEGER PRIMARY KEY, file_id INTEGER,"
+        " program TEXT, qualified_name TEXT, name TEXT, level INTEGER,"
+        " is_group INTEGER, record TEXT, offset INTEGER, length INTEGER,"
+        " usage TEXT);"
+        "INSERT INTO data_items VALUES (1, 1, 'A', 'R.X', 'X', 5, 0, 'R', 0, 2,"
+        " 'DISPLAY');"
+    )
+    con.commit()
+    con.close()
+    con = sqlite3.connect(new)
+    con.executescript(
+        "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, sha256 TEXT,"
+        " context TEXT);"
+        "INSERT INTO files VALUES (7, 'A.cbl', 'h', 'c');" + results.SCHEMA
+    )
+    results.carry(con, old)
+    con.close()
+    assert _rows(new, "SELECT digest FROM file_results") == [("d",)]
+    assert _rows(new, "SELECT file_id, name, picture FROM data_items") == [(7, "X", "")]

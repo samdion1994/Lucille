@@ -8,6 +8,7 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -67,9 +68,9 @@ _ONLINE = """\
        WORKING-STORAGE SECTION.
        01  WS-FILES.
            05  WS-CUSTFILE         PIC X(8) VALUE 'CUSTDAT'.
+       01  WS-CUST-ID              PIC X(6).
+       01  WS-CUST-X REDEFINES WS-CUST-ID PIC X(6).
        01  WS-RID.
-           05  WS-CUST-ID          PIC X(6).
-           05  WS-CUST-X REDEFINES WS-CUST-ID PIC X(6).
            05  WS-ACCT             PIC X(4).
        01  WS-SHOW.
            05  WS-CARD-N           PIC 9(8).
@@ -115,9 +116,21 @@ _DEFINE = """\
    NONUNIQUEKEY)                                                 -
    DATA (NAME(APP.XREF.AIX.DATA))                                -
    INDEX (NAME(APP.XREF.AIX.INDEX))
+/*
+"""
+
+#: The path in a job of its own, after a commented-out definition and
+#: before an ALIAS whose RELATE is no part of it.
+_PATH = """\
+//DEFPATH  JOB (ACCT),'PATH',CLASS=A
+//STEP1    EXEC PGM=IDCAMS
+//SYSPRINT DD SYSOUT=*
+//SYSIN    DD *
+   /* DEFINE PATH (NAME(APP.XREF.PATH) PATHENTRY(APP.OTHER)) */
    DEFINE PATH                                                   -
    (NAME(APP.XREF.PATH)                                          -
     PATHENTRY(APP.XREF.AIX))
+   DEFINE ALIAS (NAME(APP) RELATE(UCAT1))
 /*
 """
 
@@ -131,6 +144,7 @@ def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "csd/APP.csd": _CSD,
         "jcl/BATCH.jcl": _RUN,
         "jcl/DEFAIX.jcl": _DEFINE,
+        "jcl/DEFPATH.jcl": _PATH,
     }.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,7 +187,7 @@ def test_data_items_keep_their_picture(repo: Path) -> None:
 
 def test_an_alternate_index_path_reads_its_base_cluster(repo: Path) -> None:
     with closing(sqlite3.connect(repo / "scan.db")) as con:
-        relations = planner._relations(con, repo)
+        relations = planner._relations(con)
     assert relations["APP.XREF.PATH"] == "APP.XREF.AIX"
     assert relations["APP.XREF.AIX"] == "APP.XREF"
     assert planner._base("APP.XREF.PATH", relations) == "APP.XREF"
@@ -183,8 +197,8 @@ def test_a_field_moved_into_a_ridfld_holds_the_file_s_keys(
     plan: planner.Plan,
 ) -> None:
     """XREF-CUST reaches WS-CUST-X, the RIDFLD of CUSTDAT, through a MOVE to
-    the item it redefines; the cross-reference read through the path is
-    the base cluster's record."""
+    the 01 it redefines; the cross-reference read through the path is the
+    base cluster's record."""
     links = {(x.source, x.target): x.why for x in plan.links}
     pair = (planner.Column("APP.XREF", 8, 6), planner.Column("APP.CUST", 0, 6))
     assert pair in links
@@ -234,3 +248,66 @@ def test_find_names_one_item() -> None:
     assert planner._find(program, "X OF B") == "B.X"
     assert planner._find(program, "Y(1)") == "B.Y"
     assert planner._find(program, "") is None
+
+
+def test_an_item_over_the_same_bytes_of_its_record_is_an_alias() -> None:
+    item = planner._Item
+    program = planner._Program(
+        "PGM",
+        1,
+        "PGM.cbl",
+        items={
+            "R.A": item("A", "R", 0, 4, False),
+            "R.B": item("B", "R", 0, 4, False),
+            "R.C": item("C", "R", 0, 2, False),
+            "S": item("S", "S", 0, 4, False),
+        },
+    )
+    assert planner._aliases(program, "R.A") == ["R.A", "R.B"]
+    program.overlays["R.A"] = {"S"}
+    assert planner._aliases(program, "R.A") == ["R.A", "R.B", "S"]
+
+
+@pytest.mark.parametrize(
+    ("picture", "digits"),
+    [
+        ("9(8)", True),
+        ("S9(5)V99", True),
+        ("9V9(2)", True),
+        ("X(8)", False),
+        ("9(3).99", False),
+        ("Z(4)9", False),
+    ],
+)
+def test_digit_pictures(picture: str, digits: bool) -> None:
+    assert bool(planner._DIGITS.match(picture)) is digits
+
+
+def _table(values: list[str], conditions: list[str]) -> builder.Table:
+    layout = planner.Layout("A", "PGM", "PGM.cbl", "FD", "REC", 1, [])
+    spec = SimpleNamespace(name="F", condition_values=conditions)
+    data = SimpleNamespace(fields=[spec], rows=[[v] for v in values])
+    return builder.Table(layout, data, [(0, 1)])
+
+
+def test_digits_keep_to_level_88_values() -> None:
+    plan = planner.Plan()
+    plan.digits[planner.Column("A", 0, 1)] = "why"
+    table = _table(["a", "b", "c", "d"], ["1", "2", "Y"])
+    result = builder.Result()
+    builder.use_digits(table, plan, 3, result)
+    assert {row[0] for row in table.data.rows} <= {"1", "2"}
+    none = _table(["a", "b"], ["Y", "N"])
+    builder.use_digits(none, plan, 3, result)
+    assert [row[0] for row in none.data.rows] == ["a", "b"]
+    assert len(result.digits) == 1
+
+
+def test_a_masked_field_that_holds_digits_gets_digits() -> None:
+    plan = planner.Plan()
+    plan.digits[planner.Column("A", 0, 1)] = "why"
+    table = _table(["a", "b", "c"], [])
+    builder.use_digits(table, plan, 3, builder.Result())
+    masked = [["X"] for _ in table.data.rows]
+    builder._digits_after_mask(table, masked, 3)
+    assert all(row[0].isdigit() for row in masked)
