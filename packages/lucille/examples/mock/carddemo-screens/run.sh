@@ -15,6 +15,11 @@ WORK="${2:-$PWD/carddemo-screens-run}"
 mkdir -p "$WORK"
 WORK="$(cd "$WORK" && pwd -P)"
 
+if [ "$WORK" = / ] || [ "$CARDDEMO" = / ]; then
+  echo "neither CARDDEMO_DIR nor WORK_DIR may be /" >&2
+  exit 2
+fi
+
 # The folders below are emptied first: refuse a WORK_DIR that holds the clone.
 for target in carddemo testdata data reports; do
   case "$CARDDEMO/" in
