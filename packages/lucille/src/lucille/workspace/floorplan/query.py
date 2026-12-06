@@ -16,6 +16,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
+from lucille.workspace.floorplan.impact import impact_of
 from lucille.workspace.floorplan.scan_facts import RELATIONS
 
 _FILLER = frozenset(
@@ -540,9 +541,16 @@ class GraphQuery:
             return self.show(args[0])
         if command == "path" and len(args) >= 2:
             return self.path(args[0], args[1])
+        if command == "impact" and args:
+            return impact_of(self.g, " ".join(args))
+        if command == "crud" and args:
+            # crud.py reads the JCL parser; importing query must not load it
+            from lucille.workspace.floorplan.crud import crud_of
+
+            return crud_of(self.g, " ".join(args))
         raise QueryError(
             'commands: overview | find "<words>" [--kind module|file|endpoint|symbol|external] '
-            "| show <id> | path <fromId> <toId>"
+            "| show <id> | path <fromId> <toId> | impact <id or name> | crud <id or name>"
         )
 
 

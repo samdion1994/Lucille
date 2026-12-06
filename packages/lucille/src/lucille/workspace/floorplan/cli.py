@@ -125,6 +125,10 @@ def _query_verb(verbs: Any) -> None:
             "(parts, members, transactions by name and description); show ID "
             "(one item, what it uses and what uses it); path FROM TO (the "
             "shortest chain of calls, copies and data between two items); "
+            "impact ID (what a change to a member or store may reach: who "
+            "copies, calls, runs or starts it, the data it changes and who "
+            "reads that next); crud ID (the CRUD matrix's row for a member or "
+            "column for a store, with lines); "
             "facts NAME... (what the scan database says about a program, job, "
             "transaction, file, dataset or table: who writes, reads, uses, "
             "calls, copies or runs it and what it does, with member and line). "
@@ -133,7 +137,10 @@ def _query_verb(verbs: Any) -> None:
         ),
     )
     query.add_argument("map", help="the map folder (holding graph.json) or graph.json")
-    query.add_argument("command", choices=("overview", "find", "show", "path", "facts"))
+    query.add_argument(
+        "command",
+        choices=("overview", "find", "show", "path", "impact", "crud", "facts"),
+    )
     query.add_argument("args", nargs="*", help="words, an id, or two ids")
     query.add_argument(
         "--kind",

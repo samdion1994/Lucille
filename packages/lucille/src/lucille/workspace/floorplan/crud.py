@@ -1,0 +1,319 @@
+"""The CRUD matrix (``graph.crud``): which program or job creates, reads,
+updates or deletes which dataset, DB2 table or IMS segment.
+
+From the scan's connection rows, one letter per kind of access:
+
+- COBOL files: the ``COBOL_DATASET_READS`` / ``_WRITES`` rows bind an FD to
+  the dataset its job's DD names; the FD's ``OPEN`` mode decides the
+  letters (``INPUT`` R, ``OUTPUT`` C, ``I-O`` R and U, ``EXTEND`` U).
+- ``EXEC CICS`` file commands, through the CSD's ``DEFINE FILE ... DSNAME``
+  to the dataset: ``READ`` / ``READNEXT`` / ``READPREV`` / ``STARTBR`` R,
+  ``WRITE`` C, ``REWRITE`` U, ``DELETE`` D.
+- ``EXEC SQL``: ``SELECT`` / ``DECLARE CURSOR`` / ``FETCH`` R, ``INSERT`` C,
+  ``UPDATE`` / ``MERGE`` U, ``DELETE`` / ``TRUNCATE`` D.
+- DL/I calls: ``GU`` / ``GN`` / ``GNP`` / ``GH*`` R, ``ISRT`` C, ``REPL`` U,
+  ``DLET`` D.
+- Jobs, only for what their utility steps do themselves (the DDs of a step
+  that runs a program in the checkout are that program's work, in its row):
+  a ``DISP=NEW`` or ``MOD`` DD C or U, a DD deleted at step end D, a DD a
+  utility loads (``written_by``, such as IDCAMS ``REPRO OUTFILE``) C,
+  any other DD R; IDCAMS control cards: ``DEFINE`` C, ``DELETE`` D,
+  ``REPRO`` source R and target C. Library and control DDs (STEPLIB, SYSIN,
+  ...), ``&&`` temporaries and library members (``LIB(MEMBER)``) are left
+  out.
+
+A store's ``ref`` is its card on the map (from the ``data`` links' names),
+else empty.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from typing import Any
+
+from lucille.jcl.api import parse_disposition
+from lucille.workspace.floorplan.batch import _CONTROL_DDS, _LIBRARY_DDS
+from lucille.workspace.floorplan.datasets import cics_datasets
+from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
+
+#: The order letters are shown in.
+LETTERS = "CRUD"
+_GDG = re.compile(r"\([+-]?\d+\)$")
+_FILE_MODES = {"INPUT": "R", "OUTPUT": "C", "I-O": "RU", "EXTEND": "U"}
+_CICS = {
+    "READ": "R",
+    "READNEXT": "R",
+    "READPREV": "R",
+    "STARTBR": "R",
+    "RESETBR": "R",
+    "WRITE": "C",
+    "REWRITE": "U",
+    "DELETE": "D",
+}
+_SQL = {
+    "SELECT": "R",
+    "DECLARE": "R",
+    "FETCH": "R",
+    "INSERT": "C",
+    "UPDATE": "U",
+    "MERGE": "U",
+    "DELETE": "D",
+    "TRUNCATE": "D",
+}
+_DLI_CATEGORY = {"read": "R", "write": "C", "update": "U", "delete": "D"}
+_DLI = {"ISRT": "C", "REPL": "U", "DLET": "D"}
+_IDCAMS = {"define": "C", "delete": "D", "read": "R", "write": "C"}
+_SKIP_DDS = _CONTROL_DDS | _LIBRARY_DDS
+
+
+def _dataset(name: str) -> str | None:
+    """A dataset name without its GDG generation; None for a temporary
+    (``&&``), a blank name or a library member (``LIB(MEMBER)``: a load
+    module, a control card or a compile listing, no application data)."""
+    clean = _GDG.sub("", name.strip().upper())
+    if not clean or clean.startswith("&") or clean.endswith(")"):
+        return None
+    return clean
+
+
+def _sql_letter(link: ScanLink) -> str:
+    verb = str(link.detail.get("statement_type") or "").split("_")[0].upper()
+    if verb not in _SQL:
+        verb = str(link.detail.get("sql_text") or "").split(" ")[0].upper()
+    return _SQL.get(verb, "R" if link.type == "reads_table" else "U")
+
+
+def _dli_letter(link: ScanLink) -> str:
+    code = str(link.detail.get("dli_function_code") or "").upper()
+    if code in _DLI:
+        return _DLI[code]
+    if code.startswith("G"):
+        return "R"
+    return _DLI_CATEGORY.get(str(link.detail.get("dli_function_category")), "R")
+
+
+def _dd_letter(link: ScanLink) -> str:
+    """A utility step's DD: what its DISP (or the utility) does to it."""
+    if link.detail.get("written_by"):
+        return "C"
+    parsed = parse_disposition(str(link.detail.get("disp") or "").strip())
+    if parsed.normal == "DELETE" and parsed.status in ("OLD", "SHR", "MOD"):
+        return "D"
+    if link.type == "creates_dataset":
+        return "U" if parsed.status == "MOD" else "C"
+    return "R"
+
+
+class _Matrix:
+    def __init__(self) -> None:
+        self.cells: dict[tuple[str, tuple[str, str]], set[str]] = defaultdict(set)
+        self.lines: dict[tuple[str, tuple[str, str]], set[int]] = defaultdict(set)
+
+    def add(
+        self, member: str, store: tuple[str, str], letters: str, line: int | None
+    ) -> None:
+        key = (member, store)
+        self.cells[key].update(letters)
+        if line:
+            self.lines[key].add(line)
+
+
+def _fd_modes(links: list[ScanLink]) -> dict[tuple[int, str], set[str]]:
+    """(program id, FD name) -> the OPEN modes the program uses it in."""
+    modes: dict[tuple[int, str], set[str]] = defaultdict(set)
+    for link in links:
+        if link.target_kind == "file" and link.type in ("reads_file", "writes_file"):
+            ops = link.detail.get("operations") or []
+            fd = str(link.detail.get("cobol_file_name") or link.target_name).upper()
+            modes[(link.source_id, fd)].update(str(o).upper() for o in ops)
+    return modes
+
+
+def _utility_steps(scan: ScanData, kinds: dict[int, str]) -> set[tuple[int, str]]:
+    """(job id, step name) of the steps that run no program in the checkout."""
+    own: set[tuple[int, str]] = set()
+    steps: set[tuple[int, str]] = set()
+    for link in scan.links:
+        if link.type != "executes" or kinds.get(link.source_id) not in ("job", "proc"):
+            continue
+        step = str(link.detail.get("step") or "")
+        if not step:
+            continue
+        steps.add((link.source_id, step))
+        if link.target_id is not None and kinds.get(link.target_id) == "program":
+            own.add((link.source_id, step))
+    return steps - own
+
+
+def _program_access(
+    link: ScanLink,
+    cics: dict[str, str],
+    fd_modes: dict[tuple[int, str], set[str]],
+) -> tuple[tuple[str, str], str] | None:
+    """The store and letters one program row stands for; None for others."""
+    if link.resolution == "system":  # the DB2 catalog, IBM's own files
+        return None
+    if link.target_kind == "table" and link.type in ("reads_table", "writes_table"):
+        return (link.target_name.upper(), "table"), _sql_letter(link)
+    if link.target_kind == "ims_segment" and link.type == "uses_ims_segment":
+        return (link.target_name.upper(), "ims_segment"), _dli_letter(link)
+    if link.target_kind == "cics_file" and link.type in ("reads_file", "writes_file"):
+        name = cics.get(link.target_name.upper())
+        command = str(link.detail.get("cics_command") or "").upper()
+        default = "R" if link.type == "reads_file" else "U"
+        return ((name, "dataset"), _CICS.get(command, default)) if name else None
+    if link.type in ("COBOL_DATASET_READS", "COBOL_DATASET_WRITES"):
+        name = _dataset(link.target_name)
+        if name is None:
+            return None
+        fd = str(link.detail.get("cobol_file_name") or "").upper()
+        modes = fd_modes.get((link.source_id, fd), set())
+        letters = "".join(_FILE_MODES.get(m, "") for m in sorted(modes))
+        if not letters:
+            letters = "R" if link.type == "COBOL_DATASET_READS" else "C"
+        return (name, "dataset"), letters
+    return None
+
+
+def _job_access(
+    link: ScanLink, utility: set[tuple[int, str]]
+) -> tuple[tuple[str, str], str] | None:
+    if link.target_kind != "dataset":
+        return None
+    name = _dataset(link.target_name)
+    if name is None:
+        return None
+    if link.type == "names_dataset":
+        return (name, "dataset"), _IDCAMS.get(str(link.detail.get("use")), "R")
+    if link.type not in ("creates_dataset", "depends_on_dataset"):
+        return None
+    if link.detail.get("definition") == "CSD":
+        return None
+    dd = str(link.detail.get("ddname") or "").upper()
+    step = str(link.detail.get("step") or "")
+    if dd in _SKIP_DDS or (link.source_id, step) not in utility:
+        return None
+    return (name, "dataset"), _dd_letter(link)
+
+
+def _store_refs(graph: dict[str, Any]) -> dict[str, str]:
+    """A store name -> its card on the map, from the ``data`` links."""
+    refs: dict[str, str] = {}
+    cards = {"n:" + n["id"] for n in graph.get("nodes", []) if n.get("parent")}
+    for link in graph.get("links", []):
+        if link.get("k") != "data":
+            continue
+        if not (link["b"].startswith("f:") or link["b"] in cards):
+            continue  # a whole outside part, not the store's own card
+        for name in link.get("names", []):
+            clean = _dataset(str(name)) or str(name).upper()
+            refs.setdefault(clean, link["b"])
+    for node in graph.get("nodes", []):
+        if node.get("dataset"):
+            refs[str(node["dataset"]).upper()] = "n:" + node["id"]
+    return refs
+
+
+def build_crud(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
+    """``graph.crud``: ``stores`` (``ref``, ``name``, ``kind``), ``members``
+    (``ref``, ``name``, ``kind``: program or job) and ``cells``
+    (``[member index, store index, letters, lines]``), stores and members
+    in name order."""
+    by_id: dict[int, ScanFile] = {f.id: f for f in scan.files}
+    kinds = {f.id: f.kind for f in scan.files}
+    cics = cics_datasets(scan, _dataset)
+    fd_modes = _fd_modes(scan.links)
+    utility = _utility_steps(scan, kinds)
+    matrix = _Matrix()
+    for link in scan.links:
+        source = by_id.get(link.source_id)
+        if source is None:
+            continue
+        found = None
+        if source.kind == "program":
+            found = _program_access(link, cics, fd_modes)
+        elif source.kind in ("job", "proc"):
+            found = _job_access(link, utility)
+        if found is not None:
+            matrix.add(source.path, found[0], found[1], link.line)
+    return _shape(graph, by_id, matrix)
+
+
+def _shape(
+    graph: dict[str, Any], by_id: dict[int, ScanFile], matrix: _Matrix
+) -> dict[str, Any]:
+    files = {f.path: f for f in by_id.values()}
+    refs = _store_refs(graph)
+    stores = sorted({store for _, store in matrix.cells})
+    members = sorted({m for m, _ in matrix.cells}, key=lambda p: (files[p].name, p))
+    s_index = {s: i for i, s in enumerate(stores)}
+    m_index = {m: i for i, m in enumerate(members)}
+    cells = [
+        [
+            m_index[m],
+            s_index[s],
+            "".join(x for x in LETTERS if x in letters),
+            sorted(matrix.lines[(m, s)])[:12],
+        ]
+        for (m, s), letters in sorted(
+            matrix.cells.items(), key=lambda kv: (m_index[kv[0][0]], s_index[kv[0][1]])
+        )
+    ]
+    return {
+        "stores": [
+            {"ref": refs.get(name, ""), "name": name, "kind": kind}
+            for name, kind in stores
+        ],
+        "members": [
+            {
+                "ref": "f:" + p,
+                "name": files[p].name,
+                "kind": "program" if files[p].kind == "program" else "job",
+            }
+            for p in members
+        ],
+        "cells": cells,
+    }
+
+
+def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
+    """One row or column of ``graph.crud``: for a member (path, ``f:`` id
+    or unique name) the stores it touches, for a store (name or card id)
+    the members that touch it, each with its letters and lines."""
+    crud = graph.get("crud") or {}
+    members, stores = crud.get("members", []), crud.get("stores", [])
+    wanted = item.strip().replace("\\", "/")
+    upper = wanted.upper()
+
+    def is_member(m: dict[str, Any]) -> bool:
+        ref, name = str(m["ref"]), str(m["name"])
+        return wanted in (ref, ref[2:]) or name.upper() == upper
+
+    def is_store(s: dict[str, Any]) -> bool:
+        return wanted == str(s["ref"]) or str(s["name"]).upper() == upper
+
+    rows = [i for i, m in enumerate(members) if is_member(m)]
+    if len(rows) == 1:
+        [m] = rows
+        return {
+            "member": members[m],
+            "stores": [
+                {**stores[s], "access": letters, "lines": lines}
+                for mi, s, letters, lines in crud.get("cells", [])
+                if mi == m
+            ],
+        }
+    cols = [i for i, s in enumerate(stores) if is_store(s)]
+    if len(cols) == 1:
+        [s] = cols
+        return {
+            "store": stores[s],
+            "members": [
+                {**members[mi], "access": letters, "lines": lines}
+                for mi, si, letters, lines in crud.get("cells", [])
+                if si == s
+            ],
+        }
+    found = "more than one" if len(rows) > 1 or len(cols) > 1 else "no"
+    return {"error": f"{found} member or store named {item!r} in the CRUD matrix"}

@@ -1,0 +1,223 @@
+"""What a change to one member or store may reach, from the map's graph:
+the impact view of the served and static map (``ui/96-impact.js`` does
+the same walk in the browser) and ``lu floorplan query <map> impact``.
+
+- A copybook: every member that copies it, through nested copybooks; the
+  programs among them are changed with it.
+- A program (or the programs a copybook change reaches): the programs that
+  call or ``EXEC CICS LINK`` to them, directly or through other programs (an
+  ``XCTL`` hands control to another screen and runs none of its code, so it
+  is not followed); the jobs and PROCs whose
+  steps run any of those (and the jobs that run those PROCs); the
+  transactions that start any of those.
+- For a program or job: the data it creates, updates or deletes
+  (``graph.crud``), and who reads that data next: a program or job outside
+  the changed set that reads one of those stores. Not for a copybook: which
+  of its copiers' files it lays out is not known.
+- A dataset, table or IMS segment: the programs and jobs that change it and
+  those that read it (``graph.crud``), then the programs that call those,
+  the jobs that run them and the transactions that start them.
+
+Only what the map knows: dynamic calls the scan could not resolve and
+programs outside the checkout are not followed.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+#: Items one group lists, at most (``total`` keeps the full count).
+MAX_ITEMS = 200
+
+_GROUPS = (
+    ("copied_by", "Copy it"),
+    ("readers_store", "Read it"),
+    ("writers_store", "Change it"),
+    ("callers", "Call it, directly or through other programs"),
+    ("jobs", "Jobs that run it"),
+    ("transactions", "Transactions that start it"),
+    ("changes", "Data it creates, updates or deletes"),
+    ("read_next", "Read that data next"),
+)
+
+
+def _moves_only(graph: dict[str, Any]) -> set[tuple[str, str]]:
+    """(program, program) pairs where every call is an ``EXEC CICS XCTL``:
+    control passes to the other screen, whose code the first never runs."""
+    kinds: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for path, facts in (graph.get("code") or {}).items():
+        for call in facts.get("calls", []):
+            if len(call) > 2 and call[2]:
+                command = str(call[3]).upper() if len(call) > 3 else ""
+                kinds[(path, call[2])].add(command)
+    return {pair for pair, found in kinds.items() if found == {"XCTL"}}
+
+
+class _Index:
+    def __init__(self, graph: dict[str, Any]) -> None:
+        self.graph = graph
+        self.files = {f["p"]: f for f in graph.get("files", [])}
+        self.callers: dict[str, set[str]] = defaultdict(set)
+        self.includers: dict[str, set[str]] = defaultdict(set)
+        moves = _moves_only(graph)
+        for link in graph.get("links", []):
+            a, b = link["a"], link["b"]
+            if not (a.startswith("f:") and b.startswith("f:")) or a == b:
+                continue
+            if link["k"] == "call" and (a[2:], b[2:]) not in moves:
+                self.callers[b[2:]].add(a[2:])
+            elif link["k"] == "import":
+                self.includers[b[2:]].add(a[2:])
+        crud = graph.get("crud") or {}
+        self.stores = crud.get("stores", [])
+        self.members = crud.get("members", [])
+        self.changes: dict[str, set[int]] = defaultdict(set)  # member -> stores
+        self.writers: dict[int, set[str]] = defaultdict(set)
+        self.readers: dict[int, set[str]] = defaultdict(set)
+        for m, s, letters, *_ in crud.get("cells", []):
+            path = self.members[m]["ref"][2:]
+            if set(letters) & set("CUD"):
+                self.changes[path].add(s)
+                self.writers[s].add(path)
+            if "R" in letters:
+                self.readers[s].add(path)
+
+    def kind(self, path: str) -> str:
+        return str(self.files.get(path, {}).get("kind", ""))
+
+    def closure(self, start: set[str], up: dict[str, set[str]]) -> set[str]:
+        seen: set[str] = set()
+        todo = list(start)
+        while todo:
+            for nxt in up.get(todo.pop(), ()):
+                if nxt not in seen and nxt not in start:
+                    seen.add(nxt)
+                    todo.append(nxt)
+        return seen
+
+    def store_index(self, item: str) -> int | None:
+        wanted = item.strip()
+        for i, s in enumerate(self.stores):
+            if wanted in (s["ref"], s["name"]) or wanted.upper() == s["name"].upper():
+                return i
+        return None
+
+    def path_of(self, item: str) -> str | None:
+        wanted = item.strip().replace("\\", "/").removeprefix("f:")
+        if wanted in self.files:
+            return wanted
+        named = [
+            p
+            for p, f in self.files.items()
+            if f.get("name", "").upper() == wanted.upper()
+        ]
+        return named[0] if len(named) == 1 else None
+
+
+def _programs_reached(ix: _Index, path: str) -> tuple[set[str], set[str]]:
+    """(the members that copy *path*, the programs changed with it)."""
+    if ix.kind(path) == "copybook":
+        copied = ix.closure({path}, ix.includers)
+        return copied, {p for p in copied if ix.kind(p) == "program"}
+    return set(), {path} if ix.kind(path) == "program" else set()
+
+
+def _run_by(ix: _Index, programs: set[str]) -> set[str]:
+    """The jobs and PROCs that run *programs*, and the jobs that run those PROCs."""
+    direct = {
+        a
+        for p in programs
+        for a in ix.callers.get(p, ())
+        if ix.kind(a) in ("job", "proc")
+    }
+    procs = {p for p in direct if ix.kind(p) == "proc"}
+    return direct | {
+        j for j in ix.closure(procs, ix.callers) if ix.kind(j) in ("job", "proc")
+    }
+
+
+def _transactions(ix: _Index, programs: set[str]) -> list[str]:
+    return [
+        f"r:{i}"
+        for i, r in enumerate(ix.graph.get("routes", []))
+        if r.get("f") in programs
+    ]
+
+
+def _item(ix: _Index, ref: str, note: str = "") -> dict[str, str]:
+    if ref.startswith("r:"):
+        route = ix.graph["routes"][int(ref[2:])]
+        name = f"{route.get('m', 'TRAN')} {route.get('p', '')}".strip()
+    elif ref.startswith("f:"):
+        name = str(ix.files.get(ref[2:], {}).get("name", ref[2:]))
+        note = note or ix.kind(ref[2:])
+    else:
+        name = ref
+    return {"ref": ref, "name": name, "note": note}
+
+
+def _store_item(ix: _Index, s: int) -> dict[str, str]:
+    store = ix.stores[s]
+    return {"ref": store["ref"], "name": store["name"], "note": store["kind"]}
+
+
+def _group(key: str, items: list[dict[str, str]]) -> dict[str, Any]:
+    label = dict(_GROUPS)[key]
+    items = sorted(items, key=lambda x: (x["name"], x["ref"]))
+    return {"key": key, "label": label, "total": len(items), "items": items[:MAX_ITEMS]}
+
+
+def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
+    """What a change to *item* (a member path or ``f:`` id or unique name,
+    a store's name or card id) may reach. ``{"error": ...}`` when the map
+    has no such member or store."""
+    ix = _Index(graph)
+    path = ix.path_of(item)
+    store = None if path else ix.store_index(item)
+    if path is None and store is None:
+        return {"error": f"no member or store named {item!r} on the map"}
+    groups: dict[str, list[dict[str, str]]] = {}
+    if path is not None:
+        copied, changed = _programs_reached(ix, path)
+        groups["copied_by"] = [_item(ix, "f:" + p) for p in copied]
+        target = {
+            "ref": "f:" + path,
+            "name": ix.files[path].get("name", path),
+            "kind": ix.kind(path),
+        }
+        if ix.kind(path) in ("job", "proc"):
+            changed_members = {path}
+        else:
+            changed_members = changed
+    else:
+        assert store is not None
+        s = ix.stores[store]
+        target = {"ref": s["ref"], "name": s["name"], "kind": s["kind"]}
+        writers, readers = ix.writers.get(store, set()), ix.readers.get(store, set())
+        groups["writers_store"] = [_item(ix, "f:" + p) for p in writers]
+        groups["readers_store"] = [_item(ix, "f:" + p) for p in readers - writers]
+        changed = {p for p in writers | readers if ix.kind(p) == "program"}
+        changed_members = set()
+    callers = {p for p in ix.closure(changed, ix.callers) if ix.kind(p) == "program"}
+    programs = changed | callers
+    groups["callers"] = [_item(ix, "f:" + p) for p in callers]
+    groups["jobs"] = [
+        _item(ix, "f:" + p) for p in _run_by(ix, programs) - changed_members
+    ]
+    groups["transactions"] = [_item(ix, r) for r in _transactions(ix, programs)]
+    if path is not None and ix.kind(path) != "copybook":
+        # a copybook's own data is not known: its copiers write many files
+        touched = set().union(
+            *(ix.changes.get(p, set()) for p in changed | changed_members)
+        )
+        groups["changes"] = [_store_item(ix, s) for s in sorted(touched)]
+        moved = programs | changed_members
+        nxt = {r for s in touched for r in ix.readers.get(s, set())} - moved
+        groups["read_next"] = [_item(ix, "f:" + p) for p in nxt]
+    shaped = [_group(k, groups[k]) for k, _ in _GROUPS if groups.get(k)]
+    return {
+        "target": target,
+        "groups": shaped,
+        "total": sum(g["total"] for g in shaped),
+    }
