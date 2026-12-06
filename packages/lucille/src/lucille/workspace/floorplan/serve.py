@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -87,6 +88,8 @@ PORT_TRIES = 20
 STATE = Path(".cache") / "server.json"
 EXPORT_PARTS = ("flows", "notes", "recent", "health", "datasets")
 EXPORT_DEFAULT = ("flows", "notes")
+logger = logging.getLogger(__name__)
+
 #: Request bodies read, at most, per endpoint.
 _LIMITS = {
     "/api/ask": 20_000,
@@ -124,9 +127,13 @@ class MapServer:
         engine: str = "claude",
         db: Path | None = None,
         cache: bool = True,
+        given: dict[str, str | None] | None = None,
     ) -> None:
         self.repo, self.out = repo, out
         self.engine, self.model = engine, model
+        #: The command each engine was given on the command line
+        #: (``--claude`` / ``--copilot``): a switch keeps using it.
+        self.given: dict[str, str | None] = dict(given or {})
         #: The scan database answers are checked against.
         self.db = db or out / SCAN_DB
         #: Saved answers (None: every question is asked).
@@ -140,6 +147,14 @@ class MapServer:
             self.agent.prepare()
         self.token = secrets.token_hex(16)
         self.version = self.agent.version() if self.agent else None
+        #: Each engine's agent and version once made: a switch back reuses
+        #: them, so Copilot's wrapper is not rewritten under a running Ask.
+        self._agents: dict[str, tuple[Agent | None, str | None]] = {}
+        if self.agent:
+            self._agents[engine] = (self.agent, self.version)
+        #: Held around rendering and publishing the page, so a page rendered
+        #: before an engine switch is never published after it.
+        self.render_lock = threading.Lock()
         self.port = 0
         self.tabs: list[Callable[[str], bool]] = []
         #: Each running question's CLI, and whether its tab went away.
@@ -154,40 +169,73 @@ class MapServer:
         self.mtime = 0.0
         self.load()
 
-    def settings(self) -> dict[str, Any]:
-        """``window.FLOORPLAN_SERVER`` for the page."""
+    def _cli(self, name: str) -> list[str] | None:
+        """The command for engine *name*: the one given at startup, else
+        the one found here."""
+        return find_cli(name, self.given.get(name), self.repo)
+
+    def _active(self) -> tuple[str, Agent | None]:
+        """The engine and agent in use now: one Ask keeps them throughout,
+        whatever a switch does meanwhile."""
+        with self.lock:
+            return self.engine, self.agent
+
+    def settings(
+        self, active: tuple[str, Agent | None, str | None] | None = None
+    ) -> dict[str, Any]:
+        """``window.FLOORPLAN_SERVER`` for the page (*active*: the engine,
+        agent and version about to be switched to, else the current ones)."""
+        engine, agent, version = active or (self.engine, self.agent, self.version)
         return {
             "token": self.token,
-            "cli": bool(self.agent),
-            "engine": self.engine if self.agent else None,
-            "want": self.engine,
-            "engines": {
-                name: bool(find_cli(name, None, self.repo)) for name in ENGINES
-            },
-            "version": self.version,
+            "cli": bool(agent),
+            "engine": engine if agent else None,
+            "want": engine,
+            "engines": {name: bool(self._cli(name)) for name in ENGINES},
+            "version": version,
             "model": self.model,
             "change": False,
             "editor": None,
         }
 
-    def set_engine(self, engine: str) -> dict[str, Any]:
-        """Switch the active Ask engine (``claude`` or ``copilot``)."""
-        if engine not in ENGINES:
-            return {"ok": False, "error": f"Unknown engine: {engine}"}
-        cli = find_cli(engine, None, self.repo)
+    def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
+        """Engine *engine*'s agent and version, made (and prepared) once."""
+        if engine in self._agents:
+            return self._agents[engine]
+        cli = self._cli(engine)
         agent = (
             make_agent(engine, cli, self.repo, self.out, self.model, self.db)
             if cli
             else None
         )
-        if agent:
-            agent.prepare()
-        version = agent.version() if agent else None
-        with self.lock:
-            self.engine = engine
-            self.agent = agent
-            self.version = version
-        self.load()
+        if agent is None:
+            return None, None  # not kept: it may be installed later
+        agent.prepare()
+        made = (agent, agent.version())
+        self._agents[engine] = made
+        return made
+
+    def set_engine(self, engine: str) -> dict[str, Any]:
+        """Switch the active Ask engine (``claude`` or ``copilot``). The
+        page is rendered for the new engine first; the engine and the page
+        are published together, or neither when the map cannot be read."""
+        if engine not in ENGINES:
+            return {
+                "ok": False,
+                "code": "bad_engine",
+                "error": f"Unknown engine: {engine}",
+            }
+        with self.render_lock:
+            try:
+                agent, version = self._agent_for(engine)
+            except OSError as exc:
+                logger.warning("could not prepare %s", engine, exc_info=True)
+                return {"ok": False, "code": "cli_error", "error": str(exc)}
+            try:
+                self._publish((engine, agent, version))
+            except (QueryError, OSError) as exc:
+                logger.warning("map unreadable: %s stays", self.engine, exc_info=True)
+                return {"ok": False, "code": "map_unreadable", "error": str(exc)}
         return {
             "ok": True,
             "cli": bool(agent),
@@ -198,16 +246,25 @@ class MapServer:
 
     def load(self) -> None:
         """Read graph.json and render the served page."""
+        with self.render_lock:
+            self._publish(None)
+
+    def _publish(self, switch: tuple[str, Agent | None, str | None] | None) -> None:
+        """Render the page from graph.json, then publish it (and *switch*,
+        the engine, agent and version to change to) at once. Called with
+        :attr:`render_lock` held."""
         file = self.out / "graph.json"
         graph = load_graph(file)
         meta = dict(graph.get("meta") or {})
         meta.pop("exported", None)
-        meta["agent"] = self.engine
+        meta["agent"] = switch[0] if switch else self.engine
         graph_sha = hashlib.sha256(file.read_bytes()).hexdigest()
         ids = map_ids(graph)
-        page = render_page({**graph, "meta": meta}, self.settings())
+        page = render_page({**graph, "meta": meta}, self.settings(switch))
         mtime = file.stat().st_mtime
         with self.lock:
+            if switch:
+                self.engine, self.agent, self.version = switch
             self.graph = graph
             self.graph_sha = graph_sha
             self.ids = ids
@@ -370,8 +427,14 @@ class MapServer:
 
     # ---- asking ----
 
-    def _ask(self, body: dict[str, Any], scan: ScanFacts | None = None) -> Ask:
-        assert self.agent is not None
+    def _ask(
+        self,
+        body: dict[str, Any],
+        scan: ScanFacts | None = None,
+        agent: Agent | None = None,
+    ) -> Ask:
+        agent = agent or self._active()[1]
+        assert agent is not None
         flow = body.get("mode") == "flow"
         question = str(body.get("question") or "")[:4000]
         with self.lock:
@@ -383,10 +446,10 @@ class MapServer:
             except sqlite3.Error:
                 facts = ""
         if flow:
-            instructions = flow_instructions(graph, self.agent.query(), facts)
+            instructions = flow_instructions(graph, agent.query(), facts)
         else:
             instructions = ask_instructions(
-                graph, self.agent.query(), facts, str(body.get("audience") or "")
+                graph, agent.query(), facts, str(body.get("audience") or "")
             )
         raw_session = body.get("session") if not flow else None
         session = (
@@ -403,18 +466,23 @@ class MapServer:
 
     def ask_args(self, body: dict[str, Any]) -> list[str]:
         """The command line one question runs."""
-        assert self.agent is not None
+        agent = self._active()[1]
+        assert agent is not None
         scan = self.open_scan()
         try:
-            return self.agent.args(self._ask(body, scan))
+            return agent.args(self._ask(body, scan, agent))
         finally:
             if scan:
                 scan.close()
 
-    def cache_key(self, ask: Ask, mode: str) -> str | None:
-        """The saved-answer key of *ask*, or None when it is not saved (a
-        follow-up, or saving is off)."""
-        if self.cache is None or ask.session or self.agent is None:
+    def cache_key(
+        self, ask: Ask, mode: str, active: tuple[str, Agent | None] | None = None
+    ) -> str | None:
+        """The saved-answer key of *ask* for *active* (the engine and agent
+        asking; the current ones by default), or None when it is not saved
+        (a follow-up, or saving is off)."""
+        engine, agent = active or self._active()
+        if self.cache is None or ask.session or agent is None:
             return None
         with self.lock:
             graph_sha = self.graph_sha
@@ -424,9 +492,9 @@ class MapServer:
                 "mode": mode,
                 "instructions": ask.instructions,
                 "schema": ask.schema,
-                "engine": self.engine,
+                "engine": engine,
                 "model": self.model,
-                "turns": self.agent.max_turns,
+                "turns": agent.max_turns,
                 "map": graph_sha,
             }
         )
@@ -442,9 +510,12 @@ class MapServer:
         *gone* says whether the asking tab closed the request (Stop, or the
         tab closed): its CLI is stopped then, and only its. The answer's ids
         are fixed and its facts checked against the scan first; a question
-        asked before on the same map gets its saved answer."""
-        if not self.agent:
-            message = f"{TITLES.get(self.engine) or 'The CLI'} was not found."
+        asked before on the same map gets its saved answer. The engine in
+        use when the question arrives answers it, whatever a switch does
+        meanwhile."""
+        engine, agent = self._active()
+        if not agent:
+            message = f"{TITLES.get(engine) or 'The CLI'} was not found."
             send(
                 "failure",
                 {"code": "cli_missing", "message": message},
@@ -461,7 +532,7 @@ class MapServer:
             return
         scan = self.open_scan()
         try:
-            self._answer(body, scan, send, gone)
+            self._answer(body, scan, send, gone, (engine, agent))
         finally:
             if scan:
                 scan.close()
@@ -472,9 +543,11 @@ class MapServer:
         scan: ScanFacts | None,
         send: Callable[[str, dict[str, Any]], bool],
         gone: Callable[[], bool],
+        active: tuple[str, Agent],
     ) -> None:
-        ask = self._ask(body, scan)
-        key = self.cache_key(ask, str(body.get("mode") or "ask"))
+        agent = active[1]
+        ask = self._ask(body, scan, agent)
+        key = self.cache_key(ask, str(body.get("mode") or "ask"), active)
         fresh = bool(body.get("fresh"))
         hit = self.cache.get(key) if self.cache and key and not fresh else None
         if hit is not None:
@@ -497,7 +570,7 @@ class MapServer:
                 self._save(key, ask.question, data)
             return sent
 
-        self._run(ask, checked, gone)
+        self._run(agent, ask, checked, gone)
 
     def _save(self, key: str, question: str, answer: dict[str, Any]) -> None:
         """Keep *answer* for the next time *question* is asked: only a
@@ -530,14 +603,14 @@ class MapServer:
 
     def _run(
         self,
+        agent: Agent,
         ask: Ask,
         send: Callable[[str, dict[str, Any]], bool],
         gone: Callable[[], bool],
     ) -> None:
-        assert self.agent is not None
         try:
             child = subprocess.Popen(
-                self.agent.args(ask),
+                agent.args(ask),
                 cwd=self.repo,
                 env=cli_env(),
                 stdin=subprocess.PIPE,
@@ -557,7 +630,7 @@ class MapServer:
         )
         watcher.start()
         try:
-            self._follow(child, self.agent.stdin(ask), send)
+            self._follow(agent, child, agent.stdin(ask), send)
         finally:
             with self.lock:
                 self.running.pop(child.pid, None)
@@ -567,12 +640,12 @@ class MapServer:
 
     def _follow(
         self,
+        agent: Agent,
         child: subprocess.Popen[str],
         stdin: str,
         send: Callable[[str, dict[str, Any]], bool],
     ) -> None:
         assert child.stdin is not None and child.stdout is not None
-        assert self.agent is not None
         # read stderr as it comes: a full pipe would stall the CLI
         errors: list[str] = []
         drain = threading.Thread(
@@ -585,7 +658,7 @@ class MapServer:
             child.stdin.close()
         except OSError:
             pass
-        ended = _read(child.stdout, self.agent.reader(), send)
+        ended = _read(child.stdout, agent.reader(), send)
         if ended is None:
             return
         if ended.get("message"):
@@ -594,7 +667,7 @@ class MapServer:
         child.wait()
         drain.join(5)
         error = "".join(errors).strip()[-2000:]
-        message = error or f"{self.agent.id} exited with code {child.returncode}"
+        message = error or f"{agent.id} exited with code {child.returncode}"
         code = ended["code"] if ended["code"] != "cli_error" else fail_code(message)
         send("failure", {"code": code, "message": message})
 
@@ -933,7 +1006,10 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         result = self.server.map.set_engine(str(body.get("engine") or ""))
-        self._json(result, status=200 if result.get("ok") else 400)
+        status = 200 if result.get("ok") else 400
+        if result.get("code") in ("map_unreadable", "cli_error"):
+            status = 503
+        self._json(result, status=status)
 
 
 _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {

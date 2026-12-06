@@ -369,7 +369,14 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
     engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
     db = Path(args.db) if args.db else None
     state = serve.MapServer(
-        repo, out, cli, args.model, engine, db=db, cache=not args.no_cache
+        repo,
+        out,
+        cli,
+        args.model,
+        engine,
+        db=db,
+        cache=not args.no_cache,
+        given={"claude": args.claude, "copilot": args.copilot},
     )
     label = agents.LABELS[engine]
 

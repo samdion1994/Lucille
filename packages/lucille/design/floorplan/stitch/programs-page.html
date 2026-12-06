@@ -307,19 +307,19 @@
 <!-- Minimalist Language Filter Pills -->
 <section aria-label="Language filters" class="py-6 flex flex-wrap items-center gap-2">
 <button class="filter-pill px-3.5 py-1.5 rounded-full text-xs font-medium bg-primary text-on-primary transition-colors duration-150" data-filter="ALL">
-          All (78)
+          All (28)
         </button>
 <button class="filter-pill px-3.5 py-1.5 rounded-full text-xs font-medium bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-filter="COBOL">
-          COBOL (42)
+          COBOL (21)
         </button>
 <button class="filter-pill px-3.5 py-1.5 rounded-full text-xs font-medium bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-filter="COPYBOOK">
-          Copybooks (28)
+          Copybooks (5)
         </button>
 <button class="filter-pill px-3.5 py-1.5 rounded-full text-xs font-medium bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-filter="ASM">
-          ASM (4)
+          ASM (1)
         </button>
 <button class="filter-pill px-3.5 py-1.5 rounded-full text-xs font-medium bg-surface-container text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-filter="REXX">
-          REXX (4)
+          REXX (1)
         </button>
 </section>
 <!-- Programs List -->
@@ -412,6 +412,12 @@
     const nextBtn = document.getElementById("next-page");
     const searchInput = document.getElementById("program-search");
     const filterButtons = document.querySelectorAll(".filter-pill");
+    // each pill counts the records its filter returns
+    filterButtons.forEach((btn) => {
+      const f = btn.dataset.filter;
+      const n = f === "ALL" ? programs.length : programs.filter((p) => p.lang === f).length;
+      btn.textContent = `${btn.textContent.replace(/\s*\(\d+\)\s*$/, "").trim()} (${n})`;
+    });
     const sortHeaders = document.querySelectorAll(".sort-header");
 
     function parseLoc(locStr) {
