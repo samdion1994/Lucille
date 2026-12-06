@@ -221,6 +221,8 @@ class _Link:
     w: int = 0
     names: list[str] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)
+    #: A writer-to-reader link: *a* writes a dataset *b* reads.
+    handoff: bool = False
 
     def as_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {"a": self.a, "b": self.b, "k": self.k, "w": self.w}
@@ -228,6 +230,8 @@ class _Link:
             out["names"] = self.names
         if self.labels:
             out["labels"] = self.labels
+        if self.handoff:
+            out["handoff"] = True
         return out
 
 
@@ -237,11 +241,20 @@ class _Links:
     def __init__(self) -> None:
         self._by_key: dict[tuple[str, str, str], _Link] = {}
 
-    def add(self, a: str, b: str, k: str, name: str = "", label: str = "") -> None:
+    def add(
+        self,
+        a: str,
+        b: str,
+        k: str,
+        name: str = "",
+        label: str = "",
+        handoff: bool = False,
+    ) -> None:
         if a == b:
             return
         link = self._by_key.setdefault((a, b, k), _Link(a, b, k))
         link.w += 1
+        link.handoff = link.handoff or handoff
         if name and name not in link.names and len(link.names) < 40:
             link.names.append(name)
         if label and label not in link.labels and len(link.labels) < 40:
@@ -450,15 +463,17 @@ class _Builder:
             elif link.type in _READS:
                 readers[name].add(source.path)
         for name in sorted(writers.keys() & readers.keys()):
+            if len(writers[name]) * len(readers[name]) > MAX_DATASET_PAIRS:
+                continue  # counted before the pairs are made
             pairs = [
                 (w, r) for w in sorted(writers[name]) for r in sorted(readers[name])
             ]
-            if len(pairs) > MAX_DATASET_PAIRS:
-                continue
             for w, r in pairs:
                 if {w, r} <= jobs and (w, r, name) not in handoffs:
                     continue
-                self.links.add(f"f:{w}", f"f:{r}", "data", name=name, label=name)
+                self.links.add(
+                    f"f:{w}", f"f:{r}", "data", name=name, label=name, handoff=True
+                )
 
 
 @dataclass
