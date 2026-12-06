@@ -3144,7 +3144,8 @@ html.zl-side-collapsed .zl-map-arrow {
           label: d.label,
           both: !!d.both,
           users: (d.users || []).length,
-          summary: `${((d.readers?.online?.length || 0) + (d.writers?.online?.length || 0))} online · ${((d.readers?.batch?.length || 0) + (d.writers?.batch?.length || 0))} batch`,
+          // a member that both reads and writes counts once
+          summary: `${new Set([...(d.readers?.online || []), ...(d.writers?.online || [])]).size} online · ${new Set([...(d.readers?.batch || []), ...(d.writers?.batch || [])]).size} batch`,
         }))
       : datasets.map((d) => ({
           ref: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),

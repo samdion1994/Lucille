@@ -67,6 +67,16 @@ class ScanLink:
     source_kind: str = ""
 
 
+def access_type(link: ScanLink) -> str:
+    """The link's type, except that a DD a utility loads whatever its DISP
+    says (an IDCAMS ``REPRO OUTFILE(dd)`` into a ``DISP=SHR`` cluster, a
+    sort's ``SORTOUT``; the scan marks it ``written_by``) is a
+    ``creates_dataset``: a write, not the read its DISP alone suggests."""
+    if link.type == "depends_on_dataset" and link.detail.get("written_by"):
+        return "creates_dataset"
+    return link.type
+
+
 @dataclass(frozen=True)
 class FlowNode:
     """One node of an entry point's call tree (scan schema 3,
