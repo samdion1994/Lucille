@@ -574,8 +574,7 @@ class CicsTask:
             self._write("INTO", record, pad=False)
             self._numbers["LENGTH"] = len(record)
             if command.verb in ("READNEXT", "READPREV") and session.vsam_store:
-                target = session.file_to_dsname.get(name, name)
-                key = session.vsam_store.key_of(target, record.encode("latin-1"))
+                key = session.record_key(name, record.encode("latin-1"))
                 if key is not None:
                     self._out["RIDFLD"] = (key, False)
         return resp

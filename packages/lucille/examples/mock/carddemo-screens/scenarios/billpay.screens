@@ -1,19 +1,15 @@
 *> Bill payment: pays an account's balance, then finds nothing left to pay,
-*> and the payment is in the transaction list. Cards and accounts are made by
-*> hand (data/), since COBIL00C reads the cross reference by account through
-*> an alternate index path; customers and transactions come from lu testdata,
-*> whose transaction ids are 1 to 100, so the payment is number 101.
+*> and the payment is in the transaction list. Every file but the users comes
+*> from lu testdata (seed 1, 100 rows): COBIL00C reads the cross reference by
+*> account through the alternate index path CXACAIX, which the folder answers
+*> from the cross-reference file. The account is the first one generated with
+*> a balance to pay; transaction ids are 1 to 100, so the payment is 101.
 SCREENS "Bill payment"
 PROGRAMS "carddemo/app/cbl"
 COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
 MAPS "carddemo/app/bms"
 RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
 FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
-FILE CARDDAT FROM "data/carddata.dat" RECORD 150 KEY 1 16
-FILE CARDAIX FROM "data/carddata.dat" RECORD 150 KEY 17 11
-FILE CCXREF FROM "data/cardxref.dat" RECORD 50 KEY 1 16
-FILE CXACAIX FROM "data/cardxref.dat" RECORD 50 KEY 26 11
-FILE ACCTDAT FROM "data/acctdata.dat" RECORD 300 KEY 1 11
 TESTDATA "testdata"
 START CC00
 
@@ -38,13 +34,13 @@ TURN "an account that does not exist"
     EXPECT SCREEN TO CONTAIN "Account ID NOT found..."
 
 TURN "the account shows its balance"
-    TYPE "00000000001" INTO ACTIDIN
+    TYPE "00000002058" INTO ACTIDIN
     PRESS ENTER
-    EXPECT SCREEN TO CONTAIN "+0000000125.00"
+    EXPECT SCREEN TO CONTAIN "+0000213725.00"
     EXPECT SCREEN TO CONTAIN "Confirm to make a bill payment..."
 
 TURN "Y pays it"
-    TYPE "00000000001" INTO ACTIDIN
+    TYPE "00000002058" INTO ACTIDIN
     TYPE "Y" INTO CONFIRM
     PRESS ENTER
     EXPECT SCREEN TO CONTAIN "Payment successful."
@@ -52,7 +48,7 @@ TURN "Y pays it"
     EXPECT NO ABEND
 
 TURN "nothing is left to pay"
-    TYPE "00000000001" INTO ACTIDIN
+    TYPE "00000002058" INTO ACTIDIN
     PRESS ENTER
     EXPECT SCREEN TO CONTAIN "You have nothing to pay..."
 
@@ -68,4 +64,4 @@ TURN "option 6 lists transactions"
 TURN "the payment is in the transaction list, dated today"
     TYPE "0000000000000101" INTO TRNIDIN
     PRESS ENTER
-    EXPECT SCREEN TO CONTAIN "0000000000000101   01/15/26   BILL PAYMENT - ONLINE        +00000125.00"
+    EXPECT SCREEN TO CONTAIN "0000000000000101   01/15/26   BILL PAYMENT - ONLINE        +00213725.00"

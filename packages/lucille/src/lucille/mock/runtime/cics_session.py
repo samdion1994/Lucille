@@ -312,6 +312,13 @@ class CicsSession:
         # CSD registries
         self.transid_to_program: dict[str, str] = {}
         self.file_to_dsname: dict[str, str] = {}
+        #: CICS file -> the alternate key it reads its dataset by (a file
+        #: over an alternate index path); a file not here reads by the
+        #: primary key.
+        self.file_key_names: dict[str, str] = {}
+        #: Store file -> the file of a TESTDATA folder its records came
+        #: from (`lu mock screens --save-data` writes them back there).
+        self.data_sources: dict[str, Path] = {}
         # BMS registry: (mapset, map_name) -> BmsMap
         self.bms_maps: dict[tuple[str, str], BmsMap] = {}
 
@@ -824,6 +831,8 @@ class CicsSession:
             return RESP_FILENOTFOUND, {"ERROR": "no VsamStore attached to CicsSession"}
         cics_file = args.get("FILE", "").upper()
         target = self.file_to_dsname.get(cics_file, cics_file)
+        if cics_file in self.file_key_names and not args.get("KEY_NAME"):
+            args = {**args, "KEY_NAME": self.file_key_names[cics_file]}
         try:
             res = self._run_vsam_for_cics(cmd, target, args)
         except KeyError:
@@ -870,6 +879,23 @@ class CicsSession:
         if cmd == "READPREV":
             return store.read_previous(target)
         return _INVALID_REQUEST
+
+    def record_key(self, cics_file: str, record: bytes) -> bytes | None:
+        """The key of `record` as CICS file `cics_file` reads it: the
+        alternate key of a file over a path, else the primary key."""
+        store = self.vsam_store
+        if store is None:
+            return None
+        name = cics_file.upper()
+        target = self.file_to_dsname.get(name, name)
+        key_name = self.file_key_names.get(name)
+        if key_name is None:
+            return store.key_of(target, record)
+        try:
+            spec = store._spec(target).key_spec(key_name)
+        except KeyError:
+            return None
+        return None if spec is None else spec.extract(record)
 
     def _start_browse(
         self, target: str, key: bytes, key_name: str | None, args: dict[str, str]

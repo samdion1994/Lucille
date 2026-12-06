@@ -206,7 +206,8 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 10: COBOL CICS file rows list their ``INTO`` / ``FROM`` and ``RIDFLD``
 #: items (``records``, ``keys``); an IDCAMS ``DEFINE AIX`` / ``PATH`` row
 #: carries ``relate`` (``DEFINE PATH`` gets a ``names_dataset`` row).
-EXTRACT_VERSION = 10
+#: 11: a ``DEFINE AIX`` row carries its ``keys`` and ``unique``.
+EXTRACT_VERSION = 11
 
 
 def _members_tag() -> str:

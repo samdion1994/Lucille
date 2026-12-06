@@ -348,14 +348,18 @@ machine. The README then says so and has no upload section. Every run also
 writes `testdata.json` (`cli.MANIFEST`, `cli.manifest(rep)`): `version` 1,
 `encoding`, `code_page`, `rows`, `seed` and per file `file`, `dataset`,
 `records`, `record_length`, `key` (`[offset, length]` or null), `record`,
-`program`, with no path of the machine; `code_page` is `IBM-037` for EBCDIC
+`program`, with no path of the machine, and `paths` (2026-12-06, `cli._paths`:
+each alternate index path over a dataset the folder holds, `dataset`, `base`,
+`key` `[offset, length]`, `unique`); `code_page` is `IBM-037` for EBCDIC
 and null for ASCII. `write` removes the old manifest first and writes the new
 one last, so a run that stops leaves none. `lu mock screens` reads it for a
 scenario's `TESTDATA` line (`lucille/mock/engine/screen_testdata.py`); the
 file is the only link between the two packages. Tests:
 `test_ascii_files_are_what_gnucobol_reads`,
 `test_the_manifest_of_an_upload_folder_says_ebcdic`,
-`test_a_run_that_stops_leaves_no_manifest`.
+`test_a_run_that_stops_leaves_no_manifest`,
+`test_the_manifest_lists_each_path_over_a_file_it_holds`; `test_match.py`
+covers `kept` columns.
 
 | Module | Role |
 |---|---|

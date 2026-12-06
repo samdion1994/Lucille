@@ -49,3 +49,24 @@ def test_the_abbreviated_operands_are_read() -> None:
 def test_a_step_with_no_control_cards_has_none() -> None:
     (step,) = api.parse_jcl("//J JOB 1\n//S1 EXEC PGM=IDCAMS\n").steps
     assert api.idcams_relations(step) == []
+
+
+def test_each_aix_names_its_alternate_key() -> None:
+    job = (
+        "//J  JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSIN DD *\n"
+        "  DEFINE AIX (NAME(APP.A.AIX) RELATE(APP.A) KEYS(11 25) UNIQUEKEY)\n"
+        "  DEF AIX (NAME('APP.B.AIX') REL(APP.B) KEYS(8,0) NUNQK)\n"
+        "  DEF AIX (NAME(APP.C.AIX) REL(APP.C))\n"
+        "  DEF PATH (NAME(APP.A.PATH) PENT(APP.A.AIX))\n/*\n"
+    )
+    (step,) = api.parse_jcl(job).steps
+    assert api.idcams_aix_keys(step) == [
+        ("APP.A.AIX", 11, 25, True),
+        ("APP.B.AIX", 8, 0, False),
+        ("APP.C.AIX", 64, 0, False),
+    ]
+
+
+def test_a_step_with_no_aix_has_no_alternate_keys() -> None:
+    (step,) = api.parse_jcl("//J JOB 1\n//S1 EXEC PGM=IDCAMS\n").steps
+    assert api.idcams_aix_keys(step) == []

@@ -640,7 +640,13 @@ and found by key, a FILE line keeps its own data, and each thing that makes
 the folder a problem (EBCDIC, another version, no key, a file outside the
 folder, bytes that are not whole records, two records with one key,
 `--signs mainframe`, nothing served), and a FILE line keeping its dataset
-for a second CICS file over the same DSNAME. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+for a second CICS file over the same DSNAME. Paths (2026-12-06): a path is
+read from its base by the alternate key (`record_key` too), a path over a
+file the folder lacks is not served, a key past the record is a problem, a
+malformed `paths` entry is left out; `save_files` writes what a WRITE left
+and updates the count, leaves the folder alone, refuses the folder itself and
+a foreign folder; `--save-data` with no TESTDATA line and the command's
+`_save_data` report lines. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values

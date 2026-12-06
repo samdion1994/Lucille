@@ -179,28 +179,35 @@ def _rebuild(
     rng: random.Random,
     bound: Collection[tuple[str, int]] = (),
     settled: set[tuple[str, int]] | None = None,
+    kept: Collection[tuple[str, int]] = (),
 ) -> bool:
     """Give *target* a record for every combination of what the *cover*
     files hold in its key parts (module doc); False when it was left as it
-    was."""
+    was. A feed with a column in *kept* (the key of an alternate index
+    path, whose values `link` made distinct) keeps every value it has; the
+    other feeds share what the budget leaves."""
     table = tables[target]
     base = [list(row) for row in table.data.rows]
     if not base:
         return False
     budget = PRODUCT_ROWS * max(rows, 1)
-    limit = max(2, int(budget ** (1 / len(cover))))
+    whole = [f for f in cover if any((f.source, c) in kept for c in f.columns)]
+    others = [f for f in cover if f not in whole]
+    fixed = math.prod(len(_tuples(tables[f.source], f.columns)) for f in whole)
+    share = budget / max(fixed, 1)
+    limit = max(2, int(share ** (1 / len(others)))) if others else 0
     drawn = settled or set()
     if not all(
-        _can_cut(tables[feed.source], feed, limit, bound, drawn) for feed in cover
+        _can_cut(tables[feed.source], feed, limit, bound, drawn) for feed in others
     ):
         return False
     # With many feeds the floor of two values each is itself too many.
     sizes = [
-        min(limit, len(_tuples(tables[feed.source], feed.columns))) for feed in cover
+        min(limit, len(_tuples(tables[feed.source], feed.columns))) for feed in others
     ]
-    if math.prod(sizes) > budget:
+    if fixed * math.prod(sizes) > budget:
         return False
-    for feed in cover:
+    for feed in others:
         if len(_tuples(tables[feed.source], feed.columns)) > limit:
             _cut(tables[feed.source], feed, limit, rng)
             if settled is not None:
@@ -288,10 +295,12 @@ def match_keys(
     rows: int,
     seed: int,
     result: Result,
+    kept: Collection[tuple[str, int]] = (),
 ) -> None:
     """Make the keys of several fields agree as a whole (module doc).
     *pairs* are the links ``build.link`` applied, as ``(dataset, field)``
-    nodes; *rows* is the number of records asked for."""
+    nodes; *rows* is the number of records asked for; *kept* the columns
+    whose values are not cut (the keys of alternate index paths)."""
     rng = random.Random(seed)
     feeds = _feeds(tables, pairs)
     rebuilt: set[str] = set()
@@ -312,7 +321,7 @@ def match_keys(
         bound = {(source, column) for source, column, to in pairs_of if to != target}
         if len(cover) == 1:
             _copy(tables, target, cover[0], rng, settled)
-        elif _rebuild(tables, target, cover, rows, rng, bound, settled):
+        elif _rebuild(tables, target, cover, rows, rng, bound, settled, kept):
             rebuilt.add(target)
         else:
             if tables[target].data.rows:

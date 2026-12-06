@@ -1116,7 +1116,10 @@ is not LOW-VALUES, RECEIVE MAP fills the `...I` fields and their `...L`
 halfwords (`_map_area`). Emulated: SEND MAP / TEXT, RECEIVE MAP, RETURN, XCTL,
 ABEND, SYNCPOINT, ASSIGN, ASKTIME, FORMATTIME, PUT / GET / DELETE
 CONTAINER, the file commands (through the session's `VsamStore`; READNEXT /
-READPREV also return the record's key in RIDFLD, `VsamStore.key_of`), WRITEQ /
+READPREV also return the record's key in RIDFLD, `CicsSession.record_key`:
+the alternate key for a file in `file_key_names`, a path from a TESTDATA
+folder, whose file commands get that `KEY_NAME` in `_file_op`; else
+`VsamStore.key_of`), WRITEQ /
 READQ / DELETEQ TS and TD, INQUIRE PROGRAM; HANDLE, IGNORE, PUSH and POP are
 accepted and change nothing. `CicsJournal` keeps every command with its RESP
 and the problems: a command not emulated (answered INVREQ; LINK is one, since

@@ -107,6 +107,10 @@ def _cmd_screens(args: argparse.Namespace) -> int:
     session, problems = prepare_session(
         script, base, mainframe_signs=args.signs == "mainframe", data=data
     )
+    if args.save_data and script.testdata is None:
+        problems.append(
+            "--save-data writes a TESTDATA folder: the file has no TESTDATA line"
+        )
     if problems:
         return _emit(args, ScreensResult(script, problems=problems).to_dict())
 
@@ -131,7 +135,28 @@ def _cmd_screens(args: argparse.Namespace) -> int:
         result = run_screens(
             script, base, builder, timeout=args.timeout, session=session, data=data
         )
+    if args.save_data:
+        _save_data(args, script, base, session, result)
     return _emit(args, result.to_dict())
+
+
+def _save_data(
+    args: argparse.Namespace, script: Any, base: Path, session: Any, result: Any
+) -> None:
+    """`--save-data DIR`: the TESTDATA folder as the scenario left it."""
+    from lucille.mock.engine.screen_testdata import save_files
+
+    assert script.testdata is not None
+    saved = save_files(
+        base / script.testdata[0],
+        Path(args.save_data),
+        session.vsam_store,
+        session.data_sources,
+    )
+    if isinstance(saved, str):
+        result.problems.append(saved)
+    else:
+        result.data.extend(saved)
 
 
 def register_screens(
@@ -181,6 +206,14 @@ def register_screens(
             "How signed zoned-decimal data in the FILE records is encoded: "
             "native (GnuCOBOL's ASCII form, the default) or mainframe (EBCDIC "
             "overpunch letters)"
+        ),
+    )
+    p.add_argument(
+        "--save-data",
+        metavar="DIR",
+        help=(
+            "After the run, write the TESTDATA folder to DIR with the files the "
+            "scenario served as it left them (what WRITE, REWRITE and DELETE did)"
         ),
     )
     p.add_argument(

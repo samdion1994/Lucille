@@ -352,3 +352,32 @@ def test_a_later_match_keeps_what_an_earlier_one_drew() -> None:
     assert _tuples(tran, [2, 3]) <= _tuples(area, [0, 1])
     assert _tuples(tran, [1, 2]) <= _tuples(catg, [0, 1])
     assert result.notes == []
+
+
+def test_a_kept_column_keeps_every_value_and_the_other_feeds_share_the_rest() -> None:
+    """ACCT's group is the key of an alternate index path: it keeps its 50
+    values, and BAL is cut to what the budget leaves (100 / 50 = 2)."""
+    group = _table("GROUP", [3, 4, 1], (0, 7), [["G00", "0000", "x"]])
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i:02d}"] for i in range(50)]
+    )
+    bal = _table("BAL", [6, 4], None, [[f"{i:06d}", f"{i:04d}"] for i in range(50)])
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal}
+    pairs = [(("ACCT", 1), ("GROUP", 0)), (("BAL", 1), ("GROUP", 1))]
+    match_keys(tables, pairs, 10, 1, Result(), kept={("ACCT", 1)})
+    assert len(_tuples(acct, [1])) == 50
+    assert len(_tuples(bal, [1])) == 2
+    assert len(group.data.rows) == PRODUCT_ROWS * 10
+
+
+def test_kept_columns_too_many_for_the_budget_leave_the_key_as_it_was() -> None:
+    group = _table("GROUP", [3, 4, 1], (0, 7), [["G00", "0000", "x"]])
+    acct = _table(
+        "ACCT", [6, 3], (0, 6), [[f"{i:06d}", f"G{i:02d}"] for i in range(50)]
+    )
+    bal = _table("BAL", [6, 4], None, [[f"{i:06d}", f"{i:04d}"] for i in range(50)])
+    tables = {"GROUP": group, "ACCT": acct, "BAL": bal}
+    pairs = [(("ACCT", 1), ("GROUP", 0)), (("BAL", 1), ("GROUP", 1))]
+    match_keys(tables, pairs, 10, 1, Result(), kept={("ACCT", 1), ("BAL", 1)})
+    assert group.data.rows == [["G00", "0000", "x"]]
+    assert len(_tuples(acct, [1])) == 50 and len(_tuples(bal, [1])) == 50

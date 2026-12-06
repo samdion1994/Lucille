@@ -103,6 +103,20 @@ class Plan:
     #: ``(dataset, why)`` for a dataset programs read that has no layout.
     skipped: list[tuple[str, str]] = field(default_factory=list)
     root: Path = field(default_factory=Path)
+    #: The alternate index paths over a dataset (``alternate_paths``).
+    paths: list[AlternatePath] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class AlternatePath:
+    """An alternate index path: reading *dataset* reads *base* by the
+    alternate key at *offset* for *length* bytes (IDCAMS ``KEYS``)."""
+
+    dataset: str
+    base: str
+    offset: int
+    length: int
+    unique: bool
 
 
 @dataclass(frozen=True)
@@ -926,4 +940,30 @@ def load(con: sqlite3.Connection, root: Path | None = None) -> Plan:
     _links(programs, plan)
     _digits(programs, plan)
     _loads(con, plan)
+    plan.paths = alternate_paths(con)
     return plan
+
+
+def alternate_paths(con: sqlite3.Connection) -> list[AlternatePath]:
+    """Each path the scan saw defined over an alternate index whose
+    ``DEFINE AIX`` gives its keys (``names_dataset`` rows: the PATH's
+    ``relate`` is the AIX, the AIX's is the base cluster), by path name."""
+    relations = _relations(con)
+    keys: dict[str, tuple[int, int, bool]] = {}
+    for name, raw in _rows(
+        con,
+        "SELECT target_name, detail_json FROM connections WHERE type = "
+        "'names_dataset' AND detail_json LIKE '%\"keys\"%' ORDER BY id",
+    ):
+        detail = _detail(raw)
+        entry, pair = dataset_name(str(name or "")), detail.get("keys")
+        if entry and isinstance(pair, list) and len(pair) == 2:
+            length, offset = (int(value) for value in pair)
+            keys.setdefault(entry, (offset, length, bool(detail.get("unique"))))
+    found = []
+    for path, aix in sorted(relations.items()):
+        base = relations.get(aix)
+        if aix in keys and base and path not in keys:
+            offset, length, unique = keys[aix]
+            found.append(AlternatePath(path, base, offset, length, unique))
+    return found

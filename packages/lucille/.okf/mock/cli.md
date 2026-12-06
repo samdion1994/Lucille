@@ -2988,6 +2988,15 @@ line per CICS file the folder answered; `run_screens(..., data=)` puts them
 in `ScreensResult.data` (`"data"` in the JSON, `  data  ...` lines before
 `problems:` in the text report).
 
+`--save-data DIR` (2026-12-06): with no TESTDATA line it is a problem before
+anything is built; after `run_screens`, `_save_data` calls
+`screen_testdata.save_files(base / TESTDATA, DIR, session.vsam_store,
+session.data_sources)` and appends its `saved FILE: N records` lines to
+`result.data`, or its refusal to `result.problems` (the scenario then
+fails). CardDemo: eight scenarios, 73 turns, 115 checks, 17 of 17 online
+programs (`accounts.screens` and `tranadd.screens` added; `billpay.screens`
+now TESTDATA only, its `data/` folder removed).
+
 ## `lu mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
 
 An MCP server on stdin/stdout, so agents outside Claude Code (Cursor, GitHub

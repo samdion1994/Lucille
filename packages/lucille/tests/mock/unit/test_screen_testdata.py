@@ -11,7 +11,7 @@ from lucille.mock.cli.commands.screens import _text_report
 from lucille.mock.cli.main import main
 from lucille.mock.dsl.screen_script import ScreenScriptError, parse_screens
 from lucille.mock.engine.screen_chain import build_session
-from lucille.mock.engine.screen_testdata import MANIFEST, served_files
+from lucille.mock.engine.screen_testdata import MANIFEST, save_files, served_files
 
 CSD = """\
 DEFINE TRANSACTION(ACCT) GROUP(APP) PROGRAM(ACCTPGM)
@@ -215,3 +215,145 @@ def test_the_folders_names_reach_the_report_as_one_plain_line(tmp_path: Path) ->
     assert problems == [
         "line 3: TESTDATA 'data': ACCTS: no file GONE?[2J in the folder"
     ]
+
+
+# -- alternate index paths --------------------------------------------------
+
+PATH_CSD = CSD + ("DEFINE FILE(ACCTAIX) GROUP(APP)\n       DSNAME(APP.ACCT.PATH)\n")
+
+
+def _path_folder(tmp_path: Path, unique: bool = False) -> Path:
+    base = _folder(
+        tmp_path,
+        paths=[
+            {
+                "dataset": "APP.ACCT.PATH",
+                "base": "APP.ACCT.KSDS",
+                "key": [6, 1],
+                "unique": unique,
+            }
+        ],
+    )
+    (base / "app.csd").write_text(PATH_CSD)
+    return base
+
+
+def test_a_path_is_served_from_its_base_by_the_alternate_key(tmp_path: Path) -> None:
+    base = _path_folder(tmp_path, unique=True)
+    data: list[str] = []
+    session, problems = build_session(parse_screens(SCENARIO), base, data=data)
+    assert problems == []
+    assert (
+        "ACCTAIX: 2 records of APP.ACCT.KSDS by the unique alternate key at 7 "
+        "for 1 (path APP.ACCT.PATH) from APP.ACCT.PS (lu testdata)"
+    ) in data
+    # Both CICS files read one store file: a change through one shows in the other.
+    assert session.file_to_dsname["ACCTAIX"] == session.file_to_dsname["ACCTS"]
+    resp, out = session.execute_command("READ", {"FILE": "ACCTAIX", "RIDFLD": "C"})
+    assert resp == 0 and out["INTO"].encode("latin-1") == ACCOUNTS[17:]
+    assert session.record_key("ACCTAIX", ACCOUNTS[17:]) == b"C"
+    assert session.record_key("ACCTS", ACCOUNTS[17:]) == b"000002"
+
+
+def test_a_path_over_a_file_the_folder_lacks_is_not_served(tmp_path: Path) -> None:
+    base = _folder(
+        tmp_path,
+        paths=[{"dataset": "APP.ACCT.PATH", "base": "APP.OTHER", "key": [6, 1]}],
+    )
+    (base / "app.csd").write_text(PATH_CSD)
+    data: list[str] = []
+    _, problems = build_session(parse_screens(SCENARIO), base, data=data)
+    assert problems == [] and len(data) == 1
+
+
+def test_an_alternate_key_past_the_record_is_a_problem(tmp_path: Path) -> None:
+    base = _folder(
+        tmp_path,
+        paths=[{"dataset": "APP.ACCT.PATH", "base": "APP.ACCT.KSDS", "key": [10, 9]}],
+    )
+    (base / "app.csd").write_text(PATH_CSD)
+    problems = _problems(base)
+    assert len(problems) == 1 and "does not fit a record" in problems[0]
+
+
+def test_a_malformed_path_entry_is_left_out(tmp_path: Path) -> None:
+    base = _folder(
+        tmp_path,
+        paths=[
+            {"dataset": "APP.ACCT.PATH", "base": "APP.ACCT.KSDS", "key": [6, 0]},
+            "not an entry",
+        ],
+    )
+    (base / "app.csd").write_text(PATH_CSD)
+    data: list[str] = []
+    build_session(parse_screens(SCENARIO), base, data=data)
+    assert len(data) == 1
+
+
+# -- --save-data ------------------------------------------------------------
+
+
+def _changed_session(tmp_path: Path) -> object:
+    base = _folder(tmp_path)
+    (base / "data" / "README.md").write_text("notes\n")
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    resp, _ = session.execute_command(
+        "WRITE", {"FILE": "ACCTS", "FROM": "000003N..........", "RIDFLD": "000003"}
+    )
+    assert resp == 0
+    return session
+
+
+def test_save_data_writes_the_records_the_scenario_left(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    out = tmp_path / "saved"
+    lines = save_files(tmp_path / "data", out, session.vsam_store, session.data_sources)
+    assert lines == ["saved APP.ACCT.PS: 3 records"]
+    assert (out / "APP.ACCT.PS").read_bytes() == ACCOUNTS + b"000003N.........."
+    assert (out / "README.md").read_text() == "notes\n"
+    manifest = json.loads((out / MANIFEST).read_text())
+    assert manifest["files"][0]["records"] == 3
+    # The folder it read is left as it was.
+    assert (tmp_path / "data" / "APP.ACCT.PS").read_bytes() == ACCOUNTS
+    # A folder it wrote can be written again.
+    assert save_files(tmp_path / "data", out, session.vsam_store, session.data_sources)
+
+
+def test_save_data_refuses_the_folder_itself_and_a_foreign_one(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    same = save_files(tmp_path / "data", tmp_path / "data", store, sources)
+    assert isinstance(same, str) and "that is the TESTDATA folder" in same
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "mine.txt").write_text("keep")
+    foreign = save_files(tmp_path / "data", other, store, sources)
+    assert isinstance(foreign, str) and "did not write" in foreign
+    assert sorted(p.name for p in other.iterdir()) == ["mine.txt"]
+
+
+def test_save_data_needs_a_testdata_line(tmp_path: Path) -> None:
+    base = _folder(tmp_path)
+    text = SCENARIO.replace('TESTDATA "data"\n', "")
+    script = base / "s.screens"
+    script.write_text(text)
+    code = main(["screens", str(script), "--save-data", str(base / "out")])
+    assert code != 0
+    assert not (base / "out").exists()
+
+
+def test_the_command_adds_what_it_saved_to_the_report(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from lucille.mock.cli.commands.screens import _save_data
+
+    session = _changed_session(tmp_path)
+    script = parse_screens(SCENARIO)
+    result = SimpleNamespace(problems=[], data=["served"])
+    args = SimpleNamespace(save_data=str(tmp_path / "saved"))
+    _save_data(args, script, tmp_path, session, result)
+    assert result.data == ["served", "saved APP.ACCT.PS: 3 records"]
+    args = SimpleNamespace(save_data=str(tmp_path / "data"))
+    _save_data(args, script, tmp_path, session, result)
+    assert len(result.problems) == 1 and "TESTDATA folder" in result.problems[0]

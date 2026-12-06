@@ -4,7 +4,7 @@
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
 
-A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs six scenarios over AWS CardDemo (54 turns, 92 checks, 14 of its 17 online programs, about 15 seconds).
+A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs eight scenarios over AWS CardDemo (73 turns, 115 checks, all 17 of its online programs, about 30 seconds).
 
 ## `lu mock screens`
 
@@ -112,6 +112,7 @@ Each `TURN "<name>"` is one press of a key.
 | `--show-screens` | off | Print the screen at the end of every turn. |
 | `--signs native\|mainframe` | `native` | `mainframe` when the `FILE` records are z/OS data transcoded to ASCII, with signs such as `{` and `A` to `R` in the last digit. |
 | `--timeout S` | 30 | Seconds one program may run. |
+| `--save-data DIR` | off | After the run, write the `TESTDATA` folder to `DIR` with the files the scenario changed as it left them. See [keeping what the scenario wrote](#keeping-what-the-scenario-wrote). |
 | `--keep-sandbox` | off | Keep the folder with the instrumented sources and binaries. |
 | `--format json` / `--json` | text | The result as JSON: each turn, its checks, the programs that ran and the screen. |
 
@@ -155,6 +156,16 @@ The folder's `testdata.json` names each file's dataset, record length and key. T
   data  TRANSACT: 100 records of AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS from AWS.M2.CARDDEMO.DALYTRAN.PS.INIT (lu testdata)
 ```
 
-On CardDemo the folder answers five of the eight CICS files (accounts, cards, customers, the card cross-reference and transactions). The other three need a `FILE` line: the user file, which no batch program reads, and the two alternate index paths, whose key is not the file's own.
+A CICS file whose DSNAME is an alternate index path is answered from its base cluster's file and read by the alternate key. `lu testdata` finds the path, the index it is over, the base cluster and the key in the IDCAMS `DEFINE PATH` and `DEFINE AIX` commands of the checkout's JCL (`KEYS(length offset)`, and `UNIQUEKEY` or `NONUNIQUEKEY`), and lists them under `paths` in `testdata.json`. Both CICS files read one copy of the records, so a record written through one is read through the other. In a file that has an alternate index, `lu testdata` gives each record a different alternate key while it has enough values: a `READ` through a non-unique path that finds two records answers `DUPKEY`, which a program that reads one record takes as an error.
+
+```text
+  data  CXACAIX: 100 records of AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS by the non-unique alternate key at 26 for 11 (path AWS.M2.CARDDEMO.CARDXREF.VSAM.AIX.PATH) from AWS.M2.CARDDEMO.CARDXREF.PS (lu testdata)
+```
+
+On CardDemo the folder answers seven of the eight CICS files (accounts, cards and the card path, customers, the card cross-reference and its path, and transactions). The user file needs a `FILE` line: no batch program reads it, so `lu testdata` has no layout for it.
+
+### Keeping what the scenario wrote
+
+`--save-data DIR` writes a copy of the `TESTDATA` folder to `DIR` after the run, with each file the scenario was served as the scenario left it: every record in key order, with what `WRITE`, `REWRITE` and `DELETE` did, and its record count updated in `testdata.json`. The other files are copied as they are, so a batch test, or the next scenario, reads `DIR` as it read the folder. The report adds a line per file (`saved AWS.M2.CARDDEMO.CUSTDATA.PS: 100 records`). It refuses the `TESTDATA` folder itself (the next run would start from this one's data) and a folder holding files that `lu testdata` did not write, and it needs a `TESTDATA` line. A file a `FILE` line names is not written back.
 
 The scenario does not run, and says why, when the folder has no `testdata.json`, was written for z/OS (EBCDIC, the default of `lu testdata`), is used with `--signs mainframe` (its signed fields are GnuCOBOL's), holds a file with no key for a CICS file, or answers no CICS file at all. A file with no CSD entry can still be named on a `FILE` line with `FIXED`, pointing into the folder.
