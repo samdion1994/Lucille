@@ -2957,9 +2957,10 @@ Report: text (`_text_report`: a PASS / FAIL / SKIP line per turn, each check
 with its line, the screen of a failed turn, or of every turn with
 `--show-screens`, then `problems:` and a count) or `--format json`
 (`ScreensResult.to_dict`). Exit 0 passed, 1 failed or could not run, 2 bad
-file. Known limits (2026-12-05, CardDemo: 13 of 18 online programs build):
-LINK is not emulated; HANDLE labels are never taken (an ABEND under a HANDLE
-ABEND is a problem).
+file. Known limits (2026-12-06, CardDemo: 17 of 17 online programs run):
+HANDLE labels are never taken (an ABEND under a HANDLE ABEND is a problem);
+LINK and backout are emulated (runtime.md), XCTL at a linked level with a
+COMMAREA is a problem.
 
 Static CALLs (2026-12-06): `ProgramBuilder._check` re-runs the check until
 no refused CALL can be linked: `_unmocked_calls` reads the names from the

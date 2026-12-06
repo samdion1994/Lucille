@@ -1,0 +1,124 @@
+"""What a CICS backout puts back: the recoverable resources of a session.
+
+CICS backs out a unit of work when its task abends or issues ``SYNCPOINT
+ROLLBACK``, and commits it at ``SYNCPOINT`` or when the task ends. Only a
+recoverable resource is put back, which the CSD decides: a file with
+``RECOVERY(BACKOUTONLY)`` or ``RECOVERY(ALL)`` (CICS's default is
+``NONE``), a temporary storage queue whose name a ``TSMODEL`` with
+``RECOVERY(YES)`` covers, and a transient data queue with
+``RECOVSTATUS(LOGICAL)``. A change to anything else stays, as it does under
+CICS. A container is never recoverable.
+
+`UnitOfWork` keeps a copy of each recoverable resource as it was before the
+unit of work first changed it, and puts the copies back on `backout`.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+#: The CSD values that make a file recoverable.
+_RECOVERABLE_FILE = frozenset({"BACKOUTONLY", "ALL"})
+
+
+@dataclass
+class Recoverable:
+    """Which resources the CSD makes recoverable."""
+
+    #: CICS file names (upper case).
+    files: set[str] = field(default_factory=set)
+    #: TSMODEL prefixes with RECOVERY(YES); `+` in a prefix matches any
+    #: character, as CICS's own matching does.
+    ts_prefixes: list[str] = field(default_factory=list)
+    #: Transient data queue names.
+    td_queues: set[str] = field(default_factory=set)
+
+    def read_csd(self, resources: Iterable[Any]) -> None:
+        """Take the recovery attributes of parsed CSD resources (each with
+        `type`, `name` and `attributes`)."""
+        for res in resources:
+            kind = str(getattr(res, "type", "") or "").upper()
+            name = str(getattr(res, "name", "") or "").upper()
+            attributes = {
+                str(key).upper(): str(value or "").upper()
+                for key, value in (getattr(res, "attributes", {}) or {}).items()
+            }
+            if kind == "FILE" and attributes.get("RECOVERY") in _RECOVERABLE_FILE:
+                self.files.add(name)
+            elif kind == "TSMODEL" and attributes.get("RECOVERY") == "YES":
+                self.ts_prefixes.append(attributes.get("PREFIX") or name)
+            elif kind == "TDQUEUE" and attributes.get("RECOVSTATUS") == "LOGICAL":
+                self.td_queues.add(name)
+
+    def ts_queue(self, queue: str) -> bool:
+        return any(_prefix_matches(prefix, queue) for prefix in self.ts_prefixes)
+
+
+def _prefix_matches(prefix: str, queue: str) -> bool:
+    prefix = prefix.rstrip("*").rstrip()
+    if len(queue) < len(prefix):
+        return False
+    return all(p in ("+", q) for p, q in zip(prefix, queue, strict=False))
+
+
+#: Marks a queue that did not exist when the unit of work first changed it.
+_ABSENT = None
+
+
+@dataclass
+class UnitOfWork:
+    """Copies of the recoverable resources the current unit of work
+    changed, as they were before."""
+
+    files: dict[str, Any] = field(default_factory=dict)
+    ts: dict[str, list[str] | None] = field(default_factory=dict)
+    td: dict[str, deque[str] | None] = field(default_factory=dict)
+
+    def before_file(self, store: Any, target: str) -> None:
+        if target not in self.files:
+            self.files[target] = store.save_rows(target)
+
+    def before_ts(self, queues: dict[str, list[str]], name: str) -> None:
+        if name not in self.ts:
+            held = queues.get(name)
+            self.ts[name] = _ABSENT if held is None else list(held)
+
+    def before_td(self, queues: dict[str, deque[str]], name: str) -> None:
+        if name not in self.td:
+            held = queues.get(name)
+            self.td[name] = _ABSENT if held is None else deque(held)
+
+    def commit(self) -> None:
+        self.files.clear()
+        self.ts.clear()
+        self.td.clear()
+
+    def backout(
+        self,
+        store: Any,
+        ts_queues: dict[str, list[str]],
+        td_queues: dict[str, deque[str]],
+    ) -> list[str]:
+        """Put every copy back; the names of what was put back."""
+        restored: list[str] = []
+        for target, saved in self.files.items():
+            store.restore_rows(target, saved)
+            restored.append(f"file {target}")
+        for name, items in self.ts.items():
+            _put_back(ts_queues, name, items)
+            restored.append(f"TS queue {name}")
+        for name, queue in self.td.items():
+            _put_back(td_queues, name, queue)
+            restored.append(f"TD queue {name}")
+        self.commit()
+        return restored
+
+
+def _put_back(queues: dict[str, Any], name: str, copy: Any) -> None:
+    if copy is _ABSENT:
+        queues.pop(name, None)
+    else:
+        queues[name] = copy

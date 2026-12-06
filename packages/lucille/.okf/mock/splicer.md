@@ -2052,7 +2052,11 @@ with a literal MAP and no FROM / INTO gets the implied `<map>O` / `<map>I`
 area when the program declares it. `support_paragraphs(eib, commarea)` adds
 UT-CICS-EXEC, -PUT, -PUT-PIECE, -PUTN, -GET, -GET-PIECE, -GETN and
 `UT-CICS-TASK-START`, which the case PERFORMs before the program
-(`driver._task_start_lines`) to set the EIB and DFHCOMMAREA from the session;
+(`driver._task_start_lines`) to set the EIB and DFHCOMMAREA from the session
+(and, since 2026-12-06, GETN `LINKED` into `UT-CICS-LINKED`), and
+`UT-CICS-RETURN-AREA`, which every RETURN site PERFORMs first: at a LINKed
+level it PUTs the program's COMMAREA item as `LINKAREA` (`LINK_AREA`), its
+caller's storage under CICS (`CONTINUE` when the program declares none);
 `working_storage_lines` adds the scratch fields (operands up to 32,767 bytes).
 `build_driver(cics_session=(has EIB, COMMAREA name))` carries the paragraphs
 (`engine.build._cics_session`). The session's side is `runtime/cics_wire.py`

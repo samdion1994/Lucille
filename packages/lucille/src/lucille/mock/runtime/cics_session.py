@@ -33,6 +33,7 @@ from lucille.mock.runtime.broker import (
     RecordedEvent,
     RecordingBrokerHandler,
 )
+from lucille.mock.runtime.cics_recovery import Recoverable, UnitOfWork
 from lucille.mock.runtime.executor import fixed_now
 from lucille.mock.runtime.vsam_store import VsamResult, VsamStore
 
@@ -64,6 +65,19 @@ HOP_LIMIT_ABEND = "AICA"
 
 #: A file request CICS answers INVREQ (an ENDBR with no browse to end).
 _INVALID_REQUEST = VsamResult("90", message="invalid request")
+#: Commands that change a file or a queue: what a backout may put back.
+_CHANGES = frozenset(
+    {
+        "WRITE",
+        "REWRITE",
+        "DELETE",
+        "WRITEQ TS",
+        "DELETEQ TS",
+        "WRITEQ TD",
+        "READQ TD",
+        "DELETEQ TD",
+    }
+)
 
 
 def _item_index(raw: str, count: int) -> int | None:
@@ -320,6 +334,16 @@ class CicsSession:
         #: file its records came from (`lu mock screens --save-data`
         #: writes them back under that name).
         self.data_sources: dict[str, str] = {}
+        #: What the CSD makes recoverable, and the copies a backout puts
+        #: back (`cics_recovery`).
+        self.recoverable = Recoverable()
+        self.unit_of_work = UnitOfWork()
+        #: How many LINKs deep the running program is (0: the task's first
+        #: level), how many programs the last LINK ran (XCTLs at its
+        #: level), and the COMMAREA a linked program held when it RETURNed.
+        self.link_depth = 0
+        self.link_hops = 0
+        self.link_return: str | None = None
         # BMS registry: (mapset, map_name) -> BmsMap
         self.bms_maps: dict[tuple[str, str], BmsMap] = {}
 
@@ -345,6 +369,11 @@ class CicsSession:
         self._link_runner: Callable[[str], None] | None = None
 
     @property
+    def can_link(self) -> bool:
+        """Whether a LINK can run its program (a chain runner is running)."""
+        return self._link_runner is not None
+
+    @property
     def eibcalen(self) -> int:
         return len(self.commarea)
 
@@ -365,6 +394,7 @@ class CicsSession:
             dsname = str(res.attributes.get("DSNAME") or "").upper()
             if res.name and dsname:
                 self.file_to_dsname[res.name.upper()] = dsname
+        self.recoverable.read_csd(parsed.resources)
         return dict(self.transid_to_program)
 
     def load_bms(self, bms_source: str | Path) -> list[tuple[str, str]]:
@@ -416,6 +446,8 @@ class CicsSession:
             return self._program_control(cmd, args)
         if cmd in ("PUT CONTAINER", "GET CONTAINER", "DELETE CONTAINER"):
             return self._container_op(cmd, args)
+        if cmd in _CHANGES:
+            self._before_change(cmd, args)
         if cmd in ("WRITEQ TS", "READQ TS", "DELETEQ TS"):
             return self._tsq_op(cmd, args)
         if cmd in ("WRITEQ TD", "READQ TD", "DELETEQ TD"):
@@ -581,17 +613,56 @@ class CicsSession:
 
     # -- Program control -----------------------------------------------------
 
+    def _before_change(self, cmd: str, args: dict[str, str]) -> None:
+        """Keep a copy of the recoverable resource `cmd` is about to
+        change, the first time the unit of work changes it."""
+        recoverable = self.recoverable
+        if cmd.endswith(" TS"):
+            name = args.get("QUEUE", "").upper()
+            if recoverable.ts_queue(name):
+                self.unit_of_work.before_ts(self.tsq, name)
+        elif cmd.endswith(" TD"):
+            name = args.get("QUEUE", "").upper()
+            if name in recoverable.td_queues:
+                self.unit_of_work.before_td(self.tdq, name)
+        elif self.vsam_store is not None:
+            cics_file = args.get("FILE", "").upper()
+            target = self.file_to_dsname.get(cics_file, cics_file)
+            # Recovery belongs to the data set: any CICS file over it that
+            # the CSD makes recoverable makes every one recoverable.
+            over = {cics_file} | {
+                name for name, dsname in self.file_to_dsname.items() if dsname == target
+            }
+            if over & recoverable.files:
+                try:
+                    self.unit_of_work.before_file(self.vsam_store, target)
+                except KeyError:
+                    return  # an unknown file: the command fails on its own
+
+    def commit(self) -> None:
+        """End the unit of work: its changes stay."""
+        self.unit_of_work.commit()
+
+    def backout(self) -> list[str]:
+        """Put back every recoverable resource the unit of work changed, as
+        CICS does when a task abends or rolls back; what was put back."""
+        return self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+
     def _program_control(
         self, cmd: str, args: dict[str, str]
     ) -> tuple[int, dict[str, str]]:
         if cmd == "SYNCPOINT":
             if args.get("ROLLBACK"):
+                self.backout()
                 if self._on_rollback is not None:
                     self._on_rollback()
-            elif self._on_syncpoint is not None:
-                self._on_syncpoint()
+            else:
+                self.commit()
+                if self._on_syncpoint is not None:
+                    self._on_syncpoint()
             return RESP_NORMAL, {}
         if cmd == "ABEND":
+            self.backout()
             code = args.get("ABCODE", "LUAB").upper()
             self.pending_transition = CicsTransition(
                 kind="ABEND",
@@ -619,7 +690,10 @@ class CicsSession:
             return RESP_NORMAL, {"PROGRAM": target}
         if cmd == "LINK":
             return self._do_link(args)
-        # RETURN [TRANSID(...)]
+        # RETURN [TRANSID(...)]: the end of the task, unless a LINKed
+        # program returns to its caller.
+        if self.link_depth == 0:
+            self.commit()
         next_tid = args.get("TRANSID", "").upper() or None
         self.pending_transition = CicsTransition(
             kind="RETURN",
@@ -647,6 +721,8 @@ class CicsSession:
         prev_invoking = self.invoking_program
         self.invoking_program = caller
         self.current_program = target
+        self.link_depth += 1
+        self.link_return = None
         try:
             self.pending_transition = None
             self._link_runner(target)
@@ -667,7 +743,9 @@ class CicsSession:
                 self.invoking_program = self.current_program
                 self.current_program = onward
                 self._link_runner(onward)
+            self.link_hops = hops
         finally:
+            self.link_depth -= 1
             self.current_program = caller
             self.invoking_program = prev_invoking
             # Clear callee's RETURN transition so caller continues cleanly.
@@ -975,6 +1053,8 @@ class CicsChainRunner:
         self.session = session
         self.executor = executor
         self.max_hops_per_turn = max_hops_per_turn
+        #: The programs the running turn has run, LINKed ones included.
+        self._programs: list[str] = []
 
     def run(
         self,
@@ -986,9 +1066,7 @@ class CicsChainRunner:
         recorder = RecordingBrokerHandler(CicsBrokerHandler(self.session))
         self.session.commarea = initial_commarea
         self.session.eibtrnid = initial_transid.upper()
-        self.session._link_runner = lambda prog: self.executor(
-            prog, self.session, recorder
-        )
+        self.session._link_runner = lambda prog: self._run_linked(prog, recorder)
         transcripts: list[CicsTurnTranscript] = []
         next_transid: str | None = initial_transid.upper()
         abend_code: str | None = None
@@ -1015,6 +1093,11 @@ class CicsChainRunner:
             recorded_events=tuple(recorder.events),
         )
 
+    def _run_linked(self, program: str, broker: BrokerHandler) -> None:
+        """Run a LINKed program: it is one of the programs the turn ran."""
+        self._programs.append(program)
+        self.executor(program, self.session, broker)
+
     def _run_turn(
         self,
         turn_index: int,
@@ -1040,6 +1123,7 @@ class CicsChainRunner:
                 unknown_abend,
             )
         programs: list[str] = []
+        self._programs = programs
         transitions: list[CicsTransition] = []
         screen_start = len(self.session.screens)
         next_transid: str | None = None
@@ -1072,6 +1156,12 @@ class CicsChainRunner:
                 abend_code = tr.abend_code or "LUAB"
                 break
             break
+        # The task is over: an abend backs out its unit of work, any other
+        # end commits it.
+        if abend_code is not None:
+            self.session.backout()
+        else:
+            self.session.commit()
         turn_screens = tuple(self.session.screens[screen_start:])
         return (
             CicsTurnTranscript(

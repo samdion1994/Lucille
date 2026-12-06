@@ -675,7 +675,8 @@ def test_cics_chain_runner_multi_turn_signon_menu_link_inquiry() -> None:
     assert result.final_commarea == "USER=SAM01|AUDITED"
     assert len(result.turns) == 3
     assert result.turns[0].programs == ("COSGN00C",)
-    assert result.turns[1].programs == ("COSGN00C", "COMEN01C")
+    # A LINKed program is one the turn ran, after its caller.
+    assert result.turns[1].programs == ("COSGN00C", "COMEN01C", "COAUD01C")
     assert result.turns[2].programs == ("COACTVWC",)
     assert session.tsq["AUDITLOG"] == ["AUDITED:USER=SAM01"]
     assert len(result.recorded_events) >= 8

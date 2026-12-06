@@ -166,7 +166,7 @@ expansions; `StaticCheckResult.uses_cics_session` makes `engine/build.py` pass
 callee's source (under PROGRAMS) or Lucille's COBOL for a Language
 Environment service (`runtime/le/`, `screen_chain.LE_SERVICES`: CEEDAYS) as
 a USE REAL CALL (2026-12-06, cli.md; a source that resolves outside PROGRAMS is not copied, one inside is read from its resolved path). A scenario fails closed: an abend no `EXPECT ABEND`
-line names, `LINK`, a rollback after a change, a file with no `FILE` line and
+line names, a command not emulated, a file with no `FILE` line and
 a missing `PROGRAMS`, `COPYBOOKS` or `MAPS` path all fail it; `TaskExecutor`
 calls `CicsTask.ended()` after each program for a COMMAREA it never took.
 

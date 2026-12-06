@@ -957,7 +957,7 @@ Runs one user session at a CICS terminal against the real compiled
 programs: what the user types, the key pressed, what the screen must show
 next. Nothing is mocked; a session answers the programs' `EXEC CICS`
 commands and keeps the screen, the COMMAREA and the files across turns,
-`XCTL` and `RETURN TRANSID` (`LINK` is not emulated yet and fails the scenario). Use it to check that online programs
+`XCTL`, `LINK` and `RETURN TRANSID` (an abend or `SYNCPOINT ROLLBACK` backs out what the CSD makes recoverable). Use it to check that online programs
 work together; use `lu mock run` for one program and one turn.
 
 The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,

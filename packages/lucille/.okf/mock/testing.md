@@ -654,7 +654,7 @@ name are left out, a save cut short leaves no manifest, and an `OSError`
 while saving keeps the report. Round 2: a manifest name with a folder part
 is a problem, a save takes out a `.lu-save-` leftover, two datasets on one
 linked file are staged apart, a keyless DELETE takes what its own CICS file
-read, and an ABEND after a DELETE that said DUPKEY reports a backout
+read, and an ABEND after a DELETE that said DUPKEY backs it out (recoverable file)
 (`test_cics_wire_task.py`). Round 3: a folder holding only a README.md is
 refused and kept, a finished save leaves no `.lu-saving` mark, a cut-short
 one does. Round 4: two clusters from one file staged apart (and their
@@ -675,6 +675,18 @@ the subprogram's source gone the program is refused with the `MOCK CALL` fix.
 `test_screens_command.py` covers `_unmocked_calls` / `_suite_text`;
 `test_ambiguous_paragraph.py` a duplicated name whose bodies are only
 EXIT / CONTINUE (not ambiguous) beside one that is, an inert name a GO TO, PERFORM or THRU names, or that opens a section a jump names (still ambiguous) and a case PERFORMing an inert duplicated name (refused); `test_screens_command.py` a callee linked from outside PROGRAMS (not copied) and one linked inside it (copied from the resolved target); `test_screens_calls.py` a CEEDAYS picture with MMM (2518, not 2520).
+
+LINK and backout (2026-12-06): `tests/mock/integration/test_screens_link.py`
+compiles a caller that WRITEs a record to a `RECOVERY(BACKOUTONLY)` file and
+LINKs to a program that changes the COMMAREA and rolls back (the screen shows
+the changed text and NOTFND), or abends (the turn expects the abend, PROGRAMS
+lists both). `unit/test_cics_wire_task.py` drives LINK with a fake runner
+(COMMAREA cut to what was passed, nothing sent back, RETURN TRANSID /
+COMMAREA INVREQ, PGMIDERR, a linked abend raising `TaskAbended` and backing
+out, XCTL at a linked level) and backout through the CSD (file, TD read, TS
+model prefix, a path over a recoverable base, RECOVERY(NONE) kept, RETURN
+commits); `unit/test_cics_recovery.py` the CSD reading, the alternate index
+order a backout restores, and queue copies.
 
 ## Retired command names
 

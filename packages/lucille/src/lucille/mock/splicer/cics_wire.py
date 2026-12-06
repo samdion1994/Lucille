@@ -37,6 +37,11 @@ CASE_FIELD = "__CASE"
 #: The key of the request that starts a task (the session answers with the
 #: EIB values and the COMMAREA the task starts with).
 TASK_KEY = "TASK"
+#: The number the task starts with that says the program runs at a LINKed
+#: level, and the operand its RETURN then sends: the COMMAREA it holds,
+#: which under CICS is its caller's storage.
+LINKED_KEY = "LINKED"
+LINK_AREA = "LINKAREA"
 #: Bytes of an operand per GET response (2,000 hex characters).
 GET_CHUNK = 1000
 #: Bytes of an operand per PUT request: the broker reads a line of at most
@@ -350,6 +355,8 @@ def real_cics_site_lines(
                 _area_length(operand, operands),
             )
         )
+    if verb == "RETURN":
+        lines.append("PERFORM UT-CICS-RETURN-AREA")
     lines.extend(
         _move_literal(_command_text(verb, line, operands, handled), "UT-CICS-CMD")
     )
@@ -384,6 +391,7 @@ def working_storage_lines() -> list[str]:
         "01  UT-CICS-EDIT           PIC Z(8)9.",
         "01  UT-CICS-EDIT2          PIC Z(8)9.",
         "01  UT-CICS-RESP           PIC S9(9) VALUE 0.",
+        "01  UT-CICS-LINKED         PIC 9 VALUE 0.",
         '01  UT-CICS-FOUND          PIC X VALUE "N".',
         "01  UT-CICS-TOTX           PIC X(40) VALUE SPACES.",
         f"01  UT-CICS-PART           PIC X({GET_CHUNK * 2 + 2}) VALUE SPACES.",
@@ -407,6 +415,7 @@ def _paragraph(name: str, body: Sequence[str]) -> list[str]:
 
 def _task_start_body(eib: bool, commarea: str | None) -> list[str]:
     body = [f'MOVE "{TASK_KEY}" TO UT-CICS-CMD', "PERFORM UT-CICS-EXEC"]
+    body.extend(_get_lines(LINKED_KEY, "UT-CICS-LINKED", number=True))
     if eib:
         for name in ("EIBCALEN", "EIBDATE", "EIBTIME", "EIBTASKN"):
             body.extend(_get_lines(name, name, number=True))
@@ -554,4 +563,20 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
         ],
     )
     lines += _paragraph("UT-CICS-TASK-START", _task_start_body(eib, commarea))
+    lines += _paragraph("UT-CICS-RETURN-AREA", _return_area_body(commarea))
     return lines
+
+
+def _return_area_body(commarea: str | None) -> list[str]:
+    """Before a RETURN at a LINKed level, send the COMMAREA the program
+    holds (the session gives its caller back as many bytes as it passed)."""
+    if not commarea:
+        return ["CONTINUE"]
+    return [
+        "IF UT-CICS-LINKED = 1",
+        *(
+            f"    {line}"
+            for line in _put_lines(CicsOperand(LINK_AREA, commarea), number=False)
+        ),
+        "END-IF",
+    ]

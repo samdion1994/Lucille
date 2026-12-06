@@ -30,7 +30,7 @@ from lucille.mock.runtime.cics_session import (
     CicsTurnTranscript,
     CicsUserTurn,
 )
-from lucille.mock.runtime.cics_wire import CicsJournal, CicsTask, MapField
+from lucille.mock.runtime.cics_wire import CicsJournal, CicsTask, MapField, TaskAbended
 
 _SOURCE_SUFFIXES = (".cbl", ".cob", ".cobol")
 _MAP_SUFFIXES = (".bms", ".map")
@@ -564,9 +564,14 @@ class TaskExecutor:
             layout=built.layout,
             program_known=self.builder.knows,
         )
-        executed = self.builder.toolchain.run_binary(
-            built.binary, timeout_seconds=self.timeout, broker_handler=task
-        )
+        try:
+            executed = self.builder.toolchain.run_binary(
+                built.binary, timeout_seconds=self.timeout, broker_handler=task
+            )
+        except TaskAbended:
+            # A program it LINKed to abended: the binary was stopped there,
+            # and the ABEND the session holds ends the task.
+            return
         task.ended()
         if executed.exit_code != 0:
             detail = (executed.stderr or "").strip().splitlines()[-1:] or [""]
