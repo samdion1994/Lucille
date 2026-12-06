@@ -3,11 +3,12 @@
 With no name, the checkout at a glance: what was scanned, the files not
 read whole, the files changed since the scan, and the programs ranked
 (``--by risk``, the default, ``blast``, ``complexity``, ``tokens``,
-``fan-in`` or ``dead``; ``--top N``). With a NAME, everything stored about
+``fan-in``, ``dead`` or ``lint``; ``--top N``), what nothing uses and the
+lint findings by severity (``unused_code``, ``lint_findings``). With a NAME, everything stored about
 that program, job, copybook, dataset or copybook field
 (``COPYBOOK.FIELD`` or a bare field name): its stored summary first, then
-size, complexity, dead code, reach, what a test has to mock, test status
-and risk.
+size, complexity, dead code, reach, what a test has to mock, test status,
+risk, whether nothing uses it, and its lint findings.
 
 It reads the database ``lu scan`` writes, as ``lu entry-points`` does: the
 default ``./lucille-connections.db`` is scanned from ``--repo`` when it
@@ -29,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.jcl import api as jcl_api
-from lucille.scan import map_cli
+from lucille.scan import findings, map_cli
 from lucille.scan.metrics import TABLES
 
 #: ``--by``: the ``program_overview`` column each ranks by, highest first.
@@ -40,6 +41,7 @@ RANKS = {
     "tokens": "tokens",
     "fan-in": "fan_in",
     "dead": "dead_paragraphs",
+    "lint": "lint_issues",
 }
 #: How many names a line lists before "+N more".
 LISTED = 8
@@ -132,6 +134,7 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
     )
     for row in ranked:
         row["reasons"] = json.loads(row["reasons"])
+    unused, lint = _findings_overview(con)
     return {
         "scanned_at": scanned_at,
         "files": sum(kinds.values()),
@@ -142,7 +145,83 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
         "programs_with_tests": tested,
         "ranked_by": by,
         "programs": ranked,
+        "unused": unused,
+        "lint": lint,
     }
+
+
+def _has_findings(con: sqlite3.Connection) -> bool:
+    """Whether the database holds ``lint_findings`` and ``unused_code``
+    (schema 10 on)."""
+    found = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
+    return set(findings.TABLES) <= found
+
+
+def _findings_overview(
+    con: sqlite3.Connection,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """What nothing uses (count per kind, the programs and copybooks by
+    path) and the lint findings (count per severity, the rules with the
+    most error and warning findings); None each when not stored."""
+    if not _has_findings(con):
+        return None, None
+    counts = dict(con.execute("SELECT kind, COUNT(*) FROM unused_code GROUP BY kind"))
+    unused: dict[str, Any] = {
+        "counts": {kind: counts.get(kind, 0) for kind in findings.UNUSED_KINDS}
+    }
+    for kind in ("program", "copybook"):
+        unused[f"{kind}s"] = [
+            row[0]
+            for row in con.execute(
+                "SELECT f.path FROM unused_code u JOIN files f ON f.id = u.file_id"
+                " WHERE u.kind = ? ORDER BY f.path",
+                (kind,),
+            )
+        ]
+    severities = dict(
+        con.execute("SELECT severity, COUNT(*) FROM lint_findings GROUP BY severity")
+    )
+    rules = _rows(
+        con,
+        "SELECT rule, COUNT(*) AS findings, COUNT(DISTINCT file_id) AS files"
+        " FROM lint_findings WHERE severity IN ('error', 'warning')"
+        " GROUP BY rule ORDER BY findings DESC, rule LIMIT ?",
+        LISTED,
+    )
+    return unused, {"by_severity": severities, "top_rules": rules}
+
+
+def _findings_text(data: dict[str, Any]) -> list[str]:
+    lines = []
+    unused = data.get("unused")
+    if unused:
+        c = unused["counts"]
+        lines.append(
+            f"unused: {c['program']} programs nothing runs, {c['copybook']} "
+            f"copybooks nothing COPYs, {c['paragraph']} dead paragraphs, "
+            f"{c['field']} unused fields, {c['copybook_field']} unused copybook "
+            "fields"
+        )
+        for kind in ("programs", "copybooks"):
+            if unused[kind]:
+                lines.append(f"  {kind}: {_listed(unused[kind])}")
+    lint = data.get("lint")
+    if lint:
+        s = lint["by_severity"]
+        lines.append(
+            f"lint: {s.get('error', 0)} errors, {s.get('warning', 0)} warnings, "
+            f"{s.get('info', 0)} info"
+            + (
+                "; most: "
+                + ", ".join(
+                    f"{r['rule']} {r['findings']} ({r['files']} files)"
+                    for r in lint["top_rules"]
+                )
+                if lint["top_rules"]
+                else ""
+            )
+        )
+    return lines
 
 
 def _overview_text(data: dict[str, Any]) -> str:
@@ -173,6 +252,7 @@ def _overview_text(data: dict[str, Any]) -> str:
         f"risk: {levels.get('high', 0)} high, {levels.get('medium', 0)} medium, "
         f"{levels.get('low', 0)} low; {data['programs_with_tests']} programs have tests"
     )
+    lines += _findings_text(data)
     lines.append(f"top {len(data['programs'])} programs by {data['ranked_by']}:")
     for p in data["programs"]:
         risk = "-" if p["risk"] is None else f"{p['risk']} {p['risk_level']}"
@@ -223,6 +303,19 @@ def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
     if summary:
         item["summary"] = summary[0]
     item["mock_needs"] = _needs(con, file_id)
+    if _has_findings(con):
+        item["unused"] = _rows(
+            con,
+            "SELECT kind, name, line, reason FROM unused_code WHERE file_id = ?"
+            " ORDER BY id",
+            file_id,
+        )
+        item["lint"] = _rows(
+            con,
+            "SELECT rule, severity, path, line, col, symbol, message"
+            " FROM lint_findings WHERE file_id = ? ORDER BY id",
+            file_id,
+        )
     if row["kind"] == "copybook":
         item["fields"] = _rows(
             con,
@@ -472,9 +565,43 @@ def _file_text(item: dict[str, Any], every: bool) -> str:
         lines += _code_lines(item)
         lines.append(_reach_line(item["file_metrics"]))
     lines += _test_lines(item)
+    lines += _file_findings_lines(item, every)
     if item.get("fields"):
         lines += _field_lines(item["fields"], every)
     return "\n".join(lines)
+
+
+#: The order lint findings are listed in, worst first.
+_SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
+
+
+def _file_findings_lines(item: dict[str, Any], every: bool) -> list[str]:
+    """Whether nothing uses the file, and its lint findings: counted by
+    severity, the errors and warnings listed (all with *every*)."""
+    lines = [
+        f"UNUSED     {u['reason']}"
+        for u in item.get("unused", ())
+        if u["kind"] in ("program", "copybook")
+    ]
+    lint = item.get("lint") or []
+    if not lint:
+        return lines
+    counts = {s: sum(1 for f in lint if f["severity"] == s) for s in _SEVERITY_ORDER}
+    lines.append(
+        f"lint       {counts['error']} errors, {counts['warning']} warnings, "
+        f"{counts['info']} info"
+    )
+    shown = sorted(
+        (f for f in lint if f["severity"] in ("error", "warning")),
+        key=lambda f: (_SEVERITY_ORDER[f["severity"]], f["path"], f["line"] or 0),
+    )
+    limit = len(shown) if every else LISTED
+    for f in shown[:limit]:
+        where = f"{f['path']}:{f['line']}" if f["line"] else f["path"]
+        lines.append(f"  {f['severity']:<7} {f['rule']:<18} {where}  {f['message']}")
+    if len(shown) > limit:
+        lines.append(f"  (+{len(shown) - limit} more: --fields lists every one)")
+    return lines
 
 
 def _where(touch: dict[str, Any]) -> str:
@@ -552,7 +679,8 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "programs ranked by risk. With a NAME (a program, job, copybook, "
             "dataset, or COPYBOOK.FIELD): its stored summary, size and token "
             "cost, complexity, dead code, blast radius, what a test has to "
-            "mock, test status and risk."
+            "mock, test status, risk, whether nothing uses it and its lint "
+            "findings."
         ),
     )
     parser.add_argument("names", nargs="*", metavar="NAME", help="what to show")
@@ -567,7 +695,9 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         help="how many programs (default 10)",
     )
     parser.add_argument(
-        "--fields", action="store_true", help="list every field of a copybook"
+        "--fields",
+        action="store_true",
+        help="list every field of a copybook, and every lint error and warning",
     )
     parser.add_argument(
         "--db",

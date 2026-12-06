@@ -59,7 +59,9 @@ Defined in [`lucille.scan.store`](../../src/lucille/scan/store.py) and [`lucille
 | `test_status` | Unit test coverage and latest run results from `lu mock` | `file_id`, `suites`, `cases`, `result`, `passed`, `failed`, `ran_at`, `mutation_score`, `suites_json` |
 | `risk` | Composite risk score and level per program | `file_id`, `score`, `level`, `reasons_json` |
 | `summaries` | Generated plain-text summary and token counts per file | `file_id`, `text`, `tokens`, `rules_tokens` |
-| `program_overview` *(view)* | One-row-per-program summary joining `files`, `file_metrics`, `program_metrics`, `program_code`, `test_status`, `risk`, and `summaries` | `file_id`, `path`, `name`, `language`, `lines`, `max_complexity`, `blast_jobs`, `test_result`, `risk`, `risk_level`, `summary` |
+| `lint_findings` | Every `lu cobol lint` finding per COBOL program (read with its copybooks) and every `lu jcl lint` finding per job and PROC, default rules and severities ([`lucille.scan.findings`](../../src/lucille/scan/findings.py)) | `id`, `file_id`, `language`, `rule`, `severity`, `path` (the file the finding is in, a copybook's when a program brought it in), `line`, `col`, `symbol`, `message` |
+| `unused_code` | What nothing uses: `program` (no job, transaction or entry point reaches it), `copybook` (nothing COPYs it), `paragraph` (dead), `field` (a program's own, never named), `copybook_field` (no program names it) | `id`, `file_id`, `kind`, `name`, `line`, `reason` |
+| `program_overview` *(view)* | One-row-per-program summary joining `files`, `file_metrics`, `program_metrics`, `program_code`, `test_status`, `risk`, and `summaries` | `file_id`, `path`, `name`, `language`, `lines`, `max_complexity`, `blast_jobs`, `test_result`, `risk`, `risk_level`, `summary`, `lint_issues` (lint errors and warnings) |
 
 ### COBOL analysis and statement index
 

@@ -99,11 +99,14 @@ if TYPE_CHECKING:
     from .analysis.lint import SEVERITIES as LINT_SEVERITIES
     from .analysis.lint import (
         LintAnalyzer,
+        add_line_length_findings,
         add_parse_errors,
+        apply_suppressions,
         filter_by_severity,
         source_column_offsets,
         stamp_report_origins,
     )
+    from .analysis.lint import apply_source_map as apply_lint_source_map
     from .analysis.program_flow import LEADING_SENTENCES_NODE, ProgramFlowAnalyzer
     from .analysis.program_signature import ProgramSignatureExtractor
     from .analysis.redundancy import RedundancyAnalyzer
@@ -112,6 +115,7 @@ if TYPE_CHECKING:
     from .analysis.unused_variables import (
         UnusedVariableAnalyzer,
         collect_declared_items,
+        copybook_item_names,
     )
     from .analysis.value_reach import may_start, start_names
     from .analysis.value_reach_jobs import reach_across_jobs
@@ -347,6 +351,10 @@ _LAZY: dict[str, str] = {
     "WRAPPER_HEAD_LINES": ".layout.copybook",
     "XrefReport": ".analysis.xref",
     "add_parse_errors": ".analysis.lint",
+    "add_line_length_findings": ".analysis.lint",
+    "apply_suppressions": ".analysis.lint",
+    "apply_lint_source_map": ".analysis.lint:apply_source_map",
+    "copybook_item_names": ".analysis.unused_variables",
     "add_written_names": ".analysis.lineage_graph",
     "apply_source_map": ".analysis.field_lineage",
     "bindings_from_jobs": ".analysis.lineage_jcl",
@@ -546,6 +554,10 @@ __all__ = [
     "WRAPPER_HEAD_LINES",
     "XrefReport",
     "add_parse_errors",
+    "add_line_length_findings",
+    "apply_suppressions",
+    "apply_lint_source_map",
+    "copybook_item_names",
     "add_written_names",
     "apply_source_map",
     "bindings_from_jobs",

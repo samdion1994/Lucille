@@ -106,7 +106,9 @@ def test_saved_flows_dismissals_and_recent_work(
         },
     )
     graph = json.loads((built / "graph.json").read_text())
-    issue = graph["health"]["issues"][0]
+    issue = next(
+        i for i in graph["health"]["issues"] if i["id"] == "scan:missing-program"
+    )
     saved.write_json(
         built / saved.DISMISSED,
         {"dismissed": [{"id": issue["id"], "locations": ["cbl/ORDMAIN.cbl:9"]}]},

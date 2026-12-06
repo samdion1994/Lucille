@@ -87,8 +87,10 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     build.add_argument(
         "--lint",
         action="store_true",
-        help="also run lu cobol lint on every COBOL program and show its "
-        "errors and warnings in the map's Health panel",
+        help="for a scan from before lucille stored lint findings: run lu "
+        "cobol lint on every COBOL program and show its errors and warnings "
+        "in the map's Health panel (a newer scan's stored findings are shown "
+        "without it)",
     )
     build.add_argument(
         "--mode",

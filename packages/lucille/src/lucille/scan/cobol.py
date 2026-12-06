@@ -18,7 +18,7 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core.wrappers import Wrapper
-from lucille.scan import cobol_data, cobol_sql, measures, rules, traits
+from lucille.scan import cobol_data, cobol_sql, findings, measures, rules, traits
 from lucille.scan.model import (
     CALLS,
     FAILED,
@@ -450,12 +450,15 @@ def extract_program(
     stem: str,
     copybook_dirs: Sequence[str] = (),
     wrappers: Wrappers | None = None,
+    path: str | None = None,
 ) -> CobolExtract:
     """Parse the program in *text* (file *rel*, member *stem*) and list its
     names and connections. A parse that fails, or raises, still reports its
     COPYs (and so the incremental context of the members they name).
     *wrappers* are the site's wrapper programs (``[wrappers]`` in
-    ``lucille.toml``): a CALL to one is read like the interface it wraps."""
+    ``lucille.toml``): a CALL to one is read like the interface it wraps.
+    *path* is where the file is on disk (default *rel*), for its lint
+    findings (``measures["lint"]``, ``lucille.scan.findings``)."""
     note: str | None = None
     try:
         result, note = _parse(text, rel, copybook_dirs)
@@ -476,6 +479,7 @@ def extract_program(
         out.connections.extend(rows)
         out.rules = rules.program_rules(result, rel)
         out.measures = measures.program_measures(result, rel)
+        out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text)
     try:  # ENTRY statements need no AST; a failure costs only the traits
         traits.opening_traits(text, out.traits)
     except Exception:

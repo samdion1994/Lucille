@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.jcl import api as jcl_api
-from lucille.scan import defs
+from lucille.scan import defs, findings
 from lucille.scan.jcl_datasets import (
     dataset_connections,
     heuristic_file_rows,
@@ -93,6 +93,8 @@ class JclExtract:
     reads: list[str] = field(default_factory=list)
     #: What its in-stream DFHCSDUP decks define (transactions, CICS files).
     defines: dict[str, list[str]] = field(default_factory=dict)
+    #: Its ``lu jcl lint`` findings (``lucille.scan.findings.jcl_lint``).
+    lint: list[list[Any]] = field(default_factory=list)
 
 
 def _parse(text: str) -> tuple[jcl_api.Job, list[jcl_api.SkippedStatement]]:
@@ -526,9 +528,11 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     """Parse the job in *text* and list its connections. *procs* maps the
     scanned PROC members' names to their text."""
     job, skipped = _parse(text)
+    found = findings.jcl_lint(job, text, rel)  # before step names change
     _unique_step_names(job.steps)
     name = (job.name or stem).upper()
     out = JclExtract("job", name, [name] if name == stem else [name, stem])
+    out.lint = found
     inline = {p.name.upper() for p in job.procedures if p.name}
     loader = _ScanLoader(job.procedures, procs)
     expanded, failure = _explode(job, loader)
@@ -655,6 +659,9 @@ def extract_proc(
     out = JclExtract("proc", name, [name] if label == stem else [name, label])
     source, added = proc_member_text(text, stem)
     parsed, skipped = _parse(source)
+    out.lint = findings.jcl_lint(parsed, source, rel)
+    for row in out.lint:  # lines of *text*: the PROC line added is not one
+        row[3] = row[3] - added if row[3] and row[3] > added else row[3]
     procedure = (
         parsed.procedures[0]
         if parsed.procedures

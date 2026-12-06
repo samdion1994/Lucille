@@ -38,7 +38,9 @@ the graph or parsing a program again:
   ``name``, ``uses``).
 - ``test_status``, ``risk``, ``summaries``: ``mock_results.py`` and
   ``summaries.py``.
-- view ``program_overview``: one row per program with the numbers above.
+- ``lint_findings`` and ``unused_code``: ``findings.py``.
+- view ``program_overview``: one row per program with the numbers above
+  (``lint_issues``: its lint findings of severity error or warning).
 
 Like the flows, the metrics are written inside a savepoint: a failure
 stores none of them and costs nothing else of the scan.
@@ -54,7 +56,8 @@ from pathlib import Path
 from typing import Any
 
 from lucille.jcl import api as jcl_api
-from lucille.scan import mock_results, summaries
+from lucille.scan import findings, mock_results, summaries
+from lucille.scan.measures import NAMES_KEPT
 from lucille.scan.model import (
     CALLS,
     COBOL_DATASET_READS,
@@ -176,7 +179,9 @@ CREATE VIEW program_overview AS
         fm.blast_entry_points, fm.blast_datasets,
         COALESCE(t.suites, 0) AS test_suites, COALESCE(t.cases, 0) AS test_cases,
         COALESCE(t.result, 'none') AS test_result, t.mutation_score,
-        r.score AS risk, r.level AS risk_level, s.text AS summary
+        r.score AS risk, r.level AS risk_level, s.text AS summary,
+        (SELECT COUNT(*) FROM lint_findings l WHERE l.file_id = f.id
+            AND l.severity IN ('error', 'warning')) AS lint_issues
     FROM files f
     LEFT JOIN file_metrics fm ON fm.file_id = f.id
     LEFT JOIN program_metrics pm ON pm.file_id = f.id
@@ -372,8 +377,8 @@ def _code_rows(measures: dict[int, dict[str, Any]]) -> list[tuple[Any, ...]]:
             m.get("dead_paragraphs", 0),
             m.get("unused_fields", 0),
             m.get("unused_in_copybooks", 0),
-            json.dumps(m.get("dead", [])),
-            json.dumps(m.get("unused", [])),
+            json.dumps((m.get("dead") or [])[:NAMES_KEPT]),
+            json.dumps((m.get("unused") or [])[:NAMES_KEPT]),
         )
         for file_id, m in sorted(measures.items())
         if "statements" in m
@@ -622,7 +627,10 @@ def _insert(con: sqlite3.Connection, table: str, rows: list[tuple[Any, ...]]) ->
 
 
 def _store(
-    con: sqlite3.Connection, files: list[ScannedFile], repo_root: Path | None
+    con: sqlite3.Connection,
+    files: list[ScannedFile],
+    repo_root: Path | None,
+    reached: bool = True,
 ) -> dict[str, int]:
     graph = load_graph(con)
     ids = {path: file_id for file_id, (path, _, _, _) in graph.files.items()}
@@ -643,23 +651,34 @@ def _store(
     _insert(con, "risk", tables["risk"])
     tables["summaries"] = summaries.summary_rows(con)
     _insert(con, "summaries", tables["summaries"])
+    languages = {file_id: f[1] for file_id, f in graph.files.items()}
+    tables["lint_findings"] = findings.lint_rows(files, ids, languages)
+    _insert(con, "lint_findings", tables["lint_findings"])
+    tables["unused_code"] = findings.unused_rows(con, measures, reached)
+    _insert(con, "unused_code", tables["unused_code"])
     return {table: len(rows) for table, rows in tables.items()}
 
 
 def write_metrics(
-    con: sqlite3.Connection, files: list[ScannedFile], repo_root: Path | None
+    con: sqlite3.Connection,
+    files: list[ScannedFile],
+    repo_root: Path | None,
+    *,
+    reached: bool = True,
 ) -> tuple[dict[str, int], str | None]:
     """Work out and store the metrics of the files, connections and flows
-    already in *con*: the rows stored per table, and why none could be
+    already in *con*, with the lint findings and unused code
+    (``findings.py``): the rows stored per table, and why none could be
     (None when they were). *repo_root* is where the test suites are looked
-    for (None: no test status)."""
+    for (None: no test status); *reached* says the flows were stored, so
+    the programs no entry point reaches can be told."""
     try:
-        con.executescript(SCHEMA)
+        con.executescript(findings.SCHEMA + SCHEMA)
     except sqlite3.Error as exc:  # everything before is committed
         return {}, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT metrics")
     try:
-        counts = _store(con, files, repo_root)
+        counts = _store(con, files, repo_root, reached)
     except Exception as exc:  # the files, connections and flows are kept
         if con.in_transaction:
             con.execute("ROLLBACK TO SAVEPOINT metrics")

@@ -43,8 +43,9 @@ from lucille.cobol import api as cobol_api
 
 logger = logging.getLogger(__name__)
 
-#: How many dead paragraphs and unused fields are kept by name per program;
-#: the counts are always whole.
+#: How many dead paragraphs and unused fields ``program_code`` lists by name
+#: per program (``dead_json``, ``unused_json``); the counts are always whole,
+#: and ``unused_code`` (``findings.py``) keeps every one.
 NAMES_KEPT = 50
 
 _WORD = re.compile(r"[A-Za-z0-9_]+")
@@ -145,7 +146,7 @@ def _named(items: list[dict[str, Any]]) -> list[list[Any]]:
         ]
         for i in items
     ]
-    return sorted(rows, key=lambda r: (r[1] or 0, r[0]))[:NAMES_KEPT]
+    return sorted(rows, key=lambda r: (r[1] or 0, r[0]))
 
 
 def _code_shape(ast: Any) -> dict[str, int]:
