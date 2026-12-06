@@ -232,15 +232,24 @@ def _overlay(
     (`NAME` or `NAMEO`), so what the user typed there earlier does not win."""
     if screen is None:
         return sent
-    merged = dict(screen.fields)
-    names = [f.name.upper() for f in (bms_map.fields if bms_map else []) if f.name]
-    sent_upper = {key.upper() for key in sent}
-    for name in names:
-        if name in sent_upper or f"{name}O" in sent_upper:
-            for key in [k for k in merged if k.upper() in (name, f"{name}O")]:
-                del merged[key]
+    names = {f.name.upper() for f in (bms_map.fields if bms_map else []) if f.name}
+    named = {_owner(key.upper(), names) for key in sent}
+    merged = {
+        key: value
+        for key, value in screen.fields.items()
+        if _owner(key.upper(), names) not in named
+    }
     merged.update(sent)
     return merged
+
+
+def _owner(key: str, names: set[str]) -> str:
+    """The map field a key holds: `NAMEO` is the output of NAME, else the
+    key is a field's bare name (a map with fields ITEM and ITEMO gives
+    ITEMO to ITEM and ITEMOO to ITEMO)."""
+    if key.endswith("O") and key[:-1] in names:
+        return key[:-1]
+    return key
 
 
 def _render_bms_grid(
@@ -375,6 +384,9 @@ class CicsSession:
         self._active_inputs = {k.upper(): v for k, v in turn.inputs.items()}
         if turn.transid:
             self.eibtrnid = turn.transid.upper()
+        if self.eibaid == "DFHCLEAR":
+            # CLEAR erases the terminal: nothing it showed comes back.
+            self._active_screen = None
 
     def clear_pending_transition(self) -> None:
         self.pending_transition = None
@@ -422,9 +434,12 @@ class CicsSession:
         mapset = args.get("MAPSET", map_name).upper()
         bms_map = self.bms_maps.get((mapset, map_name))
         if bms_map is None and self.bms_maps:
-            bms_map = next(
-                (m for (_, mn), m in self.bms_maps.items() if mn == map_name), None
+            found = next(
+                ((ms, m) for (ms, mn), m in self.bms_maps.items() if mn == map_name),
+                None,
             )
+            if found is not None:
+                mapset, bms_map = found
         fields = {
             k: v
             for k, v in args.items()

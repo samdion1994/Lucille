@@ -142,3 +142,39 @@ def test_the_same_map_name_in_another_mapset_is_another_screen() -> None:
     session.execute_command("RECEIVE MAP", {"MAP": "LISTA", "MAPSET": "OTHER"})
     # What came through OTHER is not kept as what LIST shows.
     assert _receive(session, {})["SEL1I"] == ""
+
+
+def test_a_map_found_without_its_mapset_is_on_the_screen_under_its_mapset() -> None:
+    session = CicsSession()
+    session.load_bms(LIST_BMS)
+    session.execute_command("SEND MAP", {"MAP": "LISTA", "KEY1O": "ROW00009"})
+    assert _receive(session, {})["KEY1I"] == "ROW00009"
+
+
+def test_clear_erases_what_the_screen_showed() -> None:
+    session = _session()
+    _receive(session, {"SEL1": "S"})
+    session.set_turn_input(CicsUserTurn(aid="DFHCLEAR", inputs={}))
+    session.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={}))
+    _, out = session.execute_command("RECEIVE MAP", {"MAP": "LISTA", "MAPSET": "LIST"})
+    assert out["SEL1I"] == ""
+    assert out["KEY1I"] == ""
+
+
+def test_a_field_named_like_another_fields_output_keeps_its_own_value() -> None:
+    session = CicsSession()
+    session.load_bms(
+        LIST_BMS.replace("NAME1    DFHMDF", "KEY1O    DFHMDF").replace(
+            "ATTRB=(ASKIP,NORM)", "ATTRB=(ASKIP,FSET)"
+        )
+    )
+    session.execute_command(
+        "SEND MAP",
+        {"MAP": "LISTA", "MAPSET": "LIST", "KEY1O": "KEYVAL", "KEY1OO": "OTHER"},
+    )
+    session.execute_command(
+        "SEND MAP", {"MAP": "LISTA", "MAPSET": "LIST", "KEY1OO": "CHANGED"}
+    )
+    out = _receive(session, {})
+    assert out["KEY1I"] == "KEYVAL"
+    assert out["KEY1OI"] == "CHANGED"

@@ -1148,4 +1148,6 @@ RECEIVE with nothing typed returns it. STARTBR with HIGH-VALUES on an empty
 file stays NOTFND (`VsamStore.has_records`). A SEND MAP without ERASE keeps
 what the screen holds only when the same mapset and map are on it
 (`_overlay`), and a field the program names again replaces what was typed
-there, whichever key (`NAME` or `NAMEO`) it uses.
+there, whichever key (`NAME` or `NAMEO`) it uses (`_owner` gives `NAMEO` to
+NAME when the map has a field NAME). A map found without its mapset is on the
+screen under the mapset it was found in, and CLEAR forgets the screen.
