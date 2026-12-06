@@ -1365,7 +1365,7 @@ def _first_non_fallthrough(falls: list[bool]) -> list[int | None]:
     return stops
 
 
-def duplicated_paragraph_names(program: Any) -> set[str]:
+def duplicated_paragraph_names(program: Any, *, every: bool = False) -> set[str]:
     """Paragraph names defined more than once in the PROCEDURE DIVISION
     (one per SECTION, which COBOL allows: an unqualified reference
     resolves to the current section's, `X IN S` names one explicitly).
@@ -1376,9 +1376,14 @@ def duplicated_paragraph_names(program: Any) -> set[str]:
     than model it. Phantom "." paragraphs (lucille.cobol's empty END-EXEC
     period nodes) and the nameless main-line holder never count, and
     neither does a name every definition of which holds nothing but a
-    plain EXIT or CONTINUE (CardDemo's COACTVWC has two `0000-MAIN-EXIT.
-    EXIT.`): with no boundary and no flow in any body, whichever one a
-    walk reads is the same."""
+    plain EXIT or CONTINUE and that no PERFORM, PERFORM ... THRU or GO TO
+    names (CardDemo's COACTVWC has two such `0000-MAIN-EXIT. EXIT.`):
+    control only falls into one, by position, never reaches one by its
+    name, so no walk has to choose a definition. A named one stays
+    ambiguous: where a GO TO to it falls through next depends on which
+    definition it reaches. `every` keeps those inert names too (a case
+    whose PERFORM target is one: the driver's bare `PERFORM` of it does
+    not compile)."""
     procedure = program.get_division("PROCEDURE")
     if procedure is None:
         return set()
@@ -1393,7 +1398,25 @@ def duplicated_paragraph_names(program: Any) -> set[str]:
             duplicated.add(name)
         seen.add(name)
         inert[name] = inert.get(name, True) and _inert_body(paragraph)
-    return {name for name in duplicated if not inert[name]}
+    if every:
+        return duplicated
+    named = _named_paragraphs(program) if any(inert.values()) else set()
+    return {name for name in duplicated if not inert[name] or name in named}
+
+
+def _named_paragraphs(program: Any) -> set[str]:
+    """Every paragraph or section name a PERFORM (either end of a THRU
+    range) or a GO TO (a spliced one included) names anywhere."""
+    procedure = program.get_division("PROCEDURE")
+    named = set(_go_to_targets(program))
+    for paragraph in _all_paragraphs(procedure):
+        for statement in _find_statements_of_type(
+            paragraph.statements, PerformStatement
+        ):
+            for name in (statement.target_paragraph, statement.thru_paragraph):
+                if name:
+                    named.add(name)
+    return named
 
 
 def _inert_body(paragraph: Any) -> bool:

@@ -399,6 +399,17 @@ class ProgramBuilder:
             return [f"{program} cannot run in a scenario yet:", *checked.problems]
         return checked
 
+    def _own_source(self, program: str) -> Path | None:
+        """`source_of(program)` when the file really is under a PROGRAMS
+        folder: a link that leads outside is not copied in (it stays a
+        refused CALL)."""
+        source = self.source_of(program)
+        if source is None:
+            return None
+        real = source.resolve()
+        roots = [Path(folder).resolve() for folder in self.source_dirs]
+        return source if any(real.is_relative_to(root) for root in roots) else None
+
     def _link_calls(
         self, names: Sequence[str], linked: dict[str, str], folder: Path
     ) -> bool:
@@ -409,7 +420,7 @@ class ProgramBuilder:
         for name in names:
             if name in linked:
                 continue
-            source = self.source_of(name) or LE_SERVICES.get(name.upper())
+            source = self._own_source(name) or LE_SERVICES.get(name.upper())
             if source is None:
                 continue
             copy = folder / f"{name.upper()}{source.suffix.lower()}"

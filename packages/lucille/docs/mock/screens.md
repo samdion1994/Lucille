@@ -131,7 +131,7 @@ A scenario never passes on something Lucille could not run as CICS would. Each o
 - an operand longer than 32,767 bytes (the length the command gives, `FLENGTH` or `LENGTH`, when that is shorter than the data item);
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);
 - a file command on a file with no `FILE` line and no data from the `TESTDATA` folder;
-- a program that cannot be built for a scenario: one that `CALL`s a program with no source under `PROGRAMS` that Lucille does not emulate, or one that uses the same paragraph name for two different bodies.
+- a program that cannot be built for a scenario: one that `CALL`s a program with no source under `PROGRAMS` that Lucille does not emulate, or one that defines a paragraph name twice (in two SECTIONs) and reaches it. The one exception is a name whose every definition holds only a plain `EXIT` or `CONTINUE` and that no `PERFORM` or `GO TO` names, such as CardDemo's two `0000-MAIN-EXIT. EXIT.` in COACTVWC: control only falls into one of them.
 
 A `PROGRAMS`, `COPYBOOKS` or `MAPS` path that is not there, a `FILE` that cannot be read as its line says, and a `TESTDATA` folder that cannot be used stop the scenario before anything is compiled.
 

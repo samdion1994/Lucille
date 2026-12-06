@@ -1081,7 +1081,7 @@ mock screens` program that CALLs one (`engine/screen_chain.LE_SERVICES`).
 `CEEDAYS.cbl`: VSTRING date and picture (halfword length; trailing blanks or
 LOW-VALUES not read), picture runs of Y (2 or 4), M (2), D (2) or DDD with
 YYYY/YY, any other non-letter a one-character separator, a letter (month
-names, eras) message 2518; YY in the default window (80 years back). Lilian =
+names, eras) message 2518, and so is any other run (MMM included), checked before its place in the date is read (`CEE-CHECK-RUN`); YY in the default window (80 years back). Lilian =
 `INTEGER-OF-DATE` + 6653 (a year before 1601 shifted 400 years). Feedback:
 LOW-VALUES, else severity 3 (BINARY, big-endian as the caller's), the message
 number, X'59' and "CEE" in EBCDIC (X'C3C5C5'), so CardDemo CSUTLDTC's hex 88

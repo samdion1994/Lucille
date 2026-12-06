@@ -224,7 +224,7 @@ def _scaffold_placeholder(
     # (AMBIGUOUS_PARAGRAPH, issue #284), so no case is scaffolded for it.
     ambiguous: list[str] = []
     if context is not None and context.program is not None:
-        duplicated = duplicated_paragraph_names(context.program)
+        duplicated = duplicated_paragraph_names(context.program, every=True)
         ambiguous = [name for name in sites_by_paragraph if name in duplicated]
         for name in ambiguous:
             del sites_by_paragraph[name]

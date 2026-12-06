@@ -1841,6 +1841,10 @@ class _TestCaseGate:
         self.reasons.extend(thru_reasons)
 
         ambiguous = sorted(reachable & duplicated_paragraph_names(program))
+        if case.perform_target in duplicated_paragraph_names(program, every=True):
+            # The driver PERFORMs the target unqualified, which does not
+            # compile for a name two SECTIONs define, inert or not.
+            ambiguous = sorted({*ambiguous, case.perform_target})
         if ambiguous:
             # Reachability, boundary-site matching and the splice plans all
             # key paragraphs by bare name: for a name defined in two SECTIONs

@@ -127,3 +127,27 @@ def test_a_name_with_one_body_doing_more_stays_ambiguous():
     result = parse(source, recovery=FAIL_FAST, filename="DP3.cbl")
     assert result.success, result.errors
     assert duplicated_paragraph_names(result.ast) == {"P-INIT", "P-DONE"}
+
+
+def test_an_inert_name_a_go_to_or_perform_names_stays_ambiguous():
+    # Where a GO TO to it falls through next depends on which definition
+    # it reaches; a PERFORM ... THRU range ends at one of them.
+    for reference in ("GO TO P-DONE", "PERFORM S1 THRU P-DONE", "PERFORM P-DONE"):
+        source = INERT.replace(
+            "           PERFORM S2.\n",
+            f"           PERFORM S2\n           {reference}.\n",
+        )
+        result = parse(source, recovery=FAIL_FAST, filename="DP3.cbl")
+        assert result.success, result.errors
+        assert duplicated_paragraph_names(result.ast) == {"P-INIT", "P-DONE"}
+    result = parse(INERT, recovery=FAIL_FAST, filename="DP3.cbl")
+    assert duplicated_paragraph_names(result.ast, every=True) == {"P-INIT", "P-DONE"}
+
+
+def test_a_case_performing_an_inert_duplicated_name_is_refused():
+    result = parse(INERT, recovery=FAIL_FAST, filename="DP3.cbl")
+    lines = normalize_fixed_format(INERT.splitlines()).splitlines()
+    surface = analyze(result.ast)
+    annotate_nested_sites(surface, collect_scope_map(result.ast, lines), lines)
+    reasons = check_test_case(surface, result.ast, _case("    PERFORM P-DONE\n"))
+    assert "AMBIGUOUS_PARAGRAPH" in [reason.code for reason in reasons]

@@ -2964,7 +2964,7 @@ ABEND is a problem).
 Static CALLs (2026-12-06): `ProgramBuilder._check` re-runs the check until
 no refused CALL can be linked: `_unmocked_calls` reads the names from the
 UNMOCKED_CALL fixes (the entry program's in `unmocked_reasons`, a linked
-program's only in `problems`), `_link_calls` copies each callee's source
+program's only in `problems`), `_link_calls` copies each callee's source (only one whose resolved path is under a PROGRAMS folder, `_own_source`: a link leading outside stays a refused CALL)
 beside the `.cut` (USE REAL CALL reads only paths under the `.cut`'s folder
 or the source's, relative) and `_suite_text` adds a `USE REAL CALL "X" FROM
 "X.cbl"` per callee. A callee is a program under PROGRAMS (`source_of`) or a

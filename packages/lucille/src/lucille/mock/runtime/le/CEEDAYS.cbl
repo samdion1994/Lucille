@@ -123,7 +123,10 @@
                MOVE FUNCTION UPPER-CASE(LS-PIC-TEXT(WS-I:1)) TO WS-CH
                IF WS-CH = 'Y' OR WS-CH = 'M' OR WS-CH = 'D'
                    PERFORM CEE-RUN-LENGTH
-                   PERFORM CEE-READ-NUMBER
+                   PERFORM CEE-CHECK-RUN
+                   IF WS-MSG = 0
+                       PERFORM CEE-READ-NUMBER
+                   END-IF
                    IF WS-MSG = 0
                        PERFORM CEE-KEEP-FIELD
                    END-IF
@@ -152,6 +155,21 @@
                   NOT = WS-CH
                ADD 1 TO WS-RUN
            END-PERFORM.
+
+      * Only YYYY, YY, MM, DD and DDD are read: any other run (MMM, a
+      * month name) is a picture CEEDAYS does not take, before its
+      * place in the date is looked at.
+       CEE-CHECK-RUN.
+           EVALUATE WS-CH ALSO WS-RUN
+               WHEN 'Y' ALSO 4
+               WHEN 'Y' ALSO 2
+               WHEN 'M' ALSO 2
+               WHEN 'D' ALSO 2
+               WHEN 'D' ALSO 3
+                   CONTINUE
+               WHEN OTHER
+                   MOVE 2518 TO WS-MSG
+           END-EVALUATE.
 
        CEE-READ-NUMBER.
            IF WS-RUN > 4

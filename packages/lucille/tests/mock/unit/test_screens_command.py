@@ -460,3 +460,24 @@ def test_the_calls_a_check_refused_are_named_once_in_order():
         '    USE REAL CALL "DATECHK" FROM "DATECHK.cbl"\n'
         "    PERFORM A THRU B\n"
     )
+
+
+def test_a_callee_linked_from_outside_the_programs_folder_is_not_copied(
+    tmp_path: Path,
+):
+    programs = tmp_path / "src"
+    programs.mkdir()
+    outside = tmp_path / "elsewhere.cbl"
+    outside.write_text("secret")
+    try:
+        (programs / "DATECHK.cbl").symlink_to(outside)
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    (programs / "OWN.cbl").write_text("own")
+    builder = ProgramBuilder(Programs(), tmp_path / "work", [programs], [])
+    folder = tmp_path / "cut"
+    folder.mkdir()
+    linked: dict[str, str] = {}
+    assert builder._link_calls(["DATECHK", "OWN"], linked, folder)
+    assert linked == {"OWN": "OWN.cbl"}
+    assert not (folder / "DATECHK.cbl").exists()
