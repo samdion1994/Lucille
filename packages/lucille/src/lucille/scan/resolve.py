@@ -160,6 +160,11 @@ def _candidates(
         ), False
     if kind == "copybook":
         return _copybook_candidates(index, name, language), False
+    if kind == "mapset":
+        # the BMS source first: a CSD's DEFINE MAPSET only names the load module
+        return index.get("bms_mapset", {}).get(name) or index.get(kind, {}).get(
+            name, []
+        ), False
     if kind != "table":
         return index.get(kind, {}).get(name, []), False
     tables = _table_candidates(index, "table", name)

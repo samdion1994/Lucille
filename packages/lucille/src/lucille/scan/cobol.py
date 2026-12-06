@@ -3,7 +3,7 @@
 A program yields ``calls`` (CALL, static or dynamic, and CICS LINK, XCTL and
 LOAD), ``includes`` (COPY and EXEC SQL INCLUDE), ``subroutine`` (each ENTRY
 name), the SQL rows of ``cobol_sql`` and the file, CICS file, IMS and MQ rows
-of ``cobol_data``; a copybook yields the ``includes`` it nests. Confidences follow the LandParty backend's COBOL
+of ``cobol_data`` and the map and transaction rows of ``cobol_screens``; a copybook yields the ``includes`` it nests. Confidences follow the LandParty backend's COBOL
 adapter: 0.9 a static CALL, 0.7 each value a dynamic CALL can take, 0.3 a
 dynamic CALL nothing resolves, 0.85 a CICS PROGRAM literal, 0.95 a COPY.
 """
@@ -18,7 +18,7 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core.wrappers import Wrapper
-from lucille.scan import cobol_data, cobol_sql, measures, rules, traits
+from lucille.scan import cobol_data, cobol_screens, cobol_sql, measures, rules, traits
 from lucille.scan.model import (
     CALLS,
     FAILED,
@@ -433,6 +433,9 @@ def _ast_connections(
     rows.extend(cobol_data.file_io_manifests(statements, units.unit_at, record_files))
     rows.extend(
         cobol_data.cics_file_connections(cics_nodes, units.unit_at, units.resolve)
+    )
+    rows.extend(
+        cobol_screens.screen_connections(cics_nodes, units.unit_at, units.resolve)
     )
     dli_calls = _dli_calls(ast, wrappers)
     rows.extend(cobol_data.ims_connections(dli_calls, units.unit_at))

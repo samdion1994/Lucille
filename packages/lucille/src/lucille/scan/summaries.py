@@ -15,7 +15,7 @@ metrics (``metrics.py``), so they cost no parse:
   test first; it is no measure of defects.
 - ``summaries`` (programs, execs and jobs): ``text``, a few plain sentences
   (what it is and how big, what starts it, what it calls, reads and
-  writes, its rules, whether it was read whole), ``tokens`` (what the
+  writes, the mapsets it shows and the transactions it starts next, its rules, whether it was read whole), ``tokens`` (what the
   summary costs to read) and ``rules_tokens`` (what the program's stored
   business rules cost), so an agent can budget before it asks.
 """
@@ -37,7 +37,11 @@ from lucille.scan.model import (
     INCLUDES,
     READS_FILE,
     READS_TABLE,
+    RECEIVES_MAP,
+    SENDS_MAP,
+    STARTS_TRANSACTION,
     SYSTEM,
+    UNRESOLVED,
     USES_VIEW,
     WRITES_FILE,
     WRITES_TABLE,
@@ -159,6 +163,8 @@ class _Uses:
         self.writes: set[str] = set()
         self.copybooks: set[str] = set()
         self.steps: set[str] = set()
+        self.screens: set[str] = set()
+        self.next_transactions: set[str] = set()
 
     def add(self, row: tuple[Any, ...]) -> None:
         source_name, kind, target, target_kind, resolution, derived, step = row
@@ -182,6 +188,10 @@ class _Uses:
             self.writes.add(target)
         elif kind in (READS_TABLE, USES_VIEW):
             self.reads.add(target)
+        elif kind in (SENDS_MAP, RECEIVES_MAP) and resolution != UNRESOLVED:
+            self.screens.add(target)
+        elif kind == STARTS_TRANSACTION and resolution != UNRESOLVED:
+            self.next_transactions.add(target)
 
 
 def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
@@ -237,6 +247,20 @@ def _not_whole(row: sqlite3.Row) -> list[str]:
     return [f"Not read whole ({row['parse_status']}{': ' + why if why else ''})."]
 
 
+def _screen_parts(uses: _Uses, starters: list[str]) -> list[str]:
+    """The mapsets a CICS program shows, and the transactions other than
+    its own that it starts next (its own is the pseudo-conversation)."""
+    parts = []
+    if uses.screens:
+        noun = "mapset" if len(uses.screens) == 1 else "mapsets"
+        parts.append(f"Shows {noun} {listed(sorted(uses.screens))}.")
+    own = {s.split(" ", 1)[1] for s in starters if s.startswith("transaction ")}
+    others = sorted(uses.next_transactions - own)
+    if others:
+        parts.append(f"Starts transaction {listed(others)} next.")
+    return parts
+
+
 def _program_text(row: sqlite3.Row, uses: _Uses, starters: list[str]) -> str:
     traits = json.loads(row["traits_json"] or "{}")
     language = _LANGUAGES.get(row["language"], row["language"])
@@ -252,6 +276,7 @@ def _program_text(row: sqlite3.Row, uses: _Uses, starters: list[str]) -> str:
     if uses.calls:
         parts.append(f"Calls {listed(sorted(uses.calls))}.")
     parts.extend(_reads_writes(uses))
+    parts.extend(_screen_parts(uses, starters))
     if row["validations"] or row["calculations"]:
         parts.append(
             f"{_count(row['validations'], 'validation')}, "

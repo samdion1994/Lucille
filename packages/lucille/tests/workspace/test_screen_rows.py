@@ -1,0 +1,59 @@
+"""The floorplan and ``lu docs`` read the scan's screen rows
+(``sends_map``, ``receives_map``, ``starts_transaction``)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from lucille.scan import api
+from lucille.workspace.docs import cli as docs_cli
+from lucille.workspace.floorplan import scan_data, screens
+from tests.scan.test_scan_screens import REPO, SCREEN_TYPES
+
+
+@pytest.fixture(scope="module")
+def scanned(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    root = tmp_path_factory.mktemp("screens")
+    for rel, text in REPO.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    path = root.parent / "screens.db"
+    api.scan_repository(root, path)
+    return root, path
+
+
+def test_floorplan_reads_the_mapsets_from_the_rows(
+    scanned: tuple[Path, Path], tmp_path: Path
+) -> None:
+    root, path = scanned
+    scan = scan_data.load_scan(path)
+    defined, sends = screens.mapsets(scan, tmp_path)  # no source to read
+    assert defined == {"LISTSET": "bms/LISTSET.bms", "SIGNSET": "bms/SIGNSET.bms"}
+    assert sends == {"cobol/ONLINE.cbl": ["ALONE", "LISTSET", "SIGNSET"]}
+    # a scan from before the rows: the source is read, and MAPSET(WS-MAPSET)
+    # gives a wrong name (WS) the rows do not
+    older = scan_data.ScanData(
+        scan.repo_root,
+        scan.scanned_at,
+        scan.files,
+        [link for link in scan.links if link.type not in SCREEN_TYPES],
+    )
+    assert screens.mapsets(older, root)[1] == {"cobol/ONLINE.cbl": ["SIGNSET", "WS"]}
+
+
+def test_docs_page_lists_screens_and_next_transactions(
+    scanned: tuple[Path, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "docs"
+    assert docs_cli.main(["--db", str(scanned[1]), "--out", str(out)]) == 0
+    page = (out / "programs" / "ONLINE.md").read_text(encoding="utf-8")
+    screens_part = page.split("## Screens", 1)[1].split("## ", 1)[0]
+    assert "`SIGNMAP` | sends | 14, 16 |" in screens_part
+    assert "`SIGNMAP` | receives | 13 |" in screens_part
+    assert "`LISTMAP` | sends | 17 |" in screens_part
+    nxt = page.split("## Next transaction", 1)[1].split("## ", 1)[0]
+    assert "| CICS START TRANSID | 21 |" in nxt
+    assert "CICS RETURN TRANSID (name in a variable) | 23 |" in nxt

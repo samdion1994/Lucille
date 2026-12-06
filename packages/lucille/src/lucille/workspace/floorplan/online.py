@@ -272,6 +272,9 @@ def _copied_by(scan: ScanData, by_id: dict[int, ScanFile]) -> dict[int, list[Sca
 def _add_link(screen: Screen, link: Any, by_id: dict[int, ScanFile]) -> None:
     command = str(link.detail.get("cics_command") or "").upper()
     target = by_id.get(link.target_id) if link.target_id else None
+    if link.type == "starts_transaction" and command == "RETURN":
+        screen.pseudo = True  # RETURN TRANSID: waits for the user's next input
+        return
     if link.type == "calls" and target is not None and target.kind == "program":
         if target.id == screen.file.id:
             return
@@ -317,7 +320,8 @@ def _code(root: Path, path: str) -> str:
 
 def _read_source(screen: Screen, root: Path, names: set[str]) -> None:
     code = _code(root, screen.file.path)
-    screen.pseudo = bool(_RETURN_TRANSID.search(code))
+    # a scan from before ``starts_transaction`` rows: read the source
+    screen.pseudo = screen.pseudo or bool(_RETURN_TRANSID.search(code))
     by_name = {p.rsplit("/", 1)[-1].rsplit(".", 1)[0].upper(): p for p in screen.nav}
     for match in _XCTL_LITERAL.finditer(code):
         path = by_name.get(match.group(1))

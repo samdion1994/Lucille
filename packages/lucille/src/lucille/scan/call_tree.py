@@ -45,7 +45,10 @@ from lucille.scan.model import (
     INCLUDES,
     INTERNAL,
     PREPARES_STATEMENT,
+    RECEIVES_MAP,
     RESOLVED,
+    SENDS_MAP,
+    STARTS_TRANSACTION,
     SUBROUTINE,
     SYSTEM,
     UNRESOLVED,
@@ -55,9 +58,14 @@ from lucille.scan.model import (
 MAX_DEPTH = 50
 #: The rows walked into the file they resolve to.
 _WALKED = frozenset({CALLS, EXECUTES, INCLUDES})
-#: The rows left out of a tree: a unit's own names and statements.
+#: The rows left out of a tree: a unit's own names and statements, and its
+#: screens and next transactions (no call: a transaction is an entry point of
+#: its own, and a pseudo-conversational program names its own every turn).
 _SKIPPED = frozenset(
     {
+        SENDS_MAP,
+        RECEIVES_MAP,
+        STARTS_TRANSACTION,
         SUBROUTINE,
         DECLARES_CURSOR,
         FETCHES_CURSOR,
