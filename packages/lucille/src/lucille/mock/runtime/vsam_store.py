@@ -358,6 +358,29 @@ class VsamStore:
         )
         return VsamResult("00")
 
+    def has_records(self, file: str) -> bool:
+        spec = self._spec(file)
+        row = self._conn.execute(
+            "SELECT 1 FROM vsam_records WHERE file = ? LIMIT 1", (spec.name,)
+        ).fetchone()
+        return row is not None
+
+    def start_at_end(self, file: str, *, key_name: str | None = None) -> VsamResult:
+        """Places the browse past the last record, so a read backwards
+        returns the last one (CICS STARTBR with a key of all X'FF')."""
+        spec = self._spec(file)
+        if self._open_modes.get(spec.name) not in _READ_MODES:
+            return VsamResult("47", message=f"{spec.name} not open for start")
+        key_spec = spec.key_spec(key_name)
+        if key_spec is None:
+            return VsamResult("23", message=f"unknown key {key_name}")
+        self._cursors[spec.name] = _CursorPos(
+            key_name=_cursor_key(spec, key_spec),
+            at=(b"\xff" * (key_spec.length + 1), 0),
+            inclusive=False,
+        )
+        return VsamResult("00")
+
     def read_next(self, file: str) -> VsamResult:
         return self._read_sequential(file, direction=1)
 

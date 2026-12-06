@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: The native backend (`auto`'s choice since 2026-11-20 wherever GnuCOBOL is found or downloadable) that runs GnuCOBOL on the host from a configured, downloaded or installed copy, and the opt-in lucille-cobc Docker container with its lifecycle, docker exec-based compile/run and sandbox model.
 tags: [runtime, docker, gnucobol, native]
-timestamp: 2026-12-05T15:00:00Z
+timestamp: 2026-12-06T00:30:00Z
 ---
 
 # Overview
@@ -860,6 +860,14 @@ DATE / DAY / TIME / DAY-OF-WEEK` with it. Default `2026/01/15 10:30:00.00`
 Without it a program that DISPLAYs or writes the date failed every recorded
 expectation and every oracle compare.
 
+The emulated CICS session (ASKTIME, FORMATTIME, the EIB) and DB2's
+`CURRENT DATE/TIME/TIMESTAMP` read the same instant through
+`executor.fixed_now(given, hour=...)`: their own `current_date` when given,
+else `COB_CURRENT_DATE`, else `LUCILLE_MOCK_CURRENT_DATE`, else the default.
+Before 2026-12-05 they answered 2026-01-01, so a CICS program that stamped a
+record with FORMATTIME and showed it next to a `CURRENT-DATE` disagreed with
+itself (found on CardDemo's bill payment).
+
 # Children killed on termination
 
 The native toolchain runs cobc and the test binary in their own sessions
@@ -1117,3 +1125,29 @@ scenario with a problem fails. FORMATTIME reads ABSTIME, DATESEP and TIMESEP
 `CicsSession` gained `send_text` (the screen a SEND TEXT leaves), `clock()`
 (the session's fixed date and time, for the EIB) and the FORMATTIME forms
 MMDDYYYY, DDMMYYYY and YYMMDD.
+
+RECEIVE MAP returns every field whose modified tag is on, not only what the
+user typed: a field the map defines FSET comes back with what the screen
+shows (its INITIAL when nothing was sent), and an attribute byte the program
+moved into `<field>A` before SEND MAP (`CicsTask._attributes`, read from the
+input structure the output one redefines) replaces the map's own attributes,
+its low bit in code page 037 being the tag. A field the user typed in comes
+back even when the map defines it protected (the program may unprotect it
+through its attribute byte). CardDemo's lists read the row key beside an `S`
+this way, and its update screens keep unchanged fields this way.
+STARTBR with a key of all X'FF' (HIGH-VALUES) that finds nothing
+starts the browse at the end of the file (`VsamStore.start_at_end`), so a
+READPREV returns the last record, as CICS does; with EQUAL it is NOTFND.
+A field the map defines DRK, or whose attribute byte is nondisplay
+(intensity bits X'0C', as DFHBMDAR), is blank on the rendered screen
+(`_dark`), so `EXPECT SCREEN` never finds a password or hidden key there; its
+value still travels in the map.
+A map that is not on the screen returns no INITIAL for its FSET fields, and
+what the user typed becomes what the screen shows (`_keep_typed`), so a later
+RECEIVE with nothing typed returns it. STARTBR with HIGH-VALUES on an empty
+file stays NOTFND (`VsamStore.has_records`). A SEND MAP without ERASE keeps
+what the screen holds only when the same mapset and map are on it
+(`_overlay`), and a field the program names again replaces what was typed
+there, whichever key (`NAME` or `NAMEO`) it uses (`_owner` gives `NAMEO` to
+NAME when the map has a field NAME). A map found without its mapset is on the
+screen under the mapset it was found in, and CLEAR forgets the screen.

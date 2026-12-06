@@ -1,0 +1,52 @@
+*> Sign-on: the checks COSGN00C makes, then the menu and sign-off.
+SCREENS "Sign on and sign off"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+    EXPECT SCREEN TO CONTAIN "Credit Card Demo Application"
+    EXPECT SCREEN TO CONTAIN "Date : 01/15/26"
+
+TURN "no user id"
+    PRESS ENTER
+    EXPECT MAP COSGN0A
+    EXPECT SCREEN TO CONTAIN "Please enter User ID ..."
+
+TURN "no password"
+    *> PASSWD is FSET with INITIAL '________', so the terminal sends the
+    *> underscores back and COSGN00C's "Please enter Password" never shows.
+    TYPE "USER0001" INTO USERID
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "Wrong Password. Try again ..."
+
+TURN "a user who does not exist"
+    TYPE "NOBODY" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "User not found. Try again ..."
+
+TURN "a wrong password"
+    TYPE "USER0001" INTO USERID
+    TYPE "WRONG" INTO PASSWD
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "Wrong Password. Try again ..."
+    EXPECT SCREEN NOT TO CONTAIN "WRONG"
+
+TURN "the right password opens the main menu"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT PROGRAMS COSGN00C COMEN01C
+    EXPECT MAP COMEN1A
+    EXPECT SCREEN TO CONTAIN "Main Menu"
+    EXPECT NEXT TRANSACTION CM00
+
+TURN "PF3 signs off"
+    PRESS PF3
+    EXPECT PROGRAMS COMEN01C COSGN00C
+    EXPECT MAP COSGN0A

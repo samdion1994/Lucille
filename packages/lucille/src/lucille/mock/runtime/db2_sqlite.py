@@ -19,7 +19,6 @@ import csv
 import datetime as _dt
 import json
 import math
-import os
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -36,6 +35,7 @@ from lucille.mock.runtime.db2_exact import (
     register_exact_arithmetic,
     rewrite_arithmetic,
 )
+from lucille.mock.runtime.executor import fixed_now
 
 #: Documented DB2 SQLCODE constants emulated by :class:`Db2SqliteEngine`.
 SQLCODE_OK = 0
@@ -633,18 +633,7 @@ def _build_create_table_sql(
 
 
 def _resolve_clock(current_date: str | None) -> _dt.datetime:
-    raw = (current_date or os.environ.get("LUCILLE_MOCK_CURRENT_DATE") or "").strip()
-    digits = re.sub(r"[^0-9]", "", raw)
-    if len(digits) >= 8:
-        try:
-            year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
-            hour = int(digits[8:10]) if len(digits) >= 10 else 0
-            minute = int(digits[10:12]) if len(digits) >= 12 else 0
-            second = int(digits[12:14]) if len(digits) >= 14 else 0
-            return _dt.datetime(year, month, day, hour, minute, second)
-        except ValueError:
-            pass
-    return _dt.datetime(2026, 1, 1, 0, 0, 0)
+    return fixed_now(current_date)
 
 
 def _exact_number(value: Any) -> int | float | None:

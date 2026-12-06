@@ -1,0 +1,64 @@
+*> Bill payment: pays an account's balance, then finds nothing left to pay,
+*> and the payment is in the transaction list. Cards and accounts are made by
+*> hand (data/); customers and transactions come from lu testdata.
+SCREENS "Bill payment"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+FILE CARDDAT FROM "data/carddata.dat" RECORD 150 KEY 1 16
+FILE CARDAIX FROM "data/carddata.dat" RECORD 150 KEY 17 11
+FILE CCXREF FROM "data/cardxref.dat" RECORD 50 KEY 1 16
+FILE CXACAIX FROM "data/cardxref.dat" RECORD 50 KEY 26 11
+FILE ACCTDAT FROM "data/acctdata.dat" RECORD 300 KEY 1 11
+TESTDATA "testdata"
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "sign on"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT MAP COMEN1A
+
+TURN "option 10 opens bill payment"
+    TYPE "10" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COBIL00C
+    EXPECT MAP COBIL0A
+
+TURN "an account that does not exist"
+    TYPE "00000000099" INTO ACTIDIN
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "Account ID NOT found..."
+
+TURN "the account shows its balance"
+    TYPE "00000000001" INTO ACTIDIN
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "+0000000125.00"
+    EXPECT SCREEN TO CONTAIN "Confirm to make a bill payment..."
+
+TURN "Y pays it"
+    TYPE "00000000001" INTO ACTIDIN
+    TYPE "Y" INTO CONFIRM
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "Payment successful."
+    EXPECT NO ABEND
+
+TURN "nothing is left to pay"
+    TYPE "00000000001" INTO ACTIDIN
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "You have nothing to pay..."
+
+TURN "PF3 back to the menu"
+    PRESS PF3
+    EXPECT MAP COMEN1A
+
+TURN "the payment is in the transaction list, dated today"
+    TYPE "6" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COTRN00C
+    EXPECT SCREEN TO CONTAIN "01/15/26   BILL PAYMENT - ONLINE        +00000125.00"
