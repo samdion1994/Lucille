@@ -80,6 +80,8 @@ class Table:
     #: Field index -> the level 88 digits it keeps to (empty: any digits),
     #: for each field :func:`use_digits` gave digits.
     digit_fields: dict[int, list[str]] = field(default_factory=dict)
+    #: Field index -> its line in ``Result.digits``.
+    digit_lines: dict[int, str] = field(default_factory=dict)
 
     @property
     def length(self) -> int:
@@ -356,7 +358,26 @@ def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
             )
         table.digit_fields[index] = allowed
         name = getattr(spec, "name", index)
-        result.digits.append(f"{column.dataset}: {name} holds digits ({why})")
+        table.digit_lines[index] = f"{column.dataset}: {name} holds digits ({why})"
+        result.digits.append(table.digit_lines[index])
+
+
+def _check_digits(tables: dict[str, Table], result: Result) -> None:
+    """Take back the claim that a field holds digits where a link then gave
+    it values of another field that are not (a key kept to its level 88
+    letters): the link stands, the report says so."""
+    for dataset, table in tables.items():
+        for index, line in table.digit_lines.items():
+            if all(str(row[index]).isdigit() for row in table.data.rows):
+                continue
+            if line in result.digits:
+                result.digits.remove(line)
+            name = getattr(table.data.fields[index], "name", index)
+            result.notes.append(
+                f"{dataset}: {name} is moved to a numeric item but a link gives "
+                "it values that are not digits, so a check that it IS NUMERIC "
+                "fails"
+            )
 
 
 def _digits_for(
@@ -414,6 +435,7 @@ def build(
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
+    _check_digits(tables, result)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

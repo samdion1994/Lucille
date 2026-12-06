@@ -311,3 +311,16 @@ def test_a_masked_field_that_holds_digits_gets_digits() -> None:
     masked = [["X"] for _ in table.data.rows]
     builder._digits_after_mask(table, masked, 3)
     assert all(row[0].isdigit() for row in masked)
+
+
+def test_a_link_that_gives_letters_takes_back_the_digits_claim() -> None:
+    plan = planner.Plan()
+    plan.digits[planner.Column("A", 0, 1)] = "why"
+    table = _table(["a", "b"], [])
+    result = builder.Result()
+    builder.use_digits(table, plan, 3, result)
+    assert len(result.digits) == 1
+    table.data.rows[1][0] = "Y"  # what a key kept to its 88 values would give
+    builder._check_digits({"A": table}, result)
+    assert result.digits == []
+    assert any("IS NUMERIC fails" in note for note in result.notes)

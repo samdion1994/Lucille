@@ -146,8 +146,9 @@ def idcams_dataset_uses(step: Step) -> list[tuple[str, str, str]]:
 
 
 #: What a ``DEFINE AIX`` or ``DEFINE PATH`` stands over: its base cluster
-#: (``RELATE``), or the alternate index the path reaches (``PATHENTRY``).
-_RELATION_OPERANDS = {"AIX": "RELATE", "PATH": "PATHENTRY"}
+#: (``RELATE``, ``REL``), or the alternate index the path reaches
+#: (``PATHENTRY``, ``PENT``).
+_RELATION_OPERANDS = {"AIX": "RELATE|REL", "PATH": "PATHENTRY|PENT"}
 
 
 def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
@@ -170,7 +171,7 @@ def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
         rest = line[define.end() :]
         name = _RE_NAME_PARAM.search(rest)
         over = re.search(
-            rf"\b{operand}\s*\(\s*({_ENTRY_NAME})\s*\)", rest, re.IGNORECASE
+            rf"\b(?:{operand})\s*\(\s*({_ENTRY_NAME})\s*\)", rest, re.IGNORECASE
         )
         if name and over:
             found.append(
