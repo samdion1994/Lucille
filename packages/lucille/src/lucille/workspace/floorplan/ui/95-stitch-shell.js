@@ -158,9 +158,7 @@ body.zl-has-sidebar #ask {
 
 /* Single theme only + hide redundant header buttons (keep #filters-btn & panel toggle) */
 #theme-toggle,
-header .hr #hdr-ext,
-header .hr #flows-btn,
-header .hr > .rel:has(#flows-btn) {
+header .hr #hdr-ext {
   display: none !important;
 }
 
@@ -241,7 +239,7 @@ header .hr > .rel:has(#flows-btn) {
 }
 
 /* Hide map chrome when a Stitch view is active */
-body.zl-shell-active header,
+body.zl-shell-active > header,
 body.zl-shell-active #stage,
 body.zl-shell-active #panel,
 body.zl-shell-active #panel-resize {
@@ -1374,9 +1372,16 @@ html.zl-side-collapsed .zl-map-arrow {
         SERVER.want = res.want;
         SERVER.cli = res.cli;
         SERVER.version = res.version;
+        // the map's Ask bar reads its own state: start it over on the new
+        // provider (and drop the old provider's conversation), then badge it
+        SC.refreshEngine?.();
         syncEngineBadges();
+      } else {
+        SC.toast?.(res?.error || 'The provider could not be switched.');
       }
-    } catch { /* ignore */ }
+    } catch {
+      SC.toast?.('The provider could not be switched.');
+    }
   }
 
   function openEngineMenu(anchor) {
@@ -1513,6 +1518,20 @@ html.zl-side-collapsed .zl-map-arrow {
   const files = G.files || [];
   const nodes = G.nodes || [];
   const links = G.links || [];
+  // links by their source id, built once (Transaction and Batch look up only
+  // the sources each entry uses instead of scanning every link per entry)
+  let linksBySource = null;
+  const linksFrom = (id) => {
+    if (!linksBySource) {
+      linksBySource = new Map();
+      for (const l of links) {
+        if (!l.a) continue;
+        const list = linksBySource.get(l.a);
+        if (list) list.push(l); else linksBySource.set(l.a, [l]);
+      }
+    }
+    return linksBySource.get(id) || [];
+  };
   const routes = G.routes || [];
   const flows = [...(G.flows || []), ...(G.more_flows || [])];
   const datasets = G.datasets || [];
@@ -1703,7 +1722,9 @@ html.zl-side-collapsed .zl-map-arrow {
     const answerBox = document.getElementById('zl-home-answer');
     const homeEng = document.getElementById('zl-home-engine');
     let homeAskCtl = null;
+    // A session resumes only with the provider that issued it.
     let homeSession = undefined;
+    let homeSessionEngine = null;
     if (homeEng) {
       homeEng.addEventListener('click', (ev) => {
         ev.preventDefault();
@@ -1758,6 +1779,8 @@ html.zl-side-collapsed .zl-map-arrow {
       }
       if (homeAskCtl) homeAskCtl.abort();
       homeAskCtl = new AbortController();
+      const askEngine = SERVER.engine;
+      const session = homeSessionEngine === askEngine ? homeSession : undefined;
       answerBox.hidden = false;
       answerBox.innerHTML = `
         <div class="zl-home-answer-hdr">
@@ -1775,7 +1798,7 @@ html.zl-side-collapsed .zl-map-arrow {
           method: 'POST',
           signal: homeAskCtl.signal,
           headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
-          body: JSON.stringify({ question: q, mode: 'ask', session: homeSession, audience: window.ZL_MODE ? window.ZL_MODE() : undefined }),
+          body: JSON.stringify({ question: q, mode: 'ask', session, audience: window.ZL_MODE ? window.ZL_MODE() : undefined }),
         });
         if (!res.ok || !res.body) throw new Error(`Server returned ${res.status}`);
         const reader = res.body.getReader();
@@ -1797,7 +1820,10 @@ html.zl-side-collapsed .zl-map-arrow {
               if (pEl && data?.text) pEl.textContent = data.text;
             } else if (ev === 'answer') {
               ans = data;
-              homeSession = data?.session || homeSession;
+              if (data?.session && askEngine === SERVER.engine) {
+                homeSession = data.session;
+                homeSessionEngine = askEngine;
+              }
             } else if (ev === 'failure') {
               throw new Error(data?.message || 'Ask failed');
             }
@@ -2447,7 +2473,9 @@ html.zl-side-collapsed .zl-map-arrow {
     draw();
   }
 
-  function renderResources() {
+  // The resources the Resources view lists (datasets, DB2 tables and IMS
+  // segments, outside data stores); the command palette indexes the same list.
+  function resourceItems() {
     const items = [];
     const devres = G.devres || [];
     for (const d of datasets) {
@@ -2502,7 +2530,11 @@ html.zl-side-collapsed .zl-map-arrow {
         });
       }
     }
+    return items;
+  }
 
+  function renderResources() {
+    const items = resourceItems();
     const counts = {
       all: items.length,
       VSAM: items.filter((x) => x.type === 'VSAM').length,
@@ -2611,14 +2643,23 @@ html.zl-side-collapsed .zl-map-arrow {
     draw();
   }
 
+  // One shell argument, for a command the user pastes: a path with a space
+  // (or another character a shell splits or expands on) goes in double
+  // quotes, which cmd, PowerShell and sh all read as one argument.
+  const shellArg = (p) => (/^[\w./:\\@+-]+$/.test(p) ? p : `"${String(p).replace(/(["$`])/g, '\\$1')}"`);
+
   // ---------- View: Transaction ----------
   function renderTransaction() {
     const screenByFile = new Map(screens.map((s) => [s.file, s]));
-    const routeFiles = new Set(routes.map((r) => r.f).filter(Boolean));
+    // a route's method says what it is: TRAN is a CICS transaction (graph.py),
+    // whatever else its program's screen is tagged with
+    const routeKind = (r, sc) => (r.m === 'TRAN' ? 'cics'
+      : (r.m || '').toUpperCase().includes('IMS') || (sc?.tags || []).includes('IMS') ? 'ims' : 'cics');
+    const imsRouteFiles = new Set(routes.filter((r) => routeKind(r, screenByFile.get(r.f)) === 'ims').map((r) => r.f).filter(Boolean));
 
     const buildTxItem = (r, sc) => {
       const prog = (r.f || '').split('/').pop().replace(/\.[^.]+$/, '');
-      const kind = (r.m || '').toUpperCase().includes('IMS') || (sc?.tags || []).includes('IMS') ? 'ims' : 'cics';
+      const kind = routeKind(r, sc);
       const flowId = sc?.journey || ('tran.' + r.p);
       const flow = flowById.get(flowId);
 
@@ -2646,9 +2687,7 @@ html.zl-side-collapsed .zl-map-arrow {
         else if (id.includes('ext.datasets.')) tagSet.add('DATA');
       };
       for (const b of sc?.behind || []) checkNode(b.id);
-      for (const l of links) {
-        if (l.a && l.a.startsWith('f:') && progRefs.has(l.a.slice(2))) checkNode(l.b);
-      }
+      for (const p of progRefs) for (const l of linksFrom('f:' + p)) checkNode(l.b);
 
       return {
         code: r.p || sc?.url || '—',
@@ -2663,9 +2702,10 @@ html.zl-side-collapsed .zl-map-arrow {
     };
 
     const items = routes.map((r) => buildTxItem(r, screenByFile.get(r.f)));
-    // Include IMS screens not already present in routes (matches Metrics Card 10)
+    // Include IMS screens not already listed as an IMS entry (matches Metrics
+    // Card 10); a CICS route for the same program does not stand in for it
     for (const s of screens) {
-      if ((s.tags || []).includes('IMS') && s.file && !routeFiles.has(s.file)) {
+      if ((s.tags || []).includes('IMS') && s.file && !imsRouteFiles.has(s.file)) {
         items.push(buildTxItem({ p: s.url || s.name || 'IMS', f: s.file, m: 'IMS', d: s.description || s.name }, s));
       }
     }
@@ -2940,9 +2980,8 @@ html.zl-side-collapsed .zl-map-arrow {
         else if (id.includes('ext.datasets.')) tagSet.add('DATA');
       };
       for (const d of f.data || []) checkNode(d);
-      for (const l of links) {
-        if (l.a === jclRef || (l.a?.startsWith('f:') && progRefs.has(l.a.slice(2)))) checkNode(l.b);
-      }
+      const sources = new Set([jclRef, ...[...progRefs].map((p) => 'f:' + p)]);
+      for (const src of sources) if (src) for (const l of linksFrom(src)) checkNode(l.b);
 
       const tags = [...tagSet];
       const desc = (jclFile && jclFile.d) || f.title || f.description || '';
@@ -3105,7 +3144,8 @@ html.zl-side-collapsed .zl-map-arrow {
           users: (d.readers || []).length + (d.writers || []).length,
           summary: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`,
         }));
-    const sharedBothCount = allSharedData.filter((d) => d.both).length;
+    // the list is capped (modes.py MAX_SHARED); the count is not
+    const sharedBothCount = G.architect?.counts?.shared ?? allSharedData.filter((d) => d.both).length;
     const sharedData = allSharedData.slice(0, 5);
 
     const linkData = links.filter((l) => l.k === 'data' || l.k === 'import').length;
@@ -3181,9 +3221,14 @@ html.zl-side-collapsed .zl-map-arrow {
     const totalRules = ruleRows.reduce((s, r) => s + r.count, 0);
 
     // 5. Online / IMS Transaction vs Batch Footprint (deduplicated jobs, consistent denominator)
-    const imsTxCount = routes.filter((r) => (r.m || '').toUpperCase().includes('IMS')).length
-      + screens.filter((s) => (s.tags || []).includes('IMS') && !routes.some((r) => r.f === s.file)).length;
-    const cicsTxCount = Math.max(0, routes.length - routes.filter((r) => (r.m || '').toUpperCase().includes('IMS')).length);
+    // the same rule as the Transaction view: a TRAN route is CICS, and an IMS
+    // screen counts unless an IMS route already lists its program
+    const imsRoutes = routes.filter((r) => r.m !== 'TRAN' && ((r.m || '').toUpperCase().includes('IMS')
+      || screens.some((s) => s.file === r.f && (s.tags || []).includes('IMS'))));
+    const imsRouteFiles = new Set(imsRoutes.map((r) => r.f).filter(Boolean));
+    const imsTxCount = imsRoutes.length
+      + screens.filter((s) => (s.tags || []).includes('IMS') && s.file && !imsRouteFiles.has(s.file)).length;
+    const cicsTxCount = Math.max(0, routes.length - imsRoutes.length);
     const dedupBatch = getDeduplicatedBatchFlows();
     const batchJobCount = dedupBatch.filter((f) => !f.id.startsWith('chain.')).length;
     const onlineProgs = new Set(routes.map((r) => 'f:' + r.f));
@@ -3229,10 +3274,17 @@ html.zl-side-collapsed .zl-map-arrow {
               <div>
                 <div class="zl-prog-row-top">
                   <span>Program Call Edges</span>
-                  <span class="zl-mono" style="color:var(--frappe-green)">${linkCall + linkOther} <span style="color:var(--frappe-subtext0)">(${pct(linkCall + linkOther, links.length)}%)</span></span>
+                  <span class="zl-mono" style="color:var(--frappe-green)">${linkCall} <span style="color:var(--frappe-subtext0)">(${pct(linkCall, links.length)}%)</span></span>
                 </div>
-                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(linkCall + linkOther, links.length)}%;background:var(--frappe-green)"></div></div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(linkCall, links.length)}%;background:var(--frappe-green)"></div></div>
               </div>
+              ${linkOther ? `<div>
+                <div class="zl-prog-row-top">
+                  <span>Other Edges (routes, screens)</span>
+                  <span class="zl-mono" style="color:var(--frappe-subtext0)">${linkOther} <span style="color:var(--frappe-subtext0)">(${pct(linkOther, links.length)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(linkOther, links.length)}%;background:var(--frappe-overlay1, var(--frappe-subtext0))"></div></div>
+              </div>` : ''}
             </div>
           </section>
 
@@ -3515,7 +3567,7 @@ html.zl-side-collapsed .zl-map-arrow {
                     <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(f.p)}">${h(f.name || f.p)}</div>
                     <div class="zl-col-2"><span class="zl-badge">.cut suite</span></div>
                     <div class="zl-col-5 zl-cell-muted zl-trunc" title="${hk(f.d || 'Mocked boundaries preview')}">${h(f.d || 'Mocked boundaries preview')}</div>
-                    <div class="zl-col-2 zl-right"><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + f.p)}" title="Copy CLI command">Copy CLI</button></div>
+                    <div class="zl-col-2 zl-right"><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + shellArg(f.p))}" title="Copy CLI command">Copy CLI</button></div>
                   </div>
                 `).join('')}
               </div>
@@ -3575,7 +3627,10 @@ html.zl-side-collapsed .zl-map-arrow {
       if (!isMap || !hasDeepMapHash) {
         const targetHash = '#view=' + view;
         if (location.hash !== targetHash) {
-          try { history.pushState(null, '', targetHash); } catch { location.hash = targetHash; }
+          try {
+            if (opts.replace) history.replaceState(null, '', targetHash);
+            else history.pushState(null, '', targetHash);
+          } catch { location.hash = targetHash; }
         }
       }
     }
@@ -3595,20 +3650,20 @@ html.zl-side-collapsed .zl-map-arrow {
     else if (view === 'mock') renderMock();
   }
 
-  window.addEventListener('hashchange', () => {
-    const hashView = parseViewHash();
-    if (hashView) {
-      if (hashView !== currentView) setView(hashView, { fromHash: true });
-    } else if (/[#&](s|c|f)=/.test(location.hash)) {
-      if (currentView !== 'map') setView('map', { fromHash: true });
-    }
-  });
+  // Every entry the shell writes is #view=<name>; any other entry (a map
+  // selection, or the map's root, which has no fragment) is the map's.
+  const followHistory = () => {
+    const target = parseViewHash() || 'map';
+    if (target !== currentView) setView(target, { fromHash: true });
+  };
+  window.addEventListener('hashchange', followHistory);
+  window.addEventListener('popstate', followHistory);
 
   // Wire sidebar events
   document.getElementById('zl-home-btn').addEventListener('click', () => setView('home'));
   document.getElementById('zl-map-btn').addEventListener('click', () => setView('map'));
   document.getElementById('zl-export-btn')?.addEventListener('click', () => {
-    document.getElementById('export-btn')?.click();
+    document.getElementById('btn-export')?.click();
   });
 
   // ---------- Global Shell Command Palette (Ctrl/Cmd+K) ----------
@@ -3634,7 +3689,7 @@ html.zl-side-collapsed .zl-map-arrow {
   const cmdIndex = [
     ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: n.label || n.id, sub: n.summary || '', run: () => openInMap('n:' + n.id) })),
     ...files.map((f) => ({ kind: (f.l || f.kind || 'File').toUpperCase(), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
-    ...datasets.map((d) => ({ kind: d.kind || 'Dataset', label: d.name, sub: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`, run: () => { setView('resources'); renderResourceDetail({ id: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''), name: d.name, type: 'VSAM', badge: d.kind || 'VSAM', usage: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`, dataset: d }, renderResources); } })),
+    ...resourceItems().map((it) => ({ kind: it.badge || it.type, label: it.name, sub: it.usage || '', run: () => { setView('resources'); renderResourceDetail(it, renderResources); } })),
     ...routes.map((r) => ({ kind: 'Transaction', label: r.p, sub: r.d || r.f, run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
     ...screens.map((s) => ({ kind: 'Screen', label: s.name || s.url, sub: s.url || s.file, run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
     ...getDeduplicatedBatchFlows().map((fl) => ({ kind: 'Batch', label: fl.id.replace(/^(all\.)?(job|chain)\./, ''), sub: fl.title || fl.description || '', run: () => playInMap(fl.id) })),
@@ -3666,6 +3721,7 @@ html.zl-side-collapsed .zl-map-arrow {
   }
   cmdInput.addEventListener('input', () => { cmdActive = 0; renderCmdList(); });
   cmdInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return; // an IME is composing: its Enter confirms text
     if (e.key === 'ArrowDown') { e.preventDefault(); if (cmdMatches.length) { cmdActive = (cmdActive + 1) % cmdMatches.length; renderCmdList(); } }
     else if (e.key === 'ArrowUp') { e.preventDefault(); if (cmdMatches.length) { cmdActive = (cmdActive - 1 + cmdMatches.length) % cmdMatches.length; renderCmdList(); } }
     else if (e.key === 'Enter' && cmdMatches[cmdActive]) { e.preventDefault(); const it = cmdMatches[cmdActive]; cmdPal.hidden = true; it.run(); }
@@ -3703,6 +3759,14 @@ html.zl-side-collapsed .zl-map-arrow {
       closeEngineMenu(true);
       return;
     }
+    // Ctrl/Cmd+K opens the shell's palette from every view, the map included
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (cmdPal.hidden) openCmdPalette();
+      else cmdPal.hidden = true;
+      return;
+    }
     if (!document.body.classList.contains('zl-shell-active')) return;
     const tag = document.activeElement?.tagName || '';
     const inField = /INPUT|TEXTAREA|SELECT/.test(tag);
@@ -3720,13 +3784,6 @@ html.zl-side-collapsed .zl-map-arrow {
       input.value = '';
       input.dispatchEvent(new Event('input'));
       input.blur();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (cmdPal.hidden) openCmdPalette();
-      else cmdPal.hidden = true;
       return;
     }
     if (!inField) {
@@ -3749,5 +3806,7 @@ html.zl-side-collapsed .zl-map-arrow {
   // Open deep links or #view=... hash; otherwise start on the Stitch Starting Page
   const initialHashView = parseViewHash();
   const hasMapHash = /[#&](s|c|f)=/.test(location.hash);
-  setView(initialHashView || (hasMapHash ? 'map' : 'home'), { fromHash: !!initialHashView || hasMapHash });
+  // the first entry is replaced, not pushed: Back must not reach an entry
+  // with no fragment, which reads as the map's root
+  setView(initialHashView || (hasMapHash ? 'map' : 'home'), { fromHash: !!initialHashView || hasMapHash, replace: true });
 })();

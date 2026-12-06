@@ -488,6 +488,38 @@ VIEWER_TEXT += [
         "document.documentElement.style.setProperty("
         "'--panel-w', `${clamp(Math.round(w), 300, maxW)}px`); };",
     ),
+    (
+        # Clamp the inspector again when the room for it changes: the window
+        # resizes, or the Stitch sidebar collapses or expands (a class on
+        # <html> or <body>); the stored width comes back once there is room
+        "setPanelWidth(store.get('panelWidth', 360));",
+        "setPanelWidth(store.get('panelWidth', 360));\n"
+        "const reclampPanel = () => setPanelWidth(store.get('panelWidth', 360));\n"
+        "addEventListener('resize', reclampPanel);\n"
+        "{ const mo = new MutationObserver(reclampPanel); "
+        "for (const el of [document.documentElement, document.body]) "
+        "mo.observe(el, { attributes: true, attributeFilter: ['class'] }); }",
+    ),
+    (
+        # the Stitch shell switched the Ask provider: the map's Ask bar starts
+        # over on it, and drops the old provider's conversation
+        "askEngine: () => askState.engine,",
+        "askEngine: () => askState.engine, refreshEngine: () => { "
+        "askState.epoch = (askState.epoch || 0) + 1; askState.session = null; "
+        "if (askState.busy) cancelAsk(); detectEngine(); },",
+    ),
+    (
+        "async function askViaCli(question, progress, mode = 'ask') {\n",
+        "async function askViaCli(question, progress, mode = 'ask') {\n"
+        "  const epoch = askState.epoch;\n",
+    ),
+    (
+        # an answer from the provider in use before a switch starts no
+        # conversation with the new one
+        "if (mode === 'ask') askState.session = data.session || askState.session;",
+        "if (mode === 'ask' && epoch === askState.epoch) askState.session = "
+        "data.session || askState.session;",
+    ),
 ]
 
 
