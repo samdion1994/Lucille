@@ -30,6 +30,8 @@ from typing import Any
 #: Items one group lists, at most (``total`` keeps the full count).
 MAX_ITEMS = 200
 
+_MEMBER_KINDS = ("program", "copybook", "job", "proc")
+
 _GROUPS = (
     ("copied_by", "Copy it"),
     ("readers_store", "Read it"),
@@ -97,11 +99,19 @@ class _Index:
         return seen
 
     def store_index(self, item: str) -> int | None:
+        """A store by ``s:<index>``, by name, or by its card id when no other
+        store shares that card (several tables one DDL member defines)."""
         wanted = item.strip()
+        if wanted.startswith("s:") and wanted[2:].isdigit():
+            n = int(wanted[2:])
+            return n if n < len(self.stores) else None
         for i, s in enumerate(self.stores):
-            if wanted in (s["ref"], s["name"]) or wanted.upper() == s["name"].upper():
+            if wanted.upper() == s["name"].upper():
                 return i
-        return None
+        by_ref = [
+            i for i, s in enumerate(self.stores) if s["ref"] and s["ref"] == wanted
+        ]
+        return by_ref[0] if len(by_ref) == 1 else None
 
     def path_of(self, item: str) -> str | None:
         wanted = item.strip().replace("\\", "/").removeprefix("f:")
@@ -123,15 +133,16 @@ def _programs_reached(ix: _Index, path: str) -> tuple[set[str], set[str]]:
     return set(), {path} if ix.kind(path) == "program" else set()
 
 
-def _run_by(ix: _Index, programs: set[str]) -> set[str]:
-    """The jobs and PROCs that run *programs*, and the jobs that run those PROCs."""
+def _run_by(ix: _Index, programs: set[str], members: set[str]) -> set[str]:
+    """The jobs and PROCs that run *programs*, and the jobs that run those PROCs
+    or the PROCs among *members* (a PROC that changes the data itself)."""
     direct = {
         a
         for p in programs
         for a in ix.callers.get(p, ())
         if ix.kind(a) in ("job", "proc")
     }
-    procs = {p for p in direct if ix.kind(p) == "proc"}
+    procs = {p for p in direct | members if ix.kind(p) == "proc"}
     return direct | {
         j for j in ix.closure(procs, ix.callers) if ix.kind(j) in ("job", "proc")
     }
@@ -170,11 +181,15 @@ def _group(key: str, items: list[dict[str, str]]) -> dict[str, Any]:
 
 def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     """What a change to *item* (a member path or ``f:`` id or unique name,
-    a store's name or card id) may reach. ``{"error": ...}`` when the map
+    a store's name, ``s:<index>`` or card id) may reach. ``{"error": ...}`` when the map
     has no such member or store."""
     ix = _Index(graph)
     path = ix.path_of(item)
-    store = None if path else ix.store_index(item)
+    store = ix.store_index(item)
+    if path is not None and (store is None or ix.kind(path) in _MEMBER_KINDS):
+        store = None  # a member's path wins over a store defined in it
+    else:
+        path = None
     if path is None and store is None:
         return {"error": f"no member or store named {item!r} on the map"}
     groups: dict[str, list[dict[str, str]]] = {}
@@ -198,12 +213,15 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         groups["writers_store"] = [_item(ix, "f:" + p) for p in writers]
         groups["readers_store"] = [_item(ix, "f:" + p) for p in readers - writers]
         changed = {p for p in writers | readers if ix.kind(p) == "program"}
-        changed_members = set()
+        changed_members = {
+            p for p in writers | readers if ix.kind(p) in ("job", "proc")
+        }
     callers = {p for p in ix.closure(changed, ix.callers) if ix.kind(p) == "program"}
     programs = changed | callers
     groups["callers"] = [_item(ix, "f:" + p) for p in callers]
     groups["jobs"] = [
-        _item(ix, "f:" + p) for p in _run_by(ix, programs) - changed_members
+        _item(ix, "f:" + p)
+        for p in _run_by(ix, programs, changed_members) - changed_members
     ]
     groups["transactions"] = [_item(ix, r) for r in _transactions(ix, programs)]
     if path is not None and ix.kind(path) != "copybook":

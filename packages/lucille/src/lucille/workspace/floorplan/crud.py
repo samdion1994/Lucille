@@ -10,12 +10,14 @@ From the scan's connection rows, one letter per kind of access:
   to the dataset: ``READ`` / ``READNEXT`` / ``READPREV`` / ``STARTBR`` R,
   ``WRITE`` C, ``REWRITE`` U, ``DELETE`` D.
 - ``EXEC SQL``: ``SELECT`` / ``DECLARE CURSOR`` / ``FETCH`` R, ``INSERT`` C,
-  ``UPDATE`` / ``MERGE`` U, ``DELETE`` / ``TRUNCATE`` D.
+  ``UPDATE`` / ``MERGE`` U, ``DELETE`` / ``TRUNCATE`` D; a table the
+  statement only reads (``INSERT INTO H SELECT * FROM L``: L) is R.
 - DL/I calls: ``GU`` / ``GN`` / ``GNP`` / ``GH*`` R, ``ISRT`` C, ``REPL`` U,
   ``DLET`` D.
 - Jobs, only for what their utility steps do themselves (the DDs of a step
   that runs a program in the checkout are that program's work, in its row):
-  a ``DISP=NEW`` or ``MOD`` DD C or U, a DD deleted at step end D, a DD a
+  a ``DISP=NEW`` or ``MOD`` DD C or U, a DD deleted at step end D (so
+  ``(NEW,DELETE)`` is C and D; an abnormal-end DELETE is not counted), a DD a
   utility loads (``written_by``, such as IDCAMS ``REPRO OUTFILE``) C,
   any other DD R; IDCAMS control cards: ``DEFINE`` C, ``DELETE`` D,
   ``REPRO`` source R and target C. Library and control DDs (STEPLIB, SYSIN,
@@ -61,6 +63,7 @@ _SQL = {
     "DELETE": "D",
     "TRUNCATE": "D",
 }
+_MODIFYING = re.compile(r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE)\b")
 _DLI_CATEGORY = {"read": "R", "write": "C", "update": "U", "delete": "D"}
 _DLI = {"ISRT": "C", "REPL": "U", "DLET": "D"}
 _IDCAMS = {"define": "C", "delete": "D", "read": "R", "write": "C"}
@@ -78,10 +81,21 @@ def _dataset(name: str) -> str | None:
 
 
 def _sql_letter(link: ScanLink) -> str:
+    """A table's letter: a ``reads_table`` (a source table, even of an INSERT
+    ... SELECT) is R; a ``writes_table`` takes the statement's verb, or the
+    modifying verb inside it when the statement reads (``SELECT ... FROM
+    FINAL TABLE (INSERT INTO T ...)``)."""
+    if link.type == "reads_table":
+        return "R"
+    text = str(link.detail.get("sql_text") or "").upper()
     verb = str(link.detail.get("statement_type") or "").split("_")[0].upper()
     if verb not in _SQL:
-        verb = str(link.detail.get("sql_text") or "").split(" ")[0].upper()
-    return _SQL.get(verb, "R" if link.type == "reads_table" else "U")
+        verb = text.split(" ")[0]
+    letter = _SQL.get(verb, "")
+    if letter in ("", "R"):
+        found = _MODIFYING.search(text)
+        letter = _SQL[found.group(1)] if found else "U"
+    return letter
 
 
 def _dli_letter(link: ScanLink) -> str:
@@ -98,11 +112,12 @@ def _dd_letter(link: ScanLink) -> str:
     if link.detail.get("written_by"):
         return "C"
     parsed = parse_disposition(str(link.detail.get("disp") or "").strip())
-    if parsed.normal == "DELETE" and parsed.status in ("OLD", "SHR", "MOD"):
-        return "D"
+    letters = ""
     if link.type == "creates_dataset":
-        return "U" if parsed.status == "MOD" else "C"
-    return "R"
+        letters = "U" if parsed.status == "MOD" else "C"
+    if parsed.normal == "DELETE":  # deleted at step end (not only on failure)
+        letters += "D"
+    return letters or "R"
 
 
 class _Matrix:

@@ -299,3 +299,100 @@ def test_the_page_has_the_crud_and_impact_views() -> None:
     )
     assert 'data-view="crud"' in shell and 'data-view="impact"' in shell
     assert "window.ZL_EXTRA_VIEWS?.[view]" in shell
+
+
+def test_sql_letters_follow_the_table_not_only_the_statement() -> None:
+    """A table an INSERT only selects from is read; a table a SELECT changes
+    (``FROM FINAL TABLE (INSERT ...)``) is written."""
+    files = [_file(1, "c/P.cbl", "program")]
+    insert = {
+        "statement_type": "INSERT",
+        "sql_text": "INSERT INTO HIST SELECT * FROM LIVE",
+    }
+    final = {
+        "statement_type": "SELECT_SINGLE",
+        "sql_text": "SELECT ID INTO :ID FROM FINAL TABLE (INSERT INTO T8 (ID) VALUES (1))",
+    }
+    links = [
+        _link(1, "writes_table", "HIST", "table", insert),
+        _link(1, "reads_table", "LIVE", "table", insert),
+        _link(1, "writes_table", "T8", "table", final),
+    ]
+    cells = _cells(
+        build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    )
+    assert cells == {("P", "HIST"): "C", ("P", "LIVE"): "R", ("P", "T8"): "C"}
+
+
+def test_a_temporary_allocation_is_created_and_deleted() -> None:
+    files = [_file(1, "j/J.jcl", "job")]
+
+    def dd(name: str, disp: str) -> ScanLink:
+        return _link(
+            1,
+            "creates_dataset",
+            name,
+            "dataset",
+            {"step": "S", "ddname": name[2:], "disp": disp},
+        )
+
+    links = [
+        _link(1, "executes", "SORT", "program", {"step": "S"}, resolution="system"),
+        dd("P.WORK", "(NEW,DELETE,DELETE)"),
+        dd("P.KEEP", "(NEW,CATLG,DELETE)"),
+    ]
+    cells = _cells(
+        build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    )
+    assert cells == {("J", "P.WORK"): "CD", ("J", "P.KEEP"): "C"}
+
+
+def test_a_call_and_an_xctl_to_one_program_keep_both_kinds() -> None:
+    from lucille.workspace.floorplan.modes import _program_facts
+
+    links = [
+        _link(1, "calls", "B", "program", to=2),
+        _link(1, "calls", "B", "program", {"cics_command": "XCTL"}, to=2, line=20),
+        _link(1, "calls", "M", "program", {"cics_command": "XCTL"}, to=3),
+    ]
+    calls = _program_facts(links, {2: "c/B.cbl", 3: "c/M.cbl"})["calls"]
+    assert [c[3] for c in calls] == ["CALL/XCTL", "XCTL"]
+    graph = _graph()
+    graph["code"]["c/MENU.cbl"]["calls"][0][3] = "CALL/XCTL"
+    assert "MENU" in _names(impact_of(graph, "CPY"))["callers"]
+
+
+def test_a_proc_that_changes_a_store_brings_the_jobs_that_run_it() -> None:
+    graph = _graph()
+    graph["crud"]["members"].append(
+        {"ref": "f:p/PROC.prc", "name": "PROC", "kind": "proc"}
+    )
+    graph["crud"]["cells"].append([2, 0, "C", []])
+    store = _names(impact_of(graph, "D1"))
+    assert store["writers_store"] == ["A", "PROC"]
+    assert store["jobs"] == ["JOB"]
+    assert _names(impact_of(graph, "p/PROC.prc"))["jobs"] == ["JOB"]
+
+
+def test_a_store_on_a_ddl_card_is_found_by_its_card_only_when_alone() -> None:
+    graph = _graph()
+    graph["files"].append({"p": "d/T.ddl", "name": "T", "kind": "ddl"})
+    graph["crud"]["stores"] = [
+        {"ref": "f:d/T.ddl", "name": "T1", "kind": "table"},
+        {"ref": "f:d/T.ddl", "name": "T2", "kind": "table"},
+        {"ref": "f:d/U.ddl", "name": "U1", "kind": "table"},
+    ]
+    graph["files"].append({"p": "d/U.ddl", "name": "U", "kind": "ddl"})
+    assert impact_of(graph, "f:d/U.ddl")["target"]["name"] == "U1"
+    # two tables on one card: the card is the DDL member, the tables by name or s:<n>
+    assert impact_of(graph, "f:d/T.ddl")["target"]["kind"] == "ddl"
+    assert impact_of(graph, "s:1")["target"]["name"] == "T2"
+    assert impact_of(graph, "T1")["target"]["name"] == "T1"
+
+
+def test_a_lookup_that_finds_nothing_fails(tmp_path: Path, capsys: Any) -> None:
+    graph = {**_graph(), "nodes": []}
+    (tmp_path / "graph.json").write_text(json.dumps(graph), "utf-8")
+    for command in ("impact", "crud"):
+        assert main(["query", str(tmp_path), command, "NOWHERE"]) == 1
+        assert "NOWHERE" in json.loads(capsys.readouterr().out)["error"]

@@ -542,16 +542,24 @@ class GraphQuery:
         if command == "path" and len(args) >= 2:
             return self.path(args[0], args[1])
         if command == "impact" and args:
-            return impact_of(self.g, " ".join(args))
+            return _found(impact_of(self.g, " ".join(args)))
         if command == "crud" and args:
             # crud.py reads the JCL parser; importing query must not load it
             from lucille.workspace.floorplan.crud import crud_of
 
-            return crud_of(self.g, " ".join(args))
+            return _found(crud_of(self.g, " ".join(args)))
         raise QueryError(
             'commands: overview | find "<words>" [--kind module|file|endpoint|symbol|external] '
             "| show <id> | path <fromId> <toId> | impact <id or name> | crud <id or name>"
         )
+
+
+def _found(result: dict[str, Any]) -> dict[str, Any]:
+    """*result*, or a :class:`QueryError` (exit status 1) for a lookup that
+    found nothing."""
+    if "error" in result:
+        raise QueryError(str(result["error"]))
+    return result
 
 
 #: What an answer looks like (floorplan's schema; the viewer reads it).

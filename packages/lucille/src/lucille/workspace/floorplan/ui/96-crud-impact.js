@@ -55,8 +55,24 @@
     colsOf.get(s).push(cell);
   }
   const memberIndex = new Map(crud.members.map((m, i) => [m.ref, i]));
+  // a store by its card id, only where no other store shares that card
+  // (several tables one DDL member defines): impact.py's store_index
   const storeIndex = new Map();
-  crud.stores.forEach((s, i) => { if (s.ref && !storeIndex.has(s.ref)) storeIndex.set(s.ref, i); });
+  const shared = new Set();
+  crud.stores.forEach((s, i) => {
+    if (!s.ref) return;
+    if (storeIndex.has(s.ref)) shared.add(s.ref);
+    else storeIndex.set(s.ref, i);
+  });
+  for (const ref of shared) storeIndex.delete(ref);
+  const MEMBER_KINDS = ['program', 'copybook', 'job', 'proc'];
+  // what a map id or picker target stands for: an f: member id, or a store's index
+  function canon(target) {
+    if (typeof target === 'number') return crud.stores[target] ? target : null;
+    const path = target.startsWith('f:') && files.has(target.slice(2)) ? target.slice(2) : null;
+    if (path !== null && (MEMBER_KINDS.includes(kindOf(path)) || !storeIndex.has(target))) return target;
+    return storeIndex.has(target) ? storeIndex.get(target) : null;
+  }
 
   function closure(start, up) {
     const seen = new Set();
@@ -68,10 +84,10 @@
     }
     return seen;
   }
-  function runBy(programs) {
+  function runBy(programs, members) {
     const direct = new Set();
     for (const p of programs) for (const a of callers.get(p) || []) if (['job', 'proc'].includes(kindOf(a))) direct.add(a);
-    const procs = new Set([...direct].filter((p) => kindOf(p) === 'proc'));
+    const procs = new Set([...direct, ...members].filter((p) => kindOf(p) === 'proc'));
     for (const j of closure(procs, callers)) if (['job', 'proc'].includes(kindOf(j))) direct.add(j);
     return direct;
   }
@@ -96,13 +112,18 @@
   ];
 
   // impact.py's impact_of, for an f: id or a store's card id / index
+  const cache = new Map();
   function impactOf(target) {
+    const key = canon(target);
+    if (key === null) return null;
+    if (!cache.has(key)) cache.set(key, walk(key));
+    return cache.get(key);
+  }
+  function walk(key) {
     const groups = {};
     let path = null, store = null, head;
-    if (typeof target === 'number') store = target;
-    else if (target.startsWith('f:') && files.has(target.slice(2))) path = target.slice(2);
-    else if (storeIndex.has(target)) store = storeIndex.get(target);
-    else return null;
+    if (typeof key === 'number') store = key;
+    else path = key.slice(2);
     let changed, changedMembers;
     if (path !== null) {
       const k = kindOf(path);
@@ -120,12 +141,12 @@
       groups.writers_store = [...w].map((p) => item('f:' + p));
       groups.readers_store = [...r].filter((p) => !w.has(p)).map((p) => item('f:' + p));
       changed = new Set([...w, ...r].filter((p) => kindOf(p) === 'program'));
-      changedMembers = new Set();
+      changedMembers = new Set([...w, ...r].filter((p) => ['job', 'proc'].includes(kindOf(p))));
     }
     const up = new Set([...closure(changed, callers)].filter((p) => kindOf(p) === 'program'));
     const programs = new Set([...changed, ...up]);
     groups.callers = [...up].map((p) => item('f:' + p));
-    groups.jobs = [...runBy(programs)].filter((p) => !changedMembers.has(p)).map((p) => item('f:' + p));
+    groups.jobs = [...runBy(programs, changedMembers)].filter((p) => !changedMembers.has(p)).map((p) => item('f:' + p));
     groups.transactions = (G.routes || []).map((r, i) => (programs.has(r.f) ? item('r:' + i) : null)).filter(Boolean);
     if (path !== null && kindOf(path) !== 'copybook') {
       const touched = new Set();
@@ -172,8 +193,9 @@
     if (memberIndex.has(id)) {
       return (rowsOf.get(memberIndex.get(id)) || []).map(([, s, letters]) => ({ ref: crud.stores[s].ref, name: crud.stores[s].name, letters }));
     }
-    if (storeIndex.has(id)) {
-      return (colsOf.get(storeIndex.get(id)) || []).map(([m, , letters]) => ({ ref: crud.members[m].ref, name: crud.members[m].name, letters }));
+    const store = canon(id);
+    if (typeof store === 'number') {
+      return (colsOf.get(store) || []).map(([m, , letters]) => ({ ref: crud.members[m].ref, name: crud.members[m].name, letters }));
     }
     return [];
   }
@@ -193,7 +215,7 @@
         el.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', () => SC.reveal(a.dataset.go)));
         el.querySelector('[data-zl-impact-map]')?.addEventListener('click', () => showOnMap(reach));
         el.querySelector('[data-zl-impact-page]')?.addEventListener('click', () => {
-          impactState.target = id;
+          impactState.target = canon(id);
           window.ZL_SHOW_VIEW?.('impact');
         });
       },
@@ -254,7 +276,8 @@
   function csv() {
     const { cells, members, stores } = filtered();
     const at = new Map(cells.map(([m, s, l]) => [m + ',' + s, l]));
-    const q = (x) => `"${String(x).replace(/"/g, '""')}"`;
+    // quoted, and a label a spreadsheet would read as a formula kept as text
+    const q = (x) => `"${String(x).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
     const lines = [['member', 'kind', ...stores.map((s) => crud.stores[s].name)].map(q).join(',')];
     for (const m of members) lines.push([crud.members[m].name, crud.members[m].kind, ...stores.map((s) => at.get(m + ',' + s) || '')].map(q).join(','));
     const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' });
@@ -315,11 +338,15 @@
     draw();
   }
 
-  // what the impact view can be asked about: members, then stores
+  // what the impact view can be asked about: members (by f: id), then stores
+  // (by index); a label two share gets its path or a number added
   function choices() {
     const out = [];
-    for (const f of G.files || []) if (['program', 'copybook', 'job', 'proc'].includes(f.kind)) out.push({ label: `${f.name} (${f.kind})`, target: 'f:' + f.p });
-    crud.stores.forEach((s, i) => out.push({ label: `${s.name} (${s.kind.replace('_', ' ')})`, target: s.ref && storeIndex.get(s.ref) === i ? s.ref : i }));
+    for (const f of G.files || []) if (MEMBER_KINDS.includes(f.kind)) out.push({ label: `${f.name} (${f.kind})`, more: f.p, target: 'f:' + f.p });
+    crud.stores.forEach((s, i) => out.push({ label: `${s.name} (${s.kind.replace('_', ' ')})`, more: `#${i + 1}`, target: i }));
+    const seen = new Map();
+    for (const o of out) seen.set(o.label, (seen.get(o.label) || 0) + 1);
+    for (const o of out) if (seen.get(o.label) > 1) o.label = `${o.label.slice(0, -1)}, ${o.more})`;
     return out;
   }
 
