@@ -102,3 +102,42 @@ def test_the_cache_key_names_the_engine_asking(state: serve.MapServer) -> None:
     claude_agent, _ = state._agent_for("claude")
     claude = state.cache_key(ask, "ask", ("claude", claude_agent))
     assert copilot and claude and copilot != claude
+
+
+def test_a_missing_cli_never_replaces_a_working_one(
+    repo: Path, clis: dict[str, str]
+) -> None:
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    command = agents.find_cli("copilot", clis["copilot"])
+    state = serve.MapServer(repo, repo / "floorplan", command, None, "copilot")
+    page, agent = state.page, state.agent
+    result = state.set_engine("claude")  # no --claude, nothing on the PATH
+    assert not result["ok"] and result["code"] == "cli_missing"
+    assert (state.engine, state.agent, state.page) == ("copilot", agent, page)
+    assert state.settings()["engines"] == {"claude": False, "copilot": True}
+
+
+def test_the_wrapper_is_replaced_whole_never_through_a_link(
+    state: serve.MapServer, tmp_path: Path
+) -> None:
+    assert isinstance(state.agent, agents.CopilotAgent)
+    wrapper = state.agent.wrapper()
+    text = wrapper.read_text()
+    victim = tmp_path / "victim"
+    victim.write_text("keep me")
+    wrapper.unlink()
+    wrapper.symlink_to(victim)
+    state.agent.prepare()
+    assert victim.read_text() == "keep me"
+    assert not wrapper.is_symlink() and wrapper.read_text() == text
+    assert wrapper.stat().st_mode & 0o777 == 0o755
+    assert not [p for p in wrapper.parent.iterdir() if p.name.startswith(".")]
+
+
+def test_each_scan_database_has_its_own_wrapper(repo: Path, tmp_path: Path) -> None:
+    out = repo / "floorplan"
+    plain = agents.CopilotAgent(["copilot"], repo, out, None, None)
+    one = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "a.db")
+    two = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "b.db")
+    assert plain.wrapper().name.startswith(agents.WRAPPER)
+    assert len({plain.wrapper(), one.wrapper(), two.wrapper()}) == 3

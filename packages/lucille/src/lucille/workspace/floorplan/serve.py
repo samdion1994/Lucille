@@ -136,6 +136,8 @@ class MapServer:
         self.given: dict[str, str | None] = dict(given or {})
         #: The scan database answers are checked against.
         self.db = db or out / SCAN_DB
+        #: ``--db`` as given (None: the map's own), what each agent is made with.
+        self._db_given = db
         #: Saved answers (None: every question is asked).
         self.cache = AnswerCache(out) if cache else None
         #: The scan's names, read once per database (its mtime).
@@ -191,7 +193,9 @@ class MapServer:
             "cli": bool(agent),
             "engine": engine if agent else None,
             "want": engine,
-            "engines": {name: bool(self._cli(name)) for name in ENGINES},
+            "engines": {
+                name: name in self._agents or bool(self._cli(name)) for name in ENGINES
+            },
             "version": version,
             "model": self.model,
             "change": False,
@@ -204,7 +208,7 @@ class MapServer:
             return self._agents[engine]
         cli = self._cli(engine)
         agent = (
-            make_agent(engine, cli, self.repo, self.out, self.model, self.db)
+            make_agent(engine, cli, self.repo, self.out, self.model, self._db_given)
             if cli
             else None
         )
@@ -231,6 +235,15 @@ class MapServer:
             except OSError as exc:
                 logger.warning("could not prepare %s", engine, exc_info=True)
                 return {"ok": False, "code": "cli_error", "error": str(exc)}
+            if agent is None:
+                # a stale menu or another client: never trade a working
+                # engine for one that cannot answer
+                title = TITLES.get(engine) or engine
+                return {
+                    "ok": False,
+                    "code": "cli_missing",
+                    "error": f"{title} was not found, so the provider was not changed.",
+                }
             try:
                 self._publish((engine, agent, version))
             except (QueryError, OSError) as exc:
@@ -1009,6 +1022,8 @@ class Handler(BaseHTTPRequestHandler):
         status = 200 if result.get("ok") else 400
         if result.get("code") in ("map_unreadable", "cli_error"):
             status = 503
+        elif result.get("code") == "cli_missing":
+            status = 409
         self._json(result, status=status)
 
 
