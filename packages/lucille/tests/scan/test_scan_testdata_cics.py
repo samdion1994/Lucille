@@ -135,22 +135,28 @@ _PATH = """\
 """
 
 
-@pytest.fixture(scope="module")
-def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    root = tmp_path_factory.mktemp("cics") / "repo"
-    for name, text in {
-        "cbl/BATCHPGM.cbl": _BATCH,
-        "cbl/ONLINE.cbl": _ONLINE,
-        "csd/APP.csd": _CSD,
-        "jcl/BATCH.jcl": _RUN,
-        "jcl/DEFAIX.jcl": _DEFINE,
-        "jcl/DEFPATH.jcl": _PATH,
-    }.items():
+_FILES = {
+    "cbl/BATCHPGM.cbl": _BATCH,
+    "cbl/ONLINE.cbl": _ONLINE,
+    "csd/APP.csd": _CSD,
+    "jcl/BATCH.jcl": _RUN,
+    "jcl/DEFAIX.jcl": _DEFINE,
+    "jcl/DEFPATH.jcl": _PATH,
+}
+
+
+def _scanned(root: Path, encoding: str) -> Path:
+    for name, text in _FILES.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode(encoding))
     scan_repository(root, root / "scan.db", store_results=True)
     return root
+
+
+@pytest.fixture(scope="module")
+def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _scanned(tmp_path_factory.mktemp("cics") / "repo", "utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -324,3 +330,17 @@ def test_a_link_that_gives_letters_takes_back_the_digits_claim() -> None:
     builder._check_digits({"A": table}, result)
     assert result.digits == []
     assert any("IS NUMERIC fails" in note for note in result.notes)
+
+
+def test_an_ebcdic_checkout_gives_the_same_relations_and_links(
+    tmp_path: Path, repo: Path, plan: planner.Plan
+) -> None:
+    ebcdic = _scanned(tmp_path / "repo", "cp037")
+    with closing(sqlite3.connect(ebcdic / "scan.db")) as con:
+        relations = planner._relations(con)
+        links = planner.load(con).links
+    with closing(sqlite3.connect(repo / "scan.db")) as con:
+        assert relations == planner._relations(con)
+    assert [(x.source, x.target) for x in links] == [
+        (x.source, x.target) for x in plan.links
+    ]
