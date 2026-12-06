@@ -504,6 +504,7 @@ def test_a_save_cut_short_leaves_no_manifest(
     with pytest.raises(OSError):
         save_files(tmp_path / "data", out, store, sources)
     assert not (out / MANIFEST).exists()
+    assert (out / ".lu-saving").exists()
     monkeypatch.setattr(screen_testdata, "_write_atomic", real)
     # The next save writes the folder again.
     assert save_files(tmp_path / "data", out, store, sources) == [
@@ -593,3 +594,23 @@ def test_a_keyless_delete_takes_what_its_own_file_read(tmp_path: Path) -> None:
     assert run("DELETE", {"FILE": "ACCTS"})[0] == 0
     assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000001"})[0] == 13
     assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 0
+
+
+def test_save_data_never_writes_over_a_folder_that_is_no_earlier_save(
+    tmp_path: Path,
+) -> None:
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    out = tmp_path / "saved"
+    out.mkdir()
+    (out / "README.md").write_text("mine")
+    refused = save_files(tmp_path / "data", out, store, sources)
+    assert isinstance(refused, str) and "no earlier save" in refused
+    assert (out / "README.md").read_text() == "mine"
+
+
+def test_a_finished_save_leaves_no_mark(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    out = tmp_path / "saved"
+    save_files(tmp_path / "data", out, session.vsam_store, session.data_sources)
+    assert not (out / ".lu-saving").exists()

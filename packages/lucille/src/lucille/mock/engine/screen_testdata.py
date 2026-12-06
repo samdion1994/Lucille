@@ -258,8 +258,14 @@ def save_files(
     `folder` itself (the next run would start from this one's data), or it
     holds anything this save would not write, or a link.
 
-    The manifest is taken out first and written last, each file is written
-    beside its place and renamed over it (a link there is replaced, never
+    A folder that already holds files takes the save only when it is an
+    earlier save: it holds `testdata.json`, or the mark a save cut short
+    leaves, so a folder of someone else's files that happen to share a name
+    (README.md) is never written over.
+
+    The mark is written first and taken out last, the manifest is taken out
+    before any file and written after them, and each file is written beside
+    its place and renamed over it (a link there is replaced, never
     followed), so a save cut short leaves a folder with no manifest, which
     no scenario reads and the next save writes again."""
     source, target = folder.resolve(), out.resolve()
@@ -272,6 +278,7 @@ def save_files(
     if refusal is not None:
         return refusal
     target.mkdir(parents=True, exist_ok=True)
+    _write_atomic(target / _SAVING, b"")
     (target / MANIFEST).unlink(missing_ok=True)
     for child in target.glob(f"{_TEMPORARY}*"):
         child.unlink()
@@ -289,6 +296,7 @@ def save_files(
             entry["records"] = counts[entry["file"]]
     text = json.dumps(document, indent=2) + "\n"
     _write_atomic(target / MANIFEST, text.encode("utf-8"))
+    (target / _SAVING).unlink()
     return lines
 
 
@@ -321,26 +329,40 @@ def _copied_names(source: Path, document: dict[str, Any]) -> dict[str, Path]:
 #: one a save cut short left behind is taken out by the next save.
 _TEMPORARY = ".lu-save-"
 
+#: The mark of a save under way: there from before the manifest is taken
+#: out until after it is written back, so a folder holding it is a save cut
+#: short, which the next save may finish.
+_SAVING = ".lu-saving"
+
 
 def _foreign(out: Path, target: Path, written: set[str]) -> str | None:
     """Why `target` cannot take a save: not a folder, or it holds a link or
     anything but the files this save writes (and the temporary files of a
-    save cut short, which the save then takes out first)."""
+    save cut short, which the save then takes out first), or it holds files
+    but is no earlier save (neither `testdata.json` nor the mark of a save
+    cut short)."""
     if out.is_symlink() or (target.exists() and not target.is_dir()):
         return f"--save-data {out}: not a folder; name an empty or new folder"
     if not target.exists():
         return None
-    for child in target.iterdir():
+    children = list(target.iterdir())
+    for child in children:
         leftover = child.name.startswith(_TEMPORARY)
         if (
             child.is_symlink()
             or not child.is_file()
-            or (child.name not in written and not leftover)
+            or (child.name not in written and not leftover and child.name != _SAVING)
         ):
             return (
                 f"--save-data {out}: it holds {_plain(child.name)}, which this "
                 f"save would not write; name an empty or new folder"
             )
+    names = {child.name for child in children}
+    if children and not names & {MANIFEST, _SAVING}:
+        return (
+            f"--save-data {out}: it holds files but no earlier save; "
+            f"name an empty or new folder"
+        )
     return None
 
 

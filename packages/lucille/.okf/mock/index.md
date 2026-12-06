@@ -134,7 +134,11 @@ the save takes them out after the manifest. A manifest `file` that is not a
 plain name (`_plain_name`: no folder part, no backslash, not `.`/`..`) is a
 problem of the line, since the save writes under it. Base files are staged
 and grouped by manifest name, not resolved path, so two datasets on one host
-file through a link stay two store files (round 2).
+file through a link stay two store files (round 2). A non-empty `out` takes
+the save only when it is an earlier save: it holds `testdata.json` or the
+`.lu-saving` mark (`_SAVING`), written before the manifest goes and taken out
+after it comes back, so a folder whose README.md merely shares a name is
+refused and a save cut short can still be finished (round 3).
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 

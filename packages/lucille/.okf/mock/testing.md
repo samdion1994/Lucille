@@ -655,7 +655,9 @@ while saving keeps the report. Round 2: a manifest name with a folder part
 is a problem, a save takes out a `.lu-save-` leftover, two datasets on one
 linked file are staged apart, a keyless DELETE takes what its own CICS file
 read, and an ABEND after a DELETE that said DUPKEY reports a backout
-(`test_cics_wire_task.py`). `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+(`test_cics_wire_task.py`). Round 3: a folder holding only a README.md is
+refused and kept, a finished save leaves no `.lu-saving` mark, a cut-short
+one does. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values
