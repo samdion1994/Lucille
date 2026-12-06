@@ -125,3 +125,20 @@ def test_what_the_user_typed_comes_back_after_a_send_that_leaves_it_out() -> Non
         "SEND MAP", {"MAP": "LISTA", "MAPSET": "LIST", "NAME1O": "BOB"}
     )
     assert _receive(session, {})["SEL1I"] == "S"
+
+
+def test_a_field_the_program_sends_again_replaces_what_was_typed() -> None:
+    session = _session()
+    _receive(session, {"SEL1": "B"})
+    session.execute_command("SEND MAP", {"MAP": "LISTA", "MAPSET": "LIST", "SEL1": "C"})
+    assert session.screens[-1].text().splitlines()[4][1] == "C"
+    assert _receive(session, {})["SEL1I"] == "C"
+
+
+def test_the_same_map_name_in_another_mapset_is_another_screen() -> None:
+    session = _session()
+    session.load_bms(LIST_BMS.replace("LIST     DFHMSD", "OTHER    DFHMSD"))
+    session.set_turn_input(CicsUserTurn(aid="DFHENTER", inputs={"SEL1": "X"}))
+    session.execute_command("RECEIVE MAP", {"MAP": "LISTA", "MAPSET": "OTHER"})
+    # What came through OTHER is not kept as what LIST shows.
+    assert _receive(session, {})["SEL1I"] == ""

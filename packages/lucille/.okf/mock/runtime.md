@@ -1145,4 +1145,7 @@ value still travels in the map.
 A map that is not on the screen returns no INITIAL for its FSET fields, and
 what the user typed becomes what the screen shows (`_keep_typed`), so a later
 RECEIVE with nothing typed returns it. STARTBR with HIGH-VALUES on an empty
-file stays NOTFND.
+file stays NOTFND (`VsamStore.has_records`). A SEND MAP without ERASE keeps
+what the screen holds only when the same mapset and map are on it
+(`_overlay`), and a field the program names again replaces what was typed
+there, whichever key (`NAME` or `NAMEO`) it uses.

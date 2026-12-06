@@ -224,6 +224,25 @@ def _dark(attributes: Sequence[str], attribute_byte: str | None) -> bool:
     return "DRK" in attributes
 
 
+def _overlay(
+    screen: CicsScreenState | None, bms_map: BmsMap | None, sent: dict[str, str]
+) -> dict[str, str]:
+    """A SEND MAP without ERASE over the same map: what the screen holds,
+    with every field the program names replaced, whichever key it uses
+    (`NAME` or `NAMEO`), so what the user typed there earlier does not win."""
+    if screen is None:
+        return sent
+    merged = dict(screen.fields)
+    names = [f.name.upper() for f in (bms_map.fields if bms_map else []) if f.name]
+    sent_upper = {key.upper() for key in sent}
+    for name in names:
+        if name in sent_upper or f"{name}O" in sent_upper:
+            for key in [k for k in merged if k.upper() in (name, f"{name}O")]:
+                del merged[key]
+    merged.update(sent)
+    return merged
+
+
 def _render_bms_grid(
     bms_map: BmsMap | None, field_values: Mapping[str, str]
 ) -> tuple[int, int, tuple[str, ...]]:
@@ -411,10 +430,8 @@ class CicsSession:
             for k, v in args.items()
             if k not in ("MAP", "MAPSET", "ERASE", "MAPONLY", "DATAONLY", "CURSOR")
         }
-        if not args.get("ERASE") and self._active_screen is not None:
-            merged = dict(self._active_screen.fields)
-            merged.update(fields)
-            fields = merged
+        if not args.get("ERASE") and self._shows(mapset, map_name):
+            fields = _overlay(self._active_screen, bms_map, fields)
         rows, cols, grid = _render_bms_grid(bms_map, fields)
         screen = CicsScreenState(
             mapset=mapset,
@@ -471,8 +488,8 @@ class CicsSession:
         bms_map = self.bms_maps.get((mapset, map_name))
         out: dict[str, str] = {"EIBAID": self.eibaid}
         if bms_map is not None:
-            on_screen = self._shows(map_name)
-            shown = self._shown_fields(map_name)
+            on_screen = self._shows(mapset, map_name)
+            shown = self._shown_fields(mapset, map_name)
             typed_now: dict[str, str] = {}
             for fld in bms_map.fields:
                 if not fld.name:
@@ -524,14 +541,18 @@ class CicsSession:
             return
         self._active_screen = replace(screen, fields={**screen.fields, **typed})
 
-    def _shows(self, map_name: str) -> bool:
+    def _shows(self, mapset: str, map_name: str) -> bool:
         screen = self._active_screen
-        return screen is not None and screen.map_name == map_name
+        return (
+            screen is not None
+            and screen.map_name == map_name
+            and screen.mapset == mapset
+        )
 
-    def _shown_fields(self, map_name: str) -> dict[str, str]:
+    def _shown_fields(self, mapset: str, map_name: str) -> dict[str, str]:
         """What the screen shows in each field, when it shows *map_name*."""
         screen = self._active_screen
-        if screen is None or screen.map_name != map_name:
+        if screen is None or not self._shows(mapset, map_name):
             return {}
         return {key.upper(): value for key, value in screen.fields.items()}
 
@@ -846,7 +867,7 @@ class CicsSession:
             started.status == "23"
             and op != "="
             and _all_high(key)
-            and store.unload_records(target)
+            and store.has_records(target)
         ):
             # A key of all X'FF' starts the browse at the end of a file
             # that has records, for a READPREV of the last one; an empty

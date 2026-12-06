@@ -10,10 +10,10 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CARDDEMO="$(cd "$1" && pwd)"
+CARDDEMO="$(cd "$1" && pwd -P)"
 WORK="${2:-$PWD/carddemo-screens-run}"
 mkdir -p "$WORK"
-WORK="$(cd "$WORK" && pwd)"
+WORK="$(cd "$WORK" && pwd -P)"
 
 # The folders below are emptied first: refuse a WORK_DIR that holds the clone.
 for target in carddemo testdata data reports; do

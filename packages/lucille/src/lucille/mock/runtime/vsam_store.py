@@ -358,6 +358,13 @@ class VsamStore:
         )
         return VsamResult("00")
 
+    def has_records(self, file: str) -> bool:
+        spec = self._spec(file)
+        row = self._conn.execute(
+            "SELECT 1 FROM vsam_records WHERE file = ? LIMIT 1", (spec.name,)
+        ).fetchone()
+        return row is not None
+
     def start_at_end(self, file: str, *, key_name: str | None = None) -> VsamResult:
         """Places the browse past the last record, so a read backwards
         returns the last one (CICS STARTBR with a key of all X'FF')."""

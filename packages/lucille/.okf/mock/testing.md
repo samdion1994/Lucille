@@ -605,7 +605,8 @@ attribute byte the program set), `test_mock_clock_agrees.py` (CICS, DB2 and
 the binaries read one clock) and `test_cics_browse_from_end.py` (STARTBR with
 HIGH-VALUES, then READPREV, reads the last record). The first also checks that
 a dark field is blank on the rendered screen, that a map not on the screen
-returns no INITIAL and that typed values are kept; the second that HIGH-VALUES
+returns no INITIAL, that typed values are kept until the program sends the
+field again and that another mapset is another screen; the second that HIGH-VALUES
 on an empty file is NOTFND. `test_screens_operands.py` pins the default clock.
 
 ## CICS exits in generated cases (#109)
