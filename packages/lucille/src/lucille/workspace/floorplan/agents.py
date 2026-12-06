@@ -533,7 +533,8 @@ def write_atomic(file: Path, data: bytes, mode: int = 0o644) -> None:
     *data* is left alone."""
     if not file.is_symlink():
         try:
-            if file.read_bytes() == data:
+            # only a file of the same size is read (never a large one whole)
+            if file.stat().st_size == len(data) and file.read_bytes() == data:
                 if os.name != "nt" and file.stat().st_mode & 0o777 != mode:
                     os.chmod(file, mode)  # same bytes, lost its mode
                 return
