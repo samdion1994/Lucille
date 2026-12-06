@@ -1,0 +1,3753 @@
+// lucille: Catppuccin Frappé minimalist sidebar & multi-view shell (imported from Stitch).
+// Adds the collapsible left sidebar and 6 focused views (Starting Page, Domains, Programs,
+// Resources, Transaction, Batch, Metrics) on top of window.Floorplan, while keeping
+// "Explore full map" linked to the interactive ELK map canvas.
+(() => {
+  const SC = window.Floorplan;
+  if (!SC) return;
+  const G = SC.graph || {};
+  const { h, hk } = SC;
+  const SERVER = window.FLOORPLAN_SERVER;
+  const PAGE_SIZE = 10;
+
+  // ---------- Inline SVG icons (CSP-safe, no external font CDN) ----------
+  const ICONS = {
+    chevron_left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+    chevron_right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+    domain: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+    terminal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+    folder_open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>',
+    swap_horiz: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>',
+    layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>',
+    monitoring: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>',
+    screens: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
+    flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M8.5 14h7"/></svg>',
+    arrow_forward: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    arrow_upward: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    export_ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+    sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>',
+    map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
+  };
+
+  // ---------- Styles: Catppuccin Frappé theme + Stitch Shell ----------
+  const style = document.createElement('style');
+  style.textContent = `
+:root {
+  --zl-side-w: 240px;
+}
+html.zl-side-collapsed {
+  --zl-side-w: 68px;
+}
+:root:not([data-theme="light"]),
+:root[data-theme="dark"] {
+  --bg: #303446;
+  --bg-rgb: 48, 52, 70;
+  --ink: 198, 208, 245;
+  --grid: #3b3f54;
+  --surface: #292c3c;
+  --surface-hover: #363a4f;
+  --raise: #414559;
+  --raise-2: #51576d;
+  --elev: rgba(41, 44, 60, .92);
+  --dir-bg: rgba(41, 44, 60, .75);
+  --well: rgba(35, 38, 52, .45);
+  --hair: rgba(198, 208, 245, .10);
+  --hair-2: rgba(198, 208, 245, .18);
+  --text: #c6d0f5;
+  --text-2: #b5bfe2;
+  --text-3: #a5adce;
+  --text-4: #737994;
+  --accent: #babbf1;
+  --accent-hover: #d8d8ff;
+  --on: #babbf1;
+  --on-hover: #d8d8ff;
+  --on-text: #232634;
+  --ok: #a6d189;
+  --ok-bg: rgba(166, 209, 137, .14);
+  --ok-text: #a6d189;
+  --warn-bg: rgba(239, 159, 118, .14);
+  --warn-text: #ef9f76;
+  --warn-sheet: #36323c;
+  --err-text: #e78284;
+  --scrim: rgba(35, 38, 52, .55);
+  --scrim-2: rgba(35, 38, 52, .75);
+  --sev-high: #e78284;
+  --sev-medium: #ef9f76;
+  --sev-low: #a5adce;
+  --menu-solid: rgba(41, 44, 60, .96);
+  --palette-bg: rgba(35, 38, 52, .97);
+  --modal-bg: rgba(35, 38, 52, .97);
+  --n-entry: #a6d189;
+  --n-core: #8caaee;
+  --n-library: #ca9ee6;
+  --n-data: #ef9f76;
+  --n-external: #e5c890;
+  --n-config: #81c8be;
+  --n-test: #949cbb;
+  --n-dir: #737994;
+  --k-call: #8caaee;
+  --k-import: #ca9ee6;
+  --k-data: #ef9f76;
+  --k-route: #a6d189;
+  --k-event: #e5c890;
+  --k-config: #81c8be;
+}
+:root {
+  --frappe-base: var(--bg);
+  --frappe-mantle: var(--surface);
+  --frappe-crust: #232634;
+  --frappe-surface0: var(--raise);
+  --frappe-surface1: var(--raise-2);
+  --frappe-text: var(--text);
+  --frappe-subtext1: var(--text-2);
+  --frappe-subtext0: var(--text-3);
+  --frappe-lavender: #babbf1;
+  --frappe-blue: #8caaee;
+  --frappe-green: #a6d189;
+  --frappe-red: #e78284;
+  --frappe-peach: #ef9f76;
+  --frappe-yellow: #e5c890;
+  --frappe-mauve: #ca9ee6;
+  --frappe-teal: #81c8be;
+}
+:root[data-theme="light"] {
+  --frappe-crust: #dce0e8;
+  --frappe-lavender: #585a8a;
+  --frappe-blue: #244582;
+  --frappe-green: #2e6f46;
+  --frappe-red: #b91c1c;
+  --frappe-peach: #b45309;
+  --frappe-yellow: #a16207;
+}
+
+/* Shift floorplan canvas & header right of the sidebar */
+body.zl-has-sidebar header,
+body.zl-has-sidebar #stage {
+  left: var(--zl-side-w) !important;
+  transition: left 200ms ease;
+}
+
+/* Hide duplicate brand in map header */
+body.zl-has-sidebar header .brand {
+  display: none !important;
+}
+
+/* Fix tour card clipping under sidebar & hide on Stitch views */
+body.zl-has-sidebar #tour {
+  left: calc(var(--zl-side-w) + 16px) !important;
+  transition: left 200ms ease;
+}
+body.zl-shell-active #tour {
+  display: none !important;
+}
+
+/* Overlay z-index & toast centering with sidebar */
+#ctxmenu { z-index: 55 !important; }
+#palette { z-index: 60 !important; }
+#modal { z-index: 65 !important; }
+#toast { z-index: 70 !important; }
+body.zl-has-sidebar #toast {
+  left: calc(var(--zl-side-w) + (100% - var(--zl-side-w) - var(--pw, 0px)) / 2) !important;
+}
+
+/* Widen bottom Ask bar so it doesn't wrap on 1280px laptops */
+body.zl-has-sidebar #ask {
+  width: min(740px, calc(100% - var(--pw, 0px) - 120px)) !important;
+}
+
+/* Single theme only + hide redundant header buttons (keep #filters-btn & panel toggle) */
+#theme-toggle,
+header .hr #hdr-ext,
+header .hr #flows-btn,
+header .hr > .rel:has(#flows-btn) {
+  display: none !important;
+}
+
+/* Clickable engine / provider selector */
+#ask-engine,
+.zl-engine-btn {
+  cursor: pointer;
+  user-select: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--frappe-subtext1);
+  background: var(--frappe-surface0);
+  border: 1px solid var(--hair);
+  transition: border-color 150ms ease, color 150ms ease;
+}
+#ask-engine:hover,
+.zl-engine-btn:hover {
+  border-color: var(--frappe-lavender);
+  color: var(--frappe-text);
+}
+#ask-engine i,
+.zl-engine-btn i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--frappe-green);
+  display: inline-block;
+}
+#ask-engine.off i,
+.zl-engine-btn.off i {
+  background: var(--frappe-red) !important;
+}
+#zl-engine-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 196px;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  font-family: var(--sans);
+}
+#zl-engine-menu[hidden] { display: none; }
+.zl-eng-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--frappe-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.zl-eng-opt:hover:not(:disabled) { background: var(--frappe-surface0); }
+.zl-eng-opt:disabled { opacity: 0.45; cursor: not-allowed; }
+.zl-eng-opt.active { color: var(--frappe-lavender); font-weight: 600; }
+.zl-eng-opt span.st { font-family: var(--mono); font-size: 10.5px; color: var(--frappe-subtext0); }
+
+/* Focus-visible outlines across shell */
+#zl-sidebar button:focus-visible,
+#zl-shell-main button:focus-visible,
+#zl-shell-main [tabindex]:focus-visible,
+#zl-engine-menu button:focus-visible,
+#ask-engine:focus-visible {
+  outline: 2px solid var(--frappe-lavender);
+  outline-offset: 2px;
+}
+
+/* Hide map chrome when a Stitch view is active */
+body.zl-shell-active header,
+body.zl-shell-active #stage,
+body.zl-shell-active #panel,
+body.zl-shell-active #panel-resize {
+  display: none !important;
+}
+
+/* Sidebar */
+#zl-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--zl-side-w);
+  background: var(--frappe-mantle);
+  border-right: 1px solid var(--hair-2);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 24px 16px;
+  z-index: 45;
+  user-select: none;
+  box-sizing: border-box;
+  transition: width 200ms ease, padding 200ms ease;
+  font-family: var(--sans);
+}
+html.zl-side-collapsed #zl-sidebar {
+  padding: 24px 12px;
+}
+#zl-sidebar-toggle {
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  color: var(--frappe-subtext1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  z-index: 46;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+#zl-sidebar-toggle:hover {
+  color: var(--frappe-lavender);
+  border-color: var(--frappe-lavender);
+}
+#zl-sidebar-toggle svg { width: 14px; height: 14px; }
+
+.zl-side-top {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.zl-side-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  margin-bottom: 22px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.zl-side-brand:hover {
+  background: var(--frappe-surface0);
+}
+.zl-side-brand.active {
+  background: rgba(65, 69, 89, 0.72);
+}
+.zl-side-brand.active .zl-side-brand-text {
+  color: var(--frappe-lavender);
+}
+html.zl-side-collapsed .zl-side-brand {
+  justify-content: center;
+  padding: 6px 0;
+}
+.zl-side-brand img {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.zl-side-brand-text {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--frappe-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.zl-side-collapsed .zl-side-brand-text,
+html.zl-side-collapsed .zl-nav-label {
+  display: none;
+}
+
+.zl-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: 2px;
+}
+.zl-nav-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--frappe-subtext1);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  font-family: inherit;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+html.zl-side-collapsed .zl-nav-item {
+  justify-content: center;
+  padding: 10px 8px;
+}
+.zl-nav-item:hover {
+  background: var(--frappe-surface0);
+  color: var(--frappe-text);
+}
+.zl-nav-item.active {
+  background: rgba(65, 69, 89, 0.85);
+  color: var(--frappe-lavender);
+}
+.zl-nav-ico {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--frappe-lavender);
+  opacity: 0.85;
+}
+.zl-nav-item.active .zl-nav-ico,
+.zl-nav-item:hover .zl-nav-ico {
+  opacity: 1;
+}
+.zl-nav-item.zl-teaser {
+  opacity: 0.55;
+}
+.zl-nav-item.zl-teaser:hover,
+.zl-nav-item.zl-teaser.active {
+  opacity: 0.85;
+}
+.zl-teaser-box {
+  margin-top: 28px;
+  border: 1px dashed var(--hair-2);
+  border-radius: 12px;
+  background: rgba(41, 44, 60, 0.55);
+  padding: 36px 32px;
+  text-align: center;
+}
+.zl-teaser-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--frappe-surface0);
+  border: 1px solid var(--hair-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--frappe-lavender);
+  margin-bottom: 14px;
+}
+.zl-teaser-box h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--frappe-text);
+}
+.zl-teaser-box p {
+  margin: 0 auto;
+  max-width: 520px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--frappe-subtext1);
+}
+.zl-teaser-stats {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.zl-teaser-preview {
+  margin-top: 24px;
+  border-top: 1px solid var(--hair);
+  text-align: left;
+}
+.zl-nav-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.zl-nav-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--frappe-text);
+  line-height: 1.3;
+}
+.zl-nav-item.active .zl-nav-title {
+  font-weight: 700;
+  color: var(--frappe-lavender);
+}
+.zl-nav-sub {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--frappe-subtext0);
+  line-height: 1.35;
+}
+
+.zl-side-footer {
+  padding-top: 16px;
+}
+.zl-side-map-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--frappe-subtext1);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+html.zl-side-collapsed .zl-side-map-btn {
+  justify-content: center;
+  padding: 10px 8px;
+}
+.zl-map-ico {
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+html.zl-side-collapsed .zl-map-ico {
+  display: inline-flex;
+}
+html.zl-side-collapsed .zl-map-arrow {
+  display: none;
+}
+.zl-side-map-btn:hover,
+.zl-side-map-btn.active {
+  background: var(--frappe-surface0);
+  color: var(--frappe-lavender);
+}
+.zl-side-map-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+/* Main content area for Stitch views */
+#zl-shell-main {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--zl-side-w);
+  background: var(--frappe-base);
+  color: var(--frappe-text);
+  overflow-y: auto;
+  z-index: 40;
+  font-family: var(--sans);
+  transition: left 200ms ease;
+  box-sizing: border-box;
+}
+#zl-shell-main[hidden] {
+  display: none;
+}
+
+/* Home / Starting Page */
+.zl-home {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  box-sizing: border-box;
+}
+.zl-home-inner {
+  width: 100%;
+  max-width: 672px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-top: -28px;
+}
+.zl-home-logo {
+  width: 76px;
+  height: 76px;
+  border-radius: 999px;
+  object-fit: contain;
+  margin-bottom: 26px;
+}
+.zl-home h1 {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--frappe-text);
+  margin: 0 0 10px;
+}
+.zl-home p {
+  font-size: 14px;
+  color: var(--frappe-subtext1);
+  margin: 0 0 30px;
+}
+.zl-home-ask {
+  width: 100%;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  padding: 8px 8px 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  transition: border-color 150ms ease;
+}
+.zl-home-ask:focus-within {
+  border-color: var(--frappe-lavender);
+}
+.zl-home-ask input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--frappe-text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.zl-home-ask input::placeholder {
+  color: var(--frappe-subtext0);
+}
+.zl-home-ask button[type="submit"] {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--frappe-lavender);
+  color: var(--on-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease;
+}
+.zl-home-ask button[type="submit"]:hover {
+  background: var(--accent-hover);
+}
+.zl-home-ask button[type="submit"] svg { width: 18px; height: 18px; }
+
+.zl-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+.zl-sug-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--frappe-subtext1);
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+.zl-sug-pill:hover {
+  color: var(--frappe-text);
+  border-color: var(--frappe-lavender);
+  background: var(--frappe-surface0);
+}
+.zl-home-note {
+  margin-top: 16px;
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--frappe-subtext0);
+}
+
+/* Inner Page Container (Domains, Programs, Resources, Transaction, Batch, Metrics) */
+.zl-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 40px 44px;
+  box-sizing: border-box;
+}
+.zl-page-hdr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--hair);
+}
+.zl-page-hdr h1 {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--frappe-text);
+  margin: 0;
+}
+.zl-page-hdr p {
+  font-size: 14px;
+  color: var(--frappe-subtext1);
+  margin: 6px 0 0;
+}
+.zl-search-wrap {
+  position: relative;
+  width: 288px;
+  max-width: 100%;
+}
+.zl-search-wrap svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: var(--frappe-subtext0);
+  pointer-events: none;
+}
+.zl-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  padding: 8px 30px 8px 36px;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--frappe-text);
+  outline: none;
+  transition: border-color 150ms ease;
+}
+.zl-search-input::placeholder { color: var(--frappe-subtext0); }
+.zl-search-input:focus { border-color: var(--frappe-lavender); }
+.zl-search-kbd {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-subtext0);
+  pointer-events: none;
+}
+.zl-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--frappe-subtext0);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.zl-search-clear:hover {
+  color: var(--frappe-text);
+  background: var(--frappe-surface0);
+}
+.zl-search-clear[hidden] { display: none; }
+
+/* Filter Pills */
+.zl-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 22px 0;
+}
+.zl-filter-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--frappe-mantle);
+  color: var(--frappe-subtext1);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.zl-filter-pill:hover {
+  color: var(--frappe-text);
+  background: var(--frappe-surface0);
+}
+.zl-filter-pill.active {
+  background: var(--frappe-lavender);
+  color: var(--on-text);
+  font-weight: 600;
+}
+
+/* Domains 3-Column Grid */
+.zl-domain-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 28px;
+}
+@media (max-width: 1024px) {
+  .zl-domain-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .zl-domain-grid { grid-template-columns: 1fr; }
+}
+.zl-domain-card {
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 28px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.zl-domain-card:hover {
+  border-color: var(--frappe-lavender);
+  background: var(--frappe-surface0);
+}
+.zl-domain-card h2 {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--frappe-text);
+  margin: 0 0 8px;
+}
+.zl-domain-card:hover h2 { color: var(--frappe-lavender); }
+.zl-domain-card p {
+  font-size: 13.5px;
+  color: var(--frappe-subtext1);
+  line-height: 1.55;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.zl-domain-meta {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--frappe-lavender);
+}
+
+/* Tables */
+.zl-table-hdr {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--frappe-subtext0);
+}
+.zl-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.zl-sort-btn:hover { color: var(--frappe-text); }
+.zl-sort-btn.active { color: var(--frappe-lavender); }
+.zl-sort-btn.right { justify-content: flex-end; width: 100%; }
+.zl-sort-btn svg { width: 13px; height: 13px; opacity: 0.6; }
+.zl-sort-arrow { font-size: 11px; line-height: 1; }
+
+.zl-table-body {
+  border-bottom: 1px solid var(--hair);
+}
+.zl-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: center;
+  padding: 15px 16px;
+  border-top: 1px solid var(--hair);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.zl-row:first-child { border-top: 0; }
+.zl-row:hover {
+  background: rgba(65, 69, 89, 0.45);
+  box-shadow: inset 2px 0 0 var(--frappe-lavender);
+}
+.zl-hover-hint {
+  opacity: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-lavender);
+  transition: opacity 140ms ease;
+  margin-left: 8px;
+}
+.zl-row:hover .zl-hover-hint,
+.zl-domain-card:hover .zl-hover-hint,
+.zl-metric-link:hover .zl-hover-hint {
+  opacity: 1;
+}
+.zl-metric-link {
+  padding: 4px 6px;
+  border-radius: 5px;
+  transition: background-color 140ms ease;
+}
+.zl-metric-link:hover {
+  background: rgba(65, 69, 89, 0.45);
+}
+
+.zl-col-1 { grid-column: span 1; min-width: 0; }
+.zl-col-2 { grid-column: span 2; min-width: 0; }
+.zl-col-3 { grid-column: span 3; min-width: 0; }
+.zl-col-4 { grid-column: span 4; min-width: 0; }
+.zl-col-5 { grid-column: span 5; min-width: 0; }
+.zl-col-6 { grid-column: span 6; min-width: 0; }
+.zl-col-7 { grid-column: span 7; min-width: 0; }
+.zl-col-8 { grid-column: span 8; min-width: 0; }
+.zl-col-9 { grid-column: span 9; min-width: 0; }
+.zl-col-10 { grid-column: span 10; min-width: 0; }
+.zl-col-11 { grid-column: span 11; min-width: 0; }
+.zl-col-12 { grid-column: span 12; min-width: 0; }
+.zl-right { text-align: right; }
+.zl-trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zl-row.zl-filler { opacity: 0.55; }
+.zl-badge.zl-badge-trunc { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.zl-row { position: relative; }
+.zl-row-arrow {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-lavender);
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.zl-row:hover .zl-row-arrow { opacity: 1; }
+.zl-byte-bar {
+  display: flex;
+  height: 22px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 0 0 4px;
+  background: var(--frappe-crust);
+}
+.zl-byte-bar span {
+  min-width: 2px;
+  border-right: 1px solid var(--frappe-base);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 22px;
+  color: #232634;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0 3px;
+}
+.zl-byte-scale {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--frappe-subtext0);
+  margin-bottom: 12px;
+}
+.zl-sw {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.zl-code-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.zl-code-hdr h2 { margin: 0; }
+.zl-copy-btn {
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--hair-2);
+  background: var(--frappe-mantle);
+  color: var(--frappe-subtext1);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.zl-copy-btn:hover { color: var(--frappe-lavender); border-color: var(--frappe-lavender); }
+.zl-cell-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-subtext0);
+  margin-top: 2px;
+}
+.zl-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--hair-2);
+  background: var(--frappe-mantle);
+  color: var(--frappe-text);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.zl-back-btn:hover { border-color: var(--frappe-lavender); color: var(--frappe-lavender); }
+.zl-code-block {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--frappe-text);
+  overflow: auto;
+  max-height: 360px;
+  white-space: pre;
+}
+.zl-detail-sec {
+  margin-top: 26px;
+}
+.zl-detail-sec h2 {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--frappe-subtext0);
+  margin: 0 0 12px;
+}
+
+/* Home Inline Ask Answer */
+.zl-home-answer {
+  width: 100%;
+  margin-top: 22px;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  padding: 20px 22px;
+  text-align: left;
+  box-sizing: border-box;
+}
+.zl-home-answer-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.zl-home-answer-hdr h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--frappe-text);
+}
+.zl-home-answer-body {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--frappe-subtext1);
+}
+.zl-home-answer-body p { margin: 0 0 10px; }
+.zl-home-answer-body p:last-child { margin-bottom: 0; }
+.zl-home-answer-body code {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--frappe-base);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.zl-home-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+/* Global Shell Command Palette (Ctrl/Cmd+K) */
+#zl-cmd-palette {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: var(--scrim);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(14vh, 110px);
+}
+#zl-cmd-palette[hidden] { display: none; }
+.zl-cmd-box {
+  width: min(620px, calc(100vw - 32px));
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  font-family: var(--sans);
+}
+.zl-cmd-in {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hair);
+}
+.zl-cmd-in svg { width: 17px; height: 17px; color: var(--frappe-subtext0); flex-shrink: 0; }
+.zl-cmd-in input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--frappe-text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.zl-cmd-in input::placeholder { color: var(--frappe-subtext0); }
+.zl-cmd-results {
+  max-height: min(56vh, 420px);
+  overflow-y: auto;
+  padding: 6px;
+}
+.zl-cmd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--frappe-text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.zl-cmd-item:hover,
+.zl-cmd-item.active {
+  background: var(--frappe-surface0);
+}
+.zl-cmd-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-subtext0);
+}
+
+.zl-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--frappe-mantle);
+  color: var(--frappe-lavender);
+}
+.zl-badge.blue { color: var(--frappe-blue); }
+.zl-badge.green { color: var(--frappe-green); }
+.zl-badge.peach { color: var(--frappe-peach); }
+.zl-badge.yellow { color: var(--frappe-yellow); }
+.zl-badge.muted { color: var(--frappe-subtext0); }
+
+.zl-mono { font-family: var(--mono); }
+.zl-cell-title { font-size: 13.5px; font-weight: 500; color: var(--frappe-text); }
+.zl-cell-muted { font-size: 12.5px; color: var(--frappe-subtext0); }
+.zl-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--frappe-lavender);
+  cursor: pointer;
+}
+.zl-action-btn:hover { color: var(--frappe-text); }
+
+/* Pagination */
+.zl-pager {
+  margin-top: 16px;
+  padding: 0 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--frappe-subtext0);
+}
+.zl-pager-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+}
+.zl-pager-btns button {
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 0;
+  background: var(--frappe-mantle);
+  color: var(--frappe-subtext1);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.zl-pager-btns button:hover:not(:disabled) { color: var(--frappe-text); background: var(--frappe-surface0); }
+.zl-pager-btns button:disabled { opacity: 0.4; pointer-events: none; }
+
+.zl-empty {
+  padding: 56px 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--frappe-subtext0);
+}
+
+/* Metrics 2x2 Grid */
+.zl-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 28px;
+}
+@media (max-width: 900px) {
+  .zl-metrics-grid { grid-template-columns: 1fr; }
+}
+.zl-metric-card {
+  background: rgba(41, 44, 60, 0.72);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 20px;
+}
+.zl-issue-detail {
+  max-height: 220px;
+  overflow-y: auto;
+}
+.zl-metric-hdr {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.zl-metric-hdr h2 {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--frappe-subtext0);
+  margin: 0;
+}
+.zl-metric-hdr p {
+  font-size: 13.5px;
+  color: var(--frappe-subtext1);
+  margin: 4px 0 0;
+}
+.zl-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--frappe-crust);
+  overflow: hidden;
+}
+.zl-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.zl-prog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.zl-prog-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+.zl-metric-foot {
+  margin-top: 18px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--frappe-subtext0);
+}
+`;
+  document.head.appendChild(style);
+
+  // Enforce single Catppuccin Frappé dark theme
+  try {
+    if (window.floorplanTheme) window.floorplanTheme.set('dark');
+    else document.documentElement.setAttribute('data-theme', 'dark');
+  } catch { /* ignore */ }
+
+  // ---------- Clickable Ask Engine / Provider Selector ----------
+  const ENGINE_LABELS = { claude: 'Claude Code', copilot: 'GitHub Copilot' };
+  const engineMenu = document.createElement('div');
+  engineMenu.id = 'zl-engine-menu';
+  engineMenu.setAttribute('role', 'menu');
+  engineMenu.hidden = true;
+  document.body.appendChild(engineMenu);
+  let engineMenuAnchor = null;
+
+  const currentEngineId = () => SERVER?.want || SERVER?.engine || 'claude';
+  const currentEngineName = () => ENGINE_LABELS[currentEngineId()] || currentEngineId();
+  const engineAvailable = (id) => (SERVER?.engines ? !!SERVER.engines[id] : SERVER?.engine === id);
+
+  function closeEngineMenu(restoreFocus = false) {
+    if (engineMenu.hidden) return;
+    engineMenu.hidden = true;
+    if (engineMenuAnchor) {
+      engineMenuAnchor.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) {
+        try { engineMenuAnchor.focus(); } catch { /* ignore */ }
+      }
+      engineMenuAnchor = null;
+    }
+  }
+
+  function syncEngineBadges() {
+    const id = currentEngineId();
+    const ok = !!(SERVER && SERVER.cli && SERVER.engine);
+    const label = ENGINE_LABELS[id] || id;
+    const mapBadge = document.getElementById('ask-engine');
+    if (mapBadge) {
+      mapBadge.innerHTML = `<i></i>${h(label)} ▾`;
+      mapBadge.classList.toggle('off', !ok);
+      mapBadge.classList.toggle('ok', ok);
+      mapBadge.setAttribute('aria-haspopup', 'menu');
+      mapBadge.setAttribute('aria-expanded', String(!engineMenu.hidden && engineMenuAnchor === mapBadge));
+      if (!mapBadge.hasAttribute('tabindex')) mapBadge.setAttribute('tabindex', '0');
+      if (!mapBadge.hasAttribute('role')) mapBadge.setAttribute('role', 'button');
+      mapBadge.title = 'Click to choose AI provider / harness';
+    }
+    const homeBadge = document.getElementById('zl-home-engine');
+    if (homeBadge) {
+      homeBadge.innerHTML = `<i></i>${h(label)} ▾`;
+      homeBadge.classList.toggle('off', !ok);
+      homeBadge.setAttribute('aria-haspopup', 'menu');
+      homeBadge.setAttribute('aria-expanded', String(!engineMenu.hidden && engineMenuAnchor === homeBadge));
+    }
+    if (SERVER) {
+      const askInput = document.getElementById('ask-input');
+      const askSend = document.getElementById('ask-send');
+      if (askInput) askInput.disabled = !ok;
+      if (askSend) askSend.disabled = !ok;
+      const askWarn = document.getElementById('ask-warn');
+      if (askWarn) askWarn.hidden = ok;
+    }
+  }
+
+  async function chooseEngine(id) {
+    closeEngineMenu(false);
+    if (!SERVER?.token) return;
+    try {
+      const res = await fetch('/api/engine', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
+        body: JSON.stringify({ engine: id }),
+      }).then((r) => r.json());
+      if (res && res.ok) {
+        SERVER.engine = res.engine;
+        SERVER.want = res.want;
+        SERVER.cli = res.cli;
+        SERVER.version = res.version;
+        syncEngineBadges();
+      }
+    } catch { /* ignore */ }
+  }
+
+  function openEngineMenu(anchor) {
+    if (!SERVER?.token) return;
+    if (!engineMenu.hidden && engineMenuAnchor === anchor) {
+      closeEngineMenu(false);
+      return;
+    }
+    closeEngineMenu(false);
+    engineMenuAnchor = anchor;
+    const active = currentEngineId();
+    engineMenu.innerHTML = Object.entries(ENGINE_LABELS).map(([id, name]) => {
+      const avail = engineAvailable(id);
+      const isActive = id === active;
+      const disabled = !avail && !isActive;
+      return `<button type="button" role="menuitem" class="zl-eng-opt ${isActive ? 'active' : ''}" data-eng="${hk(id)}" ${disabled ? 'disabled title="CLI not found on PATH"' : ''}>
+        <span>${h(name)}</span>
+        <span class="st">${isActive ? 'Active' : avail ? 'Ready' : 'Not found'}</span>
+      </button>`;
+    }).join('');
+    engineMenu.querySelectorAll('[data-eng]').forEach((b) => {
+      if (b.disabled) return;
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); chooseEngine(b.dataset.eng); });
+    });
+    const rect = anchor.getBoundingClientRect();
+    engineMenu.hidden = false;
+    anchor.setAttribute('aria-expanded', 'true');
+    const mh = engineMenu.offsetHeight || 90;
+    const top = rect.top > mh + 12 ? rect.top - mh - 6 : rect.bottom + 6;
+    engineMenu.style.top = Math.max(8, top) + 'px';
+    engineMenu.style.left = Math.min(window.innerWidth - 210, Math.max(8, rect.left)) + 'px';
+  }
+
+  document.addEventListener('click', (ev) => {
+    if (!engineMenu.hidden && !engineMenu.contains(ev.target)) closeEngineMenu(false);
+  });
+  const mapAskEngine = document.getElementById('ask-engine');
+  if (mapAskEngine) {
+    mapAskEngine.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openEngineMenu(mapAskEngine);
+    });
+    mapAskEngine.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openEngineMenu(mapAskEngine);
+      }
+    });
+    new MutationObserver(() => {
+      if (!mapAskEngine.textContent.includes('▾')) syncEngineBadges();
+    }).observe(mapAskEngine, { childList: true });
+    syncEngineBadges();
+  }
+
+  // ---------- Build Sidebar & Shell Main ----------
+  const SIDEBAR_KEY = 'zl-sidebar-collapsed';
+  let userCollapsed = false;
+  try { userCollapsed = localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { /* ignore */ }
+  const narrowMq = window.matchMedia('(max-width: 767px)');
+  let collapsed = userCollapsed || narrowMq.matches;
+  document.body.classList.add('zl-has-sidebar');
+  if (collapsed) document.documentElement.classList.add('zl-side-collapsed');
+
+  const logoSrc = document.querySelector('.brand .mark')?.getAttribute('src') || '';
+  const projectName = G.project?.name || 'Codebase';
+
+  const sidebar = document.createElement('aside');
+  sidebar.id = 'zl-sidebar';
+  sidebar.innerHTML = `
+    <button id="zl-sidebar-toggle" type="button" aria-label="Toggle sidebar" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}">
+      ${collapsed ? ICONS.chevron_right : ICONS.chevron_left}
+    </button>
+    <div class="zl-side-top">
+      <button type="button" class="zl-side-brand" id="zl-home-btn" title="${h(projectName)} — Home">
+        ${logoSrc ? `<img src="${logoSrc}" alt="Lucille logo">` : ''}
+        <span class="zl-side-brand-text">Lucille</span>
+      </button>
+      <nav class="zl-nav" aria-label="Primary Navigation">
+        <button type="button" class="zl-nav-item" data-view="metrics" title="Metrics">
+          <span class="zl-nav-ico">${ICONS.monitoring}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Metrics</span><span class="zl-nav-sub">Lint &amp; graph health</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="domains" title="Domains">
+          <span class="zl-nav-ico">${ICONS.domain}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Domains</span><span class="zl-nav-sub">Business areas</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="programs" title="Programs">
+          <span class="zl-nav-ico">${ICONS.terminal}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Programs</span><span class="zl-nav-sub">COBOL, ASM, REXX</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="resources" title="Resources">
+          <span class="zl-nav-ico">${ICONS.folder_open}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="transaction" title="Transaction">
+          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Transaction</span><span class="zl-nav-sub">CICS, IMS entry</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="screens" title="Screens">
+          <span class="zl-nav-ico">${ICONS.screens}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Screens</span><span class="zl-nav-sub">BMS maps &amp; UI</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="batch" title="Batch">
+          <span class="zl-nav-ico">${ICONS.layers}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Batch</span><span class="zl-nav-sub">JCL flows</span></span>
+        </button>
+        <button type="button" class="zl-nav-item zl-teaser" data-view="mock" title="Mock Tests (Coming soon)">
+          <span class="zl-nav-ico">${ICONS.flask}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Mock Tests</span><span class="zl-nav-sub">Coming soon</span></span>
+        </button>
+      </nav>
+    </div>
+    <div class="zl-side-footer">
+      ${!SC.exported ? `<button type="button" class="zl-side-map-btn" id="zl-export-btn" title="Export shareable HTML">
+        <span class="zl-map-ico">${ICONS.export_ico}</span>
+        <span class="zl-nav-label">Export HTML</span>
+      </button>` : ''}
+      <button type="button" class="zl-side-map-btn" id="zl-map-btn" title="Explore full map">
+        <span class="zl-map-ico">${ICONS.map}</span>
+        <span class="zl-nav-label">Explore full map</span>
+        <span class="zl-map-arrow">${ICONS.arrow_forward}</span>
+      </button>
+    </div>
+  `;
+
+  const main = document.createElement('main');
+  main.id = 'zl-shell-main';
+  document.body.appendChild(sidebar);
+  document.body.appendChild(main);
+
+  // ---------- Data Preparation from window.Floorplan.graph ----------
+  const files = G.files || [];
+  const nodes = G.nodes || [];
+  const links = G.links || [];
+  const routes = G.routes || [];
+  const flows = [...(G.flows || []), ...(G.more_flows || [])];
+  const datasets = G.datasets || [];
+  const screens = G.screens || [];
+  const codeMap = G.code || {};
+
+  // Deduplicate flows by id
+  const flowById = new Map();
+  for (const f of flows) if (f && f.id && !flowById.has(f.id)) flowById.set(f.id, f);
+  const uniqueFlows = [...flowById.values()];
+
+  // Deduplicate batch flows by normalized job/chain name (preventing job.X + all.job.X duplicates)
+  function getDeduplicatedBatchFlows() {
+    const byKey = new Map();
+    for (const f of uniqueFlows) {
+      if (!/^(job\.|chain\.|all\.job\.)/.test(f.id)) continue;
+      const isChain = f.id.startsWith('chain.');
+      const norm = f.id.replace(/^(all\.)?(job|chain)\./, '');
+      const key = (isChain ? 'chain:' : 'job:') + norm;
+      const prev = byKey.get(key);
+      if (!prev || (f.steps?.length || 0) > (prev.steps?.length || 0)) {
+        byKey.set(key, f);
+      }
+    }
+    return [...byKey.values()];
+  }
+
+  // Shared UI helpers
+  function searchBoxHtml(id, placeholder, initialValue = '') {
+    return `<div class="zl-search-wrap">
+      ${ICONS.search}
+      <input id="${hk(id)}" class="zl-search-input" type="text" placeholder="${hk(placeholder)}" value="${hk(initialValue)}" autocomplete="off" aria-label="${hk(placeholder)}">
+      <span class="zl-search-kbd" id="${hk(id)}-kbd" ${initialValue ? 'hidden' : ''}>/</span>
+      <button type="button" class="zl-search-clear" id="${hk(id)}-clear" aria-label="Clear search" title="Clear search" ${initialValue ? '' : 'hidden'}>×</button>
+    </div>`;
+  }
+
+  function bindSearchBox(id, onChange) {
+    const input = document.getElementById(id);
+    const kbd = document.getElementById(id + '-kbd');
+    const clearBtn = document.getElementById(id + '-clear');
+    if (!input) return;
+    const syncChrome = () => {
+      const hasVal = input.value.length > 0;
+      if (kbd) kbd.hidden = hasVal;
+      if (clearBtn) clearBtn.hidden = !hasVal;
+    };
+    input.addEventListener('input', () => {
+      syncChrome();
+      onChange(input.value);
+    });
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        input.value = '';
+        syncChrome();
+        onChange('');
+        input.focus();
+      });
+    }
+    syncChrome();
+  }
+
+  function updateSortHeaders(container, sortKey, sortDir) {
+    container.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      const k = b.dataset.sort;
+      const active = k === sortKey;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-sort', active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+      const label = b.querySelector('span')?.textContent || b.textContent.trim();
+      b.innerHTML = `<span>${h(label)}</span>${active ? `<span class="zl-sort-arrow">${sortDir === 'asc' ? '↑' : '↓'}</span>` : ICONS.sort}`;
+    });
+  }
+
+  function bindRowActivation(container, selector, onActivate) {
+    container.querySelectorAll(selector).forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        if (ev.target.closest('button[data-stop-row]')) return;
+        onActivate(el, ev);
+      });
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          if (ev.target.closest('button[data-stop-row]')) return;
+          ev.preventDefault();
+          onActivate(el, ev);
+        }
+      });
+    });
+  }
+
+  async function copyText(text, btn) {
+    let ok = false;
+    try {
+      if (SC.copy) ok = await SC.copy(text);
+      else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); ok = true; }
+    } catch { /* ignore */ }
+    if (ok && btn) {
+      const prev = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = prev; }, 1400);
+    }
+  }
+
+  // Helper: open target in the full map
+  function openInMap(id) {
+    setView('map');
+    if (id && SC.exists(id)) SC.go(id);
+  }
+  function playInMap(flowId) {
+    setView('map');
+    if (flowId) SC.startFlow(flowId);
+  }
+  function showScreenBehind(s) {
+    const raw = (s?.behind || []).filter((b) => SC.exists(b.id));
+    if (!raw.length || !SC.showBoard) {
+      if (s?.file) openInMap('f:' + s.file);
+      return;
+    }
+    const rank = { part: 0, screen: 1, server: 2, data: 3 };
+    const items = raw.slice().sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9));
+    const steps = items.map((b) => ({ id: b.id, note: b.note }));
+    const prog = items.find((b) => b.kind === 'screen');
+    const edges = prog ? items.filter((b) => b.kind === 'part').map((b) => ({ a: b.id, b: prog.id, k: 'call', w: 1 })) : [];
+    setView('map');
+    SC.showBoard({
+      kind: 'Transaction flow',
+      icon: 'tx',
+      title: s.name || s.url || 'Screen',
+      question: `${s.url || ''} — full flow from screen through programs to stored data`,
+      items,
+      steps,
+      edges,
+    });
+  }
+
+  // ---------- View: Home / Starting Page ----------
+  function renderHome() {
+    // Pick busiest dataset (weighted by data links, fallback to reader+writer count)
+    const dsWeights = new Map();
+    for (const l of links) {
+      if (l.k === 'data' && l.b && l.b.startsWith('n:ext.datasets.')) {
+        dsWeights.set(l.b, (dsWeights.get(l.b) || 0) + (l.w || 1));
+      }
+    }
+    const busiestDsNode = [...dsWeights.entries()].sort((a, b) => b[1] - a[1])[0];
+    let busiestDsName = busiestDsNode ? (SC.info?.(busiestDsNode[0])?.name || '') : '';
+    if (!busiestDsName && datasets.length) {
+      const topDs = datasets.slice().sort((a, b) => ((b.readers?.length || 0) + (b.writers?.length || 0)) - ((a.readers?.length || 0) + (a.writers?.length || 0)))[0];
+      busiestDsName = topDs?.name || '';
+    }
+
+    // Pick main sign-on / primary online transaction
+    const screenByFile = new Map(screens.map((s) => [s.file, s]));
+    const mainRoute = routes.find((r) => {
+      const desc = ((screenByFile.get(r.f)?.name || '') + ' ' + (r.d || '')).toLowerCase();
+      return /sign[- ]?on|login|main menu/.test(desc);
+    }) || routes.find((r) => (r.p || '').toUpperCase() === 'CC00') || routes[0];
+
+    // Pick richest batch flow
+    const batchFlows = getDeduplicatedBatchFlows();
+    const topBatch = batchFlows.slice().sort((a, b) => (b.steps?.length || 0) - (a.steps?.length || 0))[0];
+
+    const suggestions = [
+      topBatch ? `How does ${topBatch.title || topBatch.id.replace(/^(all\.)?(job|chain)\./, '')} work?` : 'How does nightly batch processing work?',
+      busiestDsName ? `Which programs update ${busiestDsName}?` : 'Which programs update the main datasets?',
+      mainRoute ? `Trace transaction ${mainRoute.p}` : 'Trace the main online transaction flow',
+    ];
+    const canAsk = !!(SERVER && SERVER.token && !SC.exported);
+    const engineOk = !!(SERVER && SERVER.cli && SERVER.engine);
+    main.innerHTML = `
+      <div class="zl-home">
+        <div class="zl-home-inner">
+          <form class="zl-home-ask" id="zl-home-ask-form" autocomplete="off">
+            <input id="zl-home-ask-input" type="text" placeholder="Ask anything about ${h(projectName)}..." aria-label="Ask a question about ${hk(projectName)}" spellcheck="false">
+            ${canAsk ? `<button type="button" class="zl-engine-btn" id="zl-home-engine" aria-haspopup="menu" aria-expanded="false" title="Click to choose AI provider / harness"><i></i>${h(currentEngineName())} ▾</button>` : ''}
+            <button type="submit" aria-label="Submit question">${ICONS.arrow_upward}</button>
+          </form>
+          <div class="zl-pills-row">
+            ${suggestions.map((s) => `<button type="button" class="zl-sug-pill">${h(s)}</button>`).join('')}
+          </div>
+          <div class="zl-home-note" id="zl-home-note">${canAsk ? (engineOk ? 'Press <span class="zl-mono">Ctrl+K</span> anytime to search across the codebase.' : 'No AI CLI detected — click the provider pill above to switch, or install Claude Code / Copilot CLI.') : 'Static map export — run <code>lu floorplan serve</code> for live AI Q&amp;A.'}</div>
+          <div class="zl-home-answer" id="zl-home-answer" hidden></div>
+        </div>
+      </div>
+    `;
+    const input = document.getElementById('zl-home-ask-input');
+    const form = document.getElementById('zl-home-ask-form');
+    const note = document.getElementById('zl-home-note');
+    const answerBox = document.getElementById('zl-home-answer');
+    const homeEng = document.getElementById('zl-home-engine');
+    let homeAskCtl = null;
+    let homeSession = undefined;
+    if (homeEng) {
+      homeEng.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openEngineMenu(homeEng);
+      });
+      syncEngineBadges();
+    }
+    const renderHomeAnswer = (ans) => {
+      const bodyHtml = SC.md ? SC.md(ans.answer || '') : `<p>${h(ans.answer || '')}</p>`;
+      const ansItems = (ans.items || []).filter((it) => it && it.id);
+      const followups = (ans.followups || []).filter(Boolean);
+      answerBox.hidden = false;
+      answerBox.innerHTML = `
+        <div class="zl-home-answer-hdr">
+          <h2>${h(ans.title || 'Answer')}</h2>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="zl-back-btn" id="zl-home-board">Show on map →</button>
+          </div>
+        </div>
+        <div class="zl-home-answer-body">${bodyHtml}</div>
+        ${ansItems.length ? `<div class="zl-home-chips">${ansItems.map((it) => {
+          const info = SC.info?.(it.id);
+          return `<button type="button" class="zl-sug-pill zl-ans-item" data-id="${hk(it.id)}">${h(info?.name || it.id)}</button>`;
+        }).join('')}</div>` : ''}
+        ${followups.length ? `<div class="zl-home-chips">${followups.map((f) => `<button type="button" class="zl-sug-pill zl-ans-follow">${h(f)}</button>`).join('')}</div>` : ''}
+      `;
+      document.getElementById('zl-home-board')?.addEventListener('click', () => {
+        setView('map');
+        SC.showBoard?.({ kind: 'Answer', icon: 'ask', title: ans.title || 'Answer', question: ans.question || '', answer: ans.answer || '', items: ans.items || [], steps: ans.steps || [], followups: ans.followups || [] });
+      });
+      answerBox.querySelectorAll('.zl-ans-item').forEach((b) => {
+        b.addEventListener('click', () => openInMap(b.dataset.id));
+      });
+      answerBox.querySelectorAll('.zl-ans-follow').forEach((b) => {
+        b.addEventListener('click', () => {
+          const fq = b.textContent.trim();
+          input.value = fq;
+          submitQuestion(fq);
+        });
+      });
+    };
+    const submitQuestion = async (q) => {
+      if (!q) { input.focus(); return; }
+      if (!canAsk) {
+        note.innerHTML = 'Live Ask requires the local server (<code>lu floorplan serve</code>). Pick a view from the sidebar or explore the full map.';
+        return;
+      }
+      if (!(SERVER && SERVER.cli && SERVER.engine)) {
+        note.textContent = 'No AI CLI is currently available. Switch provider or install the CLI to ask live questions.';
+        return;
+      }
+      if (homeAskCtl) homeAskCtl.abort();
+      homeAskCtl = new AbortController();
+      answerBox.hidden = false;
+      answerBox.innerHTML = `
+        <div class="zl-home-answer-hdr">
+          <h2 id="zl-home-prog">Asking ${h(currentEngineName())}…</h2>
+          <button type="button" class="zl-back-btn" id="zl-home-stop">Stop</button>
+        </div>
+        <div class="zl-home-answer-body"><p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0)">${h(q)}</p></div>
+      `;
+      document.getElementById('zl-home-stop')?.addEventListener('click', () => {
+        if (homeAskCtl) homeAskCtl.abort();
+        answerBox.hidden = true;
+      });
+      try {
+        const res = await fetch('/api/ask', {
+          method: 'POST',
+          signal: homeAskCtl.signal,
+          headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
+          body: JSON.stringify({ question: q, mode: 'ask', session: homeSession, audience: window.ZL_MODE ? window.ZL_MODE() : undefined }),
+        });
+        if (!res.ok || !res.body) throw new Error(`Server returned ${res.status}`);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        let ans = null;
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const block = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const ev = /^event: (.*)$/m.exec(block)?.[1];
+            const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] || 'null');
+            if (ev === 'progress') {
+              const pEl = document.getElementById('zl-home-prog');
+              if (pEl && data?.text) pEl.textContent = data.text;
+            } else if (ev === 'answer') {
+              ans = data;
+              homeSession = data?.session || homeSession;
+            } else if (ev === 'failure') {
+              throw new Error(data?.message || 'Ask failed');
+            }
+          }
+        }
+        if (ans) renderHomeAnswer({ ...ans, question: q });
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        answerBox.innerHTML = `<div class="zl-home-answer-hdr"><h2>Unable to answer</h2></div><div class="zl-home-answer-body"><p style="color:var(--frappe-red)">${h(err?.message || 'Request failed')}</p></div>`;
+      }
+    };
+    main.querySelectorAll('.zl-sug-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        const q = pill.textContent.trim();
+        input.value = q;
+        if (canAsk && SERVER && SERVER.cli && SERVER.engine) {
+          submitQuestion(q);
+        } else {
+          input.focus();
+          if (!canAsk) note.innerHTML = 'Live Ask requires the local server (<code>lu floorplan serve</code>).';
+        }
+      });
+    });
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      submitQuestion(input.value.trim());
+    });
+  }
+
+  // ---------- View: Domains ----------
+  function renderDomains() {
+    const areaNodes = nodes.filter((n) => n.id && n.id.startsWith('area.'));
+    const domainNodes = areaNodes.length
+      ? areaNodes
+      : nodes.filter((n) => !n.parent && n.id && !n.id.startsWith('ext.'));
+
+    // Map each domain id -> Set of member refs (`f:<path>` and `n:<childId>`)
+    const domainMembers = new Map();
+    const addMember = (domId, ref) => {
+      if (!domId) return;
+      if (!domainMembers.has(domId)) domainMembers.set(domId, new Set());
+      domainMembers.get(domId).add(ref);
+    };
+    const nodeParent = new Map(nodes.map((n) => [n.id, n.parent || '']));
+    const rootDomain = (id) => {
+      let cur = id;
+      let guard = 0;
+      while (cur && nodeParent.get(cur) && guard++ < 8) cur = nodeParent.get(cur);
+      return cur;
+    };
+    for (const n of nodes) {
+      if (n.parent) addMember(rootDomain(n.id), 'n:' + n.id);
+    }
+    const childCount = new Map();
+    for (const f of files) {
+      const top = rootDomain(f.n || f.parent || '');
+      childCount.set(top, (childCount.get(top) || 0) + 1);
+      addMember(top, 'f:' + f.p);
+    }
+
+    const items = domainNodes.map((n) => {
+      const memberSet = domainMembers.get(n.id) || new Set();
+      const members = (n.stats && typeof n.stats.files === 'number')
+        ? n.stats.files
+        : nodes.filter((c) => c.parent === n.id).length + (childCount.get(n.id) || 0);
+      const loc = (n.stats && typeof n.stats.loc === 'number') ? n.stats.loc : 0;
+      const nFlows = uniqueFlows.filter((fl) => (fl.steps || []).some((s) => s.ref === 'n:' + n.id || memberSet.has(s.ref))).length;
+      return {
+        id: n.id,
+        label: n.label || n.id,
+        desc: n.summary || n.d || n.description || 'Business area in ' + projectName,
+        members,
+        loc,
+        flows: nFlows,
+      };
+    });
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Domains</h1>
+            <p id="zl-domain-sub">Business areas across ${h(projectName)} · Showing ${items.length} of ${items.length} domains</p>
+          </div>
+          ${searchBoxHtml('zl-domain-filter', 'Search domain name or summary...')}
+        </header>
+        <section class="zl-domain-grid" id="zl-domain-grid">
+          ${items.map((it) => `
+            <button type="button" class="zl-domain-card" data-id="${hk(it.id)}" data-search="${hk((it.label + ' ' + it.desc).toLowerCase())}" title="Click to open ${hk(it.label)} in the map">
+              <div>
+                <h2>${h(it.label)}</h2>
+                <p title="${hk(it.desc)}">${h(it.desc)}</p>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <span class="zl-domain-meta">${it.members} members${it.loc ? ` · ${it.loc.toLocaleString()} LOC` : ''}${it.flows ? ` · ${it.flows} flows` : ''}</span>
+                <span class="zl-hover-hint">Open in map →</span>
+              </div>
+            </button>
+          `).join('')}
+        </section>
+        <div class="zl-empty" id="zl-domain-empty" hidden>
+          <div>No domains match your filter.</div>
+          <button type="button" class="zl-back-btn" id="zl-domain-reset" style="margin-top:12px;">Clear filter</button>
+        </div>
+      </div>
+    `;
+    const cards = Array.from(main.querySelectorAll('.zl-domain-card'));
+    const empty = document.getElementById('zl-domain-empty');
+    const sub = document.getElementById('zl-domain-sub');
+    const apply = (q) => {
+      const needle = q.trim().toLowerCase();
+      let shown = 0;
+      for (const c of cards) {
+        const hit = !needle || (c.dataset.search || '').includes(needle);
+        c.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+      }
+      empty.hidden = shown > 0;
+      if (sub) sub.textContent = `Business areas across ${projectName} · Showing ${shown} of ${items.length} domains`;
+    };
+    bindSearchBox('zl-domain-filter', apply);
+    document.getElementById('zl-domain-reset')?.addEventListener('click', () => {
+      const inp = document.getElementById('zl-domain-filter');
+      if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input')); inp.focus(); }
+    });
+    cards.forEach((c) => c.addEventListener('click', () => openInMap('n:' + c.dataset.id)));
+  }
+
+  // ---------- View: Programs & Program Detail ----------
+  const progState = { activeLang: 'ALL', query: '', page: 1, sortKey: null, sortDir: 'asc' };
+
+  function renderProgramDetail(prog, returnFn) {
+    const code = codeMap[prog.path] || {};
+    const calls = code.calls || [];
+    const copies = code.copies || [];
+    const dataRefs = code.data || [];
+    const rulesRaw = (G.rules || {})[prog.path];
+    const rules = Array.isArray(rulesRaw) ? rulesRaw : (rulesRaw?.rules || []);
+    const hot = (G.architect?.hot || []).find((x) => x.ref === 'f:' + prog.path);
+    const fileByPath = new Map(files.map((f) => [f.p, f]));
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;">
+          <button type="button" class="zl-back-btn" id="zl-prog-back">← Back to Programs</button>
+          ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
+        </div>
+        <header class="zl-page-hdr">
+          <div>
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+              <h1 class="zl-mono">${h(prog.name)}</h1>
+              <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}">${h(prog.lang)}</span>
+              ${hot?.cc ? `<span class="zl-badge peach">CC ${hot.cc}</span>` : ''}
+            </div>
+            <p>${h(prog.desc)}</p>
+            <p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0);margin-top:4px;">${h(prog.path)} · ${prog.loc.toLocaleString()} LOC</p>
+          </div>
+        </header>
+
+        ${calls.length ? `
+          <div class="zl-detail-sec">
+            <h2>Calls (${calls.length})</h2>
+            <div class="zl-table-body">
+              ${calls.map((c) => {
+                const name = Array.isArray(c) ? c[0] : (c.name || c.target || '');
+                const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
+                const target = Array.isArray(c) ? (c[2] || '') : '';
+                const via = Array.isArray(c) ? (c[3] || '') : '';
+                const exists = !!(target && fileByPath.has(target));
+                return `<div class="zl-row zl-prog-call" ${exists ? 'tabindex="0" role="button"' : ''} data-target="${hk(target)}" style="cursor:${exists ? 'pointer' : 'default'};">
+                  <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
+                  <div class="zl-col-3">${via ? `<span class="zl-badge blue">${h(via)}</span>` : '<span class="zl-badge muted">CALL</span>'}</div>
+                  <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
+                  <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'External'}</div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${copies.length ? `
+          <div class="zl-detail-sec">
+            <h2>Copybooks (${copies.length})</h2>
+            <div class="zl-table-body">
+              ${copies.map((c) => {
+                const name = Array.isArray(c) ? c[0] : (c.name || '');
+                const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
+                const target = Array.isArray(c) ? (c[2] || '') : '';
+                const exists = !!(target && fileByPath.has(target));
+                return `<div class="zl-row zl-prog-call" ${exists ? 'tabindex="0" role="button"' : ''} data-target="${hk(target)}" style="cursor:${exists ? 'pointer' : 'default'};">
+                  <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
+                  <div class="zl-col-3"><span class="zl-badge blue">COPYBOOK</span></div>
+                  <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
+                  <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'IBM / External'}</div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${dataRefs.length ? `
+          <div class="zl-detail-sec">
+            <h2>Data Accessed (${dataRefs.length})</h2>
+            <div class="zl-table-body">
+              ${dataRefs.map((d) => {
+                const name = Array.isArray(d) ? d[0] : (d.name || '');
+                const kind = Array.isArray(d) ? d[1] : '';
+                const access = Array.isArray(d) ? d[2] : '';
+                const lines = Array.isArray(d) && Array.isArray(d[3]) ? d[3].join(', ') : '';
+                return `<div class="zl-row" style="cursor:default;">
+                  <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
+                  <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
+                  <div class="zl-col-5 zl-right zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : h(kind)}</div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${rules.length ? `
+          <div class="zl-detail-sec">
+            <h2>Extracted Business Rules (${rules.length})</h2>
+            <div class="zl-table-body">
+              ${rules.slice(0, 20).map((r) => `
+                <div class="zl-row" style="cursor:default;">
+                  <div class="zl-col-12 zl-cell-muted">${h(typeof r === 'string' ? r : (r.summary || r.rule || r.text || JSON.stringify(r)))}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${(!calls.length && !copies.length && !dataRefs.length && !rules.length) ? '<div class="zl-empty">No call, copybook, data, or business rule details recorded for this member.</div>' : ''}
+      </div>
+    `;
+
+    document.getElementById('zl-prog-back').addEventListener('click', () => (returnFn || renderPrograms)());
+    document.getElementById('zl-prog-map')?.addEventListener('click', () => openInMap('f:' + prog.path));
+    bindRowActivation(main, '.zl-prog-call[data-target]', (el) => {
+      const t = el.dataset.target;
+      const f = fileByPath.get(t);
+      if (!f) return;
+      renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, returnFn || renderPrograms);
+    });
+  }
+
+  function renderPrograms() {
+    const langOf = (f) => {
+      const k = (f.l || f.k || f.lang || '').toUpperCase();
+      if (f.kind === 'copybook' || k === 'COPYBOOK' || /\.(cpy|copy)$/i.test(f.p || '')) return 'COPYBOOK';
+      if (k === 'BMS' || /\.bms$/i.test(f.p || '')) return 'BMS';
+      if (k === 'COBOL' || /\.(cbl|cob)$/i.test(f.p || '')) return 'COBOL';
+      if (k === 'ASM' || k === 'HLASM' || /\.(asm|s)$/i.test(f.p || '')) return 'ASM';
+      if (k === 'REXX' || /\.rexx?$/i.test(f.p || '')) return 'REXX';
+      if (k === 'PLI' || k === 'PL/I' || /\.(pli|pl1)$/i.test(f.p || '')) return 'PL/I';
+      if (k === 'JCL' || /\.(jcl|proc)$/i.test(f.p || '')) return 'JCL';
+      return k || 'OTHER';
+    };
+    // Deduplicate outgoing call edges (l.k === 'call') against code.calls
+    const callTargetsByFile = new Map();
+    const normTarget = (raw) => {
+      const s = String(raw || '').replace(/^f:/, '').split('/').pop().replace(/\.[^.]+$/, '');
+      return s.toUpperCase();
+    };
+    for (const l of links) {
+      if (l.k === 'call' && l.a && l.b) {
+        if (!callTargetsByFile.has(l.a)) callTargetsByFile.set(l.a, new Set());
+        if (Array.isArray(l.names) && l.names.length) {
+          for (const nm of l.names) callTargetsByFile.get(l.a).add(normTarget(nm));
+        } else {
+          callTargetsByFile.get(l.a).add(normTarget(l.b));
+        }
+      }
+    }
+    const rows = files.map((f) => {
+      const lang = langOf(f);
+      const code = codeMap[f.p] || {};
+      const callSet = new Set(callTargetsByFile.get('f:' + f.p) || []);
+      for (const c of code.calls || []) {
+        const nm = Array.isArray(c) ? c[0] : (typeof c === 'object' && c ? (c.name || c.target) : c);
+        if (nm) callSet.add(normTarget(nm));
+      }
+      return {
+        path: f.p,
+        name: f.name || (f.p || '').split('/').pop(),
+        lang,
+        desc: f.d || `${lang} member`,
+        loc: f.loc || 0,
+        calls: callSet.size,
+      };
+    });
+    const counts = new Map([['ALL', rows.length]]);
+    for (const r of rows) counts.set(r.lang, (counts.get(r.lang) || 0) + 1);
+    const langs = ['ALL', ...[...counts.keys()].filter((k) => k !== 'ALL')];
+
+    let { activeLang, query, page, sortKey, sortDir } = progState;
+    if (!langs.includes(activeLang)) { activeLang = 'ALL'; progState.activeLang = 'ALL'; }
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Programs</h1>
+            <p>COBOL, ASM, REXX, PL/I, BMS and Copybooks</p>
+          </div>
+          ${searchBoxHtml('zl-prog-search', 'Search name, path, or description...')}
+        </header>
+        <div class="zl-filter-bar" id="zl-prog-pills">
+          ${langs.map((l) => `<button type="button" class="zl-filter-pill ${l === 'ALL' ? 'active' : ''}" data-lang="${hk(l)}">${h(l === 'ALL' ? 'All' : l === 'COPYBOOK' ? 'Copybooks' : l)} (${counts.get(l)})</button>`).join('')}
+        </div>
+        <div class="zl-table-hdr">
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="name" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="lang" aria-sort="none"><span>Language</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="loc" aria-sort="none"><span>LOC</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="calls" aria-sort="none"><span>Calls</span>${ICONS.sort}</button>
+        </div>
+        <div class="zl-table-body" id="zl-prog-body"></div>
+        <div class="zl-empty" id="zl-prog-empty" hidden>No programs match your current filter.</div>
+        <div class="zl-pager" id="zl-prog-pager">
+          <span id="zl-prog-count"></span>
+          <div class="zl-pager-btns" id="zl-prog-pager-btns">
+            <button type="button" id="zl-prog-prev">← Prev</button>
+            <span id="zl-prog-page"></span>
+            <button type="button" id="zl-prog-next">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const body = document.getElementById('zl-prog-body');
+    const empty = document.getElementById('zl-prog-empty');
+    const countEl = document.getElementById('zl-prog-count');
+    const pageEl = document.getElementById('zl-prog-page');
+    const pagerBtns = document.getElementById('zl-prog-pager-btns');
+    const prevBtn = document.getElementById('zl-prog-prev');
+    const nextBtn = document.getElementById('zl-prog-next');
+
+    function draw() {
+      const q = query.trim().toLowerCase();
+      let list = rows.filter((r) => (activeLang === 'ALL' || r.lang === activeLang)
+        && (!q || r.name.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.path.toLowerCase().includes(q)));
+      if (sortKey) {
+        list = list.slice().sort((a, b) => {
+          const cmp = (sortKey === 'loc' || sortKey === 'calls')
+            ? a[sortKey] - b[sortKey]
+            : String(a[sortKey]).localeCompare(String(b[sortKey]));
+          return sortDir === 'asc' ? cmp : -cmp;
+        });
+      }
+      updateSortHeaders(main, sortKey, sortDir);
+      const total = list.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pages) page = pages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = list.slice(start, start + PAGE_SIZE);
+
+      empty.hidden = total > 0;
+      body.innerHTML = slice.map((r, i) => `
+        <div class="zl-row" tabindex="0" role="button" data-pidx="${i}" data-path="${hk(r.path)}" title="${hk(r.name)} (${hk(r.path)}) — Click to inspect details">
+          <div class="zl-col-2 zl-mono zl-cell-title zl-trunc" title="${hk(r.path)}">${h(r.name)}</div>
+          <div class="zl-col-2"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(r.lang)}</span></div>
+          <div class="zl-col-4 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.calls}</div>
+          <span class="zl-row-arrow">→</span>
+        </div>
+      `).join('');
+      bindRowActivation(body, '.zl-row', (el) => renderProgramDetail(slice[+el.dataset.pidx], renderPrograms));
+      countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} programs` : '0 programs';
+      pageEl.textContent = `Page ${page} of ${pages}`;
+      pagerBtns.hidden = pages <= 1;
+      prevBtn.disabled = page <= 1;
+      nextBtn.disabled = page >= pages;
+    }
+
+    const syncProgState = () => Object.assign(progState, { activeLang, query, page, sortKey, sortDir });
+    const progSearchEl = document.getElementById('zl-prog-search');
+    if (progSearchEl && query) progSearchEl.value = query;
+    bindSearchBox('zl-prog-search', (val) => { query = val; page = 1; syncProgState(); draw(); });
+    main.querySelectorAll('#zl-prog-pills .zl-filter-pill').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lang === activeLang);
+      b.addEventListener('click', () => {
+        activeLang = b.dataset.lang;
+        page = 1;
+        syncProgState();
+        main.querySelectorAll('#zl-prog-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        draw();
+      });
+    });
+    main.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.sort;
+        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
+        sortKey = k;
+        page = 1;
+        syncProgState();
+        draw();
+      });
+    });
+    prevBtn.addEventListener('click', () => { if (page > 1) { page--; syncProgState(); draw(); } });
+    nextBtn.addEventListener('click', () => { page++; syncProgState(); draw(); });
+    draw();
+  }
+
+  // ---------- View: Resources & Resource Detail ----------
+  const resourcesState = { activeType: 'all', query: '', page: 1, sortKey: null, sortDir: 'asc' };
+
+  const FIELD_CAT_COLOR = {
+    alphanumeric: '#8caaee',
+    alphabetic: '#8caaee',
+    numeric: '#a6d189',
+    numeric_edited: '#81c8be',
+    alphanumeric_edited: '#99d1db',
+    national: '#ca9ee6',
+    dbcs: '#ca9ee6',
+    pointer: '#ef9f76',
+    index: '#ef9f76',
+    float: '#e78284',
+    boolean: '#e5c890',
+  };
+  function fieldColor(f) {
+    if (f.filler) return '#737994';
+    if (f.use && /COMP|BINARY|PACKED/i.test(f.use)) return /3|PACKED/i.test(f.use) ? '#f4b8e4' : '#ef9f76';
+    return FIELD_CAT_COLOR[f.cat] || '#babbf1';
+  }
+
+  function renderResourceDetail(item) {
+    main.scrollTop = 0;
+    const ds = item.dataset || null;
+    const dev = item.devres || null;
+    const schema = dev?.schema || null;
+    const layouts = ds?.layouts || [];
+    let layoutIdx = 0;
+    let recIdx = 0;
+    let viewIdx = 0;
+
+    function draw() {
+      let bodyHtml = '';
+      if (layouts.length) {
+        const l = layouts[layoutIdx] || layouts[0];
+        const records = l.records || [];
+        const rec = records[recIdx] || records[0];
+        const v = rec?.views?.[viewIdx] || rec?.views?.[0];
+        const fields = v?.fields || [];
+        const recLen = rec?.length || v?.length || 0;
+        const total = Math.max(v?.length || recLen, 1);
+        const byteBar = fields.length ? `
+          <div class="zl-byte-bar">
+            ${fields.map((f) => {
+              const len = Math.max(1, f.len || 1);
+              const tip = `${f.q || f.n || 'FILLER'} ${f.pic ? 'PIC ' + f.pic : ''} bytes ${(f.off ?? 0) + 1}–${(f.off ?? 0) + len}`;
+              return `<span style="flex:${len} 0 0;background:${fieldColor(f)}" title="${hk(tip)}">${(len * 600 / total) > 36 ? h(f.n || 'FILLER') : ''}</span>`;
+            }).join('')}
+          </div>
+          <div class="zl-byte-scale"><span>Byte 1</span><span>${v?.length || recLen} bytes</span></div>
+        ` : '';
+        bodyHtml += `
+          <div class="zl-detail-sec">
+            <h2>Copybook Layout (${h((l.source?.path || '').split('/').pop() || rec?.name || 'Record')}${recLen ? ` · ${recLen} bytes` : ''})</h2>
+            ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layoutIdx ? 'active' : ''}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
+            ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${records.map((r, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}" title="${r.length || 0} bytes">01 ${h(r.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
+            ${rec?.views?.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${rec.views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
+            ${byteBar}
+            <div class="zl-table-hdr">
+              <div class="zl-col-1">Off</div>
+              <div class="zl-col-1">Len</div>
+              <div class="zl-col-1">Lv</div>
+              <div class="zl-col-5">Field Name</div>
+              <div class="zl-col-4">PIC / Usage</div>
+            </div>
+            <div class="zl-table-body">
+              ${fields.map((f) => `
+                <div class="zl-row ${f.filler ? 'zl-filler' : ''}" style="cursor:default;">
+                  <div class="zl-col-1 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
+                  <div class="zl-col-1 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
+                  <div class="zl-col-1 zl-mono zl-cell-muted">${f.lv ?? '—'}</div>
+                  <div class="zl-col-5 zl-mono zl-cell-title zl-trunc" title="${hk(f.q || f.n || 'FILLER')}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}</div>
+                  <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc">${h([f.pic ? 'PIC ' + f.pic : '', f.use || '', f.cat || ''].filter(Boolean).join(' · '))}</div>
+                </div>
+              `).join('')}
+            </div>
+            ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(l.source.text)}</pre></div>` : ''}
+          </div>
+        `;
+      } else if (schema && schema.kind === 'db2') {
+        const cols = schema.columns || [];
+        bodyHtml += `
+          <div class="zl-detail-sec">
+            <h2>DB2 Columns (${cols.length})</h2>
+            <div class="zl-table-hdr">
+              <div class="zl-col-1">#</div>
+              <div class="zl-col-4">Column</div>
+              <div class="zl-col-3">SQL Type</div>
+              <div class="zl-col-2">Nullable</div>
+              <div class="zl-col-2 zl-right">Key</div>
+            </div>
+            <div class="zl-table-body">
+              ${cols.map((c) => `
+                <div class="zl-row" style="cursor:default;">
+                  <div class="zl-col-1 zl-mono zl-cell-muted">${c.pos}</div>
+                  <div class="zl-col-4 zl-mono zl-cell-title">${h(c.n)}</div>
+                  <div class="zl-col-3 zl-mono zl-cell-muted">${h(c.type)}</div>
+                  <div class="zl-col-2 zl-mono zl-cell-muted">${c.nullable ? 'YES' : 'NOT NULL'}</div>
+                  <div class="zl-col-2 zl-right">${c.pk ? '<span class="zl-badge blue">PK</span>' : '<span class="zl-cell-muted">—</span>'}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DDL (${h(schema.source || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(schema.text)}</pre></div>` : ''}
+        `;
+      } else if (schema && schema.kind === 'ims') {
+        const fields = schema.fields || [];
+        const psbs = schema.psbs || [];
+        bodyHtml += `
+          <div class="zl-detail-sec">
+            <h2>IMS Segment Fields (${h(schema.database || '')}${schema.parent ? ` · parent ${h(schema.parent)}` : ''} · ${schema.bytes || 0} bytes)</h2>
+            <div class="zl-table-hdr">
+              <div class="zl-col-2">Offset</div>
+              <div class="zl-col-2">Length</div>
+              <div class="zl-col-4">Field</div>
+              <div class="zl-col-2">Type</div>
+              <div class="zl-col-2 zl-right">Key</div>
+            </div>
+            <div class="zl-table-body">
+              ${fields.map((f) => `
+                <div class="zl-row" style="cursor:default;">
+                  <div class="zl-col-2 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
+                  <div class="zl-col-2 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
+                  <div class="zl-col-4 zl-mono zl-cell-title">${h(f.n)}</div>
+                  <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.type || '')}</div>
+                  <div class="zl-col-2 zl-right">${f.key ? `<span class="zl-badge green">${f.unique ? 'SEQ U' : 'KEY'}</span>` : '<span class="zl-cell-muted">—</span>'}</div>
+                </div>
+              `).join('') || '<div class="zl-empty">No segment fields defined.</div>'}
+            </div>
+          </div>
+          ${psbs.length ? `
+            <div class="zl-detail-sec">
+              <h2>PSB Views (${psbs.length})</h2>
+              <div class="zl-table-hdr">
+                <div class="zl-col-3">PSB</div>
+                <div class="zl-col-3">DBD</div>
+                <div class="zl-col-4">Sensitive Fields</div>
+                <div class="zl-col-2 zl-right">PROCOPT</div>
+              </div>
+              <div class="zl-table-body">
+                ${psbs.map((p) => `
+                  <div class="zl-row" style="cursor:default;">
+                    <div class="zl-col-3 zl-mono zl-cell-title">${h(p.psb)}</div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${h(p.dbd)}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc" title="${hk((p.fields || []).join(', '))}">${h((p.fields || []).join(', ') || 'All')}</div>
+                    <div class="zl-col-2 zl-right zl-mono"><span class="zl-badge">${h(p.procopt || '—')}</span></div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DBD Source (${h(schema.source || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(schema.text)}</pre></div>` : ''}
+        `;
+      } else {
+        bodyHtml += '<div class="zl-empty">No copybook layout, DDL, or DBD was recorded for this resource in the scan.</div>';
+      }
+
+      // Deduplicate readers/writers into a single row per program, and include DB2/IMS graph link users
+      const userModes = new Map();
+      const noteUser = (p, mode) => {
+        if (!p) return;
+        if (!userModes.has(p)) userModes.set(p, { read: false, write: false, ref: false });
+        userModes.get(p)[mode] = true;
+      };
+      for (const p of ds?.writers || []) noteUser(p, 'write');
+      for (const p of ds?.readers || []) noteUser(p, 'read');
+      const targetIds = new Set([item.id].filter(Boolean));
+      if (dev) {
+        if (dev.kind === 'db2_table') targetIds.add('n:ext.db2.' + dev.name);
+        if (dev.kind === 'ims_segment') {
+          targetIds.add('n:ext.ims.' + dev.name);
+          if (dev.schema?.database) targetIds.add('n:ext.ims.' + dev.schema.database);
+        }
+      }
+      for (const l of links) {
+        if (l.a && l.a.startsWith('f:') && targetIds.has(l.b)) {
+          noteUser(l.a.slice(2), 'ref');
+        }
+      }
+      const userRows = [...userModes.entries()].map(([p, m]) => {
+        const badge = m.read && m.write
+          ? { text: 'Read / Write', cls: 'peach' }
+          : m.write
+            ? { text: 'Writer', cls: 'peach' }
+            : m.read
+              ? { text: 'Reader', cls: 'blue' }
+              : { text: 'Uses', cls: '' };
+        const canOpen = SC.exists('f:' + p);
+        return { p, badge, canOpen };
+      });
+      const refsHtml = userRows.length ? `
+        <div class="zl-detail-sec">
+          <h2>Programs &amp; Jobs Using This Resource (${userRows.length})</h2>
+          <div class="zl-table-hdr">
+            <div class="zl-col-8">Program / Member</div>
+            <div class="zl-col-4 zl-right">Access</div>
+          </div>
+          <div class="zl-table-body">
+            ${userRows.map((u) => `
+              <div class="zl-row ${u.canOpen ? 'zl-res-ref' : ''}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" title="Click to open ${hk(u.p)} in the map"` : 'style="cursor:default;"'}>
+                <div class="zl-col-8 zl-mono zl-cell-title zl-trunc" title="${hk(u.p)}">${h(u.p)}</div>
+                <div class="zl-col-4 zl-right"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span></div>
+                ${u.canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : '';
+
+      main.innerHTML = `
+        <div class="zl-page">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;">
+            <button type="button" class="zl-back-btn" id="zl-res-back">← Back to Resources</button>
+            ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
+          </div>
+          <header class="zl-page-hdr">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+                <h1 class="zl-mono">${h(item.name)}</h1>
+                <span class="zl-badge ${item.type === 'DB2' ? 'blue' : item.type === 'IMS' ? 'green' : ''}">${h(item.badge)}</span>
+              </div>
+              <p>${h(dev?.summary || item.usage || '')}</p>
+            </div>
+          </header>
+          ${bodyHtml}
+          ${refsHtml}
+        </div>
+      `;
+
+      document.getElementById('zl-res-back').addEventListener('click', renderResources);
+      document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(item.id));
+      main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layoutIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; draw(); }));
+      main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; draw(); }));
+      main.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { viewIdx = +b.dataset.vidx; draw(); }));
+      main.querySelectorAll('[data-copy-code]').forEach((b) => b.addEventListener('click', () => {
+        const pre = b.closest('.zl-detail-sec')?.querySelector('pre.zl-code-block');
+        if (pre) copyText(pre.textContent, b);
+      }));
+      bindRowActivation(main, '.zl-res-ref', (el) => openInMap(el.dataset.ref));
+    }
+    draw();
+  }
+
+  function renderResources() {
+    const items = [];
+    const devres = G.devres || [];
+    for (const d of datasets) {
+      const kind = d.kind || 'DATASET';
+      const firstL = d.layouts?.[0];
+      const layout = (firstL?.source?.path || '').split('/').pop() || firstL?.records?.[0]?.name || '—';
+      const rCount = (d.readers || []).length;
+      const wCount = (d.writers || []).length;
+      items.push({
+        id: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),
+        name: d.name,
+        type: kind.toUpperCase().includes('DB2') ? 'DB2' : kind.toUpperCase().includes('IMS') ? 'IMS' : kind.toUpperCase().includes('CICS') ? 'CICS' : 'VSAM',
+        badge: kind,
+        layout,
+        usage: `${rCount} readers · ${wCount} writers`,
+        score: rCount + wCount,
+        dataset: d,
+      });
+    }
+    for (const dr of devres) {
+      const isDb2 = dr.kind === 'db2_table';
+      const isIms = dr.kind === 'ims_segment';
+      if (!isDb2 && !isIms) continue;
+      const src = (dr.file || '').split('/').pop() || '—';
+      const colCount = dr.schema?.columns?.length || dr.schema?.fields?.length || 0;
+      items.push({
+        id: `n:dr.${dr.kind}.${dr.name}`,
+        name: dr.name,
+        type: isDb2 ? 'DB2' : 'IMS',
+        badge: isDb2 ? 'DB2 TABLE' : 'IMS SEGMENT',
+        layout: src,
+        usage: colCount ? `${colCount} fields` : (dr.summary || 'Schema'),
+        score: colCount || 1,
+        devres: dr,
+      });
+    }
+    for (const n of nodes) {
+      if (n.id?.startsWith('ext.db2.') || n.id?.startsWith('ext.ims.')) {
+        const dup = items.some((x) => x.name === n.label
+          || x.id === 'n:' + n.id
+          || (x.devres && (x.devres.name === n.label || x.devres.schema?.database === n.label)));
+        if (dup) continue;
+        const isDb2 = n.id.startsWith('ext.db2.');
+        items.push({
+          id: 'n:' + n.id,
+          name: n.label || n.id,
+          type: isDb2 ? 'DB2' : 'IMS',
+          badge: isDb2 ? 'DB2 TABLE' : 'IMS DB',
+          layout: '—',
+          usage: n.d || n.summary || 'External data store',
+          score: 1,
+        });
+      }
+    }
+
+    const counts = {
+      all: items.length,
+      VSAM: items.filter((x) => x.type === 'VSAM').length,
+      DB2: items.filter((x) => x.type === 'DB2').length,
+      IMS: items.filter((x) => x.type === 'IMS').length,
+      CICS: items.filter((x) => x.type === 'CICS').length,
+    };
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Resources</h1>
+            <p>IMS, DB2, VSAM datasets, and shared data</p>
+          </div>
+          ${searchBoxHtml('zl-res-search', 'Search resource or layout...', resourcesState.query)}
+        </header>
+        <div class="zl-filter-bar" id="zl-res-pills">
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'all' ? 'active' : ''}" data-type="all">All (${counts.all})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'VSAM' ? 'active' : ''}" data-type="VSAM">Datasets / VSAM (${counts.VSAM})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'DB2' ? 'active' : ''}" data-type="DB2">DB2 Tables (${counts.DB2})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'IMS' ? 'active' : ''}" data-type="IMS">IMS Databases (${counts.IMS})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'CICS' ? 'active' : ''}" data-type="CICS">CICS Files (${counts.CICS})</button>
+        </div>
+        <div class="zl-table-hdr">
+          <button type="button" class="zl-sort-btn zl-col-3" data-sort="name" aria-sort="none"><span>Resource</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="type" aria-sort="none"><span>Type</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-3" data-sort="layout" aria-sort="none"><span>Layout / Schema</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="score" aria-sort="none"><span>Usage</span>${ICONS.sort}</button>
+          <div class="zl-col-2 zl-right">Action</div>
+        </div>
+        <div class="zl-table-body" id="zl-res-body"></div>
+        <div class="zl-empty" id="zl-res-empty" hidden>No resources match your current filter.</div>
+        <div class="zl-pager">
+          <span id="zl-res-count"></span>
+          <div class="zl-pager-btns" id="zl-res-pager-btns">
+            <button type="button" id="zl-res-prev">← Prev</button>
+            <span id="zl-res-page"></span>
+            <button type="button" id="zl-res-next">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const body = document.getElementById('zl-res-body');
+    const empty = document.getElementById('zl-res-empty');
+    const countEl = document.getElementById('zl-res-count');
+    const pageEl = document.getElementById('zl-res-page');
+    const pagerBtns = document.getElementById('zl-res-pager-btns');
+    const prevBtn = document.getElementById('zl-res-prev');
+    const nextBtn = document.getElementById('zl-res-next');
+    function draw() {
+      const q = resourcesState.query.trim().toLowerCase();
+      let list = items.filter((r) => (resourcesState.activeType === 'all' || r.type === resourcesState.activeType)
+        && (!q || r.name.toLowerCase().includes(q) || r.layout.toLowerCase().includes(q)));
+      if (resourcesState.sortKey) {
+        const k = resourcesState.sortKey;
+        list = list.slice().sort((a, b) => {
+          const cmp = k === 'score' ? a.score - b.score : String(a[k]).localeCompare(String(b[k]));
+          return resourcesState.sortDir === 'asc' ? cmp : -cmp;
+        });
+      }
+      updateSortHeaders(main, resourcesState.sortKey, resourcesState.sortDir);
+      const total = list.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (resourcesState.page > pages) resourcesState.page = pages;
+      const start = (resourcesState.page - 1) * PAGE_SIZE;
+      const slice = list.slice(start, start + PAGE_SIZE);
+      empty.hidden = total > 0;
+      body.innerHTML = slice.map((r, i) => `
+        <div class="zl-row" tabindex="0" role="button" data-ridx="${i}" title="Click to inspect ${hk(r.name)} (${hk(r.badge)}) fields &amp; usage">
+          <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
+          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc ${r.type === 'DB2' ? 'blue' : r.type === 'IMS' ? 'green' : ''}" title="${hk(r.badge)}">${h(r.badge)}</span></div>
+          <div class="zl-col-3 zl-mono zl-cell-muted zl-trunc" title="${hk(r.layout)}">${h(r.layout)}</div>
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(r.usage)}">${h(r.usage)}</div>
+          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">Inspect →</button></div>
+        </div>
+      `).join('');
+      bindRowActivation(body, '.zl-row', (el) => renderResourceDetail(slice[+el.dataset.ridx]));
+      countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} resources` : '0 resources';
+      pageEl.textContent = `Page ${resourcesState.page} of ${pages}`;
+      pagerBtns.hidden = pages <= 1;
+      prevBtn.disabled = resourcesState.page <= 1;
+      nextBtn.disabled = resourcesState.page >= pages;
+    }
+    bindSearchBox('zl-res-search', (val) => { resourcesState.query = val; resourcesState.page = 1; draw(); });
+    main.querySelectorAll('#zl-res-pills .zl-filter-pill').forEach((b) => {
+      b.addEventListener('click', () => {
+        resourcesState.activeType = b.dataset.type;
+        resourcesState.page = 1;
+        main.querySelectorAll('#zl-res-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        draw();
+      });
+    });
+    main.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.sort;
+        resourcesState.sortDir = resourcesState.sortKey === k && resourcesState.sortDir === 'asc' ? 'desc' : 'asc';
+        resourcesState.sortKey = k;
+        resourcesState.page = 1;
+        draw();
+      });
+    });
+    prevBtn.addEventListener('click', () => { if (resourcesState.page > 1) { resourcesState.page--; draw(); } });
+    nextBtn.addEventListener('click', () => { resourcesState.page++; draw(); });
+    draw();
+  }
+
+  // ---------- View: Transaction ----------
+  function renderTransaction() {
+    const screenByFile = new Map(screens.map((s) => [s.file, s]));
+    const routeFiles = new Set(routes.map((r) => r.f).filter(Boolean));
+
+    const buildTxItem = (r, sc) => {
+      const prog = (r.f || '').split('/').pop().replace(/\.[^.]+$/, '');
+      const kind = (r.m || '').toUpperCase().includes('IMS') || (sc?.tags || []).includes('IMS') ? 'ims' : 'cics';
+      const flowId = sc?.journey || ('tran.' + r.p);
+      const flow = flowById.get(flowId);
+
+      // Count unique programs behind this transaction
+      const progRefs = new Set();
+      if (r.f) progRefs.add(r.f);
+      if (sc?.behind) {
+        for (const b of sc.behind) {
+          if (b.id?.startsWith('f:') && (b.kind === 'screen' || b.kind === 'server')) progRefs.add(b.id.slice(2));
+        }
+      }
+      if (flow?.steps) {
+        for (const s of flow.steps) {
+          if (s.ref?.startsWith('f:')) progRefs.add(s.ref.slice(2));
+        }
+      }
+
+      // Derive tags (CICS, IMS, BMS, DB2, MQ, DATA)
+      const tagSet = new Set(Array.isArray(sc?.tags) && sc.tags.length ? sc.tags : [kind.toUpperCase()]);
+      const checkNode = (id) => {
+        if (!id) return;
+        if (id.includes('ext.db2.')) tagSet.add('DB2');
+        else if (id.includes('ext.ims.')) tagSet.add('IMS');
+        else if (id.includes('ext.mq.')) tagSet.add('MQ');
+        else if (id.includes('ext.datasets.')) tagSet.add('DATA');
+      };
+      for (const b of sc?.behind || []) checkNode(b.id);
+      for (const l of links) {
+        if (l.a && l.a.startsWith('f:') && progRefs.has(l.a.slice(2))) checkNode(l.b);
+      }
+
+      return {
+        code: r.p || sc?.url || '—',
+        desc: sc?.name || r.d || prog,
+        prog,
+        tags: [...tagSet],
+        programs: progRefs.size,
+        file: r.f || sc?.file || '',
+        kind,
+        flowId: flow ? flowId : '',
+      };
+    };
+
+    const items = routes.map((r) => buildTxItem(r, screenByFile.get(r.f)));
+    // Include IMS screens not already present in routes (matches Metrics Card 10)
+    for (const s of screens) {
+      if ((s.tags || []).includes('IMS') && s.file && !routeFiles.has(s.file)) {
+        items.push(buildTxItem({ p: s.url || s.name || 'IMS', f: s.file, m: 'IMS', d: s.description || s.name }, s));
+      }
+    }
+
+    let activeKind = 'all', query = '', page = 1, sortKey = null, sortDir = 'asc';
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Transaction</h1>
+            <p>CICS and IMS online entry points</p>
+          </div>
+          ${searchBoxHtml('zl-tx-search', 'Search entry, program, tag, or description...')}
+        </header>
+        <div class="zl-filter-bar" id="zl-tx-pills">
+          <button type="button" class="zl-filter-pill active" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill" data-kind="cics">CICS Transactions (${items.filter((x) => x.kind === 'cics').length})</button>
+          <button type="button" class="zl-filter-pill" data-kind="ims">IMS Entry (${items.filter((x) => x.kind === 'ims').length})</button>
+        </div>
+        <div class="zl-table-hdr">
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="code" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+          <div class="zl-col-2">Tags</div>
+          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Programs</span>${ICONS.sort}</button>
+          <div class="zl-col-2 zl-right">Action</div>
+        </div>
+        <div class="zl-table-body" id="zl-tx-body"></div>
+        <div class="zl-empty" id="zl-tx-empty" hidden>No transactions match your current filter.</div>
+        <div class="zl-pager">
+          <span id="zl-tx-count"></span>
+          <div class="zl-pager-btns" id="zl-tx-pager-btns">
+            <button type="button" id="zl-tx-prev">← Prev</button>
+            <span id="zl-tx-page"></span>
+            <button type="button" id="zl-tx-next">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const body = document.getElementById('zl-tx-body');
+    const empty = document.getElementById('zl-tx-empty');
+    const countEl = document.getElementById('zl-tx-count');
+    const pageEl = document.getElementById('zl-tx-page');
+    const pagerBtns = document.getElementById('zl-tx-pager-btns');
+    const prevBtn = document.getElementById('zl-tx-prev');
+    const nextBtn = document.getElementById('zl-tx-next');
+    function draw() {
+      const q = query.trim().toLowerCase();
+      let list = items.filter((r) => (activeKind === 'all' || r.kind === activeKind)
+        && (!q || r.code.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.prog.toLowerCase().includes(q) || r.tags.some((t) => t.toLowerCase().includes(q))));
+      if (sortKey) {
+        list = list.slice().sort((a, b) => {
+          const cmp = sortKey === 'programs' ? a.programs - b.programs : String(a[sortKey]).localeCompare(String(b[sortKey]));
+          return sortDir === 'asc' ? cmp : -cmp;
+        });
+      }
+      updateSortHeaders(main, sortKey, sortDir);
+      const total = list.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pages) page = pages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = list.slice(start, start + PAGE_SIZE);
+      empty.hidden = total > 0;
+      body.innerHTML = slice.map((r) => `
+        <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.flowId)}" data-file="${hk(r.file)}" title="${hk(r.code)} (${hk(r.prog || r.file)}) — Click to ${r.flowId ? 'trace flow' : 'open in map'}">
+          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.code)}">${h(r.code)}</span></div>
+          <div class="zl-col-4">
+            <div class="zl-cell-title zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+            ${r.prog && r.prog !== r.desc ? `<div class="zl-cell-sub zl-trunc" title="${hk(r.file)}">${h(r.prog)}</div>` : ''}
+          </div>
+          <div class="zl-col-2" style="display:flex;gap:4px;flex-wrap:wrap;">
+            ${r.tags.map((t) => `<span class="zl-badge ${t === 'DB2' || t === 'BMS' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('') || '<span class="zl-cell-muted">—</span>'}
+          </div>
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.programs} ${r.programs === 1 ? 'program' : 'programs'}</div>
+          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">${r.flowId ? 'Trace flow →' : 'Open in map →'}</button></div>
+        </div>
+      `).join('');
+      bindRowActivation(body, '.zl-row', (el) => {
+        if (el.dataset.flow) playInMap(el.dataset.flow);
+        else openInMap('f:' + el.dataset.file);
+      });
+      countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} transactions` : '0 transactions';
+      pageEl.textContent = `Page ${page} of ${pages}`;
+      pagerBtns.hidden = pages <= 1;
+      prevBtn.disabled = page <= 1;
+      nextBtn.disabled = page >= pages;
+    }
+    bindSearchBox('zl-tx-search', (val) => { query = val; page = 1; draw(); });
+    main.querySelectorAll('#zl-tx-pills .zl-filter-pill').forEach((b) => {
+      b.addEventListener('click', () => {
+        activeKind = b.dataset.kind;
+        page = 1;
+        main.querySelectorAll('#zl-tx-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        draw();
+      });
+    });
+    main.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.sort;
+        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
+        sortKey = k;
+        page = 1;
+        draw();
+      });
+    });
+    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
+    nextBtn.addEventListener('click', () => { page++; draw(); });
+    draw();
+  }
+
+  // ---------- View: Screens ----------
+  function renderScreens() {
+    const items = screens.map((s) => {
+      const prog = (s.file || '').split('/').pop().replace(/\.[^.]+$/, '');
+      const tags = Array.isArray(s.tags) && s.tags.length ? s.tags : (s.fw ? [s.fw] : []);
+      const bmsCount = (s.behind || []).filter((b) => b.kind === 'part').length;
+      const hasBehind = (s.behind || []).some((b) => SC.exists(b.id));
+      return {
+        id: s.id || s.file,
+        name: s.name || s.url || prog,
+        entry: s.url || '—',
+        prog,
+        file: s.file || '',
+        desc: s.description || `${bmsCount ? bmsCount + ' BMS map' + (bmsCount > 1 ? 's' : '') : 'Screen program'}`,
+        tags,
+        journey: s.journey && flowById.has(s.journey) ? s.journey : '',
+        hasBehind,
+        raw: s,
+      };
+    });
+
+    const tagCounts = new Map([['ALL', items.length]]);
+    for (const it of items) {
+      for (const t of it.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+    }
+    const tags = ['ALL', ...[...tagCounts.keys()].filter((k) => k !== 'ALL')];
+    let activeTag = 'ALL', query = '', page = 1, sortKey = null, sortDir = 'asc';
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Screens</h1>
+            <p>BMS maps and online screens across ${h(projectName)}</p>
+          </div>
+          ${searchBoxHtml('zl-scr-search', 'Search screen, mapset, program, or details...')}
+        </header>
+        <div class="zl-filter-bar" id="zl-scr-pills">
+          ${tags.map((t) => `<button type="button" class="zl-filter-pill ${t === 'ALL' ? 'active' : ''}" data-tag="${hk(t)}">${h(t === 'ALL' ? 'All' : t)} (${tagCounts.get(t)})</button>`).join('')}
+        </div>
+        <div class="zl-table-hdr">
+          <button type="button" class="zl-sort-btn zl-col-3" data-sort="name" aria-sort="none"><span>Screen</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="entry" aria-sort="none"><span>Entry / Mapset</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="prog" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-3" data-sort="desc" aria-sort="none"><span>Details</span>${ICONS.sort}</button>
+          <div class="zl-col-2 zl-right">Action</div>
+        </div>
+        <div class="zl-table-body" id="zl-scr-body"></div>
+        <div class="zl-empty" id="zl-scr-empty" hidden>${items.length ? 'No screens match your current filter.' : 'No BMS maps or online screens were found in this scan.'}</div>
+        <div class="zl-pager">
+          <span id="zl-scr-count"></span>
+          <div class="zl-pager-btns" id="zl-scr-pager-btns">
+            <button type="button" id="zl-scr-prev">← Prev</button>
+            <span id="zl-scr-page"></span>
+            <button type="button" id="zl-scr-next">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const body = document.getElementById('zl-scr-body');
+    const empty = document.getElementById('zl-scr-empty');
+    const countEl = document.getElementById('zl-scr-count');
+    const pageEl = document.getElementById('zl-scr-page');
+    const pagerBtns = document.getElementById('zl-scr-pager-btns');
+    const prevBtn = document.getElementById('zl-scr-prev');
+    const nextBtn = document.getElementById('zl-scr-next');
+
+    function draw() {
+      const q = query.trim().toLowerCase();
+      let list = items.filter((r) => (activeTag === 'ALL' || r.tags.includes(activeTag))
+        && (!q || r.name.toLowerCase().includes(q) || r.entry.toLowerCase().includes(q) || r.prog.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q)));
+      if (sortKey) {
+        list = list.slice().sort((a, b) => {
+          const cmp = String(a[sortKey]).localeCompare(String(b[sortKey]));
+          return sortDir === 'asc' ? cmp : -cmp;
+        });
+      }
+      updateSortHeaders(main, sortKey, sortDir);
+      const total = list.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pages) page = pages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = list.slice(start, start + PAGE_SIZE);
+
+      empty.hidden = total > 0;
+      body.innerHTML = slice.map((r, i) => `
+        <div class="zl-row" tabindex="0" role="button" data-sidx="${i}" title="${hk(r.name)} (${hk(r.prog || r.file)}) — Click to ${r.journey ? 'follow journey' : r.hasBehind ? 'inspect flow' : 'open in map'}">
+          <div class="zl-col-3">
+            <div class="zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
+            ${r.tags.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${r.tags.map((t) => `<span class="zl-badge ${t === 'BMS' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('')}</div>` : ''}
+          </div>
+          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc ${r.tags.includes('BMS') ? 'blue' : ''}" title="${hk(r.entry)}">${h(r.entry)}</span></div>
+          <div class="zl-col-2 zl-mono zl-cell-muted zl-trunc" title="${hk(r.file)}">${h(r.prog)}</div>
+          <div class="zl-col-3 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">${r.journey ? 'Follow journey →' : r.hasBehind ? 'Inspect flow →' : 'Open in map →'}</button></div>
+        </div>
+      `).join('');
+      bindRowActivation(body, '.zl-row', (el) => {
+        const it = slice[+el.dataset.sidx];
+        if (!it) return;
+        if (it.journey) playInMap(it.journey);
+        else if (it.hasBehind) showScreenBehind(it.raw);
+        else openInMap('f:' + it.file);
+      });
+      countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} screens` : '0 screens';
+      pageEl.textContent = `Page ${page} of ${pages}`;
+      pagerBtns.hidden = pages <= 1;
+      prevBtn.disabled = page <= 1;
+      nextBtn.disabled = page >= pages;
+    }
+
+    bindSearchBox('zl-scr-search', (val) => { query = val; page = 1; draw(); });
+    main.querySelectorAll('#zl-scr-pills .zl-filter-pill').forEach((b) => {
+      b.addEventListener('click', () => {
+        activeTag = b.dataset.tag;
+        page = 1;
+        main.querySelectorAll('#zl-scr-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        draw();
+      });
+    });
+    main.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.sort;
+        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
+        sortKey = k;
+        page = 1;
+        draw();
+      });
+    });
+    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
+    nextBtn.addEventListener('click', () => { page++; draw(); });
+    draw();
+  }
+
+  // ---------- View: Batch ----------
+  function renderBatch() {
+    const fileByPath = new Map(files.map((f) => [f.p, f]));
+    const batchFlows = getDeduplicatedBatchFlows();
+    const items = batchFlows.map((f) => {
+      const steps = f.steps || [];
+      const jclRef = f.about ? 'f:' + f.about : (steps[0]?.ref || '');
+      const jclFile = jclRef.startsWith('f:') ? fileByPath.get(jclRef.slice(2)) : null;
+
+      // Unique programs executed in this flow (non-JCL files in steps)
+      const progRefs = new Set();
+      for (const s of steps) {
+        if (!s.ref || !s.ref.startsWith('f:')) continue;
+        const p = s.ref.slice(2);
+        const info = fileByPath.get(p);
+        const isJcl = info ? (info.kind === 'job' || (info.l || '').toUpperCase() === 'JCL') : /\.(jcl|proc)$/i.test(p);
+        if (!isJcl) progRefs.add(p);
+      }
+
+      // Derive subsystem/resource tags (DB2, IMS, MQ, CICS, DATA) from flow data & links
+      const tagSet = new Set();
+      const checkNode = (id) => {
+        if (!id) return;
+        if (id.includes('ext.db2.')) tagSet.add('DB2');
+        else if (id.includes('ext.ims.')) tagSet.add('IMS');
+        else if (id.includes('ext.mq.')) tagSet.add('MQ');
+        else if (id.includes('ext.cics.')) tagSet.add('CICS');
+        else if (id.includes('ext.datasets.')) tagSet.add('DATA');
+      };
+      for (const d of f.data || []) checkNode(d);
+      for (const l of links) {
+        if (l.a === jclRef || (l.a?.startsWith('f:') && progRefs.has(l.a.slice(2)))) checkNode(l.b);
+      }
+
+      const tags = [...tagSet];
+      const desc = (jclFile && jclFile.d) || f.title || f.description || '';
+      return {
+        id: f.id,
+        job: f.id.replace(/^(all\.)?(job|chain)\./, ''),
+        desc,
+        tags,
+        steps: steps.length,
+        programs: progRefs.size,
+        kind: f.id.startsWith('chain.') ? 'chain' : 'job',
+      };
+    });
+    let activeKind = 'all', query = '', page = 1, sortKey = null, sortDir = 'asc';
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Batch</h1>
+            <p>JCL job flows and scheduled chains</p>
+          </div>
+          ${searchBoxHtml('zl-batch-search', 'Search job, tag, or description...')}
+        </header>
+        <div class="zl-filter-bar" id="zl-batch-pills">
+          <button type="button" class="zl-filter-pill active" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
+          <button type="button" class="zl-filter-pill" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
+        </div>
+        <div class="zl-table-hdr">
+          <button type="button" class="zl-sort-btn zl-col-2" data-sort="job" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+          <div class="zl-col-2">Tags</div>
+          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Steps · Progs</span>${ICONS.sort}</button>
+          <div class="zl-col-2 zl-right">Action</div>
+        </div>
+        <div class="zl-table-body" id="zl-batch-body"></div>
+        <div class="zl-empty" id="zl-batch-empty" hidden>No batch flows match your current filter.</div>
+        <div class="zl-pager">
+          <span id="zl-batch-count"></span>
+          <div class="zl-pager-btns" id="zl-batch-pager-btns">
+            <button type="button" id="zl-batch-prev">← Prev</button>
+            <span id="zl-batch-page"></span>
+            <button type="button" id="zl-batch-next">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const body = document.getElementById('zl-batch-body');
+    const empty = document.getElementById('zl-batch-empty');
+    const countEl = document.getElementById('zl-batch-count');
+    const pageEl = document.getElementById('zl-batch-page');
+    const pagerBtns = document.getElementById('zl-batch-pager-btns');
+    const prevBtn = document.getElementById('zl-batch-prev');
+    const nextBtn = document.getElementById('zl-batch-next');
+
+    function draw() {
+      const q = query.trim().toLowerCase();
+      let list = items.filter((r) => (activeKind === 'all' || r.kind === activeKind)
+        && (!q || r.job.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.tags.some((t) => t.toLowerCase().includes(q))));
+      if (sortKey) {
+        list = list.slice().sort((a, b) => {
+          const cmp = sortKey === 'programs'
+            ? (a.programs - b.programs) || (a.steps - b.steps)
+            : String(a[sortKey]).localeCompare(String(b[sortKey]));
+          return sortDir === 'asc' ? cmp : -cmp;
+        });
+      }
+      updateSortHeaders(main, sortKey, sortDir);
+      const total = list.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pages) page = pages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = list.slice(start, start + PAGE_SIZE);
+      empty.hidden = total > 0;
+      body.innerHTML = slice.map((r) => `
+        <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
+          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>
+          <div class="zl-col-4 zl-cell-title zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="zl-col-2" style="display:flex;gap:4px;flex-wrap:wrap;">
+            ${r.tags.map((t) => `<span class="zl-badge ${t === 'DB2' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('') || '<span class="zl-cell-muted">—</span>'}
+          </div>
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.steps} ${r.steps === 1 ? 'step' : 'steps'} · ${r.programs} ${r.programs === 1 ? 'prog' : 'progs'}</div>
+          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">Play flow →</button></div>
+        </div>
+      `).join('');
+      bindRowActivation(body, '.zl-row', (el) => playInMap(el.dataset.flow));
+      countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} flows` : '0 flows';
+      pageEl.textContent = `Page ${page} of ${pages}`;
+      pagerBtns.hidden = pages <= 1;
+      prevBtn.disabled = page <= 1;
+      nextBtn.disabled = page >= pages;
+    }
+    bindSearchBox('zl-batch-search', (val) => { query = val; page = 1; draw(); });
+    main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((b) => {
+      b.addEventListener('click', () => {
+        activeKind = b.dataset.kind;
+        page = 1;
+        main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        draw();
+      });
+    });
+    main.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.sort;
+        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
+        sortKey = k;
+        page = 1;
+        draw();
+      });
+    });
+    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
+    nextBtn.addEventListener('click', () => { page++; draw(); });
+    draw();
+  }
+
+  // ---------- View: Metrics ----------
+  function renderMetrics() {
+    const totalFiles = files.length || 1;
+    const described = files.filter((f) => f.d && !f.auto).length;
+    const totalLoc = files.reduce((s, f) => s + (f.loc || 0), 0);
+    const pct = (n, d) => ((n / (d || 1)) * 100).toFixed(1);
+
+    const healthItems = G.health?.issues || G.health?.items || [];
+    const issueCount = healthItems.reduce((s, it) => s + ((it.items && it.items.length) || it.count || 1), 0);
+
+    // Complexity & coupling hotspots (prefer G.architect.hot, fallback to LOC + links)
+    const linkDeg = new Map();
+    for (const l of links) {
+      if (l.a) linkDeg.set(l.a, (linkDeg.get(l.a) || 0) + 1);
+      if (l.b) linkDeg.set(l.b, (linkDeg.get(l.b) || 0) + 1);
+    }
+    const hotspots = (G.architect?.hot && G.architect.hot.length)
+      ? G.architect.hot.slice(0, 5)
+      : files
+          .filter((f) => f.kind === 'program')
+          .map((f) => ({
+            ref: 'f:' + f.p,
+            label: f.name || f.p,
+            loc: f.loc || 0,
+            links: linkDeg.get('f:' + f.p) || 0,
+            cc: null,
+          }))
+          .sort((a, b) => (b.loc + b.links * 20) - (a.loc + a.links * 20))
+          .slice(0, 5);
+
+    // Shared online & batch data (count shared before slicing to top 5)
+    const allSharedData = (G.architect?.data && G.architect.data.length)
+      ? G.architect.data.map((d) => ({
+          ref: d.ref,
+          label: d.label,
+          both: !!d.both,
+          users: (d.users || []).length,
+          summary: `${((d.readers?.online?.length || 0) + (d.writers?.online?.length || 0))} online · ${((d.readers?.batch?.length || 0) + (d.writers?.batch?.length || 0))} batch`,
+        }))
+      : datasets.map((d) => ({
+          ref: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),
+          label: d.name,
+          both: false,
+          users: (d.readers || []).length + (d.writers || []).length,
+          summary: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`,
+        }));
+    const sharedBothCount = allSharedData.filter((d) => d.both).length;
+    const sharedData = allSharedData.slice(0, 5);
+
+    const linkData = links.filter((l) => l.k === 'data' || l.k === 'import').length;
+    const linkCall = links.filter((l) => l.k === 'call').length;
+    const linkOther = Math.max(0, links.length - linkData - linkCall);
+
+    // Resource breakdown from G.datasets + G.devres + G.nodes (deduplicated to match Resources view)
+    const devres = G.devres || [];
+    const db2Dev = devres.filter((dr) => dr.kind === 'db2_table');
+    const imsDev = devres.filter((dr) => dr.kind === 'ims_segment');
+    const extraDb2 = nodes.filter((n) => n.id?.startsWith('ext.db2.') && !db2Dev.some((dr) => dr.name === n.label)).length;
+    const extraIms = nodes.filter((n) => n.id?.startsWith('ext.ims.') && !imsDev.some((dr) => dr.name === n.label || dr.schema?.database === n.label)).length;
+    const resCounts = {
+      VSAM: datasets.length,
+      DB2: db2Dev.length + extraDb2,
+      IMS: imsDev.length + extraIms,
+      CICS_MQ: nodes.filter((n) => n.id?.startsWith('ext.cics.') || n.id?.startsWith('ext.mq.')).length,
+    };
+    const actualRes = resCounts.VSAM + resCounts.DB2 + resCounts.IMS + resCounts.CICS_MQ;
+    const totalRes = Math.max(1, actualRes);
+
+    // 1. Blast Radius: most-shared copybooks & datasets (do not fall back to arbitrary program for IBM copybooks)
+    const blastItems = [];
+    const copybookRefs = new Map();
+    for (const [, c] of Object.entries(codeMap)) {
+      for (const cp of c.copies || []) {
+        const name = cp[0];
+        const target = cp[2] || '';
+        if (!copybookRefs.has(name)) {
+          copybookRefs.set(name, { name, ref: target ? 'f:' + target : '', kind: target ? 'Copybook' : 'System Copybook', count: 0 });
+        }
+        const entry = copybookRefs.get(name);
+        if (!entry.ref && target) { entry.ref = 'f:' + target; entry.kind = 'Copybook'; }
+        entry.count += 1;
+      }
+    }
+    for (const d of datasets) {
+      const users = new Set([...(d.readers || []), ...(d.writers || [])]);
+      const nodeId = nodes.find((n) => n.dataset === d.name)?.id || '';
+      blastItems.push({ name: d.name, ref: nodeId ? 'n:' + nodeId : '', kind: 'Dataset', count: users.size });
+    }
+    for (const c of copybookRefs.values()) blastItems.push(c);
+    blastItems.sort((a, b) => b.count - a.count);
+
+    // 2. Orphan / Unreferenced Members (0 incoming links and not an entry point)
+    const incoming = new Set(links.map((l) => l.b).filter(Boolean));
+    const entryFiles = new Set([
+      ...routes.map((r) => 'f:' + r.f),
+      ...uniqueFlows.map((fl) => fl.steps?.[0]?.ref).filter(Boolean),
+    ]);
+    const orphans = files
+      .filter((f) => (f.kind === 'program' || f.kind === 'copybook') && !incoming.has('f:' + f.p) && !entryFiles.has('f:' + f.p))
+      .sort((a, b) => (b.loc || 0) - (a.loc || 0));
+
+    // 3. IBM & Vendor Utilities (n:ext.system)
+    const utilCounts = new Map();
+    for (const l of links) {
+      if (l.b === 'n:ext.system' && Array.isArray(l.names)) {
+        for (const u of l.names) utilCounts.set(u, (utilCounts.get(u) || 0) + 1);
+      }
+    }
+    const utilities = [...utilCounts.entries()].sort((a, b) => b[1] - a[1]);
+
+    // 4. Extracted Business Rules (G.rules)
+    const rulesObj = G.rules || {};
+    const ruleRows = Object.entries(rulesObj)
+      .map(([path, val]) => {
+        const list = Array.isArray(val) ? val : (val?.rules || []);
+        return { path, name: path.split('/').pop().replace(/\.[^.]+$/, ''), count: list.length };
+      })
+      .filter((r) => r.count > 0)
+      .sort((a, b) => b.count - a.count);
+    const totalRules = ruleRows.reduce((s, r) => s + r.count, 0);
+
+    // 5. Online / IMS Transaction vs Batch Footprint (deduplicated jobs, consistent denominator)
+    const imsTxCount = routes.filter((r) => (r.m || '').toUpperCase().includes('IMS')).length
+      + screens.filter((s) => (s.tags || []).includes('IMS') && !routes.some((r) => r.f === s.file)).length;
+    const cicsTxCount = Math.max(0, routes.length - routes.filter((r) => (r.m || '').toUpperCase().includes('IMS')).length);
+    const dedupBatch = getDeduplicatedBatchFlows();
+    const batchJobCount = dedupBatch.filter((f) => !f.id.startsWith('chain.')).length;
+    const onlineProgs = new Set(routes.map((r) => 'f:' + r.f));
+    for (const s of screens) if (s.file) onlineProgs.add('f:' + s.file);
+    const batchProgs = new Set();
+    for (const fl of dedupBatch) {
+      for (const st of fl.steps || []) if (st.ref?.startsWith('f:')) batchProgs.add(st.ref);
+    }
+    const totalWorkloads = Math.max(1, imsTxCount + cicsTxCount + batchJobCount);
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Metrics</h1>
+            <p>Coverage, hotspots, resources &amp; unresolved dependencies across ${h(projectName)}</p>
+          </div>
+        </header>
+        <div class="zl-metrics-grid">
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Scan Coverage &amp; Composition</h2>
+                <p>${files.length} members · ${totalLoc.toLocaleString()} LOC · ${links.length} edges</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-lavender)">${pct(described, totalFiles)}% described</span>
+            </div>
+            <div class="zl-prog-list">
+              <div>
+                <div class="zl-prog-row-top">
+                  <span>Described Members</span>
+                  <span class="zl-mono" style="color:var(--frappe-lavender)">${described} / ${files.length} <span style="color:var(--frappe-subtext0)">(${pct(described, totalFiles)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(described, totalFiles)}%;background:var(--frappe-lavender)"></div></div>
+              </div>
+              <div>
+                <div class="zl-prog-row-top">
+                  <span>Data &amp; Copybook Edges</span>
+                  <span class="zl-mono" style="color:var(--frappe-blue)">${linkData} <span style="color:var(--frappe-subtext0)">(${pct(linkData, links.length)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(linkData, links.length)}%;background:var(--frappe-blue)"></div></div>
+              </div>
+              <div>
+                <div class="zl-prog-row-top">
+                  <span>Program Call Edges</span>
+                  <span class="zl-mono" style="color:var(--frappe-green)">${linkCall + linkOther} <span style="color:var(--frappe-subtext0)">(${pct(linkCall + linkOther, links.length)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(linkCall + linkOther, links.length)}%;background:var(--frappe-green)"></div></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Unresolved &amp; Dynamic Dependencies</h2>
+                <p>${issueCount} total findings across ${healthItems.length} categories</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:${healthItems.length ? 'var(--frappe-peach)' : 'var(--frappe-green)'}">${healthItems.length ? 'Click to expand' : 'Clean'}</span>
+            </div>
+            <div class="zl-prog-list">
+              ${healthItems.map((it, idx) => {
+                const n = (it.items && it.items.length) || it.count || 1;
+                const sevColor = it.severity === 'high' ? 'var(--frappe-red)' : it.severity === 'medium' ? 'var(--frappe-peach)' : 'var(--frappe-yellow)';
+                const notes = it.notes || {};
+                const locsByRef = new Map();
+                for (const loc of it.locations || []) {
+                  const key = 'f:' + loc.file;
+                  if (!locsByRef.has(key)) locsByRef.set(key, []);
+                  if (loc.line != null && !locsByRef.get(key).includes(loc.line)) locsByRef.get(key).push(loc.line);
+                }
+                const refs = it.items || [];
+                return `
+                  <div class="zl-issue-item" style="border-bottom:1px solid var(--hair);padding-bottom:8px;">
+                    <div class="zl-prog-row-top zl-issue-toggle" tabindex="0" role="button" aria-expanded="false" aria-controls="zl-issue-detail-${idx}" data-idx="${idx}" style="cursor:pointer;gap:8px;margin-bottom:0;">
+                      <span class="zl-trunc" style="color:var(--frappe-text)">${h(it.title || it.kind || 'Finding')}</span>
+                      <span class="zl-mono" style="color:${sevColor};flex-shrink:0;">${n} <span class="zl-issue-chev">▾</span></span>
+                    </div>
+                    <div class="zl-issue-detail" id="zl-issue-detail-${idx}" hidden style="margin-top:8px;padding:10px;border-radius:6px;background:var(--frappe-base);font-size:12px;">
+                      ${it.detail ? `<p style="margin:0 0 8px;color:var(--frappe-subtext1);line-height:1.45;">${h(it.detail)}</p>` : ''}
+                      ${refs.map((ref) => {
+                        const file = ref.replace(/^f:/, '');
+                        const lines = locsByRef.get(ref) || [];
+                        const lineSuffix = lines.length ? ':' + lines.join(', ') : '';
+                        const missing = notes[ref] || '';
+                        return `<div class="zl-metric-link" tabindex="0" role="button" data-ref="${hk(ref)}" title="Click to open ${hk(file)} on the map" style="display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-radius:4px;cursor:pointer;font-family:var(--mono);font-size:11.5px;">
+                          <span class="zl-trunc" style="color:var(--frappe-lavender)">${h(file)}${h(lineSuffix)}</span>
+                          <span style="color:var(--frappe-peach);flex-shrink:0;">${h(missing)} →</span>
+                        </div>`;
+                      }).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No missing calls, missing copybooks, or unresolved links.</p>'}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Resource Breakdown</h2>
+                <p>${actualRes} total data stores across ${h(projectName)}</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-blue)">${actualRes} resources</span>
+            </div>
+            <div class="zl-prog-list">
+              ${[
+                ['Datasets / VSAM', resCounts.VSAM, 'var(--frappe-lavender)'],
+                ['DB2 Tables', resCounts.DB2, 'var(--frappe-blue)'],
+                ['IMS Databases', resCounts.IMS, 'var(--frappe-green)'],
+                ['CICS Files & MQ', resCounts.CICS_MQ, 'var(--frappe-yellow)'],
+              ].map(([label, n, color]) => `
+                <div>
+                  <div class="zl-prog-row-top">
+                    <span>${label}</span>
+                    <span class="zl-mono" style="color:${color}">${n} <span style="color:var(--frappe-subtext0)">(${pct(n, totalRes)}%)</span></span>
+                  </div>
+                  <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(n, totalRes)}%;background:${color}"></div></div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Complexity &amp; Coupling Hotspots</h2>
+                <p>Largest or most-connected programs</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-lavender)">Top ${hotspots.length}</span>
+            </div>
+            <div class="zl-prog-list">
+              ${hotspots.map((hp) => `
+                <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="${hk(hp.ref)}" title="Click to open ${hk(hp.label)} on the map" style="cursor:pointer;gap:8px;">
+                  <span class="zl-mono" style="color:var(--frappe-text)">${h(hp.label)}</span>
+                  <span class="zl-mono" style="color:var(--frappe-subtext0);flex-shrink:0;">
+                    ${hp.loc} LOC${hp.cc ? ` · CC ${hp.cc}` : ''} · ${hp.links} links<span class="zl-hover-hint">→</span>
+                  </span>
+                </div>
+              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No program hotspots recorded.</p>'}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Shared Online &amp; Batch Data</h2>
+                <p>${datasets.length} datasets · ${routes.length} txns · ${dedupBatch.length} batch flows</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-blue)">${sharedBothCount} shared</span>
+            </div>
+            <div class="zl-prog-list">
+              ${sharedData.map((d) => `
+                <div class="zl-prog-row-top zl-metric-link" ${d.ref ? `tabindex="0" role="button" data-ref="${hk(d.ref)}" title="Click to open ${hk(d.label)} on the map" style="cursor:pointer;gap:8px;"` : 'style="cursor:default;gap:8px;"'}>
+                  <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(d.label)}</span>
+                  <span class="zl-mono" style="color:${d.both ? 'var(--frappe-peach)' : 'var(--frappe-blue)'};flex-shrink:0;">${h(d.summary)}${d.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                </div>
+              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No shared datasets or tables found.</p>'}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Blast Radius (Shared Layouts &amp; Data)</h2>
+                <p>Copybooks &amp; datasets with the most dependents</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-lavender)">Top ${Math.min(5, blastItems.length)}</span>
+            </div>
+            <div class="zl-prog-list">
+              ${blastItems.slice(0, 5).map((b) => `
+                <div class="zl-prog-row-top ${b.ref ? 'zl-metric-link' : ''}" ${b.ref ? `tabindex="0" role="button" data-ref="${hk(b.ref)}" title="Click to open ${hk(b.name)} on the map" style="cursor:pointer;gap:8px;"` : `title="${hk(b.name)} (external / IBM-supplied)" style="cursor:default;gap:8px;padding:4px 6px;"`}>
+                  <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(b.name)}</span>
+                  <span class="zl-mono" style="color:var(--frappe-blue);flex-shrink:0;">${h(b.kind)} · ${b.count} refs${b.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                </div>
+              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No shared copybooks or datasets found.</p>'}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Orphan / Unreferenced Members</h2>
+                <p>${orphans.length} members with 0 incoming calls or copies</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:${orphans.length ? 'var(--frappe-yellow)' : 'var(--frappe-green)'}">${orphans.length ? orphans.length + ' found' : 'None'}</span>
+            </div>
+            <div class="zl-prog-list">
+              ${orphans.slice(0, 5).map((f) => `
+                <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="${hk('f:' + f.p)}" title="Click to open ${hk(f.name || f.p)} on the map" style="cursor:pointer;gap:8px;">
+                  <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(f.name || f.p)}</span>
+                  <span class="zl-mono" style="color:var(--frappe-yellow);flex-shrink:0;">${h((f.l || f.kind || '').toUpperCase())} · ${f.loc || 0} LOC<span class="zl-hover-hint">→</span></span>
+                </div>
+              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">Every program and copybook is referenced.</p>'}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>IBM &amp; Vendor Utilities</h2>
+                <p>${utilities.length} distinct system utilities invoked</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-peach)">${utilities.reduce((s, [, c]) => s + c, 0)} calls</span>
+            </div>
+            <div class="zl-prog-list">
+              ${utilities.slice(0, 5).map(([name, count]) => `
+                <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="n:ext.system" title="Click to open System Utilities on the map" style="cursor:pointer;gap:8px;">
+                  <span class="zl-mono" style="color:var(--frappe-text)">${h(name)}</span>
+                  <span class="zl-mono" style="color:var(--frappe-peach);flex-shrink:0;">${count} ${count === 1 ? 'member' : 'members'}<span class="zl-hover-hint">→</span></span>
+                </div>
+              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No IBM or vendor utilities detected.</p>'}
+            </div>
+          </section>
+
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>Extracted Business Rules</h2>
+                <p>${totalRules} rules extracted across ${ruleRows.length} programs</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-green)">${totalRules} rules</span>
+            </div>
+            <div class="zl-prog-list">
+              ${ruleRows.slice(0, 5).map((r) => `
+                <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="${hk('f:' + r.path)}" title="Click to open ${hk(r.name)} on the map" style="cursor:pointer;gap:8px;">
+                  <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(r.name)}</span>
+                  <span class="zl-mono" style="color:var(--frappe-green);flex-shrink:0;">${r.count} ${r.count === 1 ? 'rule' : 'rules'}<span class="zl-hover-hint">→</span></span>
+                </div>
+              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No business rules extracted in this scan.</p>'}
+            </div>
+          </section>
+          <section class="zl-metric-card">
+            <div class="zl-metric-hdr">
+              <div>
+                <h2>IMS / Online vs. Batch Footprint</h2>
+                <p>${cicsTxCount} CICS · ${imsTxCount} IMS txns vs. ${batchJobCount} batch jobs</p>
+              </div>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-blue)">${onlineProgs.size} online · ${batchProgs.size} batch</span>
+            </div>
+            <div class="zl-prog-list">
+              <div>
+                <div class="zl-prog-row-top">
+                  <span>IMS Transactions</span>
+                  <span class="zl-mono" style="color:var(--frappe-green)">${imsTxCount} <span style="color:var(--frappe-subtext0)">(${pct(imsTxCount, totalWorkloads)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(imsTxCount, totalWorkloads)}%;background:var(--frappe-green)"></div></div>
+              </div>
+              <div>
+                <div class="zl-prog-row-top">
+                  <span>CICS Online Transactions</span>
+                  <span class="zl-mono" style="color:var(--frappe-lavender)">${cicsTxCount} <span style="color:var(--frappe-subtext0)">(${pct(cicsTxCount, totalWorkloads)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(cicsTxCount, totalWorkloads)}%;background:var(--frappe-lavender)"></div></div>
+              </div>
+              <div>
+                <div class="zl-prog-row-top">
+                  <span>Batch JCL Jobs (${batchProgs.size} members)</span>
+                  <span class="zl-mono" style="color:var(--frappe-peach)">${batchJobCount} <span style="color:var(--frappe-subtext0)">(${pct(batchJobCount, totalWorkloads)}%)</span></span>
+                </div>
+                <div class="zl-bar-track"><div class="zl-bar-fill" style="width:${pct(batchJobCount, totalWorkloads)}%;background:var(--frappe-peach)"></div></div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="zl-metric-foot">
+          <span>10 scan-backed metrics · ${h(projectName)}</span>
+          <span class="zl-mono">Lucille Floorplan Metrics</span>
+        </div>
+      </div>
+    `;
+    const toggleIssue = (el) => {
+      const box = document.getElementById('zl-issue-detail-' + el.dataset.idx);
+      if (!box) return;
+      box.hidden = !box.hidden;
+      const expanded = !box.hidden;
+      el.setAttribute('aria-expanded', String(expanded));
+      const chev = el.querySelector('.zl-issue-chev');
+      if (chev) chev.textContent = expanded ? '▴' : '▾';
+    };
+    bindRowActivation(main, '.zl-issue-toggle', toggleIssue);
+    bindRowActivation(main, '.zl-metric-link[data-ref]', (el, ev) => {
+      if (!el.dataset.ref) return;
+      ev.stopPropagation();
+      openInMap(el.dataset.ref);
+    });
+  }
+
+  // ---------- View: Mock Tests (Coming Soon Teaser) ----------
+  function renderMock() {
+    const cobolProgs = files.filter((f) => ((f.l || f.k || '').toLowerCase() === 'cobol' || /\.(cbl|cob)$/i.test(f.p || '')) && f.kind !== 'copybook');
+    const sampleProgs = cobolProgs.slice(0, 5);
+    const hasCics = routes.length > 0 || screens.length > 0;
+    const hasDb2 = nodes.some((n) => n.id?.startsWith('ext.db2.')) || (G.devres || []).some((r) => r.kind === 'db2_table');
+    const hasIms = nodes.some((n) => n.id?.startsWith('ext.ims.')) || (G.devres || []).some((r) => r.kind === 'ims_segment');
+    const hasData = datasets.length > 0;
+    const boundaries = ['CALL', hasCics && 'CICS', hasDb2 && 'DB2 SQL', hasIms && 'IMS', hasData && 'VSAM / Datasets'].filter(Boolean);
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Mock Tests</h1>
+            <p>COBOL unit tests with mocked boundaries across ${h(projectName)}</p>
+          </div>
+        </header>
+        <div class="zl-teaser-box">
+          <span class="zl-teaser-pill">Coming soon in UI · CLI ready</span>
+          <h2>Automated .cut mock test suites</h2>
+          <p>
+            Generate, inspect, and run isolated COBOL unit tests with mocked CALL, CICS, SQL, and dataset
+            boundaries directly from Floorplan.
+          </p>
+          <div class="zl-teaser-stats">
+            <span class="zl-badge blue">${cobolProgs.length} COBOL ${cobolProgs.length === 1 ? 'program' : 'programs'} eligible</span>
+            ${boundaries.map((b) => `<span class="zl-badge muted">${h(b)}</span>`).join('')}
+          </div>
+          ${sampleProgs.length ? `
+            <div class="zl-teaser-preview">
+              <div class="zl-table-hdr">
+                <div class="zl-col-3">Program</div>
+                <div class="zl-col-2">Suite</div>
+                <div class="zl-col-5">Description</div>
+                <div class="zl-col-2 zl-right">CLI / Map</div>
+              </div>
+              <div class="zl-table-body">
+                ${sampleProgs.map((f) => `
+                  <div class="zl-row zl-mock-row" tabindex="0" role="button" data-path="${hk(f.p)}" title="Click to open ${hk(f.name || f.p)} in map">
+                    <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(f.p)}">${h(f.name || f.p)}</div>
+                    <div class="zl-col-2"><span class="zl-badge">.cut suite</span></div>
+                    <div class="zl-col-5 zl-cell-muted zl-trunc" title="${hk(f.d || 'Mocked boundaries preview')}">${h(f.d || 'Mocked boundaries preview')}</div>
+                    <div class="zl-col-2 zl-right"><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + f.p)}" title="Copy CLI command">Copy CLI</button></div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+    bindRowActivation(main, '.zl-mock-row', (el) => openInMap('f:' + el.dataset.path));
+    main.querySelectorAll('[data-cmd]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        copyText(b.dataset.cmd, b);
+      });
+    });
+  }
+
+  // ---------- View Switching & URL Hash Sync ----------
+  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'transaction', 'screens', 'batch', 'mock', 'map']);
+  let currentView = 'home';
+
+  function parseViewHash() {
+    const m = location.hash.match(/^#view=([a-z]+)$/);
+    return m && VALID_VIEWS.has(m[1]) ? m[1] : null;
+  }
+
+  function setView(view, opts = {}) {
+    if (!VALID_VIEWS.has(view)) view = 'home';
+    currentView = view;
+    closeEngineMenu(false);
+    const isMap = view === 'map';
+    document.body.classList.toggle('zl-shell-active', !isMap);
+    main.hidden = isMap;
+    if (!isMap) main.scrollTop = 0;
+
+    const homeBtn = document.getElementById('zl-home-btn');
+    if (homeBtn) {
+      homeBtn.classList.toggle('active', view === 'home');
+      if (view === 'home') homeBtn.setAttribute('aria-current', 'page');
+      else homeBtn.removeAttribute('aria-current');
+    }
+    sidebar.querySelectorAll('.zl-nav-item').forEach((b) => {
+      const active = b.dataset.view === view;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    const mapBtn = document.getElementById('zl-map-btn');
+    if (mapBtn) {
+      mapBtn.classList.toggle('active', isMap);
+      if (isMap) mapBtn.setAttribute('aria-current', 'page');
+      else mapBtn.removeAttribute('aria-current');
+    }
+
+    if (!opts.fromHash) {
+      const hasDeepMapHash = /[#&](s|c|f)=/.test(location.hash);
+      if (!isMap || !hasDeepMapHash) {
+        const targetHash = '#view=' + view;
+        if (location.hash !== targetHash) {
+          try { history.pushState(null, '', targetHash); } catch { location.hash = targetHash; }
+        }
+      }
+    }
+
+    if (isMap) {
+      setTimeout(() => { try { SC.fit(); } catch { /* ignore */ } }, 220);
+      return;
+    }
+    if (view === 'home') renderHome();
+    else if (view === 'domains') renderDomains();
+    else if (view === 'programs') renderPrograms();
+    else if (view === 'resources') renderResources();
+    else if (view === 'transaction') renderTransaction();
+    else if (view === 'screens') renderScreens();
+    else if (view === 'batch') renderBatch();
+    else if (view === 'metrics') renderMetrics();
+    else if (view === 'mock') renderMock();
+  }
+
+  window.addEventListener('hashchange', () => {
+    const hashView = parseViewHash();
+    if (hashView) {
+      if (hashView !== currentView) setView(hashView, { fromHash: true });
+    } else if (/[#&](s|c|f)=/.test(location.hash)) {
+      if (currentView !== 'map') setView('map', { fromHash: true });
+    }
+  });
+
+  // Wire sidebar events
+  document.getElementById('zl-home-btn').addEventListener('click', () => setView('home'));
+  document.getElementById('zl-map-btn').addEventListener('click', () => setView('map'));
+  document.getElementById('zl-export-btn')?.addEventListener('click', () => {
+    document.getElementById('export-btn')?.click();
+  });
+
+  // ---------- Global Shell Command Palette (Ctrl/Cmd+K) ----------
+  const cmdPal = document.createElement('div');
+  cmdPal.id = 'zl-cmd-palette';
+  cmdPal.hidden = true;
+  cmdPal.innerHTML = `
+    <div class="zl-cmd-box" role="dialog" aria-modal="true" aria-label="Quick search">
+      <div class="zl-cmd-in">
+        ${ICONS.search}
+        <input id="zl-cmd-input" type="text" placeholder="Jump to domain, program, resource, transaction, screen, or batch…" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="zl-cmd-results" id="zl-cmd-results"></div>
+      <div class="zl-cmd-foot">
+        <span>↑↓ navigate · ↵ open · esc close</span>
+        <span>Ctrl+K</span>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(cmdPal);
+  const cmdInput = document.getElementById('zl-cmd-input');
+  const cmdResults = document.getElementById('zl-cmd-results');
+  const cmdIndex = [
+    ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: n.label || n.id, sub: n.summary || '', run: () => openInMap('n:' + n.id) })),
+    ...files.map((f) => ({ kind: (f.l || f.kind || 'File').toUpperCase(), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
+    ...datasets.map((d) => ({ kind: d.kind || 'Dataset', label: d.name, sub: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`, run: () => { setView('resources'); renderResourceDetail({ id: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''), name: d.name, type: 'VSAM', badge: d.kind || 'VSAM', usage: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`, dataset: d }, renderResources); } })),
+    ...routes.map((r) => ({ kind: 'Transaction', label: r.p, sub: r.d || r.f, run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
+    ...screens.map((s) => ({ kind: 'Screen', label: s.name || s.url, sub: s.url || s.file, run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
+    ...getDeduplicatedBatchFlows().map((fl) => ({ kind: 'Batch', label: fl.id.replace(/^(all\.)?(job|chain)\./, ''), sub: fl.title || fl.description || '', run: () => playInMap(fl.id) })),
+  ];
+  let cmdMatches = [];
+  let cmdActive = 0;
+  function renderCmdList() {
+    const q = cmdInput.value.trim().toLowerCase();
+    cmdMatches = (q ? cmdIndex.filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : cmdIndex).slice(0, 24);
+    if (cmdActive >= cmdMatches.length) cmdActive = 0;
+    cmdResults.innerHTML = cmdMatches.map((m, i) => `
+      <button type="button" class="zl-cmd-item ${i === cmdActive ? 'active' : ''}" data-cidx="${i}">
+        <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span style="color:var(--frappe-subtext0);margin-left:6px;">${h(m.sub)}</span></span>
+        <span class="zl-badge muted">${h(m.kind)}</span>
+      </button>
+    `).join('') || '<div class="zl-empty" style="padding:24px;">No matching items.</div>';
+    cmdResults.querySelectorAll('[data-cidx]').forEach((b) => b.addEventListener('click', () => {
+      const item = cmdMatches[+b.dataset.cidx];
+      cmdPal.hidden = true;
+      if (item) item.run();
+    }));
+  }
+  function openCmdPalette() {
+    cmdPal.hidden = false;
+    cmdInput.value = '';
+    cmdActive = 0;
+    renderCmdList();
+    cmdInput.focus();
+  }
+  cmdInput.addEventListener('input', () => { cmdActive = 0; renderCmdList(); });
+  cmdInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (cmdMatches.length) { cmdActive = (cmdActive + 1) % cmdMatches.length; renderCmdList(); } }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (cmdMatches.length) { cmdActive = (cmdActive - 1 + cmdMatches.length) % cmdMatches.length; renderCmdList(); } }
+    else if (e.key === 'Enter' && cmdMatches[cmdActive]) { e.preventDefault(); const it = cmdMatches[cmdActive]; cmdPal.hidden = true; it.run(); }
+    else if (e.key === 'Escape') { e.preventDefault(); cmdPal.hidden = true; }
+  });
+  cmdPal.addEventListener('click', (e) => { if (e.target === cmdPal) cmdPal.hidden = true; });
+  sidebar.querySelectorAll('.zl-nav-item').forEach((b) => {
+    b.addEventListener('click', () => setView(b.dataset.view));
+  });
+  const toggleBtn = document.getElementById('zl-sidebar-toggle');
+  function applyCollapsed(next, persist) {
+    document.documentElement.classList.toggle('zl-side-collapsed', next);
+    toggleBtn.innerHTML = next ? ICONS.chevron_right : ICONS.chevron_left;
+    toggleBtn.setAttribute('aria-expanded', String(!next));
+    toggleBtn.setAttribute('title', next ? 'Expand sidebar' : 'Collapse sidebar');
+    if (persist) {
+      userCollapsed = next;
+      try { localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+    }
+    if (currentView === 'map') setTimeout(() => { try { SC.fit(); } catch { /* ignore */ } }, 220);
+  }
+  toggleBtn.addEventListener('click', () => {
+    const next = !document.documentElement.classList.contains('zl-side-collapsed');
+    applyCollapsed(next, true);
+  });
+  narrowMq.addEventListener('change', (ev) => {
+    applyCollapsed(ev.matches ? true : userCollapsed, false);
+  });
+
+  // Capture-phase keyboard guard: handle Stitch shortcuts & prevent map hotkeys from leaking when zl-shell-active
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !engineMenu.hidden) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeEngineMenu(true);
+      return;
+    }
+    if (!document.body.classList.contains('zl-shell-active')) return;
+    const tag = document.activeElement?.tagName || '';
+    const inField = /INPUT|TEXTAREA|SELECT/.test(tag);
+    const input = main.querySelector('.zl-search-input, #zl-home-ask-input');
+
+    if (e.key === '/' && !inField) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (input) input.focus();
+      return;
+    }
+    if (e.key === 'Escape' && inField && input && document.activeElement === input) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      input.blur();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (cmdPal.hidden) openCmdPalette();
+      else cmdPal.hidden = true;
+      return;
+    }
+    if (!inField) {
+      const isMapHotkey = e.key === 'Escape'
+        || e.key === 'Backspace'
+        || e.key === '+'
+        || e.key === '-'
+        || e.key === '='
+        || e.key === '0'
+        || e.key === 'ArrowLeft'
+        || e.key === 'ArrowRight'
+        || (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-zA-Z]$/.test(e.key));
+      if (isMapHotkey) {
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+      }
+    }
+  }, true);
+
+  // Open deep links or #view=... hash; otherwise start on the Stitch Starting Page
+  const initialHashView = parseViewHash();
+  const hasMapHash = /[#&](s|c|f)=/.test(location.hash);
+  setView(initialHashView || (hasMapHash ? 'map' : 'home'), { fromHash: !!initialHashView || hasMapHash });
+})();

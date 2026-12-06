@@ -183,6 +183,21 @@ def test_page_policy_allows_exactly_its_scripts() -> None:
     assert "Eclipse Public License 2.0" in head
     assert "SIL Open Font License" in head
     assert "/*! elkjs (Eclipse Layout Kernel for JavaScript)" in page
+    # Stitch minimalist sidebar & Catppuccin Frappé shell
+    assert "zl-sidebar" in page
+    assert "zl-shell-main" in page
+    assert "#303446" in page
+    for view in (
+        "domains",
+        "programs",
+        "resources",
+        "transaction",
+        "screens",
+        "batch",
+        "metrics",
+        "mock",
+    ):
+        assert f'data-view="{view}"' in page
 
 
 def test_script_escaping() -> None:

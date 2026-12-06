@@ -26,13 +26,13 @@
 #ds-menu .ds-top { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 #ds-menu .ds-top b { flex: 1; min-width: 0; }
 #ds-menu .ds-tag { flex-shrink: 0; font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: rgba(var(--ink), .08); color: var(--text-2); }
-#ds-menu .ds-tag[data-t="Dataset"] { background: rgba(56, 189, 248, .16); color: #0284c7; }
-#ds-menu .ds-tag[data-t="VSAM"] { background: rgba(167, 139, 250, .16); color: #7c3aed; }
-#ds-menu .ds-tag[data-t="IMS"] { background: rgba(52, 211, 153, .16); color: #059669; }
-#ds-menu .ds-tag[data-t="DB2"] { background: rgba(251, 191, 36, .18); color: #b45309; }
+#ds-menu .ds-tag[data-t="Dataset"] { background: rgba(140, 170, 238, .16); color: var(--frappe-blue, #8caaee); }
+#ds-menu .ds-tag[data-t="VSAM"] { background: rgba(186, 187, 241, .16); color: var(--frappe-lavender, #babbf1); }
+#ds-menu .ds-tag[data-t="IMS"] { background: rgba(166, 209, 137, .16); color: var(--frappe-green, #a6d189); }
+#ds-menu .ds-tag[data-t="DB2"] { background: rgba(229, 200, 144, .18); color: var(--frappe-yellow, #e5c890); }
 #ds-menu .ds-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
 #ds-menu .ds-pill { border: 0; font: inherit; font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 999px; background: rgba(var(--ink), .06); color: var(--text-2); cursor: pointer; }
-#ds-menu .ds-pill.on { background: var(--accent); color: #fff; }
+#ds-menu .ds-pill.on { background: var(--accent); color: var(--on-text); }
 #ds-menu .ds-r span { font-size: 11.5px; color: var(--text-3); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #ds-menu .ds-none { padding: 14px 12px; color: var(--text-3); font-size: 12.5px; }
 .ds-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }

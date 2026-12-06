@@ -437,6 +437,57 @@ VIEWER_TEXT += [
         "const logo = $('.brand .mark').cloneNode();",
         "const logo = $('.brand .mark').cloneNode(); logo.src = '__FLOORPLAN_LOGO__';",
     ),
+    (
+        # Ignore map keyboard shortcuts while a Stitch shell view covers the canvas
+        "window.addEventListener('keydown', (ev) => {\n"
+        "  if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;",
+        "window.addEventListener('keydown', (ev) => {\n"
+        "  if (document.body.classList.contains('zl-shell-active') || "
+        "pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;",
+    ),
+    (
+        # Avoid duplicate X button on final flow step and label prev/next buttons
+        "    <button class=\"btn icon\" id=\"fl-prev\" ${i === 0 ? 'disabled' : ''}>"
+        "${iconI('left')}</button>"
+        '<button class="btn icon" id="fl-next">'
+        "${iconI(i >= f.steps.length - 1 ? 'x' : 'right')}</button>"
+        '<button class="btn icon" id="fl-x" title="Exit">${iconI(\'x\')}</button>`;',
+        '    <button class="btn icon" id="fl-prev" title="Previous step" '
+        "aria-label=\"Previous step\" ${i === 0 ? 'disabled' : ''}>"
+        "${iconI('left')}</button>"
+        '${i >= f.steps.length - 1 ? \'<button class="btn soft" id="fl-next" '
+        'title="Finish walkthrough" aria-label="Finish walkthrough">Done</button>\' '
+        ': `<button class="btn icon" id="fl-next" title="Next step" '
+        "aria-label=\"Next step\">${iconI('right')}</button>`}"
+        '<button class="btn icon" id="fl-x" title="Exit" aria-label="Exit">'
+        "${iconI('x')}</button>`;",
+    ),
+    (
+        # Allow flow progress dots to shrink on 15+ step flows
+        "#flowbar .dots i { width: 18px; height: 3px; border-radius: 2px; "
+        "background: rgba(var(--ink), .12); transition: background .3s var(--ease); }",
+        "#flowbar .dots i { flex: 1; max-width: 18px; min-width: 4px; height: 3px; "
+        "border-radius: 2px; background: rgba(var(--ink), .12); "
+        "transition: background .3s var(--ease); }",
+    ),
+    (
+        # Mainframe wording in the search palette input
+        'placeholder="Search by name, description, path or route…"',
+        'placeholder="Search programs, transactions, copybooks, datasets…"',
+    ),
+    (
+        # Subtract left sidebar width when clamping right inspector resize width
+        "const setPanelWidth = (w) => { document.documentElement.style.setProperty("
+        "'--panel-w', `${clamp(Math.round(w), 300, Math.min(720, innerWidth - 360))}px`"
+        "); };",
+        "const setPanelWidth = (w) => { "
+        "const sideW = document.body.classList.contains('zl-has-sidebar') "
+        "? (parseFloat(getComputedStyle(document.documentElement)"
+        ".getPropertyValue('--zl-side-w')) || 0) : 0; "
+        "const maxW = Math.max(300, Math.min(720, innerWidth - sideW - 360)); "
+        "document.documentElement.style.setProperty("
+        "'--panel-w', `${clamp(Math.round(w), 300, maxW)}px`); };",
+    ),
 ]
 
 

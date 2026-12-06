@@ -50,12 +50,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from lucille.workspace.floorplan import datasets, mocks, saved
 from lucille.workspace.floorplan.agents import (
+    ENGINES,
     TITLES,
     Agent,
     Ask,
     Reader,
     cli_env,
     fail_code,
+    find_cli,
     make_agent,
     validate_session,
 )
@@ -88,6 +90,7 @@ EXPORT_DEFAULT = ("flows", "notes")
 #: Request bodies read, at most, per endpoint.
 _LIMITS = {
     "/api/ask": 20_000,
+    "/api/engine": 1_000,
     "/api/flows": 50_000,
     "/api/export": 500_000,
     "/api/mockdata": 5_000,
@@ -158,10 +161,39 @@ class MapServer:
             "cli": bool(self.agent),
             "engine": self.engine if self.agent else None,
             "want": self.engine,
+            "engines": {
+                name: bool(find_cli(name, None, self.repo)) for name in ENGINES
+            },
             "version": self.version,
             "model": self.model,
             "change": False,
             "editor": None,
+        }
+
+    def set_engine(self, engine: str) -> dict[str, Any]:
+        """Switch the active Ask engine (``claude`` or ``copilot``)."""
+        if engine not in ENGINES:
+            return {"ok": False, "error": f"Unknown engine: {engine}"}
+        cli = find_cli(engine, None, self.repo)
+        agent = (
+            make_agent(engine, cli, self.repo, self.out, self.model, self.db)
+            if cli
+            else None
+        )
+        if agent:
+            agent.prepare()
+        version = agent.version() if agent else None
+        with self.lock:
+            self.engine = engine
+            self.agent = agent
+            self.version = version
+        self.load()
+        return {
+            "ok": True,
+            "cli": bool(agent),
+            "engine": engine if agent else None,
+            "want": engine,
+            "version": version,
         }
 
     def load(self) -> None:
@@ -896,6 +928,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.server.map.ask(body, self._stream(), self._gone)
 
+    def engine(self) -> None:
+        body = self._body(_LIMITS["/api/engine"])
+        if body is None:
+            return
+        result = self.server.map.set_engine(str(body.get("engine") or ""))
+        self._json(result, status=200 if result.get("ok") else 400)
+
 
 _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/events"): Handler.events,
@@ -910,6 +949,7 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("POST", "/api/cancel"): Handler.cancel,
     ("POST", "/api/export"): Handler.export,
     ("POST", "/api/ask"): Handler.ask,
+    ("POST", "/api/engine"): Handler.engine,
     ("POST", "/api/mockdata"): Handler.mockdata,
     ("POST", "/api/mock/dependencies"): Handler.mock_dependencies,
     ("POST", "/api/mock/generate"): Handler.mock_generate,

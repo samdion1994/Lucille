@@ -170,5 +170,7 @@ html:not(.zl-analyst) #tour { display: none !important; }
     developer: 'Developer mode: members, what each program calls, copies and reads or writes, with line numbers, and Health.',
     architect: 'Architect mode: online and batch side by side, the data they share, and where the code is biggest.',
   };
-  SC.addPanelSection('overview', () => ({ html: `<div class="sec"><p class="pd" style="margin:0">${h(ABOUT[mode])}${MODES.length > 1 ? ' Switch modes at the top.' : ''}</p></div>`, top: true }));
+  if (MODES.length > 1) {
+    SC.addPanelSection('overview', () => ({ html: `<div class="sec"><p class="pd" style="margin:0">${h(ABOUT[mode])} Switch modes at the top.</p></div>`, top: true }));
+  }
 })();

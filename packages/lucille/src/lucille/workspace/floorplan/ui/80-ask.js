@@ -54,7 +54,7 @@
 #zl-starters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 #zl-starters[hidden] { display: none; }
 #zl-starters button { border: 0; border-radius: 14px; padding: 7px 12px; font-size: 12.5px; color: var(--text); background: var(--menu-solid); box-shadow: 0 0 0 1px rgba(var(--ink), .1); cursor: pointer; text-align: left; }
-#zl-starters button:hover { background: rgba(var(--ink), .07); }
+#zl-starters button:hover { background: var(--surface-hover, var(--raise)); }
 `;
   document.head.appendChild(style);
   const form = document.getElementById('ask-form');
