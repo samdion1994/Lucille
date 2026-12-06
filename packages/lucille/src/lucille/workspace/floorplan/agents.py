@@ -534,6 +534,8 @@ def write_atomic(file: Path, data: bytes, mode: int = 0o644) -> None:
     if not file.is_symlink():
         try:
             if file.read_bytes() == data:
+                if os.name != "nt" and file.stat().st_mode & 0o777 != mode:
+                    os.chmod(file, mode)  # same bytes, lost its mode
                 return
         except OSError:
             pass  # missing or unreadable: written below
@@ -576,10 +578,13 @@ class CopilotAgent(Agent):
 
     def wrapper(self) -> Path:
         """The query wrapper: one per scan database, so two servers on one
-        map with different ``--db`` files never rewrite each other's."""
+        map with different ``--db`` files never rewrite each other's. Named
+        from ``--db`` as given (made absolute, links not followed), so a link
+        pointed elsewhere later never renames the wrapper prepared for it."""
         name = WRAPPER
         if self.db:
-            digest = hashlib.sha256(str(self.db.resolve()).encode()).hexdigest()
+            given = os.path.abspath(self.db)
+            digest = hashlib.sha256(given.encode()).hexdigest()
             name += "-" + digest[:8]
         return self.out / ".cache" / (name + (".cmd" if os.name == "nt" else ""))
 

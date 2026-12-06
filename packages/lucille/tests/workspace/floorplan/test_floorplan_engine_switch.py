@@ -141,3 +141,37 @@ def test_each_scan_database_has_its_own_wrapper(repo: Path, tmp_path: Path) -> N
     two = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "b.db")
     assert plain.wrapper().name.startswith(agents.WRAPPER)
     assert len({plain.wrapper(), one.wrapper(), two.wrapper()}) == 3
+
+
+def test_a_wrapper_that_lost_its_mode_gets_it_back(state: serve.MapServer) -> None:
+    assert isinstance(state.agent, agents.CopilotAgent)
+    wrapper = state.agent.wrapper()
+    wrapper.chmod(0o644)
+    state.agent.prepare()
+    assert wrapper.stat().st_mode & 0o777 == 0o755
+
+
+def test_a_repointed_database_link_keeps_the_wrapper_name(
+    repo: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "a.db").write_text("")
+    (tmp_path / "b.db").write_text("")
+    link = tmp_path / "scan.db"
+    link.symlink_to(tmp_path / "a.db")
+    agent = agents.CopilotAgent(["copilot"], repo, repo / "floorplan", None, link)
+    before = agent.wrapper()
+    link.unlink()
+    link.symlink_to(tmp_path / "b.db")
+    assert agent.wrapper() == before
+
+
+def test_a_cli_that_went_away_is_not_offered_again(
+    state: serve.MapServer, clis: dict[str, str]
+) -> None:
+    assert state.set_engine("claude")["ok"]
+    assert state.set_engine("copilot")["ok"]
+    Path(clis["claude"]).unlink()  # made once, then uninstalled
+    assert state.settings()["engines"] == {"claude": False, "copilot": True}
+    result = state.set_engine("claude")
+    assert not result["ok"] and result["code"] == "cli_missing"
+    assert state.engine == "copilot"

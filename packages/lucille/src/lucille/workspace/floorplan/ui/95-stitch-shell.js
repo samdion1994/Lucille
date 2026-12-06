@@ -1375,6 +1375,9 @@ html.zl-side-collapsed .zl-map-arrow {
         // the map's Ask bar reads its own state: start it over on the new
         // provider (and drop the old provider's conversation), then badge it
         SC.refreshEngine?.();
+        // a failure line still open is the old provider's: put it away
+        const sheet = document.getElementById('ask-sheet');
+        if (sheet && !sheet.hidden && sheet.querySelector('.err')) sheet.hidden = true;
         syncEngineBadges();
       } else {
         SC.toast?.(res?.error || 'The provider could not be switched.');

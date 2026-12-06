@@ -38,6 +38,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -115,6 +116,16 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _program(command: list[str]) -> str | None:
+    """The file *command* runs, as :func:`find_cli` takes it back (a program,
+    or a ``.py`` file run with this Python); None for any other shape."""
+    if len(command) == 1:
+        return command[0]
+    if len(command) == 2 and command[0] == sys.executable:
+        return command[1]
+    return None
+
+
 class MapServer:
     """The state one served map shares across requests."""
 
@@ -134,6 +145,9 @@ class MapServer:
         #: The command each engine was given on the command line
         #: (``--claude`` / ``--copilot``): a switch keeps using it.
         self.given: dict[str, str | None] = dict(given or {})
+        if cli and not self.given.get(engine) and _program(cli):
+            # the startup command counts as given: a switch back finds it
+            self.given[engine] = _program(cli)
         #: The scan database answers are checked against.
         self.db = db or out / SCAN_DB
         #: ``--db`` as given (None: the map's own), what each agent is made with.
@@ -194,7 +208,9 @@ class MapServer:
             "engine": engine if agent else None,
             "want": engine,
             "engines": {
-                name: name in self._agents or bool(self._cli(name)) for name in ENGINES
+                # found now: a cached agent whose CLI went away is not offered
+                name: bool(self._cli(name))
+                for name in ENGINES
             },
             "version": version,
             "model": self.model,
@@ -203,17 +219,14 @@ class MapServer:
         }
 
     def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
-        """Engine *engine*'s agent and version, made (and prepared) once."""
+        """Engine *engine*'s agent and version, made (and prepared) once;
+        (None, None) while its CLI cannot be found, even when made before."""
+        cli = self._cli(engine)
+        if cli is None:
+            return None, None
         if engine in self._agents:
             return self._agents[engine]
-        cli = self._cli(engine)
-        agent = (
-            make_agent(engine, cli, self.repo, self.out, self.model, self._db_given)
-            if cli
-            else None
-        )
-        if agent is None:
-            return None, None  # not kept: it may be installed later
+        agent = make_agent(engine, cli, self.repo, self.out, self.model, self._db_given)
         agent.prepare()
         made = (agent, agent.version())
         self._agents[engine] = made
