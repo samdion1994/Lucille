@@ -12,7 +12,7 @@ git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo
 ```
 
 Needs `lu`, `python3` and GnuCOBOL 3.2 or later (`lu mock setup --check`).
-About 25 seconds; the clone is not changed (its `app/` is copied into `out/`,
+About 35 seconds; the clone is not changed (its `app/` is copied into `out/`,
 and a `WORK_DIR` inside the clone, or one whose emptied folders would hold it,
 is refused).
 
@@ -24,6 +24,7 @@ is refused).
 | `cards.screens` | list the cards, view one, update its name, PF5 saves | COCRDLIC COCRDSLC COCRDUPC |
 | `billpay.screens` | an unknown account, pay a balance, nothing left to pay, the payment in the transaction list | COBIL00C COTRN00C |
 | `transactions.screens` | list, PF8 and PF7, view one, back to the menu | COTRN00C COTRN01C |
+| `reports.screens` | a custom range starting 30 February, then a valid one, confirmed | CORPT00C (CALLs CSUTLDTC) |
 | `admin.screens` | list users, update one, add one, find it on page 2, delete it | COADM01C COUSR00C to COUSR03C |
 
 Where the data comes from:
@@ -46,29 +47,30 @@ Where the data comes from:
 ## Benchmark
 
 Measured 2026-12-06 in a 4-core Linux container with GnuCOBOL 3.2. The seconds
-include compiling every program a scenario runs; three runs took 11.0 to 12.6
-seconds in all, so read them as a rough size.
+include compiling every program a scenario runs, so read them as a rough size.
 
 | Scenario | Turns | Checks | Passed | Seconds |
 | --- | ---: | ---: | ---: | ---: |
-| Administration: users | 14 | 22 | 22 | 2.7 |
-| Bill payment | 10 | 14 | 14 | 2.0 |
-| Credit cards: list, view, update | 9 | 18 | 18 | 3.1 |
-| Sign on and sign off | 7 | 15 | 15 | 1.1 |
-| Transactions: list and view | 8 | 16 | 16 | 2.1 |
-| **All** | **48** | **85** | **85** | **11.0** |
+| Administration: users | 14 | 22 | 22 | 3.3 |
+| Bill payment | 10 | 14 | 14 | 2.8 |
+| Credit cards: list, view, update | 9 | 18 | 18 | 3.6 |
+| Transaction reports | 6 | 7 | 7 | 2.4 |
+| Sign on and sign off | 7 | 15 | 15 | 1.5 |
+| Transactions: list and view | 8 | 16 | 16 | 1.9 |
+| **All** | **54** | **92** | **92** | **15.5** |
 
 The card screens on the files `lu testdata` made before it read CICS
 programs: the list showed card numbers such as `027ZJADAHL57BO67`, and
 selecting one ended in "Did not find cards for this search condition", since
 COCRDSLC checks the number IS NUMERIC.
 
-13 of CardDemo's 17 programs that issue EXEC CICS ran. The other four cannot
-run in a scenario yet:
-
-- COACTUPC, CORPT00C, COTRN02C CALL the subprogram CSUTLDTC, and a scenario
-  can neither run nor stub a CALL.
-- COACTVWC has a paragraph name used in two SECTIONs (AMBIGUOUS_PARAGRAPH).
+14 of CardDemo's 17 programs that issue EXEC CICS ran. CORPT00C CALLs the
+subprogram CSUTLDTC to check dates: the scenario compiles CSUTLDTC from
+CardDemo's source and links it in, and CSUTLDTC's own CALL of the Language
+Environment service CEEDAYS runs Lucille's COBOL version of it, so 30 February
+is refused as z/OS refuses it. The other three (COACTVWC, COACTUPC, COTRN02C)
+now build too, but read the cross reference by account through the alternate
+index path CXACAIX, which a `TESTDATA` folder does not answer yet.
 
 `run.sh` prints the same table (`bench.py`) and keeps each scenario's JSON
 report in `out/reports/`.

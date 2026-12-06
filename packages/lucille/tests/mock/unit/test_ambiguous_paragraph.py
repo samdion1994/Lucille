@@ -100,3 +100,30 @@ def test_per_paragraph_scaffold_skips_a_duplicated_name():
     assert "PERFORM P-INIT" not in text
     assert "*>   P-INIT" in text
     assert "PERFORM H3" in text
+
+
+INERT = SOURCE.replace(
+    "       S1-EXIT.\n           EXIT.\n",
+    "       S1-EXIT.\n           EXIT.\n       P-DONE.\n           EXIT.\n",
+).replace(
+    "       S2-EXIT.\n           EXIT.\n",
+    "       S2-EXIT.\n           EXIT.\n       P-DONE.\n           CONTINUE.\n",
+)
+
+
+def test_a_name_whose_every_body_is_a_plain_exit_is_not_ambiguous():
+    # CardDemo's COACTVWC defines `0000-MAIN-EXIT. EXIT.` twice: whichever
+    # body a walk reads, nothing runs and no boundary is there.
+    result = parse(INERT, recovery=FAIL_FAST, filename="DP3.cbl")
+    assert result.success, result.errors
+    assert duplicated_paragraph_names(result.ast) == {"P-INIT"}
+
+
+def test_a_name_with_one_body_doing_more_stays_ambiguous():
+    source = INERT.replace(
+        "       P-DONE.\n           CONTINUE.\n",
+        "       P-DONE.\n           ADD 1 TO WS-A.\n",
+    )
+    result = parse(source, recovery=FAIL_FAST, filename="DP3.cbl")
+    assert result.success, result.errors
+    assert duplicated_paragraph_names(result.ast) == {"P-INIT", "P-DONE"}

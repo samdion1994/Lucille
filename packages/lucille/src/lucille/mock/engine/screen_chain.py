@@ -13,6 +13,7 @@ the COMMAREA from one task to the next, across XCTL and RETURN TRANSID.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -341,13 +342,41 @@ class ProgramBuilder:
 
     def _build(self, program: str) -> _Built | list[str]:
         from lucille.mock.engine.build import BuildOptions, build_instrumented
-        from lucille.mock.engine.checks import run_static_checks
 
         source = self.source_of(program)
         if source is None:
             return [f"no source for program {program} under PROGRAMS"]
         folder = self.work_dir / program
         folder.mkdir(parents=True, exist_ok=True)
+        checked = self._check(program, source, folder)
+        if isinstance(checked, list):
+            return checked
+        built = build_instrumented(
+            checked, BuildOptions(copybook_paths=self.copybook_paths)
+        )
+        instrumented = folder / f"{program}.cbl"
+        instrumented.write_text(
+            "\n".join(built.source()) + "\n", encoding="utf-8", newline="\n"
+        )
+        options: dict[str, Any] = {}
+        extra = _write_sources(folder / "linked", built.extra_sources)
+        if extra:
+            options["extra_sources"] = extra
+        if self.mainframe_signs:
+            options["mainframe_signs"] = True
+        compiled = self.toolchain.compile_source(instrumented, **options)
+        if not compiled.success or compiled.binary_path is None:
+            return [f"{program} did not compile:", *compiled.stderr.splitlines()[:40]]
+        assert checked.parse_result is not None
+        return _Built(compiled.binary_path, _group_layouts(checked.parse_result.ast))
+
+    def _check(self, program: str, source: Path, folder: Path) -> Any:
+        """The static check of `program` run as one task, with every
+        subprogram it CALLs linked in: a program under PROGRAMS, or a
+        Language Environment service Lucille emulates (`LE_SERVICES`).
+        A list of problems when it cannot run in a scenario."""
+        from lucille.mock.engine.checks import run_static_checks
+
         cut_path = folder / f"{program}.cut"
         # The entry is not known before the program is parsed: a first
         # check with a placeholder PERFORM finds it.
@@ -357,31 +386,89 @@ class ProgramBuilder:
         entry = _entry_range(parsed.ast) if parsed is not None else None
         if entry is None:
             return probe.problems or [f"{program}: no paragraph to run"]
-        cut_path.write_text(_suite_text(program, *entry), "utf-8")
-        checked = run_static_checks(
-            source, cut_path, self.copybook_paths, real_cics=True
-        )
+        linked: dict[str, str] = {}
+        while True:
+            cut_path.write_text(_suite_text(program, *entry, linked), "utf-8")
+            checked = run_static_checks(
+                source, cut_path, self.copybook_paths, real_cics=True
+            )
+            found = self._link_calls(_unmocked_calls(checked), linked, folder)
+            if not found:
+                break
         if checked.problems or checked.parse_result is None:
             return [f"{program} cannot run in a scenario yet:", *checked.problems]
-        built = build_instrumented(
-            checked, BuildOptions(copybook_paths=self.copybook_paths)
-        )
-        instrumented = folder / f"{program}.cbl"
-        instrumented.write_text(
-            "\n".join(built.source()) + "\n", encoding="utf-8", newline="\n"
-        )
-        options: dict[str, Any] = {}
-        if self.mainframe_signs:
-            options["mainframe_signs"] = True
-        compiled = self.toolchain.compile_source(instrumented, **options)
-        if not compiled.success or compiled.binary_path is None:
-            return [f"{program} did not compile:", *compiled.stderr.splitlines()[:40]]
-        return _Built(compiled.binary_path, _group_layouts(checked.parse_result.ast))
+        return checked
+
+    def _link_calls(
+        self, names: Sequence[str], linked: dict[str, str], folder: Path
+    ) -> bool:
+        """Copy the source of each CALLed program in `names` that can run
+        beside the `.cut` in `folder` (a USE REAL CALL reads only files
+        there), and add it to `linked`; whether any was added."""
+        added = False
+        for name in names:
+            if name in linked:
+                continue
+            source = self.source_of(name) or LE_SERVICES.get(name.upper())
+            if source is None:
+                continue
+            copy = folder / f"{name.upper()}{source.suffix.lower()}"
+            copy.write_bytes(source.read_bytes())
+            linked[name] = copy.name
+            added = True
+        return added
 
 
-def _suite_text(program: str, first: str, last: str | None) -> str:
+#: The Language Environment callable services a scenario links in when a
+#: program CALLs them: COBOL programs that do what the service does.
+_LE_FOLDER = Path(__file__).resolve().parent.parent / "runtime" / "le"
+LE_SERVICES: dict[str, Path] = {"CEEDAYS": _LE_FOLDER / "CEEDAYS.cbl"}
+
+_MOCK_CALL_RE = re.compile(r'^\s*MOCK CALL "([^"]+)"', re.MULTILINE)
+
+
+def _unmocked_calls(checked: Any) -> list[str]:
+    """The program names of the static CALLs the check refused because
+    no directive answers them: the entry program's (its cases' reasons)
+    and a linked program's (only in the problem lines), in order."""
+    fixes = [
+        reason.suggested_fix
+        for reasons in checked.unmocked_reasons.values()
+        for reason in reasons
+        if reason.code == "UNMOCKED_CALL" and reason.suggested_fix
+    ]
+    if any("refused (UNMOCKED_CALL)" in line for line in checked.problems):
+        fixes.append("\n".join(checked.problems))
+    names = [name for fix in fixes for name in _MOCK_CALL_RE.findall(fix)]
+    return list(dict.fromkeys(names))
+
+
+def _write_sources(
+    folder: Path, sources: Sequence[tuple[str, list[str]]]
+) -> list[Path]:
+    """Write the instrumented sources linked with a program (USE REAL
+    CALL programs, helpers the driver calls), one file each."""
+    paths: list[Path] = []
+    for name, lines in sources:
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        paths.append(path)
+    return paths
+
+
+def _suite_text(
+    program: str,
+    first: str,
+    last: str | None,
+    linked: dict[str, str] | None = None,
+) -> str:
     perform = f"PERFORM {first}" + (f" THRU {last}" if last else "")
-    return f'TESTSUITE "{program}"\n\nTESTCASE "task"\n    {perform}\n'
+    real = "".join(
+        f'    USE REAL CALL "{name}" FROM "{path}"\n'
+        for name, path in (linked or {}).items()
+    )
+    return f'TESTSUITE "{program}"\n\nTESTCASE "task"\n{real}    {perform}\n'
 
 
 @dataclass

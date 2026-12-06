@@ -120,7 +120,10 @@ the EXPECT lines; [cli.md](cli.md)), `splicer/cics_wire.py`
 `model.py` carries the internal `real_cics` flag on `MockTestCase` and
 `MockDirective`; `engine/real_sql.reachable_sites` is shared by both
 expansions; `StaticCheckResult.uses_cics_session` makes `engine/build.py` pass
-`cics_session` to the driver. A scenario fails closed: an abend no `EXPECT ABEND`
+`cics_session` to the driver. A static CALL in a scenario program links the
+callee's source (under PROGRAMS) or Lucille's COBOL for a Language
+Environment service (`runtime/le/`, `screen_chain.LE_SERVICES`: CEEDAYS) as
+a USE REAL CALL (2026-12-06, cli.md). A scenario fails closed: an abend no `EXPECT ABEND`
 line names, `LINK`, a rollback after a change, a file with no `FILE` line and
 a missing `PROGRAMS`, `COPYBOOKS` or `MAPS` path all fail it; `TaskExecutor`
 calls `CicsTask.ended()` after each program for a COMMAREA it never took.

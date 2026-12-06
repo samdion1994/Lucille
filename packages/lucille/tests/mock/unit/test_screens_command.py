@@ -431,3 +431,32 @@ def test_cli_passes_timeout_and_reports_turns_skipped_after_return(
     assert second["next_transaction"] is None
     assert (third["ran"], third["passed"], third["checks"]) == (False, False, [])
     assert programs.compiled == ["BANKSGN"]
+
+
+def test_the_calls_a_check_refused_are_named_once_in_order():
+    from lucille.mock.analysis.refusal import RefusalReason
+    from lucille.mock.engine.screen_chain import _suite_text, _unmocked_calls
+
+    fix = '    MOCK CALL "{}"\n        MOVE 0 TO RETURN-CODE\n    END-MOCK'
+    checked = SimpleNamespace(
+        unmocked_reasons={
+            0: [
+                RefusalReason("UNMOCKED_CALL", "m", fix.format("DATECHK")),
+                RefusalReason("UNMOCKED_CICS", "m", '    MOCK CICS "X"'),
+                RefusalReason("UNMOCKED_CALL", "m", None),
+            ]
+        },
+        problems=[
+            "refused (UNMOCKED_CALL): TESTCASE 'task' runs the real program "
+            '"DATECHK", but its CALL ...',
+            fix.format("CEEDAYS"),
+            fix.format("DATECHK"),
+        ],
+    )
+    assert _unmocked_calls(checked) == ["DATECHK", "CEEDAYS"]
+    assert _unmocked_calls(SimpleNamespace(unmocked_reasons={}, problems=[])) == []
+    assert _suite_text("P", "A", "B", {"DATECHK": "DATECHK.cbl"}) == (
+        'TESTSUITE "P"\n\nTESTCASE "task"\n'
+        '    USE REAL CALL "DATECHK" FROM "DATECHK.cbl"\n'
+        "    PERFORM A THRU B\n"
+    )

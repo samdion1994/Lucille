@@ -1374,12 +1374,17 @@ def duplicated_paragraph_names(program: Any) -> set[str]:
     such a name it walks one definition's body and matches boundary sites
     in either -- unsound both ways (issue #284). Callers refuse rather
     than model it. Phantom "." paragraphs (lucille.cobol's empty END-EXEC
-    period nodes) and the nameless main-line holder never count."""
+    period nodes) and the nameless main-line holder never count, and
+    neither does a name every definition of which holds nothing but a
+    plain EXIT or CONTINUE (CardDemo's COACTVWC has two `0000-MAIN-EXIT.
+    EXIT.`): with no boundary and no flow in any body, whichever one a
+    walk reads is the same."""
     procedure = program.get_division("PROCEDURE")
     if procedure is None:
         return set()
     seen: set[str] = set()
     duplicated: set[str] = set()
+    inert: dict[str, bool] = {}
     for paragraph in _all_paragraphs(procedure):
         name = paragraph.paragraph_name
         if not (name or "").strip("."):
@@ -1387,7 +1392,20 @@ def duplicated_paragraph_names(program: Any) -> set[str]:
         if name in seen:
             duplicated.add(name)
         seen.add(name)
-    return duplicated
+        inert[name] = inert.get(name, True) and _inert_body(paragraph)
+    return {name for name in duplicated if not inert[name]}
+
+
+def _inert_body(paragraph: Any) -> bool:
+    """Whether `paragraph` holds only plain EXIT / CONTINUE statements."""
+    return all(
+        (
+            statement.statement_type == "EXIT"
+            and not getattr(statement, "exit_type", None)
+        )
+        or statement.statement_type == "CONTINUE"
+        for statement in paragraph.statements
+    )
 
 
 @_per_program

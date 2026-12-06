@@ -1074,6 +1074,20 @@ from; the table alone leaves comparisons in ASCII order), `-fsign=EBCDIC`,
 binary cache key), and reports which `dialect_risk` codes are genuinely
 neutralized while keeping `UNNEUTRALIZABLE_RISK_CODES` active.
 
+## Language Environment services (`runtime/le/`, 2026-12-06)
+
+COBOL programs that do what an LE callable service does, linked into a `lu
+mock screens` program that CALLs one (`engine/screen_chain.LE_SERVICES`).
+`CEEDAYS.cbl`: VSTRING date and picture (halfword length; trailing blanks or
+LOW-VALUES not read), picture runs of Y (2 or 4), M (2), D (2) or DDD with
+YYYY/YY, any other non-letter a one-character separator, a letter (month
+names, eras) message 2518; YY in the default window (80 years back). Lilian =
+`INTEGER-OF-DATE` + 6653 (a year before 1601 shifted 400 years). Feedback:
+LOW-VALUES, else severity 3 (BINARY, big-endian as the caller's), the message
+number, X'59' and "CEE" in EBCDIC (X'C3C5C5'), so CardDemo CSUTLDTC's hex 88
+levels match: 2507 date shorter than picture, 2508 day, 2513 before
+1582-10-15, 2517 month, 2518 picture, 2520 not a digit.
+
 ## CICS session tasks (`runtime/cics_wire.py`, 2026-12-05)
 
 `CicsTask(session, program, journal, layout=, program_known=)` is the broker
