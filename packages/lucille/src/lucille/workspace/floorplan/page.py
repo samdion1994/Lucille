@@ -420,16 +420,16 @@ VIEWER_TEXT += [
 ]
 
 #: Two members that only meet through a dataset (one writes what the other
-#: reads) are linked ``data`` file to file. They do not use each other, so a
+#: reads) are linked ``data`` file to file with ``handoff`` set (a program's
+#: link to a table's DDL member is not one). They do not use each other, so a
 #: member's panel lists them under "Shares data with", saying which side
 #: writes, rather than under "Used by" / "Depends on".
 VIEWER_TEXT += [
     (
         "    html += listSec('Used by', inL.map((l) => rowL(l, l.a)));\n"
         "    html += listSec('Depends on', outL.map((l) => rowL(l, l.b)));\n",
-        "    const shared = (l) => l.k === 'data' && l.a.startsWith('f:')"
-        " && l.b.startsWith('f:');\n"
-        "    const via = (l) => (l.names || []).slice(0, 2).join(', ');\n"
+        "    const shared = (l) => l.k === 'data' && l.handoff;\n"
+        "    const via = (l) => h((l.names || []).slice(0, 2).join(', '));\n"
         "    const shareRow = (other, note) => rowFor(other, note, 'var(--k-data)');\n"
         "    html += listSec('Used by', inL.filter((l) => !shared(l))"
         ".map((l) => rowL(l, l.a)));\n"

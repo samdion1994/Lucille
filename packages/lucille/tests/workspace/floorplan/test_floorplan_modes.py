@@ -571,16 +571,22 @@ def test_a_db2_schema_qualifier_is_no_ims_database(tmp_path: Path) -> None:
                 5,
                 {"tables": ["SCH.T1"]},
             ),
-            ScanLink(
-                2, "JOB", "accesses_database", "DB2P", "database", None, "external", 3
+            ScanLink(  # CONNECT TO a location
+                1, "PGM", "connects_to", "LOC1", "database", None, "external", 7
+            ),
+            ScanLink(  # a job's DSN SYSTEM(DB2P): the scan resolves it to system
+                2, "JOB", "accesses_database", "DB2P", "database", None, "system", 3
             ),
         ],
     )
     graph = build_graph(scan, tmp_path)
     ids = {n["id"] for n in graph["nodes"]}
     assert not any(i.startswith("ext.ims") for i in ids)
-    assert "ext.db2.SCH.T1" in ids and "ext.db2.DB2P" in ids
-    assert "ext.db2.SCH" not in ids
+    assert "ext.db2.SCH.T1" in ids and "ext.db2.LOC1" in ids
+    assert "ext.db2.SCH" not in ids and "ext.db2.DB2P" not in ids
+    assert {"a": "f:j/JOB.jcl", "b": "n:ext.system"} in [
+        {"a": x["a"], "b": x["b"]} for x in graph["links"]
+    ]
 
 
 def test_members_that_only_share_a_dataset_are_listed_apart() -> None:
@@ -588,7 +594,30 @@ def test_members_that_only_share_a_dataset_are_listed_apart() -> None:
     not "Used by" / "Depends on"."""
     template = page.viewer_template()
     assert "listSec('Shares data with'" in template
-    assert "inL.filter((l) => !shared(l))" in template
+    assert "const shared = (l) => l.k === 'data' && l.handoff;" in template
+    assert "const via = (l) => h(" in template  # names are text, not markup
+
+
+def test_only_dataset_handoffs_are_marked(tmp_path: Path) -> None:
+    """A writer-to-reader link carries ``handoff``; a program's link to the
+    DDL member defining a table it reads does not."""
+    scan = ScanData(
+        "/r",
+        "t",
+        [
+            _file(1, "c/W.cbl", "program"),
+            _file(2, "c/R.cbl", "program"),
+            ScanFile(3, "d/T1.ddl", "sql", "ddl", "T1", "ok"),
+        ],
+        [
+            ScanLink(1, "W", "COBOL_DATASET_WRITES", "P.D", "dataset", None, "x", 4),
+            ScanLink(2, "R", "COBOL_DATASET_READS", "P.D", "dataset", None, "x", 4),
+            ScanLink(2, "R", "reads_table", "SCH.T1", "table", 3, "resolved", 9),
+        ],
+    )
+    links = {(x["a"], x["b"]): x for x in build_graph(scan, tmp_path)["links"]}
+    assert links[("f:c/W.cbl", "f:c/R.cbl")].get("handoff") is True
+    assert "handoff" not in links[("f:c/R.cbl", "f:d/T1.ddl")]
 
 
 def test_the_shared_data_card_counts_a_member_once() -> None:
