@@ -16,6 +16,9 @@ code page 037 (``CODE_PAGE``; the only one the generator writes), fixed length, 
    combination of theirs;
 3. an indexed file's records are put in key order with one record per key
    (:func:`finish`), as ``REPRO`` into a KSDS needs.
+
+Before all that, a field the plan says holds digits only (``Plan.digits``:
+moved to a numeric item of its length) gets digits (:func:`use_digits`).
 """
 
 from __future__ import annotations
@@ -74,6 +77,11 @@ class Table:
     #: Per field, its ``(offset, length)`` in the record.
     spans: list[tuple[int, int]]
     raw: bytes = b""
+    #: Field index -> the level 88 digits it keeps to (empty: any digits),
+    #: for each field :func:`use_digits` gave digits.
+    digit_fields: dict[int, list[str]] = field(default_factory=dict)
+    #: Field index -> its line in ``Result.digits``.
+    digit_lines: dict[int, str] = field(default_factory=dict)
 
     @property
     def length(self) -> int:
@@ -108,6 +116,8 @@ class Result:
     #: The links applied, and what could not be done.
     links: list[Link] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: One line per field given digits only, with why.
+    digits: list[str] = field(default_factory=list)
 
 
 def _spans(specs: list[Any]) -> list[tuple[int, int]]:
@@ -277,8 +287,12 @@ def _most_rows(tables: dict[str, Table]) -> int:
     return max((len(t.data.rows) for t in tables.values()), default=0)
 
 
-def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) -> None:
-    """Mask non-key, non-linked PII columns across generated tables."""
+def _mask_tables(
+    tables: dict[str, Table], links: list[Link], result: Result, seed: int = 0
+) -> None:
+    """Mask non-key, non-linked PII columns across generated tables; a
+    masked field that holds digits only (:func:`use_digits`) is masked with
+    digits."""
     protected: dict[str, set[int]] = {}
     for link in links:
         for col in (link.source, link.target):
@@ -299,10 +313,82 @@ def _mask_tables(tables: dict[str, Table], links: list[Link], result: Result) ->
         masked_rows, masked_fields = cobol_api.mask_rows(
             table.data.fields, table.data.rows, skip_indices=skip
         )
+        _digits_after_mask(table, masked_rows, seed)
         table.data.rows = masked_rows
         if masked_fields:
             names = ", ".join(sorted(masked_fields))
             result.notes.append(f"{dataset}: masked PII field(s): {names}")
+
+
+def _digits_after_mask(table: Table, masked: list[list[Any]], seed: int) -> None:
+    """Draw digits again into the fields of *table* that hold digits only
+    and that the mask changed (*masked* are its rows after the mask)."""
+    dataset = table.layout.dataset
+    for index, allowed in table.digit_fields.items():
+        length = table.spans[index][1]
+        rng = random.Random(f"mask:{seed}:{dataset}:{index}")
+        for number, (before, after) in enumerate(
+            zip(table.data.rows, masked, strict=True), start=1
+        ):
+            if after[index] != before[index]:
+                after[index] = _digits_for(length, number, False, rng, allowed)
+
+
+def use_digits(table: Table, plan: Plan, seed: int, result: Result) -> None:
+    """Give the fields of *table* that *plan* says hold digits only (module
+    doc) digits: the file's key 1, 2, 3... (each record its own, in the
+    order a program adding one more expects), another field random digits,
+    the same for the same *seed*. A field with level 88 values keeps to
+    those of them that are digits, or is left as generated when none is."""
+    for column, why in sorted(plan.digits.items()):
+        index = (
+            table.field_at(column) if column.dataset == table.layout.dataset else None
+        )
+        if index is None:
+            continue
+        spec = table.data.fields[index]
+        domain = [str(v) for v in getattr(spec, "condition_values", None) or ()]
+        allowed = sorted({v for v in domain if v.isdigit() and len(v) == column.length})
+        if domain and not allowed:
+            continue
+        rng = random.Random(f"{seed}:{column.dataset}:{column.offset}")
+        for number, row in enumerate(table.data.rows, start=1):
+            row[index] = _digits_for(
+                column.length, number, table.is_key(index), rng, allowed
+            )
+        table.digit_fields[index] = allowed
+        name = getattr(spec, "name", index)
+        table.digit_lines[index] = f"{column.dataset}: {name} holds digits ({why})"
+        result.digits.append(table.digit_lines[index])
+
+
+def _check_digits(tables: dict[str, Table], result: Result) -> None:
+    """Take back the claim that a field holds digits where a link then gave
+    it values of another field that are not (a key kept to its level 88
+    letters): the link stands, the report says so."""
+    for dataset, table in tables.items():
+        for index, line in table.digit_lines.items():
+            if all(str(row[index]).isdigit() for row in table.data.rows):
+                continue
+            if line in result.digits:
+                result.digits.remove(line)
+            name = getattr(table.data.fields[index], "name", index)
+            result.notes.append(
+                f"{dataset}: {name} is moved to a numeric item but a link gives "
+                "it values that are not digits, so a check that it IS NUMERIC "
+                "fails"
+            )
+
+
+def _digits_for(
+    length: int, number: int, key: bool, rng: random.Random, allowed: list[str]
+) -> str:
+    """The digits of record *number*: a key counts 1, 2, 3..., another field
+    draws at random; from *allowed* (level 88 values) when there are any."""
+    if allowed:
+        return allowed[(number - 1) % len(allowed)] if key else rng.choice(allowed)
+    top = 10**length
+    return str(number % top if key else rng.randrange(top)).zfill(length)
 
 
 def build(
@@ -340,6 +426,7 @@ def build(
                 f"{layout.dataset}: {layout.record} generates {table.length} bytes, "
                 f"the scan says {layout.length}"
             )
+        use_digits(table, plan, seed, result)
         # One record per key before values are shared, so a key column gives
         # as many values as it has records.
         finish(table, charset=charset)
@@ -347,7 +434,8 @@ def build(
     link(tables, plan.links, seed, result, rows)
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
-        _mask_tables(tables, result.links, result)
+        _mask_tables(tables, result.links, result, seed)
+    _check_digits(tables, result)
     for table in tables.values():
         finish(table, charset=charset)
     result.tables = list(tables.values())

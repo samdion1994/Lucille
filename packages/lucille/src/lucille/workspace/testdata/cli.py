@@ -161,6 +161,7 @@ def report(
         ],
         "not_generated": [{"dataset": d, "why": w} for d, w in plan.skipped],
         "notes": result.notes,
+        "digits": result.digits,
     }
 
 
@@ -295,6 +296,16 @@ def readme(rep: dict[str, Any]) -> str:
             *[f"- {link['why']}" for link in rep["linked"]],
             "",
         ]
+    if rep.get("digits"):
+        lines += [
+            "## Fields that hold digits",
+            "",
+            "A field a program moves to a numeric item of its length holds "
+            "digits only, so a check that it IS NUMERIC passes.",
+            "",
+            *[f"- {line}" for line in rep["digits"]],
+            "",
+        ]
     left = [f"- `{s['dataset']}`: {s['why']}" for s in rep["not_generated"]]
     left += [f"- {note}" for note in rep["notes"]]
     if left:
@@ -371,6 +382,9 @@ def _text(rep: dict[str, Any]) -> str:
             f"fields that take their values from another file: {len(rep['linked'])}"
         )
         lines += [f"  {link['why']}" for link in rep["linked"]]
+    if rep.get("digits"):
+        lines.append(f"fields that hold digits only: {len(rep['digits'])}")
+        lines += [f"  {line}" for line in rep["digits"]]
     for s in rep["not_generated"]:
         lines.append(f"not generated: {s['dataset']}: {s['why']}")
     lines += rep["notes"]

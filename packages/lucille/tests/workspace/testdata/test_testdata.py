@@ -484,3 +484,19 @@ def test_a_load_source_updated_in_place_is_still_generated(
     assert modes == [("update",)]
     acct = {layout.dataset: layout for layout in plan.layouts}["APP.ACCT.KSDS"]
     assert (acct.load_from, acct.load_job) == ("APP.ACCT.PS", "LOADJOB")
+
+
+def test_fields_that_hold_digits_are_listed(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    assert _run(repo, out, "--rows", "5", "--format", "json") == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["digits"] == []
+    assert "## Fields that hold digits" not in cli_module.readme(rep)
+    rep["digits"] = ["APP.TRAN.DAILY: TRAN-ID holds digits (PGM moves it)"]
+    page = cli_module.readme(rep)
+    assert "## Fields that hold digits" in page
+    assert "- APP.TRAN.DAILY: TRAN-ID holds digits (PGM moves it)" in page
+    text = cli_module._text(rep)
+    assert "fields that hold digits only: 1" in text

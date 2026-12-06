@@ -1,16 +1,14 @@
-*> Credit cards: list, view, update and save, on three cards made by hand
-*> (data/), so the list, the card and its account agree.
+*> Credit cards: list, view, update and save, on the cards lu testdata
+*> generates (seed 1, 100 rows): card numbers are 1, 2, 3... in digits
+*> because CardDemo moves them to PIC 9(16) items. The name checked is the
+*> first card's in those files; check it again after a change to lu testdata.
 SCREENS "Credit cards: list, view, update"
 PROGRAMS "carddemo/app/cbl"
 COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
 MAPS "carddemo/app/bms"
 RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
 FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
-FILE CARDDAT FROM "data/carddata.dat" RECORD 150 KEY 1 16
-FILE CARDAIX FROM "data/carddata.dat" RECORD 150 KEY 17 11
-FILE CCXREF FROM "data/cardxref.dat" RECORD 50 KEY 1 16
-FILE CXACAIX FROM "data/cardxref.dat" RECORD 50 KEY 26 11
-FILE ACCTDAT FROM "data/acctdata.dat" RECORD 300 KEY 1 11
+TESTDATA "testdata"
 START CC00
 
 TURN "the sign-on screen"
@@ -27,16 +25,14 @@ TURN "option 3 lists the cards"
     PRESS ENTER
     EXPECT PROGRAMS COMEN01C COCRDLIC
     EXPECT MAP CCRDLIA
-    EXPECT FIELD CRDNUM1 TO BE "4111111111111111"
-    EXPECT SCREEN TO CONTAIN "4333333333333333"
-    EXPECT SCREEN TO CONTAIN "NO MORE RECORDS TO SHOW"
+    EXPECT FIELD CRDNUM1 TO BE "0000000000000001"
 
 TURN "S beside the first card shows it"
     TYPE "S" INTO CRDSEL1
     PRESS ENTER
     EXPECT PROGRAMS COCRDLIC COCRDSLC
     EXPECT MAP CCRDSLA
-    EXPECT SCREEN TO CONTAIN "MARY SMITH"
+    EXPECT SCREEN TO CONTAIN "MARIA GARCIA"
     EXPECT SCREEN TO CONTAIN "Displaying requested details"
 
 TURN "PF3 goes back to the list"
@@ -53,6 +49,7 @@ TURN "U beside the first card opens it for update"
 
 TURN "a new name is validated"
     TYPE "MARY JONES" INTO CRDNAME
+    TYPE "Y" INTO CRDSTCD
     PRESS ENTER
     EXPECT SCREEN TO CONTAIN "Changes validated.Press F5 to save"
 

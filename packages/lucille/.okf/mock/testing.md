@@ -38,7 +38,7 @@ groups and section-direct `GENERATE`),
 `test_cut_emitter_roundtrip.py` (`gen-fixtures --emit-test` `.cut` round-trip
 and `OF`-qualified/subscripted `ROWS` + `DYNCALL` parsing via `dsl.parser.parse_cut`),
 `test_phase1_truthful_data.py` (field-level semantic diffs for `COMP-3`/`COMP`/zoned/`LINE SEQUENTIAL`,
-layout-aware EBCDIC/`COMP-3` conversion, PII warnings/masking, fail-honest `REDEFINES`/decode
+layout-aware EBCDIC/`COMP-3` conversion, PII warnings/masking (link bytes kept only between two real files), fail-honest `REDEFINES`/decode
 refusals, key-preserving subsetting, auto mainframe-sign detection, scan-backed key-linked
 `app init` inputs, `app.toml` `view` round-trip, and clock/date empty-output diagnostics; then
 the review fixes: a text file of lines kept or masked line by line, the record key kept out of

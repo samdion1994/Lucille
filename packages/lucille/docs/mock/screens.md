@@ -4,7 +4,7 @@
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
 
-A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs five scenarios over AWS CardDemo (47 turns, 86 checks, 13 of its 17 online programs, about 11 seconds).
+A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs five scenarios over AWS CardDemo (48 turns, 85 checks, 13 of its 17 online programs, about 11 seconds).
 
 ## `lu mock screens`
 
