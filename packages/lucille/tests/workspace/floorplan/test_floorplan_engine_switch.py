@@ -157,7 +157,10 @@ def test_a_repointed_database_link_keeps_the_wrapper_name(
     (tmp_path / "a.db").write_text("")
     (tmp_path / "b.db").write_text("")
     link = tmp_path / "scan.db"
-    link.symlink_to(tmp_path / "a.db")
+    try:
+        link.symlink_to(tmp_path / "a.db")
+    except OSError:
+        pytest.skip("no symlink privilege")
     agent = agents.CopilotAgent(["copilot"], repo, repo / "floorplan", None, link)
     before = agent.wrapper()
     link.unlink()
@@ -175,3 +178,24 @@ def test_a_cli_that_went_away_is_not_offered_again(
     result = state.set_engine("claude")
     assert not result["ok"] and result["code"] == "cli_missing"
     assert state.engine == "copilot"
+
+
+def test_a_dotdot_through_a_link_is_not_the_same_wrapper(
+    repo: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "outside" / "child").mkdir(parents=True)
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(tmp_path / "outside" / "child", target_is_directory=True)
+    except OSError:
+        pytest.skip("no symlink privilege")
+    out = repo / "floorplan"
+    via = agents.CopilotAgent(["copilot"], repo, out, None, link / ".." / "scan.db")
+    direct = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "scan.db")
+    assert via.wrapper() != direct.wrapper()
+
+
+@pytest.mark.parametrize("suffix", ["", "-0123abcd", "-0123abcd.cmd"])
+def test_progress_names_a_search_through_any_wrapper(suffix: str) -> None:
+    command = f"/map/.cache/{agents.WRAPPER}{suffix} find ACCT"
+    assert agents._query_words(command) == 'Searching the map for "ACCT"'

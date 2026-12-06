@@ -1375,9 +1375,15 @@ html.zl-side-collapsed .zl-map-arrow {
         // the map's Ask bar reads its own state: start it over on the new
         // provider (and drop the old provider's conversation), then badge it
         SC.refreshEngine?.();
-        // a failure line still open is the old provider's: put it away
+        // a failure line still open is the old provider's: put it away, and
+        // hand its question back to an empty Ask bar so it can be retried
         const sheet = document.getElementById('ask-sheet');
-        if (sheet && !sheet.hidden && sheet.querySelector('.err')) sheet.hidden = true;
+        if (sheet && !sheet.hidden && sheet.querySelector('.err')) {
+          const failed = sheet.querySelector('.sh .q')?.title || '';
+          const input = document.getElementById('ask-input');
+          if (failed && input && !input.value.trim()) input.value = failed;
+          sheet.hidden = true;
+        }
         syncEngineBadges();
       } else {
         SC.toast?.(res?.error || 'The provider could not be switched.');

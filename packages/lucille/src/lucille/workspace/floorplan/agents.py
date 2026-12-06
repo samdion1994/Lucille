@@ -252,7 +252,7 @@ _QUERY_WORDS = (
     re.compile(
         r"floorplan query (?:--db (?:'[^']*'|\"[^\"]*\"|\S+) )?\S+ (\w+)\s*(.*)$"
     ),
-    re.compile(rf"{WRAPPER}(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
+    re.compile(rf"{WRAPPER}(?:-[0-9a-f]{{8}})?(?:\.cmd)?['\"]? (\w+)\s*(.*)$"),
 )
 
 
@@ -579,11 +579,11 @@ class CopilotAgent(Agent):
     def wrapper(self) -> Path:
         """The query wrapper: one per scan database, so two servers on one
         map with different ``--db`` files never rewrite each other's. Named
-        from ``--db`` as given (made absolute, links not followed), so a link
+        from ``--db`` as given (made absolute, links and ``..`` left as they are), so a link
         pointed elsewhere later never renames the wrapper prepared for it."""
         name = WRAPPER
         if self.db:
-            given = os.path.abspath(self.db)
+            given = os.path.join(os.getcwd(), self.db)  # `..` kept as given
             digest = hashlib.sha256(given.encode()).hexdigest()
             name += "-" + digest[:8]
         return self.out / ".cache" / (name + (".cmd" if os.name == "nt" else ""))
