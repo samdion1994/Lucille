@@ -129,6 +129,12 @@ without a manifest). The manifest goes first and comes back last, and every
 file is written beside its place and renamed over it (`_write_atomic`: a link
 is replaced, never followed), so a save cut short leaves no manifest: no
 scenario reads it, and the next save writes it again (CodeRabbit on PR 120).
+Temporary files start `.lu-save-` (`_TEMPORARY`): `_foreign` accepts them and
+the save takes them out after the manifest. A manifest `file` that is not a
+plain name (`_plain_name`: no folder part, no backslash, not `.`/`..`) is a
+problem of the line, since the save writes under it. Base files are staged
+and grouped by manifest name, not resolved path, so two datasets on one host
+file through a link stay two store files (round 2).
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 

@@ -133,7 +133,8 @@ class VsamStore:
         # One browse position per (file, browse): CICS files over one
         # dataset (a base cluster and a path over it) browse it apart.
         self._cursors: dict[tuple[str, str], _CursorPos] = {}
-        self._last_pk: dict[str, bytes | None] = {}
+        # The record a keyless DELETE takes, per (file, browse) too.
+        self._last_pk: dict[tuple[str, str], bytes | None] = {}
         self._seq = 0
 
     def close_store(self) -> None:
@@ -168,7 +169,7 @@ class VsamStore:
         self._conn.execute("DELETE FROM vsam_aix WHERE file = ?", (name,))
         self._conn.commit()
         self._drop_cursors(name)
-        self._last_pk.pop(name, None)
+        self._drop_last(name)
 
     def _spec(self, file: str) -> VsamFileSpec:
         name = file.upper()
@@ -257,7 +258,7 @@ class VsamStore:
         if norm_mode == "OUTPUT":
             self._clear_rows(spec.name)
         self._open_modes[spec.name] = norm_mode
-        self._last_pk[spec.name] = None
+        self._last_pk[(spec.name, spec.name)] = None
         if norm_mode in _READ_MODES:
             self._cursors[(spec.name, spec.name)] = _CursorPos(key_name=None)
         return VsamResult("00")
@@ -268,7 +269,7 @@ class VsamStore:
             return VsamResult("42", message=f"{name} is not open")
         del self._open_modes[name]
         self._drop_cursors(name)
-        self._last_pk.pop(name, None)
+        self._drop_last(name)
         return VsamResult("00")
 
     def write(self, file: str, record: bytes) -> VsamResult:
@@ -316,6 +317,10 @@ class VsamStore:
         for cursor_id in [cid for cid in self._cursors if cid[0] == name]:
             del self._cursors[cursor_id]
 
+    def _drop_last(self, name: str) -> None:
+        for last_id in [lid for lid in self._last_pk if lid[0] == name]:
+            del self._last_pk[last_id]
+
     @staticmethod
     def _cursor_id(spec: VsamFileSpec, browse: str | None) -> tuple[str, str]:
         """The browse position a request moves: `browse` names it (a CICS
@@ -340,11 +345,11 @@ class VsamStore:
         entries = self._entries_for_key(spec, key_spec)
         pos = next((i for i, item in enumerate(entries) if item[0] == target), None)
         if pos is None:
-            self._last_pk[spec.name] = None
+            self._last_pk[self._cursor_id(spec, browse)] = None
             return VsamResult("23", message="record not found")
         cursor = _CursorPos(key_name=_cursor_key(spec, key_spec))
         self._cursors[self._cursor_id(spec, browse)] = cursor
-        return self._fetch_entry(spec, cursor, entries, pos, direction=1)
+        return self._fetch_entry(spec, cursor, entries, pos, direction=1, browse=browse)
 
     def start(
         self,
@@ -421,9 +426,11 @@ class VsamStore:
         entries = self._entries_for_key(spec, key_spec)
         idx = _step(entries, cursor, direction)
         if idx is None:
-            self._last_pk[spec.name] = None
+            self._last_pk[self._cursor_id(spec, browse)] = None
             return VsamResult("10", message="end of file")
-        return self._fetch_entry(spec, cursor, entries, idx, direction=direction)
+        return self._fetch_entry(
+            spec, cursor, entries, idx, direction=direction, browse=browse
+        )
 
     def rewrite(self, file: str, record: bytes) -> VsamResult:
         spec = self._spec(file)
@@ -476,10 +483,11 @@ class VsamStore:
         key_value: bytes | None = None,
         *,
         key_name: str | None = None,
+        browse: str | None = None,
     ) -> VsamResult:
         """Delete the record `key_value` names by the key `key_name` (the
-        primary key when None), or with no key the record last read. By a
-        non-unique alternate key the first record of that key goes, as a
+        primary key when None), or with no key the record last read through
+        `browse`. By a non-unique alternate key the first record of that key goes, as a
         READ would return it, and status 02 (CICS DUPKEY) says another
         record of the key follows."""
         spec = self._spec(file)
@@ -487,7 +495,7 @@ class VsamStore:
             return VsamResult("49", message=f"{spec.name} not open for I-O")
         status = "00"
         if key_value is None:
-            pk = self._last_pk.get(spec.name)
+            pk = self._last_pk.get(self._cursor_id(spec, browse))
         else:
             key_spec = spec.key_spec(key_name)
             if key_spec is None:
@@ -510,7 +518,7 @@ class VsamStore:
             (spec.name, pk),
         )
         self._conn.commit()
-        self._last_pk[spec.name] = None
+        self._last_pk[self._cursor_id(spec, browse)] = None
         return VsamResult(status)
 
     def _pk_by_key(
@@ -557,6 +565,7 @@ class VsamStore:
         idx: int,
         *,
         direction: int,
+        browse: str | None = None,
     ) -> VsamResult:
         sort_key, pk, _ = entries[idx]
         cursor.at = _place(entries[idx])
@@ -567,7 +576,7 @@ class VsamStore:
         ).fetchone()
         if row is None:
             return VsamResult("23", message="record deleted since browse started")
-        self._last_pk[spec.name] = pk
+        self._last_pk[self._cursor_id(spec, browse)] = pk
         status = "00"
         if cursor.key_name is not None:
             neighbor = idx + direction

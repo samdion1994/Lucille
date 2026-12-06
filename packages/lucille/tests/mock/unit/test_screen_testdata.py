@@ -128,7 +128,10 @@ def test_the_flat_file_name_is_found_too(tmp_path: Path) -> None:
         ({"key": [12, 6]}, "has no record key"),
         ({"record_length": 0}, "does not give its file name and record length"),
         ({"file": "GONE"}, "no file GONE in the folder"),
-        ({"file": "../app.csd"}, "no file ../app.csd in the folder"),
+        (
+            {"file": "../app.csd"},
+            "../app.csd in testdata.json is not a plain file name",
+        ),
         ({"record_length": 16, "key": [0, 6]}, "not a whole number of 16-byte"),
         ({"dataset": "APP.OTHER", "file": "APP.ACCT.PS"}, "no data"),
     ],
@@ -529,3 +532,64 @@ def test_a_save_that_cannot_write_keeps_the_scenario_report(
     assert result.problems == [
         f"--save-data {tmp_path / 'out'}: cannot write it: read-only"
     ]
+
+
+# -- CodeRabbit round 2 on PR 120 ---------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["../APP.ACCT.PS", "sub/APP.ACCT.PS", "..", "a\\b"])
+def test_a_manifest_file_name_with_a_folder_part_is_a_problem(
+    tmp_path: Path, name: str
+) -> None:
+    # `--save-data` writes each file back under its manifest name.
+    problems = _problems(_folder(tmp_path, file=name))
+    assert any("is not a plain file name" in problem for problem in problems)
+
+
+def test_a_save_takes_out_what_a_save_cut_short_left(tmp_path: Path) -> None:
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    out = tmp_path / "saved"
+    save_files(tmp_path / "data", out, store, sources)
+    (out / ".lu-save-abc123").write_bytes(b"half")
+    assert save_files(tmp_path / "data", out, store, sources) == [
+        "saved APP.ACCT.PS: 3 records"
+    ]
+    assert not (out / ".lu-save-abc123").exists()
+
+
+def test_two_datasets_on_one_linked_file_are_staged_apart(tmp_path: Path) -> None:
+    base = _folder(tmp_path)
+    data = base / "data"
+    try:
+        (data / "APP.USERS.PS").symlink_to("APP.ACCT.PS")
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    document = json.loads((data / MANIFEST).read_text())
+    document["files"].append(
+        dict(document["files"][0], file="APP.USERS.PS", dataset="APP.USERS.KSDS")
+    )
+    (data / MANIFEST).write_text(json.dumps(document))
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    run = session.execute_command
+    assert (
+        run(
+            "WRITE", {"FILE": "ACCTS", "FROM": "000003N..........", "RIDFLD": "000003"}
+        )[0]
+        == 0
+    )
+    assert run("READ", {"FILE": "USERS", "RIDFLD": "000003"})[0] == 13
+    assert run("READ", {"FILE": "USERS", "RIDFLD": "000001"})[0] == 0
+
+
+def test_a_keyless_delete_takes_what_its_own_file_read(tmp_path: Path) -> None:
+    session, problems = build_session(parse_screens(SCENARIO), _path_folder(tmp_path))
+    assert problems == []
+    run = session.execute_command
+    assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000001", "UPDATE": ""})[0] == 0
+    assert run("READ", {"FILE": "ACCTAIX", "RIDFLD": "C"})[0] == 0
+    # The read through the path does not change what ACCTS deletes.
+    assert run("DELETE", {"FILE": "ACCTS"})[0] == 0
+    assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000001"})[0] == 13
+    assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 0

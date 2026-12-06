@@ -877,7 +877,9 @@ class CicsSession:
         if cmd == "REWRITE":
             return store.rewrite(target, args.get("FROM", "").encode("latin-1"))
         if cmd == "DELETE":
-            return store.delete(target, key_bytes or None, key_name=key_name)
+            return store.delete(
+                target, key_bytes or None, key_name=key_name, browse=browse
+            )
         if cmd == "STARTBR":
             return self._start_browse(target, key_bytes, key_name, args, browse)
         if cmd == "READNEXT":

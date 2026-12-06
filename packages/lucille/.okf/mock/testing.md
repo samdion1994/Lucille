@@ -651,7 +651,11 @@ apart, a DELETE through a path goes by the alternate key (DUPKEY for a
 non-unique one), a saved folder with another file or a link is refused, a
 linked file is saved under its manifest name, files the manifest does not
 name are left out, a save cut short leaves no manifest, and an `OSError`
-while saving keeps the report. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+while saving keeps the report. Round 2: a manifest name with a folder part
+is a problem, a save takes out a `.lu-save-` leftover, two datasets on one
+linked file are staged apart, a keyless DELETE takes what its own CICS file
+read, and an ABEND after a DELETE that said DUPKEY reports a backout
+(`test_cics_wire_task.py`). `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values

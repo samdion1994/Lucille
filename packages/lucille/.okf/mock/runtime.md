@@ -1066,7 +1066,9 @@ findings.
   `delete(file, key, key_name=)` finds the record by that key (`_pk_by_key`):
   a DELETE through a path deletes the record its alternate key names; by a
   non-unique key the first, with status `02` (CICS DUPKEY) when another of
-  that key follows (CodeRabbit on PR 120). `stage_records` loads in primary-key order; under a
+  that key follows (CodeRabbit on PR 120). With no key, `delete(..., browse=)`
+takes the record last read through that CICS file (`_last_pk` is per (file,
+browse) as well). `stage_records` loads in primary-key order; under a
   non-unique alternate key, records written later come after the staged ones
   with the same key value.
 
@@ -1138,7 +1140,8 @@ with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
 effect (PUSH HANDLE sets the handler aside, POP HANDLE brings it back), a
 SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE / WRITEQ /
 DELETEQ or READQ TD that no SYNCPOINT or RETURN has committed (`CicsJournal.uncommitted`;
-the store keeps the change; containers do not count), an ABEND with such
+the store keeps the change; containers do not count; a file WRITE /
+REWRITE / DELETE answering DUPKEY did its work and counts: `_completed`), an ABEND with such
 an uncommitted change (CICS would back it out), a task started with a
 COMMAREA the program never asks for (it declares no DFHCOMMAREA; checked
 before each command and by `CicsTask.ended()` when the program ends), and an

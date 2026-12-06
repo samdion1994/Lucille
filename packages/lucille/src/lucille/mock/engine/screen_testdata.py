@@ -110,6 +110,9 @@ def _served(cics_file: str, folder: Path, entry: dict[str, Any]) -> ServedFile |
     name = entry.get("file")
     if not isinstance(name, str) or not isinstance(length, int) or length <= 0:
         return f"{MANIFEST} does not give its file name and record length"
+    if not _plain_name(name):
+        # `--save-data` writes the file back under this name.
+        return f"{_plain(name)} in {MANIFEST} is not a plain file name"
     if (
         not isinstance(key, list)
         or len(key) != 2
@@ -136,6 +139,12 @@ def _served(cics_file: str, folder: Path, entry: dict[str, Any]) -> ServedFile |
         for char in str(entry.get("dataset") or name)
     )
     return ServedFile(cics_file, label, path, length, key[0], key[1], file=name)
+
+
+def _plain_name(name: str) -> bool:
+    """Whether `name` is a file name and nothing more: no folder part, not
+    empty, `.` or `..`."""
+    return name not in ("", ".", "..") and Path(name).name == name and "\\" not in name
 
 
 def _paths(document: dict[str, Any]) -> dict[str, tuple[str, int, int, bool]]:
@@ -264,6 +273,8 @@ def save_files(
         return refusal
     target.mkdir(parents=True, exist_ok=True)
     (target / MANIFEST).unlink(missing_ok=True)
+    for child in target.glob(f"{_TEMPORARY}*"):
+        child.unlink()
     for name in sorted(set(copied) - set(sources.values())):
         _write_atomic(target / name, copied[name].read_bytes())
     counts: dict[str, int] = {}
@@ -294,7 +305,7 @@ def _copied_names(source: Path, document: dict[str, Any]) -> dict[str, Path]:
     names.add("README.md")
     found: dict[str, Path] = {}
     for name in names:
-        if name in (MANIFEST, "", ".", "..") or Path(name).name != name:
+        if name == MANIFEST or not _plain_name(name):
             continue
         path = source / name
         try:
@@ -306,15 +317,26 @@ def _copied_names(source: Path, document: dict[str, Any]) -> dict[str, Path]:
     return found
 
 
+#: What a file `_write_atomic` has not yet renamed into place starts with:
+#: one a save cut short left behind is taken out by the next save.
+_TEMPORARY = ".lu-save-"
+
+
 def _foreign(out: Path, target: Path, written: set[str]) -> str | None:
     """Why `target` cannot take a save: not a folder, or it holds a link or
-    anything but the files this save writes."""
+    anything but the files this save writes (and the temporary files of a
+    save cut short, which the save then takes out first)."""
     if out.is_symlink() or (target.exists() and not target.is_dir()):
         return f"--save-data {out}: not a folder; name an empty or new folder"
     if not target.exists():
         return None
     for child in target.iterdir():
-        if child.is_symlink() or not child.is_file() or child.name not in written:
+        leftover = child.name.startswith(_TEMPORARY)
+        if (
+            child.is_symlink()
+            or not child.is_file()
+            or (child.name not in written and not leftover)
+        ):
             return (
                 f"--save-data {out}: it holds {_plain(child.name)}, which this "
                 f"save would not write; name an empty or new folder"
@@ -329,7 +351,7 @@ def _write_atomic(path: Path, data: bytes) -> None:
     import os
     import tempfile
 
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=_TEMPORARY)
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
