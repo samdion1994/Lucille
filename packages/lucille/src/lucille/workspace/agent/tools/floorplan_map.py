@@ -38,13 +38,27 @@ class MapTools(BaseTools):
             raise ToolError(
                 f"no map at {MAP_DIR}/graph.json: run lu floorplan build on the root"
             )
-        args = {"find": [query or ""], "show": [id or ""], "path": [id or "", to or ""]}
+        args = {
+            "find": [query or ""],
+            "show": [id or ""],
+            "path": [id or "", to or ""],
+            "impact": [id or ""],
+            "crud": [id or ""],
+        }
+        response = Response()
         try:
             graph = GraphQuery(load_graph(file))
             result = graph.run(command, args.get(command, []), kind, clamp_limit(limit))
         except QueryError as exc:
             raise ToolError(str(exc)) from exc
         answer = result if isinstance(result, dict) else {"items": result}
+        if command == "crud":
+            # one row or column of the matrix: its cells are the list *limit* caps
+            for field in ("stores", "members"):
+                if isinstance(answer.get(field), list):
+                    answer[field] = response.cap(
+                        answer[field], clamp_limit(limit), field
+                    )
         # members changed since that scan are not on the map
         answer["map_scanned_at"] = graph.g.get("meta", {}).get("scanAt")
-        return Response().build(answer)
+        return response.build(answer)

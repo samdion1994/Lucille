@@ -156,10 +156,20 @@ class _Statement:
         )
 
 
+def _write_verb(fact: cobol_api.SqlFact, table: str) -> str:
+    """The verb that writes *table*: the statement's own for its target, the
+    nested one for ``FROM FINAL TABLE (INSERT INTO T ...)``."""
+    if table == fact.target:
+        return fact.verb.split()[0]
+    return next((verb for verb, t in fact.data_changes if t == table), "")
+
+
 def _table_rows(stmt: _Statement) -> list[Connection]:
     written = stmt.fact.written
     return [
-        stmt.row(WRITES_TABLE if t in written else READS_TABLE, t, "table")
+        stmt.row(WRITES_TABLE, t, "table", write_verb=_write_verb(stmt.fact, t))
+        if t in written
+        else stmt.row(READS_TABLE, t, "table")
         for t in stmt.fact.tables
     ]
 

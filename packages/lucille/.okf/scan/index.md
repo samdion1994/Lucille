@@ -168,7 +168,7 @@ variable nothing answers to). Unresolved rows are kept.
 | PL/I FETCH; an entry variable nothing resolves | `calls` | program | 0.9; 0.3 | `fetch` |
 | `ENTRY 'X'` (COBOL, PL/I, HLASM) | `subroutine` | entry | 0.95 | `internal` |
 | `COPY X`, `EXEC SQL INCLUDE X`, `%INCLUDE`, HLASM COPY | `includes` | copybook | 0.95 | `sql_include`, `library`, `precompiler_supplied` |
-| EXEC SQL SELECT / INSERT, UPDATE, DELETE, MERGE, TRUNCATE / CREATE, ALTER / DROP (COBOL, PL/I, HLASM) | `reads_table` / `writes_table` / `creates_table` / `drops_table` (`uses_view` when a scanned DDL defines it as a view) | table | 0.85 | `operation`, `statement_type`, `schema` |
+| EXEC SQL SELECT / INSERT, UPDATE, DELETE, MERGE, TRUNCATE / CREATE, ALTER / DROP (COBOL, PL/I, HLASM) | `reads_table` / `writes_table` / `creates_table` / `drops_table` (`uses_view` when a scanned DDL defines it as a view) | table | 0.85 | `operation`, `statement_type`, `schema`; a `writes_table` also `write_verb` (the verb that writes that table: the statement's own, or the nested one of `FROM FINAL TABLE (INSERT ...)`) |
 | EXEC SQL CALL | `uses_procedure` | procedure | 0.8 | `procedure_name` |
 | COMMIT, ROLLBACK, SET, LOCK, other statements | `executes_sql` | statement | 0.85 | `statement_type`, `operation` |
 | DECLARE / FETCH cursor; PREPARE / EXECUTE | `declares_cursor`, `fetches_cursor`; `prepares_statement`, `executes_statement` | cursor; statement | 0.85 | `EXECUTE IMMEDIATE` is `executes_sql` |
@@ -267,7 +267,8 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
-Every context starts with `runner.EXTRACT_VERSION` (12 since COBOL programs yield
+Every context starts with `runner.EXTRACT_VERSION` (13 since a `writes_table` row carries
+`write_verb`; 12 when COBOL programs began to yield
 `sends_map`, `receives_map` and `starts_transaction` rows; 11 when a `DEFINE AIX` row began
 to carry its `keys` `[length, offset]` and `unique`, from `lucille.jcl.api.idcams_aix_keys`;
 10 when COBOL CICS file rows began to list

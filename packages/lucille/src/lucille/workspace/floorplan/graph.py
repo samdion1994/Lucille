@@ -45,6 +45,7 @@ from lucille.workspace.floorplan.batch import (
     job_text,
     split_dsn,
 )
+from lucille.workspace.floorplan.crud import build_crud
 from lucille.workspace.floorplan.datasets import (
     build_datasets,
     cics_dataset,
@@ -1030,6 +1031,7 @@ def build_graph(
         )
     _add_measures(graph["code"], complexity, scan.metrics)
     graph["architect"] = build_architect(graph, scan)
+    graph["crud"] = build_crud(graph, scan)
     return graph
 
 
