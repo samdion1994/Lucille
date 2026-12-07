@@ -739,6 +739,18 @@ def _named(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     return 2 if missing else 0
 
 
+def _missing_rank(con: sqlite3.Connection, by: str) -> str | None:
+    """Why ``--by`` *by* cannot rank this database (one scanned before its
+    column was stored), or None."""
+    columns = {row[1] for row in con.execute("PRAGMA table_info(program_overview)")}
+    if RANKS[by] in columns:
+        return None
+    return (
+        f"--by {by} needs a newer scan (this database has no {RANKS[by]}):"
+        " run `lu scan` again"
+    )
+
+
 def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
     """Run ``lu metrics``."""
     args = map_cli._parse(_parser(prog), argv)
@@ -751,6 +763,10 @@ def main(argv: Sequence[str], prog: str = "lu metrics") -> int:
     try:
         if args.names:
             return _named(con, args, prog)
+        missing = _missing_rank(con, args.by)
+        if missing is not None:
+            print(f"{prog}: {missing}", file=sys.stderr)
+            return 2
         data = overview(con, args.by, max(args.top, 0))
         print(
             json.dumps(data, indent=2)

@@ -50,7 +50,11 @@ class _Issue:
     notes: dict[str, list[str]] = field(default_factory=dict)
     locations: list[dict[str, Any]] = field(default_factory=list)
 
-    def add(self, path: str, note: str, line: int | None) -> None:
+    def add(
+        self, path: str, note: str, line: int | None, at: str | None = None
+    ) -> None:
+        """A *note* under the member *path*; the location is file *at* (the
+        copybook a finding is in, say) when given, else *path*, at *line*."""
         ref = f"f:{path}"
         if ref not in self.notes and len(self.notes) >= MAX_ITEMS:
             return
@@ -58,7 +62,7 @@ class _Issue:
         if note not in listed and len(listed) < 8:
             listed.append(note)
         if len(self.locations) < MAX_ITEMS:
-            self.locations.append({"file": path, "line": line or 1})
+            self.locations.append({"file": at or path, "line": line or 1})
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -296,7 +300,8 @@ def _stored_lint_issues(scan: ScanData) -> list[_Issue]:
             issue.severity = "high"
         counts[rule] += 1
         where = path if path and path != paths[file_id] else ""
-        issue.add(paths[file_id], f"{where}: {message}" if where else message, line)
+        note = f"{where}: {message}" if where else message
+        issue.add(paths[file_id], note, line, path or None)
     for rule, issue in by_rule.items():
         issue.title = f"Lint: {rule} ({counts[rule]} finding(s))"
     return list(by_rule.values())

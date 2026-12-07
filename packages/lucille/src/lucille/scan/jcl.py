@@ -528,7 +528,8 @@ def extract_job(text: str, rel: str, stem: str, procs: Mapping[str, str]) -> Jcl
     """Parse the job in *text* and list its connections. *procs* maps the
     scanned PROC members' names to their text."""
     job, skipped = _parse(text)
-    found = findings.jcl_lint(job, text, rel)  # before step names change
+    # Linted before the step names change.
+    found = findings.jcl_lint(job, text, rel, skipped, validate=True)
     _unique_step_names(job.steps)
     name = (job.name or stem).upper()
     out = JclExtract("job", name, [name] if name == stem else [name, stem])
@@ -659,7 +660,7 @@ def extract_proc(
     out = JclExtract("proc", name, [name] if label == stem else [name, label])
     source, added = proc_member_text(text, stem)
     parsed, skipped = _parse(source)
-    out.lint = findings.jcl_lint(parsed, source, rel)
+    out.lint = findings.jcl_lint(parsed, source, rel, skipped)
     for row in out.lint:  # lines of *text*: the PROC line added is not one
         row[3] = row[3] - added if row[3] and row[3] > added else row[3]
     procedure = (

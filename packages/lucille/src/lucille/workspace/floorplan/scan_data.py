@@ -241,8 +241,16 @@ def _findings(
     list[tuple[int, str, str, int | None, str]],
 ]:
     """``lint_findings`` and ``unused_code`` (None and [] when the scan
-    could not store them)."""
+    could not store them: the tables are missing, or the metrics write
+    failed and left them empty, which ``file_metrics`` empty beside stored
+    files tells)."""
     try:
+        (failed,) = con.execute(
+            "SELECT EXISTS (SELECT 1 FROM files)"
+            " AND NOT EXISTS (SELECT 1 FROM file_metrics)"
+        ).fetchone()
+        if failed:
+            return None, []
         lint = [
             (row[0], row[1], row[2], row[3], row[4], row[5])
             for row in con.execute(

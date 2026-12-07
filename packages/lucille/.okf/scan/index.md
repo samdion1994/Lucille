@@ -79,7 +79,7 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `metrics.py` | `write_metrics(con, files, repo_root)`, run by `store` after the flows, inside a savepoint (a failure stores no metric, keeps the rest; `ScanSummary.metrics_error`, the summary prints `metrics: not stored (...)`): the tables under "Metrics" below. Blast radius is a bit-set closure over the reversed `calls` / `includes` / `executes` rows (`closure`, cycles included), so it costs one pass, not a walk per file. |
 | `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
 | `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. A CICS program's summary names the mapsets it sends or receives (resolved rows only: "Shows mapset X.") and the transactions it starts next other than its own ("Starts transaction Y next."; its own is the pseudo-conversation). A job's step count is its `executes` rows' distinct steps (a step naming no dataset counts), and its reads and writes follow `dataset_touches.mode` (`update` is both). |
-| `findings.py` | `lint_findings` and `unused_code` ("Lint findings and unused code" below): `cobol_lint(result, rel, abs_path, text)`, run by `cobol.extract_program` on the parse it already made (`measures["lint"]`), and `jcl_lint(job, text, rel)`, run by `jcl.extract_job` / `extract_proc` before step names are made unique (`JclExtract.lint`); `lint_rows` and `unused_rows`, written by `metrics.write_metrics` in its savepoint. |
+| `findings.py` | `lint_findings` and `unused_code` ("Lint findings and unused code" below): `cobol_lint(result, rel, abs_path, text)`, run by `cobol.extract_program` on the parse it already made (`measures["lint"]`), and `jcl_lint(job, text, rel, skipped, validate=)`, run by `jcl.extract_job` (validated) / `extract_proc` before step names are made unique (`JclExtract.lint`); `lint_rows` and `unused_rows`, written by `metrics.write_metrics` in its savepoint. |
 | `metrics_cli.py` | `lu metrics` (below). |
 | `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`, `program_dd_uses`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
@@ -578,10 +578,14 @@ Schema 10, `lucille.scan.findings`, written with the metrics (same savepoint).
   symbol, message)` -- every finding `lu cobol lint` reports for a COBOL
   program (every rule, default severities, read with its copybooks as the
   scan parsed it: parse errors, line-length and the source map applied; an
-  inline `cobol-lint:` directive silences one) and `lu jcl lint` for a job
+  inline `cobol-lint:` directive silences one, a copybook's read as the
+  scan reads a program, EBCDIC included) and `lu jcl lint` for a job
   or PROC file (every rule, the default `[jcl.lint]` config, `jcl-lint:
-  disable` comments applied; a PROC member without a PROC statement keeps
-  its own line numbers). `path` is the file the finding is in, relative to
+  disable` comments applied; a job also gets the `JCL-VALID-000` errors of
+  basic validation, as `lu jcl lint` adds them, and a PROC member, which it
+  does not validate, a `JCL-PARSE-000` error per statement the recovering
+  parser rejected; a PROC member without a PROC statement keeps its own
+  line numbers). `path` is the file the finding is in, relative to
   the checkout (a copybook's when the program brought it in; a path outside
   the checkout as given), `line` / `col` the place in it (`col` NULL for
   JCL and where lint knows none). `language` is the scanned file's. A
@@ -591,8 +595,10 @@ Schema 10, `lucille.scan.findings`, written with the metrics (same savepoint).
   the scan's extract time (CardDemo: 2.3 s to 4.3 s).
 * `unused_code(id, file_id, kind, name, line, reason)` -- `kind`:
   `program` (a COBOL, PL/I or assembler program no `flow_nodes` tree of an
-  entry point other than `program_entry` reaches; not written when the
-  flows could not be stored), `copybook` (a COBOL copybook no resolved
+  entry point other than `program_entry` reaches, nor a `calls`, `executes`
+  or `includes` row from what those trees reach: a tree stops `MAX_DEPTH`
+  levels down, the walk does not; not written when the flows could not be
+  stored), `copybook` (a COBOL copybook no resolved
   `includes` row from another file reaches), `paragraph` and `field` (from
   the measures: every dead paragraph and own unused field), `copybook_field`
   (`field_metrics` with no program naming or reaching it, in a copybook

@@ -43,13 +43,12 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.jcl import api as jcl_api
-from lucille.scan.model import INCLUDES
+from lucille.scan.model import CALLS, EXECUTES, INCLUDES
 
 logger = logging.getLogger(__name__)
 
@@ -105,18 +104,22 @@ LintRow = list[Any]
 
 def _relative(path: str, rel: str, abs_path: str) -> str:
     """*path* (a file a finding is in) as the scan names files: relative to
-    the checkout when it is under it, else as given."""
+    the checkout when it is under it, else as given (with ``/``)."""
+    if path in (rel, abs_path):
+        return rel
+    # Windows paths name folders with "\\": compare and cut with "/".
+    path, rel, abs_path = (p.replace("\\", "/") for p in (path, rel, abs_path))
     if path in (rel, abs_path):
         return rel
     root = abs_path[: len(abs_path) - len(rel)] if abs_path.endswith(rel) else ""
     try:
         if root and os.path.isabs(path):
-            inside = Path(os.path.relpath(path, root)).as_posix()
+            inside = os.path.relpath(path, root).replace("\\", "/")
             if not inside.startswith("../"):
                 return inside
     except ValueError:  # another drive (Windows)
         pass
-    return path.replace("\\", "/")
+    return path
 
 
 def _on_disk(result: Any, rel: str, abs_path: str) -> dict[int, tuple[str, int]]:
@@ -163,10 +166,12 @@ def _reader(abs_path: str, text: str) -> Callable[[str], str | None]:
     def read(path: str) -> str | None:
         if path == abs_path:
             return text
+        # Decoded as the scan decodes a program (a cp037 copybook too), so
+        # its inline suppressions are read.
         try:
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                return handle.read()
-        except OSError:
+            return str(cobol_api.read_program_source(path))
+        except Exception:  # EncodingError, the read failing included
+            logger.debug("cannot read %s for suppressions", path, exc_info=True)
             return None
 
     return read
@@ -205,15 +210,50 @@ def cobol_lint(result: Any, rel: str, abs_path: str, text: str) -> list[LintRow]
     return rows
 
 
-def jcl_lint(job: Any, text: str, rel: str) -> list[LintRow]:
+def jcl_lint(
+    job: Any,
+    text: str,
+    rel: str,
+    skipped: Sequence[Any] = (),
+    *,
+    validate: bool = False,
+) -> list[LintRow]:
     """``lu jcl lint``'s findings for the parsed *job* of *text* (file
-    *rel*), as stored rows; ``[]`` when the lint fails (logged at debug)."""
+    *rel*), as stored rows: one ``JCL-PARSE-000`` error per statement the
+    recovering parser *skipped* that validation did not report, the
+    ``JCL-VALID-000`` errors basic validation finds when *validate* (a job;
+    ``lu jcl lint`` does not validate a PROC member either), then the
+    rules' findings. A step that
+    fails is logged at debug and leaves its rows out."""
+    config = jcl_api.LintConfig()
+    found: list[Any] = []
+    if validate:
+        try:
+            found.extend(jcl_api.invalid_jcl_findings(text, config))
+        except Exception:
+            logger.debug("JCL validation failed for %s", rel, exc_info=True)
     try:
-        found = jcl_api.lint_job(job, jcl_api.LintConfig(), source=text)
+        found.extend(jcl_api.lint_job(job, config, source=text))
     except Exception:
         logger.debug("JCL lint failed for %s", rel, exc_info=True)
-        return []
-    return [
+    # Validation reports a rejected statement itself: one row for it.
+    validated = {
+        f.line_number for f in found if f.error_code == jcl_api.INVALID_JCL_CODE
+    }
+    rows: list[LintRow] = [
+        [
+            jcl_api.PARSE_ERROR_CODE,
+            "error",
+            rel,
+            s.line or None,
+            None,
+            "",
+            f"Not parsed: {s.message}",
+        ]
+        for s in skipped
+        if s.line not in validated
+    ]
+    rows.extend(
         [
             f.error_code or "",
             (f.severity or jcl_api.Severity.ERROR).name.lower(),
@@ -224,7 +264,8 @@ def jcl_lint(job: Any, text: str, rel: str) -> list[LintRow]:
             f.message,
         ]
         for f in found
-    ]
+    )
+    return rows
 
 
 # -- the rows ---------------------------------------------------------------
@@ -261,18 +302,29 @@ def _row(file_id: int, kind: str, name: str, line: Any) -> tuple[Any, ...]:
     return (file_id, kind, name, line, _REASONS[kind])
 
 
+#: The connections a call tree walks (``lucille.scan.call_tree``).
+_WALKED = (CALLS, EXECUTES, INCLUDES)
+
+
 def _unreached_programs(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    # The call trees stop MAX_DEPTH levels down: from what they reached,
+    # the walk goes on over the stored connections to the end.
     marks = ", ".join("?" for _ in _PROGRAM_LANGUAGES)
+    walked = ", ".join("?" for _ in _WALKED)
     found = con.execute(
-        "SELECT f.id, f.name FROM files f"
-        f" WHERE f.kind = 'program' AND f.language IN ({marks})"
-        " AND f.id NOT IN ("
+        "WITH RECURSIVE reached(id) AS ("
         "  SELECT n.file_id FROM flow_nodes n"
         "  JOIN entry_points e ON e.id = n.entry_point_id"
         "  WHERE n.file_id IS NOT NULL AND e.kind != 'program_entry'"
-        "  UNION SELECT file_id FROM entry_points WHERE kind != 'program_entry'"
-        " ) ORDER BY f.path",
-        _PROGRAM_LANGUAGES,
+        "  UNION SELECT file_id FROM entry_points"
+        "  WHERE kind != 'program_entry' AND file_id IS NOT NULL"
+        "  UNION SELECT c.target_file_id FROM connections c"
+        "  JOIN reached r ON c.source_file_id = r.id"
+        f"  WHERE c.type IN ({walked}) AND c.target_file_id IS NOT NULL"
+        ") SELECT f.id, f.name FROM files f"
+        f" WHERE f.kind = 'program' AND f.language IN ({marks})"
+        " AND f.id NOT IN (SELECT id FROM reached) ORDER BY f.path",
+        (*_WALKED, *_PROGRAM_LANGUAGES),
     )
     return [_row(file_id, "program", name, None) for file_id, name in found]
 

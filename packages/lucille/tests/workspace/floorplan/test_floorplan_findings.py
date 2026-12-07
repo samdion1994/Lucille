@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -88,6 +90,7 @@ def test_a_finding_in_a_copybook_names_it(db: Path, repo: Path) -> None:
     own = issues["lint:own-rule"]
     assert own["severity"] == "high"
     assert own["notes"]["f:src/MAINPGM.cbl"] == "copy/CUSTREC.cpy: bad"
+    assert own["locations"] == [{"file": "copy/CUSTREC.cpy", "line": 2}]
 
 
 def test_an_older_scan_falls_back_to_lint(db: Path, repo: Path) -> None:
@@ -101,3 +104,11 @@ def test_an_older_scan_falls_back_to_lint(db: Path, repo: Path) -> None:
     issues = {i["id"]: i for i in build_health(scan, repo, fake)["issues"]}
     assert "lint:own-rule" in issues and "scan:unused" not in issues
     assert "lint:dead-code" not in issues
+
+
+def test_a_failed_metrics_write_falls_back_to_lint(db: Path) -> None:
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("DELETE FROM file_metrics")
+        con.commit()
+    scan = load_scan(db)
+    assert scan.lint is None and scan.unused == []

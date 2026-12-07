@@ -5,14 +5,16 @@ test_floorplan_findings.py``)."""
 from __future__ import annotations
 
 import json
+import ntpath
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from lucille.scan import findings, measures
+from lucille.scan import findings, measures, metrics_cli
 from lucille.scan.api import metrics_main, scan_repository
 
 from .test_scan_metrics import COPYBOOK, JOB, MAINPGM, SUBPGM
@@ -132,6 +134,35 @@ def test_jcl_lint_is_stored_per_job_and_proc(db: Path) -> None:
     assert all(row[3] == "proclib/SCRATCH.prc" for row in proc)
 
 
+def test_jcl_the_system_would_reject_is_stored(repo: Path, tmp_path: Path) -> None:
+    _write(
+        repo,
+        "jcl/BAD.jcl",
+        JOB.replace("JOB1", "BAD") + ("//DD9      DD DSN=PROD.X,DISP=(XYZ)\n"),
+    )
+    _write(repo, "proclib/BROKEN.prc", PROC_MEMBER + "//STEP2    EXEC\n")
+    path = tmp_path / "bad.db"
+    scan_repository(repo, path)
+    bad = [row for row in _lint(path, "BAD") if row[1] == "JCL-VALID-000"]
+    assert bad and all(row[2] == "error" for row in bad)
+    # a PROC member is not validated: its rejected statement is a parse error,
+    # on the member's own line
+    broken = [row for row in _lint(path, "BROKEN") if row[2] == "error"]
+    assert [row[1] for row in broken] == ["JCL-PARSE-000"]
+    assert broken[0][4] == 3
+
+
+def test_a_rejected_statement_is_stored_once() -> None:
+    text = "//J JOB\n//S1 EXEC PGM=IEFBR14\n//S2 EXEC\n"
+    job, skipped = findings.jcl_api.parse_jcl_recovering(text)
+    errors = [
+        row[0]
+        for row in findings.jcl_lint(job, text, "J.jcl", skipped, validate=True)
+        if row[1] == "error"
+    ]
+    assert errors == ["JCL-VALID-000"]
+
+
 def test_an_incremental_scan_keeps_the_same_lint(repo: Path, db: Path) -> None:
     before = _all(db, "SELECT * FROM lint_findings ORDER BY id")
     summary = scan_repository(repo, db, incremental=True)
@@ -168,6 +199,25 @@ def test_a_finding_path_outside_the_checkout_is_kept_as_given() -> None:
     )
     assert findings._relative("src/P.cbl", "src/P.cbl", "/r/src/P.cbl") == "src/P.cbl"
     assert findings._relative("c:\\x\\A.cpy", "P.cbl", "P.cbl") == "c:/x/A.cpy"
+
+
+def test_a_windows_path_under_the_checkout_is_made_relative(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(findings, "os", SimpleNamespace(path=ntpath))
+    got = findings._relative("C:\\r\\copy\\A.cpy", "src\\P.cbl", "C:\\r\\src\\P.cbl")
+    assert got == "copy/A.cpy"
+    assert findings._relative("D:\\o\\A.cpy", "P.cbl", "C:\\r\\P.cbl") == ("D:/o/A.cpy")
+
+
+def test_suppressions_are_read_from_an_ebcdic_copybook(tmp_path: Path) -> None:
+    text = "      *> cobol-lint: disable-next-line=dead-code\n       01 X PIC X.\n"
+    copybook = tmp_path / "A.cpy"
+    copybook.write_bytes(text.encode("cp037"))
+    read = findings._reader("/x/P.cbl", "main")
+    assert read("/x/P.cbl") == "main"
+    assert read(str(copybook)) == text
+    assert read(str(tmp_path / "missing.cpy")) is None
 
 
 # ---------- unused_code ----------
@@ -224,6 +274,31 @@ def test_every_dead_paragraph_is_stored(repo: Path, tmp_path: Path) -> None:
     )[0]
     assert listed[0] == 61
     assert len(json.loads(listed[1])) == measures.NAMES_KEPT
+
+
+def test_a_program_below_the_call_tree_depth_is_used() -> None:
+    con = sqlite3.connect(":memory:")
+    con.executescript(
+        "CREATE TABLE files (id INTEGER, name TEXT, path TEXT, kind TEXT,"
+        " language TEXT);"
+        "CREATE TABLE entry_points (id INTEGER, kind TEXT, file_id INTEGER);"
+        "CREATE TABLE flow_nodes (entry_point_id INTEGER, file_id INTEGER);"
+        "CREATE TABLE connections (source_file_id INTEGER, type TEXT,"
+        " target_file_id INTEGER);"
+    )
+    count = 60
+    con.executemany(
+        "INSERT INTO files VALUES (?, ?, ?, 'program', 'cobol')",
+        [(n, f"P{n}", f"P{n}.cbl") for n in range(count + 1)],
+    )
+    con.execute("INSERT INTO entry_points VALUES (1, 'job', 0)")
+    # the stored tree stopped at 50 levels; the calls go on to P59
+    con.executemany("INSERT INTO flow_nodes VALUES (1, ?)", [(n,) for n in range(51)])
+    con.executemany(
+        "INSERT INTO connections VALUES (?, 'calls', ?)",
+        [(n, n + 1) for n in range(count - 1)],
+    )
+    assert [row[2] for row in findings._unreached_programs(con)] == [f"P{count}"]
 
 
 def test_no_program_row_without_the_flows(db: Path) -> None:
@@ -286,6 +361,23 @@ def test_metrics_list_every_warning_with_fields(
     out = capsys.readouterr().out
     assert "DEAD-011" in out
     assert "more: --fields" not in out
+
+
+def test_metrics_by_lint_on_an_older_database_asks_for_a_scan(
+    db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with closing(sqlite3.connect(db)) as con:
+        con.executescript(
+            "CREATE TABLE old AS SELECT * FROM program_overview;"
+            "ALTER TABLE old DROP COLUMN lint_issues;"
+            "DROP VIEW program_overview;"
+            "ALTER TABLE old RENAME TO program_overview;"
+        )
+    assert metrics_main(["--db", str(db), "--by", "lint"]) == 2
+    assert "--by lint needs a newer scan" in capsys.readouterr().err
+    assert metrics_main(["--db", str(db), "--by", "risk"]) == 0
+    with closing(sqlite3.connect(db)) as con:
+        assert metrics_cli._missing_rank(con, "risk") is None
 
 
 def test_metrics_read_a_database_without_the_findings(
