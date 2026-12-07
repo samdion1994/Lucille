@@ -751,4 +751,6 @@ ending without RETURN is a problem (`test_cics_wire_task.py`); a linked
 RETURN sends no more than EIBCALEN (`test_cics_wire_splicer.py`).
 Round 2 and 3: XPREFIX (upper-cased) and a redefined TSMODEL (`test_cics_recovery.py`); a
 rollback puts a queue's read position back, an inner RETURN does not answer
-for the program that LINKed (`test_cics_wire_task.py`).
+for the program that LINKed (`test_cics_wire_task.py`). Round 4: an XPREFIX
+character `upper` would double stays (`test_cics_recovery.py`); a backout
+ends the browses of a file it puts back (`test_cics_wire_task.py`).

@@ -647,7 +647,15 @@ class CicsSession:
         """Put back every recoverable resource the unit of work changed, as
         CICS does when a task abends or rolls back; what was put back."""
         positions = dict(self.unit_of_work.ts_pos)
+        datasets = set(self.unit_of_work.files)
         restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+        # Putting a data set back ends its browses in the store; end them
+        # here too, so ENDBR answers INVREQ as for any browse not begun.
+        self._browsing = {
+            cics_file
+            for cics_file in self._browsing
+            if self.file_to_dsname.get(cics_file, cics_file) not in datasets
+        }
         for name, pos in positions.items():
             # The read position goes back with the queue; a queue put back to
             # before it existed is read from its start, as after DELETEQ TS.

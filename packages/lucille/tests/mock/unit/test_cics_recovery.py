@@ -134,3 +134,11 @@ def test_a_lower_case_xprefix_matches_as_prefix_does() -> None:
         ).resources
     )
     assert found.ts_queue("ABC1")
+
+
+def test_an_xprefix_character_upper_case_would_double_is_kept() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd("DEFINE TSMODEL(M) GROUP(G) XPREFIX(59) RECOVERY(YES)\n").resources
+    )
+    assert not found.ts_queue("SS1")

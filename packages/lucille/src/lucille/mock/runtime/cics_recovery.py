@@ -89,10 +89,19 @@ def _model_prefix(attributes: dict[str, str], name: str) -> str | None:
     hexed = attributes.get("XPREFIX")
     if hexed and not attributes.get("PREFIX"):
         try:
-            return _significant(bytes.fromhex(hexed).decode("cp037").upper())
+            return _significant(_ascii_upper(bytes.fromhex(hexed).decode("cp037")))
         except ValueError:
             return None
     return _significant(attributes.get("PREFIX") or name)
+
+
+def _ascii_upper(text: str) -> str:
+    """`text` with a-z upper-cased and every other character kept as it
+    is (`str.upper` would turn one character into two, as ß into SS)."""
+    return text.translate(_ASCII_UPPER)
+
+
+_ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
 def _significant(prefix: str) -> str:

@@ -747,3 +747,14 @@ def test_an_inner_return_does_not_answer_for_the_program_that_linked():
     assert caller.get("COMMAREA") == b"HELLO"
     assert "SUB, which it LINKed to" in caller.journal.problems[-1]
     assert "ended without EXEC CICS RETURN" in caller.journal.problems[-1]
+
+
+# -- CodeRabbit round 4 on PR 125 ---------------------------------------------
+
+
+def test_a_backout_ends_the_browses_of_the_file_it_puts_back(recoverable: Wire):
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("STARTBR", FILE="USERS", HANDLED="1") == 0
+    _write_carol(recoverable)
+    recoverable.session.backout()
+    assert recoverable.command("ENDBR", FILE="USERS", HANDLED="1") == 16
