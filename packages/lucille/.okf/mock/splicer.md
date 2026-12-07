@@ -2064,3 +2064,16 @@ caller's storage under CICS (`CONTINUE` when the program declares none);
 (`engine.build._cics_session`). The session's side is `runtime/cics_wire.py`
 (see `runtime.md`). An explicit `MOCK CICS` still wins over the synthesized
 directive (`refusal._gates.matching_directives`).
+
+## DL/I session wire (`splicer/dli_wire.py`, 2026-12-07)
+
+For `lu mock screens` on an IMS scenario, `engine.real_cics` adds a
+`real_cics` CALL directive for every reachable `CALL 'CBLTDLI'`,
+`'CEETDLI'`, `'CEE3ABD'` and `'ILBOABN0'` (`SESSION_CALLS`), and
+`injector._real_cics_lines` routes those CALL sites to `_real_dli_lines`,
+which calls `real_dli_site_lines(interface, arguments, line, numeric=)`:
+each data argument is PUT (`A1`..), a numeric item is PUTN, a literal is
+sent as text in the command; the `DLI` command names each argument's data
+name (`A{i}@=`); after `UT-CICS-EXEC`, response 99 is `STOP RUN`; every
+BY REFERENCE argument after the first is read back with GET. The session
+side is `runtime/ims_wire.ImsTask`.

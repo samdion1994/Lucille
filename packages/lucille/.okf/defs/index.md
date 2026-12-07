@@ -86,6 +86,8 @@ PSB (`analysis/ims_psb_check.py`); see
 | `ims_psb.py` | `parse_psb`, `PsbDefinitions`, `ProgramSpecificationBlock`, `ProgramCommunicationBlock`, `SensitiveSegment`, `SensitiveField`, `VirtualField` |
 | `ims_acb.py` | `parse_acb`, `AcbDefinitions`, `AcbStatement` |
 | `ims_link.py` | `link_ims`, `ImsLinks`, `ImsFinding` |
+| `ims_gen.py` | `parse_ims_transactions`, `ImsTransactionDefinition` (IMS system definition APPLCTN / TRANSACT) |
+| `mfs.py` | `parse_mfs`, `MfsDefinitions`, `MfsFormat`, `MfsDeviceField`, `MfsMessage`, `MfsSegment`, `MfsMessageField` |
 
 ## Detection
 
@@ -218,6 +220,23 @@ is no `INITIAL=`. `kind` is `input` (unprotected: an ATTRB given without
 ASKIP or PROT, since DFHMDF assumes UNPROT once any ATTRB is coded, #71),
 `output` (named, protected: no ATTRB means ASKIP) or `constant`. A map's `title` is its top-left non-blank constant.
 Statements out of place (a DFHMDF before any DFHMDI, ...) are warnings.
+
+## MFS
+
+`parse_mfs(source) -> MfsDefinitions(formats, messages, warnings)`. `FMT`
+opens a format; its first `DEV` (`PFK=(field,'lit',...)`, `SYSMSG=`), first
+`DPAGE` and its `DFLD`s (`POS=(row,col)`, `LTH=`, `ATTR=`, a literal) become
+`MfsFormat` / `MfsDeviceField`. `MSG TYPE=INPUT|OUTPUT,SOR=(fmt,...),NXT=`
+opens a message; its first `LPAGE`, `SEG`s and `MFLD`s (source dfld, literal,
+`(dfld,'default')`, system literals such as `DATE2`, `LTH=`, `JUST=R`,
+`FILL=`, `ATTR=YES` for two attribute bytes) become `MfsMessage` /
+`MfsSegment` / `MfsMessageField`. `FMTEND` / `MSGEND` close them. Later
+DPAGEs and LPAGEs, `TABLE`, `IF` and other statements are warnings. Detected
+after BMS by a `FMT` or `MSG TYPE=` statement; `lu defs --kind mfs`.
+
+`parse_ims_transactions(source)` (`ims_gen.py`) reads an IMS system
+definition's `APPLCTN PSB=` (or `GPSB=`) and the `TRANSACT CODE=` macros
+after it, with `SPA=(size,...)`: what `lu mock screens` schedules.
 
 ## DDL
 

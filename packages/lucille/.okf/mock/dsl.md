@@ -2168,3 +2168,15 @@ name) and `EXPECT` lines: `MAP <map>`, `FIELD <field> [NOT] TO BE|CONTAIN
 Every error is a `ScreenScriptError` naming the line; a file needs a START
 and at least one TURN. There is no `.cut` grammar for a session task: the
 `real_cics` flag on `MockTestCase` / `MockDirective` is set by the engine only.
+
+## IMS lines of the `.screens` file (2026-12-07)
+
+A `.screens` file is IMS (`ScreenScript.is_ims`) when it has MFS, PSB, DBD,
+DATABASE or START FORMAT lines. Setup: `MFS`/`PSB`/`DBD` paths,
+`DATABASE <dbd> FROM "<path>"` (`databases`: (dbd, path, line)),
+`TRANSACTION <code> RUNS <program> [SPA <size>]` (`spa`), `START FORMAT
+<mod>` (`start_format`, exclusive with START <transaction>); RESOURCES is
+the IMS system definition there. `TYPE "<text>"` with no INTO sets
+`turn.text` (IMS only); `EXPECT FORMAT` is MAP. MAPS, FILE and TESTDATA are
+refused in an IMS scenario. `engine/ims_chain.py` runs it
+(`prepare_ims_session`, `run_ims_screens`).

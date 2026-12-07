@@ -581,6 +581,18 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
   runtime-support scaffolding that mock bodies (like INVUPDT's `READ` tally
   and `SQLCODE` sets) depend on.
 
+## IMS screens (`examples/mock/ims-screens/`, 2026-12-07)
+
+Three IMS MPPs (ACCTINQ, ACCTDEP, ACCTUPD), MFS, PSBs, a DBD, a stage 1
+`ACCTGEN.gen` and `accounts.screens` / `update.screens` (15 turns).
+`tests/mock/integration/test_ims_screens_example.py` runs both compiled and a
+wrong EXPECT. Unit tests with no compiler: `test_ims_session.py` (a stand-in
+program over `ImsTask`: MID input, MOD output, switch, SPA, backout, PA1),
+`test_dli_store.py` (DL/I calls and SSAs), `test_ims_chain.py`
+(`prepare_ims_session` problems on a copy of the example),
+`test_ims_screen_script.py`, `test_dli_wire_splicer.py`; in defs,
+`tests/defs/unit/test_mfs.py` and `test_ims_gen.py`.
+
 ## Screens (`examples/mock/screens/`)
 
 Two CICS programs (BANKSGN, BANKMENU), one mapset and `signon.screens`, the

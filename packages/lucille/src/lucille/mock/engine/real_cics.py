@@ -5,6 +5,11 @@ for every EXEC CICS statement it reaches that no explicit `MOCK CICS`
 answers. The refusal gate then sees the statement as answered, and the
 splicer replaces it by the lines of `splicer.cics_wire`, which send the
 command through the runtime broker to the session.
+
+A DL/I call (``CALL 'CBLTDLI'`` or ``'CEETDLI'``) and an abend call
+(``CEE3ABD``, ``ILBOABN0``) get a session directive too: an IMS program run
+by `lu mock screens` sends them over the same wire (`splicer.dli_wire`) to
+an IMS session.
 """
 
 from __future__ import annotations
@@ -14,6 +19,9 @@ from typing import Any
 from lucille.mock.analysis.refusal._gates import _exec_match_form, matching_directives
 from lucille.mock.engine.real_sql import reachable_sites
 from lucille.mock.model import MockCategory, MockDirective, MockTestSuite
+
+#: The CALLs a session answers: the DL/I interfaces and the abend services.
+SESSION_CALLS = frozenset({"CBLTDLI", "CEETDLI", "CEE3ABD", "ILBOABN0"})
 
 
 def expand_real_cics(suite: MockTestSuite, ast: Any, surface: Any, out: Any) -> None:
@@ -36,6 +44,18 @@ def expand_real_cics(suite: MockTestSuite, ast: Any, surface: Any, out: Any) -> 
             seen.add(form)
             own.append(
                 MockDirective(category=MockCategory.CICS, key=text, real_cics=True)
+            )
+        for site in reachable_sites(ast, surface, case, hooks, MockCategory.CALL):
+            name = site.keys[0].upper() if site.keys else ""
+            if name not in SESSION_CALLS or name in seen:
+                continue
+            if matching_directives(case.mocks, site):
+                continue
+            seen.add(name)
+            own.append(
+                MockDirective(
+                    category=MockCategory.CALL, key=site.keys[0], real_cics=True
+                )
             )
         case.mocks = [*case.mocks, *own]
         out.uses_broker = True

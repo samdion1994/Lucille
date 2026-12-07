@@ -153,6 +153,13 @@ so), so a run CICS would have backed out never replaces a snapshot.
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 
+An IMS scenario (2026-12-07: MFS, PSB or DBD lines) runs through
+`engine/ims_chain.py` instead: `prepare_ims_session` and `run_ims_screens`
+over `runtime/ims_session.py`, `ims_wire.py` and `dli_store.py`, with the
+CALL 'CBLTDLI' sites that `engine/real_cics.py` (`SESSION_CALLS`) marks
+spliced by `splicer/dli_wire.py`; `screen_chain.ims_entry_using` gives the
+PCB names and `_only_entry` skips a paragraph holding only ENTRY.
+
 `lu mock screens` (2026-12-05) runs compiled CICS programs as the tasks of one
 `CicsSession`, turn by turn: `dsl/screen_script.py` (the `.screens` file,
 [dsl.md](dsl.md)), `engine/screen_chain.py` and `engine/real_cics.py` (build

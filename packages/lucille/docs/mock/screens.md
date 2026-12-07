@@ -2,7 +2,7 @@
 
 `lu mock screens` runs one user session at a CICS terminal against the real programs: what the user types, the key they press, and what the screen must show next. The programs are compiled and run as they are. Lucille answers their `EXEC CICS` commands from a session that keeps the screen, the COMMAREA and the files from one turn to the next, across `XCTL` and `RETURN TRANSID`. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)).
 
-A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
+A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together. IMS transactions behind MFS screens run the same way: see [IMS transactions and MFS screens](#ims-transactions-and-mfs-screens).
 
 A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs eight scenarios over AWS CardDemo (73 turns, 115 checks, all 17 of its online programs, about 30 seconds).
 
@@ -174,3 +174,59 @@ On CardDemo the folder answers seven of the eight CICS files (accounts, cards an
 `--save-data DIR` writes a copy of the `TESTDATA` folder to `DIR` after the run, with each file the scenario was served as the scenario left it: every record in key order, with what `WRITE`, `REWRITE` and `DELETE` did, and its record count updated in `testdata.json`. The other files are copied as they are, so a batch test, or the next scenario, reads `DIR` as it read the folder. The report adds a line per file (`saved AWS.M2.CARDDEMO.CUSTDATA.PS: 100 records`). Only the files `lu testdata` writes are copied: the ones `testdata.json` names, and `README.md`. It refuses the `TESTDATA` folder itself (the next run would start from this one's data), a folder holding a link or any file the save would not write, and a folder that holds files but is no earlier save (it has neither `testdata.json` nor the `.lu-saving` mark a cut-short save leaves), and it needs a `TESTDATA` line. `testdata.json` is taken out first and written last, so a save cut short leaves a folder no scenario reads; save again to finish it (it also takes out the `.lu-save-` files a cut-short save leaves). A file name in `testdata.json` with a folder part, or one the save keeps for itself (`testdata.json`, names starting `.lu-sav`), is a problem of the `TESTDATA` line. Nothing is saved when the scenario failed (a line in the report says so), so a run with an abend CICS would have backed out never replaces a folder a later run starts from. Two clusters loaded from one file are kept apart; if the scenario leaves them different, the save refuses, since one file cannot hold both. If the folder cannot be written, the scenario's report still comes out, with the error as a problem. A file a `FILE` line names is not written back.
 
 The scenario does not run, and says why, when the folder has no `testdata.json`, was written for z/OS (EBCDIC, the default of `lu testdata`), is used with `--signs mainframe` (its signed fields are GnuCOBOL's), holds a file with no key for a CICS file, or answers no CICS file at all. A file with no CSD entry can still be named on a `FILE` line with `FIXED`, pointing into the folder.
+
+## IMS transactions and MFS screens
+
+The same command runs an IMS terminal session: message processing programs behind MFS screens, with their DL/I databases. A `.screens` file is an IMS scenario when it names MFS, PSB or DBD folders.
+
+```bash
+cd examples/mock/ims-screens
+lu mock screens accounts.screens --show-screens
+lu mock screens update.screens
+```
+
+```text
+SCREENS "Look up an account and post a deposit"
+  PASS  TURN "Alice's account and her last transactions" (ACCTINQ: ACCTINQ)
+          ok    line 13: programs ACCTINQ
+          ok    line 14: format ACCTOUT
+          ok    line 15: field NAME to be 'ALICE MARTIN'
+          ok    line 16: field BALANCE to be '1,250.00'
+...
+7 turns, 7 passed, 0 failed
+```
+
+The setup lines of an IMS scenario:
+
+```text
+SCREENS "Look up an account and post a deposit"
+PROGRAMS "src"
+MFS "mfs"                               *> FMT / MSG source, *.mfs
+PSB "psb"                               *> PSBGEN source, *.psb
+DBD "dbd"                               *> DBDGEN source, *.dbd
+RESOURCES "ims/ACCTGEN.gen"             *> IMS system definition: APPLCTN and TRANSACT
+DATABASE ACCTDB FROM "data/acctdb.txt"  *> the database's segments when the session starts
+START FORMAT ACCTOUT                    *> the MOD on screen before the first turn
+```
+
+| Line | What it says |
+|---|---|
+| `MFS`, `PSB`, `DBD` | Folders or files of MFS, PSBGEN and DBDGEN source. |
+| `RESOURCES` | An IMS system definition. Each `TRANSACT CODE=` runs the program its `APPLCTN PSB=` names; `SPA=(size,...)` makes it conversational. |
+| `TRANSACTION <code> RUNS <program> [SPA <size>]` | The same thing, one transaction per line. |
+| `DATABASE <dbd> FROM "<file>"` | One line per segment, in hierarchical order: the segment name in 8 bytes, then its data as the program reads it. |
+| `START FORMAT <mod>` | The screen starts formatted by this MOD, so the first turn types into its fields. |
+| `START <transaction>` | The screen starts clear and the first turn's message begins with the transaction code. |
+
+A turn types into the fields of the format on the screen (`TYPE "100001" INTO ACCTNO`) and presses a key. The input message is built from the MOD's MID: each `MFLD` gets what was typed into its `DFLD`, its literal, the PF key's literal (`PFK=`), or its default. A field the user did not type counts only when it is modified (`ATTR=MOD`, or an attribute byte the program sent with the modified bit on). On a clear screen, or an unformatted one, `TYPE "<text>"` with no `INTO` types the whole message, transaction code first. `EXPECT FORMAT <mod>` (or `EXPECT MAP`) checks the MOD that painted the screen; `EXPECT FIELD` reads a `DFLD`.
+
+**What is emulated.** The program's `CALL 'CBLTDLI'` (or `CEETDLI`) is answered by the session:
+
+- The I/O PCB: `GU` and `GN` read the input message segment by segment (`QC` when no message is left, `QD` at the end of the message), `ISRT` sends an output segment (the first `ISRT` of a conversational transaction is the SPA), `PURG` ends one output message, `CHNG` on a modifiable alternate PCB and `ISRT` there switch the message to another transaction, which runs next in the same turn. `ROLB` backs out, `ROLL` abends with U0778.
+- The PCB masks as IMS fills them: status code, LTERM name, date and time on the I/O PCB; level, segment name and key feedback on a database PCB.
+- A DL/I database built from the DBD: `GU`, `GN`, `GNP`, the hold forms, `ISRT`, `REPL` and `DLET`, with segment search arguments (qualified, with `AND` and `OR`, command codes `F` and `L`). Its sensitive segments and `PROCOPT` come from the PSB.
+- Conversations: the SPA is kept between turns, a blank transaction code in it ends the conversation, a different one passes it to that transaction.
+- Sync points: every `GU` on the I/O PCB, and the program's end, commit the database changes and the output. An abend backs both out, as IMS does: a `CALL 'CEE3ABD'` (or `ILBOABN0`) with code 1001 is abend U1001, and the screen shows `DFS555I TRAN ... ABEND ...` in the format's system message field. `EXPECT ABEND U1001` checks it; any other abend fails the turn.
+- The first output message of a turn paints the screen through its MOD; `PA1` shows the next one that is waiting. `CLEAR` blanks the screen and sends nothing.
+
+What is not emulated fails the scenario with the line of the call, as for CICS: other DL/I calls (`CHKP`, `XRST`, `INIT`, `LOG`, ...), command code `D` and other path calls, more than the first `DPAGE` and `LPAGE` of a format, and MFS `TABLE` and `IF` statements (a warning names the line). The LTERM is `LTERM01`, and the I/O PCB's date and time are 2026-01-15 10:30.

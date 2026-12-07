@@ -432,10 +432,13 @@ class _SiteDispatch:
 
     def _real_cics_lines(self) -> list[str]:
         """Run the site's EXEC CICS command against the session the case
-        is a task of (`splicer.cics_wire`)."""
+        is a task of (`splicer.cics_wire`), or its DL/I CALL against an IMS
+        session (`splicer.dli_wire`)."""
         from lucille.mock.splicer.cics_wire import real_cics_site_lines
 
         layout = self.layout
+        if self.site.category is MockCategory.CALL:
+            return self._real_dli_lines()
         return _in_branch(
             real_cics_site_lines(
                 self.statement_text,
@@ -443,6 +446,32 @@ class _SiteDispatch:
                 numeric=layout.numeric if layout else (),
                 known=layout.subtrees if layout else (),
                 eib_names=self.eib_resp_names,
+            )
+        )
+
+    def _real_dli_lines(self) -> list[str]:
+        """A CBLTDLI/CEETDLI (or CEE3ABD/ILBOABN0) CALL sent to the IMS
+        session the case runs in (`splicer.dli_wire`)."""
+        from lucille.mock.splicer.dli_wire import DliArgument, real_dli_site_lines
+
+        using = list(getattr(self.site.statement, "using_parameters", None) or [])
+        names = [str(getattr(p, "name", p) or "") for p in using]
+        literals = _call_using_literals(self.statement_text, names)
+        arguments = [
+            DliArgument(
+                literal if literal is not None else name,
+                literal=literal is not None,
+                mode=str(getattr(p, "passing_mode", "REFERENCE") or "REFERENCE"),
+            )
+            for p, name, literal in zip(using, names, literals, strict=True)
+        ]
+        layout = self.layout
+        return _in_branch(
+            real_dli_site_lines(
+                self.site.keys[0] if self.site.keys else "CBLTDLI",
+                arguments,
+                self.site.line,
+                numeric=layout.numeric if layout else (),
             )
         )
 

@@ -104,9 +104,15 @@ def _cmd_screens(args: argparse.Namespace) -> int:
 
     # What the file names is checked before any compiler is looked for.
     data: list[str] = []
-    session, problems = prepare_session(
-        script, base, mainframe_signs=args.signs == "mainframe", data=data
-    )
+    session: Any  # a CicsSession, or an ImsSession for an IMS scenario
+    if script.is_ims:
+        from lucille.mock.engine.ims_chain import prepare_ims_session
+
+        session, problems = prepare_ims_session(script, base)
+    else:
+        session, problems = prepare_session(
+            script, base, mainframe_signs=args.signs == "mainframe", data=data
+        )
     if args.save_data and script.testdata is None:
         problems.append(
             "--save-data writes a TESTDATA folder: the file has no TESTDATA line"
@@ -132,9 +138,14 @@ def _cmd_screens(args: argparse.Namespace) -> int:
             args.copybook_path,
             mainframe_signs=args.signs == "mainframe",
         )
-        result = run_screens(
-            script, base, builder, timeout=args.timeout, session=session, data=data
-        )
+        if script.is_ims:
+            from lucille.mock.engine.ims_chain import run_ims_screens
+
+            result = run_ims_screens(script, builder, session, timeout=args.timeout)
+        else:
+            result = run_screens(
+                script, base, builder, timeout=args.timeout, session=session, data=data
+            )
     if args.save_data:
         _save_data(args, script, base, session, result)
     return _emit(args, result.to_dict())
@@ -177,8 +188,8 @@ def register_screens(
     p = subparsers.add_parser(
         "screens",
         help=(
-            "Run a .screens scenario: a user session at a CICS terminal, turn "
-            "by turn, against the real compiled programs"
+            "Run a .screens scenario: a user session at a CICS or IMS terminal, "
+            "turn by turn, against the real compiled programs"
         ),
         description=(
             "Runs one user session at a CICS terminal. The .screens file names "
@@ -193,7 +204,13 @@ def register_screens(
             "the next transaction or an abend. The real programs are compiled "
             "and run; EXEC CICS commands are answered by a CICS session that "
             "keeps the screen, the COMMAREA and the files from one turn to the "
-            "next, across XCTL and RETURN TRANSID."
+            "next, across XCTL and RETURN TRANSID. With MFS, PSB and DBD lines "
+            "the session is an IMS terminal instead: transactions come from "
+            "TRANSACTION lines or an IMS system definition (APPLCTN/TRANSACT), "
+            "DATABASE <dbd> FROM <file> loads the DL/I databases, the screen "
+            "follows the MFS MID and MOD, and CALL 'CBLTDLI' is answered by "
+            "an IMS session that keeps the databases, the conversation's SPA "
+            "and the message queue, and backs out an abended transaction."
         ),
     )
     p.add_argument("file", help="The .screens scenario file")

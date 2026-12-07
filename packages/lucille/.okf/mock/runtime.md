@@ -1220,3 +1220,54 @@ what the screen holds only when the same mapset and map are on it
 there, whichever key (`NAME` or `NAMEO`) it uses (`_owner` gives `NAMEO` to
 NAME when the map has a field NAME). A map found without its mapset is on the
 screen under the mapset it was found in, and CLEAR forgets the screen.
+
+## IMS session tasks (`runtime/wire_task.py`, `ims_wire.py`, `ims_session.py`, `dli_store.py`, 2026-12-07)
+
+`wire_task.WireTask(program, journal)` is the wire both session tasks share
+(split out of `cics_wire.py`, which re-exports `CicsJournal`, `GET_CHUNK`,
+`MAX_OPERAND`, `TASK_KEY`): `handle` reads PUT/PUTN/GET/command requests,
+and the hooks `_start`, `_execute`, `_finish`, `_taken` are what a
+subclass answers. `CicsTask` keeps its own `ended()` and COMMAREA check.
+
+`ims_wire.ImsTask(run, program, journal, using=)` answers one compiled IMS
+program scheduled by `ImsSession`. The splicer (`splicer/dli_wire.py`)
+sends `DLI|LINE=|IFACE=|ARGS=|A1..An` (an argument with `A{i}@=<dataname>`
+went by PUT; a literal travels as text, a numeric item by PUTN) and GETs
+args 2..n back. `using` is the program's `ENTRY 'DLITCBL' USING` (else
+PROCEDURE DIVISION USING) names (`engine.screen_chain.ims_entry_using`):
+the first is the I/O PCB, the rest follow the PSB's PCBs in order (TP PCB
+-> `AltPcb`, DB PCB -> `dli_store.DliPcb`); a PCB argument is found by its
+data name. Answer 99 (`ENDED`) stops the program (abend, ROLL). `CEE3ABD`
+/ `ILBOABN0` abend the run with `U<code>`. LINKAGE items fold into
+WORKING-STORAGE, so a PCB mask has storage and the session writes the
+mask back into it: DB PCB dbd/level/status/procopt/segname/keyfb length/
+nsenseg/keyfb; I/O PCB LTERM, status, packed date `0CYYDDDF` and time,
+sequence, MID name; ALT PCB destination and status. The I/O area is
+written at the front of the original area (the rest is left alone).
+
+`ims_session.ImsSession` holds the transactions (`load_stage1` via
+`lucille.defs.api.parse_ims_transactions`, or TRANSACTION lines), MFS
+formats/messages, PSBs, DBDs, `DliDatabase`s, the screen, the queue, the
+conversation `(code, spa)` and the terminal queue. `run_turn` builds the
+input message from the screen's MID (`_formatted_input`: MFLD literal, PFK
+literal, `(dfld,'default')`, system literals, JUST=R fill; a field counts
+when typed, `ATTR=MOD`, or its dynamic attribute bytes set MDT 0x01; 0x0C
+is dark), then schedules (`_schedule`, at most `MAX_SCHEDULES` = 50) the
+program of each queued message. `ImsRun` is one scheduling: `next_message`
+is a sync point (commit DB snapshots and outputs, pending (PURGed) messages
+before the ones still building), `backout` restores. An abend backs out,
+takes the message if never read (else the loop re-runs it), ends the
+conversation and shows `DFS555I` in the format's SYSMSG field; S806 not
+loaded, U4038 runtime error, U0778 ROLL. The SPA is LL(2), 4 reserved, the
+trancode (8), data; a new one is binary zeros; the first ISRT of a
+conversational cycle is the SPA; a blank trancode ends the conversation, a
+different one is a deferred switch. `_deliver` shows the first committed
+output of the turn (before any abend message); PA1 shows the next one.
+
+`dli_store.DliDatabase.from_dbd` keeps segment types (parent, length,
+fields with offset/length/type, sequence field); `load_segments` reads
+`<segname 8><data>` lines in preorder. `DliPcb.call` answers GU/GN/GNP/GH*,
+ISRT (by SSA path or position; II, AM, AJ), REPL/DLET (need a hold: DJ, DA)
+with `parse_ssa` (8-char name, `*codes`, `(field op value)` with `*`/`&`/`#`
+AND and `+`/`|` OR). Command codes F and L are honoured; D and others give an
+AJ with a "not emulated" problem. P/Z/F/H fields compare numerically.

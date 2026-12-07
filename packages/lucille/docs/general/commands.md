@@ -114,7 +114,7 @@ rebuild.
 
 ## `lu defs`
 
-Reads CICS CSD and BMS, DB2 DDL and IMS DBD/PSB/ACBGEN definition files and prints them as JSON.
+Reads CICS CSD and BMS, DB2 DDL, IMS DBD/PSB/ACBGEN and MFS (FMT and MSG source, `--kind mfs`) definition files and prints them as JSON.
 With `--link`, it reads several IMS members (DBDs, PSBs, ACBGEN control
 statements) and cross-checks them instead: every PCB's DBD, each SENSEG and
 SENFLD against the DBD, `KEYLEN=`, `PROCSEQ=` indexes, logical and index DBD
