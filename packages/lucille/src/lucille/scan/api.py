@@ -42,6 +42,7 @@ from lucille.scan.testdata.build import generate as generate_testdata_table
 from lucille.scan.testdata.build import link as link_testdata
 from lucille.scan.testdata.match import PRODUCT_ROWS as TESTDATA_PRODUCT_ROWS
 from lucille.scan.testdata.match import match_keys as match_testdata_keys
+from lucille.scan.testdata.plan import AlternatePath as TestdataAlternatePath
 from lucille.scan.testdata.plan import Column as TestdataColumn
 from lucille.scan.testdata.plan import Layout as TestdataLayout
 from lucille.scan.testdata.plan import Link as TestdataLink
@@ -65,6 +66,7 @@ __all__ = [
     "ScanGraph",
     "ScanSummary",
     "ScannedFile",
+    "TestdataAlternatePath",
     "TestdataColumn",
     "TestdataLayout",
     "TestdataLink",
