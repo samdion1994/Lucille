@@ -41,7 +41,7 @@ class Recoverable:
         `type`, `name` and `attributes`)."""
         for res in resources:
             kind = str(getattr(res, "type", "") or "").upper()
-            name = str(getattr(res, "name", "") or "").upper()
+            name = ascii_upper(str(getattr(res, "name", "") or ""))
             attributes = {
                 str(key).upper(): str(value or "").upper()
                 for key, value in (getattr(res, "attributes", {}) or {}).items()
@@ -89,13 +89,13 @@ def _model_prefix(attributes: dict[str, str], name: str) -> str | None:
     hexed = attributes.get("XPREFIX")
     if hexed and not attributes.get("PREFIX"):
         try:
-            return _significant(_ascii_upper(bytes.fromhex(hexed).decode("cp037")))
+            return _significant(ascii_upper(bytes.fromhex(hexed).decode("cp037")))
         except ValueError:
             return None
     return _significant(attributes.get("PREFIX") or name)
 
 
-def _ascii_upper(text: str) -> str:
+def ascii_upper(text: str) -> str:
     """`text` with a-z upper-cased and every other character kept as it
     is (`str.upper` would turn one character into two, as ß into SS)."""
     return text.translate(_ASCII_UPPER)
@@ -150,6 +150,22 @@ class UnitOfWork:
         if name not in self.td:
             held = queues.get(name)
             self.td[name] = _ABSENT if held is None else deque(held)
+
+    def held(self) -> tuple[set[str], set[str], set[str]]:
+        """What the unit of work holds copies of now (see `forget_since`)."""
+        return set(self.files), set(self.ts), set(self.td)
+
+    def forget_since(self, held: tuple[set[str], set[str], set[str]]) -> None:
+        """Drop the copies taken since `held`: the change they were taken
+        for was refused, so the unit of work changed nothing there."""
+        files, ts, td = held
+        for name in set(self.files) - files:
+            del self.files[name]
+        for name in set(self.ts) - ts:
+            del self.ts[name]
+            self.ts_pos.pop(name, None)
+        for name in set(self.td) - td:
+            del self.td[name]
 
     def commit(self) -> None:
         self.files.clear()

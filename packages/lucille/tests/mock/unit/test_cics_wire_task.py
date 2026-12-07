@@ -758,3 +758,44 @@ def test_a_backout_ends_the_browses_of_the_file_it_puts_back(recoverable: Wire):
     _write_carol(recoverable)
     recoverable.session.backout()
     assert recoverable.command("ENDBR", FILE="USERS", HANDLED="1") == 16
+
+
+# -- CodeRabbit round 5 on PR 125 ---------------------------------------------
+
+
+def test_a_queue_named_with_a_character_upper_case_would_double_backs_out(
+    recoverable: Wire,
+):
+    recoverable.session.load_csd(
+        "DEFINE TSMODEL(SZ) GROUP(BANK) XPREFIX(59) RECOVERY(YES)\n"
+    )
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="ß1", HANDLED="1") == 0
+    recoverable.session.backout()
+    assert recoverable.session.tsq == {}
+
+
+def test_a_refused_write_keeps_no_copy_and_leaves_the_browse(recoverable: Wire):
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("STARTBR", FILE="USERS", HANDLED="1") == 0
+    recoverable.put("RIDFLD", b"ALICE   ")
+    recoverable.put("FROM", b"ALICE   again".ljust(36))
+    assert recoverable.command("WRITE", FILE="USERS", HANDLED="1") == 14
+    recoverable.session.backout()
+    assert recoverable.command("ENDBR", FILE="USERS", HANDLED="1") == 0
+
+
+def test_a_linked_program_runs_in_its_callers_task():
+    seen: dict[str, int] = {}
+
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        seen["callee"] = wire.number("EIBTASKN")
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(callee)
+    caller.send("TASK")
+    seen["caller"] = caller.number("EIBTASKN")
+    assert caller.command("ASKTIME") == 0
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert seen["callee"] == seen["caller"]

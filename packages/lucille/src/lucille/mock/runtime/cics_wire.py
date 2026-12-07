@@ -25,6 +25,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
+from lucille.mock.runtime.cics_recovery import ascii_upper
 from lucille.mock.runtime.cics_session import (
     RESP_FILENOTFOUND,
     RESP_INVREQ,
@@ -136,9 +137,9 @@ class _Command:
         `options` the command has."""
         for option in options:
             if option in self.data:
-                return _text(self.data[option]).strip().upper()
+                return ascii_upper(_text(self.data[option]).strip())
             if option in self.text:
-                return self.text[option].strip().upper()
+                return ascii_upper(self.text[option].strip())
         return ""
 
     def number(self, option: str) -> int | None:
@@ -348,11 +349,14 @@ class CicsTask:
             "EIBTRMID": (b"T001", True),
             "COMMAREA": (commarea, False),
         }
+        if not session.link_depth:
+            session.task_number = len(self.journal.commands) + 1
         self._numbers = {
             "EIBCALEN": len(commarea),
             "EIBDATE": (moment.year - 1900) * 1000 + moment.timetuple().tm_yday,
             "EIBTIME": moment.hour * 10000 + moment.minute * 100 + moment.second,
-            "EIBTASKN": len(self.journal.commands) + 1,
+            # A LINKed program runs in its caller's task.
+            "EIBTASKN": session.task_number,
             # A linked program sends the COMMAREA it holds when it RETURNs:
             # its caller's storage under CICS.
             "LINKED": 1 if session.link_depth else 0,

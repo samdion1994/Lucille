@@ -33,7 +33,7 @@ from lucille.mock.runtime.broker import (
     RecordedEvent,
     RecordingBrokerHandler,
 )
-from lucille.mock.runtime.cics_recovery import Recoverable, UnitOfWork
+from lucille.mock.runtime.cics_recovery import Recoverable, UnitOfWork, ascii_upper
 from lucille.mock.runtime.executor import fixed_now
 from lucille.mock.runtime.vsam_store import VsamResult, VsamStore
 
@@ -357,6 +357,8 @@ class CicsSession:
         self.channels: dict[str, dict[str, str]] = {}
         self.tsq: dict[str, list[str]] = {}
         self._tsq_pos: dict[str, int] = {}
+        #: EIBTASKN of the task now running: a LINKed level is the same task.
+        self.task_number = 0
         #: Files with a browse a STARTBR began and no ENDBR has ended.
         self._browsing: set[str] = set()
         #: Programs a LINKed level may XCTL through before it is stopped.
@@ -447,7 +449,7 @@ class CicsSession:
         if cmd in ("PUT CONTAINER", "GET CONTAINER", "DELETE CONTAINER"):
             return self._container_op(cmd, args)
         if cmd in _CHANGES:
-            self._before_change(cmd, args)
+            return self._change(cmd, args)
         if cmd in ("WRITEQ TS", "READQ TS", "DELETEQ TS"):
             return self._tsq_op(cmd, args)
         if cmd in ("WRITEQ TD", "READQ TD", "DELETEQ TD"):
@@ -613,16 +615,32 @@ class CicsSession:
 
     # -- Program control -----------------------------------------------------
 
+    def _change(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        """Run a command that may change a recoverable resource, keeping a
+        copy first; a refused change (DUPREC, NOTFND, ...) changed nothing,
+        so its copy goes (a DUPKEY change was made)."""
+        held = self.unit_of_work.held()
+        self._before_change(cmd, args)
+        if cmd.endswith(" TS"):
+            resp, out = self._tsq_op(cmd, args)
+        elif cmd.endswith(" TD"):
+            resp, out = self._tdq_op(cmd, args)
+        else:
+            resp, out = self._file_op(cmd, args)
+        if resp not in (RESP_NORMAL, RESP_DUPKEY):
+            self.unit_of_work.forget_since(held)
+        return resp, out
+
     def _before_change(self, cmd: str, args: dict[str, str]) -> None:
         """Keep a copy of the recoverable resource `cmd` is about to
         change, the first time the unit of work changes it."""
         recoverable = self.recoverable
         if cmd.endswith(" TS"):
-            name = args.get("QUEUE", "").upper()
+            name = ascii_upper(args.get("QUEUE", ""))
             if recoverable.ts_queue(name):
                 self.unit_of_work.before_ts(self.tsq, name, self._tsq_pos)
         elif cmd.endswith(" TD"):
-            name = args.get("QUEUE", "").upper()
+            name = ascii_upper(args.get("QUEUE", ""))
             if name in recoverable.td_queues:
                 self.unit_of_work.before_td(self.tdq, name)
         elif self.vsam_store is not None:
@@ -808,7 +826,7 @@ class CicsSession:
     # -- TSQ / TDQ -----------------------------------------------------------
 
     def _tsq_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
-        qname = args.get("QUEUE", "").upper()
+        qname = ascii_upper(args.get("QUEUE", ""))
         if not qname:
             return RESP_QIDERR, {}
         if cmd == "WRITEQ TS":
@@ -854,7 +872,7 @@ class CicsSession:
         }
 
     def _tdq_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
-        qname = args.get("QUEUE", "").upper()
+        qname = ascii_upper(args.get("QUEUE", ""))
         if not qname:
             return RESP_QIDERR, {}
         if cmd == "WRITEQ TD":

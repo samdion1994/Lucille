@@ -1166,19 +1166,20 @@ program: `link_return` stays None; a RETURN with no LINKAREA sets ""). Each
 two levels down never answers for a program that ended with GOBACK. A linked abend raises
 `TaskAbended` from the caller's handler: `run_brokered_process` kills the
 caller's binary and re-raises, `TaskExecutor` returns, and the session's
-ABEND transition ends the turn (with a HANDLE ABEND in effect in the caller,
+ABEND transition ends the turn (a linked level keeps its caller's EIBTASKN,
+`session.task_number`; with a HANDLE ABEND in effect in the caller,
 also a problem).
 
 Backout (2026-12-06, `runtime/cics_recovery.py`): `Recoverable.read_csd`
 (from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, every TSMODEL by
-name with its prefix (PREFIX, or XPREFIX decoded as cp037 hex, only a-z upper-cased) and RECOVERY
+name with its prefix (PREFIX, or XPREFIX decoded as cp037 hex; names, prefixes and queue names upper-case only a-z, `ascii_upper`, so ß never turns into SS) and RECOVERY
 (`ts_models`, so a redefined model drops its old prefix; `+` any character, trailing `+`
 ignored; `ts_queue` asks the most specific matching model: most exact
 characters, then longest) and TDQUEUE `RECOVSTATUS(LOGICAL)`; a later
 definition replaces an earlier one, recoverable or not; CICS's defaults (and CardDemo's CSD) recover
 nothing. `CicsSession.execute_command` calls `_before_change` for WRITE /
 REWRITE / DELETE / WRITEQ / DELETEQ / READQ TD: a recoverable resource is
-copied into `UnitOfWork` the first time the unit changes it (a file through
+copied into `UnitOfWork` the first time the unit changes it (`_change`; a refused change, any RESP but NORMAL or DUPKEY, drops the copy it took, `forget_since`) (a file through
 `VsamStore.save_rows`, records and alternate index rows, so the order under a
 non-unique key comes back; a data set is recoverable when any CICS file over
 it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, and `CicsChainRunner` when a
