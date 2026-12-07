@@ -17,7 +17,10 @@ subcommands take the choice away:
   checkout's folders filled in, into ``AGENTS.md`` and ``CLAUDE.md`` (between
   markers, so it can be rerun), a ``lucille.toml`` naming the copybook
   folders when there is none, and the Claude Code hooks that run lucille for
-  the agent into ``.claude/settings.json`` (``init_hooks``).
+  the agent into ``.claude/settings.json`` (``init_hooks``). Without COBOL
+  programs it detects JCL, PL/I, HLASM and definition members via
+  ``init_languages``, writes mainframe routing for what it finds without a
+  ``lucille.toml`` or COBOL warm-up, and exits 2 when none is present.
 
 Matching is exact: a data name counts only when some program or copybook
 declares it with a PICTURE, a dataset only when some JCL step codes it. A
@@ -50,11 +53,13 @@ from lucille.cobol.api import (
     sequence_area,
 )
 from lucille.core import state
+from lucille.core.exit_codes import USAGE
 from lucille.core.hook_budget import HookBudget, budget_seconds
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
 
 from .init_hooks import SETTINGS_FILE, SettingsError, merge_settings
+from .init_languages import LOOKED_FOR, found_languages, languages_block
 
 #: Lines of each command's output kept in an ``ask`` answer.
 DEFAULT_MAX_LINES = 80
@@ -960,27 +965,22 @@ def _hook_writes(root: str) -> list[tuple[str, str]]:
     return [(path, new)] if new != old else []
 
 
-def _cmd_init(args: argparse.Namespace) -> None:
-    root = os.path.abspath(args.root or os.getcwd())
-    checkout = Checkout.scan(discover_layout(root))
-    if not checkout.layout.programs:
-        print(f"lu init: no COBOL programs under {root}", file=sys.stderr)
-        sys.exit(2)
-    block = routing_block(checkout)
+def _block_writes(root: str, files: Sequence[str], block: str) -> list[tuple[str, str]]:
     writes: list[tuple[str, str]] = []
-    for name in args.files or ["AGENTS.md", "CLAUDE.md"]:
+    for name in files:
         path = os.path.join(root, name)
         old = _read(path) if os.path.exists(path) else ""
         new = _merge(old, block)
         if new != old:
             writes.append((path, new))
-    has_config = os.path.exists(os.path.join(root, "lucille.toml"))
-    if not has_config and not args.no_config_file:
-        writes.append((os.path.join(root, "lucille.toml"), _config_toml(checkout)))
-    if not args.no_hooks:
-        writes.extend(_hook_writes(root))
+    return writes
+
+
+def _apply_writes(
+    root: str, writes: Sequence[tuple[str, str]], *, dry_run: bool
+) -> None:
     for path, text in writes:
-        if args.dry_run:
+        if dry_run:
             print(f"--- would write {os.path.relpath(path, root)}\n{text}")
             continue
         try:
@@ -989,10 +989,52 @@ def _cmd_init(args: argparse.Namespace) -> None:
             print(f"lu init: cannot write {path}: {exc}", file=sys.stderr)
             sys.exit(1)
         print(f"wrote {os.path.relpath(path, root)}")
+
+
+def _cmd_init(args: argparse.Namespace) -> None:
+    root = os.path.abspath(args.root or os.getcwd())
+    checkout = Checkout.scan(discover_layout(root))
+    found = None
+    if checkout.layout.programs:
+        block = routing_block(checkout)
+    else:
+        found = found_languages(root)
+        if not found:
+            print(
+                f"lu init: no mainframe source under {root}: looked for "
+                f"{LOOKED_FOR}. Run it at the top of the checkout, or pass "
+                "--root DIR.",
+                file=sys.stderr,
+            )
+            sys.exit(USAGE)
+        body = languages_block(found, _jcl_lines(checkout), checkout.proc_base())
+        block = f"{MARK_START}\n{body}{MARK_END}\n"
+    writes = _block_writes(root, args.files or ["AGENTS.md", "CLAUDE.md"], block)
+    has_config = os.path.exists(os.path.join(root, "lucille.toml"))
+    skip_config_note = False
+    if not has_config and not args.no_config_file:
+        if found is None:
+            writes.append((os.path.join(root, "lucille.toml"), _config_toml(checkout)))
+        else:
+            skip_config_note = True
+    if not args.no_hooks:
+        writes.extend(_hook_writes(root))
+    _apply_writes(root, writes, dry_run=args.dry_run)
+    if skip_config_note:
+        print(
+            "lu init: no lucille.toml: it names COBOL copybook folders, and "
+            "there are no COBOL programs"
+        )
     if not writes:
         print("lu init: everything is up to date")
     if not (args.dry_run or args.no_warm):
-        print(_warm(root, checkout))
+        if found is None:
+            print(_warm(root, checkout))
+        else:
+            print(
+                "lu init: nothing to read ahead (no COBOL programs); "
+                "`lu scan .` maps the checkout"
+            )
 
 
 #: A field name no program declares: asking about it reads every program
@@ -1094,6 +1136,10 @@ def _build_init_parser(subparsers: Subparsers) -> None:
             "The block sits between markers, so rerunning init refreshes it and\n"
             "leaves the rest of each file alone. lucille.toml is written only when\n"
             "there is none.\n"
+            "\n"
+            "Without COBOL programs init writes routing for the JCL, PL/I, HLASM\n"
+            "and definitions it finds, and no lucille.toml; with none of them it\n"
+            "exits 2.\n"
             "\n"
             "The hooks go into .claude/settings.json beside whatever it holds: in\n"
             "Claude Code, `lu ask` and `lu mock app diff` then run before a\n"

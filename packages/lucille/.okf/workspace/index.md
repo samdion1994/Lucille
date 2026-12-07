@@ -18,8 +18,9 @@ the 2026-11-24 workspace-layer note (removed)). Layers:
 | Module | Commands |
 |---|---|
 | `cli/questions.py` | `slice`, `brief`, `callers-of`, `where-from`, `find-statements`, `change-scope`, `dataset-users`, `jobs-running` (`QUESTION_COMMANDS`, also on `lucille.workspace.api`) |
-| `cli/ask.py` | `ask` (route a plain question to the command that answers it; `--hook` for UserPromptSubmit), `init` (AGENTS.md / CLAUDE.md routing block, `lucille.toml`, the hooks of `cli/init_hooks.py`) |
+| `cli/ask.py` | `ask` (route a plain question to the command that answers it; `--hook` for UserPromptSubmit), `init` (AGENTS.md / CLAUDE.md routing block via `routing_block` or `cli/init_languages.py`, `lucille.toml` for COBOL checkouts, the hooks of `cli/init_hooks.py`) |
 | `cli/init_hooks.py` | The four Claude Code hooks `init` adds to `.claude/settings.json` (`HOOKS`, `merge_settings`) |
+| `cli/init_languages.py` | Non-COBOL language detection (`found_languages` via local `lucille.scan.api.discover`, `Found`, `LOOKED_FOR`) and mainframe routing block (`languages_block`) for `lu init` when no suffixed COBOL programs exist |
 | `cli/defs.py` | `defs` (CICS CSD, BMS, DB2 DDL, IMS DBD/PSB/ACBGEN, MFS (`--kind mfs`) through `lucille.defs`; `--link` cross-checks IMS members with `link_ims`) |
 | `floorplan/` | `lu floorplan build` and `describe` (its own parser, run by the `lucille` controller through `lucille.workspace.api.floorplan_main`; see "floorplan" below) |
 | `docs/` | `lu docs` (Markdown pages per program and per job plus an index, diagrams and two cross-reference pages, written from the scan database; run through `lucille.workspace.api.docs_main`; see "docs" below) |
@@ -167,6 +168,18 @@ lines otherwise) and every `DSN=` a JCL member or PROC codes (the "read" set:
   310-program copy: 2.9 s instead of 34 to 78 s). A warm-up that fails
   costs only the head start. The routing block names the short answers:
   `data-items PROG.cbl --record RECORD-NAME` and `lu call-tree NAME`.
+* When `discover_layout` finds no suffixed COBOL programs, `init` falls back
+  to `cli/init_languages.py` (`found_languages`, calling `lucille.scan.api.discover`
+  with a local import so `ask.py` stays light for `lu ask --hook`). If JCL,
+  PL/I, HLASM, definition members (CSD, BMS, DDL, DBD, PSB) or extensionless
+  COBOL programs are found (ignoring REXX and COBOL copybooks), `init` exits 0,
+  writes `languages_block()` (`## Mainframe analysis: run lu first`) between the
+  usual markers into `AGENTS.md` / `CLAUDE.md`, adds the same four hooks, skips
+  `lucille.toml` (printing why when no config exists and `--no-config-file` was
+  not passed), and skips warm-up (printing `lu init: nothing to read ahead (no
+  COBOL programs); \`lu scan .\` maps the checkout`). When none of those sources
+  is found, `init` exits 2 (`USAGE`) without writing any file and reports
+  `LOOKED_FOR` on stderr. Tests: `tests/workspace/cli/test_init_languages.py`.
 
 Why the hooks are init's default: on Lucille (parser-eval, 2026-11-27,
 Sonnet 5.5) `lu` on PATH alone was called in 1 lineage run of 8 and cost
