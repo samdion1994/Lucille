@@ -2994,7 +2994,8 @@ anything is built; after `run_screens`, `_save_data` calls
 session.data_sources)` and appends its `saved FILE: N records` lines to
 `result.data`, or its refusal to `result.problems` (the scenario then
 fails); an `OSError` while writing becomes such a problem too, so the
-scenario's report still comes out. CardDemo: eight scenarios, 73 turns, 115 checks, 17 of 17 online
+scenario's report still comes out. When the scenario failed
+(`result.passed` false) nothing is written and a data line says so. CardDemo: eight scenarios, 73 turns, 115 checks, 17 of 17 online
 programs (`accounts.screens` and `tranadd.screens` added; `billpay.screens`
 now TESTDATA only, its `data/` folder removed).
 

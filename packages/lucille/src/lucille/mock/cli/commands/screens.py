@@ -147,6 +147,13 @@ def _save_data(
     from lucille.mock.engine.screen_testdata import save_files
 
     assert script.testdata is not None
+    if not result.passed:
+        # A failed run (an abend or rollback CICS would have backed out
+        # included) never replaces a snapshot a later run starts from.
+        result.data.append(
+            f"--save-data {args.save_data}: not written, the scenario failed"
+        )
+        return
     try:
         saved = save_files(
             base / script.testdata[0],

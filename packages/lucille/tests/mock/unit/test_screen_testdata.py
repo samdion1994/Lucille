@@ -353,7 +353,7 @@ def test_the_command_adds_what_it_saved_to_the_report(tmp_path: Path) -> None:
 
     session = _changed_session(tmp_path)
     script = parse_screens(SCENARIO)
-    result = SimpleNamespace(problems=[], data=["served"])
+    result = SimpleNamespace(problems=[], data=["served"], passed=True)
     args = SimpleNamespace(save_data=str(tmp_path / "saved"))
     _save_data(args, script, tmp_path, session, result)
     assert result.data == ["served", "saved APP.ACCT.PS: 3 records"]
@@ -525,7 +525,7 @@ def test_a_save_that_cannot_write_keeps_the_scenario_report(
 
     monkeypatch.setattr(screen_testdata, "save_files", failing)
     session = _changed_session(tmp_path)
-    result = SimpleNamespace(problems=[], data=[])
+    result = SimpleNamespace(problems=[], data=[], passed=True)
     args = SimpleNamespace(save_data=str(tmp_path / "out"))
     script = SimpleNamespace(testdata=("data", 3))
     # The error becomes a problem of the result, which is still reported.
@@ -707,3 +707,61 @@ def test_a_keyless_delete_never_takes_a_record_another_file_deleted(
     # ACCTAIX read the deleted record, not the new one with its key.
     assert run("DELETE", {"FILE": "ACCTAIX"})[0] != 0
     assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 0
+
+
+# -- CodeRabbit round 5 on PR 120 ---------------------------------------------
+
+
+def test_a_files_value_that_is_no_list_is_a_problem_not_a_crash(tmp_path: Path) -> None:
+    problems = _problems(_folder(tmp_path, files=1))
+    assert len(problems) == 1 and "does not list its files" in problems[0]
+
+
+@pytest.mark.parametrize("name", [".LU-SAVING", "TestData.json"])
+def test_a_reserved_name_in_another_case_is_a_problem(
+    tmp_path: Path, name: str
+) -> None:
+    problems = _problems(_folder(tmp_path, file=name))
+    assert any("is not a plain file name" in problem for problem in problems)
+
+
+def test_two_layouts_of_one_unchanged_file_save_with_their_own_counts(
+    tmp_path: Path,
+) -> None:
+    # 34 bytes: two records of 17, or one of 34.
+    base = _folder(tmp_path)
+    data = base / "data"
+    document = json.loads((data / MANIFEST).read_text())
+    document["files"].append(
+        dict(
+            document["files"][0],
+            dataset="APP.USERS.KSDS",
+            record_length=34,
+            records=1,
+        )
+    )
+    (data / MANIFEST).write_text(json.dumps(document))
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    out = tmp_path / "saved"
+    lines = save_files(data, out, session.vsam_store, session.data_sources)
+    assert lines == ["saved APP.ACCT.PS: 2 records"]
+    saved = json.loads((out / MANIFEST).read_text())
+    assert [entry["records"] for entry in saved["files"]] == [2, 1]
+    assert (out / "APP.ACCT.PS").read_bytes() == ACCOUNTS
+
+
+def test_a_failed_scenario_is_not_saved(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from lucille.mock.cli.commands.screens import _save_data
+
+    session = _changed_session(tmp_path)
+    result = SimpleNamespace(problems=["an abend"], data=[], passed=False)
+    args = SimpleNamespace(save_data=str(tmp_path / "saved"))
+    _save_data(args, parse_screens(SCENARIO), tmp_path, session, result)
+    assert not (tmp_path / "saved").exists()
+    assert result.problems == ["an abend"]
+    assert result.data == [
+        f"--save-data {tmp_path / 'saved'}: not written, the scenario failed"
+    ]

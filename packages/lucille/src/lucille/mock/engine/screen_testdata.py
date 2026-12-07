@@ -82,7 +82,10 @@ def _manifest(folder: Path, where: str, mainframe_signs: bool) -> dict[str, Any]
             f"program compiled here cannot read; write one with "
             f"`lu testdata --encoding ascii`"
         )
-    for entry in document.get("files") or []:
+    files = document.get("files")
+    if not isinstance(files, list):
+        return f"{where}: {MANIFEST} does not list its files; run `lu testdata` again"
+    for entry in files:
         name = entry.get("file") if isinstance(entry, dict) else None
         if isinstance(name, str) and not _plain_name(name):
             # `--save-data` writes each file back under its manifest name.
@@ -150,11 +153,12 @@ def _plain_name(name: str) -> bool:
     """Whether `name` is a file name and nothing more: no folder part, not
     empty, `.` or `..`, and none of the names a save keeps for itself (the
     manifest, its mark, its temporary files)."""
+    folded = name.casefold()  # a case-blind folder takes `.LU-SAVING` too
     return (
-        name not in ("", ".", "..", MANIFEST)
+        folded not in ("", ".", "..", MANIFEST)
         and Path(name).name == name
         and "\\" not in name
-        and not name.startswith(_RESERVED)
+        and not folded.startswith(_RESERVED)
     )
 
 
@@ -298,35 +302,42 @@ def save_files(
         child.unlink()
     for name in sorted(set(copied) - set(sources.values())):
         _write_atomic(target / name, copied[name].read_bytes())
-    counts: dict[str, int] = {}
     lines: list[str] = []
-    for name, records in sorted(unloaded.items()):
-        _write_atomic(target / name, b"".join(records))
-        counts[name] = len(records)
-        lines.append(_plain(f"saved {name}: {len(records)} records"))
+    for name, (data, count) in sorted(unloaded.items()):
+        _write_atomic(target / name, data)
+        lines.append(_plain(f"saved {name}: {count} records"))
     for entry in document.get("files") or []:
-        if isinstance(entry, dict) and entry.get("file") in counts:
-            entry["records"] = counts[entry["file"]]
+        if not isinstance(entry, dict) or entry.get("file") not in unloaded:
+            continue
+        # Each entry counts the file by its own record length.
+        length = entry.get("record_length")
+        data = unloaded[entry["file"]][0]
+        if isinstance(length, int) and length > 0:
+            entry["records"] = len(data) // length
     text = json.dumps(document, indent=2) + "\n"
     _write_atomic(target / MANIFEST, text.encode("utf-8"))
     (target / _SAVING).unlink()
     return lines
 
 
-def _unloaded(store: Any, sources: dict[str, str]) -> dict[str, list[bytes]] | str:
-    """Manifest file name -> the records the scenario left in it, or why
-    they cannot be saved: two clusters loaded from one file that the
-    scenario left different (one file cannot hold both)."""
-    found: dict[str, list[bytes]] = {}
+def _unloaded(
+    store: Any, sources: dict[str, str]
+) -> dict[str, tuple[bytes, int]] | str:
+    """Manifest file name -> (the bytes the scenario left in it, its
+    records), or why they cannot be saved: two clusters loaded from one file
+    that the scenario left holding different bytes (one file cannot hold
+    both)."""
+    found: dict[str, tuple[bytes, int]] = {}
     owners: dict[str, str] = {}
     for store_file, name in sorted(sources.items()):
         records = list(store.unload_records(store_file))
-        if name in found and found[name] != records:
+        data = b"".join(records)
+        if name in found and found[name][0] != data:
             return _plain(
                 f"{owners[name]} and {store_file} were both loaded from {name} "
                 f"and the scenario left them different; one file cannot hold both"
             )
-        found[name] = records
+        found.setdefault(name, (data, len(records)))
         owners.setdefault(name, store_file)
     return found
 

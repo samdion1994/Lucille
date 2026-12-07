@@ -144,7 +144,12 @@ clusters loaded from one flat file stay apart; `_unloaded` refuses a save when
 they left that file different. The mark is made in place (`_mark`, no temp
 file, no link followed). `_manifest` refuses any `files` name that is not
 plain, served or not, and `_plain_name` also keeps `testdata.json` and every
-`.lu-sav*` name (`_RESERVED`) for the save itself.
+`.lu-sav*` name (`_RESERVED`) for the save itself. Round 5: reserved names are
+compared case-blind; a `files` that is no list is a problem; `_unloaded`
+compares the bytes each cluster left (two layouts of one unchanged file save
+fine) and each manifest entry counts the file by its own record length; the
+CLI's `_save_data` writes nothing when the scenario failed (a data line says
+so), so a run CICS would have backed out never replaces a snapshot.
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 
