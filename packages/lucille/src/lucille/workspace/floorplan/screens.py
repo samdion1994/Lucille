@@ -2,7 +2,7 @@
 behind it.
 
 A screen is a CICS transaction (from the CSD) whose program is in the
-checkout, or a BMS mapset a program sends (``MAPSET('X')`` in its source)
+checkout, or a BMS mapset a program sends (the scan's ``sends_map`` rows)
 that no transaction reaches (named by its program's header comment, else
 the heading on it). Behind each: the program it starts (``screen``), the BMS members of the mapsets
 that program sends (``part``), the programs it CALLs or LINKs to, two deep
@@ -32,9 +32,16 @@ MAX_BEHIND = 30
 _MOVES = {"XCTL", "NEXT"}
 
 
+_MAP_TYPES = ("sends_map", "receives_map")
+
+
 def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
     """Mapset name -> its BMS member's path, and program path -> the mapset
-    names its source sends."""
+    names it sends or receives: the scan's ``sends_map`` / ``receives_map``
+    rows (a mapset a data name holds included). A program the scan could
+    not parse, one in a language with no such rows (PL/I, assembler), or a
+    scan from before those rows, is read for a literal ``MAPSET('X')``
+    instead."""
     defined: dict[str, str] = {}
     for f in scan.files:
         if f.kind == "bms":
@@ -42,17 +49,34 @@ def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[
     sends: dict[str, list[str]] = {}
     if not defined:
         return defined, sends
+    by_id = {f.id: f for f in scan.files}
+    stored: dict[str, set[str]] = defaultdict(set)
+    for link in scan.links:
+        source = by_id.get(link.source_id)
+        if (
+            link.type in _MAP_TYPES
+            and source is not None
+            and link.target_kind == "mapset"
+        ):
+            stored[source.path].add(link.target_name.upper())
     for f in scan.files:
         if f.kind != "program":
             continue
-        try:
-            text = (root / f.path).read_text("utf-8", errors="replace")
-        except OSError:
-            continue
-        names = sorted({m.upper() for m in _MAPSET.findall(text)})
-        if names:
-            sends[f.path] = names
+        if f.path in stored:
+            sends[f.path] = sorted(stored[f.path])
+        elif not stored or f.parse_status == "error" or f.language != "cobol":
+            names = _literal_mapsets(root / f.path)
+            if names:
+                sends[f.path] = names
     return defined, sends
+
+
+def _literal_mapsets(path: Path) -> list[str]:
+    try:
+        text = path.read_text("utf-8", errors="replace")
+    except OSError:
+        return []
+    return sorted({m.upper() for m in _MAPSET.findall(text)})
 
 
 class _Behind:

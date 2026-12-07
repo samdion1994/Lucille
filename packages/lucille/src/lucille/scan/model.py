@@ -45,6 +45,13 @@ MODIFIES_DATABASE = "modifies_database"
 CREATES_DATABASE = "creates_database"
 CONNECTS_TO = "connects_to"
 USES_IMS_SEGMENT = "uses_ims_segment"
+#: A CICS program's screens: ``EXEC CICS SEND MAP`` / ``RECEIVE MAP`` (the
+#: target is the mapset, ``maps`` in the detail).
+SENDS_MAP = "sends_map"
+RECEIVES_MAP = "receives_map"
+#: The transaction a CICS program starts next: ``RETURN TRANSID`` (the
+#: user's next input runs it) or ``START TRANSID``.
+STARTS_TRANSACTION = "starts_transaction"
 CONNECTION_TYPES = (
     CALLS,
     INCLUDES,
@@ -79,6 +86,9 @@ CONNECTION_TYPES = (
     CREATES_DATABASE,
     CONNECTS_TO,
     USES_IMS_SEGMENT,
+    SENDS_MAP,
+    RECEIVES_MAP,
+    STARTS_TRANSACTION,
 )
 #: The backend's inverse type names. Inverse rows are never stored: the
 #: ``connections_all`` view derives them from the forward rows.

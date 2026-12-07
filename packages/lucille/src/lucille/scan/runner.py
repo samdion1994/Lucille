@@ -207,7 +207,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: items (``records``, ``keys``); an IDCAMS ``DEFINE AIX`` / ``PATH`` row
 #: carries ``relate`` (``DEFINE PATH`` gets a ``names_dataset`` row).
 #: 11: a ``DEFINE AIX`` row carries its ``keys`` and ``unique``.
-EXTRACT_VERSION = 11
+#: 12: COBOL ``sends_map`` / ``receives_map`` / ``starts_transaction`` rows
+#: (``cobol_screens.py``).
+EXTRACT_VERSION = 12
 
 
 def _members_tag() -> str:
