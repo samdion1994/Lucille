@@ -38,7 +38,13 @@ class MapTools(BaseTools):
             raise ToolError(
                 f"no map at {MAP_DIR}/graph.json: run lu floorplan build on the root"
             )
-        args = {"find": [query or ""], "show": [id or ""], "path": [id or "", to or ""]}
+        args = {
+            "find": [query or ""],
+            "show": [id or ""],
+            "path": [id or "", to or ""],
+            "impact": [id or ""],
+            "crud": [id or ""],
+        }
         try:
             graph = GraphQuery(load_graph(file))
             result = graph.run(command, args.get(command, []), kind, clamp_limit(limit))

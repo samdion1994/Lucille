@@ -392,8 +392,13 @@ def test_mcp_floorplan_map(repo: Path, built: Path) -> None:
     assert tools.floorplan_map("show", id="TRAN ORD1")["answer"]["routePath"] == "ORD1"
     trail = tools.floorplan_map("path", id="TRAN ORD1", to="cbl/ORDCALC.cbl")
     assert trail["answer"]["found"]
+    reach = tools.floorplan_map("impact", id="cbl/ORDCALC.cbl")["answer"]
+    assert reach["target"]["ref"] == "f:cbl/ORDCALC.cbl"
+    assert tools.floorplan_map("crud", id="PROD.ORDERS")["answer"]
     with pytest.raises(ToolError):
         tools.floorplan_map("show", id="nope")
+    with pytest.raises(ToolError):
+        tools.floorplan_map("impact", id="nope")
     assert "floorplan_map" in select_tools("auto", workspace)
     (built / "graph.json").unlink()
     assert "floorplan_map" not in select_tools("auto", workspace)
