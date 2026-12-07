@@ -20,7 +20,7 @@ the 2026-11-24 workspace-layer note (removed)). Layers:
 | `cli/questions.py` | `slice`, `brief`, `callers-of`, `where-from`, `find-statements`, `change-scope`, `dataset-users`, `jobs-running` (`QUESTION_COMMANDS`, also on `lucille.workspace.api`) |
 | `cli/ask.py` | `ask` (route a plain question to the command that answers it; `--hook` for UserPromptSubmit), `init` (AGENTS.md / CLAUDE.md routing block, `lucille.toml`, the hooks of `cli/init_hooks.py`) |
 | `cli/init_hooks.py` | The four Claude Code hooks `init` adds to `.claude/settings.json` (`HOOKS`, `merge_settings`) |
-| `cli/defs.py` | `defs` (CICS CSD, BMS, DB2 DDL, IMS DBD/PSB/ACBGEN through `lucille.defs`; `--link` cross-checks IMS members with `link_ims`) |
+| `cli/defs.py` | `defs` (CICS CSD, BMS, DB2 DDL, IMS DBD/PSB/ACBGEN, MFS (`--kind mfs`) through `lucille.defs`; `--link` cross-checks IMS members with `link_ims`) |
 | `floorplan/` | `lu floorplan build` and `describe` (its own parser, run by the `lucille` controller through `lucille.workspace.api.floorplan_main`; see "floorplan" below) |
 | `docs/` | `lu docs` (Markdown pages per program and per job plus an index, diagrams and two cross-reference pages, written from the scan database; run through `lucille.workspace.api.docs_main`; see "docs" below) |
 | `bench/` | `lu bench` (read-only, offline enterprise self-benchmark over scan, incremental, query, and floorplan latency, parse health, resolution gaps, and `--redact` scorecards; run through `lucille.workspace.api.bench_main`) |

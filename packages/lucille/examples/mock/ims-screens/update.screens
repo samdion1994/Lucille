@@ -1,0 +1,48 @@
+SCREENS "Change an account's name in a conversation"
+PROGRAMS "src"
+MFS "mfs"
+PSB "psb"
+DBD "dbd"
+RESOURCES "ims/ACCTGEN.gen"
+DATABASE ACCTDB FROM "data/acctdb.txt"
+START ACCTUPD                     *> typed on a clear screen
+
+TURN "the conversation starts"
+    EXPECT PROGRAMS ACCTUPD
+    EXPECT FORMAT UPDOUT
+    EXPECT FIELD MSG TO BE "ENTER AN ACCOUNT NUMBER"
+    EXPECT NEXT TRANSACTION ACCTUPD   *> the SPA keeps the conversation going
+
+TURN "an unknown account"
+    TYPE "123456" INTO ACCTNO
+    EXPECT FIELD MSG TO BE "ACCOUNT 123456 NOT FOUND"
+
+TURN "Bob's account"
+    TYPE "100002" INTO ACCTNO
+    EXPECT FIELD NAME TO BE "BOB KOWALSKI"
+    EXPECT FIELD PHONE TO BE "555-0102"
+
+TURN "a new name; the phone is left alone"
+    TYPE "ROBERT KOWALSKI" INTO NAME
+    EXPECT FIELD MSG TO CONTAIN "ACCOUNT 100002 UPDATED"
+    EXPECT FIELD NAME TO BE "ROBERT KOWALSKI"
+    EXPECT FIELD PHONE TO BE "555-0102"
+
+TURN "the database holds the new name"
+    TYPE "100002" INTO ACCTNO
+    EXPECT FIELD NAME TO BE "ROBERT KOWALSKI"
+
+TURN "PF3 ends the conversation"
+    PRESS PF3
+    EXPECT FIELD MSG TO BE "UPDATE ENDED"
+    EXPECT NO NEXT TRANSACTION
+
+TURN "CLEAR blanks the screen and sends nothing"
+    PRESS CLEAR
+    EXPECT SCREEN TO BE ""
+
+TURN "the transaction code typed on the clear screen starts a new conversation"
+    TYPE "ACCTUPD"
+    EXPECT PROGRAMS ACCTUPD
+    EXPECT FIELD MSG TO BE "ENTER AN ACCOUNT NUMBER"
+    EXPECT NEXT TRANSACTION ACCTUPD

@@ -3077,3 +3077,8 @@ Copilot, Codex) can drive the runners. Needs the `[mcp]` extra
   custom parsers via `register_scheduler_importer`) into `app.order` when
   `--order` is not given.
 
+`lu mock screens` dispatches to `engine.ims_chain` (`prepare_ims_session`,
+`run_ims_screens`) when `script.is_ims` (2026-12-07): same exit codes and
+report, `--save-data` still needs a TESTDATA line, so it is refused there.
+Its `ProgramBuilder` gets `ims=script.is_ims`, so only an IMS scenario's
+programs have their DL/I CALLs answered by the session.

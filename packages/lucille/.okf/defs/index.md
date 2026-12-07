@@ -81,13 +81,15 @@ PSB (`analysis/ims_psb_check.py`); see
 | `_asm.py` | `read_statements`, `AsmStatement`, `parse_operands`, `parse_value` (private helper module) |
 | `csd.py` | `parse_csd`, `CsdDefinitions`, `CsdResource` |
 | `bms.py` | `parse_bms`, `BmsDefinitions`, `BmsMapset`, `BmsMap`, `BmsField`, `DEFAULT_SIZE` (24 x 80, also exported from the package) |
-| `mfs.py` | `parse_mfs`, `MfsDefinitions`, `MfsFormat`, `MfsPage`, `MfsField`, `MfsMessage` (IMS MFS; not routed by `detect_definition_kind`) |
+| `mfs.py` | `parse_mfs`, `MfsDefinitions`, `MfsFormat`, `MfsPage`, `MfsField`, `MfsMessage` (IMS MFS; `detect_definition_kind` routes it) |
 | `ddl.py` | `parse_ddl`, `DdlDefinitions`, `DdlTable`, `DdlColumn`, `SYSTEM_DEFAULT` |
 | `ims.py` | gathers the IMS names below (the package imports them from here) |
 | `ims_dbd.py` | `parse_dbd`, `DbdDefinitions`, `ImsDatabase`, `ImsDataset`, `ImsSegment`, `ImsField` |
 | `ims_psb.py` | `parse_psb`, `PsbDefinitions`, `ProgramSpecificationBlock`, `ProgramCommunicationBlock`, `SensitiveSegment`, `SensitiveField`, `VirtualField` |
 | `ims_acb.py` | `parse_acb`, `AcbDefinitions`, `AcbStatement` |
 | `ims_link.py` | `link_ims`, `ImsLinks`, `ImsFinding` |
+| `ims_gen.py` | `parse_ims_transactions`, `ImsTransactionDefinition` (IMS system definition APPLCTN / TRANSACT) |
+| `mfs_messages.py` | `parse_mfs_messages`, `MfsMessageDefinitions`, `MfsDeviceFormat`, `MfsDeviceField`, `MfsMessageLayout`, `MfsSegment`, `MfsMessageField` |
 
 ## Detection
 
@@ -230,8 +232,29 @@ name); `DEV TYPE=(3270,n)` sets the screen size (24 x 80 by default); each
 `LTH=`, `ATTR=` and `EATTR=` colour. An unnamed `DFLD` is a `constant`, a
 named one `output` when `PROT` or under `DIV TYPE=OUTPUT`, else `input`. `MSG ... SOR=(fmt,...)` is a message
 (MOD/MID) naming its format. The floorplan draws a 3270 preview from it
-(`lucille.workspace.floorplan.screens`). `detect_definition_kind` does not
-return it, so `parse_definitions` and `lu defs` do not read MFS members.
+(`lucille.workspace.floorplan.screens`). `detect_definition_kind` returns
+`MFS` after BMS for a `FMT` or `MSG TYPE=` statement (not on a `*` comment record; its report carries `"kind": "MFS"`), so `parse_definitions`
+and `lu defs --kind mfs` read it with `parse_mfs`.
+
+`parse_mfs_messages(source) -> MfsMessageDefinitions(formats, messages,
+warnings)` (`mfs_messages.py`) is what `lu mock screens` runs an IMS screen
+from: the first `DEV` (`PFK=(field,'lit',...)`, `SYSMSG=`), first `DPAGE` and
+its `DFLD`s become `MfsDeviceFormat` / `MfsDeviceField`; `MSG
+TYPE=INPUT|OUTPUT,SOR=,NXT=`, its first `LPAGE`, `SEG`s and `MFLD`s (source
+dfld, literal, `(dfld,'default')`, system literals such as `DATE2`, `LTH=`,
+`JUST=R`, `FILL=`, `ATTR=YES` for two attribute bytes) become
+`MfsMessageLayout` / `MfsSegment` / `MfsMessageField`. Later DPAGEs and
+LPAGEs, later DIVs, `TABLE`, `IF` and other statements are warnings;
+`FILL=` is read as written from the top-level keyword operand
+(`keyword_texts`: `FILL='0'` is the literal 0, a `'FILL=NULL'` literal is
+not the keyword); only the system
+literals the screen runner fills are accepted. The two MFS readers
+were written at the same time in separate PRs (floorplan preview, 2026-12-07;
+IMS screens, 2026-12-07); folding them into one is open.
+
+`parse_ims_transactions(source)` (`ims_gen.py`) reads an IMS system
+definition's `APPLCTN PSB=` (or `GPSB=`) and the `TRANSACT CODE=` macros
+after it, with `SPA=(size,...)`: what `lu mock screens` schedules.
 
 ## DDL
 

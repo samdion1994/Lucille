@@ -118,6 +118,7 @@ class MfsDefinitions:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "kind": "MFS",
             "formats": [
                 {
                     "name": fmt.name,

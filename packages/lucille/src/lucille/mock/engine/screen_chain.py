@@ -31,6 +31,7 @@ from lucille.mock.runtime.cics_session import (
     CicsUserTurn,
 )
 from lucille.mock.runtime.cics_wire import CicsJournal, CicsTask, MapField, TaskAbended
+from lucille.mock.runtime.ims_session import ImsScreen, ImsTurnTranscript
 
 _SOURCE_SUFFIXES = (".cbl", ".cob", ".cobol")
 _MAP_SUFFIXES = (".bms", ".map")
@@ -50,10 +51,11 @@ class ScreenCheck:
 @dataclass
 class TurnOutcome:
     turn: ScreenTurn
-    transcript: CicsTurnTranscript | None
+    #: A CICS turn's transcript, or an IMS one (`engine.ims_chain`).
+    transcript: CicsTurnTranscript | ImsTurnTranscript | None
     checks: list[ScreenCheck] = field(default_factory=list)
     #: The screen the terminal shows at the end of the turn.
-    screen: CicsScreenState | None = None
+    screen: CicsScreenState | ImsScreen | None = None
     #: The transaction the next turn starts (None when the session ended).
     next_transaction: str | None = None
 
@@ -320,12 +322,28 @@ def _entry_range(program: Any) -> tuple[str, str | None] | None:
     procedure = program.get_division("PROCEDURE") if program is not None else None
     ordered = _source_ordered_paragraphs(procedure) if procedure else None
     declaratives = declarative_paragraphs(program)
-    main = [p for p in ordered or [] if p.paragraph_name not in declaratives]
+    main = [
+        p
+        for p in ordered or []
+        if p.paragraph_name not in declaratives and not _only_entry(p)
+    ]
     if not main:
         return None
     first = str(main[0].paragraph_name)
     last = program_last_paragraph(program)
     return first, (last if last and last.upper() != first.upper() else None)
+
+
+def _only_entry(paragraph: Any) -> bool:
+    """An unnamed paragraph that holds nothing but ENTRY statements (an IMS
+    program's ``ENTRY 'DLITCBL' USING ...`` before its first paragraph):
+    the entry point, which a task does not PERFORM."""
+    if str(getattr(paragraph, "paragraph_name", "") or "").strip():
+        return False
+    statements = list(getattr(paragraph, "statements", None) or [])
+    return bool(statements) and all(
+        getattr(statement, "statement_type", "") == "ENTRY" for statement in statements
+    )
 
 
 def _group_layouts(program: Any) -> Callable[[str], Sequence[MapField] | None]:
@@ -367,6 +385,8 @@ def _fields(layout: Sequence[Any]) -> list[MapField] | None:
 class _Built:
     binary: Path
     layout: Callable[[str], Sequence[MapField] | None]
+    #: The items the program receives (its PCBs, for an IMS program).
+    using: tuple[str, ...] = ()
 
 
 @dataclass
@@ -378,6 +398,8 @@ class ProgramBuilder:
     source_dirs: Sequence[Path]
     copybook_paths: list[str]
     mainframe_signs: bool = False
+    #: The programs are IMS ones: their DL/I calls go to the session.
+    ims: bool = False
     _built: dict[str, _Built | list[str]] = field(default_factory=dict)
 
     def source_of(self, program: str) -> Path | None:
@@ -425,7 +447,8 @@ class ProgramBuilder:
         if not compiled.success or compiled.binary_path is None:
             return [f"{program} did not compile:", *compiled.stderr.splitlines()[:40]]
         assert checked.parse_result is not None
-        return _Built(compiled.binary_path, _group_layouts(checked.parse_result.ast))
+        ast = checked.parse_result.ast
+        return _Built(compiled.binary_path, _group_layouts(ast), ims_entry_using(ast))
 
     def _check(self, program: str, source: Path, folder: Path) -> Any:
         """The static check of `program` run as one task, with every
@@ -438,7 +461,9 @@ class ProgramBuilder:
         # The entry is not known before the program is parsed: a first
         # check with a placeholder PERFORM finds it.
         cut_path.write_text(_suite_text(program, "LUCILLE-ENTRY", None), "utf-8")
-        probe = run_static_checks(source, cut_path, self.copybook_paths, real_cics=True)
+        probe = run_static_checks(
+            source, cut_path, self.copybook_paths, real_cics=True, real_ims=self.ims
+        )
         parsed = probe.parse_result
         entry = _entry_range(parsed.ast) if parsed is not None else None
         if entry is None:
@@ -447,7 +472,11 @@ class ProgramBuilder:
         while True:
             cut_path.write_text(_suite_text(program, *entry, linked), "utf-8")
             checked = run_static_checks(
-                source, cut_path, self.copybook_paths, real_cics=True
+                source,
+                cut_path,
+                self.copybook_paths,
+                real_cics=True,
+                real_ims=self.ims,
             )
             found = self._link_calls(_unmocked_calls(checked), linked, folder)
             if not found:
@@ -616,8 +645,9 @@ def _compare(expect: ScreenExpect, actual: str, what: str) -> ScreenCheck:
 
 def _check(expect: ScreenExpect, outcome: TurnOutcome, maps: Any) -> ScreenCheck:
     transcript = outcome.transcript
-    assert transcript is not None
+    assert isinstance(transcript, CicsTurnTranscript)
     screen = outcome.screen
+    assert screen is None or isinstance(screen, CicsScreenState)
     if expect.kind == "MAP":
         shown = screen.map_name if screen else ""
         text = f"map {expect.values[0]}"
@@ -758,3 +788,22 @@ def run_screens(
     result.turns = check_turns(script, chain, session)
     result.problems.extend(journal.problems)
     return result
+
+
+def ims_entry_using(program: object) -> tuple[str, ...]:
+    """The items an IMS program receives its PCBs in: ``ENTRY 'DLITCBL'
+    USING``, else ``PROCEDURE DIVISION USING``."""
+    entries = list(getattr(program, "get_entry_statements", lambda: [])())
+    for entry in entries:
+        if str(getattr(entry, "entry_name", "") or "").upper() == "DLITCBL":
+            return tuple(str(name).upper() for name in entry.using_parameters)
+    procedure = (
+        program.get_division("PROCEDURE") if hasattr(program, "get_division") else None
+    )
+    raw: Sequence[object] = (
+        procedure.get_metadata("using_parameters") or []
+        if procedure is not None
+        else []
+    )
+    names = [getattr(item, "name", item) for item in raw]
+    return tuple(str(name).upper() for name in names if name)

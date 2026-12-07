@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from lucille.defs.api import DefinitionKind
 
 #: ``--kind`` choices, lower case as typed; upper case is accepted too.
-_KINDS = ("csd", "bms", "ddl", "dbd", "psb", "acb")
+_KINDS = ("csd", "bms", "ddl", "dbd", "psb", "acb", "mfs")
 #: The kinds ``--link`` cross-checks.
 _IMS_KINDS = ("DBD", "PSB", "ACB")
 
@@ -37,7 +37,7 @@ def _build_defs_parser(subparsers: Subparsers) -> None:
     p = subparsers.add_parser(
         "defs",
         help="Parse a definition member (CICS CSD, BMS map, DB2 DDL, IMS DBD, "
-        "PSB or ACBGEN) to JSON: transactions and files, screens, tables, "
+        "PSB, ACBGEN or MFS) to JSON: transactions and files, screens, tables, "
         "segments, PCBs; --link cross-checks IMS PSBs, DBDs and ACBGEN",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -48,6 +48,7 @@ def _build_defs_parser(subparsers: Subparsers) -> None:
             "  lu defs BANKDDL.ddl --kind ddl\n"
             "  lu defs CUSTPSB.psb --strict\n"
             "  lu defs ACBGEN.acb --kind acb\n"
+            "  lu defs PHONEMFS.mfs\n"
             "  lu defs --link *.dbd *.psb ACBGEN.acb --strict\n"
             "See also: dclgen-check --ddl FILE, ims-dli --psb FILE"
         ),
@@ -113,7 +114,7 @@ def _cmd_defs(args: argparse.Namespace) -> None:
         if kind is None:
             _fail(
                 f"{path}: not a definition member this command recognises "
-                "(no DFHMSD, PSBGEN, DBD/SEGM, ACBGEN BUILD, DFHCSDUP DEFINE or "
+                "(no DFHMSD, MFS FMT/MSG, PSBGEN, DBD/SEGM, ACBGEN BUILD, DFHCSDUP DEFINE or "
                 "CREATE TABLE found; a JCL job or a COBOL program is neither). "
                 f"Pass --kind {{{','.join(_KINDS)}}} to read it as one anyway"
             )

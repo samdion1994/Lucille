@@ -31,6 +31,28 @@ press of an attention key: what the user typed first, the key (ENTER when
 none is named), then what the screen and the session must look like once
 the programs have answered. Paths are relative to the file. `*>` starts a
 comment.
+
+The same file runs an IMS session (`engine.ims_chain`) when it names MFS
+sources, PSBs, DBDs or a database:
+
+    SCREENS "Look up an account"
+    PROGRAMS "src"
+    MFS "mfs"
+    PSB "psb"
+    DBD "dbd"
+    RESOURCES "ims/ACCTGEN.gen"        *> APPLCTN / TRANSACT macros
+    DATABASE ACCTDB FROM "data/acctdb.txt"
+    START FORMAT ACCTOUT               *> /FORMAT: the screen, no program yet
+
+    TURN "Alice's account"
+        TYPE "100001" INTO ACCTNO
+        EXPECT FORMAT ACCTOUT
+        EXPECT FIELD NAME TO BE "ALICE MARTIN"
+
+`TRANSACTION <code> RUNS <program> [SPA <size>]` names a transaction
+without a system definition (SPA: conversational), `START <code>` sends
+the transaction code from a clear screen, and `TYPE "<text>"` with no
+INTO types on a screen with no format.
 """
 
 from __future__ import annotations
@@ -75,6 +97,8 @@ class ScreenTurn:
     line: int
     aid: str = "DFHENTER"
     inputs: dict[str, str] = field(default_factory=dict)
+    #: `TYPE "<text>"` with no INTO: typed on a screen with no format (IMS).
+    text: str | None = None
     expects: list[ScreenExpect] = field(default_factory=list)
 
 
@@ -108,6 +132,24 @@ class ScreenScript:
     #: `TESTDATA "<folder>"`: the folder and the line it is on.
     testdata: tuple[str, int] | None = None
     turns: list[ScreenTurn] = field(default_factory=list)
+    #: IMS: MFS, PSB and DBD folders or files.
+    mfs: list[str] = field(default_factory=list)
+    psbs: list[str] = field(default_factory=list)
+    dbds: list[str] = field(default_factory=list)
+    #: IMS: `DATABASE <dbd> FROM "<path>"`, (dbd, path, line) each.
+    databases: list[tuple[str, str, int]] = field(default_factory=list)
+    #: IMS: `TRANSACTION <code> RUNS <program> SPA <size>`.
+    spa: dict[str, int] = field(default_factory=dict)
+    #: IMS: `START FORMAT <mod>`: the MOD on screen before the first turn.
+    start_format: str | None = None
+
+    @property
+    def is_ims(self) -> bool:
+        """Whether the scenario runs IMS transactions (it names MFS, PSB or
+        DBD sources, a database or a START FORMAT)."""
+        return bool(
+            self.mfs or self.psbs or self.dbds or self.databases or self.start_format
+        )
 
 
 def _words(line: str, line_no: int) -> list[tuple[str, bool]]:
@@ -178,22 +220,23 @@ class _Parser:
             "COPYBOOKS": script.copybooks,
             "MAPS": script.maps,
             "RESOURCES": script.resources,
+            "MFS": script.mfs,
+            "PSB": script.psbs,
+            "DBD": script.dbds,
         }
         if keyword in lists:
             if not rest:
                 raise ScreenScriptError(f"line {line_no}: {keyword} needs a path")
             lists[keyword].extend(rest)
         elif keyword == "START":
-            if len(rest) != 1:
-                raise ScreenScriptError(f"line {line_no}: START <transaction>")
-            script.transaction = _name(rest[0], "a transaction", line_no)
+            self._start(rest, line_no)
         elif keyword == "TRANSACTION":
-            if len(rest) != 3 or rest[1].upper() != "RUNS":
-                raise ScreenScriptError(
-                    f"line {line_no}: TRANSACTION <transaction> RUNS <program>"
-                )
-            script.transactions[_name(rest[0], "a transaction", line_no)] = _name(
-                rest[2], "a program", line_no
+            self._transaction(rest, line_no)
+        elif keyword == "DATABASE":
+            if len(rest) != 3 or rest[1].upper() != "FROM":
+                raise ScreenScriptError(f'line {line_no}: DATABASE <dbd> FROM "<path>"')
+            script.databases.append(
+                (_name(rest[0], "a DBD", line_no), rest[2], line_no)
             )
         elif keyword == "FILE":
             script.files.append(_file(rest, line_no))
@@ -207,15 +250,50 @@ class _Parser:
         else:
             raise ScreenScriptError(
                 f"line {line_no}: {keyword} is not a setup line (PROGRAMS, "
-                f"COPYBOOKS, MAPS, RESOURCES, TRANSACTION, FILE, TESTDATA, START) "
-                f"and no TURN has started"
+                f"COPYBOOKS, MAPS, RESOURCES, TRANSACTION, FILE, TESTDATA, MFS, "
+                f"PSB, DBD, DATABASE, START) and no TURN has started"
             )
+
+    def _start(self, rest: list[str], line_no: int) -> None:
+        script = self.script
+        assert script is not None
+        if len(rest) == 2 and rest[0].upper() == "FORMAT":
+            script.start_format = _name(rest[1], "a MOD", line_no)
+            return
+        if len(rest) != 1:
+            raise ScreenScriptError(
+                f"line {line_no}: START <transaction> or START FORMAT <mod>"
+            )
+        script.transaction = _name(rest[0], "a transaction", line_no)
+
+    def _transaction(self, rest: list[str], line_no: int) -> None:
+        script = self.script
+        assert script is not None
+        upper = [word.upper() for word in rest]
+        if (
+            len(rest) not in (3, 5)
+            or upper[1] != "RUNS"
+            or (len(rest) == 5 and upper[3] != "SPA")
+        ):
+            raise ScreenScriptError(
+                f"line {line_no}: TRANSACTION <transaction> RUNS <program> [SPA <size>]"
+            )
+        code = _name(rest[0], "a transaction", line_no)
+        script.transactions[code] = _name(rest[2], "a program", line_no)
+        if len(rest) == 5:
+            script.spa[code] = _number(rest[4], "the SPA size", line_no)
+        else:
+            # A later line for the same code replaces the earlier one whole.
+            script.spa.pop(code, None)
 
     def _step(self, keyword: str, words: list[tuple[str, bool]], line_no: int) -> None:
         turn = self.turn
         assert turn is not None
         rest = [word for word, _ in words]
         if keyword == "TYPE":
+            if len(rest) == 1 and words[0][1]:
+                turn.text = rest[0]
+                return
             if len(rest) != 3 or rest[1].upper() != "INTO" or not words[0][1]:
                 raise ScreenScriptError(f'line {line_no}: TYPE "<text>" INTO <field>')
             turn.inputs[_name(rest[2], "a field", line_no)] = rest[0]
@@ -291,7 +369,7 @@ def _comparison(words: list[tuple[str, bool]], line_no: int) -> tuple[str, bool,
 def _expect(words: list[tuple[str, bool]], line_no: int) -> ScreenExpect:
     rest = [word for word, _ in words]
     upper = [word.upper() for word in rest]
-    if len(upper) == 2 and upper[0] == "MAP":
+    if len(upper) == 2 and upper[0] in ("MAP", "FORMAT"):
         return ScreenExpect("MAP", line_no, (_name(rest[1], "a map", line_no),))
     if len(upper) >= 2 and upper[0] == "FIELD":
         operator, negated, text = _comparison(words[2:], line_no)
@@ -322,7 +400,8 @@ def _expect(words: list[tuple[str, bool]], line_no: int) -> ScreenExpect:
     if len(upper) == 2 and upper[0] == "ABEND":
         return ScreenExpect("ABEND", line_no, (rest[1].upper(),))
     raise ScreenScriptError(
-        f"line {line_no}: EXPECT takes MAP <map>, FIELD <field> TO BE|CONTAIN "
+        f"line {line_no}: EXPECT takes MAP <map>, FORMAT <mod>, FIELD <field> "
+        f"TO BE|CONTAIN "
         f'"<text>", SCREEN TO BE|CONTAIN "<text>", PROGRAMS <program>..., NEXT '
         f"TRANSACTION <transaction>, NO NEXT TRANSACTION, ABEND <code> or NO ABEND"
     )
@@ -338,9 +417,31 @@ def parse_screens(text: str) -> ScreenScript:
     script = parser.script
     if script is None:
         raise ScreenScriptError('the file must start with SCREENS "<name>"')
-    if not script.transaction:
+    if not script.transaction and not script.start_format:
         raise ScreenScriptError(
             "no START <transaction> line: say which transaction the user starts"
+        )
+    if script.transaction and script.start_format:
+        raise ScreenScriptError("START <transaction> and START FORMAT: give one")
+    if script.is_ims:
+        cics = [
+            word
+            for word, used in (
+                ("MAPS", script.maps),
+                ("FILE", script.files),
+                ("TESTDATA", script.testdata),
+            )
+            if used
+        ]
+        if cics:
+            raise ScreenScriptError(
+                f"{', '.join(cics)} is for a CICS scenario, and this one runs IMS "
+                f"(it names MFS, PSB, DBD or DATABASE)"
+            )
+    elif any(turn.text is not None for turn in script.turns):
+        raise ScreenScriptError(
+            'TYPE "<text>" with no INTO is for an IMS screen with no format; '
+            "a CICS map field needs INTO <field>"
         )
     if not script.turns:
         raise ScreenScriptError("no TURN: there is nothing to run")

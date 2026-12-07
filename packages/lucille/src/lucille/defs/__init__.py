@@ -1,15 +1,16 @@
-"""Definitions that sit beside the code: CICS CSD and BMS maps, DB2 DDL, IMS DBD, PSB and ACBGEN.
+"""Definitions that sit beside the code: CICS CSD and BMS maps, DB2 DDL, IMS DBD, PSB, ACBGEN and MFS.
 
 None of these are COBOL (or PL/I, or assembler), but an application cannot be
 understood without them: the CSD ties a transaction id to its program and a CICS file to its
 dataset, BMS maps are the screens, DDL gives a table its columns and keys,
-DBD / PSB give an IMS database its segments and a program its access, and
+DBD / PSB give an IMS database its segments and a program its access, MFS
+formats and messages are the IMS screens and how they become messages, and
 ACBGEN control statements say which of them are built into the ACB library.
 ``link_ims`` checks PSBs, DBDs and ACBGEN statements against each other.
 
     from lucille.defs import detect_definition_kind, parse_definitions
 
-    kind = detect_definition_kind(text)  # "CSD" | "BMS" | "DDL" | "DBD" | "PSB" | "ACB" | None
+    kind = detect_definition_kind(text)  # "CSD" | "BMS" | "DDL" | "DBD" | "PSB" | "ACB" | "MFS" | None
     report = parse_definitions(text, kind)     # the matching *Definitions object
     report.to_dict()
 
@@ -53,9 +54,19 @@ from .ims import (
     parse_dbd,
     parse_psb,
 )
+from .ims_gen import ImsTransactionDefinition, parse_ims_transactions
 from .mfs import MfsDefinitions, MfsField, MfsFormat, MfsMessage, MfsPage, parse_mfs
+from .mfs_messages import (
+    MfsDeviceField,
+    MfsDeviceFormat,
+    MfsMessageDefinitions,
+    MfsMessageField,
+    MfsMessageLayout,
+    MfsSegment,
+    parse_mfs_messages,
+)
 
-DefinitionKind = Literal["CSD", "BMS", "DDL", "DBD", "PSB", "ACB"]
+DefinitionKind = Literal["CSD", "BMS", "DDL", "DBD", "PSB", "ACB", "MFS"]
 Definitions = (
     CsdDefinitions
     | BmsDefinitions
@@ -63,11 +74,13 @@ Definitions = (
     | DbdDefinitions
     | PsbDefinitions
     | AcbDefinitions
+    | MfsDefinitions
 )
 
 #: Every kind, in the order ``detect_definition_kind`` tries them.
 DEFINITION_KINDS: tuple[DefinitionKind, ...] = (
     "BMS",
+    "MFS",
     "PSB",
     "DBD",
     "ACB",
@@ -76,6 +89,9 @@ DEFINITION_KINDS: tuple[DefinitionKind, ...] = (
 )
 
 _BMS = re.compile(r"^\S*[ \t]+DFHMSD[ \t]", re.MULTILINE)
+#: An MFS format or message: ``name FMT`` or ``name MSG TYPE=``.
+#: Not on a comment record (``*`` in column 1).
+_MFS = re.compile(r"^(?!\*)\S+[ \t]+(?:FMT\b|MSG[ \t]+TYPE=)", re.MULTILINE)
 _PSB = re.compile(r"^\S*[ \t]+PSBGEN\b", re.MULTILINE)
 #: A DBD statement (its NAME= may be on a continuation record).
 _DBD = re.compile(r"^\S*[ \t]+DBD[ \t]+[A-Z]+=", re.MULTILINE)
@@ -128,6 +144,8 @@ def detect_definition_kind(source: str) -> DefinitionKind | None:
         return None
     if _BMS.search(sample):
         return "BMS"
+    if _MFS.search(sample):
+        return "MFS"
     if _PSB.search(sample):
         return "PSB"
     if _DBD.search(sample) and (_SEGM.search(sample) or _is_gsam_dbd(sample)):
@@ -158,6 +176,8 @@ def parse_definitions(
         return parse_dbd(source)
     if resolved == "ACB":
         return parse_acb(source)
+    if resolved == "MFS":
+        return parse_mfs(source)
     if resolved == "CSD":
         return parse_csd(source)
     if resolved == "DDL":
@@ -190,11 +210,18 @@ __all__ = [
     "ImsFinding",
     "ImsLinks",
     "ImsSegment",
+    "ImsTransactionDefinition",
     "MfsDefinitions",
+    "MfsDeviceField",
+    "MfsDeviceFormat",
     "MfsField",
     "MfsFormat",
     "MfsMessage",
+    "MfsMessageDefinitions",
+    "MfsMessageField",
+    "MfsMessageLayout",
     "MfsPage",
+    "MfsSegment",
     "ProgramCommunicationBlock",
     "ProgramSpecificationBlock",
     "PsbDefinitions",
@@ -209,6 +236,8 @@ __all__ = [
     "parse_dbd",
     "parse_ddl",
     "parse_definitions",
+    "parse_ims_transactions",
     "parse_mfs",
+    "parse_mfs_messages",
     "parse_psb",
 ]

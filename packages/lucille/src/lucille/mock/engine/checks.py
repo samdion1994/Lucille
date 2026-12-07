@@ -423,6 +423,7 @@ def run_static_checks(
     *,
     source_origin: Path | None = None,
     real_cics: bool = False,
+    real_ims: bool = False,
 ) -> StaticCheckResult:
     """Faithful transcription of `_cmd_run`'s pre-toolchain check sequence,
     including its short-circuit behavior: each numbered stage stops the
@@ -434,7 +435,8 @@ def run_static_checks(
 
     `real_cics` (`lu mock screens`): every case runs as one task of a CICS
     session, which answers each EXEC CICS command no MOCK does
-    (`engine.real_cics`)."""
+    (`engine.real_cics`). `real_ims` too: the task is an IMS one, so its
+    CALL 'CBLTDLI' (and the abend services) go to the session as well."""
     out = _run_static_checks(
         source_path,
         cut_path,
@@ -446,6 +448,7 @@ def run_static_checks(
         case_positions,
         source_origin=source_origin,
         real_cics=real_cics,
+        real_ims=real_ims,
     )
     relabel = source_line_relabeler(out.source_location_map)
     out.problems = [
@@ -487,6 +490,7 @@ class _StaticChecks:
     case_positions: list[int] | None
     source_origin: Path | None = None
     real_cics: bool = False
+    real_ims: bool = False
     out: StaticCheckResult = field(default_factory=StaticCheckResult)
     raw_source: str = ""
     program_source: str = ""
@@ -665,6 +669,7 @@ class _StaticChecks:
             # `lu mock screens`: each case is one task of a CICS session.
             for case in suite.test_cases:
                 case.real_cics = True
+                case.real_ims = self.real_ims
         if not self._stop(
             filter_suite_cases(
                 suite, self.case_names, self.tag_names, self.case_positions
@@ -1410,6 +1415,7 @@ def _run_static_checks(
     *,
     source_origin: Path | None = None,
     real_cics: bool = False,
+    real_ims: bool = False,
 ) -> StaticCheckResult:
     run = _StaticChecks(
         source_path,
@@ -1422,6 +1428,7 @@ def _run_static_checks(
         case_positions,
         source_origin=source_origin,
         real_cics=real_cics,
+        real_ims=real_ims,
     )
     stages = (
         run.stage_read_source,

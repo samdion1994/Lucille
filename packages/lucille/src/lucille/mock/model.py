@@ -497,6 +497,9 @@ class MockTestCase:
     real_cics: bool = False
     """The case runs as one CICS task against a session (`lu mock
     screens`): every EXEC CICS command no MOCK answers goes to it."""
+    real_ims: bool = False
+    """With `real_cics`, the task is an IMS one: its CALL 'CBLTDLI' /
+    'CEETDLI' / 'CEE3ABD' / 'ILBOABN0' go to the session too."""
     file_checks: list[FileCheck] = field(default_factory=list)
     setup_moves: list[tuple[str, str]] = field(default_factory=list)  # (value, target)
     setup_move_lines: list[int] = field(default_factory=list)
