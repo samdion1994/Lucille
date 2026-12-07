@@ -112,12 +112,18 @@
   ];
 
   // impact.py's impact_of, for an f: id or a store's card id / index
+  // the last results asked for (panel selections and the Impact view), oldest dropped
   const cache = new Map();
+  const CACHE_SIZE = 50;
   function impactOf(target) {
     const key = canon(target);
     if (key === null) return null;
-    if (!cache.has(key)) cache.set(key, walk(key));
-    return cache.get(key);
+    let result = cache.get(key);
+    if (result) cache.delete(key);
+    else result = walk(key);
+    cache.set(key, result);
+    if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
+    return result;
   }
   function walk(key) {
     const groups = {};
@@ -238,6 +244,8 @@
 .zl-crud-R { background: var(--frappe-blue, #8caaee); }
 .zl-crud-U { background: var(--frappe-yellow, #e5c890); }
 .zl-crud-D { background: var(--frappe-red, #e78284); }
+.zl-crud-btn { all: unset; cursor: pointer; }
+.zl-crud-btn:focus-visible { outline: 2px solid var(--frappe-blue, #8caaee); outline-offset: 2px; border-radius: 3px; }
 .zl-crud-chips { margin-left:auto; white-space:nowrap; }
 .zl-crud-wrap { overflow:auto; max-height: calc(100vh - 260px); border:1px solid var(--hair, #414559); border-radius:10px; }
 .zl-crud-table { border-collapse:separate; border-spacing:0; font-size:12px; }
@@ -331,13 +339,13 @@
       main.querySelector('#zl-crud-empty').hidden = members.length > 0;
       wrap.hidden = !members.length;
       main.querySelector('#zl-crud-count').textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (the ${MAX_COLS} most used shown; filter to see the rest)` : ''}`;
-      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" data-store="${s}" tabindex="0" role="button" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(short(crud.stores[s].name, crud.stores[s].kind))}</th>`).join('')}</tr></thead>
-        <tbody>${members.map((m) => `<tr><th data-member="${m}" tabindex="0" role="button" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${crud.members[m].kind === 'job' ? ' <span class="zl-cell-muted" style="font-size:10px">job</span>' : ''}</th>${shown.map((s) => {
+      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" scope="col"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(short(crud.stores[s].name, crud.stores[s].kind))}</button></th>`).join('')}</tr></thead>
+        <tbody>${members.map((m) => `<tr><th scope="row"><button type="button" class="zl-crud-btn" data-member="${m}" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${crud.members[m].kind === 'job' ? ' <span class="zl-cell-muted" style="font-size:10px">job</span>' : ''}</button></th>${shown.map((s) => {
           const c = at.get(m + ',' + s);
           return c ? `<td title="${SC.hk(crud.members[m].name)} → ${SC.hk(crud.stores[s].name)}: ${[...c[0]].map((x) => LETTERS[x]).join(', ')}${c[1].length ? ` (lines ${c[1].join(', ')})` : ''}">${letterChips(c[0])}</td>` : '<td></td>';
         }).join('')}</tr>`).join('')}</tbody></table>`;
-      wrap.querySelectorAll('[data-member]').forEach((el) => activate(el, () => { impactState.target = crud.members[+el.dataset.member].ref; api.setView('impact'); }));
-      wrap.querySelectorAll('[data-store]').forEach((el) => activate(el, () => { impactState.target = +el.dataset.store; api.setView('impact'); }));
+      wrap.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => { impactState.target = crud.members[+el.dataset.member].ref; api.setView('impact'); }));
+      wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => { impactState.target = +el.dataset.store; api.setView('impact'); }));
     }
     api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; draw(); });
     main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { crudState.kind = b.dataset.kind; renderCrud(main, api); }));

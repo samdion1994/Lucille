@@ -264,7 +264,8 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
-Every context starts with `runner.EXTRACT_VERSION` (10 since COBOL CICS file rows list
+Every context starts with `runner.EXTRACT_VERSION` (11 since a `writes_table` row carries
+`write_verb`; 10 made COBOL CICS file rows list
 their `INTO` / `FROM` and `RIDFLD` items; 9 added the IDCAMS SYSIN datasets,
 assembler `=V()` literal calls and PL/I CICS and file rows). It is raised whenever an extractor yields different rows
 for the same text, so the next incremental scan extracts every file again.
