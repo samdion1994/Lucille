@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from lucille.defs.bms import parse_bms
+from lucille.defs.bms import BmsField, BmsMap, parse_bms
 from lucille.workspace.floorplan.scan_data import ScanData
 
 _MAPSET = re.compile(r"MAPSET\s*\(\s*['\"]?([A-Z0-9@#$]{1,8})", re.IGNORECASE)
@@ -104,59 +104,67 @@ class _Behind:
         return items[:MAX_BEHIND]
 
 
-def _bms_layouts(defined: dict[str, str], root: Path) -> dict[str, list[dict[str, Any]]]:
+def _bms_field_dict(field: BmsField) -> dict[str, Any] | None:
+    """Serialize one positioned BMS field into its compact preview dict."""
+    if field.row is None or field.column is None:
+        return None
+    entry: dict[str, Any] = {"k": field.kind, "r": field.row, "c": field.column}
+    optional = (
+        ("n", field.name),
+        ("l", field.length),
+        ("i", field.initial),
+        ("a", field.attributes),
+        ("clr", field.color),
+        ("occ", field.occurs),
+    )
+    for key, val in optional:
+        if val is not None and val != "" and val != []:
+            entry[key] = val
+    return entry
+
+
+def _bms_map_dict(mapset_name: str, bms_map: BmsMap, rel_path: str) -> dict[str, Any]:
+    """Serialize one BMS map and its positioned fields for UI preview."""
+    fields_out = [
+        item for f in bms_map.fields if (item := _bms_field_dict(f)) is not None
+    ]
+    m_out: dict[str, Any] = {
+        "mapset": mapset_name,
+        "map": bms_map.name,
+        "rows": bms_map.rows,
+        "cols": bms_map.columns,
+        "file": rel_path,
+        "fields": fields_out,
+    }
+    if bms_map.origin_line is not None:
+        m_out["ol"] = bms_map.origin_line
+    if bms_map.origin_column is not None:
+        m_out["oc"] = bms_map.origin_column
+    return m_out
+
+
+def _parse_bms_file(root: Path, rel_path: str) -> dict[str, list[dict[str, Any]]]:
+    """Read and serialize all mapsets from one BMS member."""
+    try:
+        source = (root / rel_path).read_text("utf-8", errors="replace")
+    except OSError:
+        return {}
+    defs = parse_bms(source)
+    return {
+        ms.name: [_bms_map_dict(ms.name, m, rel_path) for m in ms.maps]
+        for ms in defs.mapsets
+    }
+
+
+def _bms_layouts(
+    defined: dict[str, str], root: Path
+) -> dict[str, list[dict[str, Any]]]:
     """Mapset name -> compact list of parsed BMS map layouts for UI preview."""
     parsed_files: dict[str, dict[str, list[dict[str, Any]]]] = {}
     layouts: dict[str, list[dict[str, Any]]] = {}
     for mapset_name, rel_path in defined.items():
         if rel_path not in parsed_files:
-            file_maps: dict[str, list[dict[str, Any]]] = {}
-            try:
-                source = (root / rel_path).read_text("utf-8", errors="replace")
-            except OSError:
-                parsed_files[rel_path] = file_maps
-            else:
-                defs = parse_bms(source)
-                for ms in defs.mapsets:
-                    maps_out: list[dict[str, Any]] = []
-                    for m in ms.maps:
-                        fields_out: list[dict[str, Any]] = []
-                        for f in m.fields:
-                            if f.row is None or f.column is None:
-                                continue
-                            entry: dict[str, Any] = {
-                                "k": f.kind,
-                                "r": f.row,
-                                "c": f.column,
-                            }
-                            if f.name:
-                                entry["n"] = f.name
-                            if f.length is not None:
-                                entry["l"] = f.length
-                            if f.initial is not None:
-                                entry["i"] = f.initial
-                            if f.attributes:
-                                entry["a"] = f.attributes
-                            if f.color:
-                                entry["clr"] = f.color
-                            if f.occurs is not None:
-                                entry["occ"] = f.occurs
-                            fields_out.append(entry)
-                        m_out: dict[str, Any] = {
-                            "mapset": ms.name,
-                            "map": m.name,
-                            "rows": m.rows,
-                            "cols": m.columns,
-                            "file": rel_path,
-                            "fields": fields_out,
-                        }
-                        if m.origin_line is not None:
-                            m_out["ol"] = m.origin_line
-                        if m.origin_column is not None:
-                            m_out["oc"] = m.origin_column
-                        maps_out.append(m_out)
-                    file_maps[ms.name] = maps_out
-                parsed_files[rel_path] = file_maps
+            parsed_files[rel_path] = _parse_bms_file(root, rel_path)
         if mapset_name in parsed_files[rel_path]:
             layouts[mapset_name] = parsed_files[rel_path][mapset_name]
     return layouts

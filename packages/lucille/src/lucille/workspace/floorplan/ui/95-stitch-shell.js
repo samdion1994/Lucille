@@ -1764,12 +1764,14 @@ html.zl-side-collapsed .zl-map-arrow {
   function bindRowActivation(container, selector, onActivate) {
     container.querySelectorAll(selector).forEach((el) => {
       el.addEventListener('click', (ev) => {
-        if (ev.target.closest('button[data-stop-row]')) return;
+        const nested = ev.target.closest('button, a, input, select, [data-stop-row]');
+        if (nested && nested !== el) return;
         onActivate(el, ev);
       });
       el.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' || ev.key === ' ') {
-          if (ev.target.closest('button[data-stop-row]')) return;
+          const nested = ev.target.closest('button, a, input, select, [data-stop-row]');
+          if (nested && nested !== el) return;
           ev.preventDefault();
           onActivate(el, ev);
         }
@@ -3067,10 +3069,14 @@ html.zl-side-collapsed .zl-map-arrow {
     function renderTxTestData(tx) {
       const dsList = tx.txDatasets || [];
       let dsIdx = 0, layIdx = 0, recIdx = 0, viewIdx = 0;
-      let rows = 10, seed = '', fmt = 'csv', busy = false, out = null;
+      let rows = 10, seed = '', fmt = 'csv', busy = false, out = null, reqSeq = 0;
       const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
+      const host = document.createElement('div');
+      main.innerHTML = '';
+      main.appendChild(host);
 
       function paint() {
+        if (!host.isConnected) return;
         const d = dsList[dsIdx] || dsList[0];
         const layouts = d?.layouts || [];
         const l = layouts[layIdx] || layouts[0];
@@ -3079,7 +3085,7 @@ html.zl-side-collapsed .zl-map-arrow {
         const views = rec?.views || [];
         const v = views[viewIdx] || views[0];
 
-        main.innerHTML = `
+        host.innerHTML = `
           <div class="zl-page">
             <div class="zl-detail-actions">
               <button type="button" class="zl-back-btn" id="zl-txd-back">← Back to Transaction</button>
@@ -3134,7 +3140,7 @@ html.zl-side-collapsed .zl-map-arrow {
                   ${out && !out.error ? `<button type="button" class="zl-back-btn" id="zl-txd-dl">Download</button>` : ''}
                 </div>
 
-                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata ${h(d.name)} --rows ${rows}</code></p>` : ''}
+                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata --rows ${rows}</code></p>` : ''}
                 ${out?.error ? `<p style="font-size:13px;color:var(--frappe-red);">${h(out.error)}</p>` : ''}
                 ${out && out.text != null ? `<pre class="zl-code-block">${h(out.text)}</pre>` : ''}
                 ${out && out.base64 ? `<p style="font-size:13px;color:var(--frappe-green);">Generated ${out.rows || rows} EBCDIC records (${out.bytes || '?'} bytes). Click <strong>Download</strong> to save <code>.bin</code>.</p>` : ''}
@@ -3143,17 +3149,18 @@ html.zl-side-collapsed .zl-map-arrow {
           </div>
         `;
 
-        document.getElementById('zl-txd-back')?.addEventListener('click', () => renderTransactions());
+        document.getElementById('zl-txd-back')?.addEventListener('click', () => { reqSeq++; renderTransaction(); });
         document.getElementById('zl-txd-map')?.addEventListener('click', () => {
+          reqSeq++;
           if (tx.flowId) playInMap(tx.flowId);
           else openInMap('f:' + tx.file);
         });
-        main.querySelectorAll('#zl-txd-ds-pills .zl-filter-pill').forEach((b) => {
-          b.addEventListener('click', () => { dsIdx = +b.dataset.dsidx; layIdx = 0; recIdx = 0; viewIdx = 0; out = null; paint(); });
+        host.querySelectorAll('#zl-txd-ds-pills .zl-filter-pill').forEach((b) => {
+          b.addEventListener('click', () => { reqSeq++; dsIdx = +b.dataset.dsidx; layIdx = 0; recIdx = 0; viewIdx = 0; busy = false; out = null; paint(); });
         });
-        main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; out = null; paint(); }));
-        main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; out = null; paint(); }));
-        main.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { viewIdx = +b.dataset.vidx; out = null; paint(); }));
+        host.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; layIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; busy = false; out = null; paint(); }));
+        host.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; recIdx = +b.dataset.ridx; viewIdx = 0; busy = false; out = null; paint(); }));
+        host.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; viewIdx = +b.dataset.vidx; busy = false; out = null; paint(); }));
 
         const syncInputs = () => {
           const rEl = document.getElementById('zl-txd-rows');
@@ -3178,17 +3185,24 @@ html.zl-side-collapsed .zl-map-arrow {
             format: ascii ? 'records' : fmt,
             charset: ascii ? 'ascii' : 'ebcdic',
           };
+          const myReq = ++reqSeq;
+          const mySel = { dsIdx, layIdx, recIdx, viewIdx };
           busy = true; out = null; paint();
+          let nextOut;
           try {
             const res = await fetch('/api/mockdata', {
               method: 'POST',
               headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
               body: JSON.stringify(body),
             }).then((x) => x.json());
-            out = res && (res.text != null || res.base64) ? res : { error: (res && res.error) || 'Generating failed.' };
+            nextOut = res && (res.text != null || res.base64) ? res : { error: (res && res.error) || 'Generating failed.' };
           } catch {
-            out = { error: 'Could not reach the map server.' };
+            nextOut = { error: 'Could not reach the map server.' };
           }
+          if (!host.isConnected || myReq !== reqSeq || mySel.dsIdx !== dsIdx || mySel.layIdx !== layIdx || mySel.recIdx !== recIdx || mySel.viewIdx !== viewIdx) {
+            return;
+          }
+          out = nextOut;
           busy = false;
           paint();
         });
