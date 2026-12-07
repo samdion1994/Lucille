@@ -209,9 +209,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 11: a ``DEFINE AIX`` row carries its ``keys`` and ``unique``.
 #: 12: COBOL ``sends_map`` / ``receives_map`` / ``starts_transaction`` rows
 #: (``cobol_screens.py``).
-#: 13: lint findings of COBOL programs and JCL files (``measures["lint"]``),
+#: 13: a ``writes_table`` row carries ``write_verb``.
+#: 14: lint findings of COBOL programs and JCL files (``measures["lint"]``),
 #: every dead paragraph and unused field (no longer the first 50).
-EXTRACT_VERSION = 13
+EXTRACT_VERSION = 14
 
 
 def _members_tag() -> str:

@@ -1487,6 +1487,14 @@ html.zl-side-collapsed .zl-map-arrow {
           <span class="zl-nav-ico">${ICONS.folder_open}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
         </button>
+        <button type="button" class="zl-nav-item" data-view="crud" title="CRUD matrix">
+          <span class="zl-nav-ico">${ICONS.domain}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">CRUD matrix</span><span class="zl-nav-sub">Who changes which data</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="impact" title="Impact of a change">
+          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Impact</span><span class="zl-nav-sub">What a change reaches</span></span>
+        </button>
         <button type="button" class="zl-nav-item" data-view="transaction" title="Transaction">
           <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Transaction</span><span class="zl-nav-sub">CICS, IMS entry</span></span>
@@ -3596,7 +3604,7 @@ html.zl-side-collapsed .zl-map-arrow {
   }
 
   // ---------- View Switching & URL Hash Sync ----------
-  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'transaction', 'screens', 'batch', 'mock', 'map']);
+  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'crud', 'impact', 'transaction', 'screens', 'batch', 'mock', 'map']);
   let currentView = 'home';
 
   function parseViewHash() {
@@ -3658,7 +3666,12 @@ html.zl-side-collapsed .zl-map-arrow {
     else if (view === 'batch') renderBatch();
     else if (view === 'metrics') renderMetrics();
     else if (view === 'mock') renderMock();
+    else if (window.ZL_EXTRA_VIEWS?.[view]) {
+      // the CRUD matrix and impact views (96-crud-impact.js)
+      window.ZL_EXTRA_VIEWS[view](main, { setView, openInMap, searchBoxHtml, bindSearchBox });
+    }
   }
+  window.ZL_SHOW_VIEW = (view) => setView(view);
 
   // Every entry the shell writes is #view=<name>; any other entry (a map
   // selection, or the map's root, which has no fragment) is the map's.
