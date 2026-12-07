@@ -131,6 +131,7 @@ def screen_connections(
             row.source_name,
             row.type,
             str(row.detail.get("cics_command")),
+            row.target_kind,
             row.target_name,
         ),
         lists=("maps",),

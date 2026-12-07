@@ -9,7 +9,7 @@ import pytest
 
 from lucille.scan import api
 from lucille.workspace.docs import cli as docs_cli
-from lucille.workspace.floorplan import scan_data, screens
+from lucille.workspace.floorplan import online, scan_data, screens
 from tests.scan.test_scan_screens import REPO, SCREEN_TYPES
 
 
@@ -33,6 +33,9 @@ def test_floorplan_reads_the_mapsets_from_the_rows(
     defined, sends = screens.mapsets(scan, tmp_path)  # no source to read
     assert defined == {"LISTSET": "bms/LISTSET.bms", "SIGNSET": "bms/SIGNSET.bms"}
     assert sends == {"cobol/ONLINE.cbl": ["ALONE", "LISTSET", "SIGNSET"]}
+    # PL/I yields no screen rows: its source is read
+    pli = screens.mapsets(scan, root)[1]["pli/PLISCR.pli"]
+    assert pli == ["LISTSET"]
     # a scan from before the rows: the source is read, and MAPSET(WS-MAPSET)
     # gives a wrong name (WS) the rows do not
     older = scan_data.ScanData(
@@ -41,7 +44,7 @@ def test_floorplan_reads_the_mapsets_from_the_rows(
         scan.files,
         [link for link in scan.links if link.type not in SCREEN_TYPES],
     )
-    assert screens.mapsets(older, root)[1] == {"cobol/ONLINE.cbl": ["SIGNSET", "WS"]}
+    assert screens.mapsets(older, root)[1]["cobol/ONLINE.cbl"] == ["SIGNSET", "WS"]
 
 
 def test_docs_page_lists_screens_and_next_transactions(
@@ -57,3 +60,22 @@ def test_docs_page_lists_screens_and_next_transactions(
     nxt = page.split("## Next transaction", 1)[1].split("## ", 1)[0]
     assert "| CICS START TRANSID | 21 |" in nxt
     assert "CICS RETURN TRANSID (name in a variable) | 23 |" in nxt
+
+
+def test_a_return_to_another_transaction_is_no_pseudo_conversation(
+    scanned: tuple[Path, Path],
+) -> None:
+    scan = scan_data.load_scan(scanned[1])
+    by_id = {f.id: f for f in scan.files}
+    other = next(f for f in scan.files if f.name == "OTHER")
+    screen = online.Screen(other)
+    for link in scan.links:
+        if link.source_id == other.id:
+            online._add_link(screen, link, by_id)
+    # RETURN TRANSID(WS-DIGITS), (TXID) untraced, ('TXID')
+    assert screen.returns == {"1234", "TXID", ""}
+    screen.returns = {"1234"}
+    screen.tran = "SELF"
+    assert not online.returns_to_itself(screen)  # RETURN TRANSID another one
+    screen.tran = "1234"
+    assert online.returns_to_itself(screen)

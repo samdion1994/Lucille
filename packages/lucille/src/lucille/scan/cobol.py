@@ -70,13 +70,14 @@ def normalize(name: object) -> str:
     return str(name).strip().strip("'\"").strip().upper()
 
 
-def clean_values(values: Iterable[object]) -> list[str]:
+def clean_values(values: Iterable[object], digits: bool = False) -> list[str]:
     """The program names among a dynamic CALL's possible values: padding and
-    quotes stripped, upper case, without blanks, numbers and repeats."""
+    quotes stripped, upper case, without blanks, numbers and repeats.
+    *digits* keeps the all-digit values (a CICS transaction id may be one)."""
     out: list[str] = []
     for value in values:
         name = str(value).strip(" \x00\xff'\"").upper()
-        if name and not name.isdigit() and name not in out:
+        if name and (digits or not name.isdigit()) and name not in out:
             out.append(name)
     return out
 
@@ -163,6 +164,13 @@ class _Units:
         for unit in self.units:
             if unit.name == unit_name:
                 return _resolve_variable(unit, variable)
+        return [], True
+
+    def resolve_ids(self, unit_name: str, variable: str) -> tuple[list[str], bool]:
+        """As ``resolve``, all-digit values kept: CICS transaction ids."""
+        for unit in self.units:
+            if unit.name == unit_name:
+                return _resolve_variable(unit, variable, digits=True)
         return [], True
 
 
@@ -262,7 +270,9 @@ def _call_connections(node: Any, units: _Units) -> list[Connection]:
     return _dynamic_call(source, normalize(target), values, incomplete, line)
 
 
-def _resolve_variable(unit: _Unit, variable: str) -> tuple[list[str], bool]:
+def _resolve_variable(
+    unit: _Unit, variable: str, digits: bool = False
+) -> tuple[list[str], bool]:
     if unit.analyzer is None:
         return [], True
     try:
@@ -270,7 +280,7 @@ def _resolve_variable(unit: _Unit, variable: str) -> tuple[list[str], bool]:
     except Exception:  # an unresolvable operand is not an error
         logger.debug("cannot resolve %s", variable, exc_info=True)
         return [], True
-    return clean_values(values or ()), bool(incomplete)
+    return clean_values(values or (), digits), bool(incomplete)
 
 
 def _cics_connections(node: Any, units: _Units) -> list[Connection]:
@@ -435,7 +445,7 @@ def _ast_connections(
         cobol_data.cics_file_connections(cics_nodes, units.unit_at, units.resolve)
     )
     rows.extend(
-        cobol_screens.screen_connections(cics_nodes, units.unit_at, units.resolve)
+        cobol_screens.screen_connections(cics_nodes, units.unit_at, units.resolve_ids)
     )
     dli_calls = _dli_calls(ast, wrappers)
     rows.extend(cobol_data.ims_connections(dli_calls, units.unit_at))

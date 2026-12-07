@@ -39,8 +39,9 @@ def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[
     """Mapset name -> its BMS member's path, and program path -> the mapset
     names it sends or receives: the scan's ``sends_map`` / ``receives_map``
     rows (a mapset a data name holds included). A program the scan could
-    not parse, or a scan from before those rows, is read for a literal
-    ``MAPSET('X')`` instead."""
+    not parse, one in a language with no such rows (PL/I, assembler), or a
+    scan from before those rows, is read for a literal ``MAPSET('X')``
+    instead."""
     defined: dict[str, str] = {}
     for f in scan.files:
         if f.kind == "bms":
@@ -63,7 +64,7 @@ def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[
             continue
         if f.path in stored:
             sends[f.path] = sorted(stored[f.path])
-        elif not stored or f.parse_status == "error":
+        elif not stored or f.parse_status == "error" or f.language != "cobol":
             names = _literal_mapsets(root / f.path)
             if names:
                 sends[f.path] = names

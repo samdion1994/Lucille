@@ -45,6 +45,26 @@ ONLINE = """\
            GOBACK.
 """
 
+OTHER = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OTHER.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-DIGITS    PIC X(4) VALUE '1234'.
+       01  TXID         PIC X(4).
+       PROCEDURE DIVISION.
+           EXEC CICS RETURN TRANSID(WS-DIGITS) END-EXEC.
+           EXEC CICS RETURN TRANSID(TXID) END-EXEC.
+           EXEC CICS RETURN TRANSID('TXID') END-EXEC.
+           GOBACK.
+"""
+
+PLISCR = """\
+PLISCR: PROC OPTIONS(MAIN);
+  EXEC CICS SEND MAP('LISTMAP') MAPSET('LISTSET') ERASE;
+END PLISCR;
+"""
+
 SIGNSET = """\
 SIGNSET  DFHMSD TYPE=MAP,MODE=INOUT,LANG=COBOL
 SIGNMAP  DFHMDI SIZE=(24,80)
@@ -67,6 +87,8 @@ DEFINE MAPSET(SIGNSET) GROUP(G1)
 
 REPO = {
     "cobol/ONLINE.cbl": ONLINE,
+    "cobol/OTHER.cbl": OTHER,
+    "pli/PLISCR.pli": PLISCR,
     "bms/SIGNSET.bms": SIGNSET,
     "bms/LISTSET.bms": LISTSET,
     "csd/APP.csd": APP_CSD,
@@ -162,7 +184,7 @@ def test_send_text_and_terminal_receive_make_no_row(db: sqlite3.Connection) -> N
 
 
 def test_transactions_started(db: sqlite3.Connection) -> None:
-    rows = _rows(db, "starts_transaction")
+    rows = [r for r in _rows(db, "starts_transaction") if r["source_name"] == "ONLINE"]
     start = _one(rows, target_name="PRNT")
     assert start["target_kind"] == "transaction"
     assert start["detail"]["cics_command"] == "START"
@@ -185,3 +207,18 @@ def test_summary_names_the_screens(db: sqlite3.Connection) -> None:
     assert "Shows mapsets LISTSET, SIGNSET." in text  # ALONE is not in the scan
     # its own transaction is the pseudo-conversation, not a hand-over
     assert "Starts transaction PRNT next." in text
+
+
+def test_an_all_digit_transaction_id_in_a_data_name_is_kept(
+    db: sqlite3.Connection,
+) -> None:
+    row = _one(_rows(db, "starts_transaction"), target_name="1234")
+    assert (row["source_name"], row["target_kind"]) == ("OTHER", "transaction")
+    assert row["detail"]["variable_name"] == "WS-DIGITS"
+
+
+def test_a_data_name_and_a_literal_of_one_name_stay_two_rows(
+    db: sqlite3.Connection,
+) -> None:
+    rows = [r for r in _rows(db, "starts_transaction") if r["target_name"] == "TXID"]
+    assert sorted(r["target_kind"] for r in rows) == ["transaction", "variable"]
