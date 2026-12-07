@@ -28,6 +28,7 @@ from ._asm import (
     as_int,
     as_list,
     flatten,
+    keyword_texts,
     read_statements,
 )
 
@@ -61,7 +62,6 @@ SYSTEM_LITERALS = frozenset(
 #: Statements of an MFS member this module reads past without modelling.
 _NOT_MODELLED = frozenset({"TABLE", "IF", "ENDTAB", "PASSWORD", "PDB", "PD", "RCD"})
 _QUOTED = re.compile(r"^[CX]?'(.*)'$", re.DOTALL)
-_FILL = re.compile(r"\bFILL=([CX]?'(?:[^']|'')*'|[A-Za-z0-9]+)", re.IGNORECASE)
 
 
 @dataclass
@@ -313,8 +313,7 @@ def _pfk(stmt: AsmStatement) -> tuple[str | None, dict[int, str]]:
 def _fill(stmt: AsmStatement) -> str:
     # The operand as written: FILL='0' is the literal 0, which the parsed
     # value (quotes taken off) no longer tells from a keyword.
-    written = _FILL.search(stmt.operand_text)
-    raw = written.group(1).strip() if written else ""
+    raw = keyword_texts(stmt).get("FILL", "").strip()
     if not raw:
         return " "
     if raw.upper() == "NULL":

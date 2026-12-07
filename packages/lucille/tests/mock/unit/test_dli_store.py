@@ -321,3 +321,48 @@ def test_get_next_resumes_when_another_pcb_deletes_the_resume_point():
 
     result = first.call("GN", b"", [b"ACCOUNT  "])
     assert (result.status, result.io_area[:6]) == ("  ", b"100003")
+
+
+def test_an_unqualified_get_through_an_insert_only_pcb_is_refused():
+    result = DliPcb(_database(), "I").call("GU", b"", [])
+
+    assert result.status == "AM"
+    # A segment override that can read keeps the unqualified call working.
+    mixed = DliPcb(_database(), "I", segment_options={"TRANS": "G"})
+    assert mixed.call("GU", b"", []).status == "  "
+    assert mixed.segment_name == "TRANS"
+
+
+def _three_levels() -> DliDatabase:
+    kinds = [
+        DliSegmentType("ROOT", None, 2, 1, (0, 2, True), {"KEY": (0, 2, "C")}),
+        DliSegmentType("CHILD", "ROOT", 2, 2, (0, 2, True), {"KEY": (0, 2, "C")}),
+        DliSegmentType("GRAND", "CHILD", 2, 3, (0, 2, True), {"KEY": (0, 2, "C")}),
+    ]
+    database = DliDatabase("TREEDB", kinds)
+    rows = [b"ROOT    R1", b"CHILD   C1", b"GRAND   G1"]
+    rows += [b"ROOT    R2", b"CHILD   C2", b"GRAND   G2"]
+    assert database.load_segments(rows) == []
+    return database
+
+
+def test_command_code_l_within_parent_stays_under_the_parentage():
+    pcb = DliPcb(_three_levels())
+    pcb.call("GU", b"", [b"ROOT    (KEY     = R2)"])
+
+    found = pcb.call("GNP", b"", [b"CHILD   *L ", b"GRAND    "])
+
+    assert (found.status, found.io_area) == ("  ", b"G2")
+
+
+def test_a_delete_through_another_pcb_drops_the_hold_on_that_segment():
+    database = _database()
+    first, second = DliPcb(database, "A"), DliPcb(database, "A")
+    held = first.call("GHU", b"", [_account("100001")]).io_area
+    second_held = second.call("GHU", b"", [_account("100001")]).io_area
+    assert second.call("DLET", second_held, []).status == "  "
+
+    assert first.call("REPL", held, []).status == "DJ"
+    assert first.call("DLET", held, []).status == "DJ"
+    result = first.call("GN", b"", [b"ACCOUNT  "])
+    assert (result.status, result.io_area[:6]) == ("  ", b"100002")

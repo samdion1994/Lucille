@@ -9,7 +9,8 @@ command through the runtime broker to the session.
 A DL/I call (``CALL 'CBLTDLI'`` or ``'CEETDLI'``) and an abend call
 (``CEE3ABD``, ``ILBOABN0``) get a session directive too: an IMS program run
 by `lu mock screens` sends them over the same wire (`splicer.dli_wire`) to
-an IMS session.
+an IMS session. An IMS case gets no EXEC CICS directive: its session
+answers none, so the refusal gate stops such a program before it runs.
 """
 
 from __future__ import annotations
@@ -34,7 +35,14 @@ def expand_real_cics(suite: MockTestSuite, ast: Any, surface: Any, out: Any) -> 
             continue
         own: list[MockDirective] = []
         seen: set[str] = set()
-        for site in reachable_sites(ast, surface, case, hooks, MockCategory.CICS):
+        # An IMS task's session answers no EXEC CICS: left unanswered, the
+        # statement is refused before the program runs.
+        cics_sites = (
+            []
+            if case.real_ims
+            else reachable_sites(ast, surface, case, hooks, MockCategory.CICS)
+        )
+        for site in cics_sites:
             if matching_directives(case.mocks, site):
                 continue
             text = (site.match_text or "").strip()

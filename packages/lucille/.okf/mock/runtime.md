@@ -1280,9 +1280,14 @@ reads need one of G/R/D/A (`_may_read`, else AM), ISRT needs I/A, REPL R/A,
 DLET D/A, all per target segment. L is applied at the level of its SSA
 (`_search`: an SSA without L moves on to the next occurrence when nothing
 below qualifies; over a level no SSA names, L looks only under its first
-occurrence that holds a match). `restore` installs a deep copy, so the
+occurrence that holds a match; an SSA above the last looks only at the
+candidates and the occurrences they are in, so a GNP stays under its
+parentage). An unqualified get through a PCB that can read no sensitive
+segment is AM. `restore` installs a deep copy, so the
 snapshot survives a second backout. `DliDatabase.pcbs` (a WeakSet) lets a
-DLET move another PCB's resume point (`_move_others_past`). Native zoned
+DLET move another PCB's resume point (`_move_others_past`); another PCB
+positioned on or holding the removed segment (or a dependent) loses its
+position and hold as after its own DLET, so its next REPL/DLET is DJ. Native zoned
 negatives are `p`..`y`. `ImsTask` resets every DB PCB at an I/O GU (sync
 point) and after ROLB; PURG/CHNG on an alternate PCB clear its SPA marker.
 `ImsSession.run_turn` reports the conversation still on after any key

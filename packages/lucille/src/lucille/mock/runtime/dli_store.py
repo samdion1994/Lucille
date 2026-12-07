@@ -604,6 +604,11 @@ class DliPcb:
                 AM,
                 problem=f"{function} of {target} through PROCOPT={self.options(target)}",
             )
+        if target is None and not any(self._may_read(s) for s in self.sensitive):
+            return DliCall(
+                AM,
+                problem=f"{function} through PROCOPT={self.procopt}: nothing readable",
+            )
         candidates = self._candidates(function)
         if candidates is None:
             return DliCall(GP)
@@ -641,10 +646,22 @@ class DliPcb:
         SSA without L moves on to the next occurrence when nothing below it
         qualifies."""
         allowed = {id(node) for node in pool}
-        return self._search(list(self.database.roots), ssas, allowed)
+        # An SSA above the last looks only at candidates and the occurrences
+        # they are in (a GNP stays under its parentage).
+        reach = set(allowed)
+        for node in pool:
+            parent = node.parent
+            while parent is not None and id(parent) not in reach:
+                reach.add(id(parent))
+                parent = parent.parent
+        return self._search(list(self.database.roots), ssas, allowed, reach)
 
     def _search(
-        self, scope: list[DliSegment], ssas: Sequence[Ssa], allowed: set[int]
+        self,
+        scope: list[DliSegment],
+        ssas: Sequence[Ssa],
+        allowed: set[int],
+        reach: set[int],
     ) -> DliSegment | None:
         ssa, rest = ssas[0], ssas[1:]
         matches = [
@@ -652,7 +669,7 @@ class DliPcb:
             for node in self.database.walk(scope, visible=self._visible)
             if node.type == ssa.segment
             and (not ssa.qualified or self._qualifies(node, ssa))
-            and (rest or id(node) in allowed)
+            and id(node) in (reach if rest else allowed)
         ]
         if "L" in ssa.codes and matches:
             # Over a level no SSA names, only under its first occurrence
@@ -662,7 +679,11 @@ class DliPcb:
                 matches = [m for m in matches if self._top(m, scope) is first]
             matches = matches[-1:]
         for node in matches:
-            found = self._search(list(node.children), rest, allowed) if rest else node
+            found = (
+                self._search(list(node.children), rest, allowed, reach)
+                if rest
+                else node
+            )
             if found is not None:
                 return found
         return None
@@ -780,13 +801,26 @@ class DliPcb:
 
     def _move_others_past(self, removed: DliSegment) -> None:
         """Another PCB whose resume point (after its own DLET) is the
-        segment this one removes, or below it, resumes after it instead."""
+        segment this one removes, or below it, resumes after it instead.
+        One positioned on (or holding) the segment or a dependent loses its
+        position and hold, as after a DLET of its own: its next REPL or
+        DLET gets DJ, its next GN goes on after the removed segment."""
         for other in list(self.database.pcbs):
-            start = other.after_delete
-            if other is self or not other.deleted or start is None:
+            if other is self:
                 continue
-            if self._inside(start, removed):
+            if other.held is not None and self._inside(other.held, removed):
+                other.held = None
+            position = other.position
+            if position is not None and self._inside(position, removed):
+                other.position = None
+                other.deleted = True
                 other.after_delete = other._next_after(removed)
+            elif other.deleted and other.after_delete is not None:
+                if self._inside(other.after_delete, removed):
+                    other.after_delete = other._next_after(removed)
+            parentage = other.parentage
+            if parentage is not None and self._inside(parentage, removed):
+                other.parentage = None
 
     def _next_after(self, node: DliSegment) -> DliSegment | None:
         """The segment after `node` and its dependents, in hierarchical order."""

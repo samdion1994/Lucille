@@ -588,8 +588,9 @@ Three IMS MPPs (ACCTINQ, ACCTDEP, ACCTUPD), MFS, PSBs, a DBD, a stage 1
 `tests/mock/integration/test_ims_screens_example.py` runs both compiled and a
 wrong EXPECT. Unit tests with no compiler: `test_ims_session.py` (a stand-in
 program over `ImsTask`: MID input, MOD output, switch, SPA, backout, PA1),
-`test_dli_store.py` (DL/I calls and SSAs), `test_ims_chain.py`
-(`prepare_ims_session` problems on a copy of the example),
+`test_dli_store.py` (DL/I calls and SSAs, PROCOPT, L by level, a DLET
+through another PCB), `test_ims_chain.py` (`prepare_ims_session` problems
+on a copy of the example; an EXEC CICS in an IMS program refused),
 `test_ims_screen_script.py`, `test_dli_wire_splicer.py`; in defs,
 `tests/defs/unit/test_mfs_messages.py` and `test_ims_gen.py`.
 

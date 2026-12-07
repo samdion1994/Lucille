@@ -2082,4 +2082,6 @@ as numbers; a numeric I/O area goes as bytes and is read back. An unquoted
 numeric literal operand is sent as a literal, and `X'..'` literals as the
 bytes they stand for. The CALL directives are added only when the case has
 `real_ims` (`run_static_checks(real_ims=)`, `ProgramBuilder.ims`), so a CICS
-scenario still refuses an unhandled CALL 'CBLTDLI' before it runs.
+scenario still refuses an unhandled CALL 'CBLTDLI' before it runs; an IMS
+case gets no EXEC CICS directive, so an EXEC CICS in an IMS program is
+refused (UNMOCKED_CICS) before it runs.

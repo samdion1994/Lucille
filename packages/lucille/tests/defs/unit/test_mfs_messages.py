@@ -145,6 +145,11 @@ def test_fill_divisions_and_comments():
     assert [f.name for f in report.formats[0].fields] == ["A"]
     assert report.warnings[0]["message"] == "format F1: only the first DIV is read"
     assert report.messages[0].segments[0].fields[0].fill == "0"
+    quoted = parse(
+        "I2       MSG   TYPE=INPUT\n"
+        "         MFLD  'FILL=NULL',LTH=12,FILL=PT\n         MSGEND\n"
+    )
+    assert quoted.messages[0].segments[0].fields[0].fill == " "
     assert (
         detect_definition_kind("* FMT DEFINITIONS\nDEFINE FILE(X) GROUP(G)\n") != "MFS"
     )

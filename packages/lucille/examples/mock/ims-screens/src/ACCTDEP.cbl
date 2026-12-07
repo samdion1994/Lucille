@@ -81,6 +81,9 @@
                    ACCOUNT-SSA
       *        A BALANCE THAT WOULD NOT FIT IS NEVER WRITTEN.
                IF ACCT-BALANCE + IN-AMOUNT > 999999999
+                   IF IN-AMOUNT > 1000000
+                       CALL 'CEE3ABD' USING ABEND-CODE ABEND-TIMING
+                   END-IF
                    CALL 'CBLTDLI' USING FUNC-GU IO-PCB IN-MSG
                    EXIT PARAGRAPH
                END-IF

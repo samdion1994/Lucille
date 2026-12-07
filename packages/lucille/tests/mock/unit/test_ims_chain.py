@@ -106,3 +106,28 @@ def test_the_pcbs_come_from_dlitcbl_else_the_procedure_division():
 
     assert ims_entry_using(dlitcbl) == ("IO-PCB", "DB-PCB")
     assert ims_entry_using(other) == ("IO-PCB", "DB-PCB")
+
+
+def test_an_ims_program_with_exec_cics_is_refused_before_it_runs(tmp_path: Path):
+    from lucille.mock.engine.screen_chain import ProgramBuilder
+
+    source = tmp_path / "MIXED.cbl"
+    source.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. MIXED.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           EXEC CICS RETURN END-EXEC.\n"
+        "           GOBACK.\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def check(ims: bool) -> object:
+        builder = ProgramBuilder(None, work, [tmp_path], [], ims=ims)  # type: ignore[arg-type]
+        return builder._check("MIXED", source, work)
+
+    assert not isinstance(check(False), list)  # a CICS task answers it
+    problems = check(True)
+    assert isinstance(problems, list)
+    assert any("CICS" in line for line in problems)

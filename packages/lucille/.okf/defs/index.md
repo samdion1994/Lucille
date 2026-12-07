@@ -245,7 +245,9 @@ dfld, literal, `(dfld,'default')`, system literals such as `DATE2`, `LTH=`,
 `JUST=R`, `FILL=`, `ATTR=YES` for two attribute bytes) become
 `MfsMessageLayout` / `MfsSegment` / `MfsMessageField`. Later DPAGEs and
 LPAGEs, later DIVs, `TABLE`, `IF` and other statements are warnings;
-`FILL=` is read as written (`FILL='0'` is the literal 0); only the system
+`FILL=` is read as written from the top-level keyword operand
+(`keyword_texts`: `FILL='0'` is the literal 0, a `'FILL=NULL'` literal is
+not the keyword); only the system
 literals the screen runner fills are accepted. The two MFS readers
 were written at the same time in separate PRs (floorplan preview, 2026-12-07;
 IMS screens, 2026-12-07); folding them into one is open.
