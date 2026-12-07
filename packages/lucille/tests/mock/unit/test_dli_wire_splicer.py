@@ -43,3 +43,30 @@ def test_literals_numbers_and_by_value_arguments():
     assert "A1=1001" in command
     assert "MOVE WS-CNT TO UT-CICS-NUMV" in lines
     assert "PERFORM UT-CICS-PUTN" in lines
+
+
+def test_a_numeric_io_area_still_travels_as_bytes():
+    lines = real_dli_site_lines(
+        "CBLTDLI",
+        [
+            DliArgument("WS-COUNT"),
+            DliArgument("WS-GU"),
+            DliArgument("DB-PCB"),
+            DliArgument("WS-AMOUNT"),
+        ],
+        9,
+        numeric=["WS-COUNT", "WS-AMOUNT"],
+    )
+    assert "MOVE WS-COUNT TO UT-CICS-NUMV" in lines  # the parmcount
+    assert "MOVE FUNCTION HEX-OF(WS-AMOUNT) TO UT-CICS-HEX" in lines
+    back = lines[lines.index("END-IF") + 1 :]
+    assert 'MOVE "A4" TO UT-CICS-NAME' in back
+
+
+def test_a_hexadecimal_literal_is_sent_as_its_bytes():
+    lines = real_dli_site_lines(
+        "CBLTDLI",
+        [DliArgument("X'47552020'", literal=True), DliArgument("IO-PCB")],
+        3,
+    )
+    assert "A1=GU" in _command(lines)

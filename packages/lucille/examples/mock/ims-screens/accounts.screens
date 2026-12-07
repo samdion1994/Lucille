@@ -49,6 +49,16 @@ TURN "IMS backed the new balance out"
     EXPECT FIELD BALANCE TO BE "57.50"
     EXPECT NO ABEND
 
+TURN "PF5 with only an amount deposits to the account on the screen"
+    TYPE "250" INTO AMOUNT            *> ACCTNO is ATTR=MOD: the screen sends it
+    PRESS PF5
+    EXPECT PROGRAMS ACCTINQ ACCTDEP
+    EXPECT FIELD MSG TO CONTAIN "SENT FOR POSTING"
+
+TURN "the second deposit is posted"
+    TYPE "100002" INTO ACCTNO
+    EXPECT FIELD BALANCE TO BE "60.00"
+
 TURN "PF3 says goodbye"
     PRESS PF3
     EXPECT FIELD MSG TO BE "GOODBYE"

@@ -217,18 +217,36 @@ def _user_turn(index: int, turn: ScreenTurn, script: ScreenScript) -> ImsUserTur
 
 
 def _unknown_fields(turn: ScreenTurn, session: ImsSession) -> list[str]:
-    fmt = session.formats.get(session.screen.format or "")
-    if fmt is None:
+    """What the turn types that the screen on show cannot send: the input
+    message comes from the MID when the screen has one (fields the user can
+    type in), else from the text typed on the screen."""
+    screen = session.screen
+    fmt = session.formats.get(screen.format or "")
+    if not (screen.mid and screen.mid in session.messages):
         return [
-            f"line {turn.line}: TYPE INTO {name}: the screen has no format, so no "
-            f'field; TYPE "<text>" types on it'
+            f"line {turn.line}: TYPE INTO {name}: the screen has no input message "
+            f'(MID) to send its fields; TYPE "<text>" types on it'
             for name in turn.inputs
         ]
-    return [
-        f"line {turn.line}: TYPE INTO {name}: format {fmt.name} has no field {name}"
-        for name in turn.inputs
-        if fmt.device_field(name) is None
-    ]
+    wrong = []
+    if turn.text is not None:
+        wrong.append(
+            f'line {turn.line}: TYPE "<text>" with no INTO: the screen sends its '
+            f"input message {screen.mid} from its fields; TYPE INTO a field"
+        )
+    for name in turn.inputs:
+        field = fmt.device_field(name) if fmt is not None else None
+        if field is None:
+            wrong.append(
+                f"line {turn.line}: TYPE INTO {name}: format {screen.format} has "
+                f"no field {name}"
+            )
+        elif field.kind != "input":
+            wrong.append(
+                f"line {turn.line}: TYPE INTO {name}: field {name} of format "
+                f"{screen.format} is protected (ATTR=PROT), so no one can type in it"
+            )
+    return wrong
 
 
 def run_ims_screens(

@@ -528,3 +528,128 @@ def test_database_snapshots_are_per_database():
     session.restore(snapshot)
 
     assert session.databases["X"].roots == []
+
+
+def test_clear_in_a_conversation_keeps_it_going(session: ImsSession):
+    def acctupd(run: ImsRun) -> None:
+        program = Program(run, "ACCTUPD", (IO, DB))
+        _, back = program.call(("F", b"GU  "), (IO, _area(32)), ("SPA", _area(80)))
+        program.call(("F", b"ISRT"), (IO, _area(32)), ("SPA", back["SPA"]))
+
+    run = _executor({"ACCTUPD": acctupd})
+    assert session.run_turn(ImsUserTurn(text="ACCTUPD"), run).conversation == "ACCTUPD"
+    cleared = session.run_turn(ImsUserTurn("CLEAR"), run)
+
+    assert cleared.programs == []
+    assert cleared.conversation == "ACCTUPD"
+
+
+def test_a_system_message_keeps_what_the_mod_made_dark():
+    from lucille.defs.api import parse_mfs_messages
+    from lucille.mock.runtime.ims_session import ImsMessage
+
+    session = ImsSession()
+    report = parse_mfs_messages(
+        "F1       FMT\n         DEV   TYPE=(3270,2),SYSMSG=MSG\n"
+        "A        DFLD  POS=(1,1),LTH=4\nMSG      DFLD  POS=(3,1),LTH=40\n"
+        "         FMTEND\n"
+        "O1       MSG   TYPE=OUTPUT,SOR=F1\n"
+        "         MFLD  A,LTH=4,ATTR=YES\n         MSGEND\n"
+    )
+    session.formats = {f.name: f for f in report.formats}
+    session.messages = {m.name: m for m in report.messages}
+    session.screen = session.format_output(
+        ImsMessage(LTERM, [b"\x80\x0dHIDE"], mod="O1")
+    )
+
+    session.system_message("DFS555I TRAN X ABEND U0001")
+
+    assert session.screen.grid[0].strip() == ""
+    assert "A" in session.screen.dark and "A" in session.screen.modified
+    assert session.screen.grid[2].startswith("DFS555I")
+
+
+def test_an_abend_of_a_switched_to_transaction_keeps_the_terminals_conversation(
+    session: ImsSession,
+):
+    session.transactions["OTHER"] = ImsTransaction("OTHER", "OTHERPGM", 80)
+    session.psbs["ACCTUPD"].pcbs.insert(0, _tp_pcb())
+
+    def acctupd(run: ImsRun) -> None:
+        program = Program(run, "ACCTUPD", (IO, ALT, DB))
+        _, back = program.call(("F", b"GU  "), (IO, _area(32)), ("SPA", _area(80)))
+        program.call(("F", b"ISRT"), (IO, _area(32)), ("SPA", back["SPA"]))
+        program.call(("F", b"CHNG"), (ALT, _area(12)), ("D", b"OTHER   "))
+        other = (80).to_bytes(2, "big") + b"\x00" * 4 + b"OTHER   " + b" " * 66
+        program.call(("F", b"ISRT"), (ALT, _area(12)), ("SPA", other))
+
+    def otherpgm(run: ImsRun) -> None:
+        program = Program(run, "OTHERPGM", (IO,))
+        program.call(("F", b"GU  "), (IO, _area(32)), ("SPA", _area(80)))
+        program.call(("C", 77), interface="CEE3ABD")
+
+    transcript = session.run_turn(
+        ImsUserTurn(text="ACCTUPD"),
+        _executor({"ACCTUPD": acctupd, "OTHERPGM": otherpgm}),
+    )
+
+    assert transcript.abend_code == "U0077"
+    assert transcript.conversation == "ACCTUPD"
+
+
+def test_sync_point_and_rolb_drop_database_holds(session: ImsSession):
+    statuses: list[str] = []
+    ssa = b"ACCOUNT (ACCTNO  = 100002)"
+
+    def acctdep(run: ImsRun) -> None:
+        program = Program(run, "ACCTDEP", (IO, DB))
+        program.call(("F", b"GU  "), (IO, _area(32)), ("IN", _area(30)))
+        _, back = program.call(
+            ("F", b"GHU "), (DB, _area(46)), ("SEG", _area(60)), ("S", ssa)
+        )
+        program.call(("F", b"ROLB"), (IO, _area(32)))
+        _, after = program.call(("F", b"REPL"), (DB, _area(46)), ("SEG", back["SEG"]))
+        statuses.append(after[DB][10:12].decode())
+        program.call(("F", b"GHU "), (DB, _area(46)), ("SEG", _area(60)), ("S", ssa))
+        program.call(("F", b"GU  "), (IO, _area(32)), ("IN", _area(30)))
+        _, after = program.call(("F", b"REPL"), (DB, _area(46)), ("SEG", back["SEG"]))
+        statuses.append(after[DB][10:12].decode())
+
+    session.run_turn(
+        ImsUserTurn(text="ACCTDEP 100002"), _executor({"ACCTDEP": acctdep})
+    )
+
+    assert statuses == ["DJ", "DJ"]
+
+
+def test_purg_on_an_alternate_pcb_starts_the_next_message_with_its_spa(
+    session: ImsSession,
+):
+    session.transactions["OTHER"] = ImsTransaction("OTHER", "OTHERPGM", 80)
+    received: list[bytes] = []
+
+    def acctinq(run: ImsRun) -> None:
+        program = Program(run, "ACCTINQ", (IO, ALT, DB))
+        program.call(("F", b"GU  "), (IO, _area(32)), ("IN", _area(40)))
+        program.call(("F", b"CHNG"), (ALT, _area(12)), ("D", b"OTHER   "))
+        for text in (b"FIRST ", b"SECOND"):
+            spa = (80).to_bytes(2, "big") + b"\x00" * 4 + b"OTHER   " + text.ljust(66)
+            program.call(("F", b"ISRT"), (ALT, _area(12)), ("SPA", spa))
+            program.call(("F", b"PURG"), (ALT, _area(12)))
+
+    def otherpgm(run: ImsRun) -> None:
+        program = Program(run, "OTHERPGM", (IO,))
+        while True:
+            status, back = program.call(
+                ("F", b"GU  "), (IO, _area(32)), ("SPA", _area(80))
+            )
+            if program.status(back) != "  ":
+                return
+            received.append(back["SPA"][14:20])
+
+    session.run_turn(
+        ImsUserTurn(text="ACCTINQ"),
+        _executor({"ACCTINQ": acctinq, "OTHERPGM": otherpgm}),
+    )
+
+    assert received == [b"FIRST ", b"SECOND"]

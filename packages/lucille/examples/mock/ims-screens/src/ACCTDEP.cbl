@@ -79,6 +79,11 @@
                END-PERFORM
                CALL 'CBLTDLI' USING FUNC-GHU ACCT-PCB ACCOUNT-SEG
                    ACCOUNT-SSA
+      *        A BALANCE THAT WOULD NOT FIT IS NEVER WRITTEN.
+               IF ACCT-BALANCE + IN-AMOUNT > 999999999
+                   CALL 'CBLTDLI' USING FUNC-GU IO-PCB IN-MSG
+                   EXIT PARAGRAPH
+               END-IF
                ADD IN-AMOUNT TO ACCT-BALANCE
                CALL 'CBLTDLI' USING FUNC-REPL ACCT-PCB ACCOUNT-SEG
                IF IN-AMOUNT > 1000000

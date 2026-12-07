@@ -282,6 +282,9 @@ class _Parser:
         script.transactions[code] = _name(rest[2], "a program", line_no)
         if len(rest) == 5:
             script.spa[code] = _number(rest[4], "the SPA size", line_no)
+        else:
+            # A later line for the same code replaces the earlier one whole.
+            script.spa.pop(code, None)
 
     def _step(self, keyword: str, words: list[tuple[str, bool]], line_no: int) -> None:
         turn = self.turn

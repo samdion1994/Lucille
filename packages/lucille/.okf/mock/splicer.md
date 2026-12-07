@@ -2077,3 +2077,9 @@ sent as text in the command; the `DLI` command names each argument's data
 name (`A{i}@=`); after `UT-CICS-EXEC`, response 99 is `STOP RUN`; every
 BY REFERENCE argument after the first is read back with GET. The session
 side is `runtime/ims_wire.ImsTask`.
+Only the first argument (parmcount) and an abend call's arguments travel
+as numbers; a numeric I/O area goes as bytes and is read back. An unquoted
+numeric literal operand is sent as a literal, and `X'..'` literals as the
+bytes they stand for. The CALL directives are added only when the case has
+`real_ims` (`run_static_checks(real_ims=)`, `ProgramBuilder.ims`), so a CICS
+scenario still refuses an unhandled CALL 'CBLTDLI' before it runs.

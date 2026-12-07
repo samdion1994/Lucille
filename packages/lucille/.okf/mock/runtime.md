@@ -1271,3 +1271,21 @@ ISRT (by SSA path or position; II, AM, AJ), REPL/DLET (need a hold: DJ, DA)
 with `parse_ssa` (8-char name, `*codes`, `(field op value)` with `*`/`&`/`#`
 AND and `+`/`|` OR). Command codes F and L are honoured; D and others give an
 AJ with a "not emulated" problem. P/Z/F/H fields compare numerically.
+
+Review round 1 (2026-12-07): command codes are checked in `call` before
+any dispatch (`_refused_codes`: get calls take F and L, ISRT/REPL/DLET none),
+so an unsupported code never changes the database. `DliPcb(...,
+segment_options=)` holds each SENSEG's own PROCOPT (`options(segment)`);
+reads need one of G/R/D/A (`_may_read`, else AM), ISRT needs I/A, REPL R/A,
+DLET D/A, all per target segment. L is applied at the level of its SSA
+(`_search`: an SSA without L moves on to the next occurrence when nothing
+below qualifies; over a level no SSA names, L looks only under its first
+occurrence that holds a match). `restore` installs a deep copy, so the
+snapshot survives a second backout. `DliDatabase.pcbs` (a WeakSet) lets a
+DLET move another PCB's resume point (`_move_others_past`). Native zoned
+negatives are `p`..`y`. `ImsTask` resets every DB PCB at an I/O GU (sync
+point) and after ROLB; PURG/CHNG on an alternate PCB clear its SPA marker.
+`ImsSession.run_turn` reports the conversation still on after any key
+(CLEAR, PA1); an abend ends the terminal conversation only when the
+abended transaction owns it; a system message keeps the screen's dark and
+modified fields.

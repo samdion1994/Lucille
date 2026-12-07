@@ -135,8 +135,20 @@ class ImsTask(WireTask):
                     self.pcbs.append(IoPcb("AD"))
                     continue
                 sensitive = [s.name for s in pcb.sensitive_segments]
+                # A SENSEG's own PROCOPT= replaces the PCB's for that segment.
+                options = {
+                    s.name.upper(): s.procopt
+                    for s in pcb.sensitive_segments
+                    if s.procopt
+                }
                 self.pcbs.append(
-                    DliPcb(database, pcb.procopt or "A", sensitive, pcb.label or "")
+                    DliPcb(
+                        database,
+                        pcb.procopt or "A",
+                        sensitive,
+                        pcb.label or "",
+                        segment_options=options,
+                    )
                 )
             else:
                 self.pcbs.append(IoPcb("AD"))
@@ -268,6 +280,8 @@ class ImsTask(WireTask):
         area = args[2] if len(args) > 2 else None
         status = "  "
         if function == "GU":
+            # A sync point, whatever the queue holds: positions and holds go.
+            self._reset_databases()
             message = run.next_message()
             if message is None:
                 status = "QC"
@@ -291,6 +305,8 @@ class ImsTask(WireTask):
                 )
         elif function == "ROLB":
             run.backout()
+            # The databases are the restored copies now: no old position.
+            self._reset_databases()
             if area is not None and run.current is not None:
                 status = self._first_segment(run.current, area)
         elif function == "CHNG":
@@ -366,6 +382,15 @@ class ImsTask(WireTask):
         message = self.run.building.pop(index, None)
         if message is not None:
             self.run.pending.append(message)
+        if index:
+            # The next message through this alternate PCB starts with its
+            # own SPA.
+            self.run.spa_sent.discard(index)
+
+    def _reset_databases(self) -> None:
+        for pcb in self.pcbs:
+            if isinstance(pcb, DliPcb):
+                pcb.reset()
 
     # -- alternate PCBs ---------------------------------------------------------------
 

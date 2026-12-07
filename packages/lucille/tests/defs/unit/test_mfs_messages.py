@@ -129,3 +129,26 @@ def test_the_kind_is_detected():
     assert isinstance(report, MfsDefinitions)
     assert [f.name for f in report.formats] == ["ACCTF", "UPDF"]
     assert detect_definition_kind("OUT1     MSG   TYPE=OUTPUT,SOR=F\n") == "MFS"
+
+
+def test_fill_divisions_and_comments():
+    from lucille.defs import parse_mfs_messages as parse
+
+    report = parse(
+        "F1       FMT\n         DEV   TYPE=(3270,2)\n         DIV   TYPE=INOUT\n"
+        "A        DFLD  POS=(1,1),LTH=4\n         DIV   TYPE=OUTPUT\n"
+        "B        DFLD  POS=(1,1),LTH=4\n         FMTEND\n"
+        "I1       MSG   TYPE=INPUT,SOR=F1\n"
+        "         MFLD  A,LTH=6,JUST=R,FILL='0'\n         MSGEND\n"
+    )
+
+    assert [f.name for f in report.formats[0].fields] == ["A"]
+    assert report.warnings[0]["message"] == "format F1: only the first DIV is read"
+    assert report.messages[0].segments[0].fields[0].fill == "0"
+    assert (
+        detect_definition_kind("* FMT DEFINITIONS\nDEFINE FILE(X) GROUP(G)\n") != "MFS"
+    )
+    assert (
+        parse_definitions((EXAMPLE / "ACCTMFS.mfs").read_text()).to_dict()["kind"]
+        == "MFS"
+    )

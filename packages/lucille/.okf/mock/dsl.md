@@ -2178,5 +2178,6 @@ DATABASE or START FORMAT lines. Setup: `MFS`/`PSB`/`DBD` paths,
 <mod>` (`start_format`, exclusive with START <transaction>); RESOURCES is
 the IMS system definition there. `TYPE "<text>"` with no INTO sets
 `turn.text` (IMS only); `EXPECT FORMAT` is MAP. MAPS, FILE and TESTDATA are
-refused in an IMS scenario. `engine/ims_chain.py` runs it
+refused in an IMS scenario (a later TRANSACTION line for a code replaces
+its SPA too). `engine/ims_chain.py` runs it
 (`prepare_ims_session`, `run_ims_screens`).

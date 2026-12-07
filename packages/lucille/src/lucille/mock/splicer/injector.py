@@ -54,6 +54,9 @@ from lucille.mock.model import (
 from lucille.mock.splicer.behaviour import site_lines as behaviour_site_lines
 from lucille.mock.splicer.naming import TallyRegistry, assign
 
+#: An unquoted numeric literal operand of a CALL.
+_NUMERIC_LITERAL = re.compile(r"^[+-]?\d+$")
+
 #: One token of a CALL statement's text: a (possibly X/N/G/Z/NX/U-prefixed)
 #: quoted literal with doubled quotes inside, a parenthesis, a period, or a
 #: word/numeric literal.
@@ -460,7 +463,8 @@ class _SiteDispatch:
         arguments = [
             DliArgument(
                 literal if literal is not None else name,
-                literal=literal is not None,
+                # A numeric literal (a parmcount of 3, -7) is no data name.
+                literal=literal is not None or _NUMERIC_LITERAL.match(name) is not None,
                 mode=str(getattr(p, "passing_mode", "REFERENCE") or "REFERENCE"),
             )
             for p, name, literal in zip(using, names, literals, strict=True)

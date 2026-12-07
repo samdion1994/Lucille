@@ -44,7 +44,6 @@ _MODEL_SIZES = {
 #: ``MFLD (name,literal)`` system literals: MFS fills them in, not the user.
 SYSTEM_LITERALS = frozenset(
     {
-        "LTSEQ",
         "LTNAME",
         "TIME",
         "DATE1",
@@ -56,14 +55,13 @@ SYSTEM_LITERALS = frozenset(
         "DDMMYY",
         "YYMMDD",
         "LPAGENO",
-        "LTMSG",
         "MODNAME",
-        "SCA",
     }
 )
 #: Statements of an MFS member this module reads past without modelling.
 _NOT_MODELLED = frozenset({"TABLE", "IF", "ENDTAB", "PASSWORD", "PDB", "PD", "RCD"})
 _QUOTED = re.compile(r"^[CX]?'(.*)'$", re.DOTALL)
+_FILL = re.compile(r"\bFILL=([CX]?'(?:[^']|'')*'|[A-Za-z0-9]+)", re.IGNORECASE)
 
 
 @dataclass
@@ -313,7 +311,10 @@ def _pfk(stmt: AsmStatement) -> tuple[str | None, dict[int, str]]:
 
 
 def _fill(stmt: AsmStatement) -> str:
-    raw = (stmt.text("FILL") or "").strip()
+    # The operand as written: FILL='0' is the literal 0, which the parsed
+    # value (quotes taken off) no longer tells from a keyword.
+    written = _FILL.search(stmt.operand_text)
+    raw = written.group(1).strip() if written else ""
     if not raw:
         return " "
     if raw.upper() == "NULL":
@@ -340,6 +341,7 @@ class _MfsBuilder:
         self.message: MfsMessageLayout | None = None
         self.segment: MfsSegment | None = None
         self.pages = 0
+        self.divisions = 0
 
     def warn(self, stmt: AsmStatement, message: str) -> None:
         self.result.warnings.append({"line": stmt.line, "message": message})
@@ -359,6 +361,8 @@ class _MfsBuilder:
             line=stmt.line,
         )
         self.devices = 0
+        self.pages = 0
+        self.divisions = 0
         self.result.formats.append(self.format)
 
     def dev(self, stmt: AsmStatement) -> None:
@@ -376,6 +380,17 @@ class _MfsBuilder:
         sysmsg = stmt.text("SYSMSG")
         self.format.sysmsg_field = sysmsg.upper() if sysmsg else None
 
+    def div(self, stmt: AsmStatement) -> None:
+        if self.format is None:
+            self.warn(stmt, "DIV outside a FMT")
+            return
+        if self.devices <= 1:
+            self.divisions += 1
+            if self.divisions > 1:
+                self.warn(
+                    stmt, f"format {self.format.name}: only the first DIV is read"
+                )
+
     def dpage(self, stmt: AsmStatement) -> None:
         if self.format is not None and self.devices <= 1:
             self.pages += 1
@@ -388,7 +403,7 @@ class _MfsBuilder:
         if self.format is None:
             self.warn(stmt, "DFLD outside a FMT")
             return
-        if self.devices > 1 or self.pages > 1:
+        if self.devices > 1 or self.pages > 1 or self.divisions > 1:
             return
         positional = _positional(stmt)
         literal = _literal(positional[0]) if positional else None
@@ -417,6 +432,7 @@ class _MfsBuilder:
         self.format = None
         self.devices = 0
         self.pages = 0
+        self.divisions = 0
 
     # -- messages -------------------------------------------------------------
 
@@ -517,6 +533,7 @@ def parse_mfs_messages(source: str) -> MfsMessageDefinitions:
     handlers = {
         "FMT": builder.fmt,
         "DEV": builder.dev,
+        "DIV": builder.div,
         "DPAGE": builder.dpage,
         "DFLD": builder.dfld,
         "FMTEND": builder.fmtend,

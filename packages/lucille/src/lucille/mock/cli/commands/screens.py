@@ -137,6 +137,7 @@ def _cmd_screens(args: argparse.Namespace) -> int:
             [base / folder for folder in script.programs],
             args.copybook_path,
             mainframe_signs=args.signs == "mainframe",
+            ims=script.is_ims,
         )
         if script.is_ims:
             from lucille.mock.engine.ims_chain import run_ims_screens

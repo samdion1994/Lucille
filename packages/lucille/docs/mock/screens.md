@@ -193,7 +193,7 @@ SCREENS "Look up an account and post a deposit"
           ok    line 15: field NAME to be 'ALICE MARTIN'
           ok    line 16: field BALANCE to be '1,250.00'
 ...
-7 turns, 7 passed, 0 failed
+9 turns, 9 passed, 0 failed
 ```
 
 The setup lines of an IMS scenario:

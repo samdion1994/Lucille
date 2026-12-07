@@ -584,7 +584,7 @@ units, DECLARATIVES modelling, the 6.x data clauses); every release the
 ## IMS screens (`examples/mock/ims-screens/`, 2026-12-07)
 
 Three IMS MPPs (ACCTINQ, ACCTDEP, ACCTUPD), MFS, PSBs, a DBD, a stage 1
-`ACCTGEN.gen` and `accounts.screens` / `update.screens` (15 turns).
+`ACCTGEN.gen` and `accounts.screens` / `update.screens` (17 turns).
 `tests/mock/integration/test_ims_screens_example.py` runs both compiled and a
 wrong EXPECT. Unit tests with no compiler: `test_ims_session.py` (a stand-in
 program over `ImsTask`: MID input, MOD output, switch, SPA, backout, PA1),

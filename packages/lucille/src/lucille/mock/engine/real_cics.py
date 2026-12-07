@@ -45,7 +45,14 @@ def expand_real_cics(suite: MockTestSuite, ast: Any, surface: Any, out: Any) -> 
             own.append(
                 MockDirective(category=MockCategory.CICS, key=text, real_cics=True)
             )
-        for site in reachable_sites(ast, surface, case, hooks, MockCategory.CALL):
+        # Only an IMS task's session answers DL/I calls: in a CICS scenario
+        # they stay unhandled CALLs, refused before the program runs.
+        call_sites = (
+            reachable_sites(ast, surface, case, hooks, MockCategory.CALL)
+            if case.real_ims
+            else []
+        )
+        for site in call_sites:
             name = site.keys[0].upper() if site.keys else ""
             if name not in SESSION_CALLS or name in seen:
                 continue

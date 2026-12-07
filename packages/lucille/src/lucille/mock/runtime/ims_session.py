@@ -328,7 +328,16 @@ class ImsSession:
         if fmt is not None and fmt.sysmsg_field:
             fields = dict(screen.fields)
             fields[fmt.sysmsg_field] = text
-            self.screen = paint(fmt, screen.mod, screen.mid, fields, set(), set())
+            # The attributes the MOD set stay: a dark field stays dark, a
+            # modified one is still sent.
+            self.screen = paint(
+                fmt,
+                screen.mod,
+                screen.mid,
+                fields,
+                set(screen.modified),
+                set(screen.dark),
+            )
         else:
             self.screen = unformatted([text])
         self._shown_this_turn.append(self.screen)
@@ -394,37 +403,37 @@ class ImsSession:
         transcript = ImsTurnTranscript()
         self._shown_this_turn = []
         self.problems = []
+        self._play(turn, transcript, executor)
+        transcript.screens = list(self._shown_this_turn) or [self.screen]
+        # Whatever the key did, the conversation still on is what the next
+        # input goes to (CLEAR and PA1 leave it on).
+        transcript.conversation = self.conversation[0] if self.conversation else None
+        transcript.problems += self.problems
+        return transcript
+
+    def _play(
+        self, turn: ImsUserTurn, transcript: ImsTurnTranscript, executor: Executor
+    ) -> None:
         if turn.aid == "PA1":
             if not self.show_next_output():
                 self.problems.append("PA1 with no output message waiting")
-            transcript.screens = list(self._shown_this_turn)
-            transcript.conversation = (
-                self.conversation[0] if self.conversation else None
-            )
-            transcript.problems = list(self.problems)
-            return transcript
+            return
         if turn.aid in ("PA2", "PA3"):
             transcript.problems.append(f"{turn.aid} is not emulated")
-            return transcript
+            return
         message, code = self.input_message(turn)
         transcript.transid = code
         if message is None:
-            transcript.screens = [self.screen]
-            return transcript
+            return
         transaction = self.transactions.get(code)
         if transaction is None:
             self.system_message(f"DFS064 {code} TRANSACTION CODE NOT DEFINED")
             transcript.abend_code = "DFS064"
-            transcript.screens = list(self._shown_this_turn)
-            return transcript
+            return
         if transaction.spa:
             message.spa = self._spa_for(transaction)
         self.queue.append(message)
         self._schedule(transcript, executor)
-        transcript.screens = list(self._shown_this_turn) or [self.screen]
-        transcript.conversation = self.conversation[0] if self.conversation else None
-        transcript.problems = list(self.problems)
-        return transcript
 
     def _spa_for(self, transaction: ImsTransaction) -> bytes:
         """The SPA a conversational message carries: the conversation's, or
@@ -489,8 +498,13 @@ class ImsSession:
         code = run.abend_code or RUNTIME_ABEND
         if transcript.abend_code is None:
             transcript.abend_code = code
-        # IMS ends the conversation of an abended transaction.
-        if self.conversation is not None and run.transaction.spa:
+        # IMS ends the conversation of an abended transaction (only its own:
+        # a conversational message it was sent through an alternate PCB
+        # does not end the terminal's conversation with another one).
+        if (
+            self.conversation is not None
+            and self.conversation[0] == run.transaction.code
+        ):
             self.conversation = None
         detail = f"; {run.abend_detail}" if run.abend_detail else ""
         self.system_message(f"DFS555I TRAN {run.transaction.code} ABEND {code}{detail}")
@@ -549,6 +563,11 @@ def _system_literal(name: str, session: ImsSession) -> str:
         "DATE2": moment.strftime("%m/%d/%y"),
         "DATE3": moment.strftime("%d/%m/%y"),
         "DATE4": moment.strftime("%y/%m/%d"),
+        "YYDDD": moment.strftime("%y%j"),
+        "MMDDYY": moment.strftime("%m%d%y"),
+        "DDMMYY": moment.strftime("%d%m%y"),
+        "YYMMDD": moment.strftime("%y%m%d"),
+        "LPAGENO": "1",  # only the first LPAGE is read
         "MODNAME": session.screen.mod or "",
     }.get(name, "")
 

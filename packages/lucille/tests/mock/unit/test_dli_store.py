@@ -234,11 +234,90 @@ def test_what_loading_refuses():
 
 def test_a_snapshot_brings_the_segments_back():
     database = _database()
+    original = database.dump()
     before = database.snapshot()
     pcb = DliPcb(database, "A")
-    pcb.call("GHU", b"", [_account("100001")])
-    pcb.call("DLET", b"", [])
+    held = pcb.call("GHU", b"", [_account("100001")]).io_area
+    assert pcb.call("DLET", held, []).status == "  "
+    assert len(database.dump()) == 3  # the account and its two TRANS are gone
 
     database.restore(before)
 
-    assert len(database.dump()) == 6
+    assert database.dump() == original
+
+
+def test_command_code_l_applies_at_its_own_level():
+    pcb = DliPcb(_database())
+
+    # The last account (100003) has no transactions: nothing is found.
+    assert pcb.call("GU", b"", [b"ACCOUNT *L ", TRANS]).status == "GE"
+    # Without L on the account, the search moves on to an account that has.
+    found = pcb.call("GU", b"", [b"ACCOUNT  ", b"TRANS   *L "])
+    assert (found.status, found.io_area[:4]) == ("  ", b"0002")
+    assert pcb.key_feedback[:6] == b"100001"
+
+
+def test_unsupported_command_codes_never_change_the_database():
+    database = _database()
+    pcb = DliPcb(database, "A")
+    before = len(database.all_segments())
+
+    result = pcb.call("ISRT", b"0009" + b" " * 36, [_account("100001"), b"TRANS   *D "])
+
+    assert (result.status, result.problem) == (
+        "AJ",
+        "ISRT: a path call (D) is not emulated",
+    )
+    assert len(database.all_segments()) == before
+
+
+def test_processing_options_of_the_pcb_and_of_each_segment():
+    insert_only = DliPcb(_database(), "I")
+    assert insert_only.call("GU", b"", [_account("100001")]).status == "AM"
+
+    database = _database()
+    pcb = DliPcb(database, "A", segment_options={"ACCOUNT": "G"})
+    held = pcb.call("GHU", b"", [_account("100001")])
+    assert held.status == "  "
+    assert pcb.call("REPL", held.io_area, []).status == "AM"
+    trans = pcb.call("GHU", b"", [_account("100001"), TRANS]).io_area
+    assert pcb.call("DLET", trans, []).status == "  "  # TRANS inherits A
+
+
+def test_a_negative_zoned_digit_compares_below_zero():
+    kinds = [
+        DliSegmentType(
+            "ROOT", None, 5, 1, (0, 2, True), {"KEY": (0, 2, "C"), "AMT": (2, 3, "Z")}
+        )
+    ]
+    database = DliDatabase("ZONEDDB", kinds)
+    database.load_segments([b"ROOT    A1001", b"ROOT    B200q"])
+    pcb = DliPcb(database)
+
+    assert pcb.call("GU", b"", [b"ROOT    (AMT     < 000)"]).io_area[:2] == b"B2"
+
+
+def test_a_second_backout_still_restores_the_first_snapshot():
+    database = _database()
+    saved = database.snapshot()
+    pcb = DliPcb(database, "A")
+    for name in (b"FIRST", b"SECOND"):
+        held = pcb.call("GHU", b"", [_account("100001")]).io_area
+        pcb.call("REPL", held[:6] + name.ljust(30) + held[36:], [])
+        database.restore(saved)
+        pcb.reset()
+
+    again = pcb.call("GU", b"", [_account("100001")])
+    assert again.io_area[6:18] == b"ALICE MARTIN"
+
+
+def test_get_next_resumes_when_another_pcb_deletes_the_resume_point():
+    database = _database()
+    first, second = DliPcb(database, "A"), DliPcb(database, "A")
+    held = first.call("GHU", b"", [_account("100001")]).io_area
+    assert first.call("DLET", held, []).status == "  "
+    held = second.call("GHU", b"", [_account("100002")]).io_area
+    assert second.call("DLET", held, []).status == "  "
+
+    result = first.call("GN", b"", [b"ACCOUNT  "])
+    assert (result.status, result.io_area[:6]) == ("  ", b"100003")

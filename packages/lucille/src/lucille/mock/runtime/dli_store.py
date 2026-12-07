@@ -22,7 +22,8 @@ one per line: the segment name in the first 8 columns, its data after
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator, Sequence
+import weakref
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -46,7 +47,10 @@ AD = "AD"  # an unknown function
 GET_CALLS = frozenset({"GU", "GN", "GNP", "GHU", "GHN", "GHNP"})
 DB_CALLS = GET_CALLS | {"ISRT", "REPL", "DLET"}
 #: Command codes a get call may carry here.
-_SUPPORTED_CODES = frozenset("-FLD")
+#: Command codes a get call may carry (``D``, a path call, is refused).
+_GET_CODES = frozenset("FL")
+#: Processing options that let a PCB read a segment (R and D include G).
+_READ_OPTIONS = "GRDA"
 _OPERATORS = {
     "= ": "EQ",
     " =": "EQ",
@@ -144,7 +148,7 @@ def _number(data: bytes, kind: str) -> Decimal | None:
         if kind == "Z":
             text = data.decode("latin-1")
             last = text[-1:]
-            negative = last in "}JKLMNOPQR" or last == "p" or "-" in text
+            negative = last in "}JKLMNOPQR" or last in "pqrstuvwxy" or "-" in text
             body = text.strip().lstrip("+-")
             digits = "".join(c if c.isdigit() else "" for c in body[:-1]) + (
                 last if last.isdigit() else _overpunch_digit(last)
@@ -192,6 +196,9 @@ class DliDatabase:
         self.types = {t.name: t for t in types}
         self.order = [t.name for t in types]
         self.roots: list[DliSegment] = []
+        #: The PCBs open on it: a DLET through one moves another's resume
+        #: point when it removes that point.
+        self.pcbs: weakref.WeakSet[DliPcb] = weakref.WeakSet()
 
     @classmethod
     def from_dbd(cls, database: Any) -> DliDatabase:
@@ -281,7 +288,8 @@ class DliDatabase:
         return copy.deepcopy(self.roots)
 
     def restore(self, roots: list[DliSegment]) -> None:
-        self.roots = roots
+        # A copy: the saved snapshot stays as it was for a second backout.
+        self.roots = copy.deepcopy(roots)
 
     def all_segments(self) -> list[DliSegment]:
         return list(self.walk())
@@ -415,9 +423,17 @@ class DliPcb:
         procopt: str = "A",
         sensitive: Sequence[str] = (),
         name: str = "",
+        *,
+        segment_options: Mapping[str, str] | None = None,
     ) -> None:
         self.database = database
         self.procopt = (procopt or "A").upper()
+        #: SENSEG PROCOPT= by segment: replaces the PCB's for that segment.
+        self.segment_options = {
+            name.upper(): option.upper()
+            for name, option in (segment_options or {}).items()
+        }
+        database.pcbs.add(self)
         self.sensitive = {s.upper() for s in sensitive} or set(database.types)
         self.name = name or database.name
         self.position: DliSegment | None = None
@@ -472,11 +488,29 @@ class DliPcb:
             self._check_order(ssas)
         except SsaError as exc:
             return self._done(DliCall(exc.status, problem=f"{function}: {exc}"))
+        refused = self._refused_codes(function, ssas)
+        if refused is not None:
+            return self._done(refused)
         if function in GET_CALLS:
             return self._done(self._get(function, ssas))
         if function == "ISRT":
             return self._done(self._isrt(io_area, ssas))
         return self._done(self._change(function, io_area, held))
+
+    def options(self, segment: str) -> str:
+        """The processing options that hold for `segment`."""
+        return self.segment_options.get(segment, self.procopt)
+
+    def _refused_codes(self, function: str, ssas: Sequence[Ssa]) -> DliCall | None:
+        """An AJ for a command code this emulation does not apply to
+        `function` (checked before any call can change the database)."""
+        codes = set("".join(s.codes for s in ssas))
+        allowed = _GET_CODES if function in GET_CALLS else frozenset()
+        unknown = "".join(sorted(codes - allowed))
+        if not unknown:
+            return None
+        what = "a path call (D)" if unknown == "D" else f"command code {unknown}"
+        return DliCall(AJ, problem=f"{function}: {what} is not emulated")
 
     def _done(self, result: DliCall) -> DliCall:
         self.status = result.status
@@ -563,29 +597,28 @@ class DliPcb:
                 passed = True
 
     def _get(self, function: str, ssas: Sequence[Ssa]) -> DliCall:
-        codes = "".join(s.codes for s in ssas)
-        unknown = sorted(set(codes) - _SUPPORTED_CODES)
-        if unknown:
-            return DliCall(
-                AJ,
-                problem=f"{function}: command code {''.join(unknown)} is not emulated",
-            )
-        if any(c in "D" for c in codes):
-            return DliCall(AJ, problem=f"{function}: a path call (D) is not emulated")
         base = function.replace("GH", "G")
+        target = ssas[-1].segment if ssas else None
+        if target is not None and not self._may_read(target):
+            return DliCall(
+                AM,
+                problem=f"{function} of {target} through PROCOPT={self.options(target)}",
+            )
         candidates = self._candidates(function)
         if candidates is None:
             return DliCall(GP)
-        last_wanted = any("L" in s.codes for s in ssas)
-        found: DliSegment | None = None
-        for node in candidates:
-            if self._matches(node, ssas):
-                found = node
-                if not last_wanted:
-                    break
+        if any("L" in s.codes for s in ssas):
+            found = self._last_path(list(candidates), ssas)
+        else:
+            found = next(
+                (
+                    node
+                    for node in candidates
+                    if self._may_read(node.type) and self._matches(node, ssas)
+                ),
+                None,
+            )
         if found is None:
-            if base == "GN" and not ssas:
-                return DliCall(GB)
             return DliCall(GB if base == "GN" else GE)
         status = OK
         if base != "GU" and not ssas:
@@ -594,6 +627,53 @@ class DliPcb:
         if function.startswith("GH"):
             self.held = found
         return DliCall(status, bytes(found.data))
+
+    def _may_read(self, segment: str) -> bool:
+        return any(option in self.options(segment) for option in _READ_OPTIONS)
+
+    def _last_path(
+        self, pool: Sequence[DliSegment], ssas: Sequence[Ssa]
+    ) -> DliSegment | None:
+        """The segment a get call with command code L finds. Level by level,
+        an SSA with L takes the last occurrence that qualifies under the one
+        chosen above it (under the first occurrence of a level no SSA names
+        that holds any), and the levels below search only its dependents; an
+        SSA without L moves on to the next occurrence when nothing below it
+        qualifies."""
+        allowed = {id(node) for node in pool}
+        return self._search(list(self.database.roots), ssas, allowed)
+
+    def _search(
+        self, scope: list[DliSegment], ssas: Sequence[Ssa], allowed: set[int]
+    ) -> DliSegment | None:
+        ssa, rest = ssas[0], ssas[1:]
+        matches = [
+            node
+            for node in self.database.walk(scope, visible=self._visible)
+            if node.type == ssa.segment
+            and (not ssa.qualified or self._qualifies(node, ssa))
+            and (rest or id(node) in allowed)
+        ]
+        if "L" in ssa.codes and matches:
+            # Over a level no SSA names, only under its first occurrence
+            # that holds any.
+            first = self._top(matches[0], scope)
+            if first is not matches[0]:
+                matches = [m for m in matches if self._top(m, scope) is first]
+            matches = matches[-1:]
+        for node in matches:
+            found = self._search(list(node.children), rest, allowed) if rest else node
+            if found is not None:
+                return found
+        return None
+
+    @staticmethod
+    def _top(node: DliSegment, scope: list[DliSegment]) -> DliSegment:
+        """The occurrence of `scope` that `node` is in."""
+        current = node
+        while current.parent is not None and not any(current is item for item in scope):
+            current = current.parent
+        return current
 
     def _gnp_started(self) -> bool:
         """Whether the position is at or below the parentage already."""
@@ -628,12 +708,13 @@ class DliPcb:
         self.key_feedback = self.database.concatenated_key(node)
 
     def _isrt(self, io_area: bytes, ssas: Sequence[Ssa]) -> DliCall:
-        if not any(option in self.procopt for option in "IA"):
-            return DliCall(
-                AM, problem=f"ISRT through a PCB with PROCOPT={self.procopt}"
-            )
         if not ssas:
             return DliCall(AJ, problem="ISRT with no SSA naming the segment")
+        options = self.options(ssas[-1].segment)
+        if not any(option in options for option in "IA"):
+            return DliCall(
+                AM, problem=f"ISRT of {ssas[-1].segment} through PROCOPT={options}"
+            )
         if ssas[-1].qualified:
             return DliCall(AJ, problem="ISRT whose last SSA is qualified")
         kind = self.database.types[ssas[-1].segment]
@@ -668,13 +749,14 @@ class DliPcb:
     def _change(
         self, function: str, io_area: bytes, held: DliSegment | None
     ) -> DliCall:
-        allowed = "RA" if function == "REPL" else "DA"
-        if not any(option in self.procopt for option in allowed):
-            return DliCall(
-                AM, problem=f"{function} through a PCB with PROCOPT={self.procopt}"
-            )
         if held is None or held is not self.position:
             return DliCall(DJ)
+        allowed = "RA" if function == "REPL" else "DA"
+        options = self.options(held.type)
+        if not any(option in options for option in allowed):
+            return DliCall(
+                AM, problem=f"{function} of {held.type} through PROCOPT={options}"
+            )
         kind = self.database.types[held.type]
         new = bytes(io_area[: kind.length]).ljust(kind.length, b" ")
         if kind.key is not None:
@@ -687,6 +769,7 @@ class DliPcb:
             held.data[:] = new
             return DliCall(OK)
         following = self._next_after(held)
+        self._move_others_past(held)
         self.database.remove(held)
         self.position = None
         self.deleted = True
@@ -694,6 +777,16 @@ class DliPcb:
         if self.parentage is not None and self._inside(self.parentage, held):
             self.parentage = None
         return DliCall(OK)
+
+    def _move_others_past(self, removed: DliSegment) -> None:
+        """Another PCB whose resume point (after its own DLET) is the
+        segment this one removes, or below it, resumes after it instead."""
+        for other in list(self.database.pcbs):
+            start = other.after_delete
+            if other is self or not other.deleted or start is None:
+                continue
+            if self._inside(start, removed):
+                other.after_delete = other._next_after(removed)
 
     def _next_after(self, node: DliSegment) -> DliSegment | None:
         """The segment after `node` and its dependents, in hierarchical order."""

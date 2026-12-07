@@ -63,3 +63,12 @@ def test_what_an_ims_scenario_cannot_say(text: str, message: str):
     with pytest.raises(ScreenScriptError) as caught:
         parse_screens(text)
     assert message in str(caught.value)
+
+
+def test_a_later_transaction_line_replaces_the_spa_too():
+    script = parse_screens(
+        'SCREENS "s"\nMFS "m"\nTRANSACTION T RUNS OLD SPA 80\n'
+        'TRANSACTION T RUNS NEW\nSTART FORMAT X\nTURN "t"\n'
+    )
+    assert script.transactions == {"T": "NEW"}
+    assert script.spa == {}

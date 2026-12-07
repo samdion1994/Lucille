@@ -22,6 +22,9 @@ from dataclasses import dataclass
 from lucille.mock.runtime.broker import encode_value
 from lucille.mock.splicer.cics_wire import _get_lines, _move_literal
 
+#: Calls whose arguments are all numbers (an abend code, its timing).
+_ABENDS = frozenset({"CEE3ABD", "ILBOABN0"})
+
 #: The response code that tells a spliced program the session ended it.
 ENDED = 99
 
@@ -38,6 +41,13 @@ class DliArgument:
 
 def _literal_text(token: str) -> str:
     token = token.strip()
+    if token[:2].upper() in ("X'", 'X"') and token[-1] == token[1]:
+        # A hexadecimal literal: the bytes it stands for, as GnuCOBOL
+        # holds them (X'47552020' is "GU  ").
+        try:
+            return bytes.fromhex(token[2:-1]).decode("latin-1")
+        except ValueError:
+            return token
     if len(token) >= 2 and token[0] in "\"'" and token[-1] == token[0]:
         return token[1:-1].replace(token[0] * 2, token[0])
     return token
@@ -71,7 +81,10 @@ def real_dli_site_lines(
             fields.append((name, _literal_text(argument.text)))
             continue
         data_name = _data_name(argument.text)
-        if data_name in numbers:
+        # Only a scalar control argument travels as a number: the parmcount
+        # (the first argument) or an abend's code. A numeric I/O area or
+        # PCB goes as its bytes and is read back.
+        if data_name in numbers and (index == 1 or interface.upper() in _ABENDS):
             lines += [
                 f'MOVE "{name}" TO UT-CICS-NAME',
                 f"MOVE {argument.text} TO UT-CICS-NUMV",

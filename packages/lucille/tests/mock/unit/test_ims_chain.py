@@ -53,3 +53,56 @@ def test_no_transaction_and_an_unknown_start_format(tmp_path: Path):
         tmp_path / "again", ("START FORMAT ACCTOUT", "START FORMAT NOSUCH")
     )
     assert any("NOSUCH" in p for p in problems)
+
+
+def test_what_a_turn_types_must_be_what_the_screen_can_send(tmp_path: Path):
+    from lucille.mock.engine.ims_chain import _unknown_fields
+    from lucille.mock.runtime.ims_session import unformatted
+
+    session, _ = _prepare(tmp_path)
+    script = parse_screens(
+        'SCREENS "s"\nMFS "m"\nSTART FORMAT ACCTOUT\n'
+        'TURN "a"\n    TYPE "x" INTO NAME\n    TYPE "100001" INTO ACCTNO\n'
+        'TURN "b"\n    TYPE "free text"\n'
+    )
+    protected, free = script.turns
+
+    assert _unknown_fields(protected, session) == [
+        "line 4: TYPE INTO NAME: field NAME of format ACCTF is protected "
+        "(ATTR=PROT), so no one can type in it"
+    ]
+    assert _unknown_fields(free, session)[0].startswith(
+        'line 7: TYPE "<text>" with no INTO: the screen sends its input message'
+    )
+    session.screen = unformatted(["HELLO"])
+    assert _unknown_fields(free, session) == []
+    assert "has no input message (MID)" in _unknown_fields(protected, session)[0]
+
+
+class _Entry:
+    def __init__(self, name: str, using: list[str]):
+        self.entry_name, self.using_parameters = name, using
+
+
+class _Program:
+    def __init__(self, entries, using):
+        self._entries, self._using = entries, using
+
+    def get_entry_statements(self):
+        return self._entries
+
+    def get_division(self, name):
+        return self
+
+    def get_metadata(self, key):
+        return self._using
+
+
+def test_the_pcbs_come_from_dlitcbl_else_the_procedure_division():
+    from lucille.mock.engine.screen_chain import ims_entry_using
+
+    dlitcbl = _Program([_Entry("DLITCBL", ["io-pcb", "db-pcb"])], ["X"])
+    other = _Program([_Entry("UTILITY", ["OTHER-PCB"])], ["IO-PCB", "DB-PCB"])
+
+    assert ims_entry_using(dlitcbl) == ("IO-PCB", "DB-PCB")
+    assert ims_entry_using(other) == ("IO-PCB", "DB-PCB")

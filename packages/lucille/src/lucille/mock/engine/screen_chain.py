@@ -398,6 +398,8 @@ class ProgramBuilder:
     source_dirs: Sequence[Path]
     copybook_paths: list[str]
     mainframe_signs: bool = False
+    #: The programs are IMS ones: their DL/I calls go to the session.
+    ims: bool = False
     _built: dict[str, _Built | list[str]] = field(default_factory=dict)
 
     def source_of(self, program: str) -> Path | None:
@@ -459,7 +461,9 @@ class ProgramBuilder:
         # The entry is not known before the program is parsed: a first
         # check with a placeholder PERFORM finds it.
         cut_path.write_text(_suite_text(program, "LUCILLE-ENTRY", None), "utf-8")
-        probe = run_static_checks(source, cut_path, self.copybook_paths, real_cics=True)
+        probe = run_static_checks(
+            source, cut_path, self.copybook_paths, real_cics=True, real_ims=self.ims
+        )
         parsed = probe.parse_result
         entry = _entry_range(parsed.ast) if parsed is not None else None
         if entry is None:
@@ -468,7 +472,11 @@ class ProgramBuilder:
         while True:
             cut_path.write_text(_suite_text(program, *entry, linked), "utf-8")
             checked = run_static_checks(
-                source, cut_path, self.copybook_paths, real_cics=True
+                source,
+                cut_path,
+                self.copybook_paths,
+                real_cics=True,
+                real_ims=self.ims,
             )
             found = self._link_calls(_unmocked_calls(checked), linked, folder)
             if not found:
@@ -788,9 +796,6 @@ def ims_entry_using(program: object) -> tuple[str, ...]:
     entries = list(getattr(program, "get_entry_statements", lambda: [])())
     for entry in entries:
         if str(getattr(entry, "entry_name", "") or "").upper() == "DLITCBL":
-            return tuple(str(name).upper() for name in entry.using_parameters)
-    for entry in entries:
-        if entry.using_parameters:
             return tuple(str(name).upper() for name in entry.using_parameters)
     procedure = (
         program.get_division("PROCEDURE") if hasattr(program, "get_division") else None

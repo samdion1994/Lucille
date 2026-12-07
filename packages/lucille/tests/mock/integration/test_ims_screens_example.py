@@ -20,7 +20,7 @@ def test_the_inquiry_deposit_and_backout_scenario(tmp_path: Path, capsys):
 
     out = capsys.readouterr().out
     assert "ACCTINQ ACCTDEP" in out
-    assert out.endswith("7 turns, 7 passed, 0 failed\n")
+    assert out.endswith("9 turns, 9 passed, 0 failed\n")
 
 
 @requires_docker
@@ -50,4 +50,4 @@ def test_a_wrong_expectation_fails_with_the_screen(tmp_path: Path, capsys):
 
     out = capsys.readouterr().out
     assert "field NAME to be 'BOB TREMBLAY', got 'ALICE MARTIN'" in out
-    assert "7 turns, 6 passed, 1 failed" in out
+    assert "9 turns, 8 passed, 1 failed" in out

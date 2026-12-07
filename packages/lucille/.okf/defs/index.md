@@ -233,7 +233,7 @@ name); `DEV TYPE=(3270,n)` sets the screen size (24 x 80 by default); each
 named one `output` when `PROT` or under `DIV TYPE=OUTPUT`, else `input`. `MSG ... SOR=(fmt,...)` is a message
 (MOD/MID) naming its format. The floorplan draws a 3270 preview from it
 (`lucille.workspace.floorplan.screens`). `detect_definition_kind` returns
-`MFS` after BMS for a `FMT` or `MSG TYPE=` statement, so `parse_definitions`
+`MFS` after BMS for a `FMT` or `MSG TYPE=` statement (not on a `*` comment record; its report carries `"kind": "MFS"`), so `parse_definitions`
 and `lu defs --kind mfs` read it with `parse_mfs`.
 
 `parse_mfs_messages(source) -> MfsMessageDefinitions(formats, messages,
@@ -244,7 +244,9 @@ TYPE=INPUT|OUTPUT,SOR=,NXT=`, its first `LPAGE`, `SEG`s and `MFLD`s (source
 dfld, literal, `(dfld,'default')`, system literals such as `DATE2`, `LTH=`,
 `JUST=R`, `FILL=`, `ATTR=YES` for two attribute bytes) become
 `MfsMessageLayout` / `MfsSegment` / `MfsMessageField`. Later DPAGEs and
-LPAGEs, `TABLE`, `IF` and other statements are warnings. The two MFS readers
+LPAGEs, later DIVs, `TABLE`, `IF` and other statements are warnings;
+`FILL=` is read as written (`FILL='0'` is the literal 0); only the system
+literals the screen runner fills are accepted. The two MFS readers
 were written at the same time in separate PRs (floorplan preview, 2026-12-07;
 IMS screens, 2026-12-07); folding them into one is open.
 

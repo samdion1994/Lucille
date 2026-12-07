@@ -90,7 +90,8 @@ DEFINITION_KINDS: tuple[DefinitionKind, ...] = (
 
 _BMS = re.compile(r"^\S*[ \t]+DFHMSD[ \t]", re.MULTILINE)
 #: An MFS format or message: ``name FMT`` or ``name MSG TYPE=``.
-_MFS = re.compile(r"^\S+[ \t]+(?:FMT|MSG[ \t]+TYPE=)", re.MULTILINE)
+#: Not on a comment record (``*`` in column 1).
+_MFS = re.compile(r"^(?!\*)\S+[ \t]+(?:FMT\b|MSG[ \t]+TYPE=)", re.MULTILINE)
 _PSB = re.compile(r"^\S*[ \t]+PSBGEN\b", re.MULTILINE)
 #: A DBD statement (its NAME= may be on a continuation record).
 _DBD = re.compile(r"^\S*[ \t]+DBD[ \t]+[A-Z]+=", re.MULTILINE)
