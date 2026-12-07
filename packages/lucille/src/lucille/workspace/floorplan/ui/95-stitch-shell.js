@@ -1634,13 +1634,13 @@ html.zl-side-collapsed .zl-map-arrow {
           <span class="zl-nav-ico">${ICONS.folder_open}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
         </button>
-        <button type="button" class="zl-nav-item" data-view="transaction" title="Transaction">
-          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Transaction</span><span class="zl-nav-sub">CICS, IMS entry</span></span>
-        </button>
         <button type="button" class="zl-nav-item" data-view="screens" title="Screens">
           <span class="zl-nav-ico">${ICONS.screens}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Screens</span><span class="zl-nav-sub">BMS maps &amp; UI</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="transaction" title="Transaction">
+          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Transaction</span><span class="zl-nav-sub">CICS, IMS entry</span></span>
         </button>
         <button type="button" class="zl-nav-item" data-view="batch" title="Batch">
           <span class="zl-nav-ico">${ICONS.layers}</span>
