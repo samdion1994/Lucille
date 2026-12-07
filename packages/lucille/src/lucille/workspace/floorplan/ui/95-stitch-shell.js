@@ -2811,16 +2811,41 @@ html.zl-side-collapsed .zl-map-arrow {
       const start = (resourcesState.page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
-      body.innerHTML = slice.map((r, i) => `
+      body.innerHTML = slice.map((r, i) => {
+        const hasLayout = (r.dataset?.layouts || []).length > 0;
+        const flaskTip = hasLayout
+          ? 'Generate test data from layout'
+          : 'No COBOL record layout for this resource';
+        return `
         <div class="zl-row" tabindex="0" role="button" data-ridx="${i}" title="Click to inspect ${hk(r.name)} (${hk(r.badge)}) fields &amp; usage">
           <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc ${r.type === 'DB2' ? 'blue' : r.type === 'IMS' ? 'green' : ''}" title="${hk(r.badge)}">${h(r.badge)}</span></div>
           <div class="zl-col-3 zl-mono zl-cell-muted zl-trunc" title="${hk(r.layout)}">${h(r.layout)}</div>
           <div class="zl-col-2 zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(r.usage)}">${h(r.usage)}</div>
-          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">Inspect →</button></div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              <button type="button" class="zl-icon-btn" ${hasLayout ? '' : 'disabled'} data-res-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
+              <button type="button" class="zl-action-btn" data-res-inspect="${i}">Inspect →</button>
+            </div>
+          </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       bindRowActivation(body, '.zl-row', (el) => renderResourceDetail(slice[+el.dataset.ridx]));
+      body.querySelectorAll('[data-res-inspect]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const it = slice[+btn.dataset.resInspect];
+          if (it) renderResourceDetail(it);
+        });
+      });
+      body.querySelectorAll('[data-res-data]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const it = slice[+btn.dataset.resData];
+          if (it && (it.dataset?.layouts || []).length) renderResourceTestData(it);
+        });
+      });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} resources` : '0 resources';
       pageEl.textContent = `Page ${resourcesState.page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
@@ -2848,6 +2873,157 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (resourcesState.page > 1) { resourcesState.page--; draw(); } });
     nextBtn.addEventListener('click', () => { resourcesState.page++; draw(); });
     draw();
+
+    function renderResourceTestData(item) {
+      const d = item.dataset;
+      const layouts = d?.layouts || [];
+      let layIdx = 0, recIdx = 0, viewIdx = 0;
+      let rows = 10, seed = '', fmt = 'csv', busy = false, out = null, reqSeq = 0;
+      const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
+      const host = document.createElement('div');
+      main.innerHTML = '';
+      main.appendChild(host);
+
+      function paint() {
+        if (!host.isConnected) return;
+        const l = layouts[layIdx] || layouts[0];
+        const records = l?.records || [];
+        const rec = records[recIdx] || records[0];
+        const views = rec?.views || [];
+        const v = views[viewIdx] || views[0];
+
+        host.innerHTML = `
+          <div class="zl-page">
+            <div class="zl-detail-actions">
+              <button type="button" class="zl-back-btn" id="zl-resd-back">← Back to Resources</button>
+              <div class="zl-detail-actions-right">
+                <button type="button" class="zl-back-btn" id="zl-resd-inspect">Inspect layout →</button>
+                ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-resd-map">Open in map →</button>` : ''}
+              </div>
+            </div>
+            <header class="zl-page-hdr">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h1>Generate Test Data — ${h(d.name)}</h1>
+                  <span class="zl-badge">${h(item.badge)}</span>
+                </div>
+                <p>${h(item.usage)} · ${layouts.length} ${layouts.length === 1 ? 'COBOL record layout' : 'COBOL record layouts'}</p>
+              </div>
+            </header>
+
+            ${l && rec ? `
+              <section class="zl-detail-sec" style="margin-top:18px;">
+                <h2>Layout: ${h(rec.name)} (${rec.length || v?.length || 0} bytes)</h2>
+                ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layIdx ? 'active' : ''}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
+                ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${records.map((rc, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}">${h(rc.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
+                ${views.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
+
+                <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:12px 0 16px;padding:14px 16px;border-radius:8px;background:var(--frappe-mantle);border:1px solid var(--hair);">
+                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
+                    Rows
+                    <input id="zl-resd-rows" type="number" min="1" max="10000" value="${rows}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
+                    Seed
+                    <input id="zl-resd-seed" type="text" placeholder="auto" value="${hk(seed)}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
+                    Format
+                    <select id="zl-resd-fmt" style="padding:6px 10px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                      <option value="csv" ${fmt === 'csv' ? 'selected' : ''}>CSV (readable)</option>
+                      <option value="records-ascii" ${fmt === 'records-ascii' ? 'selected' : ''}>Fixed-width ASCII</option>
+                      <option value="records" ${fmt === 'records' ? 'selected' : ''}>EBCDIC binary (.bin)</option>
+                      <option value="hex" ${fmt === 'hex' ? 'selected' : ''}>Hex dump</option>
+                    </select>
+                  </label>
+                  <button type="button" class="zl-back-btn" id="zl-resd-gen" ${(!canGenerate || busy) ? 'disabled' : ''} style="border-color:var(--frappe-lavender);color:var(--frappe-lavender);">
+                    ${busy ? 'Generating…' : 'Generate test data'}
+                  </button>
+                  ${out && !out.error ? `<button type="button" class="zl-back-btn" id="zl-resd-dl">Download</button>` : ''}
+                </div>
+
+                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata --rows ${rows}</code></p>` : ''}
+                ${out?.error ? `<p style="font-size:13px;color:var(--frappe-red);">${h(out.error)}</p>` : ''}
+                ${out && out.text != null ? `<pre class="zl-code-block">${h(out.text)}</pre>` : ''}
+                ${out && out.base64 ? `<p style="font-size:13px;color:var(--frappe-green);">Generated ${out.rows || rows} EBCDIC records (${out.bytes || '?'} bytes). Click <strong>Download</strong> to save <code>.bin</code>.</p>` : ''}
+              </section>
+            ` : ''}
+          </div>
+        `;
+
+        document.getElementById('zl-resd-back')?.addEventListener('click', () => { reqSeq++; renderResources(); });
+        document.getElementById('zl-resd-inspect')?.addEventListener('click', () => { reqSeq++; renderResourceDetail(item); });
+        document.getElementById('zl-resd-map')?.addEventListener('click', () => { reqSeq++; openInMap(item.id); });
+        host.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; layIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; busy = false; out = null; paint(); }));
+        host.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; recIdx = +b.dataset.ridx; viewIdx = 0; busy = false; out = null; paint(); }));
+        host.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; viewIdx = +b.dataset.vidx; busy = false; out = null; paint(); }));
+
+        const syncInputs = () => {
+          const rEl = document.getElementById('zl-resd-rows');
+          const sEl = document.getElementById('zl-resd-seed');
+          const fEl = document.getElementById('zl-resd-fmt');
+          if (rEl) rows = Math.max(1, Math.min(10000, parseInt(rEl.value, 10) || 10));
+          if (sEl) seed = sEl.value.trim();
+          if (fEl) fmt = fEl.value;
+        };
+
+        document.getElementById('zl-resd-gen')?.addEventListener('click', async () => {
+          syncInputs();
+          const ascii = fmt === 'records-ascii';
+          const body = {
+            dataset: d.name,
+            program: l.program,
+            fd: l.fd,
+            record: rec.name,
+            view: v?.redefines ? v.name : null,
+            rows,
+            seed: seed === '' ? null : parseInt(seed, 10),
+            format: ascii ? 'records' : fmt,
+            charset: ascii ? 'ascii' : 'ebcdic',
+          };
+          const myReq = ++reqSeq;
+          const mySel = { layIdx, recIdx, viewIdx };
+          busy = true; out = null; paint();
+          let nextOut;
+          try {
+            const res = await fetch('/api/mockdata', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
+              body: JSON.stringify(body),
+            }).then((x) => x.json());
+            nextOut = res && (res.text != null || res.base64) ? res : { error: (res && res.error) || 'Generating failed.' };
+          } catch {
+            nextOut = { error: 'Could not reach the map server.' };
+          }
+          if (!host.isConnected || myReq !== reqSeq || mySel.layIdx !== layIdx || mySel.recIdx !== recIdx || mySel.viewIdx !== viewIdx) {
+            return;
+          }
+          out = nextOut;
+          busy = false;
+          paint();
+        });
+
+        document.getElementById('zl-resd-dl')?.addEventListener('click', () => {
+          if (!out) return;
+          const base = `${d.name}.${rec.name || 'records'}`;
+          let blob, name;
+          if (out.base64) {
+            const raw = atob(out.base64), bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+            blob = new Blob([bytes], { type: 'application/octet-stream' }); name = base + '.bin';
+          } else {
+            blob = new Blob([out.text], { type: fmt === 'csv' ? 'text/csv' : 'text/plain' });
+            name = base + (fmt === 'csv' ? '.csv' : '.txt');
+          }
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = name;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        });
+      }
+
+      paint();
+    }
 
   }
 
@@ -2897,11 +3073,6 @@ html.zl-side-collapsed .zl-map-arrow {
       for (const b of sc?.behind || []) checkNode(b.id);
       for (const p of progRefs) for (const l of linksFrom('f:' + p)) checkNode(l.b);
 
-      const txDatasets = datasets.filter((d) =>
-        (d.layouts || []).length > 0
-        && ((d.readers || []).some((p) => progRefs.has(p)) || (d.writers || []).some((p) => progRefs.has(p)))
-      );
-
       return {
         code: r.p || sc?.url || '—',
         desc: sc?.name || r.d || prog,
@@ -2911,7 +3082,6 @@ html.zl-side-collapsed .zl-map-arrow {
         file: r.f || sc?.file || '',
         kind,
         flowId: flow ? flowId : '',
-        txDatasets,
       };
     };
 
@@ -2984,10 +3154,6 @@ html.zl-side-collapsed .zl-map-arrow {
       empty.hidden = total > 0;
       body.innerHTML = slice.map((r, i) => {
         const mapTip = r.flowId ? 'Trace flow in map' : 'Open in map';
-        const hasDs = r.txDatasets.length > 0;
-        const flaskTip = hasDs
-          ? `Generate test data from layout (${r.txDatasets.length} ${r.txDatasets.length === 1 ? 'dataset' : 'datasets'})`
-          : 'No dataset layout for this transaction';
         const vsUrl = editorHref(r.file);
         const vsBtn = vsUrl
           ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-tx-vs="${i}" title="${hk('Open ' + r.file + ' in VS Code')}" aria-label="${hk('Open ' + r.file + ' in VS Code')}">${ICONS.code}</a>`
@@ -3006,7 +3172,6 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-tx-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
-              <button type="button" class="zl-icon-btn" ${hasDs ? '' : 'disabled'} data-tx-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
               ${vsBtn}
             </div>
           </div>
@@ -3024,13 +3189,6 @@ html.zl-side-collapsed .zl-map-arrow {
           if (!r) return;
           if (r.flowId) playInMap(r.flowId);
           else openInMap('f:' + r.file);
-        });
-      });
-      body.querySelectorAll('[data-tx-data]').forEach((btn) => {
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          const r = slice[+btn.dataset.txData];
-          if (r && r.txDatasets.length) renderTxTestData(r);
         });
       });
       body.querySelectorAll('[data-tx-vs]').forEach((lnk) => {
@@ -3065,169 +3223,6 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
     nextBtn.addEventListener('click', () => { page++; draw(); });
     draw();
-
-    function renderTxTestData(tx) {
-      const dsList = tx.txDatasets || [];
-      let dsIdx = 0, layIdx = 0, recIdx = 0, viewIdx = 0;
-      let rows = 10, seed = '', fmt = 'csv', busy = false, out = null, reqSeq = 0;
-      const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
-      const host = document.createElement('div');
-      main.innerHTML = '';
-      main.appendChild(host);
-
-      function paint() {
-        if (!host.isConnected) return;
-        const d = dsList[dsIdx] || dsList[0];
-        const layouts = d?.layouts || [];
-        const l = layouts[layIdx] || layouts[0];
-        const records = l?.records || [];
-        const rec = records[recIdx] || records[0];
-        const views = rec?.views || [];
-        const v = views[viewIdx] || views[0];
-
-        host.innerHTML = `
-          <div class="zl-page">
-            <div class="zl-detail-actions">
-              <button type="button" class="zl-back-btn" id="zl-txd-back">← Back to Transaction</button>
-              <div class="zl-detail-actions-right">
-                <button type="button" class="zl-back-btn" id="zl-txd-map">${tx.flowId ? 'Trace flow →' : 'Open in map →'}</button>
-              </div>
-            </div>
-            <header class="zl-page-hdr">
-              <div>
-                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                  <h1>Generate Test Data — ${h(tx.code)}</h1>
-                  <span class="zl-badge blue">${h(tx.prog)}</span>
-                </div>
-                <p>${h(tx.desc)} · ${dsList.length} ${dsList.length === 1 ? 'dataset' : 'datasets'} with COBOL record layouts</p>
-              </div>
-            </header>
-
-            ${dsList.length > 1 ? `
-              <div class="zl-filter-bar" id="zl-txd-ds-pills" style="padding-bottom:6px;">
-                ${dsList.map((item, i) => `<button type="button" class="zl-filter-pill ${i === dsIdx ? 'active' : ''}" data-dsidx="${i}">${h(item.name)}</button>`).join('')}
-              </div>
-            ` : ''}
-
-            ${d && l && rec ? `
-              <section class="zl-detail-sec" style="margin-top:18px;">
-                <h2>Layout: ${h(d.name)} · ${h(rec.name)} (${rec.length || v?.length || 0} bytes)</h2>
-                ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layIdx ? 'active' : ''}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
-                ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${records.map((rc, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}">${h(rc.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
-                ${views.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
-
-                <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:12px 0 16px;padding:14px 16px;border-radius:8px;background:var(--frappe-mantle);border:1px solid var(--hair);">
-                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
-                    Rows
-                    <input id="zl-txd-rows" type="number" min="1" max="10000" value="${rows}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
-                  </label>
-                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
-                    Seed
-                    <input id="zl-txd-seed" type="text" placeholder="auto" value="${hk(seed)}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
-                  </label>
-                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
-                    Format
-                    <select id="zl-txd-fmt" style="padding:6px 10px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
-                      <option value="csv" ${fmt === 'csv' ? 'selected' : ''}>CSV (readable)</option>
-                      <option value="records-ascii" ${fmt === 'records-ascii' ? 'selected' : ''}>Fixed-width ASCII</option>
-                      <option value="records" ${fmt === 'records' ? 'selected' : ''}>EBCDIC binary (.bin)</option>
-                      <option value="hex" ${fmt === 'hex' ? 'selected' : ''}>Hex dump</option>
-                    </select>
-                  </label>
-                  <button type="button" class="zl-back-btn" id="zl-txd-gen" ${(!canGenerate || busy) ? 'disabled' : ''} style="border-color:var(--frappe-lavender);color:var(--frappe-lavender);">
-                    ${busy ? 'Generating…' : 'Generate test data'}
-                  </button>
-                  ${out && !out.error ? `<button type="button" class="zl-back-btn" id="zl-txd-dl">Download</button>` : ''}
-                </div>
-
-                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata --rows ${rows}</code></p>` : ''}
-                ${out?.error ? `<p style="font-size:13px;color:var(--frappe-red);">${h(out.error)}</p>` : ''}
-                ${out && out.text != null ? `<pre class="zl-code-block">${h(out.text)}</pre>` : ''}
-                ${out && out.base64 ? `<p style="font-size:13px;color:var(--frappe-green);">Generated ${out.rows || rows} EBCDIC records (${out.bytes || '?'} bytes). Click <strong>Download</strong> to save <code>.bin</code>.</p>` : ''}
-              </section>
-            ` : ''}
-          </div>
-        `;
-
-        document.getElementById('zl-txd-back')?.addEventListener('click', () => { reqSeq++; renderTransaction(); });
-        document.getElementById('zl-txd-map')?.addEventListener('click', () => {
-          reqSeq++;
-          if (tx.flowId) playInMap(tx.flowId);
-          else openInMap('f:' + tx.file);
-        });
-        host.querySelectorAll('#zl-txd-ds-pills .zl-filter-pill').forEach((b) => {
-          b.addEventListener('click', () => { reqSeq++; dsIdx = +b.dataset.dsidx; layIdx = 0; recIdx = 0; viewIdx = 0; busy = false; out = null; paint(); });
-        });
-        host.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; layIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; busy = false; out = null; paint(); }));
-        host.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; recIdx = +b.dataset.ridx; viewIdx = 0; busy = false; out = null; paint(); }));
-        host.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { reqSeq++; viewIdx = +b.dataset.vidx; busy = false; out = null; paint(); }));
-
-        const syncInputs = () => {
-          const rEl = document.getElementById('zl-txd-rows');
-          const sEl = document.getElementById('zl-txd-seed');
-          const fEl = document.getElementById('zl-txd-fmt');
-          if (rEl) rows = Math.max(1, Math.min(10000, parseInt(rEl.value, 10) || 10));
-          if (sEl) seed = sEl.value.trim();
-          if (fEl) fmt = fEl.value;
-        };
-
-        document.getElementById('zl-txd-gen')?.addEventListener('click', async () => {
-          syncInputs();
-          const ascii = fmt === 'records-ascii';
-          const body = {
-            dataset: d.name,
-            program: l.program,
-            fd: l.fd,
-            record: rec.name,
-            view: v?.redefines ? v.name : null,
-            rows,
-            seed: seed === '' ? null : parseInt(seed, 10),
-            format: ascii ? 'records' : fmt,
-            charset: ascii ? 'ascii' : 'ebcdic',
-          };
-          const myReq = ++reqSeq;
-          const mySel = { dsIdx, layIdx, recIdx, viewIdx };
-          busy = true; out = null; paint();
-          let nextOut;
-          try {
-            const res = await fetch('/api/mockdata', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
-              body: JSON.stringify(body),
-            }).then((x) => x.json());
-            nextOut = res && (res.text != null || res.base64) ? res : { error: (res && res.error) || 'Generating failed.' };
-          } catch {
-            nextOut = { error: 'Could not reach the map server.' };
-          }
-          if (!host.isConnected || myReq !== reqSeq || mySel.dsIdx !== dsIdx || mySel.layIdx !== layIdx || mySel.recIdx !== recIdx || mySel.viewIdx !== viewIdx) {
-            return;
-          }
-          out = nextOut;
-          busy = false;
-          paint();
-        });
-
-        document.getElementById('zl-txd-dl')?.addEventListener('click', () => {
-          if (!out) return;
-          const base = `${d.name}.${rec.name || 'records'}`;
-          let blob, name;
-          if (out.base64) {
-            const raw = atob(out.base64), bytes = new Uint8Array(raw.length);
-            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-            blob = new Blob([bytes], { type: 'application/octet-stream' }); name = base + '.bin';
-          } else {
-            blob = new Blob([out.text], { type: fmt === 'csv' ? 'text/csv' : 'text/plain' });
-            name = base + (fmt === 'csv' ? '.csv' : '.txt');
-          }
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob); a.download = name;
-          document.body.appendChild(a); a.click(); a.remove();
-          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-        });
-      }
-
-      paint();
-    }
 
   }
 
