@@ -646,7 +646,14 @@ class CicsSession:
     def backout(self) -> list[str]:
         """Put back every recoverable resource the unit of work changed, as
         CICS does when a task abends or rolls back; what was put back."""
-        return self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+        queues = list(self.unit_of_work.ts)
+        restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+        for name in queues:
+            # A queue put back to before it existed is read from its start
+            # if the program writes it again, as after DELETEQ TS.
+            if name not in self.tsq:
+                self._tsq_pos.pop(name, None)
+        return restored
 
     def _program_control(
         self, cmd: str, args: dict[str, str]

@@ -61,3 +61,43 @@ def test_queues_come_back_as_they_were_and_new_ones_go() -> None:
     unit.before_ts(ts, "SAV1")  # the first copy is the one kept
     assert unit.backout(None, ts, td) == ["TS queue SAV1", "TD queue AUDT"]
     assert ts == {"SAV1": ["a"]} and td == {}
+
+
+# -- CodeRabbit round 1 on PR 125 ---------------------------------------------
+
+
+def test_a_later_definition_takes_recovery_away() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd(
+            "DEFINE FILE(F) GROUP(A) DSNAME(OLD) RECOVERY(ALL)\n"
+            "DEFINE TDQUEUE(Q) GROUP(A) RECOVSTATUS(LOGICAL)\n"
+        ).resources
+    )
+    found.read_csd(
+        parse_csd(
+            "DEFINE FILE(F) GROUP(B) DSNAME(NEW) RECOVERY(NONE)\n"
+            "DEFINE TDQUEUE(Q) GROUP(B) RECOVSTATUS(NO)\n"
+        ).resources
+    )
+    assert found.files == set() and found.td_queues == set()
+
+
+def test_the_most_specific_tsmodel_decides() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd(
+            "DEFINE TSMODEL(M1) GROUP(G) PREFIX(SAV) RECOVERY(YES)\n"
+            "DEFINE TSMODEL(M2) GROUP(G) PREFIX(SAVE) RECOVERY(NO)\n"
+        ).resources
+    )
+    assert found.ts_queue("SAV1")
+    assert not found.ts_queue("SAVE1")
+
+
+def test_trailing_generic_characters_of_a_prefix_do_not_count() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd("DEFINE TSMODEL(M1) GROUP(G) PREFIX(SAV++) RECOVERY(YES)\n").resources
+    )
+    assert found.ts_queue("SAV") and found.ts_queue("SAVXY")

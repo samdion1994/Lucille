@@ -498,7 +498,8 @@ class CicsTask:
         if command.has("TRANSID") or command.has("COMMAREA"):
             return RESP_INVREQ
         held = command.data.get("LINKAREA")
-        self.session.link_return = None if held is None else held.decode("latin-1")
+        # "" (not None): the program RETURNed, holding no COMMAREA to send.
+        self.session.link_return = "" if held is None else held.decode("latin-1")
         resp, _ = self.session.execute_command("RETURN", {})
         return resp
 
@@ -518,11 +519,13 @@ class CicsTask:
         args = {"PROGRAM": name, "COMMAREA": passed.decode("latin-1")}
         if command.has("CHANNEL"):
             args["CHANNEL"] = command.name("CHANNEL")
-        saved = session.commarea
+        # The caller goes on with its own COMMAREA and current channel; what
+        # the linked program put in the passed channel's containers stays.
+        saved, channel = session.commarea, session.current_channel
         try:
             resp, _ = session.execute_command("LINK", args)
         finally:
-            session.commarea = saved
+            session.commarea, session.current_channel = saved, channel
         pending = session.pending_transition
         if pending is not None and pending.kind == "ABEND":
             if self._abend_handler:
@@ -542,8 +545,17 @@ class CicsTask:
                     f"sent)"
                 )
                 back = passed
+            elif session.link_return is None:
+                self.journal.problem(
+                    f"{self.program} line {command.line}: {name}, which it "
+                    f"LINKed to with a COMMAREA, ended without EXEC CICS "
+                    f"RETURN (GOBACK or the end of the program): the COMMAREA "
+                    f"it then holds does not reach the caller, which is not "
+                    f"emulated (it was given back as sent)"
+                )
+                back = passed
             else:
-                held = (session.link_return or "").encode("latin-1")[: len(passed)]
+                held = session.link_return.encode("latin-1")[: len(passed)]
                 back = held + passed[len(held) :]
             self._out["COMMAREA"] = (back, False)
         return resp

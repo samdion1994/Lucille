@@ -673,3 +673,44 @@ def test_a_linked_level_that_xctls_with_a_commarea_is_a_problem():
     assert caller.command("LINK", PROGRAM="SUB") == 0
     assert caller.get("COMMAREA") == b"HELLO"
     assert "XCTLed on" in caller.journal.problems[0]
+
+
+# -- CodeRabbit round 1 on PR 125 ---------------------------------------------
+
+
+def test_a_queue_a_backout_removes_is_read_from_its_start_again(recoverable: Wire):
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    recoverable.session.backout()
+    recoverable.put("FROM", b"two")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    assert recoverable.get("INTO", 3) == b"two"
+
+
+def test_the_caller_keeps_its_channel_after_a_link():
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        wire.put("FROM", b"from sub")
+        assert wire.command("PUT", CONTAINER="OUT", FLENGTH="8") == 0
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(callee)
+    caller.session.current_channel = "MINE"
+    assert caller.command("LINK", PROGRAM="SUB", CHANNEL="PASSED") == 0
+    assert caller.session.current_channel == "MINE"
+    # What the linked program put in the passed channel stays there.
+    assert caller.command("GET", CONTAINER="OUT", CHANNEL="PASSED") == 0
+    assert caller.get("INTO", 8) == b"from sub"
+
+
+def test_a_linked_program_that_ends_without_return_is_a_problem():
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")  # then GOBACK: no EXEC CICS RETURN
+
+    caller = _linking(callee)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert caller.get("COMMAREA") == b"HELLO"
+    assert "ended without EXEC CICS RETURN" in caller.journal.problems[0]

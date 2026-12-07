@@ -742,3 +742,10 @@ a copy that is not plain names and numbers) and
 reach checks of the branches behind the COMMAREA) cover the 2026-12-04
 COMMAREA fill. `test_exact_counts.py` has the case of a loop-end count on a
 key called from several sites (CardDemo COCRDLIC).
+
+CodeRabbit on PR 125 (round 1): a later CSD definition takes recovery
+away, the most specific TSMODEL decides, trailing `+` of a prefix does not
+count (`test_cics_recovery.py`); a TS queue a backout removes is read from
+its start again, the caller keeps its channel after LINK, a linked program
+ending without RETURN is a problem (`test_cics_wire_task.py`); a linked
+RETURN sends no more than EIBCALEN (`test_cics_wire_splicer.py`).

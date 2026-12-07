@@ -563,20 +563,18 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
         ],
     )
     lines += _paragraph("UT-CICS-TASK-START", _task_start_body(eib, commarea))
-    lines += _paragraph("UT-CICS-RETURN-AREA", _return_area_body(commarea))
+    lines += _paragraph("UT-CICS-RETURN-AREA", _return_area_body(eib, commarea))
     return lines
 
 
-def _return_area_body(commarea: str | None) -> list[str]:
+def _return_area_body(eib: bool, commarea: str | None) -> list[str]:
     """Before a RETURN at a LINKed level, send the COMMAREA the program
-    holds (the session gives its caller back as many bytes as it passed)."""
+    holds, no more than it was given (EIBCALEN): the session gives its
+    caller back as many bytes as it passed, and a large DFHCOMMAREA must
+    not overflow the wire."""
     if not commarea:
         return ["CONTINUE"]
-    return [
-        "IF UT-CICS-LINKED = 1",
-        *(
-            f"    {line}"
-            for line in _put_lines(CicsOperand(LINK_AREA, commarea), number=False)
-        ),
-        "END-IF",
-    ]
+    put = _put_lines(
+        CicsOperand(LINK_AREA, commarea), number=False, length="EIBCALEN" if eib else ""
+    )
+    return ["IF UT-CICS-LINKED = 1", *(f"    {line}" for line in put), "END-IF"]

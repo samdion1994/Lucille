@@ -1150,7 +1150,8 @@ false: no chain runner) it is not emulated; an unknown program is PGMIDERR.
 Otherwise `session.execute_command("LINK")` runs the program through
 `_link_runner` (`CicsChainRunner._run_linked`, which also lists it among the
 turn's programs) at `session.link_depth` + 1, the caller's `session.commarea`
-saved and restored around it. The linked task starts with `LINKED` = 1
+and `current_channel` saved and restored around it (containers the linked
+program put in the passed channel stay). The linked task starts with `LINKED` = 1
 (GETN; the spliced `UT-CICS-TASK-START` reads it into `UT-CICS-LINKED`), so
 its RETURN first sends its DFHCOMMAREA as the `LINKAREA` operand
 (`UT-CICS-RETURN-AREA`, `splicer.cics_wire.LINK_AREA`); `_linked_return`
@@ -1158,16 +1159,20 @@ keeps it in `session.link_return` and answers RETURN TRANSID or COMMAREA at a
 linked level INVREQ, as CICS does. The caller GETs back the first
 len(passed) bytes of it (the rest of what it passed when it sent less). A
 linked level that XCTLed (`session.link_hops` > 1) with a COMMAREA is a
-problem and the COMMAREA goes back as sent. A linked abend raises
+problem and the COMMAREA goes back as sent; so does a linked program that
+ended with a COMMAREA but without EXEC CICS RETURN (GOBACK, the end of the
+program: `link_return` stays None; a RETURN with no LINKAREA sets ""). A linked abend raises
 `TaskAbended` from the caller's handler: `run_brokered_process` kills the
 caller's binary and re-raises, `TaskExecutor` returns, and the session's
 ABEND transition ends the turn (with a HANDLE ABEND in effect in the caller,
 also a problem).
 
 Backout (2026-12-06, `runtime/cics_recovery.py`): `Recoverable.read_csd`
-(from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, TSMODEL
-`RECOVERY(YES)` prefixes (`+` any character) and TDQUEUE
-`RECOVSTATUS(LOGICAL)`; CICS's defaults (and CardDemo's CSD) recover
+(from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, every TSMODEL
+prefix with its RECOVERY (`ts_models`; `+` any character, trailing `+`
+ignored; `ts_queue` asks the most specific matching model: most exact
+characters, then longest) and TDQUEUE `RECOVSTATUS(LOGICAL)`; a later
+definition replaces an earlier one, recoverable or not; CICS's defaults (and CardDemo's CSD) recover
 nothing. `CicsSession.execute_command` calls `_before_change` for WRITE /
 REWRITE / DELETE / WRITEQ / DELETEQ / READQ TD: a recoverable resource is
 copied into `UnitOfWork` the first time the unit changes it (a file through
@@ -1175,7 +1180,8 @@ copied into `UnitOfWork` the first time the unit changes it (a file through
 non-unique key comes back; a data set is recoverable when any CICS file over
 it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, and `CicsChainRunner` when a
 turn ends in an abend, a linked one included) puts the copies back
-(`restore_rows`, a queue that did not exist is removed); `commit()`
+(`restore_rows`, in one SQLite transaction, so a failure leaves the file as
+it was; a queue that did not exist is removed, with its TS read position); `commit()`
 (SYNCPOINT, RETURN at link depth 0, any other end of a turn) drops them.
 Neither is a problem any more: what is not recoverable keeps its change, as
 under CICS.

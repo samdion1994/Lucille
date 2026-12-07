@@ -193,17 +193,26 @@ class VsamStore:
         records under one alternate key included; a browse is ended."""
         name = self._spec(file).name
         records, entries = saved
-        self._clear_rows(name)
-        self._conn.executemany(
-            "INSERT INTO vsam_records (file, pk, seq, payload) VALUES (?, ?, ?, ?)",
-            [(name, *row) for row in records],
-        )
-        self._conn.executemany(
-            "INSERT INTO vsam_aix (file, key_name, aix_key, pk, seq) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [(name, *row) for row in entries],
-        )
+        # One transaction: a failure part way leaves the file as it was,
+        # never emptied.
+        try:
+            self._conn.execute("DELETE FROM vsam_records WHERE file = ?", (name,))
+            self._conn.execute("DELETE FROM vsam_aix WHERE file = ?", (name,))
+            self._conn.executemany(
+                "INSERT INTO vsam_records (file, pk, seq, payload) VALUES (?, ?, ?, ?)",
+                [(name, *row) for row in records],
+            )
+            self._conn.executemany(
+                "INSERT INTO vsam_aix (file, key_name, aix_key, pk, seq) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(name, *row) for row in entries],
+            )
+        except BaseException:
+            self._conn.rollback()
+            raise
         self._conn.commit()
+        self._drop_cursors(name)
+        self._drop_last(name)
 
     def _spec(self, file: str) -> VsamFileSpec:
         name = file.upper()

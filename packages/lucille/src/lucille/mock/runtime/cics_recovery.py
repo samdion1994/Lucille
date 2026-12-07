@@ -30,9 +30,9 @@ class Recoverable:
 
     #: CICS file names (upper case).
     files: set[str] = field(default_factory=set)
-    #: TSMODEL prefixes with RECOVERY(YES); `+` in a prefix matches any
-    #: character, as CICS's own matching does.
-    ts_prefixes: list[str] = field(default_factory=list)
+    #: Every TSMODEL prefix and whether it says RECOVERY(YES); `+` in a
+    #: prefix matches any character, as CICS's own matching does.
+    ts_models: dict[str, bool] = field(default_factory=dict)
     #: Transient data queue names.
     td_queues: set[str] = field(default_factory=set)
 
@@ -46,19 +46,42 @@ class Recoverable:
                 str(key).upper(): str(value or "").upper()
                 for key, value in (getattr(res, "attributes", {}) or {}).items()
             }
-            if kind == "FILE" and attributes.get("RECOVERY") in _RECOVERABLE_FILE:
-                self.files.add(name)
-            elif kind == "TSMODEL" and attributes.get("RECOVERY") == "YES":
-                self.ts_prefixes.append(attributes.get("PREFIX") or name)
-            elif kind == "TDQUEUE" and attributes.get("RECOVSTATUS") == "LOGICAL":
-                self.td_queues.add(name)
+            # A later definition replaces an earlier one, recoverable or not.
+            if kind == "FILE":
+                _keep(self.files, name, attributes.get("RECOVERY") in _RECOVERABLE_FILE)
+            elif kind == "TSMODEL":
+                prefix = _significant(attributes.get("PREFIX") or name)
+                self.ts_models[prefix] = attributes.get("RECOVERY") == "YES"
+            elif kind == "TDQUEUE":
+                _keep(self.td_queues, name, attributes.get("RECOVSTATUS") == "LOGICAL")
 
     def ts_queue(self, queue: str) -> bool:
-        return any(_prefix_matches(prefix, queue) for prefix in self.ts_prefixes)
+        """Whether the TSMODEL CICS picks for `queue` says RECOVERY(YES): of
+        the models whose prefix matches, the most specific (most exact
+        characters, then the longest)."""
+        matching = [
+            prefix for prefix in self.ts_models if _prefix_matches(prefix, queue)
+        ]
+        if not matching:
+            return False
+        best = max(matching, key=lambda p: (len(p) - p.count("+"), len(p)))
+        return self.ts_models[best]
+
+
+def _keep(names: set[str], name: str, recoverable: bool) -> None:
+    if recoverable:
+        names.add(name)
+    else:
+        names.discard(name)
+
+
+def _significant(prefix: str) -> str:
+    """A TSMODEL prefix without what never counts: a trailing `*`, blanks,
+    and trailing `+` (CICS ignores them; an inner `+` keeps its place)."""
+    return prefix.rstrip("*").rstrip().rstrip("+")
 
 
 def _prefix_matches(prefix: str, queue: str) -> bool:
-    prefix = prefix.rstrip("*").rstrip()
     if len(queue) < len(prefix):
         return False
     return all(p in ("+", q) for p, q in zip(prefix, queue, strict=False))
