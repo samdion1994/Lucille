@@ -55,7 +55,8 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
             "copybook directories. Needs the [mcp] extra."
         ),
         epilog=(
-            "Tools (--tools picks groups or names; auto is core, edit and cli, "
+            "Tools (--tools picks groups or names; auto is core, edit, scan and "
+            "cli, "
             "plus jcl when the root holds JCL and map when it holds a built "
             "floorplan):\n" + _tool_list() + "\n\nExamples:\n"
             "  lu mcp --root /path/to/checkout\n"
@@ -93,12 +94,13 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
         "--tools",
         default="auto",
         metavar="SPEC",
-        help="Tools to offer: auto (default: core, edit and cli, plus the JCL "
-        "tools when the root holds JCL and map when it holds a built "
+        help="Tools to offer: auto (default: core, edit, scan and cli, plus "
+        "the JCL tools when the root holds JCL and map when it holds a built "
         "floorplan), all, or a comma-separated list of groups (core, data, "
-        "jcl, edit, map, cli) and tool names. cli is run_command, which runs "
-        "any other lu command. Every tool's definition is sent to the model "
-        "on every turn, so fewer tools cost fewer tokens",
+        "jcl, edit, map, scan, cli) and tool names. scan reads the lu scan "
+        "database; cli runs any other lu command (run_command for those that "
+        "only print, run_write_command for the rest). Every tool's definition "
+        "is sent to the model on every turn, so fewer tools cost fewer tokens",
     )
     p.add_argument(
         "--max-answer-bytes",

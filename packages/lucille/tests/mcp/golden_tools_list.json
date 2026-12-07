@@ -47,6 +47,33 @@
       },
       "read_only": true
     },
+    "call_tree": {
+      "input_schema": {
+        "properties": {
+          "db": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "type": "object"
+      },
+      "read_only": false
+    },
     "callers_of": {
       "input_schema": {
         "properties": {
@@ -252,6 +279,26 @@
         "type": "object"
       },
       "read_only": true
+    },
+    "entry_points": {
+      "input_schema": {
+        "properties": {
+          "db": {
+            "type": "string"
+          },
+          "kind": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
     },
     "explain_symbol": {
       "input_schema": {
@@ -471,6 +518,33 @@
       },
       "read_only": true
     },
+    "metrics": {
+      "input_schema": {
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "db": {
+            "type": "string"
+          },
+          "fields": {
+            "default": false,
+            "type": "boolean"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "top": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
     "program_brief": {
       "input_schema": {
         "properties": {
@@ -567,6 +641,23 @@
       "read_only": true
     },
     "run_command": {
+      "input_schema": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_seconds": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true
+    },
+    "run_write_command": {
       "input_schema": {
         "properties": {
           "args": {
@@ -689,6 +780,7 @@
   "versions": {
     "1": "1065bde4fa02c6e0",
     "2": "ef1ff9a582ed66af",
-    "3": "a9e78bd969b1119a"
+    "3": "a9e78bd969b1119a",
+    "4": "1ffe13fd29848515"
   }
 }

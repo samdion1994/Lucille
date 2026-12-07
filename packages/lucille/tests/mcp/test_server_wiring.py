@@ -171,7 +171,7 @@ def test_progress_is_reported_while_facts_are_read() -> None:
     assert any("reading" in (message or "") for _, _, message in seen)
 
 
-def test_run_command_over_a_session() -> None:
+def test_run_commands_over_a_session() -> None:
     pytest.importorskip("mcp")
     from mcp.shared.memory import create_connected_server_and_client_session
 
@@ -179,7 +179,7 @@ def test_run_command_over_a_session() -> None:
 
     server = build_server(_workspace(), "cli")
 
-    async def run() -> tuple[list[Any], Any, Any]:
+    async def run() -> tuple[list[Any], Any, Any, Any]:
         async with create_connected_server_and_client_session(
             server._mcp_server
         ) as client:
@@ -188,12 +188,42 @@ def test_run_command_over_a_session() -> None:
             ran = await client.call_tool(
                 "run_command", {"args": ["jcl", "parse", "--help"]}
             )
-            return listed, listing, ran
+            refused = await client.call_tool("run_command", {"args": ["scan", "."]})
+            return listed, listing, ran, refused
 
-    listed, listing, ran = asyncio.run(run())
-    assert [t.name for t in listed] == ["run_command"]
-    hints = listed[0].annotations
-    assert hints.readOnlyHint is False and hints.destructiveHint is True
-    assert "scan" in listing.structuredContent["answer"]["commands"]
+    listed, listing, ran, refused = asyncio.run(run())
+    hints = {t.name: t.annotations for t in listed}
+    assert set(hints) == {"run_command", "run_write_command"}
+    assert hints["run_command"].readOnlyHint is True
+    assert hints["run_write_command"].readOnlyHint is False
+    assert hints["run_write_command"].destructiveHint is True
+    answer = listing.structuredContent["answer"]
+    assert "jcl lint" in answer["commands"] and "scan" in answer["write_commands"]
     assert ran.structuredContent["answer"]["exit_code"] == 0
-    assert "run_command" in (server.instructions or "")
+    assert refused.isError and "run_write_command" in refused.content[0].text
+    assert "run_write_command" in (server.instructions or "")
+
+
+def test_a_command_runs_while_another_call_holds_the_lock() -> None:
+    """A child-process tool takes no workspace lock, so a long command
+    (a scan, a test run) leaves the server answering."""
+    pytest.importorskip("mcp")
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from lucille.mcp.cobol import build_server
+
+    workspace = _workspace()
+    server = build_server(workspace, "cli,read_source")
+
+    async def run() -> Any:
+        async with create_connected_server_and_client_session(
+            server._mcp_server
+        ) as client:
+            return await client.call_tool("run_command", {"args": ["jcl", "--help"]})
+
+    assert workspace.lock.acquire(timeout=10)
+    try:
+        ran = asyncio.run(asyncio.wait_for(run(), timeout=60))
+    finally:
+        workspace.lock.release()
+    assert ran.structuredContent["answer"]["exit_code"] == 0
