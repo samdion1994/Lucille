@@ -481,3 +481,25 @@ def test_a_callee_linked_from_outside_the_programs_folder_is_not_copied(
     assert builder._link_calls(["DATECHK", "OWN"], linked, folder)
     assert linked == {"OWN": "OWN.cbl"}
     assert not (folder / "DATECHK.cbl").exists()
+
+
+def test_a_callee_linked_inside_the_programs_folder_is_copied_from_its_target(
+    tmp_path: Path,
+):
+    programs = tmp_path / "src"
+    (programs / "lib").mkdir(parents=True)
+    target = programs / "lib" / "real.cbl"
+    target.write_text("real")
+    try:
+        (programs / "DATECHK.cbl").symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links need a privilege here")
+    builder = ProgramBuilder(Programs(), tmp_path / "work", [programs], [])
+    # The path the copy reads is the resolved one, so a link swapped after
+    # the check is not followed.
+    assert builder._own_source("DATECHK") == target.resolve()
+    folder = tmp_path / "cut"
+    folder.mkdir()
+    linked: dict[str, str] = {}
+    assert builder._link_calls(["DATECHK"], linked, folder)
+    assert (folder / "DATECHK.cbl").read_text() == "real"

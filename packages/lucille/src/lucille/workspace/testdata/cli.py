@@ -136,6 +136,22 @@ def _entry(table: build_module.Table) -> dict[str, Any]:
     }
 
 
+def _paths(plan: plan_module.Plan, result: build_module.Result) -> list[dict[str, Any]]:
+    """The alternate index paths over a dataset the folder holds, each
+    with its alternate key (``testdata.json``'s ``paths``)."""
+    written = {t.layout.dataset for t in result.tables}
+    return [
+        {
+            "dataset": path.dataset,
+            "base": path.base,
+            "key": [path.offset, path.length],
+            "unique": path.unique,
+        }
+        for path in plan.paths
+        if path.base in written
+    ]
+
+
 def report(
     out: Path, plan: plan_module.Plan, result: build_module.Result, args: Any
 ) -> dict[str, Any]:
@@ -151,6 +167,7 @@ def report(
         ),
         "encoding": getattr(args, "encoding", EBCDIC),
         "files": [_entry(t) for t in result.tables],
+        "paths": _paths(plan, result),
         "linked": [
             {
                 "from": [link.source.dataset, link.source.offset, link.source.length],
@@ -365,6 +382,7 @@ def manifest(rep: dict[str, Any]) -> dict[str, Any]:
         "rows": rep["rows"],
         "seed": rep["seed"],
         "files": [{k: e[k] for k in keys} for e in rep["files"]],
+        "paths": list(rep.get("paths", [])),
     }
 
 

@@ -312,6 +312,14 @@ class CicsSession:
         # CSD registries
         self.transid_to_program: dict[str, str] = {}
         self.file_to_dsname: dict[str, str] = {}
+        #: CICS file -> the alternate key it reads its dataset by (a file
+        #: over an alternate index path); a file not here reads by the
+        #: primary key.
+        self.file_key_names: dict[str, str] = {}
+        #: Store file -> the name, in a TESTDATA folder's manifest, of the
+        #: file its records came from (`lu mock screens --save-data`
+        #: writes them back under that name).
+        self.data_sources: dict[str, str] = {}
         # BMS registry: (mapset, map_name) -> BmsMap
         self.bms_maps: dict[tuple[str, str], BmsMap] = {}
 
@@ -824,8 +832,10 @@ class CicsSession:
             return RESP_FILENOTFOUND, {"ERROR": "no VsamStore attached to CicsSession"}
         cics_file = args.get("FILE", "").upper()
         target = self.file_to_dsname.get(cics_file, cics_file)
+        if cics_file in self.file_key_names and not args.get("KEY_NAME"):
+            args = {**args, "KEY_NAME": self.file_key_names[cics_file]}
         try:
-            res = self._run_vsam_for_cics(cmd, target, args)
+            res = self._run_vsam_for_cics(cmd, target, args, cics_file or target)
         except KeyError:
             return RESP_FILENOTFOUND, {"FILE": cics_file}
         resp = (
@@ -839,7 +849,12 @@ class CicsSession:
             out["RECORD_HEX"] = res.record.hex()
         return resp, out
 
-    def _run_vsam_for_cics(self, cmd: str, target: str, args: dict[str, str]) -> Any:
+    def _run_vsam_for_cics(
+        self, cmd: str, target: str, args: dict[str, str], browse: str
+    ) -> Any:
+        """Run file command `cmd` on store file `target` for CICS file
+        `browse`: each CICS file has its own browse position, also where
+        two (a base cluster and a path over it) share one store file."""
         assert self.vsam_store is not None
         store = self.vsam_store
         if cmd == "ENDBR":
@@ -847,37 +862,61 @@ class CicsSession:
             # with no browse to end the request is invalid (and opens
             # nothing).
             store._spec(target)  # an unknown file is still FILENOTFOUND
-            if target not in self._browsing:
+            if browse not in self._browsing:
                 return _INVALID_REQUEST
-            self._browsing.discard(target)
+            self._browsing.discard(browse)
             return VsamResult("00")
         if target not in store._open_modes:
             store.open(target, "I-O")
         key_bytes = args.get("RIDFLD", "").encode("latin-1")
         key_name = args.get("KEY_NAME") or None
         if cmd == "READ":
-            return store.read_key(target, key_bytes, key_name=key_name)
+            return store.read_key(target, key_bytes, key_name=key_name, browse=browse)
         if cmd == "WRITE":
             return store.write(target, args.get("FROM", "").encode("latin-1"))
         if cmd == "REWRITE":
             return store.rewrite(target, args.get("FROM", "").encode("latin-1"))
         if cmd == "DELETE":
-            return store.delete(target, key_bytes or None)
+            return store.delete(
+                target, key_bytes or None, key_name=key_name, browse=browse
+            )
         if cmd == "STARTBR":
-            return self._start_browse(target, key_bytes, key_name, args)
+            return self._start_browse(target, key_bytes, key_name, args, browse)
         if cmd == "READNEXT":
-            return store.read_next(target)
+            return store.read_next(target, browse=browse)
         if cmd == "READPREV":
-            return store.read_previous(target)
+            return store.read_previous(target, browse=browse)
         return _INVALID_REQUEST
 
+    def record_key(self, cics_file: str, record: bytes) -> bytes | None:
+        """The key of `record` as CICS file `cics_file` reads it: the
+        alternate key of a file over a path, else the primary key."""
+        store = self.vsam_store
+        if store is None:
+            return None
+        name = cics_file.upper()
+        target = self.file_to_dsname.get(name, name)
+        key_name = self.file_key_names.get(name)
+        if key_name is None:
+            return store.key_of(target, record)
+        try:
+            spec = store._spec(target).key_spec(key_name)
+        except KeyError:
+            return None
+        return None if spec is None else spec.extract(record)
+
     def _start_browse(
-        self, target: str, key: bytes, key_name: str | None, args: dict[str, str]
+        self,
+        target: str,
+        key: bytes,
+        key_name: str | None,
+        args: dict[str, str],
+        browse: str,
     ) -> VsamResult:
         assert self.vsam_store is not None
         store = self.vsam_store
         op = "=" if args.get("EQUAL") else ">="
-        started = store.start(target, key, op=op, key_name=key_name)
+        started = store.start(target, key, op=op, key_name=key_name, browse=browse)
         if (
             started.status == "23"
             and op != "="
@@ -887,9 +926,9 @@ class CicsSession:
             # A key of all X'FF' starts the browse at the end of a file
             # that has records, for a READPREV of the last one; an empty
             # file stays NOTFND.
-            started = store.start_at_end(target, key_name=key_name)
+            started = store.start_at_end(target, key_name=key_name, browse=browse)
         if started.status == "00":
-            self._browsing.add(target)
+            self._browsing.add(browse)
         return started
 
 

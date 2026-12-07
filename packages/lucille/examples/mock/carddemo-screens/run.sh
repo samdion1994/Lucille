@@ -21,7 +21,7 @@ if [ "$WORK" = / ] || [ "$CARDDEMO" = / ]; then
 fi
 
 # The folders below are emptied first: refuse a WORK_DIR that holds the clone.
-for target in carddemo testdata data reports; do
+for target in carddemo testdata reports; do
   case "$CARDDEMO/" in
     "$WORK/$target/"*)
       echo "WORK_DIR $WORK would remove $CARDDEMO; choose another" >&2
@@ -37,7 +37,7 @@ case "$WORK/" in
 esac
 
 echo "1. copy CardDemo's app/ and write its lucille.toml"
-rm -rf "$WORK/carddemo" "$WORK/testdata" "$WORK/data" "$WORK/reports"
+rm -rf "$WORK/carddemo" "$WORK/testdata" "$WORK/reports"
 mkdir -p "$WORK/carddemo" "$WORK/reports"
 cp -R "$CARDDEMO/app" "$WORK/carddemo/app"
 # lucille.toml says where the copybooks are, so the scan keeps the fields
@@ -60,5 +60,4 @@ PY
 
 echo "4. run the scenarios"
 cp "$HERE"/scenarios/*.screens "$WORK/"
-cp -R "$HERE/data" "$WORK/data"
 python3 "$HERE/bench.py" "$WORK" "$WORK/carddemo/app/cbl" "$HERE"/scenarios/*.screens

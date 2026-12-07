@@ -180,6 +180,44 @@ def idcams_relations(step: Step) -> list[tuple[str, str, str]]:
     return found
 
 
+_RE_KEYS = re.compile(r"\bKEYS\s*\(\s*(\d+)\s*[,\s]\s*(\d+)\s*\)", re.IGNORECASE)
+_RE_UNIQUE = re.compile(r"\b(NONUNIQUEKEY|NUNQK|UNIQUEKEY|UNQK)\b", re.IGNORECASE)
+#: The operands whose values are dataset names, left out of the search for
+#: UNIQUEKEY: a qualifier such as `APP.UNQK.AIX` is not the operand.
+_RE_DATASET_VALUE = re.compile(
+    r"\b(?:NAME|RELATE|REL|DATA|INDEX|CATALOG|CAT)\s*\([^)]*\)", re.IGNORECASE
+)
+
+
+def idcams_aix_keys(step: Step) -> list[tuple[str, int, int, bool]]:
+    """The alternate key of each ``DEFINE AIX`` an IDCAMS *step* codes.
+
+    Returns ``(aix, length, offset, unique)`` in command order, from
+    ``KEYS(length offset)`` (IDCAMS's default, ``KEYS(64 0)``, when the
+    command codes none) and ``UNIQUEKEY`` / ``NONUNIQUEKEY`` (the default
+    ``NONUNIQUEKEY``); the offset counts from 0, as IDCAMS's does.
+    """
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    found: list[tuple[str, int, int, bool]] = []
+    for line in text.splitlines():
+        define = _RE_DEFINE.match(line)
+        if define is None or _DEFINE_KINDS[define.group(1).upper()] != "AIX":
+            continue
+        rest = line[define.end() :]
+        name = _RE_NAME_PARAM.search(rest)
+        if name is None:
+            continue
+        keys = _RE_KEYS.search(rest)
+        length, offset = (int(keys.group(1)), int(keys.group(2))) if keys else (64, 0)
+        unique = _RE_UNIQUE.search(_RE_DATASET_VALUE.sub(" ", rest))
+        is_unique = unique is not None and unique.group(1).upper() in (
+            "UNIQUEKEY",
+            "UNQK",
+        )
+        found.append((_strip_quotes(name.group(1)), length, offset, is_unique))
+    return found
+
+
 def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
     """:func:`idcams_dataset_uses` with the command that makes each use.
 

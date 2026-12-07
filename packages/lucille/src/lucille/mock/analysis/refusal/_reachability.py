@@ -1406,7 +1406,8 @@ def duplicated_paragraph_names(program: Any, *, every: bool = False) -> set[str]
 
 def _named_paragraphs(program: Any) -> set[str]:
     """Every paragraph or section name a PERFORM (either end of a THRU
-    range) or a GO TO (a spliced one included) names anywhere."""
+    range) or a GO TO (a spliced one included) names anywhere, plus the
+    first paragraph of each section so named."""
     procedure = program.get_division("PROCEDURE")
     named = set(_go_to_targets(program))
     for paragraph in _all_paragraphs(procedure):
@@ -1416,6 +1417,13 @@ def _named_paragraphs(program: Any) -> set[str]:
             for name in (statement.target_paragraph, statement.thru_paragraph):
                 if name:
                     named.add(name)
+    # A jump to a section enters its first paragraph without naming it.
+    for section_name, section in getattr(procedure, "_sections", {}).items():
+        first = next(
+            (p.paragraph_name for p in section.paragraphs if p.paragraph_name), None
+        )
+        if section_name in named and first:
+            named.add(first)
     return named
 
 

@@ -144,6 +144,22 @@ def test_an_inert_name_a_go_to_or_perform_names_stays_ambiguous():
     assert duplicated_paragraph_names(result.ast, every=True) == {"P-INIT", "P-DONE"}
 
 
+def test_an_inert_name_opening_a_section_a_jump_names_stays_ambiguous():
+    # A jump to S4 enters its first paragraph, P-DONE, without naming it.
+    source = INERT + "       S4 SECTION.\n       P-DONE.\n           EXIT.\n"
+    result = parse(source, recovery=FAIL_FAST, filename="DP3.cbl")
+    assert result.success, result.errors
+    assert duplicated_paragraph_names(result.ast) == {"P-INIT"}
+    for reference in ("GO TO S4", "PERFORM S4"):
+        jumped = source.replace(
+            "           PERFORM S2.\n",
+            f"           PERFORM S2\n           {reference}.\n",
+        )
+        result = parse(jumped, recovery=FAIL_FAST, filename="DP3.cbl")
+        assert result.success, result.errors
+        assert duplicated_paragraph_names(result.ast) == {"P-INIT", "P-DONE"}
+
+
 def test_a_case_performing_an_inert_duplicated_name_is_refused():
     result = parse(INERT, recovery=FAIL_FAST, filename="DP3.cbl")
     lines = normalize_fixed_format(INERT.splitlines()).splitlines()
