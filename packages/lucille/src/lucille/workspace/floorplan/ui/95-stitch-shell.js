@@ -2825,7 +2825,7 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" ${hasLayout ? '' : 'disabled'} data-res-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
-              <button type="button" class="zl-action-btn" data-res-inspect="${i}">Inspect →</button>
+              <button type="button" class="zl-icon-btn" data-res-inspect="${i}" title="Inspect fields &amp; usage" aria-label="Inspect fields &amp; usage">${ICONS.search}</button>
             </div>
           </div>
         </div>
