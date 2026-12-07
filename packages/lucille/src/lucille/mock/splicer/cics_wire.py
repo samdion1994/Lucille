@@ -392,6 +392,7 @@ def working_storage_lines() -> list[str]:
         "01  UT-CICS-EDIT2          PIC Z(8)9.",
         "01  UT-CICS-RESP           PIC S9(9) VALUE 0.",
         "01  UT-CICS-LINKED         PIC 9 VALUE 0.",
+        "01  UT-CICS-CALEN          PIC 9(9) VALUE 0.",
         '01  UT-CICS-FOUND          PIC X VALUE "N".',
         "01  UT-CICS-TOTX           PIC X(40) VALUE SPACES.",
         f"01  UT-CICS-PART           PIC X({GET_CHUNK * 2 + 2}) VALUE SPACES.",
@@ -422,6 +423,9 @@ def _task_start_body(eib: bool, commarea: str | None) -> list[str]:
         for name in ("EIBAID", "EIBTRNID", "EIBTRMID"):
             body.extend(_get_lines(name, name, number=False))
     if commarea:
+        # How much COMMAREA the task was given, EIB or not: a LINKed
+        # program's RETURN sends back no more (`UT-CICS-RETURN-AREA`).
+        body.extend(_get_lines("EIBCALEN", "UT-CICS-CALEN", number=True))
         body.extend(_get_lines("COMMAREA", commarea, number=False))
     return body
 
@@ -563,18 +567,19 @@ def support_paragraphs(eib: bool, commarea: str | None) -> list[str]:
         ],
     )
     lines += _paragraph("UT-CICS-TASK-START", _task_start_body(eib, commarea))
-    lines += _paragraph("UT-CICS-RETURN-AREA", _return_area_body(eib, commarea))
+    lines += _paragraph("UT-CICS-RETURN-AREA", _return_area_body(commarea))
     return lines
 
 
-def _return_area_body(eib: bool, commarea: str | None) -> list[str]:
+def _return_area_body(commarea: str | None) -> list[str]:
     """Before a RETURN at a LINKed level, send the COMMAREA the program
-    holds, no more than it was given (EIBCALEN): the session gives its
-    caller back as many bytes as it passed, and a large DFHCOMMAREA must
-    not overflow the wire."""
+    holds, no more than it was given (`UT-CICS-CALEN`, taken at task start
+    whether or not the program has an EIB): the session gives its caller
+    back as many bytes as it passed, and a large DFHCOMMAREA must not
+    overflow the wire."""
     if not commarea:
         return ["CONTINUE"]
     put = _put_lines(
-        CicsOperand(LINK_AREA, commarea), number=False, length="EIBCALEN" if eib else ""
+        CicsOperand(LINK_AREA, commarea), number=False, length="UT-CICS-CALEN"
     )
     return ["IF UT-CICS-LINKED = 1", *(f"    {line}" for line in put), "END-IF"]

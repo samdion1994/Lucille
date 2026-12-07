@@ -756,4 +756,5 @@ character `upper` would double stays (`test_cics_recovery.py`); a backout
 ends the browses of a file it puts back (`test_cics_wire_task.py`). Round 5:
 a queue named with ß backs out, a refused write keeps no copy, a linked
 program runs in its caller's task, a rollback puts back a read position set
-before the first change (`test_cics_wire_task.py`).
+before the first change (`test_cics_wire_task.py`); a linked RETURN is bounded
+with no EIB too (`test_cics_wire_splicer.py`).

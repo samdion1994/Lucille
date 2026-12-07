@@ -2056,7 +2056,8 @@ UT-CICS-EXEC, -PUT, -PUT-PIECE, -PUTN, -GET, -GET-PIECE, -GETN and
 (and, since 2026-12-06, GETN `LINKED` into `UT-CICS-LINKED`), and
 `UT-CICS-RETURN-AREA`, which every RETURN site PERFORMs first: at a LINKed
 level it PUTs the program's COMMAREA item as `LINKAREA` (`LINK_AREA`), no
-longer than EIBCALEN when the program has the EIB, its
+longer than the COMMAREA it was given (`UT-CICS-CALEN`, GETN `EIBCALEN` at
+task start, EIB or not), its
 caller's storage under CICS (`CONTINUE` when the program declares none);
 `working_storage_lines` adds the scratch fields (operands up to 32,767 bytes).
 `build_driver(cics_session=(has EIB, COMMAREA name))` carries the paragraphs
