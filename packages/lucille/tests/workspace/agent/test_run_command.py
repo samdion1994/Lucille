@@ -183,7 +183,7 @@ class TestRunCommand:
     def test_a_short_option_value_is_not_read_as_more_options(self) -> None:
         # -cbook.cpy is -c with the value "book.cpy", not -c -b -o -o -k.
         answer = _tools().run_command(
-            ["cobol", "generate", "decode", "-cMISSING.cpy", "--list-views"]
+            ["cobol", "generate", "decode", "-cmissing-book.cpy", "--list-views"]
         )["answer"]
         assert "exit_code" in answer
 
