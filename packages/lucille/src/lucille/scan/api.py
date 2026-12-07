@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from lucille.scan.call_tree import CallTree, Node, build_tree
 from lucille.scan.cli import DEFAULT_DB, main
+from lucille.scan.discover import Source, discover
 from lucille.scan.entry_points import (
     EntryPoint,
     ScanGraph,
@@ -66,6 +67,7 @@ __all__ = [
     "ScanGraph",
     "ScanSummary",
     "ScannedFile",
+    "Source",
     "TestdataAlternatePath",
     "TestdataColumn",
     "TestdataLayout",
@@ -76,6 +78,7 @@ __all__ = [
     "build_testdata",
     "build_tree",
     "call_tree_main",
+    "discover",
     "entry_points_main",
     "find_entry_points",
     "find_suites",
