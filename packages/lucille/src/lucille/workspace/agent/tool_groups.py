@@ -35,7 +35,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     "jcl": ("jcl_job", "jobs_running", "dataset_users"),
     "edit": ("check_changes", "unused_code", "ask"),
     "map": ("floorplan_map",),
-    "cli": ("run_command",),
+    "scan": ("entry_points", "call_tree", "metrics"),
+    "cli": ("run_command", "run_write_command"),
 }
 
 ALL_TOOLS: tuple[str, ...] = tuple(t for g in TOOL_GROUPS.values() for t in g)
@@ -44,7 +45,8 @@ ALL_TOOLS: tuple[str, ...] = tuple(t for g in TOOL_GROUPS.values() for t in g)
 def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
     """The tool names *spec* enables over *workspace*.
 
-    *spec* is ``all``, ``auto`` (the default: ``core``, ``edit`` and ``cli``, plus
+    *spec* is ``all``, ``auto`` (the default: ``core``, ``edit``, ``scan`` and
+    ``cli``, plus
     ``jcl`` when the root holds JCL and ``map`` when it holds a built
     ``floorplan/graph.json``), or a comma-separated list of group and tool names.
     Every tool definition is sent to the model on every turn, so a tool the
@@ -57,6 +59,7 @@ def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
         enabled = (
             set(TOOL_GROUPS["core"])
             | set(TOOL_GROUPS["edit"])
+            | set(TOOL_GROUPS["scan"])
             | set(TOOL_GROUPS["cli"])
         )
         if workspace.has_jcl():

@@ -561,6 +561,9 @@ class Workspace:
         #: Set by the server when the request the running call serves is
         #: cancelled (#59); None outside a call. See :meth:`check_cancelled`.
         self.cancel: threading.Event | None = None
+        #: The cancel flag of a call that runs without :attr:`lock` (a child
+        #: process tool), per thread: see :meth:`cancel_scope`.
+        self._unlocked_call = threading.local()
         #: The per-file facts the cross-program indexes are assembled from
         #: (:class:`.facts.FactsStore`); made on first use when not set.
         self.facts_store: Any = None
@@ -1034,9 +1037,25 @@ class Workspace:
         return value
 
     def check_cancelled(self) -> None:
-        """:class:`Cancelled` when the running call's request was cancelled."""
-        if self.cancel is not None and self.cancel.is_set():
-            raise Cancelled("the request was cancelled")
+        """:class:`Cancelled` when the running call's request was cancelled:
+        the locked call's (:attr:`cancel`), or this thread's unlocked one
+        (:meth:`cancel_scope`)."""
+        own: threading.Event | None = getattr(self._unlocked_call, "cancel", None)
+        for flag in (self.cancel, own):
+            if flag is not None and flag.is_set():
+                raise Cancelled("the request was cancelled")
+
+    @contextlib.contextmanager
+    def cancel_scope(self, cancel: threading.Event) -> Iterator[None]:
+        """Run a call that does not take :attr:`lock` (it only runs a child
+        process) with its own cancel flag, seen by :meth:`check_cancelled`
+        on this thread only, so it runs beside the locked calls."""
+        previous = getattr(self._unlocked_call, "cancel", None)
+        self._unlocked_call.cancel = cancel
+        try:
+            yield
+        finally:
+            self._unlocked_call.cancel = previous
 
     def report_progress(self, done: float, total: float | None, message: str) -> None:
         """Pass progress to whoever listens; a listener that fails (a client

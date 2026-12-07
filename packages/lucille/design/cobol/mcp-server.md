@@ -73,7 +73,7 @@ instead, and can pass `"--root", "${workspaceFolder}"`.
 |---|---|---|
 | `--root DIR` | `.` | The directory the server answers about. Paths outside it, and outside its copybook directories, are refused; see [What the server can read](#what-the-server-can-read). |
 | `--cache-size N` | 32 | Parsed programs kept in memory. A program is parsed again when it, a copybook it expanded, or a copybook directory changes on disk (so a member added after a "COPY not expanded" caveat is picked up). |
-| `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core`, `edit` and `cli` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`, and the `map` group when it holds a built `floorplan/graph.json`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`, `map`: `floorplan_map`, `cli`: `run_command`, which runs any other `lu` command) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
+| `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core`, `edit`, `scan` and `cli` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`, and the `map` group when it holds a built `floorplan/graph.json`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`, `map`: `floorplan_map`, `scan`: `entry_points`, `call_tree`, `metrics`, `cli`: `run_command` and `run_write_command`, which run any other `lu` command) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
 | `--max-answer-bytes N` | 24000 | Size budget of one tool result; `0` turns it off. See [Reading an answer](#reading-an-answer). |
 | `--workers N` | CPUs, at most 8 | Processes that parse the root for the cross-program answers; `1` parses in the server itself. |
 | `--cache-dir DIR` | the facts folder of the per-user state layout (`lu cache info` lists it) | Where what each program gave is kept between starts, one SQLite file per root, written a row per changed file. It is only ever read from a directory you chose, never from under the root. |
@@ -327,33 +327,55 @@ plugin's hooks give. `auto` offers them.
 | `unused_code(path?, limit?)` | "What can I delete?" `lu cobol analyze unused`: copybooks no program COPYs and programs nothing CALLs, LINKs or XCTLs, under `path` (default the whole root). With `lucille.jcl`, the JCL folders under it are read so a program a job step runs is not listed (`jcl_entry_points`). The caveats say what no file here can show (a CICS transaction, a scheduler). |
 | `ask(question, max_lines?)` | "If `IN-COST` of `BATCH.ACCT.DAILY` changes, which report fields change?" `lu ask`: the command the question needs (value reach from an input dataset, change scope for a widening, offsets, dead code, a dataset's job lineage), run, with its output under `ran`. An empty `ran` means the question names no field, dataset or program declared here. |
 
+### The scan database (the `scan` group)
+
+These read the `lu scan` database (`lucille-connections.db` in the root,
+scanned first when it is missing and brought up to date when it is
+behind; `db` names another one under the root). `auto` offers them.
+
+| Tool | Ask it |
+|---|---|
+| `entry_points(kind?, db?, limit?)` | "What starts this application?" `lu entry-points`: the batch jobs and online transactions (CSD transactions, CICS programs, IMS message programs, MQ listeners), each with its programs; `by_kind` counts them. |
+| `call_tree(names, depth?, summary?, db?)` | "What does job X / transaction T touch?" `lu call-tree`: the programs, copybooks, PROCs, datasets, files, tables, IMS segments, CICS files, MQ / DL/I calls and utilities each name reaches. `summary` keeps only the names reached, by category. |
+| `metrics(names?, by?, top?, fields?, db?)` | "Which programs are riskiest?" `lu metrics`: with no names, what was scanned and the programs ranked by risk (or `by` blast, complexity, tokens, fan-in, dead, lint); with names, each one's measures, what a test must mock and its lint findings. |
+
 ### Every other command (the `cli` group)
 
-`run_command(args?, timeout_seconds?)` runs `lu ARGS` in a child process
-rooted at the server's root (`python -P -m lucille`), so every command of
-the CLI is reachable from an MCP client without a tool definition each:
-`scan`, `entry-points`, `call-tree`, `metrics`, `docs`, `testdata`,
-`defs`, the `jcl`, `pl1` and `asm` reports, `cobol analyze` / `check` /
-`generate`, the `mock` commands (`screens`, `app`, `suites`, ...),
-`floorplan build`. `auto` offers it.
+`run_command(args?, timeout_seconds?)` and `run_write_command(args?,
+timeout_seconds?)` run `lu ARGS` in a child process rooted at the server's
+root (`python -P -m lucille`), so every command of the CLI is reachable from
+an MCP client without a tool definition each. `auto` offers both.
 
+- `run_command` only runs commands that print: the `jcl`, `pl1` and `asm`
+  commands, `cobol analyze` / `check` / `parse` / `lint` / `deps` /
+  `preprocess` / `tokenize`, `cobol generate decode` / `schema`, `mock lint`
+  / `suites` / `explain` / `dependencies`, `ask`, `cache info`, `floorplan
+  query`, and any command's `--help`. It refuses `--output` / `-o`,
+  `--profile-output`, `--write-baseline`, `--coverage-out`, `--json-report`,
+  `--junit-xml` and `--emit-test` (and their abbreviations). It is marked
+  read-only, so a client can let it run without asking each time.
+- `run_write_command` runs every offered command, including those that
+  write or delete files: `scan`, `docs`, `testdata`, `defs`, `init`, the
+  `mock` runs, `floorplan build`, `cache clear`, `mock clean`. It is marked
+  destructive, so a client may ask before each call.
 - `args` are the words after `lu`, one list item each:
-  `["metrics", "--db", "lucille.db"]`. No `args`: the list of commands
-  offered, the typed tool to prefer for some (`prefer_tool`), and those
-  not offered. `[..., "--help"]` gives one command's arguments.
+  `["jcl", "lint", "JOB1.jcl"]`. No `args`: the list of commands the tool
+  offers, the typed tool to prefer for some (`prefer_tool`), and those not
+  offered. `[..., "--help"]` gives one command's arguments.
 - The answer is `command`, `exit_code` (a non-zero code is a result, not a
   tool error: lint and check commands exit 1 on findings), the output as
   `json` when the command printed JSON and `stdout` otherwise, and the end
   of `stderr`. It is cut to `--max-answer-bytes` like every answer.
-- Refused: an argument that names a path outside the root (absolute, `~`
-  or climbing out with `..`), and the commands that run until stopped
-  (`mcp`, `floorplan serve`, `mock dashboard`, `mock debug`,
+- Refused by both: an argument that names a path outside the root
+  (absolute, `~` or climbing out with `..`), and the commands that run until
+  stopped (`mcp`, `floorplan serve`, `mock dashboard`, `mock debug`,
   `mock runner`). `timeout_seconds` defaults to 600, at most 3600.
-- It is the one tool not marked read-only: commands write files (a scan
-  database, generated suites, docs) and two delete them (`cache clear`,
-  `mock clean`), so a client may ask before each call.
 - The child reads the root's own `lucille.toml`, not the server's
   `--config` / `--no-config`.
+
+The `scan` and `cli` tools take no lock: each only runs a child process,
+so a long command (a scan, a test run) leaves the other tools answering
+while it runs. Two of them writing the same file at once is not guarded.
 
 `tests/workspace/agent/test_run_command.py` fails when a command in
 `tests/cli/golden_commands.tsv` is neither offered nor listed as not

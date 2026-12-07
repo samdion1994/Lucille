@@ -21,7 +21,7 @@ from typing import Any, TypeVar
 #: Version of the tool names, argument names and envelope shape. Bumped on
 #: any change a client could notice, the way ``bundle_version`` is for
 #: fixture bundles.
-MCP_SURFACE_VERSION = "3"
+MCP_SURFACE_VERSION = "4"
 
 #: Every ``caveats[].kind`` a tool may emit.
 CAVEAT_KINDS: tuple[str, ...] = (

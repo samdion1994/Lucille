@@ -1,10 +1,19 @@
-"""``run_command``: every ``lu`` command an MCP client can run, in one tool.
+"""``run_command`` / ``run_write_command``: every ``lu`` command over MCP,
+and typed tools for the ``lu scan`` database readers.
 
 The typed tools answer the questions an agent asks most, each shaped for a
-model. The CLI has more (``lu scan``, ``entry-points``, ``metrics``, ``docs``,
-``testdata``, ``mock screens``, ``defs``, every ``jcl analyze`` report, ...),
-and one tool that runs any of them keeps the tool list short (every tool
-definition is sent on every model turn) while leaving no command out.
+model. The CLI has more (``lu scan``, ``docs``, ``testdata``, ``mock
+screens``, ``defs``, every ``jcl analyze`` report, ...), and two tools that
+run any of them keep the tool list short (every tool definition is sent on
+every model turn) while leaving no command out: ``run_command`` only runs
+commands that print (:data:`READ_COMMANDS`, none of :data:`WRITE_FLAGS`),
+so a client can let it run without asking; ``run_write_command`` runs the
+rest. ``entry_points``, ``call_tree`` and ``metrics`` read the ``lu scan``
+database, the most used of the rest.
+
+None of these holds the workspace lock: each runs in a child process and
+reads nothing the server caches, so a long command (a scan, a test run)
+leaves the server answering other calls.
 
 The command runs as ``python -m lucille ARGS`` in a child process rooted at
 the workspace, for the reason :mod:`.maintenance` gives: the CLI sits above
@@ -23,7 +32,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..envelope import Response, ToolError
+from ..envelope import Response, ToolError, clamp_limit
 from .maintenance import COMMAND_TIMEOUT, MaintenanceTools
 
 #: Every command path ``run_command`` offers (retired aliases and command
@@ -163,6 +172,47 @@ PREFER: dict[str, str] = {
     "mock datasets": "generate_datasets",
 }
 
+#: The commands ``run_command`` (read-only) runs: each only prints, unless
+#: one of :data:`WRITE_FLAGS` is given. The rest, and those flags, need
+#: ``run_write_command``.
+READ_COMMANDS: frozenset[str] = frozenset(
+    {
+        p
+        for p in COMMANDS
+        if p.split()[0] in {"jcl", "pl1", "asm"}
+        or p.startswith("cobol analyze ")
+        or p.startswith("cobol check ")
+    }
+    | {
+        "cobol parse",
+        "cobol preprocess",
+        "cobol tokenize",
+        "cobol lint",
+        "cobol deps",
+        "cobol generate decode",
+        "cobol generate schema",
+        "mock lint",
+        "mock suites",
+        "mock explain",
+        "mock dependencies",
+        "ask",
+        "cache info",
+        "floorplan query",
+    }
+)
+
+#: Flags that make a read command write a file (their abbreviations too:
+#: argparse takes any unambiguous start of a long flag).
+WRITE_FLAGS: tuple[str, ...] = (
+    "--output",
+    "--profile-output",
+    "--write-baseline",
+    "--coverage-out",
+    "--json-report",
+    "--junit-xml",
+    "--emit-test",
+)
+
 #: The first word of every command (and the flags ``lu`` itself takes).
 _TOP = frozenset(
     {p.split()[0] for p in (*COMMANDS, *NOT_SERVED)} | {"--help", "-h", "--version"}
@@ -209,8 +259,25 @@ def _outside(value: str, root: Path) -> bool:
     return not resolved.is_relative_to(root)
 
 
+def _writes(args: list[str]) -> str | None:
+    """The first argument of *args* that makes a command write a file."""
+    for arg in args:
+        if arg.startswith("--"):
+            name = arg.partition("=")[0]
+            if len(name) > 3 and any(flag.startswith(name) for flag in WRITE_FLAGS):
+                return arg
+        elif arg.startswith("-o"):
+            return arg
+    return None
+
+
+def _help_only(args: list[str]) -> bool:
+    return "--help" in args or "-h" in args
+
+
 class CommandTools(MaintenanceTools):
-    """``run_command``."""
+    """``run_command``, ``run_write_command`` and the scan database tools
+    (``entry_points``, ``call_tree``, ``metrics``)."""
 
     def _check_args(self, args: list[str]) -> str:
         """The command path of *args*, refused when it is not offered or a
@@ -240,48 +307,39 @@ class CommandTools(MaintenanceTools):
                 )
         return path
 
-    def run_command(
-        self, args: list[str] | None = None, timeout_seconds: int | None = None
+    def _listing(self, read_only: bool) -> dict[str, Any]:
+        commands = [c for c in COMMANDS if c in READ_COMMANDS or not read_only]
+        answer: dict[str, Any] = {
+            "commands": commands,
+            "prefer_tool": {k: v for k, v in PREFER.items() if k in commands},
+            "not_served": dict(NOT_SERVED),
+            "usage": "args [*command.split(), '--help'] shows a command's arguments",
+        }
+        if read_only:
+            answer["write_commands"] = [c for c in COMMANDS if c not in READ_COMMANDS]
+            answer["write_flags"] = list(WRITE_FLAGS)
+        return Response().build(answer)
+
+    def _run_lu(
+        self, argv: list[str], path: str, timeout_seconds: int | None
     ) -> dict[str, Any]:
-        """Run ``lu ARGS`` in the workspace root and return its exit code and
-        output (parsed when it is JSON). With no args, the commands offered,
-        and the typed tool to prefer for some."""
-        argv = [str(a) for a in (args or [])]
-        path = self._check_args(argv)
-        response = Response()
-        if not argv:
-            return response.build(
-                {
-                    "commands": list(COMMANDS),
-                    "prefer_tool": dict(PREFER),
-                    "not_served": dict(NOT_SERVED),
-                    "usage": "args [*command.split(), '--help'] shows a "
-                    "command's arguments",
-                }
-            )
         timeout = COMMAND_TIMEOUT if timeout_seconds is None else timeout_seconds
         timeout = max(1, min(int(timeout), MAX_TIMEOUT))
         status, out, err = self._run_child(argv, [], module="lucille", timeout=timeout)
+        response = Response()
         answer: dict[str, Any] = {
             "command": "lu " + " ".join(argv),
             "exit_code": status,
         }
         if path in PREFER:
             answer["prefer_tool"] = PREFER[path]
-        text = out.strip()
-        parsed: Any = None
-        if text[:1] in "{[" and text:
-            try:
-                parsed = json.loads(text)
-            except json.JSONDecodeError:
-                parsed = None
+        parsed = _json_or_none(out)
         if parsed is not None:
             answer["json"] = parsed
         else:
             answer["stdout"] = out
         if err.strip():
-            tail = err[-STDERR_CHARS:]
-            answer["stderr"] = tail
+            answer["stderr"] = err[-STDERR_CHARS:]
             if len(err) > STDERR_CHARS:
                 response.truncated.append(
                     {
@@ -291,3 +349,151 @@ class CommandTools(MaintenanceTools):
                     }
                 )
         return response.build(answer)
+
+    def run_command(
+        self, args: list[str] | None = None, timeout_seconds: int | None = None
+    ) -> dict[str, Any]:
+        """Run a read-only ``lu ARGS`` (:data:`READ_COMMANDS`, no
+        :data:`WRITE_FLAGS`) in the workspace root and return its exit code
+        and output (parsed when it is JSON). With no args, the commands
+        offered, and the typed tool to prefer for some."""
+        argv = [str(a) for a in (args or [])]
+        path = self._check_args(argv)
+        if not argv:
+            return self._listing(read_only=True)
+        if not _help_only(argv):
+            if path not in READ_COMMANDS:
+                raise ToolError(
+                    f"lu {path} can write files: call run_write_command for it"
+                )
+            flag = _writes(argv)
+            if flag is not None:
+                raise ToolError(
+                    f"{flag!r} writes a file: drop it to read the output here, "
+                    "or call run_write_command"
+                )
+        return self._run_lu(argv, path, timeout_seconds)
+
+    def run_write_command(
+        self, args: list[str] | None = None, timeout_seconds: int | None = None
+    ) -> dict[str, Any]:
+        """Run any offered ``lu ARGS`` in the workspace root, including the
+        commands that write or delete files; otherwise as
+        :meth:`run_command`."""
+        argv = [str(a) for a in (args or [])]
+        path = self._check_args(argv)
+        if not argv:
+            return self._listing(read_only=False)
+        return self._run_lu(argv, path, timeout_seconds)
+
+    # -- the lu scan database ----------------------------------------------
+
+    def _scan_json(self, argv: list[str], db: str | None) -> Any:
+        """The JSON ``lu ARGS --format json`` prints over *db* (default: the
+        root's ``lucille-connections.db``, scanned first when missing and
+        brought up to date when it is not)."""
+        if db is not None:
+            argv = [*argv, "--db", db]
+        argv = [*argv, "--format", "json"]
+        self._check_args(argv)
+        if db is None and self.workspace.scan_db is not None:
+            # Set by whoever started the server: trusted wherever it is.
+            argv += ["--db", str(self.workspace.scan_db)]
+        status, out, err = self._run_child(argv, [], module="lucille")
+        parsed = _json_or_none(out)
+        if status != 0 or parsed is None:
+            raise ToolError(
+                f"lu {argv[0]} failed (exit {status}): "
+                + (err.strip() or out.strip())[-2000:]
+            )
+        return parsed
+
+    def entry_points(
+        self,
+        kind: list[str] | None = None,
+        db: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """The batch jobs and online transactions (CSD transactions, CICS
+        programs, IMS message programs, MQ listeners) the scan database
+        records (``lu entry-points``)."""
+        argv = ["entry-points"]
+        for k in kind or []:
+            argv += ["--kind", k]
+        rows = self._scan_json(argv, db)
+        response = Response()
+        items = rows if isinstance(rows, list) else [rows]
+        by_kind: dict[str, int] = {}
+        for row in items:
+            if isinstance(row, dict):
+                by_kind[str(row.get("kind"))] = by_kind.get(str(row.get("kind")), 0) + 1
+        return response.build(
+            {
+                "count": len(items),
+                "by_kind": by_kind,
+                "entry_points": response.cap(items, clamp_limit(limit), "entry_points"),
+            }
+        )
+
+    def call_tree(
+        self,
+        names: list[str],
+        depth: int | None = None,
+        summary: bool = False,
+        db: str | None = None,
+    ) -> dict[str, Any]:
+        """Everything each job, transaction or program in *names* reaches
+        (``lu call-tree``): programs, copybooks, PROCs, datasets, files,
+        tables, IMS segments, CICS files, MQ / DL/I calls and utilities."""
+        if not names:
+            raise ToolError("name at least one job, TRANSID or program")
+        argv = ["call-tree", *names]
+        if depth is not None:
+            argv += ["--depth", str(max(1, int(depth)))]
+        if summary:
+            argv.append("--summary")
+        found = self._scan_json(argv, db)
+        trees = found if isinstance(found, list) else [found]
+        if summary:
+            # The JSON keeps the tree with --summary; the names are the ask.
+            trees = [
+                {k: v for k, v in t.items() if k != "tree"}
+                if isinstance(t, dict)
+                else t
+                for t in trees
+            ]
+        return Response().build({"trees": trees})
+
+    def metrics(
+        self,
+        names: list[str] | None = None,
+        by: str | None = None,
+        top: int | None = None,
+        fields: bool = False,
+        db: str | None = None,
+    ) -> dict[str, Any]:
+        """The scan database's measures (``lu metrics``): with no names, what
+        was scanned and the programs ranked (by risk, or *by*); with names,
+        each one's size, token cost, complexity, dead code, blast radius,
+        what a test must mock, risk and lint findings."""
+        argv = ["metrics", *(names or [])]
+        if by is not None:
+            argv += ["--by", by]
+        if top is not None:
+            argv += ["--top", str(max(1, int(top)))]
+        if fields:
+            argv.append("--fields")
+        data = self._scan_json(argv, db)
+        answer = data if isinstance(data, dict) else {"items": data}
+        return Response().build(answer)
+
+
+def _json_or_none(out: str) -> Any:
+    """*out* parsed, when it is one JSON document."""
+    text = out.strip()
+    if not text or text[0] not in "{[":
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return None

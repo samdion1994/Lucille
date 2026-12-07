@@ -73,12 +73,17 @@ class TestServer:
             "unused_code",
             "ask",
             "floorplan_map",
+            "entry_points",
+            "call_tree",
+            "metrics",
             "run_command",
+            "run_write_command",
         }
         for tool in listed:
             assert tool.annotations is not None
-            # run_command runs commands that write (lu scan, lu docs).
-            assert tool.annotations.readOnlyHint is (tool.name != "run_command")
+            # These write files: lu scan, lu docs, the scan database.
+            writes = {"run_write_command", "entry_points", "call_tree", "metrics"}
+            assert tool.annotations.readOnlyHint is (tool.name not in writes)
             assert tool.description
             assert tool.outputSchema is not None
         assert by_name["explain_symbol"].inputSchema["required"] == ["file", "name"]
@@ -266,7 +271,9 @@ def _recorder(served: list[Workspace]) -> Any:
 
 
 class TestToolSelection:
-    def test_auto_is_core_edit_cli_plus_jcl_only_with_jcl(self, tmp_path: Path) -> None:
+    def test_auto_is_core_edit_scan_cli_plus_jcl_only_with_jcl(
+        self, tmp_path: Path
+    ) -> None:
         pytest.importorskip("mcp")
         from lucille.mcp.cobol import TOOL_GROUPS, select_tools
 
@@ -275,6 +282,7 @@ class TestToolSelection:
         assert bare == (
             set(TOOL_GROUPS["core"])
             | set(TOOL_GROUPS["edit"])
+            | set(TOOL_GROUPS["scan"])
             | set(TOOL_GROUPS["cli"])
         )
         (tmp_path / "RUN.jcl").write_text("//RUN JOB\n")

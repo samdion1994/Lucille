@@ -175,16 +175,25 @@ business parts and flows, a quick way in to an unfamiliar codebase; find and
 show give the people-written description of a member or part. The map is as
 old as its scan: confirm specifics with the tools above.
 """,
+    "scan": """\
+The lu scan database (one SQLite file of every connection in the root):
+entry_points lists the batch jobs and online transactions; call_tree maps
+everything a job, transaction or program reaches (summary=True for the
+names only); metrics ranks the programs by risk (or by blast radius,
+complexity, tokens, fan-in, dead code, lint) and, given names, shows each
+one's measures. The first call scans the root into lucille-connections.db
+when it is missing; later calls bring it up to date.
+""",
     "cli": """\
-Every other lu command: run_command runs `lu ARGS` in the root (args as a
-list of words, e.g. ["scan", ".", "--db", "lucille.db"], ["entry-points",
-"--db", "lucille.db"], ["jcl", "lint", "jcl/JOB1.jcl"], ["mock", "screens",
-"..."]) and returns its exit code and output (json when it prints JSON;
-add --json or --format json where a command takes it). Call it with no args
-for the list of commands, and with [..., "--help"] for one command's
-arguments. Prefer a typed tool where prefer_tool names one. Commands may
-write files (a scan database, generated tests, docs): name paths under the
-root.
+Every other lu command: run_command runs `lu ARGS` in the root when the
+command only prints (args as a list of words, e.g. ["jcl", "lint",
+"jcl/JOB1.jcl"], ["cobol", "analyze", "xref", "A.cbl"]) and returns its
+exit code and output (json when it prints JSON; add --json or --format json
+where a command takes it). run_write_command runs the commands that write
+or delete files (scan, docs, testdata, mock init / run / screens, floorplan
+build, cache clear) and the --output flags; name paths under the root. Call
+either with no args for its list of commands, and with [..., "--help"] for
+one command's arguments. Prefer a typed tool where prefer_tool names one.
 """,
 }
 
@@ -205,10 +214,18 @@ def instructions_for(enabled: set[str]) -> str:
 
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True)
-#: run_command: a command may write files (``scan``, ``docs``, ``mock
-#: init``) or delete them (``cache clear``, ``mock clean``).
-_RUNS_COMMAND = ToolAnnotations(
+#: run_write_command: a command may write files (``scan``, ``docs``,
+#: ``mock init``) or delete them (``cache clear``, ``mock clean``).
+_WRITES_FILES = ToolAnnotations(
     readOnlyHint=False, destructiveHint=True, idempotentHint=False
+)
+#: run_command: only commands that print; not idempotent in general (a
+#: command reads the tree as it is now), so only read-only is promised.
+_READS_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=False)
+#: The scan database tools write lucille-connections.db (a derived index
+#: of the root) when it is missing or behind, and nothing else.
+_UPDATES_SCAN_DB = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True
 )
 
 File = Annotated[
@@ -299,6 +316,10 @@ class ToolSpec:
     args: tuple[inspect.Parameter, ...]
     progress: bool = False
     annotations: ToolAnnotations | None = None
+    #: Whether a call takes :attr:`Workspace.lock`. A tool that only runs a
+    #: child process reads nothing the server caches, so it runs beside the
+    #: others and a long command leaves the server answering.
+    locked: bool = True
 
 
 def _arg(
@@ -318,6 +339,30 @@ def _arg(
         annotation=annotation,
     )
 
+
+_ScanDb = _arg(
+    "db",
+    str | None,
+    "Scan database under the root (default lucille-connections.db, "
+    "scanned when missing, updated when behind)",
+    default=None,
+)
+#: The arguments run_command and run_write_command share.
+_COMMAND_ARGS = (
+    _arg(
+        "args",
+        list[str] | None,
+        'The words after `lu`, e.g. ["jcl", "lint", "JOB1.jcl"] '
+        "(none: list the commands)",
+        default=None,
+    ),
+    _arg(
+        "timeout_seconds",
+        int | None,
+        "Seconds it may run (default 600, at most 3600)",
+        default=None,
+    ),
+)
 
 #: Every COBOL tool, in the order a client lists them.
 TOOLS: tuple[ToolSpec, ...] = (
@@ -902,34 +947,107 @@ TOOLS: tuple[ToolSpec, ...] = (
         ),
     ),
     ToolSpec(
-        "run_command",
-        """Run any lu command in the workspace root: `lu ARGS`, as on the
-        command line (scan, entry-points, call-tree, metrics, docs,
-        testdata, defs, jcl lint / analyze, cobol analyze / check /
-        generate, pl1, asm, mock screens / app / suites, floorplan build,
-        ...). Returns exit_code and the output: json when the command
-        prints JSON, else stdout, with stderr's end. No args: every command
-        offered. [..., "--help"]: one command's arguments. Paths must stay
-        under the root; servers that run until stopped are not offered.""",
+        "entry_points",
+        """The batch jobs (JCL jobs running application programs) and online
+        transactions (CSD transactions, CICS programs, IMS message programs,
+        MQ listeners) the lu scan database records, each with its programs;
+        by_kind counts them. The root is scanned into
+        lucille-connections.db first when it is missing.""",
         (
             _arg(
-                "args",
+                "kind",
                 list[str] | None,
-                'The words after `lu`, e.g. ["metrics", "--db", '
-                '"lucille.db"] (none: list the commands)',
+                "Only these kinds: batch_job, cics_transaction, cics_program, "
+                "ims_transaction, mq_listener, program_entry",
                 default=None,
             ),
-            _arg(
-                "timeout_seconds",
-                int | None,
-                "Seconds it may run (default 600, at most 3600)",
-                default=None,
-            ),
+            _ScanDb,
+            _arg("limit", Limit, default=None),
         ),
-        progress=True,
-        annotations=_RUNS_COMMAND,
+        annotations=_UPDATES_SCAN_DB,
+        locked=False,
+    ),
+    ToolSpec(
+        "call_tree",
+        """Everything a batch job, TRANSID or program reaches, from the lu
+        scan database: the programs, REXX execs and copybooks it runs, calls
+        and includes (walked), and the PROCs, datasets, files, DB2 tables,
+        IMS segments, CICS files, MQ / DL/I calls and utilities they name.
+        summary=True gives only the names reached, by category.""",
+        (
+            _arg("names", list[str], "Job names, TRANSIDs or programs"),
+            _arg("depth", int | None, "Levels to walk (default 50)", default=None),
+            _arg(
+                "summary",
+                bool,
+                "Only the names reached, by category, not the tree",
+                default=False,
+            ),
+            _ScanDb,
+        ),
+        annotations=_UPDATES_SCAN_DB,
+        locked=False,
+    ),
+    ToolSpec(
+        "metrics",
+        """Measures from the lu scan database. No names: what was scanned,
+        files not read whole or changed since, and the programs ranked by
+        risk (or by). With names (program, job, copybook, dataset or
+        COPYBOOK.FIELD): each one's size and token cost, complexity, dead
+        code, blast radius, what a test must mock, test status, risk,
+        whether nothing uses it, and its lint findings.""",
+        (
+            _arg("names", list[str] | None, "What to show", default=None),
+            _arg(
+                "by",
+                str | None,
+                "Rank by risk, blast, complexity, tokens, fan-in, dead or lint",
+                default=None,
+            ),
+            _arg("top", int | None, "Programs ranked (default 10)", default=None),
+            _arg(
+                "fields",
+                bool,
+                "Every field of a copybook, and every lint error and warning",
+                default=False,
+            ),
+            _ScanDb,
+        ),
+        annotations=_UPDATES_SCAN_DB,
+        locked=False,
+    ),
+    ToolSpec(
+        "run_command",
+        """Run a lu command that only prints, in the workspace root: `lu
+        ARGS`, as on the command line (jcl lint / analyze / parse, cobol
+        analyze / check / parse / lint, pl1, asm, mock suites / explain /
+        dependencies / lint, floorplan query, cache info, ...). Returns
+        exit_code and the output: json when the command prints JSON, else
+        stdout, with stderr's end. No args: the commands offered. [...,
+        "--help"]: one command's arguments. A command or flag that writes
+        files (scan, docs, testdata, mock run, --output) needs
+        run_write_command.""",
+        _COMMAND_ARGS,
+        annotations=_READS_ONLY,
+        locked=False,
+    ),
+    ToolSpec(
+        "run_write_command",
+        """Run any lu command in the workspace root, including those that
+        write or delete files: scan, docs, testdata, defs, init, mock init /
+        run / generate / screens / app / job / datasets / clean, floorplan
+        build, cache clear, and --output flags. Otherwise as run_command
+        (prefer it for a command that only prints). No args: every command
+        offered. Paths must stay under the root; servers that run until
+        stopped are not offered.""",
+        _COMMAND_ARGS,
+        annotations=_WRITES_FILES,
+        locked=False,
     ),
 )
+
+#: The tools whose calls do not take the workspace lock (ToolSpec.locked).
+_UNLOCKED = frozenset(spec.name for spec in TOOLS if not spec.locked)
 
 #: The argument FastMCP injects the request context into, last.
 _CONTEXT = _arg("ctx", MCPContext | None, default=None)
@@ -1027,6 +1145,12 @@ def build_server(
 
         cancel = threading.Event()
 
+        def unlocked() -> dict[str, Any]:
+            with workspace.cancel_scope(cancel):
+                result = call()
+            add_hints(name, result, enabled)
+            return fit_budget(result, max_answer_bytes)
+
         def locked() -> dict[str, Any]:
             # The parse cache and the stdout redirect are process-wide.
             with workspace.lock:
@@ -1048,7 +1172,7 @@ def build_server(
         # the lock to the next call, keeping no partial index.
         try:
             result: dict[str, Any] = await anyio.to_thread.run_sync(
-                locked, abandon_on_cancel=True
+                unlocked if name in _UNLOCKED else locked, abandon_on_cancel=True
             )
         except anyio.get_cancelled_exc_class():
             cancel.set()
