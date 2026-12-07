@@ -138,7 +138,13 @@ file through a link stay two store files (round 2). A non-empty `out` takes
 the save only when it is an earlier save: it holds `testdata.json` or the
 `.lu-saving` mark (`_SAVING`), written before the manifest goes and taken out
 after it comes back, so a folder whose README.md merely shares a name is
-refused and a save cut short can still be finished (round 3).
+refused and a save cut short can still be finished (round 3). Round 4: base
+clusters are grouped by `_base_id` (manifest file, base dataset), so two
+clusters loaded from one flat file stay apart; `_unloaded` refuses a save when
+they left that file different. The mark is made in place (`_mark`, no temp
+file, no link followed). `_manifest` refuses any `files` name that is not
+plain, served or not, and `_plain_name` also keeps `testdata.json` and every
+`.lu-sav*` name (`_RESERVED`) for the save itself.
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 

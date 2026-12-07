@@ -1068,7 +1068,8 @@ findings.
   non-unique key the first, with status `02` (CICS DUPKEY) when another of
   that key follows (CodeRabbit on PR 120). With no key, `delete(..., browse=)`
 takes the record last read through that CICS file (`_last_pk` is per (file,
-browse) as well). `stage_records` loads in primary-key order; under a
+browse) as well); a delete clears that record from every browse's `_last_pk`,
+so a new record reusing its key is never taken by a keyless DELETE. `stage_records` loads in primary-key order; under a
   non-unique alternate key, records written later come after the staged ones
   with the same key value.
 

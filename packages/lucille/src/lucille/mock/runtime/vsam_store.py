@@ -518,6 +518,11 @@ class VsamStore:
             (spec.name, pk),
         )
         self._conn.commit()
+        # No CICS file over this store may take the record again with a
+        # keyless DELETE, even after a new record reuses its key.
+        for last_id, last in list(self._last_pk.items()):
+            if last_id[0] == spec.name and last == pk:
+                self._last_pk[last_id] = None
         self._last_pk[self._cursor_id(spec, browse)] = None
         return VsamResult(status)
 

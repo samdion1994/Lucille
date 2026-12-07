@@ -614,3 +614,96 @@ def test_a_finished_save_leaves_no_mark(tmp_path: Path) -> None:
     out = tmp_path / "saved"
     save_files(tmp_path / "data", out, session.vsam_store, session.data_sources)
     assert not (out / ".lu-saving").exists()
+
+
+# -- CodeRabbit round 4 on PR 120 ---------------------------------------------
+
+
+def test_two_clusters_loaded_from_one_file_are_staged_apart(tmp_path: Path) -> None:
+    base = _folder(tmp_path)
+    data = base / "data"
+    document = json.loads((data / MANIFEST).read_text())
+    document["files"].append(dict(document["files"][0], dataset="APP.USERS.KSDS"))
+    (data / MANIFEST).write_text(json.dumps(document))
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    run = session.execute_command
+    assert (
+        run(
+            "WRITE", {"FILE": "ACCTS", "FROM": "000003N..........", "RIDFLD": "000003"}
+        )[0]
+        == 0
+    )
+    assert run("READ", {"FILE": "USERS", "RIDFLD": "000003"})[0] == 13
+    # One file cannot hold both clusters once they differ: the save says so.
+    refused = save_files(
+        data, tmp_path / "saved", session.vsam_store, session.data_sources
+    )
+    assert isinstance(refused, str) and "one file cannot hold both" in refused
+    assert not (tmp_path / "saved").exists()
+
+
+@pytest.mark.parametrize("name", [".lu-saving", ".lu-save-x", MANIFEST])
+def test_a_manifest_file_name_a_save_keeps_for_itself_is_a_problem(
+    tmp_path: Path, name: str
+) -> None:
+    problems = _problems(_folder(tmp_path, file=name))
+    assert any("is not a plain file name" in problem for problem in problems)
+
+
+def test_a_file_name_with_a_folder_part_is_a_problem_even_when_not_served(
+    tmp_path: Path,
+) -> None:
+    base = _folder(tmp_path)
+    data = base / "data"
+    document = json.loads((data / MANIFEST).read_text())
+    document["files"].append(
+        dict(document["files"][0], file="nested/B", dataset="APP.NOBODY.KSDS")
+    )
+    (data / MANIFEST).write_text(json.dumps(document))
+    problems = _problems(base)
+    assert len(problems) == 1 and "nested/B" in problems[0]
+
+
+def test_a_save_stopped_before_any_file_can_be_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.mock.engine import screen_testdata
+
+    session = _changed_session(tmp_path)
+    store, sources = session.vsam_store, session.data_sources
+    out = tmp_path / "saved"
+
+    def stopped(path: Path, data: bytes) -> None:
+        (path.parent / ".lu-save-abc").write_bytes(data)
+        raise OSError("killed")
+
+    monkeypatch.setattr(screen_testdata, "_write_atomic", stopped)
+    with pytest.raises(OSError):
+        save_files(tmp_path / "data", out, store, sources)
+    assert sorted(p.name for p in out.iterdir()) == [".lu-save-abc", ".lu-saving"]
+    monkeypatch.undo()
+    assert save_files(tmp_path / "data", out, store, sources) == [
+        "saved APP.ACCT.PS: 3 records"
+    ]
+
+
+def test_a_keyless_delete_never_takes_a_record_another_file_deleted(
+    tmp_path: Path,
+) -> None:
+    session, problems = build_session(
+        parse_screens(SCENARIO), _path_folder(tmp_path, unique=True)
+    )
+    assert problems == []
+    run = session.execute_command
+    assert run("READ", {"FILE": "ACCTAIX", "RIDFLD": "C", "UPDATE": ""})[0] == 0
+    assert run("DELETE", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 0
+    assert (
+        run(
+            "WRITE", {"FILE": "ACCTS", "FROM": "000002D..........", "RIDFLD": "000002"}
+        )[0]
+        == 0
+    )
+    # ACCTAIX read the deleted record, not the new one with its key.
+    assert run("DELETE", {"FILE": "ACCTAIX"})[0] != 0
+    assert run("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})[0] == 0

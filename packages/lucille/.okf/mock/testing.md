@@ -657,7 +657,10 @@ linked file are staged apart, a keyless DELETE takes what its own CICS file
 read, and an ABEND after a DELETE that said DUPKEY reports a backout
 (`test_cics_wire_task.py`). Round 3: a folder holding only a README.md is
 refused and kept, a finished save leaves no `.lu-saving` mark, a cut-short
-one does. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+one does. Round 4: two clusters from one file staged apart (and their
+diverged save refused), reserved manifest names, an unserved nested name, a
+save stopped before any file finished later, a keyless DELETE never taking a
+record another CICS file deleted. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values

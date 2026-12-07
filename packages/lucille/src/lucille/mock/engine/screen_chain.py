@@ -187,14 +187,15 @@ def _stage_testdata(
         session.vsam_store = VsamStore()
     store = session.vsam_store
     names = _store_names(served, session)
-    staged: dict[str, int | str] = {}
+    staged: dict[tuple[str, str], int | str] = {}
     for item in served:
         # A path's records are its base cluster's: the base is staged once,
         # with every alternate key the paths over it read it by.
-        target = names[item.file]
-        if item.file not in staged:
-            staged[item.file] = _stage_base(store, target, item, served)
-        count = staged[item.file]
+        base_id = _base_id(item)
+        target = names[base_id]
+        if base_id not in staged:
+            staged[base_id] = _stage_base(store, target, item, served)
+        count = staged[base_id]
         if isinstance(count, str):
             problems.append(f"line {line}: TESTDATA {raw!r}: {item.cics_file}: {count}")
             continue
@@ -206,17 +207,27 @@ def _stage_testdata(
     return notes, problems
 
 
-def _store_names(served: Sequence[Any], session: CicsSession) -> dict[str, str]:
-    """Base file (its manifest name: two datasets on one host file through
-    a link stay apart) -> the store file its records are kept under: the CSD
-    DSNAME of a CICS file that reads it by its own key (where the session
-    looks it up), else, for a file only paths read, its dataset."""
-    names: dict[str, str] = {}
+def _base_id(item: Any) -> tuple[str, str]:
+    """The base cluster `item` reads: its manifest file name and its base
+    dataset. A cluster and the paths over it share records; two clusters
+    loaded from one flat file, or two datasets on one host file through a
+    link, are kept apart."""
+    return item.file, item.dataset.upper()
+
+
+def _store_names(
+    served: Sequence[Any], session: CicsSession
+) -> dict[tuple[str, str], str]:
+    """Base cluster (`_base_id`) -> the store file its records are kept
+    under: the CSD DSNAME of a CICS file that reads it by its own key (where
+    the session looks it up), else, for a file only paths read, its
+    dataset."""
+    names: dict[tuple[str, str], str] = {}
     for item in served:
         if item.alternate is None:
-            names.setdefault(item.file, session.file_to_dsname[item.cics_file])
+            names.setdefault(_base_id(item), session.file_to_dsname[item.cics_file])
     for item in served:
-        names.setdefault(item.file, item.dataset)
+        names.setdefault(_base_id(item), item.dataset)
     return names
 
 
@@ -234,7 +245,7 @@ def _stage_base(store: Any, target: str, item: Any, served: Sequence[Any]) -> in
             duplicates=not other.alternate[3],
         )
         for other in served
-        if other.file == item.file and other.alternate is not None
+        if _base_id(other) == _base_id(item) and other.alternate is not None
     }
     key = VsamKeySpec("PRIMARY", item.key_offset, item.key_length)
     spec = VsamFileSpec(target, item.record_length, key, tuple(alternates.values()))

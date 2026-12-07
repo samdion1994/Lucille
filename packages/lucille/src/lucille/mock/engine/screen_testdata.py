@@ -82,6 +82,11 @@ def _manifest(folder: Path, where: str, mainframe_signs: bool) -> dict[str, Any]
             f"program compiled here cannot read; write one with "
             f"`lu testdata --encoding ascii`"
         )
+    for entry in document.get("files") or []:
+        name = entry.get("file") if isinstance(entry, dict) else None
+        if isinstance(name, str) and not _plain_name(name):
+            # `--save-data` writes each file back under its manifest name.
+            return f"{where}: {_plain(name)} in {MANIFEST} is not a plain file name"
     if mainframe_signs:
         return (
             f"{where}: the folder holds signed fields as GnuCOBOL does, so it "
@@ -143,8 +148,14 @@ def _served(cics_file: str, folder: Path, entry: dict[str, Any]) -> ServedFile |
 
 def _plain_name(name: str) -> bool:
     """Whether `name` is a file name and nothing more: no folder part, not
-    empty, `.` or `..`."""
-    return name not in ("", ".", "..") and Path(name).name == name and "\\" not in name
+    empty, `.` or `..`, and none of the names a save keeps for itself (the
+    manifest, its mark, its temporary files)."""
+    return (
+        name not in ("", ".", "..", MANIFEST)
+        and Path(name).name == name
+        and "\\" not in name
+        and not name.startswith(_RESERVED)
+    )
 
 
 def _paths(document: dict[str, Any]) -> dict[str, tuple[str, int, int, bool]]:
@@ -277,8 +288,11 @@ def save_files(
     refusal = _foreign(out, target, written)
     if refusal is not None:
         return refusal
+    unloaded = _unloaded(store, sources)
+    if isinstance(unloaded, str):
+        return f"--save-data {out}: {unloaded}"
     target.mkdir(parents=True, exist_ok=True)
-    _write_atomic(target / _SAVING, b"")
+    _mark(target / _SAVING)
     (target / MANIFEST).unlink(missing_ok=True)
     for child in target.glob(f"{_TEMPORARY}*"):
         child.unlink()
@@ -286,8 +300,7 @@ def save_files(
         _write_atomic(target / name, copied[name].read_bytes())
     counts: dict[str, int] = {}
     lines: list[str] = []
-    for store_file, name in sorted(sources.items(), key=lambda item: item[1]):
-        records = store.unload_records(store_file)
+    for name, records in sorted(unloaded.items()):
         _write_atomic(target / name, b"".join(records))
         counts[name] = len(records)
         lines.append(_plain(f"saved {name}: {len(records)} records"))
@@ -298,6 +311,34 @@ def save_files(
     _write_atomic(target / MANIFEST, text.encode("utf-8"))
     (target / _SAVING).unlink()
     return lines
+
+
+def _unloaded(store: Any, sources: dict[str, str]) -> dict[str, list[bytes]] | str:
+    """Manifest file name -> the records the scenario left in it, or why
+    they cannot be saved: two clusters loaded from one file that the
+    scenario left different (one file cannot hold both)."""
+    found: dict[str, list[bytes]] = {}
+    owners: dict[str, str] = {}
+    for store_file, name in sorted(sources.items()):
+        records = list(store.unload_records(store_file))
+        if name in found and found[name] != records:
+            return _plain(
+                f"{owners[name]} and {store_file} were both loaded from {name} "
+                f"and the scenario left them different; one file cannot hold both"
+            )
+        found[name] = records
+        owners.setdefault(name, store_file)
+    return found
+
+
+def _mark(path: Path) -> None:
+    """Create the empty mark of a save under way at `path` itself (no
+    temporary file a stop could leave alone in the folder), never through
+    a link; one a save cut short left is kept."""
+    import os
+
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    os.close(os.open(path, flags, 0o644))
 
 
 def _copied_names(source: Path, document: dict[str, Any]) -> dict[str, Path]:
@@ -333,6 +374,10 @@ _TEMPORARY = ".lu-save-"
 #: out until after it is written back, so a folder holding it is a save cut
 #: short, which the next save may finish.
 _SAVING = ".lu-saving"
+
+#: What every name a save keeps for itself starts with: no manifest file
+#: may take one.
+_RESERVED = ".lu-sav"
 
 
 def _foreign(out: Path, target: Path, written: set[str]) -> str | None:
