@@ -306,6 +306,16 @@ class TestScanDatabaseTools:
             tools.entry_points(db="other.db")
         assert not (tmp_path / "other.db").exists()
 
+    def test_a_default_db_linked_out_of_the_root_is_refused(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        outside = tmp_path.parent / f"{tmp_path.name}-elsewhere.db"
+        outside.write_bytes(b"")
+        (tmp_path / "lucille-connections.db").symlink_to(outside)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.entry_points()
+        assert outside.read_bytes() == b""
+
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
             tools.metrics(by="no-such-ranking")

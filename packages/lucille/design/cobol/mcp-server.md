@@ -337,7 +337,8 @@ a `db` that does not exist is refused rather than created). A name in
 offers them. What the command warns about (a database it could not bring
 up to date, an old schema) is an `incomplete-analysis` caveat. A default
 database scanned from a folder outside the root is read as it is, never
-brought up to date from that folder, with a caveat saying so.
+brought up to date from that folder, with a caveat saying so, and one that
+is a link leading out of the root is refused.
 
 | Tool | Ask it |
 |---|---|

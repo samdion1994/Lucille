@@ -543,6 +543,12 @@ class CommandTools(MaintenanceTools):
         from lucille.scan.api import DEFAULT_DB
 
         path = self.workspace.root / DEFAULT_DB
+        if _outside(DEFAULT_DB, self.workspace.root):
+            # A link out of the root: the CLI would read and refresh its target.
+            raise ToolError(
+                f"{DEFAULT_DB} leads outside the workspace root; remove the "
+                "link or name a db under the root"
+            )
         if not path.is_file():
             return []
         try:
