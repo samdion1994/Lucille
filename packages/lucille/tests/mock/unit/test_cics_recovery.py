@@ -124,3 +124,13 @@ def test_a_redefined_tsmodel_drops_its_old_prefix() -> None:
     )
     assert not found.ts_queue("SAV1")
     assert not found.ts_queue("TMP1")
+
+
+def test_a_lower_case_xprefix_matches_as_prefix_does() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd(
+            "DEFINE TSMODEL(M) GROUP(G) XPREFIX(818283) RECOVERY(YES)\n"
+        ).resources
+    )
+    assert found.ts_queue("ABC1")

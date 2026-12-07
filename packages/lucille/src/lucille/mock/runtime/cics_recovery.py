@@ -89,7 +89,7 @@ def _model_prefix(attributes: dict[str, str], name: str) -> str | None:
     hexed = attributes.get("XPREFIX")
     if hexed and not attributes.get("PREFIX"):
         try:
-            return _significant(bytes.fromhex(hexed).decode("cp037"))
+            return _significant(bytes.fromhex(hexed).decode("cp037").upper())
         except ValueError:
             return None
     return _significant(attributes.get("PREFIX") or name)

@@ -749,6 +749,6 @@ count (`test_cics_recovery.py`); a TS queue a backout removes is read from
 its start again, the caller keeps its channel after LINK, a linked program
 ending without RETURN is a problem (`test_cics_wire_task.py`); a linked
 RETURN sends no more than EIBCALEN (`test_cics_wire_splicer.py`).
-Round 2: XPREFIX and a redefined TSMODEL (`test_cics_recovery.py`); a
+Round 2 and 3: XPREFIX (upper-cased) and a redefined TSMODEL (`test_cics_recovery.py`); a
 rollback puts a queue's read position back, an inner RETURN does not answer
 for the program that LINKed (`test_cics_wire_task.py`).

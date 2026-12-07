@@ -1171,7 +1171,7 @@ also a problem).
 
 Backout (2026-12-06, `runtime/cics_recovery.py`): `Recoverable.read_csd`
 (from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, every TSMODEL by
-name with its prefix (PREFIX, or XPREFIX decoded as cp037 hex) and RECOVERY
+name with its prefix (PREFIX, or XPREFIX decoded as cp037 hex and upper-cased) and RECOVERY
 (`ts_models`, so a redefined model drops its old prefix; `+` any character, trailing `+`
 ignored; `ts_queue` asks the most specific matching model: most exact
 characters, then longest) and TDQUEUE `RECOVSTATUS(LOGICAL)`; a later
