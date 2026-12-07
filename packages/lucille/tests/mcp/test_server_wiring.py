@@ -169,3 +169,31 @@ def test_progress_is_reported_while_facts_are_read() -> None:
     asyncio.run(run())
     assert seen
     assert any("reading" in (message or "") for _, _, message in seen)
+
+
+def test_run_command_over_a_session() -> None:
+    pytest.importorskip("mcp")
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from lucille.mcp.cobol import build_server
+
+    server = build_server(_workspace(), "cli")
+
+    async def run() -> tuple[list[Any], Any, Any]:
+        async with create_connected_server_and_client_session(
+            server._mcp_server
+        ) as client:
+            listed = (await client.list_tools()).tools
+            listing = await client.call_tool("run_command", {})
+            ran = await client.call_tool(
+                "run_command", {"args": ["jcl", "parse", "--help"]}
+            )
+            return listed, listing, ran
+
+    listed, listing, ran = asyncio.run(run())
+    assert [t.name for t in listed] == ["run_command"]
+    hints = listed[0].annotations
+    assert hints.readOnlyHint is False and hints.destructiveHint is True
+    assert "scan" in listing.structuredContent["answer"]["commands"]
+    assert ran.structuredContent["answer"]["exit_code"] == 0
+    assert "run_command" in (server.instructions or "")

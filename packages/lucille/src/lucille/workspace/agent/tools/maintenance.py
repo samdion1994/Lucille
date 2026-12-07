@@ -135,15 +135,26 @@ class MaintenanceTools(BaseTools):
             # Before the subcommand: `ask` ends its line with `-- QUESTION`.
             return self._run_child(argv, ["--config", str(config)])
 
-    def _run_child(self, argv: list[str], flags: list[str]) -> tuple[int, str, str]:
-        """Run the child in short waits, so a cancelled request (#59)
-        kills it and gives the workspace lock back at once (#160) instead
-        of holding it for up to :data:`COMMAND_TIMEOUT`."""
+    def _run_child(
+        self,
+        argv: list[str],
+        flags: list[str],
+        *,
+        module: str = "lucille.cobol",
+        timeout: int = COMMAND_TIMEOUT,
+    ) -> tuple[int, str, str]:
+        """Run ``python -m *module*`` in short waits, so a cancelled
+        request (#59) kills it and gives the workspace lock back at once
+        (#160) instead of holding it for up to *timeout* seconds."""
+        name = "lu cobol" if module == "lucille.cobol" else "lu"
         try:
             proc = subprocess.Popen(
                 # -P: the cwd is the analysed tree; never import Python planted there (#150).
-                [sys.executable, "-P", "-m", "lucille.cobol", *flags, *argv],
+                [sys.executable, "-P", "-m", module, *flags, *argv],
                 cwd=self.workspace.root,
+                # Over stdio the server's stdin is the protocol channel: a
+                # child reading it would eat the client's next request.
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -153,8 +164,8 @@ class MaintenanceTools(BaseTools):
                 **_new_process_group(),
             )
         except OSError as exc:
-            raise ToolError(f"lu cobol {argv[0]} could not start: {exc}") from exc
-        deadline = time.monotonic() + COMMAND_TIMEOUT
+            raise ToolError(f"{name} {argv[0]} could not start: {exc}") from exc
+        deadline = time.monotonic() + timeout
         with proc:
             while True:
                 try:
@@ -170,7 +181,7 @@ class MaintenanceTools(BaseTools):
                 if time.monotonic() >= deadline:
                     _kill_tree(proc)
                     raise ToolError(
-                        f"lu cobol {argv[0]} ran past {COMMAND_TIMEOUT}s; narrow "
+                        f"{name} {argv[0]} ran past {timeout}s; narrow "
                         "it (name the files, or a folder)"
                     ) from None
         return proc.returncode, out, err

@@ -55,8 +55,9 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
             "copybook directories. Needs the [mcp] extra."
         ),
         epilog=(
-            "Tools (--tools picks groups or names; auto is core, plus jcl when "
-            "the root holds JCL):\n" + _tool_list() + "\n\nExamples:\n"
+            "Tools (--tools picks groups or names; auto is core, edit and cli, "
+            "plus jcl when the root holds JCL and map when it holds a built "
+            "floorplan):\n" + _tool_list() + "\n\nExamples:\n"
             "  lu mcp --root /path/to/checkout\n"
             "  lu mcp --root . --config ci/lucille.toml --tools all\n"
             "  claude mcp add cobol -- lu mcp --root /path/to/checkout\n"
@@ -92,10 +93,12 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
         "--tools",
         default="auto",
         metavar="SPEC",
-        help="Tools to offer: auto (default: core and edit, plus the JCL tools "
-        "when the root holds JCL), all, or a comma-separated list of groups "
-        "(core, data, jcl, edit) and tool names. Every tool's definition is sent "
-        "to the model on every turn, so fewer tools cost fewer tokens",
+        help="Tools to offer: auto (default: core, edit and cli, plus the JCL "
+        "tools when the root holds JCL and map when it holds a built "
+        "floorplan), all, or a comma-separated list of groups (core, data, "
+        "jcl, edit, map, cli) and tool names. cli is run_command, which runs "
+        "any other lu command. Every tool's definition is sent to the model "
+        "on every turn, so fewer tools cost fewer tokens",
     )
     p.add_argument(
         "--max-answer-bytes",

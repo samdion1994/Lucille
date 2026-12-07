@@ -175,6 +175,17 @@ business parts and flows, a quick way in to an unfamiliar codebase; find and
 show give the people-written description of a member or part. The map is as
 old as its scan: confirm specifics with the tools above.
 """,
+    "cli": """\
+Every other lu command: run_command runs `lu ARGS` in the root (args as a
+list of words, e.g. ["scan", ".", "--db", "lucille.db"], ["entry-points",
+"--db", "lucille.db"], ["jcl", "lint", "jcl/JOB1.jcl"], ["mock", "screens",
+"..."]) and returns its exit code and output (json when it prints JSON;
+add --json or --format json where a command takes it). Call it with no args
+for the list of commands, and with [..., "--help"] for one command's
+arguments. Prefer a typed tool where prefer_tool names one. Commands may
+write files (a scan database, generated tests, docs): name paths under the
+root.
+""",
 }
 
 
@@ -194,6 +205,11 @@ def instructions_for(enabled: set[str]) -> str:
 
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True)
+#: run_command: a command may write files (``scan``, ``docs``, ``mock
+#: init``) or delete them (``cache clear``, ``mock clean``).
+_RUNS_COMMAND = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False
+)
 
 File = Annotated[
     str,
@@ -282,6 +298,7 @@ class ToolSpec:
     doc: str
     args: tuple[inspect.Parameter, ...]
     progress: bool = False
+    annotations: ToolAnnotations | None = None
 
 
 def _arg(
@@ -884,6 +901,34 @@ TOOLS: tuple[ToolSpec, ...] = (
             _arg("limit", Limit, default=None),
         ),
     ),
+    ToolSpec(
+        "run_command",
+        """Run any lu command in the workspace root: `lu ARGS`, as on the
+        command line (scan, entry-points, call-tree, metrics, docs,
+        testdata, defs, jcl lint / analyze, cobol analyze / check /
+        generate, pl1, asm, mock screens / app / suites, floorplan build,
+        ...). Returns exit_code and the output: json when the command
+        prints JSON, else stdout, with stderr's end. No args: every command
+        offered. [..., "--help"]: one command's arguments. Paths must stay
+        under the root; servers that run until stopped are not offered.""",
+        (
+            _arg(
+                "args",
+                list[str] | None,
+                'The words after `lu`, e.g. ["metrics", "--db", '
+                '"lucille.db"] (none: list the commands)',
+                default=None,
+            ),
+            _arg(
+                "timeout_seconds",
+                int | None,
+                "Seconds it may run (default 600, at most 3600)",
+                default=None,
+            ),
+        ),
+        progress=True,
+        annotations=_RUNS_COMMAND,
+    ),
 )
 
 #: The argument FastMCP injects the request context into, last.
@@ -936,9 +981,14 @@ def _tool_function(
     return tool
 
 
-def _register(server: FastMCP, tool: Callable[..., Any]) -> None:
-    """Add *tool* read-only, with a compact schema, answering on the wire."""
-    server.add_tool(tool, annotations=_READ_ONLY, structured_output=True)
+def _register(
+    server: FastMCP,
+    tool: Callable[..., Any],
+    annotations: ToolAnnotations | None = None,
+) -> None:
+    """Add *tool* (read-only unless *annotations* says otherwise), with a
+    compact schema, answering on the wire."""
+    server.add_tool(tool, annotations=annotations or _READ_ONLY, structured_output=True)
     registered = server._tool_manager.get_tool(tool.__name__)
     if registered is not None:
         registered.parameters = compact_schema(registered.parameters)
@@ -1007,7 +1057,11 @@ def build_server(
 
     for tool_spec in TOOLS:
         if tool_spec.name in enabled:
-            _register(server, _tool_function(tool_spec, tools, off_loop))
+            _register(
+                server,
+                _tool_function(tool_spec, tools, off_loop),
+                tool_spec.annotations,
+            )
     server.add_resource(
         FunctionResource.from_function(
             lambda: wire_text(server_status(workspace)),
