@@ -591,7 +591,7 @@ program over `ImsTask`: MID input, MOD output, switch, SPA, backout, PA1),
 `test_dli_store.py` (DL/I calls and SSAs), `test_ims_chain.py`
 (`prepare_ims_session` problems on a copy of the example),
 `test_ims_screen_script.py`, `test_dli_wire_splicer.py`; in defs,
-`tests/defs/unit/test_mfs.py` and `test_ims_gen.py`.
+`tests/defs/unit/test_mfs_messages.py` and `test_ims_gen.py`.
 
 ## Screens (`examples/mock/screens/`)
 

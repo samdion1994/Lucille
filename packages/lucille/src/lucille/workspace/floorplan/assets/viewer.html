@@ -1050,13 +1050,24 @@ const nameOf = (item) => info(item.startsWith('x:') ? connEntity(item) : item).n
 const visibleKids = (item) => (kids.get(item) || []).filter((k) => technical() || !k.startsWith('s:'));
 const drillable = (item) => /^(n:|d:|f:)/.test(item) && visibleKids(item).length > 0;
 const methodVar = (m) => `var(--m-${m in METHODS ? m : 'ANY'})`;
+function programTypeLabel(f) {
+  if (!f) return 'Program';
+  if (f.kind === 'exec' || f.l === 'REXX') return 'REXX';
+  const l = (f.l || '').toLowerCase();
+  if (l === 'cobol') return 'COBOL';
+  if (l === 'pl/i' || l === 'pl1' || l === 'pli') return 'PL/I';
+  if (l === 'assembler' || l === 'asm' || l === 'hlasm') return 'Assembler';
+  if (l === 'sql') return 'SQL';
+  if (l === 'definition') return 'Definition';
+  return f.l || 'Program';
+}
 function businessRole(f) {
   if (!f) return 'Component';
   if (f.kind === 'bms') return 'Screen';
   if (f.kind === 'job' || f.kind === 'proc' || f.kind === 'member') return 'Batch job';
   if (f.kind === 'ddl' || f.kind === 'dbd' || f.kind === 'psb') return 'Data definition';
   if (f.kind === 'csd') return 'Configuration';
-  if (f.kind === 'program') return 'Business logic';
+  if (f.kind === 'program' || f.kind === 'exec') return programTypeLabel(f);
   return 'Component';
 }
 function businessDesc(t) {
@@ -1082,14 +1093,7 @@ function fileKindLabel(f) {
   if (f.kind === 'psb') return 'IMS PSB';
   if (f.kind === 'proc') return 'JCL PROC';
   if (f.kind === 'job' || f.kind === 'member' || f.l === 'JCL') return 'JCL';
-  if (f.kind === 'exec' || f.l === 'REXX') return 'REXX';
-  const l = (f.l || '').toLowerCase();
-  if (l === 'cobol') return 'COBOL';
-  if (l === 'pl/i' || l === 'pl1' || l === 'pli') return 'PL/I';
-  if (l === 'assembler' || l === 'asm' || l === 'hlasm') return 'Assembler';
-  if (l === 'sql') return 'SQL';
-  if (l === 'definition') return 'Definition';
-  return f.l || 'File';
+  return programTypeLabel(f);
 }
 function fileIconOf(f) {
   if (!f) return 'file';

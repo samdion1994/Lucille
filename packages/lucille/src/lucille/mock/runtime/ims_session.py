@@ -213,9 +213,9 @@ class ImsSession:
     # -- setup --------------------------------------------------------------------
 
     def load_mfs(self, path: Path) -> list[str]:
-        from lucille.defs.api import parse_mfs
+        from lucille.defs.api import parse_mfs_messages
 
-        report = parse_mfs(path.read_text(encoding="latin-1"))
+        report = parse_mfs_messages(path.read_text(encoding="latin-1"))
         for item in report.formats:
             self.formats[item.name] = item
         for message in report.messages:

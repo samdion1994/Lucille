@@ -444,9 +444,9 @@ def test_a_program_with_no_psb_has_only_its_io_pcb(session: ImsSession):
 
 def test_dynamic_attributes_and_a_mod_with_no_source():
     session = ImsSession()
-    from lucille.defs.api import parse_mfs
+    from lucille.defs.api import parse_mfs_messages
 
-    report = parse_mfs(
+    report = parse_mfs_messages(
         "F1       FMT\n         DEV   TYPE=(3270,2)\n"
         "A        DFLD  POS=(1,1),LTH=4\nB        DFLD  POS=(2,1),LTH=4\n"
         "         FMTEND\n"
@@ -480,9 +480,9 @@ def test_dynamic_attributes_and_a_mod_with_no_source():
 
 def test_a_system_literal_fills_an_input_field():
     session = ImsSession()
-    from lucille.defs.api import parse_mfs
+    from lucille.defs.api import parse_mfs_messages
 
-    report = parse_mfs(
+    report = parse_mfs_messages(
         "F1       FMT\n         DEV   TYPE=(3270,2)\n"
         "A        DFLD  POS=(1,1),LTH=4,ATTR=MOD\n         FMTEND\n"
         "O1       MSG   TYPE=OUTPUT,SOR=F1,NXT=I1\n         MFLD  A,LTH=4\n"

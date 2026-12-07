@@ -37,14 +37,14 @@ def test_floorplan_reads_the_mapsets_from_the_rows(
     pli = screens.mapsets(scan, root)[1]["pli/PLISCR.pli"]
     assert pli == ["LISTSET"]
     # a scan from before the rows: the source is read, and MAPSET(WS-MAPSET)
-    # gives a wrong name (WS) the rows do not
+    # is followed to the data name's VALUE 'LISTSET', as the rows are
     older = scan_data.ScanData(
         scan.repo_root,
         scan.scanned_at,
         scan.files,
         [link for link in scan.links if link.type not in SCREEN_TYPES],
     )
-    assert screens.mapsets(older, root)[1]["cobol/ONLINE.cbl"] == ["SIGNSET", "WS"]
+    assert screens.mapsets(older, root)[1]["cobol/ONLINE.cbl"] == ["LISTSET", "SIGNSET"]
 
 
 def test_docs_page_lists_screens_and_next_transactions(

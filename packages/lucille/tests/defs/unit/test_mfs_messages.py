@@ -1,14 +1,19 @@
-"""`parse_mfs` (`lucille.defs.mfs`): IMS MFS formats and messages."""
+"""`parse_mfs_messages` (`lucille.defs.mfs`): IMS MFS formats and messages."""
 
 from pathlib import Path
 
-from lucille.defs import detect_definition_kind, parse_definitions, parse_mfs
+from lucille.defs import (
+    MfsDefinitions,
+    detect_definition_kind,
+    parse_definitions,
+    parse_mfs_messages,
+)
 
 EXAMPLE = Path(__file__).parents[3] / "examples" / "mock" / "ims-screens" / "mfs"
 
 
 def test_the_example_member_reads_whole():
-    report = parse_mfs((EXAMPLE / "ACCTMFS.mfs").read_text())
+    report = parse_mfs_messages((EXAMPLE / "ACCTMFS.mfs").read_text())
 
     assert report.warnings == []
     assert [f.name for f in report.formats] == ["ACCTF", "UPDF"]
@@ -33,7 +38,7 @@ def test_the_example_member_reads_whole():
 
 
 def test_input_and_output_messages():
-    report = parse_mfs((EXAMPLE / "ACCTMFS.mfs").read_text())
+    report = parse_mfs_messages((EXAMPLE / "ACCTMFS.mfs").read_text())
 
     mid = report.message("ACCTIN")
     assert (mid.type, mid.format, mid.next) == ("INPUT", "ACCTF", None)
@@ -67,7 +72,7 @@ MID1     MSG   TYPE=IN,SOR=(FMT1,IGNORE)
          MFLD  (KEYS,DATE9),LTH=3
          MSGEND
 """
-    report = parse_mfs(source)
+    report = parse_mfs_messages(source)
 
     fmt = report.format("FMT1")
     assert (fmt.rows, fmt.columns) == (12, 40)
@@ -103,7 +108,7 @@ T1       TABLE
          MFLD  F1
          SEG
 """
-    report = parse_mfs(source)
+    report = parse_mfs_messages(source)
 
     assert [f.name for f in report.format("FMT1").fields] == ["F1"]
     assert [w["message"] for w in report.warnings] == [
@@ -120,5 +125,7 @@ def test_the_kind_is_detected():
     source = (EXAMPLE / "ACCTMFS.mfs").read_text()
 
     assert detect_definition_kind(source) == "MFS"
-    assert parse_definitions(source).to_dict()["kind"] == "MFS"
+    report = parse_definitions(source)
+    assert isinstance(report, MfsDefinitions)
+    assert [f.name for f in report.formats] == ["ACCTF", "UPDF"]
     assert detect_definition_kind("OUT1     MSG   TYPE=OUTPUT,SOR=F\n") == "MFS"
