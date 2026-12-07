@@ -29,6 +29,7 @@ cannot be left off by accident.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -219,9 +220,12 @@ WRITE_FLAGS: tuple[str, ...] = (
 #: A long or short option in a ``--help`` options line.
 _OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z0-9][\w-]*)")
 
-#: Each command path's options, as alias groups, read once from its
-#: ``--help`` (:meth:`CommandTools._options`).
-_OPTIONS_CACHE: dict[str, list[frozenset[str]]] = {}
+#: An option followed by its metavar or ``{choices}``: it takes a value.
+_VALUED = re.compile(r"(?<![\w-])(--?[A-Za-z0-9][\w-]*)[ =](?=[A-Z{\[<])")
+
+#: Each command path's options, as alias groups, and the spellings that take
+#: a value, read once from its ``--help`` (:meth:`CommandTools._options`).
+_OPTIONS_CACHE: dict[str, tuple[list[frozenset[str]], frozenset[str]]] = {}
 
 #: The first word of every command (and the flags ``lu`` itself takes).
 _TOP = frozenset(
@@ -258,15 +262,39 @@ def _outside(value: str, root: Path) -> bool:
     if value.startswith("~"):
         return True
     candidate = Path(value)
-    if not (candidate.is_absolute() or ".." in candidate.parts):
-        return False
     if not candidate.is_absolute():
+        # A relative path climbing out, or one through a link that may.
+        if ".." not in candidate.parts and not _lexists(root / candidate):
+            return False
         candidate = root / candidate
     try:
         resolved = candidate.resolve()
     except (OSError, RuntimeError):
         return True
     return not resolved.is_relative_to(root)
+
+
+def _lexists(path: Path) -> bool:
+    """Whether *path* exists, as a link or otherwise."""
+    try:
+        return os.path.lexists(path)
+    except (OSError, ValueError):
+        return False
+
+
+def _parse_valued(help_text: str) -> frozenset[str]:
+    """The spellings of the options of an argparse ``--help`` text that take
+    a value (``-c CBOOK``, ``--kind {job,cics}``): with every alias of the
+    same option."""
+    valued: set[str] = set()
+    for line in help_text.splitlines():
+        stripped = line.lstrip()
+        if not stripped.startswith("-"):
+            continue
+        head = re.split(r"\s{2,}", stripped, maxsplit=1)[0]
+        if _VALUED.search(head):
+            valued.update(_OPTION.findall(head))
+    return frozenset(valued)
 
 
 def _parse_options(help_text: str) -> list[frozenset[str]]:
@@ -291,11 +319,16 @@ def _before_double_dash(args: list[str]) -> list[str]:
     return args[: args.index("--")] if "--" in args else args
 
 
-def _writes(args: list[str], groups: list[frozenset[str]]) -> str | None:
+def _writes(
+    args: list[str],
+    groups: list[frozenset[str]],
+    valued: frozenset[str] = frozenset(),
+) -> str | None:
     """The first argument of *args* naming an option that writes a file,
     resolved the way argparse does: an exact option, else the one long option
     an abbreviation starts (``--o`` is ``--output``, ``--json`` stays
-    ``--json``), and each letter of a ``-xyz`` cluster."""
+    ``--json``), and each letter of a ``-xyz`` cluster up to the first one
+    that takes a value (*valued*): the rest is that value (``-cbook.cpy``)."""
     writing = {name for g in groups if g & set(WRITE_FLAGS) for name in g}
     longs = {name for g in groups for name in g if name.startswith("--")}
     for arg in _before_double_dash(args):
@@ -310,10 +343,26 @@ def _writes(args: list[str], groups: list[frozenset[str]]) -> str | None:
             if resolved & writing or (not longs and resolved):
                 return arg
         elif arg.startswith("-") and len(arg) > 1:
-            shorts = {f"-{c}" for c in arg[1:]}
-            if shorts & writing or (not groups and "-o" in shorts):
+            if _cluster_writes(arg, writing, valued, known=bool(groups)):
                 return arg
     return None
+
+
+def _cluster_writes(
+    arg: str, writing: set[str], valued: frozenset[str], *, known: bool
+) -> bool:
+    """Whether the short-option cluster *arg* (``-vo``, ``-oreport.json``)
+    names an option that writes a file. Without the command's help
+    (*known* false) only a leading ``-o`` counts."""
+    if not known:
+        return arg[1] == "o"
+    for letter in arg[1:]:
+        short = f"-{letter}"
+        if short in writing:
+            return True
+        if short in valued:
+            return False
+    return False
 
 
 def _help_only(args: list[str]) -> bool:
@@ -354,15 +403,18 @@ class CommandTools(MaintenanceTools):
                 )
         return path
 
-    def _options(self, path: str) -> list[frozenset[str]]:
-        """*path*'s options, read once from ``lu PATH --help``."""
+    def _options(self, path: str) -> tuple[list[frozenset[str]], frozenset[str]]:
+        """*path*'s option alias groups and the spellings that take a value,
+        read once from ``lu PATH --help``."""
         cached = _OPTIONS_CACHE.get(path)
         if cached is None:
             status, out, _ = self._run_child(
                 [*path.split(), "--help"], [], module="lucille", timeout=60
             )
-            cached = _parse_options(out) if status == 0 else []
-            if cached:
+            if status != 0:
+                return [], frozenset()
+            cached = (_parse_options(out), _parse_valued(out))
+            if cached[0]:
                 _OPTIONS_CACHE[path] = cached
         return cached
 
@@ -425,7 +477,7 @@ class CommandTools(MaintenanceTools):
                 raise ToolError(
                     f"lu {path} can write files: call run_write_command for it"
                 )
-            flag = _writes(argv, self._options(path))
+            flag = _writes(argv, *self._options(path))
             if flag is not None:
                 raise ToolError(
                     f"{flag!r} writes a file: drop it to read the output here, "
@@ -457,6 +509,12 @@ class CommandTools(MaintenanceTools):
             argv = [*argv, "--db", db]
         argv = [*argv, "--format", "json"]
         self._check_args(argv)
+        if db is not None and not (self.workspace.root / db).is_file():
+            # The CLI would create and scan it: not for a read-only tool.
+            raise ToolError(
+                f"no scan database at {db!r}: run_write_command "
+                f"['scan', '.', '--db', {db!r}] creates it"
+            )
         if db is None and self.workspace.scan_db is not None:
             # Set by whoever started the server: trusted wherever it is.
             argv += ["--db", str(self.workspace.scan_db)]
@@ -556,6 +614,7 @@ class CommandTools(MaintenanceTools):
         tables, IMS segments, CICS files, MQ / DL/I calls and utilities."""
         if not names:
             raise ToolError("name at least one job, TRANSID or program")
+        _check_names(names)
         argv = ["call-tree", *names]
         if depth is not None:
             argv += ["--depth", str(max(1, int(depth)))]
@@ -586,6 +645,7 @@ class CommandTools(MaintenanceTools):
         was scanned and the programs ranked (by risk, or *by*); with names,
         each one's size, token cost, complexity, dead code, blast radius,
         what a test must mock, risk and lint findings."""
+        _check_names(names or [])
         argv = ["metrics", *(names or [])]
         if by is not None:
             argv += ["--by", by]
@@ -597,6 +657,16 @@ class CommandTools(MaintenanceTools):
         data = self._scan_json(argv, db, response)
         answer = data if isinstance(data, dict) else {"items": data}
         return response.build(answer)
+
+
+def _check_names(names: list[str]) -> None:
+    """Refuse a name that the CLI would read as an option (``--repo``)."""
+    for name in names:
+        if str(name).startswith("-"):
+            raise ToolError(
+                f"{name!r} is not a job, TRANSID or program name: names "
+                "cannot start with '-'"
+            )
 
 
 def _json_or_none(out: str) -> Any:

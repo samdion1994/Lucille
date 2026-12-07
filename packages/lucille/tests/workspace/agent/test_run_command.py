@@ -180,6 +180,21 @@ class TestRunCommand:
         assert answer["exit_code"] == 0
         assert "json" in answer
 
+    def test_a_short_option_value_is_not_read_as_more_options(self) -> None:
+        # -cbook.cpy is -c with the value "book.cpy", not -c -b -o -o -k.
+        answer = _tools().run_command(
+            ["cobol", "generate", "decode", "-cMISSING.cpy", "--list-views"]
+        )["answer"]
+        assert "exit_code" in answer
+
+    def test_a_link_out_of_the_root_is_refused(self, tmp_path: Path) -> None:
+        root = tmp_path / "root"
+        root.mkdir()
+        (tmp_path / "secret.cbl").write_text(HELLO, encoding="utf-8")
+        (root / "inside.cbl").symlink_to(tmp_path / "secret.cbl")
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            _tools(root).run_command(["cobol", "parse", "inside.cbl"])
+
     def test_help_is_read_only_for_any_command(self) -> None:
         answer = _tools().run_command(["scan", "--help"])["answer"]
         assert answer["exit_code"] == 0
@@ -275,6 +290,22 @@ class TestScanDatabaseTools:
         with pytest.raises(ToolError, match="outside the workspace root"):
             tools.metrics(db="/tmp/elsewhere.db")
 
+    @pytest.mark.parametrize("names", [["--repo", "/"], ["HELLO", "-x"]])
+    def test_a_name_that_reads_as_an_option_is_refused(
+        self, tools: CobolTools, names: list[str]
+    ) -> None:
+        with pytest.raises(ToolError, match="cannot start with '-'"):
+            tools.call_tree(names)
+        with pytest.raises(ToolError, match="cannot start with '-'"):
+            tools.metrics(names)
+
+    def test_a_missing_named_db_is_not_created(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        with pytest.raises(ToolError, match="no scan database"):
+            tools.entry_points(db="other.db")
+        assert not (tmp_path / "other.db").exists()
+
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
             tools.metrics(by="no-such-ranking")
@@ -324,6 +355,32 @@ def test_parse_options_groups_aliases() -> None:
     assert _writes(["-qo", "x"], groups) == "-qo"
     assert _writes(["-q"], groups) is None
     assert _writes(["--", "--output"], groups) is None
+
+
+def test_a_short_cluster_stops_at_an_option_taking_a_value() -> None:
+    from lucille.workspace.agent.tools.commands import (
+        _parse_options,
+        _parse_valued,
+        _writes,
+    )
+
+    text = (
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --copybook, -c FILE   the layout\n"
+        "  --format {csv,json}   how\n"
+        "  -q, --quiet           say less\n"
+        "  --output, -o FILE     Write output to FILE\n"
+    )
+    groups, valued = _parse_options(text), _parse_valued(text)
+    assert valued == {"--copybook", "-c", "--format", "--output", "-o"}
+    assert _writes(["-cbook.cpy"], groups, valued) is None
+    assert _writes(["-qcout.cpy"], groups, valued) is None
+    assert _writes(["-oreport.json"], groups, valued) == "-oreport.json"
+    assert _writes(["-qo", "x"], groups, valued) == "-qo"
+    # Without the help: only a leading -o counts.
+    assert _writes(["-cbook.cpy"], [], frozenset()) is None
+    assert _writes(["-oreport.json"], [], frozenset()) == "-oreport.json"
 
 
 def test_a_locked_cancel_does_not_stop_an_unlocked_call() -> None:

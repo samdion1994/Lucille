@@ -331,7 +331,9 @@ plugin's hooks give. `auto` offers them.
 
 These read the `lu scan` database (`lucille-connections.db` in the root,
 scanned first when it is missing and brought up to date when it is
-behind; `db` names another one under the root, read as it is). `auto`
+behind; `db` names another existing one under the root, read as it is:
+a `db` that does not exist is refused rather than created). A name in
+`names` cannot start with `-`. `auto`
 offers them. What the command warns about (a database it could not bring
 up to date, an old schema) is an `incomplete-analysis` caveat. A default
 database scanned from a folder outside the root is read as it is, never
@@ -359,7 +361,8 @@ an MCP client without a tool definition each. `auto` offers both.
   `--coverage-out`, `--json-report`, `--junit-xml` and `--emit-test`,
   resolving each option as argparse does against the command's own options
   (read once from its `--help`): `--o` is `--output`, while `--json` stays
-  `--json`. It is marked read-only, so a client can let it run without
+  `--json`, and a `-xyz` cluster is read up to the first option that takes
+  a value (`-cbook.cpy` is `-c book.cpy`, `-oreport.json` is refused). It is marked read-only, so a client can let it run without
   asking each time.
 - `run_write_command` runs every offered command, including those that
   write or delete files: `scan`, `docs`, `testdata`, `defs`, `init`, the
@@ -374,7 +377,8 @@ an MCP client without a tool definition each. `auto` offers both.
   `json` when the command printed JSON and `stdout` otherwise, and the end
   of `stderr`. It is cut to `--max-answer-bytes` like every answer.
 - Refused by both: an argument that names a path outside the root
-  (absolute, `~` or climbing out with `..`), and the commands that run until
+  (absolute, `~`, climbing out with `..`, or a link under the root that
+  leads out of it), and the commands that run until
   stopped (`mcp`, `floorplan serve`, `mock dashboard`, `mock debug`,
   `mock runner`). `timeout_seconds` defaults to 600, at most 3600.
 - The child reads the root's own `lucille.toml`, not the server's
