@@ -210,7 +210,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 12: COBOL ``sends_map`` / ``receives_map`` / ``starts_transaction`` rows
 #: (``cobol_screens.py``).
 #: 13: a ``writes_table`` row carries ``write_verb``.
-EXTRACT_VERSION = 13
+#: 14: lint findings of COBOL programs and JCL files (``measures["lint"]``),
+#: every dead paragraph and unused field (no longer the first 50).
+EXTRACT_VERSION = 14
 
 
 def _members_tag() -> str:
@@ -266,7 +268,9 @@ def _extract_cobol(
         record.measures = {"fields": measures.copybook_fields(text)}
         return
     dirs = _copybook_dirs(source, inputs)
-    found = cobol.extract_program(text, source.rel, stem, dirs, inputs.wrappers)
+    found = cobol.extract_program(
+        text, source.rel, stem, dirs, inputs.wrappers, str(source.path)
+    )
     record.name, record.names = found.name, tuple(found.names)
     record.parse_status, record.error = found.status, found.error
     record.connections = found.connections
@@ -290,6 +294,7 @@ def _extract_jcl(
     record.connections = found.connections
     record.reads = tuple(found.reads)
     record.defines = {k: tuple(v) for k, v in found.defines.items()}
+    record.measures = {"lint": found.lint}
     if found.warning:
         record.parse_status, record.error = PARTIAL, found.warning
 

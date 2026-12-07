@@ -75,10 +75,11 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 | `entry_points.py` | `load_graph(con)` reads a database into a `ScanGraph` (files with traits, connections by source; a database without `traits_json` reads without traits); `find_entry_points(graph)` lists the `EntryPoint`s (below). |
 | `call_tree.py` | `build_tree(graph, entry, depth=50)` -> `CallTree` (`root` `Node`s, `summary()`, `to_dict()`): the walk below. A unit's own names and statements (`subroutine`, cursor and SQL statement rows, `file_io_manifest`) and its screens and next transactions (`sends_map`, `receives_map`, `starts_transaction`) are left out of a tree (`_SKIPPED`). |
 | `map_cli.py` | `lu entry-points` and `lu call-tree` (below); `_scan_first` passes `store_results=True` so fresh auto-scans populate `data_items` and `field_flows` for `lu testdata`, `lu docs` and `lu metrics`, and removes the new DB and reports the error if result-table storage fails. |
-| `measures.py` | What extraction measures of one file, kept on `ScannedFile.measures` (and in `extract_json`, so an incremental scan reuses it). `text_measures`: every file's `bytes`, `lines`, `code_lines`, `comment_lines` (told apart for COBOL, JCL, assembler) and `tokens`, an estimate (`estimate_tokens`: a token per four characters of a word, per two of punctuation, per line break; no tokenizer is bundled). `program_measures` (a COBOL program with an AST): `statements`, `max_nesting`, `gotos`, `alters`, `extended_complexity`, the dead paragraphs (`DeadCodeAnalyzer`) and the program's own unused fields (`UnusedVariableAnalyzer`, origins stamped; `NAMES_KEPT` names each), `unused_in_copybooks`, and per copybook member the fields it names (`copy_fields`) or only reaches through a group it names (`copy_groups`). `copybook_fields`: the data items a copybook's text declares (levels 01-49 and 77, no FILLER). |
+| `measures.py` | What extraction measures of one file, kept on `ScannedFile.measures` (and in `extract_json`, so an incremental scan reuses it). `text_measures`: every file's `bytes`, `lines`, `code_lines`, `comment_lines` (told apart for COBOL, JCL, assembler) and `tokens`, an estimate (`estimate_tokens`: a token per four characters of a word, per two of punctuation, per line break; no tokenizer is bundled). `program_measures` (a COBOL program with an AST): `statements`, `max_nesting`, `gotos`, `alters`, `extended_complexity`, the dead paragraphs (`DeadCodeAnalyzer`) and the program's own unused fields (`UnusedVariableAnalyzer`, origins stamped; every one, `program_code` lists the first `NAMES_KEPT`), `unused_in_copybooks`, and per copybook member the fields it names (`copy_fields`) or only reaches through a group it names (`copy_groups`). `copybook_fields`: the data items a copybook's text declares (levels 01-49 and 77, no FILLER). |
 | `metrics.py` | `write_metrics(con, files, repo_root)`, run by `store` after the flows, inside a savepoint (a failure stores no metric, keeps the rest; `ScanSummary.metrics_error`, the summary prints `metrics: not stored (...)`): the tables under "Metrics" below. Blast radius is a bit-set closure over the reversed `calls` / `includes` / `executes` rows (`closure`, cycles included), so it costs one pass, not a walk per file. |
 | `mock_results.py` | `test_status` rows: every `.cut` suite under the repository (hidden directories skipped), paired to its program by the name up to the first dot (the nearest among namesakes), its `TESTCASE` count, and the last run and mutation results `lu mock` left in `.lucille/<suite>.{run,mutation,inputs}.json`, read as plain JSON (the scan imports nothing of `lucille.mock`). Read on every scan. |
 | `summaries.py` | `risk_rows` (the score, its level and plain reasons) and `summary_rows` (a few sentences per program, exec and job, with their token cost), both from the stored rows. A CICS program's summary names the mapsets it sends or receives (resolved rows only: "Shows mapset X.") and the transactions it starts next other than its own ("Starts transaction Y next."; its own is the pseudo-conversation). A job's step count is its `executes` rows' distinct steps (a step naming no dataset counts), and its reads and writes follow `dataset_touches.mode` (`update` is both). |
+| `findings.py` | `lint_findings` and `unused_code` ("Lint findings and unused code" below): `cobol_lint(result, rel, abs_path, text)`, run by `cobol.extract_program` on the parse it already made (`measures["lint"]`), and `jcl_lint(job, text, rel, skipped, validate=)`, run by `jcl.extract_job` (validated) / `extract_proc` before step names are made unique (`JclExtract.lint`); `lint_rows` and `unused_rows`, written by `metrics.write_metrics` in its savepoint. |
 | `metrics_cli.py` | `lu metrics` (below). |
 | `results.py` | Each COBOL program's analysis results, stored by `lu scan` ("Stored results" below): `SCHEMA` (`file_results`, `data_items`, `field_flows`, and the scope tables `scope_files`, `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`, `program_dd_uses`), `carry(con, previous)`, `fill(root, db)`, `write_tables(db, root)`. |
 | `flows.py` | `write_flows(con)`, run by `store` after the connections are written: finds every entry point, walks its tree and stores both (`entry_points`, `flow_nodes`, view `entry_point_members`, below); returns the counts by kind, which `ScanSummary.entry_points` carries and the summary prints (`entry points: N (batch_job ...)`). A failure there (inside a savepoint) stores no flow, keeps the files and connections and prints `entry points: not stored (<error>)` (`ScanSummary.flows_error`). |
@@ -86,7 +87,9 @@ under a folder, which `change-scope --to` names as the tests to rerun); the `sca
 
 ## Schema
 
-`PRAGMA user_version = 6` (6 added the stored results, below; 3 added `files.traits_json`, `entry_points`,
+`PRAGMA user_version = 10` (10 added `lint_findings` and `unused_code`,
+"Lint findings and unused code" below; 9 added `data_items.picture`; 6 added
+the stored results, below; 3 added `files.traits_json`, `entry_points`,
 `flow_nodes` and `entry_point_members`; 4 added `business_rules` and
 `program_metrics`; 5 added the metrics tables of "Metrics" below; a
 database of another version makes `--incremental` rebuild).
@@ -267,8 +270,9 @@ A COBOL program's context also ends with the fingerprint of the wrapper
 programs `lucille.toml` declares, when there are any (`_Context.wrappers_tag`):
 declaring, changing or removing one extracts every program again.
 
-Every context starts with `runner.EXTRACT_VERSION` (13 since a `writes_table` row carries
-`write_verb`; 12 when COBOL programs began to yield
+Every context starts with `runner.EXTRACT_VERSION` (14 since COBOL programs and JCL
+files keep their lint findings and every dead paragraph and unused field; 13 when a
+`writes_table` row began to carry `write_verb`; 12 when COBOL programs began to yield
 `sends_map`, `receives_map` and `starts_transaction` rows; 11 when a `DEFINE AIX` row began
 to carry its `keys` `[length, offset]` and `unique`, from `lucille.jcl.api.idcams_aix_keys`;
 10 when COBOL CICS file rows began to list
@@ -522,7 +526,7 @@ reader gets a number without walking the graph or parsing again.
 * `program_code(file_id, statements, max_nesting, gotos, alters,
   extended_complexity, dead_paragraphs, unused_fields, unused_in_copybooks,
   dead_json, unused_json)` -- COBOL programs with an AST; the JSON columns
-  are `[name, line]`, at most 50 each.
+  are `[name, line]`, at most 50 each (`unused_code` holds every one).
 * `field_metrics(id, file_id, copybook, field, level, line, programs,
   via_group, blast_programs, blast_jobs)` -- each field a scanned copybook
   declares: the programs naming it, those only reaching it through a group
@@ -564,22 +568,65 @@ reader gets a number without walking the graph or parsing again.
   jobs: a few sentences from the stored rows (a view a program selects
   from, `uses_view`, is among what it reads), what they cost to read, and
   what the program's stored business rules cost.
-* view `program_overview` -- one row per program with the numbers above.
+* view `program_overview` -- one row per program with the numbers above;
+  `lint_issues` counts its `lint_findings` of severity error or warning.
+
+## Lint findings and unused code
+
+Schema 10, `lucille.scan.findings`, written with the metrics (same savepoint).
+
+* `lint_findings(id, file_id, language, rule, severity, path, line, col,
+  symbol, message)` -- every finding `lu cobol lint` reports for a COBOL
+  program (every rule, default severities, read with its copybooks as the
+  scan parsed it: parse errors, line-length and the source map applied; an
+  inline `cobol-lint:` directive silences one, a copybook's read as the
+  scan reads a program, EBCDIC included) and `lu jcl lint` for a job
+  or PROC file (every rule, the default `[jcl.lint]` config, `jcl-lint:
+  disable` comments applied; a job also gets the `JCL-VALID-000` errors of
+  basic validation, as `lu jcl lint` adds them, and a PROC member, which it
+  does not validate, a `JCL-PARSE-000` error per statement the recovering
+  parser rejected, which a `jcl-lint: disable` comment silences too; a PROC member without a PROC statement keeps its own
+  line numbers). `path` is the file the finding is in, relative to
+  the checkout (a copybook's when the program brought it in; a path outside
+  the checkout as given), `line` / `col` the place in it (`col` NULL for
+  JCL and where lint knows none). `language` is the scanned file's. A
+  project's own lint settings are not applied (the rows are the defaults),
+  and `--callee-path` call checks are not run. Kept in each file's
+  extraction, so an incremental scan reuses them. Linting roughly doubles
+  the scan's extract time (CardDemo: 2.3 s to 4.3 s).
+* `unused_code(id, file_id, kind, name, line, reason)` -- `kind`:
+  `program` (a COBOL, PL/I or assembler program no `flow_nodes` tree of an
+  entry point other than `program_entry` reaches, nor a `calls`, `executes`
+  or `includes` row from what those trees reach: a tree stops `MAX_DEPTH`
+  levels down, the walk does not; not written when the flows could not be
+  stored), `copybook` (a COBOL copybook no resolved
+  `includes` row from another file reaches), `paragraph` and `field` (from
+  the measures: every dead paragraph and own unused field), `copybook_field`
+  (`field_metrics` with no program naming or reaching it, in a copybook
+  something COPYs). "No known caller" is no proof: a scheduler or another
+  system can start a program no scanned file names.
 
 Parse status and freshness were already stored (`files.parse_status`,
 `error`, `sha256`, `mtime`); `lu metrics` reports both.
 
 ```text
-lu metrics [--by risk|blast|complexity|tokens|fan-in|dead] [--top N]
+lu metrics [--by risk|blast|complexity|tokens|fan-in|dead|lint] [--top N]
 lu metrics NAME... [--fields]      # program, job, copybook, dataset (any GDG generation: X(+1) is X), table, view, CICS file, COPYBOOK.FIELD or FIELD
            [--db FILE] [--repo DIR] [--format text|json]
 ```
 
 With no name: what was scanned, the files not read whole, the files
 changed or deleted since the scan (`stale_files`: hashed only when the
-modification time moved), the risk levels and the programs ranked. With a
+modification time moved), the risk levels, what nothing uses (`unused_code`
+counts per kind; the programs and copybooks by path), the lint findings per
+severity with the rules that have the most errors and warnings (both
+left out when the tables are missing or a failed metrics write left them
+empty, `_has_findings`), and the
+programs ranked. With a
 name: the stored summary, size and token cost, complexity, dead code,
-reach, what to mock, tests and risk; a copybook lists its fields
+reach, what to mock, tests and risk, `UNUSED` when nothing uses it, and its
+lint findings counted per severity with the errors and warnings listed
+(`--fields`: all; JSON: `lint` and `unused` rows); a copybook lists its fields
 (`--fields`: all), a dataset its touches in job order, then the CICS
 files a CSD defines on it with the online programs using each
 (`_cics_files`; a dataset only a CSD names is found too). A DB2 table or
@@ -590,7 +637,8 @@ through a view is a write, from the row's `table_type`; `CREATE` / `DROP TABLE`
 in a program is `create` / `drop`, neither a read nor a write). The database is
 opened as `lu entry-points` opens it (the default one scanned or brought
 up to date; a named one read as it is). Exit 2 for a name that matches
-nothing or a database without the metrics tables.
+nothing or a database without the metrics tables (one without the
+findings tables is read without them: `unused` and `lint` are null).
 
 ## Tests
 
@@ -628,7 +676,10 @@ worker when every result is held, incremental carry-over, the two newest
 results kept, `--no-results`), `tests/scan/test_scan_metrics.py` (the measures,
 each metrics table on a small job, test status from saved results, the
 closure through cycles, a metrics failure, incremental == rebuild, `lu
-metrics` and its errors) and the `scan`, `entry-points`, `call-tree` and
+metrics` and its errors), `tests/scan/test_scan_findings.py` (the stored
+lint for COBOL, copybooks, JCL jobs and PROC members, inline directives,
+incremental reuse, every unused kind, all dead paragraphs past 50, `lu
+metrics` and the Health panel reading them) and the `scan`, `entry-points`, `call-tree` and
 `metrics` cases in `tests/cli/test_e2e_commands.py`.
 `tests/scan/test_scan_agrees_with_other_readers.py` runs the scan and the two
 readers that parse on their own over `examples/mock` and fails when they

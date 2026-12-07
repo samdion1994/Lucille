@@ -62,8 +62,9 @@ UI_TEXT = {
             "security audit.",
             "We looked for members lucille could not read in full, copybooks and "
             "programs named in the code but not in the repository, CALLs "
-            "through a variable, and (when built with --lint) what lu cobol "
-            "lint reports. It’s a quick check, not a code review.",
+            "through a variable, programs and copybooks nothing uses, and what "
+            "lu cobol lint and lu jcl lint report. It’s a quick check, not a "
+            "code review.",
         )
     ],
     "40-tour.js": [

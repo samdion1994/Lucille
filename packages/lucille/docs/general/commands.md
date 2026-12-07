@@ -354,7 +354,7 @@ batch_job ACCTJOB  (ACCTJOB.jcl)
 
 ## `lu metrics`
 
-Shows the numbers `lu scan` stores, so nobody has to walk the graph or read a program to get them. With no name it ranks the programs (`--by risk`, the default, `blast`, `complexity`, `tokens`, `fan-in` or `dead`; `--top N`) and lists the files that were not read whole or changed since the scan. With a name (a program, job, copybook, dataset, `COPYBOOK.FIELD` or a field) it prints the stored summary first, then size and token cost, complexity, dead code, what a change reaches, what a test has to mock, test status and risk. `--format json` gives the same as data.
+Shows the numbers `lu scan` stores, so nobody has to walk the graph or read a program to get them. With no name it ranks the programs (`--by risk`, the default, `blast`, `complexity`, `tokens`, `fan-in`, `dead` or `lint`; `--top N`), lists the files that were not read whole or changed since the scan, what nothing uses (programs nothing runs, copybooks nothing COPYs, dead paragraphs, unused fields) and the lint findings by severity. With a name (a program, job, copybook, dataset, `COPYBOOK.FIELD` or a field) it prints the stored summary first, then size and token cost, complexity, dead code, what a change reaches, what a test has to mock, test status, risk, `UNUSED` when nothing uses it, and its lint errors and warnings (`--fields` lists every one). `--format json` gives the same as data.
 
 ```bash
 lu metrics --db carddemo.db --top 3

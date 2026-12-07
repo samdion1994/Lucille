@@ -28,6 +28,7 @@ from .builtin_procs import (
     BUILTIN_UTILITY_PROCS,
     create_builtin_proc_loader,
 )
+from .checks import invalid_jcl_findings
 from .condition_parser import (
     AbendCondition,
     AndCondition,
@@ -119,9 +120,12 @@ from .lineage import (
     scratch_dds,
 )
 from .lint import (
+    INVALID_JCL_CODE,
+    PARSE_ERROR_CODE,
     LintConfig,
     LintRule,
     lint_job,
+    parse_suppressions,
 )
 from .lint import (
     register_rule as register_lint_rule,
@@ -382,6 +386,10 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "LintRule",
     "LintConfig",
     "lint_job",
+    "invalid_jcl_findings",
+    "PARSE_ERROR_CODE",
+    "INVALID_JCL_CODE",
+    "parse_suppressions",
     "lint_to_sarif",
     "register_lint_rule",
     # ── Profiling ─────────────────────────────────────────────────────────────
