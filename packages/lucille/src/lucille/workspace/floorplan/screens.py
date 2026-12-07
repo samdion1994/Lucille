@@ -24,7 +24,9 @@ from lucille.defs.bms import BmsField, BmsMap, parse_bms
 from lucille.defs.mfs import MfsField, MfsPage, parse_mfs
 from lucille.workspace.floorplan.scan_data import ScanData
 
-_MAPSET = re.compile(r"MAPSET\s*\(\s*['\"]?([A-Z0-9@#$]{1,8})", re.IGNORECASE)
+_MAPSET_LIT = re.compile(r"MAPSET\s*\(\s*['\"]([A-Z0-9@#$]{1,8})", re.IGNORECASE)
+_MAPSET_VAR = re.compile(r"MAPSET\s*\(\s*([A-Z0-9@#$-]+)\s*\)", re.IGNORECASE)
+_COPY_BOOK = re.compile(r"\bCOPY\s+([A-Z0-9@#$]{1,8})\b", re.IGNORECASE)
 _DATA_PARTS = ("ext.db2.", "ext.ims.", "ext.cics.", "ext.datasets.")
 #: Programs followed from the one a screen starts, in calls.
 CALL_DEPTH = 2
@@ -32,6 +34,21 @@ CALL_DEPTH = 2
 MAX_BEHIND = 30
 #: Hand-offs that move to another screen rather than call for work.
 _MOVES = {"XCTL", "NEXT"}
+
+
+def _program_mapsets(text: str, defined: dict[str, str]) -> list[str]:
+    """Extract BMS mapset names sent by a COBOL program (literals, VALUE vars, or COPY)."""
+    found = {m.upper() for m in _MAPSET_LIT.findall(text)}
+    for var in _MAPSET_VAR.findall(text):
+        var_re = re.compile(
+            rf"\b{re.escape(var)}\b[^.]*\bVALUE\s+['\"]([A-Z0-9@#$]{{1,8}})",
+            re.IGNORECASE,
+        )
+        found.update(m.upper() for m in var_re.findall(text))
+    resolved = {m for m in found if m in defined}
+    if not resolved and _MAPSET_VAR.search(text):
+        resolved = {m.upper() for m in _COPY_BOOK.findall(text) if m.upper() in defined}
+    return sorted(resolved)
 
 
 def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -51,7 +68,7 @@ def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[
             text = (root / f.path).read_text("utf-8", errors="replace")
         except OSError:
             continue
-        names = sorted({m.upper() for m in _MAPSET.findall(text)})
+        names = _program_mapsets(text, defined)
         if names:
             sends[f.path] = names
     return defined, sends
