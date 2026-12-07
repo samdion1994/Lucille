@@ -28,6 +28,7 @@
     export_ico: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
     sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>',
     map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
+    code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
   };
 
   // ---------- Styles: Catppuccin Frappé theme + Stitch Shell ----------
@@ -122,14 +123,14 @@ html.zl-side-collapsed {
 }
 
 /* Shift floorplan canvas & header right of the sidebar */
-body.zl-has-sidebar header,
+body.zl-has-sidebar > header,
 body.zl-has-sidebar #stage {
   left: var(--zl-side-w) !important;
   transition: left 200ms ease;
 }
 
 /* Hide duplicate brand in map header */
-body.zl-has-sidebar header .brand {
+body.zl-has-sidebar > header .brand {
   display: none !important;
 }
 
@@ -655,12 +656,20 @@ html.zl-side-collapsed .zl-map-arrow {
   box-sizing: border-box;
 }
 .zl-page-hdr {
+  position: static;
+  inset: auto;
+  left: auto;
+  height: auto;
+  min-height: 0;
+  z-index: auto;
+  pointer-events: auto;
+  background: transparent;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
-  padding-bottom: 28px;
+  padding: 0 0 28px;
   border-bottom: 1px solid var(--hair);
 }
 .zl-page-hdr h1 {
@@ -999,9 +1008,156 @@ html.zl-side-collapsed .zl-map-arrow {
   color: var(--frappe-text);
   font-family: var(--mono);
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
+.zl-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+  margin-bottom: 20px;
+}
+.zl-detail-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
 .zl-back-btn:hover { border-color: var(--frappe-lavender); color: var(--frappe-lavender); }
+/* 3270 BMS Screen Preview */
+.zl-bms-bezel {
+  margin-top: 16px;
+  border-radius: 10px;
+  background: #0d1117;
+  border: 1px solid var(--hair-2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.zl-bms-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #161b22;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-subtext0);
+}
+.zl-bms-viewport {
+  padding: 16px 18px;
+  overflow-x: auto;
+}
+.zl-bms-grid {
+  position: relative;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.38;
+  color: #4ade80;
+  user-select: text;
+}
+.zl-bms-cell {
+  position: absolute;
+  white-space: pre;
+  overflow: hidden;
+  height: 1.38em;
+  box-sizing: border-box;
+  border-radius: 2px;
+}
+.zl-bms-cell.is-named { cursor: pointer; }
+.zl-bms-cell.is-named:hover {
+  outline: 1px solid var(--frappe-lavender);
+  background: rgba(186, 187, 241, 0.12);
+  z-index: 2;
+}
+.zl-bms-cell.k-input {
+  background: rgba(96, 165, 250, 0.12);
+  border-bottom: 1px solid rgba(96, 165, 250, 0.75);
+  color: #93c5fd;
+}
+.zl-bms-cell.k-input.has-ic {
+  box-shadow: inset 2px 0 0 #facc15;
+}
+.zl-bms-cell.k-output {
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+.zl-bms-cell.is-brt {
+  font-weight: 700;
+  filter: brightness(1.18);
+}
+.zl-bms-cell.is-drk {
+  opacity: 0.45;
+  border-bottom-style: dotted;
+}
+.zl-bms-statusbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #161b22;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--frappe-subtext0);
+  min-height: 20px;
+}
+.zl-bms-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.zl-bms-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zl-bms-swatch i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.zl-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.zl-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--hair-2);
+  background: var(--frappe-mantle);
+  color: var(--frappe-subtext1);
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.zl-icon-btn:hover:not(:disabled) {
+  border-color: var(--frappe-lavender);
+  color: var(--frappe-lavender);
+  background: var(--frappe-surface0);
+}
+.zl-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.zl-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
 .zl-code-block {
   margin: 0;
   padding: 14px 16px;
@@ -1639,6 +1795,19 @@ html.zl-side-collapsed .zl-map-arrow {
     setView('map');
     if (id && SC.exists(id)) SC.go(id);
   }
+  function editorHref(relPath, line = 1) {
+    if (!relPath || !G.meta?.root) return '';
+    const tmpl = window.FLOORPLAN_SERVER?.editor || G.meta?.editor || 'vscode://file/{path}:{line}';
+    const root = String(G.meta.root).replace(/[\\]/g, '/').replace(/[/]+$/, '');
+    const clean = String(relPath).replace(/^[\\/]+/, '');
+    try {
+      const full = encodeURI(root + '/' + clean).replace(/[#?&=+]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+      const at = { path: full, line: String(Math.max(1, Math.floor(Number(line)) || 1)), column: '1' };
+      return tmpl.replace(/[{](path|line|column)[}]/g, (_, k) => at[k]);
+    } catch {
+      return '';
+    }
+  }
   function playInMap(flowId) {
     setView('map');
     if (flowId) SC.startFlow(flowId);
@@ -2138,8 +2307,9 @@ html.zl-side-collapsed .zl-map-arrow {
           <button type="button" class="zl-sort-btn zl-col-2" data-sort="name" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
           <button type="button" class="zl-sort-btn zl-col-2" data-sort="lang" aria-sort="none"><span>Language</span>${ICONS.sort}</button>
           <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="loc" aria-sort="none"><span>LOC</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="calls" aria-sort="none"><span>Calls</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="loc" aria-sort="none"><span>LOC</span>${ICONS.sort}</button>
+          <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="calls" aria-sort="none"><span>Calls</span>${ICONS.sort}</button>
+          <div class="zl-col-2 zl-right">Action</div>
         </div>
         <div class="zl-table-body" id="zl-prog-body"></div>
         <div class="zl-empty" id="zl-prog-empty" hidden>No programs match your current filter.</div>
@@ -2182,17 +2352,50 @@ html.zl-side-collapsed .zl-map-arrow {
       const slice = list.slice(start, start + PAGE_SIZE);
 
       empty.hidden = total > 0;
-      body.innerHTML = slice.map((r, i) => `
+      body.innerHTML = slice.map((r, i) => {
+        const vsUrl = editorHref(r.path);
+        const vsBtn = vsUrl
+          ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-prog-vs="${i}" title="${hk('Open ' + r.path + ' in VS Code')}" aria-label="${hk('Open ' + r.path + ' in VS Code')}">${ICONS.code}</a>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable">${ICONS.code}</button>`;
+        const hasMap = SC.exists('f:' + r.path);
+        const mapBtn = hasMap
+          ? `<button type="button" class="zl-icon-btn" data-prog-map="${i}" title="View in map" aria-label="View in map">${ICONS.map}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Not on map" aria-label="Not on map">${ICONS.map}</button>`;
+        return `
         <div class="zl-row" tabindex="0" role="button" data-pidx="${i}" data-path="${hk(r.path)}" title="${hk(r.name)} (${hk(r.path)}) — Click to inspect details">
           <div class="zl-col-2 zl-mono zl-cell-title zl-trunc" title="${hk(r.path)}">${h(r.name)}</div>
           <div class="zl-col-2"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(r.lang)}</span></div>
           <div class="zl-col-4 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
-          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
-          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.calls}</div>
-          <span class="zl-row-arrow">→</span>
+          <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
+          <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.calls}</div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              ${vsBtn}
+              ${mapBtn}
+              <button type="button" class="zl-icon-btn" disabled data-prog-test="${i}" title="Coming soon" aria-label="Test (Coming soon)">${ICONS.flask}</button>
+            </div>
+          </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       bindRowActivation(body, '.zl-row', (el) => renderProgramDetail(slice[+el.dataset.pidx], renderPrograms));
+      body.querySelectorAll('[data-prog-map]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.progMap];
+          if (r) openInMap('f:' + r.path);
+        });
+      });
+      body.querySelectorAll('[data-prog-vs]').forEach((lnk) => {
+        lnk.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+        });
+      });
+      body.querySelectorAll('[data-prog-test]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+        });
+      });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} programs` : '0 programs';
       pageEl.textContent = `Page ${page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
@@ -2227,6 +2430,7 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; syncProgState(); draw(); } });
     nextBtn.addEventListener('click', () => { page++; syncProgState(); draw(); });
     draw();
+
   }
 
   // ---------- View: Resources & Resource Detail ----------
@@ -2471,6 +2675,7 @@ html.zl-side-collapsed .zl-map-arrow {
       bindRowActivation(main, '.zl-res-ref', (el) => openInMap(el.dataset.ref));
     }
     draw();
+
   }
 
   // The resources the Resources view lists (datasets, DB2 tables and IMS
@@ -2641,6 +2846,7 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (resourcesState.page > 1) { resourcesState.page--; draw(); } });
     nextBtn.addEventListener('click', () => { resourcesState.page++; draw(); });
     draw();
+
   }
 
   // One shell argument, for a command the user pastes: a path with a space
@@ -2689,6 +2895,11 @@ html.zl-side-collapsed .zl-map-arrow {
       for (const b of sc?.behind || []) checkNode(b.id);
       for (const p of progRefs) for (const l of linksFrom('f:' + p)) checkNode(l.b);
 
+      const txDatasets = datasets.filter((d) =>
+        (d.layouts || []).length > 0
+        && ((d.readers || []).some((p) => progRefs.has(p)) || (d.writers || []).some((p) => progRefs.has(p)))
+      );
+
       return {
         code: r.p || sc?.url || '—',
         desc: sc?.name || r.d || prog,
@@ -2698,6 +2909,7 @@ html.zl-side-collapsed .zl-map-arrow {
         file: r.f || sc?.file || '',
         kind,
         flowId: flow ? flowId : '',
+        txDatasets,
       };
     };
 
@@ -2768,7 +2980,17 @@ html.zl-side-collapsed .zl-map-arrow {
       const start = (page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
-      body.innerHTML = slice.map((r) => `
+      body.innerHTML = slice.map((r, i) => {
+        const mapTip = r.flowId ? 'Trace flow in map' : 'Open in map';
+        const hasDs = r.txDatasets.length > 0;
+        const flaskTip = hasDs
+          ? `Generate test data from layout (${r.txDatasets.length} ${r.txDatasets.length === 1 ? 'dataset' : 'datasets'})`
+          : 'No dataset layout for this transaction';
+        const vsUrl = editorHref(r.file);
+        const vsBtn = vsUrl
+          ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-tx-vs="${i}" title="${hk('Open ' + r.file + ' in VS Code')}" aria-label="${hk('Open ' + r.file + ' in VS Code')}">${ICONS.code}</a>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable">${ICONS.code}</button>`;
+        return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.flowId)}" data-file="${hk(r.file)}" title="${hk(r.code)} (${hk(r.prog || r.file)}) — Click to ${r.flowId ? 'trace flow' : 'open in map'}">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.code)}">${h(r.code)}</span></div>
           <div class="zl-col-4">
@@ -2779,12 +3001,40 @@ html.zl-side-collapsed .zl-map-arrow {
             ${r.tags.map((t) => `<span class="zl-badge ${t === 'DB2' || t === 'BMS' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('') || '<span class="zl-cell-muted">—</span>'}
           </div>
           <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.programs} ${r.programs === 1 ? 'program' : 'programs'}</div>
-          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">${r.flowId ? 'Trace flow →' : 'Open in map →'}</button></div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              <button type="button" class="zl-icon-btn" data-tx-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
+              <button type="button" class="zl-icon-btn" ${hasDs ? '' : 'disabled'} data-tx-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
+              ${vsBtn}
+            </div>
+          </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       bindRowActivation(body, '.zl-row', (el) => {
         if (el.dataset.flow) playInMap(el.dataset.flow);
         else openInMap('f:' + el.dataset.file);
+      });
+      body.querySelectorAll('[data-tx-map]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.txMap];
+          if (!r) return;
+          if (r.flowId) playInMap(r.flowId);
+          else openInMap('f:' + r.file);
+        });
+      });
+      body.querySelectorAll('[data-tx-data]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.txData];
+          if (r && r.txDatasets.length) renderTxTestData(r);
+        });
+      });
+      body.querySelectorAll('[data-tx-vs]').forEach((lnk) => {
+        lnk.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+        });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} transactions` : '0 transactions';
       pageEl.textContent = `Page ${page} of ${pages}`;
@@ -2813,6 +3063,158 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
     nextBtn.addEventListener('click', () => { page++; draw(); });
     draw();
+
+    function renderTxTestData(tx) {
+      const dsList = tx.txDatasets || [];
+      let dsIdx = 0, layIdx = 0, recIdx = 0, viewIdx = 0;
+      let rows = 10, seed = '', fmt = 'csv', busy = false, out = null;
+      const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
+
+      function paint() {
+        const d = dsList[dsIdx] || dsList[0];
+        const layouts = d?.layouts || [];
+        const l = layouts[layIdx] || layouts[0];
+        const records = l?.records || [];
+        const rec = records[recIdx] || records[0];
+        const views = rec?.views || [];
+        const v = views[viewIdx] || views[0];
+
+        main.innerHTML = `
+          <div class="zl-page">
+            <div class="zl-detail-actions">
+              <button type="button" class="zl-back-btn" id="zl-txd-back">← Back to Transaction</button>
+              <div class="zl-detail-actions-right">
+                <button type="button" class="zl-back-btn" id="zl-txd-map">${tx.flowId ? 'Trace flow →' : 'Open in map →'}</button>
+              </div>
+            </div>
+            <header class="zl-page-hdr">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h1>Generate Test Data — ${h(tx.code)}</h1>
+                  <span class="zl-badge blue">${h(tx.prog)}</span>
+                </div>
+                <p>${h(tx.desc)} · ${dsList.length} ${dsList.length === 1 ? 'dataset' : 'datasets'} with COBOL record layouts</p>
+              </div>
+            </header>
+
+            ${dsList.length > 1 ? `
+              <div class="zl-filter-bar" id="zl-txd-ds-pills" style="padding-bottom:6px;">
+                ${dsList.map((item, i) => `<button type="button" class="zl-filter-pill ${i === dsIdx ? 'active' : ''}" data-dsidx="${i}">${h(item.name)}</button>`).join('')}
+              </div>
+            ` : ''}
+
+            ${d && l && rec ? `
+              <section class="zl-detail-sec" style="margin-top:18px;">
+                <h2>Layout: ${h(d.name)} · ${h(rec.name)} (${rec.length || v?.length || 0} bytes)</h2>
+                ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layIdx ? 'active' : ''}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
+                ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${records.map((rc, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}">${h(rc.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
+                ${views.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
+
+                <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:12px 0 16px;padding:14px 16px;border-radius:8px;background:var(--frappe-mantle);border:1px solid var(--hair);">
+                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
+                    Rows
+                    <input id="zl-txd-rows" type="number" min="1" max="10000" value="${rows}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
+                    Seed
+                    <input id="zl-txd-seed" type="text" placeholder="auto" value="${hk(seed)}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
+                    Format
+                    <select id="zl-txd-fmt" style="padding:6px 10px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                      <option value="csv" ${fmt === 'csv' ? 'selected' : ''}>CSV (readable)</option>
+                      <option value="records-ascii" ${fmt === 'records-ascii' ? 'selected' : ''}>Fixed-width ASCII</option>
+                      <option value="records" ${fmt === 'records' ? 'selected' : ''}>EBCDIC binary (.bin)</option>
+                      <option value="hex" ${fmt === 'hex' ? 'selected' : ''}>Hex dump</option>
+                    </select>
+                  </label>
+                  <button type="button" class="zl-back-btn" id="zl-txd-gen" ${(!canGenerate || busy) ? 'disabled' : ''} style="border-color:var(--frappe-lavender);color:var(--frappe-lavender);">
+                    ${busy ? 'Generating…' : 'Generate test data'}
+                  </button>
+                  ${out && !out.error ? `<button type="button" class="zl-back-btn" id="zl-txd-dl">Download</button>` : ''}
+                </div>
+
+                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata ${h(d.name)} --rows ${rows}</code></p>` : ''}
+                ${out?.error ? `<p style="font-size:13px;color:var(--frappe-red);">${h(out.error)}</p>` : ''}
+                ${out && out.text != null ? `<pre class="zl-code-block">${h(out.text)}</pre>` : ''}
+                ${out && out.base64 ? `<p style="font-size:13px;color:var(--frappe-green);">Generated ${out.rows || rows} EBCDIC records (${out.bytes || '?'} bytes). Click <strong>Download</strong> to save <code>.bin</code>.</p>` : ''}
+              </section>
+            ` : ''}
+          </div>
+        `;
+
+        document.getElementById('zl-txd-back')?.addEventListener('click', () => renderTransactions());
+        document.getElementById('zl-txd-map')?.addEventListener('click', () => {
+          if (tx.flowId) playInMap(tx.flowId);
+          else openInMap('f:' + tx.file);
+        });
+        main.querySelectorAll('#zl-txd-ds-pills .zl-filter-pill').forEach((b) => {
+          b.addEventListener('click', () => { dsIdx = +b.dataset.dsidx; layIdx = 0; recIdx = 0; viewIdx = 0; out = null; paint(); });
+        });
+        main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; out = null; paint(); }));
+        main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; out = null; paint(); }));
+        main.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { viewIdx = +b.dataset.vidx; out = null; paint(); }));
+
+        const syncInputs = () => {
+          const rEl = document.getElementById('zl-txd-rows');
+          const sEl = document.getElementById('zl-txd-seed');
+          const fEl = document.getElementById('zl-txd-fmt');
+          if (rEl) rows = Math.max(1, Math.min(10000, parseInt(rEl.value, 10) || 10));
+          if (sEl) seed = sEl.value.trim();
+          if (fEl) fmt = fEl.value;
+        };
+
+        document.getElementById('zl-txd-gen')?.addEventListener('click', async () => {
+          syncInputs();
+          const ascii = fmt === 'records-ascii';
+          const body = {
+            dataset: d.name,
+            program: l.program,
+            fd: l.fd,
+            record: rec.name,
+            view: v?.redefines ? v.name : null,
+            rows,
+            seed: seed === '' ? null : parseInt(seed, 10),
+            format: ascii ? 'records' : fmt,
+            charset: ascii ? 'ascii' : 'ebcdic',
+          };
+          busy = true; out = null; paint();
+          try {
+            const res = await fetch('/api/mockdata', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
+              body: JSON.stringify(body),
+            }).then((x) => x.json());
+            out = res && (res.text != null || res.base64) ? res : { error: (res && res.error) || 'Generating failed.' };
+          } catch {
+            out = { error: 'Could not reach the map server.' };
+          }
+          busy = false;
+          paint();
+        });
+
+        document.getElementById('zl-txd-dl')?.addEventListener('click', () => {
+          if (!out) return;
+          const base = `${d.name}.${rec.name || 'records'}`;
+          let blob, name;
+          if (out.base64) {
+            const raw = atob(out.base64), bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+            blob = new Blob([bytes], { type: 'application/octet-stream' }); name = base + '.bin';
+          } else {
+            blob = new Blob([out.text], { type: fmt === 'csv' ? 'text/csv' : 'text/plain' });
+            name = base + (fmt === 'csv' ? '.csv' : '.txt');
+          }
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = name;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        });
+      }
+
+      paint();
+    }
+
   }
 
   // ---------- View: Screens ----------
@@ -2901,8 +3303,15 @@ html.zl-side-collapsed .zl-map-arrow {
       const slice = list.slice(start, start + PAGE_SIZE);
 
       empty.hidden = total > 0;
-      body.innerHTML = slice.map((r, i) => `
-        <div class="zl-row" tabindex="0" role="button" data-sidx="${i}" title="${hk(r.name)} (${hk(r.prog || r.file)}) — Click to ${r.journey ? 'follow journey' : r.hasBehind ? 'inspect flow' : 'open in map'}">
+      body.innerHTML = slice.map((r, i) => {
+        const mapTip = r.journey ? 'Follow journey in map' : r.hasBehind ? 'Inspect flow in map' : 'Open in map';
+        const scrTip = r.raw?.bms_maps?.length ? 'Preview BMS screen' : 'View screen details';
+        const vsUrl = editorHref(r.file);
+        const vsBtn = vsUrl
+          ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-scr-vs="${i}" title="${hk('Open ' + r.file + ' in VS Code')}" aria-label="${hk('Open ' + r.file + ' in VS Code')}">${ICONS.code}</a>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable">${ICONS.code}</button>`;
+        return `
+        <div class="zl-row" tabindex="0" role="button" data-sidx="${i}" title="${hk(r.name)} (${hk(r.prog || r.file)}) — Click to preview screen">
           <div class="zl-col-3">
             <div class="zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
             ${r.tags.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${r.tags.map((t) => `<span class="zl-badge ${t === 'BMS' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('')}</div>` : ''}
@@ -2910,15 +3319,46 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc ${r.tags.includes('BMS') ? 'blue' : ''}" title="${hk(r.entry)}">${h(r.entry)}</span></div>
           <div class="zl-col-2 zl-mono zl-cell-muted zl-trunc" title="${hk(r.file)}">${h(r.prog)}</div>
           <div class="zl-col-3 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
-          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">${r.journey ? 'Follow journey →' : r.hasBehind ? 'Inspect flow →' : 'Open in map →'}</button></div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              <button type="button" class="zl-icon-btn" data-scr-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
+              <button type="button" class="zl-icon-btn" data-scr-view="${i}" title="${hk(scrTip)}" aria-label="${hk(scrTip)}">${ICONS.screens}</button>
+              ${vsBtn}
+            </div>
+          </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       bindRowActivation(body, '.zl-row', (el) => {
         const it = slice[+el.dataset.sidx];
         if (!it) return;
-        if (it.journey) playInMap(it.journey);
+        if (it.raw?.bms_maps?.length) renderScreenDetail(it);
+        else if (it.journey) playInMap(it.journey);
         else if (it.hasBehind) showScreenBehind(it.raw);
         else openInMap('f:' + it.file);
+      });
+      body.querySelectorAll('[data-scr-map]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const it = slice[+btn.dataset.scrMap];
+          if (!it) return;
+          if (it.journey) playInMap(it.journey);
+          else if (it.hasBehind) showScreenBehind(it.raw);
+          else openInMap('f:' + it.file);
+        });
+      });
+      body.querySelectorAll('[data-scr-view]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const it = slice[+btn.dataset.scrView];
+          if (!it) return;
+          renderScreenDetail(it);
+        });
+      });
+      body.querySelectorAll('[data-scr-vs]').forEach((lnk) => {
+        lnk.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+        });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} screens` : '0 screens';
       pageEl.textContent = `Page ${page} of ${pages}`;
@@ -2948,6 +3388,186 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
     nextBtn.addEventListener('click', () => { page++; draw(); });
     draw();
+
+    function renderScreenDetail(it) {
+      const s = it.raw;
+      const maps = s.bms_maps || [];
+      let mapIdx = 0;
+
+      const BMS_COLORS = {
+        BLUE: '#60a5fa',
+        RED: '#f87171',
+        PINK: '#f472b6',
+        GREEN: '#4ade80',
+        TURQUOISE: '#2dd4bf',
+        YELLOW: '#facc15',
+        NEUTRAL: '#e2e8f0',
+      };
+
+      function fieldText(f) {
+        if (f.i !== undefined && f.i !== null) return String(f.i);
+        if (f.k === 'input') {
+          const isDrk = (f.a || []).includes('DRK');
+          const len = Math.max(1, f.l || 1);
+          return isDrk ? '*'.repeat(Math.min(len, 8)) : '';
+        }
+        if (f.k === 'output') {
+          const name = f.n || 'OUT';
+          const len = Math.max(1, f.l || name.length);
+          return name.length <= len ? name : name.slice(0, len);
+        }
+        return '';
+      }
+
+      function paint() {
+        const m = maps[mapIdx] || maps[0];
+        const rows = m ? (m.rows || 24) : 24;
+        const cols = m ? (m.cols || 80) : 80;
+        const ol = (m && m.ol) || 1;
+        const oc = (m && m.oc) || 1;
+
+        const cellsHtml = m ? (m.fields || []).map((f, idx) => {
+          const attrs = f.a || [];
+          const isBrt = attrs.includes('BRT');
+          const isDrk = attrs.includes('DRK');
+          const isIc = attrs.includes('IC');
+          const txt = fieldText(f);
+          const len = Math.max(1, f.l || txt.length || 1);
+          const r = Math.max(1, (f.r || 1) + ol - 1);
+          const c = Math.max(1, (f.c || 1) + oc - 1);
+          const clr = BMS_COLORS[(f.clr || '').toUpperCase()] || '';
+          const cls = [
+            'zl-bms-cell',
+            'k-' + f.k,
+            f.n ? 'is-named' : '',
+            isBrt ? 'is-brt' : '',
+            isDrk ? 'is-drk' : '',
+            isIc ? 'has-ic' : '',
+          ].filter(Boolean).join(' ');
+          const style = [
+            `left:${c - 1}ch`,
+            `top:${((r - 1) * 1.38).toFixed(2)}em`,
+            `width:${len}ch`,
+            clr && f.k !== 'input' ? `color:${clr}` : '',
+          ].filter(Boolean).join(';');
+          const tip = `${f.n ? f.n + ' · ' : ''}${f.k} · (${r},${c}) len=${len}${attrs.length ? ' · ' + attrs.join(',') : ''}${f.clr ? ' · ' + f.clr : ''}`;
+          return `<span class="${cls}" data-fidx="${idx}" style="${style}" title="${hk(tip)}">${h(txt)}</span>`;
+        }).join('') : '';
+
+        const behind = (s.behind || []).filter((b) => b.kind !== 'screen');
+        const nextList = s.next || [];
+
+        main.innerHTML = `
+          <div class="zl-page">
+            <div class="zl-detail-actions">
+              <button type="button" class="zl-back-btn" id="zl-scr-back">← Back to Screens</button>
+              <div class="zl-detail-actions-right">
+                ${it.journey ? `<button type="button" class="zl-back-btn" id="zl-scr-journey">Follow journey →</button>` : ''}
+                ${it.hasBehind ? `<button type="button" class="zl-back-btn" id="zl-scr-behind">Inspect flow →</button>` : ''}
+                <button type="button" class="zl-back-btn" id="zl-scr-map">Open in map →</button>
+              </div>
+            </div>
+            <header class="zl-page-hdr">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h1>${h(it.name)}</h1>
+                  <span class="zl-badge blue">${h(it.entry)}</span>
+                  <span class="zl-badge muted">${h(it.prog)}</span>
+                </div>
+                <p>${h(it.desc)}${m ? ` · BMS source: <span class="zl-mono">${h(m.file)}</span>` : ''}</p>
+              </div>
+            </header>
+
+            ${maps.length > 1 ? `
+              <div class="zl-filter-bar" id="zl-bms-map-pills" style="padding-bottom:6px;">
+                ${maps.map((mp, i) => `<button type="button" class="zl-filter-pill ${i === mapIdx ? 'active' : ''}" data-midx="${i}">${h(mp.mapset)}.${h(mp.map)} (${mp.rows}×${mp.cols})</button>`).join('')}
+              </div>
+            ` : ''}
+
+            ${m ? `
+              <section class="zl-detail-sec" style="margin-top:18px;">
+                <h2>3270 BMS Screen Preview — ${h(m.mapset)}.${h(m.map)} (${rows}×${cols})</h2>
+                <div class="zl-bms-bezel">
+                  <div class="zl-bms-topbar">
+                    <span>3270 TERMINAL · ${h(m.mapset)} / ${h(m.map)}</span>
+                    <span>${(m.fields || []).length} fields (${(m.fields || []).filter((f) => f.k === 'input').length} input, ${(m.fields || []).filter((f) => f.k === 'output').length} output)</span>
+                  </div>
+                  <div class="zl-bms-viewport">
+                    <div class="zl-bms-grid" style="width:${cols}ch;height:${(rows * 1.38).toFixed(2)}em;">${cellsHtml}</div>
+                  </div>
+                  <div class="zl-bms-statusbar">
+                    <span id="zl-bms-hover">Hover a named field to inspect its COBOL name, position, and attributes.</span>
+                    <div class="zl-bms-legend">
+                      <span class="zl-bms-swatch"><i style="background:rgba(96,165,250,0.45);border-bottom:1px solid #60a5fa"></i>Input</span>
+                      <span class="zl-bms-swatch"><i style="background:rgba(203,213,225,0.25);border-bottom:1px dashed #94a3b8"></i>Output</span>
+                      <span class="zl-bms-swatch"><i style="background:#4ade80"></i>Constant</span>
+                    </div>
+                  </div>
+                </div>
+                <p style="font-size:12px;color:var(--frappe-subtext0);margin-top:8px;">Static layout rendered from BMS source (<code>DFHMSD</code>/<code>DFHMDI</code>/<code>DFHMDF</code>). Dynamic COBOL values and runtime attribute overrides require running the program.</p>
+              </section>
+            ` : ''}
+
+            ${behind.length ? `
+              <section class="zl-detail-sec">
+                <h2>Behind this screen (${behind.length})</h2>
+                <div class="zl-table-body">
+                  ${behind.map((b) => `
+                    <div class="zl-row" style="cursor:default;">
+                      <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(b.id.replace(/^[fn]:/, ''))}</div>
+                      <div class="zl-col-2"><span class="zl-badge muted">${h(b.kind)}</span></div>
+                      <div class="zl-col-6 zl-cell-muted">${h(b.note || '')}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              </section>
+            ` : ''}
+
+            ${nextList.length ? `
+              <section class="zl-detail-sec">
+                <h2>Next screens (${nextList.length})</h2>
+                <div class="zl-table-body">
+                  ${nextList.map((nx) => `
+                    <div class="zl-row" style="cursor:default;">
+                      <div class="zl-col-4 zl-cell-title">${h(nx.name)}</div>
+                      <div class="zl-col-2"><span class="zl-badge blue">${h(nx.how)}</span></div>
+                      <div class="zl-col-6 zl-mono zl-cell-muted zl-trunc">${h(nx.file)}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              </section>
+            ` : ''}
+          </div>
+        `;
+
+        document.getElementById('zl-scr-back')?.addEventListener('click', () => renderScreens());
+        document.getElementById('zl-scr-journey')?.addEventListener('click', () => playInMap(it.journey));
+        document.getElementById('zl-scr-behind')?.addEventListener('click', () => showScreenBehind(s));
+        document.getElementById('zl-scr-map')?.addEventListener('click', () => openInMap('f:' + it.file));
+
+        main.querySelectorAll('#zl-bms-map-pills .zl-filter-pill').forEach((b) => {
+          b.addEventListener('click', () => {
+            mapIdx = +b.dataset.midx;
+            paint();
+          });
+        });
+
+        const hoverEl = document.getElementById('zl-bms-hover');
+        if (hoverEl && m) {
+          main.querySelectorAll('.zl-bms-cell.is-named').forEach((cell) => {
+            cell.addEventListener('mouseenter', () => {
+              const f = (m.fields || [])[+cell.dataset.fidx];
+              if (!f) return;
+              const attrs = (f.a || []).length ? ` · ATTRB=(${f.a.join(',')})` : '';
+              const clr = f.clr ? ` · COLOR=${f.clr}` : '';
+              hoverEl.textContent = `${f.n} (${f.k}) · row ${f.r}, col ${f.c}, len ${f.l || 1}${attrs}${clr}`;
+            });
+          });
+        }
+      }
+
+      paint();
+    }
   }
 
   // ---------- View: Batch ----------
@@ -3096,6 +3716,7 @@ html.zl-side-collapsed .zl-map-arrow {
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
     nextBtn.addEventListener('click', () => { page++; draw(); });
     draw();
+
   }
 
   // ---------- View: Metrics ----------
