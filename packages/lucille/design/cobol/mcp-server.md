@@ -73,7 +73,7 @@ instead, and can pass `"--root", "${workspaceFolder}"`.
 |---|---|---|
 | `--root DIR` | `.` | The directory the server answers about. Paths outside it, and outside its copybook directories, are refused; see [What the server can read](#what-the-server-can-read). |
 | `--cache-size N` | 32 | Parsed programs kept in memory. A program is parsed again when it, a copybook it expanded, or a copybook directory changes on disk (so a member added after a "COPY not expanded" caveat is picked up). |
-| `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core` and `edit` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
+| `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core`, `edit` and `cli` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`, and the `map` group when it holds a built `floorplan/graph.json`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`, `map`: `floorplan_map`, `cli`: `run_command`, which runs any other `lu` command) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
 | `--max-answer-bytes N` | 24000 | Size budget of one tool result; `0` turns it off. See [Reading an answer](#reading-an-answer). |
 | `--workers N` | CPUs, at most 8 | Processes that parse the root for the cross-program answers; `1` parses in the server itself. |
 | `--cache-dir DIR` | the facts folder of the per-user state layout (`lu cache info` lists it) | Where what each program gave is kept between starts, one SQLite file per root, written a row per changed file. It is only ever read from a directory you chose, never from under the root. |
@@ -326,6 +326,38 @@ plugin's hooks give. `auto` offers them.
 | `check_changes(files?, since?, report_all?, limit?)` | "Did my edit break anything?" `lu cobol check edits`: the references an edit broke (an undeclared name, a COPY, CALL, `PGM=` or PROC with nothing to resolve to) in each changed program, copybook, JCL or PROC, and in every program or job that reads a changed copybook or runs a changed program. Inside git only findings new since HEAD (or since the merge base with `since`) are listed, unless `report_all`; with no `files`, what git reports changed. An empty `findings` list means nothing broke. |
 | `unused_code(path?, limit?)` | "What can I delete?" `lu cobol analyze unused`: copybooks no program COPYs and programs nothing CALLs, LINKs or XCTLs, under `path` (default the whole root). With `lucille.jcl`, the JCL folders under it are read so a program a job step runs is not listed (`jcl_entry_points`). The caveats say what no file here can show (a CICS transaction, a scheduler). |
 | `ask(question, max_lines?)` | "If `IN-COST` of `BATCH.ACCT.DAILY` changes, which report fields change?" `lu ask`: the command the question needs (value reach from an input dataset, change scope for a widening, offsets, dead code, a dataset's job lineage), run, with its output under `ran`. An empty `ran` means the question names no field, dataset or program declared here. |
+
+### Every other command (the `cli` group)
+
+`run_command(args?, timeout_seconds?)` runs `lu ARGS` in a child process
+rooted at the server's root (`python -P -m lucille`), so every command of
+the CLI is reachable from an MCP client without a tool definition each:
+`scan`, `entry-points`, `call-tree`, `metrics`, `docs`, `testdata`,
+`defs`, the `jcl`, `pl1` and `asm` reports, `cobol analyze` / `check` /
+`generate`, the `mock` commands (`screens`, `app`, `suites`, ...),
+`floorplan build`. `auto` offers it.
+
+- `args` are the words after `lu`, one list item each:
+  `["metrics", "--db", "lucille.db"]`. No `args`: the list of commands
+  offered, the typed tool to prefer for some (`prefer_tool`), and those
+  not offered. `[..., "--help"]` gives one command's arguments.
+- The answer is `command`, `exit_code` (a non-zero code is a result, not a
+  tool error: lint and check commands exit 1 on findings), the output as
+  `json` when the command printed JSON and `stdout` otherwise, and the end
+  of `stderr`. It is cut to `--max-answer-bytes` like every answer.
+- Refused: an argument that names a path outside the root (absolute, `~`
+  or climbing out with `..`), and the commands that run until stopped
+  (`mcp`, `floorplan serve`, `mock dashboard`, `mock debug`,
+  `mock runner`). `timeout_seconds` defaults to 600, at most 3600.
+- It is the one tool not marked read-only: commands write files (a scan
+  database, generated suites, docs) and two delete them (`cache clear`,
+  `mock clean`), so a client may ask before each call.
+- The child reads the root's own `lucille.toml`, not the server's
+  `--config` / `--no-config`.
+
+`tests/workspace/agent/test_run_command.py` fails when a command in
+`tests/cli/golden_commands.tsv` is neither offered nor listed as not
+offered, so a new CLI command is never left off by accident.
 
 ## Reading an answer
 

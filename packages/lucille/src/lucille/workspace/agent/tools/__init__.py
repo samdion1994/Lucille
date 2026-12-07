@@ -24,6 +24,8 @@ tools and the helpers only they use, :mod:`.common` what several share:
   build`` wrote)
 * :mod:`.maintenance` -- ``check_changes``, ``unused_code``, ``ask`` (each
   runs the CLI subcommand in a child process)
+* :mod:`.commands` -- ``run_command`` (any ``lu`` command, in a child
+  process)
 * the JCL tools (``lucille.jcl``): :mod:`.jcl_index` (the ``jcl`` index,
   locations, which steps run a program), :mod:`.jcl_common`,
   :mod:`.jcl_job`, :mod:`.jcl_programs` (``jobs_running``),
@@ -39,6 +41,7 @@ from typing import Any
 from .analysis import AnalysisTools
 from .brief import BriefTools
 from .callers import CallersTools
+from .commands import CommandTools
 from .data import DataTools
 from .floorplan_map import MapTools
 from .impact import ImpactTools, ReachTools
@@ -58,6 +61,7 @@ class CobolTools(
     OverviewTools,
     AnalysisTools,
     DataTools,
+    CommandTools,
     MaintenanceTools,
     MapTools,
 ):

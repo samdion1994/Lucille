@@ -566,6 +566,23 @@
       },
       "read_only": true
     },
+    "run_command": {
+      "input_schema": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_seconds": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false
+    },
     "slice": {
       "input_schema": {
         "properties": {
@@ -671,6 +688,7 @@
   },
   "versions": {
     "1": "1065bde4fa02c6e0",
-    "2": "ef1ff9a582ed66af"
+    "2": "ef1ff9a582ed66af",
+    "3": "a9e78bd969b1119a"
   }
 }
