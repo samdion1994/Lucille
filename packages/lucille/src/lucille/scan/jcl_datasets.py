@@ -84,7 +84,9 @@ def idcams_named_rows(
     ``REPRO INDATASET(X)`` / ``OUTDATASET(X)``. The detail carries the
     ``command`` (``IDCAMS DELETE``) and the ``use`` (``define``, ``delete``,
     ``read``, ``write``); a ``DEFINE AIX`` or ``DEFINE PATH`` (a row of its
-    own) also ``relate``, what it stands over (``RELATE`` / ``PATHENTRY``).
+    own) also ``relate``, what it stands over (``RELATE`` / ``PATHENTRY``),
+    and a ``DEFINE AIX`` its ``keys`` ``[length, offset]`` and whether they
+    are ``unique``.
     A name with a symbol left in is skipped. A type
     of its own: the DD rows keep meaning a DD."""
     if (getattr(step, "program", None) or "").strip().upper() != "IDCAMS":
@@ -92,6 +94,10 @@ def idcams_named_rows(
     over = {
         (name.strip().upper(), f"IDCAMS DEFINE {kind}"): target.strip().upper()
         for kind, name, target in jcl_api.idcams_relations(step)
+    }
+    keys = {
+        name.strip().upper(): (length, offset, unique)
+        for name, length, offset, unique in jcl_api.idcams_aix_keys(step)
     }
     uses = [*jcl_api.idcams_command_uses(step)]
     # A path is no dataset of its own (lineage leaves it out), but what it
@@ -115,6 +121,10 @@ def idcams_named_rows(
         relate = over.get((name, command))
         if relate and "&" not in relate:
             detail["relate"] = relate
+        if command == "IDCAMS DEFINE AIX" and name in keys:
+            length, offset, unique = keys[name]
+            detail["keys"] = [length, offset]
+            detail["unique"] = unique
         rows.append(
             Connection(
                 source,

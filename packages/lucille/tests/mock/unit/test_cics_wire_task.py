@@ -502,3 +502,22 @@ def test_file_writes_preserve_binary_records_and_report_duplicate_keys(bank: Wir
     assert bank.command("READ", **options) == 0
     assert bank.get("INTO", 36) == replacement
     assert bank.journal.problems == []
+
+
+def test_an_abend_would_back_out_a_delete_that_said_dupkey(tmp_path: Path):
+    # A DELETE by a non-unique alternate key that answers DUPKEY did delete.
+    from lucille.mock.dsl.screen_script import parse_screens
+    from lucille.mock.engine.screen_chain import build_session
+    from tests.mock.unit.test_screen_testdata import SCENARIO, _path_folder
+
+    base = _path_folder(tmp_path)
+    (base / "data" / "APP.ACCT.PS").write_bytes(
+        b"000001A..........000002C..........000003C.........."
+    )
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    wire = Wire(session)
+    wire.put("RIDFLD", b"C")
+    assert wire.command("DELETE", FILE="ACCTAIX", HANDLED="1") == 15
+    wire.command("ABEND", ABCODE="ABCD")
+    assert "ABEND after a file or queue was changed" in wire.journal.problems[0]

@@ -1058,7 +1058,18 @@ findings.
   or unique AIX key), exposed to the broker via `VsamBrokerHandler`.
   The browse position is logical (`_CursorPos`: key, value, inclusive), not a
   row number, so a record written or deleted during a browse does not shift
-  what READ NEXT returns. `stage_records` loads in primary-key order; under a
+  what READ NEXT returns. There is one position per (file, `browse`):
+  `read_key`, `start`, `start_at_end`, `read_next` and `read_previous` take
+  `browse=`, and `CicsSession._run_vsam_for_cics` passes the CICS file, so a
+  base cluster and a path over it (one store file) browse apart, and ENDBR
+  ends only that CICS file's browse (`_browsing` holds CICS files).
+  `delete(file, key, key_name=)` finds the record by that key (`_pk_by_key`):
+  a DELETE through a path deletes the record its alternate key names; by a
+  non-unique key the first, with status `02` (CICS DUPKEY) when another of
+  that key follows (CodeRabbit on PR 120). With no key, `delete(..., browse=)`
+takes the record last read through that CICS file (`_last_pk` is per (file,
+browse) as well); a delete clears that record from every browse's `_last_pk`,
+so a new record reusing its key is never taken by a keyless DELETE. `stage_records` loads in primary-key order; under a
   non-unique alternate key, records written later come after the staged ones
   with the same key value.
 
@@ -1116,7 +1127,10 @@ is not LOW-VALUES, RECEIVE MAP fills the `...I` fields and their `...L`
 halfwords (`_map_area`). Emulated: SEND MAP / TEXT, RECEIVE MAP, RETURN, XCTL,
 ABEND, SYNCPOINT, ASSIGN, ASKTIME, FORMATTIME, PUT / GET / DELETE
 CONTAINER, the file commands (through the session's `VsamStore`; READNEXT /
-READPREV also return the record's key in RIDFLD, `VsamStore.key_of`), WRITEQ /
+READPREV also return the record's key in RIDFLD, `CicsSession.record_key`:
+the alternate key for a file in `file_key_names`, a path from a TESTDATA
+folder, whose file commands get that `KEY_NAME` in `_file_op`; else
+`VsamStore.key_of`), WRITEQ /
 READQ / DELETEQ TS and TD, INQUIRE PROGRAM; HANDLE, IGNORE, PUSH and POP are
 accepted and change nothing. `CicsJournal` keeps every command with its RESP
 and the problems: a command not emulated (answered INVREQ; LINK is one, since
@@ -1127,7 +1141,8 @@ with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
 effect (PUSH HANDLE sets the handler aside, POP HANDLE brings it back), a
 SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE / WRITEQ /
 DELETEQ or READQ TD that no SYNCPOINT or RETURN has committed (`CicsJournal.uncommitted`;
-the store keeps the change; containers do not count), an ABEND with such
+the store keeps the change; containers do not count; a file WRITE /
+REWRITE / DELETE answering DUPKEY did its work and counts: `_completed`), an ABEND with such
 an uncommitted change (CICS would back it out), a task started with a
 COMMAREA the program never asks for (it declares no DFHCOMMAREA; checked
 before each command and by `CicsTask.ended()` when the program ends), and an

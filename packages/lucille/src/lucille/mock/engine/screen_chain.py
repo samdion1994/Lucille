@@ -170,7 +170,7 @@ def _stage_testdata(
     """Give the session the files the TESTDATA folder answers: (a line per
     file served, what is wrong with the folder)."""
     from lucille.mock.engine.screen_testdata import served_files
-    from lucille.mock.runtime.vsam_store import VsamFileSpec, VsamKeySpec, VsamStore
+    from lucille.mock.runtime.vsam_store import VsamStore
 
     assert script.testdata is not None
     raw, line = script.testdata
@@ -185,21 +185,78 @@ def _stage_testdata(
     notes: list[str] = []
     if served and session.vsam_store is None:
         session.vsam_store = VsamStore()
+    store = session.vsam_store
+    names = _store_names(served, session)
+    staged: dict[tuple[str, str], int | str] = {}
     for item in served:
-        store = session.vsam_store
-        assert store is not None
-        target = session.file_to_dsname[item.cics_file]
-        key = VsamKeySpec("PRIMARY", item.key_offset, item.key_length)
-        try:
-            records = _records(item.path.read_bytes(), item.record_length, "FIXED")
-            store.define_file(VsamFileSpec(target, item.record_length, key))
-            # Raises on two records with one key: a folder edited by hand.
-            store.stage_records(target, records)
-        except (OSError, ValueError) as exc:
-            problems.append(f"line {line}: TESTDATA {raw!r}: {item.cics_file}: {exc}")
+        # A path's records are its base cluster's: the base is staged once,
+        # with every alternate key the paths over it read it by.
+        base_id = _base_id(item)
+        target = names[base_id]
+        if base_id not in staged:
+            staged[base_id] = _stage_base(store, target, item, served)
+        count = staged[base_id]
+        if isinstance(count, str):
+            problems.append(f"line {line}: TESTDATA {raw!r}: {item.cics_file}: {count}")
             continue
-        notes.append(item.note(len(records)))
+        session.file_to_dsname[item.cics_file] = target
+        session.data_sources[target] = item.file
+        if item.alternate is not None:
+            session.file_key_names[item.cics_file] = item.alternate[0].upper()
+        notes.append(item.note(count))
     return notes, problems
+
+
+def _base_id(item: Any) -> tuple[str, str]:
+    """The base cluster `item` reads: its manifest file name and its base
+    dataset. A cluster and the paths over it share records; two clusters
+    loaded from one flat file, or two datasets on one host file through a
+    link, are kept apart."""
+    return item.file, item.dataset.upper()
+
+
+def _store_names(
+    served: Sequence[Any], session: CicsSession
+) -> dict[tuple[str, str], str]:
+    """Base cluster (`_base_id`) -> the store file its records are kept
+    under: the CSD DSNAME of a CICS file that reads it by its own key (where
+    the session looks it up), else, for a file only paths read, its
+    dataset."""
+    names: dict[tuple[str, str], str] = {}
+    for item in served:
+        if item.alternate is None:
+            names.setdefault(_base_id(item), session.file_to_dsname[item.cics_file])
+    for item in served:
+        names.setdefault(_base_id(item), item.dataset)
+    return names
+
+
+def _stage_base(store: Any, target: str, item: Any, served: Sequence[Any]) -> int | str:
+    """Define and load `target`, the store file behind `item`'s base file,
+    with the alternate key of every path over it: the number of records,
+    or what went wrong."""
+    from lucille.mock.runtime.vsam_store import VsamFileSpec, VsamKeySpec
+
+    alternates = {
+        other.alternate[0].upper(): VsamKeySpec(
+            other.alternate[0].upper(),
+            other.alternate[1],
+            other.alternate[2],
+            duplicates=not other.alternate[3],
+        )
+        for other in served
+        if _base_id(other) == _base_id(item) and other.alternate is not None
+    }
+    key = VsamKeySpec("PRIMARY", item.key_offset, item.key_length)
+    spec = VsamFileSpec(target, item.record_length, key, tuple(alternates.values()))
+    try:
+        records = _records(item.path.read_bytes(), item.record_length, "FIXED")
+        store.define_file(spec)
+        # Raises on two records with one key: a folder edited by hand.
+        store.stage_records(target, records)
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    return len(records)
 
 
 def build_session(
@@ -401,14 +458,15 @@ class ProgramBuilder:
 
     def _own_source(self, program: str) -> Path | None:
         """`source_of(program)` when the file really is under a PROGRAMS
-        folder: a link that leads outside is not copied in (it stays a
-        refused CALL)."""
+        folder, as the resolved path the copy then reads (so a link swapped
+        afterwards is not followed); a link that leads outside is not copied
+        in (it stays a refused CALL)."""
         source = self.source_of(program)
         if source is None:
             return None
         real = source.resolve()
         roots = [Path(folder).resolve() for folder in self.source_dirs]
-        return source if any(real.is_relative_to(root) for root in roots) else None
+        return real if any(real.is_relative_to(root) for root in roots) else None
 
     def _link_calls(
         self, names: Sequence[str], linked: dict[str, str], folder: Path

@@ -167,6 +167,7 @@ EXPECTED = {
     "extract_invoked_programs",
     "LaunchedProgram",
     "launched_programs",
+    "idcams_aix_keys",
     "idcams_command_uses",
     "idcams_relations",
     "dataset_key",

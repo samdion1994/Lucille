@@ -2977,13 +2977,27 @@ helper) are written to `<work>/<program>/linked/` and passed to
 CardDemo's COACTUPC, CORPT00C and COTRN02C build this way (CSUTLDTC ->
 CEEDAYS). COACTVWC's two `0000-MAIN-EXIT. EXIT.` no longer refuse:
 `duplicated_paragraph_names` leaves out a name every body of which is only
-plain EXIT / CONTINUE (`_inert_body`).
+plain EXIT / CONTINUE (`_inert_body`). `_own_source` copies a callee only
+when its resolved path is under a PROGRAMS folder, and returns that resolved
+path, which `_link_calls` then reads (a link swapped after the check is not
+followed; CodeRabbit round 2 on PR 119).
 
 `TESTDATA "<folder>"` (2026-12-05): `prepare_session(script, base, *,
 mainframe_signs, data)` passes the run's `--signs` and a list that takes one
 line per CICS file the folder answered; `run_screens(..., data=)` puts them
 in `ScreensResult.data` (`"data"` in the JSON, `  data  ...` lines before
 `problems:` in the text report).
+
+`--save-data DIR` (2026-12-06): with no TESTDATA line it is a problem before
+anything is built; after `run_screens`, `_save_data` calls
+`screen_testdata.save_files(base / TESTDATA, DIR, session.vsam_store,
+session.data_sources)` and appends its `saved FILE: N records` lines to
+`result.data`, or its refusal to `result.problems` (the scenario then
+fails); an `OSError` while writing becomes such a problem too, so the
+scenario's report still comes out. When the scenario failed
+(`result.passed` false) nothing is written and a data line says so. CardDemo: eight scenarios, 73 turns, 115 checks, 17 of 17 online
+programs (`accounts.screens` and `tranadd.screens` added; `billpay.screens`
+now TESTDATA only, its `data/` folder removed).
 
 ## `lu mcp [--root DIR] [--cobol-tools SPEC] [--timeout S]` (2026-11-18)
 

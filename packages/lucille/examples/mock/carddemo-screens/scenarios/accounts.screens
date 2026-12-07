@@ -1,0 +1,88 @@
+*> Accounts: view one, update its customer's first name, save, view it again.
+*> COACTVWC and COACTUPC find the card cross reference by account through the
+*> alternate index path CXACAIX, which the TESTDATA folder answers from the
+*> cross-reference file by its account key (testdata.json lists the path).
+*> COACTUPC checks the account's dates by CALLing CSUTLDTC. The account and
+*> the name checked are those lu testdata generates (seed 1, 100 rows); the
+*> fields typed before the save are the ones CardDemo's checks refuse in
+*> generated data (status A, a city with digits, area code 128, a
+*> non-numeric EFT id).
+SCREENS "Accounts: view and update"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+TESTDATA "testdata"
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "sign on"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT MAP COMEN1A
+
+TURN "option 1 views an account"
+    TYPE "1" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COACTVWC
+    EXPECT MAP CACTVWA
+
+TURN "the account and its customer"
+    TYPE "00000103116" INTO ACCTSID
+    PRESS ENTER
+    EXPECT FIELD ACSFNAM TO BE "DANIEL"
+
+TURN "PF3 back to the menu"
+    PRESS PF3
+    EXPECT MAP COMEN1A
+
+TURN "option 2 updates an account"
+    TYPE "2" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COACTUPC
+    EXPECT MAP CACTUPA
+
+TURN "the account to update"
+    TYPE "00000103116" INTO ACCTSID
+    PRESS ENTER
+    EXPECT FIELD ACSFNAM TO BE "DANIEL"
+
+TURN "a new first name"
+    TYPE "DANNY" INTO ACSFNAM
+    TYPE "Y" INTO ACSTTUS
+    TYPE "JAMES" INTO ACSMNAM
+    TYPE "AUSTIN" INTO ACSCITY
+    TYPE "TX" INTO ACSSTTE
+    TYPE "78701" INTO ACSZIPC
+    TYPE "USA" INTO ACSCTRY
+    TYPE "512" INTO ACSPH1A
+    TYPE "555" INTO ACSPH1B
+    TYPE "0100" INTO ACSPH1C
+    TYPE "512" INTO ACSPH2A
+    TYPE "555" INTO ACSPH2B
+    TYPE "0101" INTO ACSPH2C
+    TYPE "0000000031" INTO ACSEFTC
+    PRESS ENTER
+    EXPECT SCREEN TO CONTAIN "Changes validated"
+
+TURN "PF5 saves"
+    PRESS PF5
+    EXPECT SCREEN TO CONTAIN "Changes committed"
+
+TURN "PF3 back to the menu"
+    PRESS PF3
+    EXPECT MAP COMEN1A
+
+TURN "option 1 again"
+    TYPE "1" INTO OPTION
+    PRESS ENTER
+    EXPECT MAP CACTVWA
+
+TURN "the saved first name is what the account shows now"
+    TYPE "00000103116" INTO ACCTSID
+    PRESS ENTER
+    EXPECT FIELD ACSFNAM TO BE "DANNY"

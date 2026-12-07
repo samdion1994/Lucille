@@ -181,7 +181,11 @@ from .program_profiles._launched import (
     launched_programs,
     step_launched_programs,
 )
-from .program_profiles.idcams import idcams_command_uses, idcams_relations
+from .program_profiles.idcams import (
+    idcams_aix_keys,
+    idcams_command_uses,
+    idcams_relations,
+)
 from .rc_analysis import (
     DEFAULT_RC_DOMAIN,
     FeasibilityReport,
@@ -367,6 +371,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "extract_invoked_programs",
     "LaunchedProgram",
     "launched_programs",
+    "idcams_aix_keys",
     "idcams_command_uses",
     "idcams_relations",
     "step_launched_programs",
