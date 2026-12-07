@@ -223,8 +223,8 @@ def jcl_lint(
     recovering parser *skipped* that validation did not report, the
     ``JCL-VALID-000`` errors basic validation finds when *validate* (a job;
     ``lu jcl lint`` does not validate a PROC member either), then the
-    rules' findings. A step that
-    fails is logged at debug and leaves its rows out."""
+    rules' findings, ``jcl-lint: disable`` comments applied to all. A step
+    that fails is logged at debug and leaves its rows out."""
     config = jcl_api.LintConfig()
     found: list[Any] = []
     if validate:
@@ -240,19 +240,20 @@ def jcl_lint(
     validated = {
         f.line_number for f in found if f.error_code == jcl_api.INVALID_JCL_CODE
     }
-    rows: list[LintRow] = [
-        [
-            jcl_api.PARSE_ERROR_CODE,
-            "error",
-            rel,
-            s.line or None,
-            None,
-            "",
-            f"Not parsed: {s.message}",
-        ]
+    rejected = [
+        jcl_api.ValidationError(
+            message=f"Not parsed: {s.message}",
+            error_type=jcl_api.ErrorType.SYNTAX_ERROR,
+            line_number=s.line or None,
+            severity=jcl_api.Severity.ERROR,
+            error_code=jcl_api.PARSE_ERROR_CODE,
+        )
         for s in skipped
         if s.line not in validated
     ]
+    if rejected:  # a `jcl-lint: disable` comment silences these too
+        rejected = jcl_api.parse_suppressions(text).filter(rejected)
+    rows: list[LintRow] = []
     rows.extend(
         [
             f.error_code or "",
@@ -263,7 +264,7 @@ def jcl_lint(
             "",
             f.message,
         ]
-        for f in found
+        for f in (*rejected, *found)
     )
     return rows
 

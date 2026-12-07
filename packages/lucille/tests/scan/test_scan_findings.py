@@ -163,6 +163,17 @@ def test_a_rejected_statement_is_stored_once() -> None:
     assert errors == ["JCL-VALID-000"]
 
 
+def test_a_disable_comment_silences_a_rejected_statement() -> None:
+    text = (
+        "//J JOB\n//S1 EXEC PGM=IEFBR14\n"
+        "//* jcl-lint: disable=JCL-PARSE-000\n//S2 EXEC\n"
+    )
+    job, skipped = findings.jcl_api.parse_jcl_recovering(text)
+    assert skipped
+    rows = findings.jcl_lint(job, text, "J.jcl", skipped)
+    assert not any(row[0] == "JCL-PARSE-000" for row in rows)
+
+
 def test_an_incremental_scan_keeps_the_same_lint(repo: Path, db: Path) -> None:
     before = _all(db, "SELECT * FROM lint_findings ORDER BY id")
     summary = scan_repository(repo, db, incremental=True)
@@ -378,6 +389,17 @@ def test_metrics_by_lint_on_an_older_database_asks_for_a_scan(
     assert metrics_main(["--db", str(db), "--by", "risk"]) == 0
     with closing(sqlite3.connect(db)) as con:
         assert metrics_cli._missing_rank(con, "risk") is None
+
+
+def test_metrics_after_a_failed_metrics_write_report_no_findings(
+    db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with closing(sqlite3.connect(db)) as con:
+        con.execute("DELETE FROM file_metrics")
+        con.commit()
+    assert metrics_main(["--db", str(db), "--format", "json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["unused"] is None and data["lint"] is None
 
 
 def test_metrics_read_a_database_without_the_findings(

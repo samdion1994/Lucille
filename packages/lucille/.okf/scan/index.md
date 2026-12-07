@@ -585,7 +585,7 @@ Schema 10, `lucille.scan.findings`, written with the metrics (same savepoint).
   disable` comments applied; a job also gets the `JCL-VALID-000` errors of
   basic validation, as `lu jcl lint` adds them, and a PROC member, which it
   does not validate, a `JCL-PARSE-000` error per statement the recovering
-  parser rejected; a PROC member without a PROC statement keeps its own
+  parser rejected, which a `jcl-lint: disable` comment silences too; a PROC member without a PROC statement keeps its own
   line numbers). `path` is the file the finding is in, relative to
   the checkout (a copybook's when the program brought it in; a path outside
   the checkout as given), `line` / `col` the place in it (`col` NULL for
@@ -619,7 +619,9 @@ With no name: what was scanned, the files not read whole, the files
 changed or deleted since the scan (`stale_files`: hashed only when the
 modification time moved), the risk levels, what nothing uses (`unused_code`
 counts per kind; the programs and copybooks by path), the lint findings per
-severity with the rules that have the most errors and warnings, and the
+severity with the rules that have the most errors and warnings (both
+left out when the tables are missing or a failed metrics write left them
+empty, `_has_findings`), and the
 programs ranked. With a
 name: the stored summary, size and token cost, complexity, dead code,
 reach, what to mock, tests and risk, `UNUSED` when nothing uses it, and its

@@ -152,9 +152,16 @@ def overview(con: sqlite3.Connection, by: str, top: int) -> dict[str, Any]:
 
 def _has_findings(con: sqlite3.Connection) -> bool:
     """Whether the database holds ``lint_findings`` and ``unused_code``
-    (schema 10 on)."""
+    (schema 10 on) as the scan stored them: a metrics write that failed
+    leaves them empty, and ``file_metrics`` empty beside stored files."""
     found = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
-    return set(findings.TABLES) <= found
+    if not set(findings.TABLES) <= found:
+        return False
+    (failed,) = con.execute(
+        "SELECT EXISTS (SELECT 1 FROM files)"
+        " AND NOT EXISTS (SELECT 1 FROM file_metrics)"
+    ).fetchone()
+    return not failed
 
 
 def _findings_overview(

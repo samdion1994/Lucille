@@ -125,6 +125,7 @@ from .lint import (
     LintConfig,
     LintRule,
     lint_job,
+    parse_suppressions,
 )
 from .lint import (
     register_rule as register_lint_rule,
@@ -388,6 +389,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "invalid_jcl_findings",
     "PARSE_ERROR_CODE",
     "INVALID_JCL_CODE",
+    "parse_suppressions",
     "lint_to_sarif",
     "register_lint_rule",
     # ── Profiling ─────────────────────────────────────────────────────────────

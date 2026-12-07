@@ -184,6 +184,7 @@ EXPECTED = {
     "invalid_jcl_findings",
     "PARSE_ERROR_CODE",
     "INVALID_JCL_CODE",
+    "parse_suppressions",
     "lint_to_sarif",
     "register_lint_rule",
     # Profiling
