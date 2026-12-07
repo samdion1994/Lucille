@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.defs.bms import BmsField, BmsMap, parse_bms
+from lucille.defs.mfs import MfsField, MfsPage, parse_mfs
 from lucille.workspace.floorplan.scan_data import ScanData
 
 _MAPSET = re.compile(r"MAPSET\s*\(\s*['\"]?([A-Z0-9@#$]{1,8})", re.IGNORECASE)
@@ -170,6 +171,105 @@ def _bms_layouts(
     return layouts
 
 
+def _mfs_field_dict(field: MfsField) -> dict[str, Any] | None:
+    """Serialize one positioned IMS MFS DFLD into its compact preview dict."""
+    if field.row is None or field.column is None:
+        return None
+    entry: dict[str, Any] = {"k": field.kind, "r": field.row, "c": field.column}
+    optional = (
+        ("n", field.name),
+        ("l", field.length),
+        ("i", field.initial),
+        ("a", field.attributes),
+        ("clr", field.color),
+    )
+    for key, val in optional:
+        if val is not None and val != "" and val != []:
+            entry[key] = val
+    return entry
+
+
+def _mfs_page_dict(fmt_name: str, page: MfsPage, rel_path: str) -> dict[str, Any]:
+    """Serialize one IMS MFS DPAGE for the 3270 UI preview."""
+    fields_out = [item for f in page.fields if (item := _mfs_field_dict(f)) is not None]
+    return {
+        "kind": "mfs",
+        "mapset": fmt_name,
+        "map": page.name,
+        "rows": page.rows,
+        "cols": page.columns,
+        "file": rel_path,
+        "fields": fields_out,
+    }
+
+
+def _mfs_paths(scan: ScanData, root: Path) -> list[str]:
+    """Relative paths of ``.mfs`` members from scan or filesystem fallback."""
+    from_scan = [
+        f.path for f in scan.files if f.kind == "mfs" or f.path.lower().endswith(".mfs")
+    ]
+    if from_scan or not root.is_dir():
+        return sorted(set(from_scan))
+    found: list[str] = []
+    for p in root.rglob("*"):
+        if not p.is_file() or p.suffix.lower() != ".mfs":
+            continue
+        rel = p.relative_to(root).as_posix()
+        if any(part in {".git", ".cache", "floorplan"} for part in p.parts):
+            continue
+        found.append(rel)
+    return sorted(found)
+
+
+def _mfs_layouts(
+    scan: ScanData, root: Path
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], dict[str, str]]:
+    """Parse all MFS files into ``(fmt_maps, msg_to_fmt, fmt_files)``."""
+    fmt_maps: dict[str, list[dict[str, Any]]] = {}
+    msg_to_fmt: dict[str, str] = {}
+    fmt_files: dict[str, str] = {}
+    for rel_path in _mfs_paths(scan, root):
+        try:
+            source = (root / rel_path).read_text("utf-8", errors="replace")
+        except OSError:
+            continue
+        defs = parse_mfs(source)
+        for fmt in defs.formats:
+            pages = [_mfs_page_dict(fmt.name, pg, rel_path) for pg in fmt.pages]
+            if pages:
+                fmt_maps.setdefault(fmt.name, pages)
+                fmt_files.setdefault(fmt.name, rel_path)
+        for msg in defs.messages:
+            if msg.fmt_name:
+                msg_to_fmt.setdefault(msg.name, msg.fmt_name)
+    return fmt_maps, msg_to_fmt, fmt_files
+
+
+def _program_mfs_maps(
+    root: Path,
+    program: str,
+    fmt_maps: dict[str, list[dict[str, Any]]],
+    msg_to_fmt: dict[str, str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Find MFS layouts referenced by *program* via FMT or MSG (MOD/MID) name."""
+    if not fmt_maps:
+        return [], []
+    try:
+        upper = (root / program).read_text("utf-8", errors="replace").upper()
+    except OSError:
+        return [], []
+    matched_fmts: list[str] = []
+    for fmt_name in fmt_maps:
+        if re.search(rf"\b{re.escape(fmt_name)}\b", upper):
+            matched_fmts.append(fmt_name)
+    for msg_name, fmt_name in msg_to_fmt.items():
+        if fmt_name in fmt_maps and fmt_name not in matched_fmts:
+            if re.search(rf"\b{re.escape(msg_name)}\b", upper):
+                matched_fmts.append(fmt_name)
+    maps = [pg for name in matched_fmts for pg in fmt_maps[name]]
+    return maps, matched_fmts
+
+
 def _journeys(
     graph: dict[str, Any], moves: dict[str, dict[str, str]]
 ) -> dict[str, str]:
@@ -201,7 +301,7 @@ def _app(path: str, owner: dict[str, str], parent: dict[str, str | None]) -> str
 
 
 #: Canonical order of transaction transport/interface tags.
-_TAG_ORDER = ("CICS", "BMS", "IMS", "MQ")
+_TAG_ORDER = ("CICS", "BMS", "IMS", "MFS", "MQ")
 _MQ_CALLS = ("MQGET", "MQPUT", "MQOPEN", "MQCONN")
 
 
@@ -256,6 +356,8 @@ def build_screens(
     purposes = purposes or {}
     defined, sends = mapsets(scan, root)
     layouts = _bms_layouts(defined, root)
+    mfs_fmts, mfs_msgs, mfs_files = _mfs_layouts(scan, root)
+    mfs_claimed: set[str] = set()
     behind = _Behind(graph, moves)
     owner = {f["p"]: f["n"] for f in graph["files"]}
     parent = {n["id"]: n["parent"] for n in graph["nodes"]}
@@ -305,6 +407,15 @@ def build_screens(
         bms_maps = [
             m for ms_name in sends.get(program, []) for m in layouts.get(ms_name, ())
         ]
+        if not bms_maps and (fw == "ims" or "IMS" in found_tags):
+            mfs_list, matched_fmts = _program_mfs_maps(
+                root, program, mfs_fmts, mfs_msgs
+            )
+            if mfs_list:
+                bms_maps = mfs_list
+                mfs_claimed.update(matched_fmts)
+                found_tags.add("MFS")
+                screen["tags"] = _ordered_tags(found_tags)
         if bms_maps:
             screen["bms_maps"] = bms_maps
         screens[sid] = screen
@@ -341,6 +452,20 @@ def build_screens(
                     extra_tag="BMS",
                 )
     _add_entry_transactions(scan, programs, started, names, purposes, add)
+    for fmt_name, pages in mfs_fmts.items():
+        if fmt_name in mfs_claimed:
+            continue
+        mfs_path = mfs_files[fmt_name]
+        add(
+            f"screen:mfs:{fmt_name}",
+            f"MFS {fmt_name}",
+            mfs_path,
+            titles.get(mfs_path) or f"MFS {fmt_name}",
+            f"IMS MFS format {fmt_name}",
+            fw="ims",
+            extra_tag="MFS",
+        )
+        screens[f"screen:mfs:{fmt_name}"]["bms_maps"] = pages
     _rename_shared(list(screens.values()), purposes)
     return sorted(screens.values(), key=lambda s: (s["app"], s["name"]))
 

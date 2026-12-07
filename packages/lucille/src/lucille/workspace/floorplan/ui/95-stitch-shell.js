@@ -3488,7 +3488,7 @@ html.zl-side-collapsed .zl-map-arrow {
                   <span class="zl-badge blue">${h(it.entry)}</span>
                   <span class="zl-badge muted">${h(it.prog)}</span>
                 </div>
-                <p>${h(it.desc)}${m ? ` · BMS source: <span class="zl-mono">${h(m.file)}</span>` : ''}</p>
+                <p>${h(it.desc)}${m ? ` · ${m.kind === 'mfs' ? 'MFS' : 'BMS'} source: <span class="zl-mono">${h(m.file)}</span>` : ''}</p>
               </div>
             </header>
 
@@ -3500,7 +3500,7 @@ html.zl-side-collapsed .zl-map-arrow {
 
             ${m ? `
               <section class="zl-detail-sec" style="margin-top:18px;">
-                <h2>3270 BMS Screen Preview — ${h(m.mapset)}.${h(m.map)} (${rows}×${cols})</h2>
+                <h2>3270 ${m.kind === 'mfs' ? 'IMS MFS' : 'BMS'} Screen Preview — ${h(m.mapset)}.${h(m.map)} (${rows}×${cols})</h2>
                 <div class="zl-bms-bezel">
                   <div class="zl-bms-topbar">
                     <span>3270 TERMINAL · ${h(m.mapset)} / ${h(m.map)}</span>
@@ -3518,7 +3518,7 @@ html.zl-side-collapsed .zl-map-arrow {
                     </div>
                   </div>
                 </div>
-                <p style="font-size:12px;color:var(--frappe-subtext0);margin-top:8px;">Static layout rendered from BMS source (<code>DFHMSD</code>/<code>DFHMDI</code>/<code>DFHMDF</code>). Dynamic COBOL values and runtime attribute overrides require running the program.</p>
+                <p style="font-size:12px;color:var(--frappe-subtext0);margin-top:8px;">${m.kind === 'mfs' ? 'Static layout rendered from IMS MFS source (<code>FMT</code>/<code>DPAGE</code>/<code>DFLD</code>).' : 'Static layout rendered from BMS source (<code>DFHMSD</code>/<code>DFHMDI</code>/<code>DFHMDF</code>).'} Dynamic COBOL values and runtime attribute overrides require running the program.</p>
               </section>
             ` : ''}
 
