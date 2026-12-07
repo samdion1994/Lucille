@@ -241,6 +241,7 @@ def _evaluate_over_domain(
     abend_values: tuple[bool, ...] = (False,),
     optional_steps: frozenset[str] = frozenset(),
     max_combinations: int = MAX_COMBINATIONS,
+    never_run: frozenset[str] = frozenset(),
 ) -> tuple[bool, bool, bool] | int:
     """Evaluate *ast* over the product of every predecessor's possible outcomes.
 
@@ -253,12 +254,9 @@ def _evaluate_over_domain(
     When the product of the per-step outcome counts exceeds
     *max_combinations*, nothing is evaluated and that product (an ``int``)
     is returned instead, so the caller can report the condition as not
-    analysed rather than guess.
+    analysed rather than guess.  A step in *never_run* (one that is
+    bypassed every time) is explored as not run only.
     """
-    ever_true = False
-    ever_false = False
-    ever_unknown = False
-
     # Always include the steps explicitly named by the condition (even one
     # that is not a predecessor): a named step missing from the results
     # makes its tests unknown.
@@ -292,6 +290,8 @@ def _evaluate_over_domain(
     unqualified = constants.get(None)
 
     def _states(name: str) -> list[StepResult]:
+        if name in never_run:
+            return [NOT_RUN]
         if name in constants or unqualified is not None:
             domain = _representative_rcs(
                 rc_domain, constants.get(name, set()) | (unqualified or set())
@@ -314,9 +314,17 @@ def _evaluate_over_domain(
     combinations = math.prod(len(states) for states in per_step)
     if combinations > max_combinations:
         return combinations
+    return _outcomes(ast, names, per_step)
+
+
+def _outcomes(
+    ast: ConditionNode, names: list[str], per_step: list[list[StepResult]]
+) -> tuple[bool, bool, bool]:
+    """``(ever_true, ever_false, ever_unknown)`` of *ast* over every
+    combination of *per_step* (stopping once it was both true and false)."""
+    ever_true = ever_false = ever_unknown = False
     for states in itertools.product(*per_step):
-        results = dict(zip(names, states, strict=True))
-        r = ast.evaluate(results)
+        r = ast.evaluate(dict(zip(names, states, strict=True)))
         if r is True:
             ever_true = True
         elif r is False:
@@ -425,6 +433,9 @@ class _FeasibilityWalker:
         self.rc_domain = rc_domain
         self.include_abends = include_abends
         self.optional_steps = optional_steps
+        #: Steps bypassed every time (COND=, or an IF never true): a later
+        #: ``IF S.RUN`` sees them as not run.
+        self.never_run: set[str] = set()
         # Not a ternary: Cython's type inference rejects unifying two
         # differently-sized tuple literals in one conditional expression.
         self.abend_values: tuple[bool, ...]
@@ -536,6 +547,7 @@ class _FeasibilityWalker:
             rc_domain=self.rc_domain,
             abend_values=self.abend_values,
             optional_steps=self.optional_steps,
+            never_run=frozenset(self.never_run),
         )
         if isinstance(outcome, int):
             # Too many combinations to search: claim nothing.
@@ -575,11 +587,13 @@ class _FeasibilityWalker:
         if ever_unknown or not (ever_true or ever_false):
             return
         if not ever_true:
-            self.report.unreachable_steps.extend(
+            unreachable = [
                 step.name
                 for step in iter_execution_steps(block.then_steps)
                 if step.name
-            )
+            ]
+            self.report.unreachable_steps.extend(unreachable)
+            self.never_run.update(name.upper() for name in unreachable)
             self.report.contradictory_conditions.append(
                 (block.condition, "never true over RC domain")
             )
@@ -647,8 +661,10 @@ def compute_feasible_paths(
     report = FeasibilityReport()
     optional_steps = _collect_optional_steps(job, after_abends=include_abends)
     walker = _FeasibilityWalker(report, rc_domain, include_abends, optional_steps)
+    bypassed = _cond_always_bypassed(job)
+    walker.never_run.update(name.upper() for name in bypassed if name)
     walker.walk(job.steps, [], [])
-    for name in _cond_always_bypassed(job):
+    for name in bypassed:
         if name not in report.always_skipped:
             report.always_skipped.append(name)
     return report

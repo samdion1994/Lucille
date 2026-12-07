@@ -353,6 +353,22 @@ whole on both sides (`ignore_root_redefines=True`), so `gen-data --record R2
 caveats, #526, the `record_image_gap` that makes short record images warn)
 and never reaches the decoder.
 
+
+### What `convert` refuses and notes
+
+`convert` refuses a record (and says why) when a cell does not fit: text
+longer than its field ("is N characters long and the field holds M") or
+holding a character the code page cannot encode; a number with non-ASCII
+digits, an ODO counter outside its `OCCURS m TO n`, a value a P-scaled field
+cannot store exactly (trailing P drops low-order digits, leading P keeps the
+first places zero); and a CSV or JSON column that names no field of the
+record. It exits 1 when it wrote fewer records than it read, with or without
+`--strict`. A decoded record whose FILLER holds more than spaces, or whose
+text holds LOW-VALUES, gets a caveat (printed as `note:`): the round trip
+through text would lose those bytes. A sign zone in the last byte of an
+unsigned zoned field reads "carries a sign zone, but the field is unsigned
+(no S)".
+
 ## Tests
 
 * `tests/cobol/unit/generators/data/test_views.py` / `test_decoding.py` /

@@ -53,6 +53,11 @@ class DeadCodeItem:
     #: ``"X1 OF S2"`` when another paragraph shares this one's name, so the
     #: two can be told apart; ``None`` otherwise.
     qualified_name: str | None = None
+    #: The end of a ``PERFORM ... THRU`` range (``1000-EXIT``): unreachable
+    #: when the range's first paragraph never falls through to it (it ends in
+    #: ``EXEC CICS RETURN`` or an ABEND), yet named by the PERFORM, so
+    #: deleting it breaks the compile.
+    thru_end: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -62,6 +67,8 @@ class DeadCodeItem:
         }
         if self.qualified_name:
             result["qualified_name"] = self.qualified_name
+        if self.thru_end:
+            result["thru_end"] = True
         return result
 
 
@@ -373,6 +380,7 @@ class DeadCodeAnalyzer:
                         proc.procedure_type,
                         proc.location,
                         proc.qualified_name,
+                        thru_end=key in self._range_ends,
                     )
                 )
 

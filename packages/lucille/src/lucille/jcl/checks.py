@@ -129,36 +129,82 @@ def _parse_failure(exc: Exception) -> ValidationError:
 _MISSING_PROC = "' not found"
 
 
+#: Warnings of ``validate_jcl``'s structure level that name JCL z/OS
+#: rejects or cannot run as written: a backward reference to no DD coded
+#: before it, a COND naming no step coded before it.
+_REFERENCE_WARNINGS = ("does not refer to a DD statement", "which is not a step coded")
+
+
 def invalid_jcl_findings(
     source: str, config: LintConfig, proc_base_path: ProcBasePath = None
 ) -> list[ValidationError]:
-    """The errors (not the warnings) ``validate_jcl`` finds in *source* at
-    its basic level, as ``JCL-VALID-000`` findings: JCL the system would
-    reject. None when the config leaves that code out or the text cannot be
-    validated (the parse failure is reported on its own). *proc_base_path*
-    is the PROC and INCLUDE library the lint run itself reads; an inline
-    ``jcl-lint: disable`` comment silences a finding as it does a rule's."""
+    """What ``validate_jcl`` finds in *source* that the system would reject,
+    as ``JCL-VALID-000`` findings: its errors at the basic level; a backward
+    reference or COND naming no DD or step coded before it (warning); a
+    PROC that calls itself (error); a PROC found nowhere, a warning only
+    when *proc_base_path* names the libraries to look in (a library this
+    run cannot see says nothing about the job). None when the
+    config leaves that code out or the text cannot be validated (the parse
+    failure is reported on its own). An inline ``jcl-lint: disable``
+    comment silences a finding as it does a rule's."""
     if not config.should_run(INVALID_JCL_CODE):
         return []
     try:
         errors = validate_jcl(source, level="basic", proc_base_path=proc_base_path)
+        structure = validate_jcl(
+            source, level="structure", proc_base_path=proc_base_path
+        )
     except _UNREADABLE:
         return []
-    found = []
-    for err in errors:
-        if err.severity is not Severity.ERROR or _MISSING_PROC in err.message:
-            # a PROC library this run cannot see says nothing about the job
-            continue
+    configured = config.severities.get(INVALID_JCL_CODE)
+    found: list[ValidationError] = []
+    seen: set[tuple[str, int | None]] = set()
+
+    def add(message: str, line: int | None, severity: Severity) -> None:
+        if (message, line) in seen:
+            return
+        seen.add((message, line))
         found.append(
             ValidationError(
-                message=err.message,
-                error_type=err.error_type,
-                line_number=err.line_number or None,
-                severity=config.severities.get(INVALID_JCL_CODE, Severity.ERROR),
+                message=message,
+                error_type=ErrorType.VALIDATION_ERROR,
+                line_number=line or None,
+                severity=configured or severity,
                 error_code=INVALID_JCL_CODE,
             )
         )
+
+    for err in [*errors, *structure]:
+        if _MISSING_PROC in err.message:
+            if proc_base_path:
+                add(err.message, err.line_number, Severity.WARNING)
+        elif err.severity is Severity.ERROR and err in errors:
+            add(err.message, err.line_number, Severity.ERROR)
+        elif any(text in err.message for text in _REFERENCE_WARNINGS):
+            add(err.message, err.line_number, Severity.WARNING)
+    circular = _circular_procedure(source, proc_base_path)
+    if circular is not None:
+        add(circular, None, Severity.ERROR)
     return parse_suppressions(source).filter(found)
+
+
+def _circular_procedure(source: str, proc_base_path: ProcBasePath) -> str | None:
+    """The message of a PROC that calls itself, directly or not, in the job
+    *source*; None when there is none or the job cannot be read."""
+    from .errors import CircularProcedureError
+
+    try:
+        job = parse_jcl(
+            source,
+            proc_base_path=proc_base_path,
+            enable_external_procs=proc_base_path is not None,
+        )
+        job.explode(audit=False)
+    except CircularProcedureError as exc:
+        return str(exc)
+    except _UNREADABLE:
+        return None
+    return None
 
 
 def _lint_one(

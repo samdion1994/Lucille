@@ -28,6 +28,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan.measures import estimate_tokens
 from lucille.scan.model import (
     CALLS,
@@ -168,6 +169,9 @@ class _Uses:
 
     def add(self, row: tuple[Any, ...]) -> None:
         source_name, kind, target, target_kind, resolution, derived, step = row
+        if target_kind == "dataset":
+            # A GDG generation is the GDG: G.H(+1) is G.H, as the job says.
+            target = jcl_api.dataset_key(target)
         if kind == CALLS and resolution != SYSTEM and target != source_name:
             self.calls.add(target)
         elif kind == INCLUDES and target_kind == "copybook" and resolution != SYSTEM:

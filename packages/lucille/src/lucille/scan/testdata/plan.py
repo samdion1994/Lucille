@@ -909,11 +909,15 @@ def _loads(con: sqlite3.Connection, plan: Plan) -> None:
     # A flat dataset a step of the checkout writes is made there, not
     # uploaded. One a step only updates (read and written in place) must be
     # there first, so it still is the file to generate and load from.
+    # A DB2 unload (DSNTIAUL) does not count: it copies tables the
+    # generated data does not fill, so the flat file is still the one to
+    # upload and load.
     made = {
         dataset_name(name or "")
         for (name,) in _rows(
             con,
-            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode = 'write'",
+            "SELECT DISTINCT dataset FROM dataset_touches WHERE mode = 'write'"
+            " AND UPPER(COALESCE(program, '')) NOT IN ('DSNTIAUL', 'DSNUTILB')",
         )
     }
     for job, source, target in _repro_pairs(con, plan.root):

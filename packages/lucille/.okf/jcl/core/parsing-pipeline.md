@@ -59,6 +59,26 @@ Input (string / file / IO)
 - After parsing, every reader of a `DISP=` goes through `disposition.py` (`parse_disposition`, `effective_disposition`, `disposition_role`): the semantic checks (`_semantic_checks._disp_status`), `dataset_lifecycle.py`, the program profiles and `lineage.py` no longer split the value themselves. `parse_disposition` strips whitespace around a string value before its parentheses, so `" (NEW,CATLG) "` reads as `(NEW,CATLG)`. `DDStatement._disp_tokens` keeps its own cached split for `is_input()` / `is_output()`.
 - The IDCAMS profile's readers (`idcams_command_uses`, `idcams_relations`, `idcams_aix_keys`) normalize SYSIN the same way first: continuations joined, `/* */` comments dropped, one command per line, so a commented-out `DEFINE` or the next command's operands never reach the one being read; `idcams_relations` takes the abbreviations `REL` and `PENT` too. `idcams_aix_keys` looks for UNIQUEKEY / NUNQK only outside the dataset-name operands (`NAME`, `RELATE`, `DATA`, `INDEX`, `CATALOG`; `_RE_DATASET_VALUE`), so a qualifier such as `APP.UNQK.AIX` never sets it (CodeRabbit on PR 120).
 
+
+- **Lint agrees with `--validate` (2026-12-07).** `lu jcl lint` reports
+  what `--validate` finds that z/OS would reject: a backward reference to no
+  DD coded before it, a COND naming no step coded before it, a circular PROC,
+  and (only with `--proc-path`) a PROC it cannot find.
+- **Dataset lifecycle reads IDCAMS and skips DUMMY.** `analyze datasets` and
+  `--validate` add the events of an IDCAMS step's commands after its DDs
+  (`DEFINE` creates, `DELETE` deletes, `REPRO OUTFILE` loads, reads read), so
+  IEFBR14 `(MOD,DELETE)`, then `DEFINE CLUSTER`, then a REPRO into a `SHR` DD
+  is no "opened after being deleted". A `DD DUMMY` allocates nothing, whatever
+  its `DSN` and `DISP`.
+- **Lineage.** A read of a new generation (`G(+1)`) the same job wrote is
+  that job's own write; utility output DDs coded `SHR`/`OLD` are writes;
+  INCLUDE members are found in the directory as PROC members are (and a
+  missing one is warned about); IDCAMS `DEFINE PATH`, `BLDINDEX`, `EXPORT`,
+  `IMPORT` and `ALTER NEWNAME` are recorded; a member name wins over another
+  member's PROC label.
+- **Paths.** `analyze paths` explores a step bypassed every time (`COND=`
+  or an IF never true) as not run only, so `IF S.RUN` after it is judged.
+
 # Quick Start
 
 ```python

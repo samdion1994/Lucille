@@ -404,7 +404,7 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
         "paths",
         nargs="+",
         metavar="PATH",
-        help="One directory to walk, or any number of COBOL source files",
+        help="Directories to walk, or any number of COBOL source files",
     )
     p.add_argument(
         "--format",
@@ -542,8 +542,8 @@ def _build_from_stored(
 def _build_graph(args: argparse.Namespace) -> Any:
     """Build a CodebaseGraph from the paths given on the command line.
 
-    A single directory argument is walked; anything else is treated as an
-    explicit file list. Mixing the two is rejected rather than silently
+    Directory arguments are walked, each of them; anything else is treated
+    as an explicit file list. Mixing the two is rejected rather than silently
     resolved, since "walk this and also that one file" has no obvious
     right answer and guessing one would hide a typo.
     """
@@ -565,9 +565,9 @@ def _build_graph(args: argparse.Namespace) -> Any:
     )
 
     directories = [p for p in args.paths if os.path.isdir(p)]
-    if directories and len(args.paths) > 1:
+    if directories and len(directories) != len(args.paths):
         print(
-            "Error: give either one directory to walk or a list of files, not both",
+            "Error: give directories to walk or a list of files, not both",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -576,7 +576,12 @@ def _build_graph(args: argparse.Namespace) -> Any:
         extensions = (
             tuple(args.extensions) if args.extensions else DEFAULT_PROGRAM_EXTENSIONS
         )
-        raw_files = _walk_program_files(directories[0], extensions)
+        # A checkout often keeps its programs in several folders: walk each.
+        raw_files = [
+            path
+            for directory in dict.fromkeys(directories)
+            for path in _walk_program_files(directory, extensions)
+        ]
     else:
         # Anything that is not a directory is treated as a source file. A path
         # that does not exist is recorded in `errors` and `unresolved` (never as
@@ -585,7 +590,9 @@ def _build_graph(args: argparse.Namespace) -> Any:
         raw_files = list(args.paths)
 
     files = builder._normalize_paths(raw_files)
-    stored = _stored_graph_parts(args, directories[0] if directories else None)
+    stored = _stored_graph_parts(
+        args, directories[0] if len(directories) == 1 else None
+    )
     if stored:
         graph = _build_from_stored(builder, files, stored)
         if graph is not None:
@@ -643,7 +650,7 @@ def _build_copybook_impact_parser(subparsers: Subparsers) -> None:
         "paths",
         nargs="+",
         metavar="PATH",
-        help="One directory to walk, or any number of COBOL source files",
+        help="Directories to walk, or any number of COBOL source files",
     )
     p.add_argument(
         "--extension",
@@ -706,7 +713,7 @@ def _build_call_check_parser(subparsers: Subparsers) -> None:
         "paths",
         nargs="+",
         metavar="PATH",
-        help="One directory to walk, or any number of COBOL source files",
+        help="Directories to walk, or any number of COBOL source files",
     )
     p.add_argument(
         "--extension",
@@ -757,8 +764,8 @@ def _program_files(args: argparse.Namespace) -> list[str]:
     from ...analysis.codebase import DEFAULT_PROGRAM_EXTENSIONS
 
     directories = [p for p in args.paths if os.path.isdir(p)]
-    if directories and len(args.paths) > 1:
-        _fail("give either one directory to walk or a list of files, not both")
+    if directories and len(directories) != len(args.paths):
+        _fail("give directories to walk or a list of files, not both")
     if not directories:
         missing = [p for p in args.paths if not os.path.exists(p)]
         for path in missing:
@@ -769,11 +776,12 @@ def _program_files(args: argparse.Namespace) -> list[str]:
     extensions = tuple(args.extensions or DEFAULT_PROGRAM_EXTENSIONS)
     wanted = {(e if e.startswith(".") else f".{e}").lower() for e in extensions}
     found: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(directories[0]):
-        dirnames.sort()
-        for filename in sorted(filenames):
-            if os.path.splitext(filename)[1].lower() in wanted:
-                found.append(os.path.join(dirpath, filename))
+    for directory in dict.fromkeys(directories):
+        for dirpath, dirnames, filenames in os.walk(directory):
+            dirnames.sort()
+            for filename in sorted(filenames):
+                if os.path.splitext(filename)[1].lower() in wanted:
+                    found.append(os.path.join(dirpath, filename))
     return found
 
 
@@ -856,7 +864,7 @@ def _build_unused_parser(subparsers: Subparsers) -> None:
         "paths",
         nargs="+",
         metavar="PATH",
-        help="One directory to walk, or any number of COBOL source files",
+        help="Directories to walk, or any number of COBOL source files",
     )
     p.add_argument(
         "--jcl",

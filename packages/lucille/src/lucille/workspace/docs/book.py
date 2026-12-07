@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.jcl import api as jcl_api
 from lucille.scan import api as scan_api
 
 PROGRAM_KINDS = ("program", "exec")
@@ -241,12 +242,16 @@ def _load_links(con: sqlite3.Connection, book: Book) -> None:
         " target_file_id, resolution, line, detail_json FROM connections"
         " ORDER BY id",
     ):
+        target = row["target_name"]
+        if row["target_kind"] == "dataset" and row["source_kind"] == "program":
+            # A program writes the GDG; G.H(+1) is a job's way to name it.
+            target = jcl_api.dataset_key(target)
         link = Link(
             source=row["source_file_id"],
             source_name=row["source_name"],
             source_kind=row["source_kind"],
             type=row["type"],
-            target=row["target_name"],
+            target=target,
             target_kind=row["target_kind"],
             target_id=row["target_file_id"],
             resolution=row["resolution"],

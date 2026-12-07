@@ -63,6 +63,8 @@ class CobolExtract:
     connections: list[Connection] = field(default_factory=list)
     #: The members its COPY and EXEC SQL INCLUDE statements name, as written.
     copy_members: list[str] = field(default_factory=list)
+    #: Its nested programs: a CALL of one resolves only from this file.
+    nested: list[str] = field(default_factory=list)
     #: How it is started (``lucille.scan.traits``): ``cics``, ``ims``, ``mq``.
     traits: dict[str, Any] = field(default_factory=dict)
     #: Its business rules, counts and complexity (``lucille.scan.rules``);
@@ -101,6 +103,9 @@ class _Unit:
     name: str
     start: int
     analyzer: Any = None
+    #: Nested in another program of the file: only its own compilation
+    #: unit can CALL it.
+    nested: bool = False
 
 
 class _LineMap:
@@ -145,7 +150,8 @@ class _Units:
                 continue
             analyzer = cobol_api.DynamicCallAnalyzer()
             analyzer.analyze(unit)
-            self.units.append(_Unit(name, self.line(unit) or 0, analyzer))
+            nested = bool(getattr(unit, "is_nested", False))
+            self.units.append(_Unit(name, self.line(unit) or 0, analyzer, nested))
         if not self.units:
             self.units.append(_Unit(fallback, 0))
         self.units.sort(key=lambda u: u.start)
@@ -163,6 +169,15 @@ class _Units:
     @property
     def names(self) -> list[str]:
         return [u.name for u in self.units]
+
+    @property
+    def outer_names(self) -> list[str]:
+        """The programs other files can CALL: not the nested ones."""
+        return [u.name for u in self.units if not u.nested]
+
+    @property
+    def nested_names(self) -> list[str]:
+        return [u.name for u in self.units if u.nested]
 
     def unit_at(self, node: Any) -> tuple[str, int | None]:
         line = self.line(node)
@@ -351,7 +366,7 @@ def copy_connections(
     for stmt in cobol_api.extract_copy_statements(text, rel, sql_include=True):
         if members is not None and stmt.member_name:
             members.append(stmt.member_name)
-        name = normalize(stmt.member_name)
+        name = cobol_api.copy_member_key(stmt.member_name)
         if not name:
             continue
         location = stmt.source_location
@@ -488,8 +503,8 @@ def extract_program(
         result, crash = None, f"{type(exc).__name__}: {exc}"[:1000]
     ast = getattr(result, "ast", None)
     units = _Units(ast, stem, _LineMap(result, rel))
-    names = [*units.names]
-    out = CobolExtract(units.units[0].name, names)
+    names = [*units.outer_names]
+    out = CobolExtract(units.units[0].name, names, nested=units.nested_names)
     error = crash or _first_error(result)
     if ast is None:
         out.status, out.error = FAILED, error or "no AST"

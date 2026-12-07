@@ -696,7 +696,9 @@ class RedundancyAnalyzer:
             program_name=ast.program_name,
             dead_items=dead_report.dead_items,
             total_procedures=dead_report.total_procedures,
-            unused_items=unused_report.unused_items,
+            # A USING parameter is named in the USING list (and keeps the
+            # caller's argument order): not redundant.
+            unused_items=[i for i in unused_report.unused_items if not i.in_using],
             total_variables=unused_report.total_variables,
             caveats=merge_caveats(dead_report.caveats, unused_report.caveats),
         )

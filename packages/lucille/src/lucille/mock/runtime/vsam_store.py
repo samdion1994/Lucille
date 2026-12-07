@@ -377,16 +377,21 @@ class VsamStore:
         *,
         key_name: str | None = None,
         browse: str | None = None,
+        gteq: bool = False,
+        generic: int | None = None,
     ) -> VsamResult:
+        """Read the record of key `key_value`: with `gteq` the first one at
+        or after it, with `generic` (a length) the first whose key starts
+        with that many bytes of it (CICS READ GTEQ / GENERIC KEYLENGTH)."""
         spec = self._spec(file)
         if self._open_modes.get(spec.name) not in _READ_MODES:
             return VsamResult("47", message=f"{spec.name} not open for read")
         key_spec = spec.key_spec(key_name)
         if key_spec is None:
             return VsamResult("23", message=f"unknown key {key_name}")
-        target = _fit_record(key_value, key_spec.length)
+        target, width = _search_key(key_value, key_spec.length, generic)
         entries = self._entries_for_key(spec, key_spec)
-        pos = next((i for i, item in enumerate(entries) if item[0] == target), None)
+        pos = _find_start_position(entries, target, ">=" if gteq else "=", width)
         if pos is None:
             self._last_pk[self._cursor_id(spec, browse)] = None
             return VsamResult("23", message="record not found")
@@ -402,7 +407,11 @@ class VsamStore:
         op: str = ">=",
         key_name: str | None = None,
         browse: str | None = None,
+        generic: int | None = None,
     ) -> VsamResult:
+        """Position a browse at the first record whose key compares `op`
+        with `key_value`; with `generic` (a length) only that many leading
+        bytes of each key are compared (CICS STARTBR GENERIC KEYLENGTH)."""
         spec = self._spec(file)
         if self._open_modes.get(spec.name) not in _READ_MODES:
             return VsamResult("47", message=f"{spec.name} not open for start")
@@ -411,9 +420,9 @@ class VsamStore:
         key_spec = spec.key_spec(key_name)
         if key_spec is None:
             return VsamResult("23", message=f"unknown key {key_name}")
-        target = _fit_record(key_value, key_spec.length)
+        target, width = _search_key(key_value, key_spec.length, generic)
         entries = self._entries_for_key(spec, key_spec)
-        pos = _find_start_position(entries, target, op)
+        pos = _find_start_position(entries, target, op, width)
         if pos is None:
             self._cursors.pop(self._cursor_id(spec, browse), None)
             return VsamResult("23", message="no matching key for START")
@@ -454,6 +463,15 @@ class VsamStore:
 
     def read_previous(self, file: str, *, browse: str | None = None) -> VsamResult:
         return self._read_sequential(file, direction=-1, browse=browse)
+
+    def turn(self, file: str, *, browse: str | None = None) -> None:
+        """The next sequential read returns the record the last one read
+        again: CICS READPREV after READNEXT (or READNEXT after READPREV)
+        returns the same record."""
+        spec = self._spec(file)
+        cursor = self._cursors.get(self._cursor_id(spec, browse))
+        if cursor is not None and cursor.at is not None:
+            cursor.inclusive = True
 
     def _read_sequential(
         self, file: str, *, direction: int, browse: str | None = None
@@ -665,20 +683,34 @@ def _step(entries: Sequence[_Entry], cursor: _CursorPos, direction: int) -> int 
     return None
 
 
+def _search_key(
+    key_value: bytes, length: int, generic: int | None
+) -> tuple[bytes, int | None]:
+    """The key to search for and how many leading bytes of each key to
+    compare (None: all of it)."""
+    if generic is not None and 0 < generic < length:
+        return key_value[:generic].ljust(generic, b" "), generic
+    return _fit_record(key_value, length), None
+
+
 def _find_start_position(
-    entries: Sequence[tuple[bytes, bytes, int]], target: bytes, op: str
+    entries: Sequence[tuple[bytes, bytes, int]],
+    target: bytes,
+    op: str,
+    width: int | None = None,
 ) -> int | None:
+    keys = [e[0] if width is None else e[0][:width] for e in entries]
     if op == "=":
-        return next((i for i, e in enumerate(entries) if e[0] == target), None)
+        return next((i for i, k in enumerate(keys) if k == target), None)
     if op == ">=":
-        return next((i for i, e in enumerate(entries) if e[0] >= target), None)
+        return next((i for i, k in enumerate(keys) if k >= target), None)
     if op == ">":
-        return next((i for i, e in enumerate(entries) if e[0] > target), None)
+        return next((i for i, k in enumerate(keys) if k > target), None)
     if op == "<=":
-        matches = [i for i, e in enumerate(entries) if e[0] <= target]
+        matches = [i for i, k in enumerate(keys) if k <= target]
         return matches[-1] if matches else None
     if op == "<":
-        matches = [i for i, e in enumerate(entries) if e[0] < target]
+        matches = [i for i, k in enumerate(keys) if k < target]
         return matches[-1] if matches else None
     return None
 

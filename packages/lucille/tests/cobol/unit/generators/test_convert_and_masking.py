@@ -404,14 +404,13 @@ def test_masking_all_categories_and_storage_shapes() -> None:
             is_filler=is_filler,
         )
 
-    assert (
-        mask_value(
-            _spec("WS-CARD-NUM", FieldCategory.ALPHANUMERIC, 16),
-            "4111111111111234",
-            PiiCategory.PAYMENT_CARD,
-        )
-        == "************0000"
-    )
+    # A card number gets a stand-in of its own: masked keys stay unique and
+    # the same number masks the same way (bug hunt 2026-12-07).
+    card = _spec("WS-CARD-NUM", FieldCategory.ALPHANUMERIC, 16)
+    masked = mask_value(card, "4111111111111234", PiiCategory.PAYMENT_CARD)
+    assert masked.startswith("********") and masked[8:].isdigit()
+    assert masked == mask_value(card, "4111111111111234", PiiCategory.PAYMENT_CARD)
+    assert masked != mask_value(card, "4111111111115678", PiiCategory.PAYMENT_CARD)
     assert (
         mask_value(
             _spec("WS-PHONE", FieldCategory.ALPHANUMERIC, 12),
@@ -803,7 +802,10 @@ def test_convert_strict_exits_1_on_a_misfit(tmp_path: Path) -> None:
     args = ["cobol", "convert", str(src), "-c", str(cpy), "--to", "record"]
     out = ["--output", str(tmp_path / "out.dat")]
     assert lu_main([*args, "--strict", *out]) == 1
-    assert lu_main([*args, *out]) == 0
+    # Without --strict the other records are written, but leaving one out
+    # is still a failure (bug hunt 2026-12-07).
+    assert lu_main([*args, *out]) == 1
+    assert (tmp_path / "out.dat").exists()
 
 
 def test_convert_refuses_a_huge_exponent_and_hidden_decimals() -> None:

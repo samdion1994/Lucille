@@ -8,6 +8,7 @@ from typing import Any
 
 from lucille.core.source_io import read_source
 
+from ._suffixes import copy_member_key
 from .parser import parse_cobol
 from .plugins.options import ErrorRecoveryMode
 from .preprocess.copy_statement_parser import extract_copy_statements
@@ -17,7 +18,10 @@ def program_deps(source: str, filename: str) -> dict[str, Any]:
     """Static CALL targets, dynamic CALLs and COPY members of one program."""
 
     copies = sorted(
-        {c.member_name.upper() for c in extract_copy_statements(source, filename)}
+        {
+            copy_member_key(c.member_name)
+            for c in extract_copy_statements(source, filename)
+        }
     )
     result = parse_cobol(
         source, filename=filename, error_recovery=ErrorRecoveryMode.COLLECT_ALL
@@ -29,6 +33,10 @@ def program_deps(source: str, filename: str) -> dict[str, Any]:
             target = getattr(node, "called_program", None)
             if not target:
                 continue
+            # Upper case, as the scan stores it: a program name in a CALL
+            # literal is matched without regard to case.
+            if not getattr(node, "is_dynamic", False):
+                target = str(target).upper()
             (dynamic if getattr(node, "is_dynamic", False) else calls).add(target)
     return {
         "file": filename,

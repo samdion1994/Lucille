@@ -718,10 +718,18 @@ def test_cli_reports_failed_files(
 
 
 def test_cli_usage_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([]) == 2
     assert main([str(tmp_path / "missing")]) == 2
     assert "is not a directory" in capsys.readouterr().err
     assert main(["--help"]) == 0
+
+
+def test_cli_scans_the_current_folder_by_default(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``lu scan`` with no folder scans the current one (bug hunt 2026-12-07)."""
+    monkeypatch.chdir(repo)
+    assert main([]) == 0
+    assert (repo / "lucille-connections.db").is_file()
 
 
 def test_cli_database_error(

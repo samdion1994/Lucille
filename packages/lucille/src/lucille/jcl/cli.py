@@ -962,7 +962,7 @@ def _print_lint_findings(findings: list[Any]) -> None:
 
 
 def _cmd_datasets(job: Job, out: _Out = _TEXT) -> int:
-    lifecycle = analyze_dataset_lifecycle(job)
+    lifecycle = analyze_dataset_lifecycle(job, idcams=True)
     violations = validate_dataset_lifecycle(job)
     if out.json:
         lifecycle_dict = {
@@ -973,6 +973,7 @@ def _cmd_datasets(job: Job, out: _Out = _TEXT) -> int:
                     "action": ev.action,
                     "disp_status": ev.disp_status,
                     "disp_normal": ev.disp_normal,
+                    "command": f"IDCAMS {ev.command}" if ev.command else "",
                     "line": ev.line_number,
                 }
                 for ev in events
@@ -1002,6 +1003,8 @@ def _print_datasets(lifecycle: dict[str, Any], violations: list[Any]) -> None:
         for ev in events:
             disp = f"  status={ev.disp_status}" if ev.disp_status else ""
             norm = f", normal={ev.disp_normal}" if ev.disp_normal else ""
+            if ev.command:
+                disp, norm = f"  IDCAMS {ev.command}", ""
             print(
                 f"  {ev.action:<12} {ev.step_name:<10} line {ev.line_number:>4}"
                 f"  (dd={ev.dd_name}{disp}{norm})"

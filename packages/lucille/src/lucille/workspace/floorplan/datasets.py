@@ -253,6 +253,10 @@ def _collect(
 ) -> dict[str, _Dataset]:
     found: dict[str, _Dataset] = {}
     files = cics_datasets(scan, normalize)
+    # A job step whose program's own link names the dataset is that program:
+    # listing the job too counted one user twice.
+    covered: set[tuple[str, str, str, bool]] = set()
+    steps: list[tuple[str, str, str, bool, str]] = []
     for link in scan.links:
         kind = access_type(link)
         online = cics_dataset(link, files)
@@ -271,13 +275,29 @@ def _collect(
         if source is None or not name:
             continue
         ds = found.setdefault(name, _Dataset(name))
-        ds.add(ds.readers if kind in (_READS, _JCL_READS) else ds.writers, source.path)
-        fd = str(link.detail.get("cobol_file_name") or "").upper()
-        if kind in (_READS, _WRITES) and fd:
-            bound = (source.path, fd, str(link.detail.get("dd_name") or ""))
-            if bound not in ds.files:
-                ds.files.append(bound)
+        reads = kind in (_READS, _JCL_READS)
+        step = str(link.detail.get("step") or "")
+        if kind in (_JCL_READS, _JCL_WRITES) and source.kind == "job":
+            steps.append((name, source.path, step, reads, source.path))
+            continue
+        if link.detail.get("jcl_file"):
+            covered.add((name, str(link.detail["jcl_file"]), step, reads))
+        ds.add(ds.readers if reads else ds.writers, source.path)
+        if kind in (_READS, _WRITES):
+            _bind_fd(ds, source.path, link.detail)
+    for name, job, step, reads, path in steps:
+        if (name, job, step, reads) not in covered:
+            ds = found[name]
+            ds.add(ds.readers if reads else ds.writers, path)
     return found
+
+
+def _bind_fd(ds: _Dataset, program: str, detail: dict[str, Any]) -> None:
+    """Note the FD (and DD) through which *program* opens *ds*."""
+    fd = str(detail.get("cobol_file_name") or "").upper()
+    bound = (program, fd, str(detail.get("dd_name") or ""))
+    if fd and bound not in ds.files:
+        ds.files.append(bound)
 
 
 def _include_dirs(scan: ScanData) -> dict[int, set[str]]:

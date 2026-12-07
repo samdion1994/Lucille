@@ -127,7 +127,6 @@ COMMANDS: tuple[str, ...] = (
     "floorplan describe",
     "floorplan query",
     "cache info",
-    "cache clear",
     "entry-points",
     "call-tree",
     "metrics",
@@ -145,6 +144,8 @@ NOT_SERVED: dict[str, str] = {
     "mock dashboard": "serves the dashboard until stopped",
     "mock debug": "is an interactive debugger (DAP)",
     "mock runner": "polls a CI server until stopped",
+    "cache clear": "deletes the per-user cache outside the workspace root (with "
+    "--all the toolchains and plugins too); run `lu cache clear` in a terminal",
 }
 
 #: Commands a typed tool answers better: shaped for a model, with

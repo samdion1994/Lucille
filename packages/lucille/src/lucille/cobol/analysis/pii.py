@@ -151,6 +151,8 @@ _RULES: tuple[_Rule, ...] = (
             ("ROUTING", "NUM"),
             ("ROUTING", "NO"),
             ("ACCT", "IBAN"),
+            ("EFT", "ACCOUNT"),
+            ("EFT", "ACCT"),
         ),
         min_size=8,
         confidence="high",
@@ -221,6 +223,8 @@ _RULES: tuple[_Rule, ...] = (
             ("DRIVERS", "LIC"),
             ("NATIONAL", "ID"),
             ("GOV", "ID"),
+            ("GOVT", "ID"),
+            ("GOVERNMENT", "ID"),
         ),
         min_size=6,
         confidence="high",
@@ -259,6 +263,7 @@ _RULES: tuple[_Rule, ...] = (
             ("EMPLOYEE", "NAME"),
             ("HOLDER", "NAME"),
             ("CARDHOLDER", "NAME"),
+            ("EMBOSSED", "NAME"),
             ("PERSON", "NAME"),
             ("CLIENT", "NAME"),
             ("F", "NAME"),
@@ -413,7 +418,7 @@ def _pic_width(picture: str | None, size: int | None) -> int | None:
     return total if total > 0 else None
 
 
-_ALLOWED_CODE_PREFIXES: frozenset[str] = frozenset({"POSTAL", "ZIP"})
+_ALLOWED_CODE_PREFIXES: frozenset[str] = frozenset({"POSTAL", "ZIP", "CVV", "CVC"})
 _SUBSCRIPT_RE = re.compile(r"\([^)]*\)")
 _QUAL_SPLIT_RE = re.compile(r"\s+(?:OF|IN)\s+")
 
@@ -433,7 +438,7 @@ def classify_field(
     if not tokens or tokens[0] == "FILLER":
         return None
     if tokens[-1] in _NON_PII_SUFFIXES and not (
-        tokens[-1] == "CODE"
+        tokens[-1] in ("CODE", "CD")
         and len(tokens) >= 2
         and tokens[-2] in _ALLOWED_CODE_PREFIXES
     ):

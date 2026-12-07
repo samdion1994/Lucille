@@ -148,6 +148,12 @@ Line counts as of 2026-10-29 (`wc -l`).
 | Change `parse_jcl()` signature | `parser.py:parse_jcl()`, update `__init__.py` |
 | Version bump | `pyproject.toml`, `src/lucille/jcl/__init__.py:__version__` |
 
+
+# Bug hunt regression tests
+
+`tests/jcl/unit/test_bug_hunt_1207.py` holds one test per JCL finding of the
+2026-12-07 bug hunt (lineage, lint, dataset lifecycle, IDCAMS, paths).
+
 # Citations
 
 [1] [development/workflow.md](workflow.md) — full workflow doc

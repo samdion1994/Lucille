@@ -772,3 +772,12 @@ a queue named with ß backs out, a refused write keeps no copy, a linked
 program runs in its caller's task, a rollback puts back a read position set
 before the first change (`test_cics_wire_task.py`); a linked RETURN is bounded
 with no EIB too (`test_cics_wire_splicer.py`).
+
+## Bug hunt regression tests (2026-12-07)
+
+`tests/mock/unit/test_bug_hunt_1207.py` covers the CICS file options (GTEQ,
+GENERIC, READ UPDATE, LENGERR, READPREV after READNEXT), MAPFAIL, commands
+after RETURN, VARCHAR host variables, the empty `INSERT ... SELECT` and
+`--record-expectations` on bytes it cannot record. `test_cics_wire_task.py`
+now starts a new task after a RETURN or ABEND and reads with UPDATE before
+a REWRITE. None of this was run under GnuCOBOL in the cloud.

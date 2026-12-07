@@ -170,6 +170,7 @@ EXPECTED = {
     "idcams_aix_keys",
     "idcams_command_uses",
     "idcams_relations",
+    "utility_output_dds",
     "dataset_key",
     "step_launched_programs",
     "TSO_LAUNCHERS",

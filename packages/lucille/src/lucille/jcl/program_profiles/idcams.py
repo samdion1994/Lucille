@@ -108,7 +108,19 @@ def _bldindex_notes(text: str) -> list[str]:
 
 
 # Objects whose DEFINE creates a dataset that later steps or jobs read.
-_DATASET_DEFINE_KINDS = frozenset({"CLUSTER", "GDG", "AIX", "NONVSAM"})
+_DATASET_DEFINE_KINDS = frozenset({"CLUSTER", "GDG", "AIX", "NONVSAM", "PATH"})
+#: Commands whose INFILE / OUTFILE (or dataset) operands move data as
+#: REPRO's do: ``BLDINDEX`` builds an alternate index from its base,
+#: ``EXPORT`` copies a cluster to a portable file, ``IMPORT`` back.
+_RE_COPYING_COMMAND = re.compile(
+    r"^\s*(BLDINDEX|BIX|EXPORT|EXP|IMPORT|IMP)\b\s*('[^']*'|[A-Z0-9.@#$&\-]+)?",
+    re.IGNORECASE,
+)
+_COPYING_FULL = {"BIX": "BLDINDEX", "EXP": "EXPORT", "IMP": "IMPORT"}
+_RE_NEWNAME = re.compile(
+    r"\b(?:NEWNAME|NEWNM)\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
+)
+_RE_TEMPORARY = re.compile(r"\b(?:TEMPORARY|TEMP)\b", re.IGNORECASE)
 # REPRO's source / target: a DD name (INFILE / IFILE, OUTFILE / OFILE) or a
 # dataset name (INDATASET / IDS, OUTDATASET / ODS).
 _RE_REPRO_OPERAND = re.compile(
@@ -241,7 +253,37 @@ def idcams_command_uses(step: Step) -> list[tuple[str, str, str, str]]:
             uses.extend(("delete", n, "SYSIN", "DELETE") for n in _delete_names(delete))
         elif _RE_REPRO.match(line):
             uses.extend(_repro_uses(step, line))
+        else:
+            uses.extend(_other_command_uses(step, line))
     return uses
+
+
+def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]]:
+    """The uses of a ``BLDINDEX``, ``EXPORT``, ``IMPORT`` or ``ALTER ...
+    NEWNAME`` command: ``EXPORT X`` reads X (and, unless ``TEMPORARY``,
+    deletes it), ``ALTER X NEWNAME(Y)`` deletes X and writes Y; their
+    ``INFILE`` / ``OUTFILE`` / dataset operands read and write as REPRO's."""
+    copying = _RE_COPYING_COMMAND.match(line)
+    if copying:
+        verb = copying.group(1).upper()
+        verb = _COPYING_FULL.get(verb, verb)
+        uses = [
+            (role, dsn, dd, via.replace("REPRO", verb, 1))
+            for role, dsn, dd, via in _repro_uses(step, line)
+        ]
+        entry = copying.group(2)
+        if verb == "EXPORT" and entry and not _RE_REPRO_OPERAND.match(entry):
+            role = "read" if _RE_TEMPORARY.search(line) else "delete"
+            uses.insert(0, (role, _strip_quotes(entry), "SYSIN", "EXPORT"))
+        return uses
+    alter = _RE_ALTER.match(line)
+    newname = _RE_NEWNAME.search(line)
+    if alter and newname:
+        return [
+            ("delete", _strip_quotes(alter.group(1)), "SYSIN", "ALTER"),
+            ("write", _strip_quotes(newname.group(1)), "SYSIN", "ALTER NEWNAME"),
+        ]
+    return []
 
 
 def _delete_names(match: re.Match[str]) -> list[str]:

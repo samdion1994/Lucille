@@ -1,0 +1,243 @@
+"""Regressions for the `lu mock` findings of the 2026-12-07 bug hunt.
+
+Driven without a compiler: the CICS session and its wire, the USE REAL SQL
+engine and splice lines, and the --record-expectations rewrite."""
+
+from lucille.mock.analysis.io_copy import data_layout
+from lucille.mock.dsl.parser import parse_cut
+from lucille.mock.dsl.stub_expectations import scan_stub_expectations
+from lucille.mock.report.record_rewrite import build_recording_report, rewrite_cut_text
+from lucille.mock.report.results import TestResult as _TestResult
+from lucille.mock.report.results import TestSuiteResult as _TestSuiteResult
+from lucille.mock.runtime.broker import BrokerRequest
+from lucille.mock.runtime.cics_session import CicsSession, CicsUserTurn
+from lucille.mock.runtime.db2_sqlite import Db2SqliteBrokerHandler, Db2SqliteEngine
+from lucille.mock.runtime.vsam_store import VsamFileSpec, VsamKeySpec, VsamStore
+from lucille.mock.splicer.broker_splice import broker_dispatch_lines
+from tests.cobol._builders import FAIL_FAST, parse
+from tests.mock.unit.test_cics_wire_task import EXAMPLE, Wire
+
+DDL = """\
+CREATE TABLE ACCOUNT (
+    ACCT_ID CHAR(4) NOT NULL,
+    CUST_NAME VARCHAR(20) NOT NULL,
+    PRIMARY KEY (ACCT_ID)
+);
+"""
+
+
+def _accounts() -> CicsSession:
+    store = VsamStore()
+    store.define_file(VsamFileSpec("ACCTS", 10, VsamKeySpec("PRIMARY", 0, 6)))
+    store.stage_records(
+        "ACCTS", [b"AB0001xxxx", b"AB0002yyyy", b"CD0001zzzz", b"CD0005wwww"]
+    )
+    session = CicsSession()
+    session.vsam_store = store
+    return session
+
+
+def _read(session: CicsSession, key: str, **flags: str):
+    return session.execute_command("READ", {"FILE": "ACCTS", "RIDFLD": key, **flags})
+
+
+def test_read_honours_gteq_and_generic_keylength():
+    # M1: GTEQ and GENERIC KEYLENGTH were ignored (NOTFND, no problem).
+    session = _accounts()
+    assert _read(session, "CD0002")[0] == 13
+    resp, out = _read(session, "CD0002", GTEQ="1")
+    assert resp == 0 and out["INTO"].startswith("CD0005")
+    resp, out = _read(session, "CD", GENERIC="1", KEYLENGTH="2")
+    assert resp == 0 and out["INTO"].startswith("CD0001")
+    assert _read(session, "EF", GENERIC="1", KEYLENGTH="2")[0] == 13
+    resp, out = _read(session, "B", GENERIC="1", KEYLENGTH="1", GTEQ="1")
+    assert resp == 0 and out["INTO"].startswith("CD0001")
+
+
+def test_startbr_generic_keylength_compares_the_key_prefix():
+    session = _accounts()
+    args = {"FILE": "ACCTS", "RIDFLD": "CD", "GENERIC": "1", "KEYLENGTH": "2"}
+    assert session.execute_command("STARTBR", {**args, "EQUAL": "1"})[0] == 0
+    resp, out = session.execute_command("READNEXT", {"FILE": "ACCTS"})
+    assert resp == 0 and out["INTO"].startswith("CD0001")
+
+
+def test_rewrite_needs_a_read_update_and_keeps_the_key():
+    # M2: REWRITE without READ UPDATE answered NORMAL; a REWRITE with a
+    # changed key overwrote the other record.
+    session = _accounts()
+    rewrite = {"FILE": "ACCTS", "FROM": "AB0001NEW!"}
+    assert session.execute_command("REWRITE", rewrite)[0] == 16
+    assert _read(session, "AB0001", UPDATE="1")[0] == 0
+    changed = {"FILE": "ACCTS", "FROM": "AB0002OOPS"}
+    assert session.execute_command("REWRITE", changed)[0] == 16
+    assert _read(session, "AB0002")[1]["INTO"] == "AB0002yyyy"
+    assert session.execute_command("REWRITE", rewrite)[0] == 0
+    assert _read(session, "AB0001")[1]["INTO"] == "AB0001NEW!"
+    # The hold went with the REWRITE.
+    assert session.execute_command("REWRITE", rewrite)[0] == 16
+
+
+def test_unlock_and_the_end_of_the_task_let_a_held_record_go():
+    session = _accounts()
+    assert _read(session, "AB0001", UPDATE="1")[0] == 0
+    assert session.execute_command("UNLOCK", {"FILE": "ACCTS"})[0] == 0
+    assert (
+        session.execute_command("REWRITE", {"FILE": "ACCTS", "FROM": "AB0001"})[0] == 16
+    )
+    assert _read(session, "AB0001", UPDATE="1")[0] == 0
+    session.commit()
+    assert session.execute_command("DELETE", {"FILE": "ACCTS"})[0] == 16
+
+
+def test_readprev_after_readnext_returns_the_same_record():
+    # M7: READPREV right after READNEXT returned the record before it.
+    session = _accounts()
+    session.execute_command("STARTBR", {"FILE": "ACCTS", "RIDFLD": "AB0001"})
+    browse = {"FILE": "ACCTS"}
+    assert session.execute_command("READNEXT", browse)[1]["INTO"].startswith("AB0001")
+    assert session.execute_command("READNEXT", browse)[1]["INTO"].startswith("AB0002")
+    assert session.execute_command("READPREV", browse)[1]["INTO"].startswith("AB0002")
+    assert session.execute_command("READPREV", browse)[1]["INTO"].startswith("AB0001")
+    assert session.execute_command("READNEXT", browse)[1]["INTO"].startswith("AB0001")
+
+
+def _bank() -> Wire:
+    session = CicsSession()
+    session.load_bms(EXAMPLE / "bms" / "BANKSET.bms")
+    store = VsamStore()
+    store.define_file(VsamFileSpec("USERS", 36, VsamKeySpec("PRIMARY", 0, 8)))
+    store.stage_records("USERS", [b"ALICE   SESAME  Alice Martin        "])
+    session.vsam_store = store
+    return Wire(session)
+
+
+def test_read_into_a_short_length_is_lengerr():
+    # M6: a record longer than LENGTH was cut with no LENGERR.
+    wire = _bank()
+    wire.put("RIDFLD", b"ALICE   ")
+    resp = wire.command("READ", FILE="USERS", LENGTH="10", INTO="1", HANDLED="1")
+    assert resp == 22
+    assert wire.get("INTO") == b"ALICE   SE"
+    assert wire.number("LENGTH") == 36
+
+
+def test_enter_with_nothing_typed_is_mapfail():
+    # M5: RECEIVE MAP answered NORMAL when the terminal sent no data.
+    session = CicsSession()
+    session.load_bms(EXAMPLE / "bms" / "BANKSET.bms")
+    session.set_turn_input(CicsUserTurn("DFHENTER", {}))
+    args = {"MAP": "SIGNMAP", "MAPSET": "BANKSET"}
+    assert session.execute_command("RECEIVE MAP", args)[0] == 36
+    session.set_turn_input(CicsUserTurn("DFHENTER", {"USERID": "ALICE"}))
+    assert session.execute_command("RECEIVE MAP", args)[0] == 0
+
+
+def test_nothing_after_a_return_changes_the_task():
+    # M4: a RETURN TRANSID with no COMMAREA that the splice did not stop was
+    # followed by the program's next RETURN COMMAREA, so the next task kept
+    # a COMMAREA (EIBCALEN 4, should be 0).
+    wire = Wire()
+    wire.session.commarea = "ABCD"
+    assert wire.command("RETURN", TRANSID="CTST") == 0
+    wire.put("COMMAREA", b"ABCD")
+    assert wire.command("RETURN", TRANSID="CTST", COMMAREA="1") == 0
+    assert wire.session.commarea == ""
+    assert "ran after the RETURN at line 7" in wire.journal.problems[0]
+
+
+def _engine() -> Db2SqliteEngine:
+    engine = Db2SqliteEngine()
+    engine.load_ddl(DDL)
+    engine.seed_rows("ACCOUNT", [{"ACCT_ID": "0001", "CUST_NAME": "BOB"}])
+    return engine
+
+
+def test_insert_select_of_no_rows_is_sqlcode_100():
+    # M8: DB2 answers +100 when INSERT ... SELECT inserts nothing.
+    engine = _engine()
+    result = engine.execute_sql(
+        "INSERT INTO ACCOUNT (ACCT_ID, CUST_NAME) "
+        "SELECT '9' || ACCT_ID, CUST_NAME FROM ACCOUNT WHERE ACCT_ID = 'ZZZZ'"
+    )
+    assert result.sqlcode == 100 and result.sqlerrd3 == 0
+
+
+VARCHAR_CBL = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. VIN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-VNAME.
+           49 WS-VNAME-LEN  PIC S9(4) COMP VALUE 0.
+           49 WS-VNAME-TEXT PIC X(20) VALUE SPACES.
+       01  WS-PAIR.
+           05 WS-A          PIC S9(4) COMP.
+           05 WS-B          PIC X(20).
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+
+
+def test_varchar_host_variables_send_and_receive_their_text():
+    # M3: a VARCHAR host variable (49 LEN / TEXT) went over the wire as its
+    # bytes: the binary length was sent, and SELECT INTO wrote text over
+    # the length.
+    layout = data_layout(parse(VARCHAR_CBL, recovery=FAIL_FAST).ast)
+    assert layout.varchars == {"WS-VNAME": ("WS-VNAME-LEN", "WS-VNAME-TEXT")}
+    lines = "\n".join(
+        broker_dispatch_lines(
+            "SQL",
+            "SELECT CUST_NAME INTO :WS-VNAME FROM ACCOUNT WHERE CUST_NAME = :WS-VNAME",
+            in_fields=["WS-VNAME"],
+            out_fields=["WS-VNAME"],
+            numeric=layout.numeric,
+            varchars=layout.varchars,
+        )
+    )
+    assert "WS-VNAME-TEXT OF WS-VNAME(1:FUNCTION MIN(" in lines
+    assert "FUNCTION TRIM(WS-VNAME TRAILING)" not in lines
+    assert "|__VARCHAR=WS-VNAME" in lines
+    assert "TO WS-VNAME-LEN OF WS-VNAME" in lines
+
+    handler = Db2SqliteBrokerHandler(_engine())
+    answer = handler.handle(
+        BrokerRequest(
+            1,
+            "SQL",
+            "SELECT CUST_NAME INTO :WS-VNAME FROM ACCOUNT WHERE CUST_NAME = :WS-VNAME",
+            {"WS-VNAME": "BOB", "__VARCHAR": "WS-VNAME"},
+        )
+    )
+    assert answer.fields["WS-VNAME"] == "BOB"
+    assert answer.fields["WS-VNAME#L"] == "3"
+
+
+CUT = """\
+TESTSUITE "S"
+
+TESTCASE "export"
+    PERFORM EXPORT-PARA
+    *> STUB EXPECT WS-PACKED -- computed in EXPORT-PARA
+"""
+
+
+def test_a_stub_that_can_never_be_recorded_stops_asking():
+    # M9: --record-expectations skipped a packed value and left the stub,
+    # so every later run asked for --record-expectations again.
+    scan = scan_stub_expectations(CUT, parse_cut(CUT))
+    suite_result = _TestSuiteResult(
+        suite_name="S",
+        results=[
+            _TestResult(
+                case_id="001", case_name="export", recorded=[("WS-PACKED", "�\x0c")]
+            )
+        ],
+    )
+    report = build_recording_report(scan, suite_result)
+    assert report.skipped and report.skipped[0].final
+    rewritten = rewrite_cut_text(CUT, report)
+    assert rewritten is not None
+    assert "*> NOT RECORDABLE WS-PACKED -- " in rewritten
+    assert "STUB EXPECT" not in rewritten
+    assert scan_stub_expectations(rewritten, parse_cut(rewritten)).stubs == []

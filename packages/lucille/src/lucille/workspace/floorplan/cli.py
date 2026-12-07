@@ -42,7 +42,12 @@ CACHE_DB = Path(".cache") / "scan.db"
 
 
 def _common(verb: argparse.ArgumentParser) -> None:
-    verb.add_argument("repo", help="the repository (a directory) to map")
+    verb.add_argument(
+        "repo",
+        nargs="?",
+        default=".",
+        help="the repository (a directory) to map (default: the current directory)",
+    )
     verb.add_argument(
         "--out",
         metavar="DIR",
@@ -174,7 +179,12 @@ def _serve_verb(verbs: Any) -> None:
             "floorplan build."
         ),
     )
-    serve.add_argument("repo", help="the repository the map is of")
+    serve.add_argument(
+        "repo",
+        nargs="?",
+        default=".",
+        help="the repository the map is of (default: the current directory)",
+    )
     serve.add_argument(
         "--out", metavar="DIR", help=f"the map folder (default: <repo>/{MAP_DIR})"
     )

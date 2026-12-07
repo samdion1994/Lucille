@@ -52,6 +52,10 @@ class DataLayout:
     #: numeric PICTURE, or a floating-point usage): what the broker splice
     #: sends and receives as a decimal, not as text.
     numeric: set[str] = field(default_factory=set)
+    #: Uppercased name of a VARCHAR host variable (a group of two level-49
+    #: items, a binary length then the text) -> (length name, text name).
+    #: USE REAL SQL sends and receives its text, not its bytes.
+    varchars: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 _PIC_REPEAT_RE = re.compile(r"\(\d+\)")
@@ -84,6 +88,7 @@ def data_layout(program: Any) -> DataLayout:
             if name and file_name not in layout.file_records:
                 layout.file_records[file_name] = name
         for item in items:
+            _collect_varchars(item, layout.varchars)
             names = _collect_subtree(item, layout.subtrees, layout.numeric)
             metadata = getattr(item, "_metadata", None) or {}
             file_name = str(metadata.get("fd_file_name") or "").upper()
@@ -119,6 +124,30 @@ def longest_record_per_file(items: Any) -> list[Any]:
         if file_name not in best or length > best[file_name][0]:
             best[file_name] = (length, item)
     return [item for _, item in best.values()]
+
+
+def _collect_varchars(item: Any, varchars: dict[str, tuple[str, str]]) -> None:
+    """Record every VARCHAR host variable under *item* (itself included): a
+    group whose children are two level-49 items, a number then the text."""
+    children = [
+        child
+        for child in getattr(item, "children", [])
+        if getattr(child, "level", None) is not None
+    ]
+    name = str(getattr(item, "name", "") or "").upper()
+    if (
+        name
+        and len(children) == 2
+        and all(getattr(child, "level", None) == 49 for child in children)
+        and _holds_number(children[0])
+        and not _holds_number(children[1])
+    ):
+        length, text = (str(getattr(c, "name", "") or "").upper() for c in children)
+        if length and text:
+            varchars[name] = (length, text)
+        return
+    for child in children:
+        _collect_varchars(child, varchars)
 
 
 def _collect_subtree(

@@ -1303,6 +1303,21 @@ does; `python -m lucille.cobol` and a call with none load them by name,
 groups, `_format` defaults, `_project_config.WORKSPACE_COMMANDS`), so their
 flags, `lucille.toml` handling and output formats are unchanged.
 
+
+On a checkout with several folders: `analyze codebase-graph` and
+`copybook-impact` walk every directory given (a mix of directories and files
+is the only usage error, "not both"); the stored graph parts are reused only
+for a single directory. `lu ask` gives `reach` one `--jcl DIR` flag per JCL
+folder. `lu init` takes the checkout as an operand (`lu init DIR`, same as
+`--root DIR`; both with different values is a usage error), and its routing
+block replaces the help's `src/`, `jcl/` and `copy/` placeholders with the
+checkout's folders (`.` when it has none, `--copybook-path DIR/` per
+copybook folder). When the question names nothing the COBOL source declares,
+`ask` reads the scan database at the root (if there is one): a CICS
+transaction it names becomes `lu call-tree T`, an assembler or PL/I program
+`lu metrics P` (planned as `["@lu", ...]`, run as `python -m lucille ...`
+without the config flags).
+
 ## IO coverage tools (`src/lucille/cobol/cli/coverage.py`)
 
 A separate argparse program (not a subcommand, not a console script): `python

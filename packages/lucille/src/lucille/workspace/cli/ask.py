@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -55,6 +57,8 @@ from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
 
 from .init_hooks import SETTINGS_FILE, SettingsError, merge_settings
+
+logger = logging.getLogger(__name__)
 
 #: Lines of each command's output kept in an ``ask`` answer.
 DEFAULT_MAX_LINES = 80
@@ -396,8 +400,10 @@ def plan(
     for name in fields:
         if starts and src and jcl:
             for dsn in starts:
+                # --jcl takes one folder per flag.
+                jcl_flags = [part for d in jcl for part in ("--jcl", d)]
                 cmds.append(
-                    ["reach", name, *src, "--jcl", *jcl, "--dataset", dsn]
+                    ["reach", name, *src, *jcl_flags, "--dataset", dsn]
                     + [*copy, "--format", "text"]
                 )
         else:
@@ -408,6 +414,48 @@ def plan(
         *_dataset_plan(question, checkout),
         *_program_plan(question, programs, checkout),
         *_copybook_plan(words, programs, checkout, config),
+    ] or _scan_db_plan(words, checkout.layout.root)
+
+
+#: Marks a planned command `lucille` runs itself, not `lucille.cobol`.
+LU = "@lu"
+
+
+def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
+    """For a question naming nothing the COBOL source declares: ``lu
+    call-tree T`` for each CICS transaction and ``lu metrics P`` for each
+    assembler or PL/I program the scan database knows by a name it
+    gives."""
+    # Imported here: lucille.scan takes most of a second to load, and the
+    # prompt hook runs ask on every prompt.
+    from lucille.scan.api import DEFAULT_DB
+
+    db = Path(root) / DEFAULT_DB
+    if not words or not db.is_file():
+        return []
+    try:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        try:
+            transactions = {
+                str(name).upper()
+                for (name,) in con.execute(
+                    "SELECT name FROM entry_points WHERE kind = 'cics_transaction'"
+                )
+            }
+            programs = {
+                str(name or Path(path).stem).upper()
+                for name, path in con.execute(
+                    "SELECT name, path FROM files WHERE kind = 'program'"
+                    " AND language <> 'cobol'"
+                )
+            }
+        finally:
+            con.close()
+    except sqlite3.Error:
+        logger.debug("cannot read the scan database %s", db, exc_info=True)
+        return []
+    return [[LU, "call-tree", name] for name in sorted(words & transactions)] + [
+        [LU, "metrics", name] for name in sorted(words & programs - transactions)
     ]
 
 
@@ -496,6 +544,8 @@ _SHOWN = {
 def shown(argv: Sequence[str]) -> str:
     """*argv* (a lucille.cobol subcommand line, after any leading
     ``--config FILE`` / ``--no-config``) as the user would type it."""
+    if argv[:1] == [LU]:
+        return "lu " + " ".join(argv[1:])
     lead = 2 if argv[:1] == ["--config"] else 1 if argv[:1] == ["--no-config"] else 0
     flags, rest = list(argv[:lead]), list(argv[lead:])
     return "lu cobol " + " ".join([*flags, _SHOWN.get(rest[0], rest[0]), *rest[1:]])
@@ -534,10 +584,15 @@ def run_command(
     ``--config FILE`` / ``--no-config`` ask itself was given, #102);
     ``(exit status, output)``, the status :data:`TIMED_OUT` when it was
     stopped after *timeout* seconds."""
+    command = (
+        ["lucille", *argv[1:]]
+        if argv[:1] == [LU]
+        else ["lucille.cobol", *config_flags, *argv]
+    )
     try:
         done = subprocess.run(
             # -P: the cwd is the analysed tree; never import Python planted there (#150).
-            [sys.executable, "-P", "-m", "lucille.cobol", *config_flags, *argv],
+            [sys.executable, "-P", "-m", *command],
             cwd=root,
             capture_output=True,
             text=True,
@@ -716,7 +771,7 @@ def answer(
     flags = config_flags(config)
     for planned_argv in planned:
         # Shown with the config it ran with, so rerunning it agrees.
-        argv = [*flags, *planned_argv]
+        argv = planned_argv if planned_argv[:1] == [LU] else [*flags, *planned_argv]
         left = budget.left() if budget else None
         if left is not None and left <= 0:
             status, out = TIMED_OUT, ""
@@ -874,10 +929,21 @@ def _jcl_lines(checkout: Checkout) -> str:
 def routing_block(checkout: Checkout) -> str:
     """The AGENTS.md / CLAUDE.md block: the --help question table with this
     checkout's folders."""
-    src = " ".join(f"{d}/" for d in checkout.program_dirs()) or "src/"
-    jcl = " ".join(f"{d}/" for d in checkout.jcl_dirs()) or "jcl/"
-    table = QUESTIONS.replace("src/ --jcl jcl/", f"{src} --jcl {jcl}").replace(
-        "MEMBER src/", f"MEMBER {src}"
+    src = " ".join(f"{d}/" for d in checkout.program_dirs()) or "."
+    # --jcl takes one folder per flag.
+    jcl = " ".join(f"--jcl {d}/" for d in checkout.jcl_dirs()) or "--jcl ."
+    copies = " ".join(
+        f"--copybook-path {checkout.rel(d)}/" for d in checkout.layout.copybook_dirs
+    )
+    table = (
+        QUESTIONS.replace("src/ --jcl jcl/", f"{src} {jcl}")
+        .replace("MEMBER src/", f"MEMBER {src}")
+        # The help's placeholders, where the checkout has no such folder.
+        .replace("--root src/", "--root .")
+        .replace(
+            "codebase-graph src/ --copybook-path copy/",
+            f"codebase-graph {src} {copies}".rstrip(),
+        )
     )
     table = "\n".join(table.splitlines()[1:])  # drop the heading line
     copy = ", ".join(f"`{checkout.rel(d)}/`" for d in checkout.layout.copybook_dirs)
@@ -961,7 +1027,11 @@ def _hook_writes(root: str) -> list[tuple[str, str]]:
 
 
 def _cmd_init(args: argparse.Namespace) -> None:
-    root = os.path.abspath(args.root or os.getcwd())
+    given = getattr(args, "root_path", None)
+    if given and args.root and os.path.abspath(given) != os.path.abspath(args.root):
+        print("lu init: give the checkout once (DIR or --root)", file=sys.stderr)
+        sys.exit(2)
+    root = os.path.abspath(given or args.root or os.getcwd())
     checkout = Checkout.scan(discover_layout(root))
     if not checkout.layout.programs:
         print(f"lu init: no COBOL programs under {root}", file=sys.stderr)
@@ -1105,6 +1175,13 @@ def _build_init_parser(subparsers: Subparsers) -> None:
             "per-user cache (`lu cache info`), so the first question does not pay\n"
             "for a parse of the whole checkout. Later, only changed files are read."
         ),
+    )
+    p.add_argument(
+        "root_path",
+        nargs="?",
+        metavar="DIR",
+        default=None,
+        help="Top of the checkout, as --root (default: the current directory)",
     )
     p.add_argument(
         "--root",

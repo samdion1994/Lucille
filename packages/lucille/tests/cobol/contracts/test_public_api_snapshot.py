@@ -126,6 +126,7 @@ API = [
     "compute_record_layout",
     "config_to_toml",
     "contained_node_ids",
+    "copy_member_key",
     "copybook_item_names",
     "decode_field",
     "deps",

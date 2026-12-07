@@ -1563,6 +1563,8 @@ def _cmd_convert(args: argparse.Namespace) -> None:
         if args.report:
             _json_out(report.to_dict(), args.compact, args.report)
         sys.exit(1)
+    for caveat in report.caveats:
+        print(f"note: {caveat}", file=sys.stderr)
     _write_convert_bytes(
         out_bytes,
         output_path,
@@ -1570,3 +1572,11 @@ def _cmd_convert(args: argparse.Namespace) -> None:
     )
     if args.report:
         _json_out(report.to_dict(), args.compact, args.report)
+    left_out = report.records_read - report.records_written
+    if left_out > 0:
+        # The file was written without them: not a success.
+        print(
+            f"error: {left_out} of {report.records_read} record(s) were left out",
+            file=sys.stderr,
+        )
+        sys.exit(1)

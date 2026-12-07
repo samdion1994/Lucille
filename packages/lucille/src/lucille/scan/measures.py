@@ -88,17 +88,36 @@ def text_measures(text: str, size: int, language: str) -> dict[str, int]:
 
 
 _ENTRY = re.compile(r"\s*(\d{1,2})\s+([A-Za-z0-9:][A-Za-z0-9:-]*)")
-_NOT_NAMES = frozenset({"FILLER", "PIC", "PICTURE", "REDEFINES", "OCCURS", "USAGE"})
+_NOT_NAMES = frozenset(
+    {
+        "FILLER",
+        "PIC",
+        "PICTURE",
+        "REDEFINES",
+        "OCCURS",
+        "USAGE",
+        "THROUGH",
+        "THRU",
+        "VALUE",
+        "VALUES",
+    }
+)
 
 
 def copybook_fields(text: str) -> list[list[Any]]:
     """The data items a copybook's text declares: ``[name, level, line]``."""
     fields: list[list[Any]] = []
+    # An entry starts only after the one before it ended with its period:
+    # ``88 MONTH VALUE 1`` continued by ``1 THROUGH 12.`` names no item.
+    ended = True
     for number, line in enumerate(text.splitlines(), 1):
         if _is_comment(line, "cobol"):
             continue
         fixed = len(line) > 7 and not line[:6].strip(" 0123456789")
-        found = _ENTRY.match(line[6:72] if fixed else line)
+        code = line[6:72] if fixed else line
+        found = _ENTRY.match(code) if ended else None
+        if code.strip():
+            ended = code.rstrip().endswith(".")
         if not found:
             continue
         level, name = int(found.group(1)), found.group(2).upper().rstrip(".")
@@ -116,6 +135,7 @@ def _copy_fields(
     source_map = getattr(result, "expansion_source_map", None) or {}
     named: dict[str, set[str]] = defaultdict(set)
     grouped: dict[str, set[str]] = defaultdict(set)
+    declared: dict[str, dict[int, str]] = {}
     for item in cobol_api.collect_declared_items(result.ast):
         line = int(getattr(getattr(item, "location", None), "line", 0) or 0)
         origin = source_map.get(line)
@@ -124,11 +144,28 @@ def _copy_fields(
         file = str(origin[0]).replace("\\", "/")
         if file and file != rel and not file.endswith("/" + rel):
             found = grouped if line in unused else named
-            found[Path(file).stem.upper()].add(str(item.name).upper())
+            # The name as the copybook spells it: COPY ... REPLACING turns
+            # ``:TAG:-ID`` into ``WS-ID``, and ``copybook_fields`` lists the
+            # copybook's own text.
+            raw = _copybook_names(str(origin[0]), declared).get(int(origin[1]))
+            found[Path(file).stem.upper()].add(raw or str(item.name).upper())
     return (
         {member: sorted(names) for member, names in sorted(named.items())},
         {member: sorted(names) for member, names in sorted(grouped.items())},
     )
+
+
+def _copybook_names(path: str, cache: dict[str, dict[int, str]]) -> dict[int, str]:
+    """Line -> the item name the copybook at *path* declares there (as
+    :func:`copybook_fields` reads it); ``{}`` when it cannot be read."""
+    if path not in cache:
+        try:
+            text = str(cobol_api.read_program_source(path))
+        except Exception:  # EncodingError, the read failing included
+            logger.debug("cannot read copybook %s", path, exc_info=True)
+            text = ""
+        cache[path] = {line: name for name, _level, line in copybook_fields(text)}
+    return cache[path]
 
 
 def _own(item: dict[str, Any], rel: str) -> bool:
@@ -172,9 +209,14 @@ def _dead_and_unused(result: Any, rel: str) -> dict[str, Any]:
     unused = cobol_api.stamp_report_origins(
         cobol_api.UnusedVariableAnalyzer().analyze(result.ast).to_dict(), source_map
     )
-    items = [i for i in unused.get("unused_variables", []) if not i.get("used_group")]
+    items = [
+        i
+        for i in unused.get("unused_variables", [])
+        if not i.get("used_group") and not i.get("in_using")
+    ]
     own = [i for i in items if _own(i, rel)]
-    dead_items = dead.get("dead_code", [])
+    # A THRU range's end is named by its PERFORM: not deletable code.
+    dead_items = [i for i in dead.get("dead_code", []) if not i.get("thru_end")]
     by_line = {
         int((i.get("location") or {}).get("line") or 0): bool(i.get("used_group"))
         for i in unused.get("unused_variables", [])

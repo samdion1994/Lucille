@@ -430,6 +430,7 @@ class _SiteDispatch:
             named_outputs=named,
             case_id=case_id,
             no_answer_status="-901",
+            varchars=self.layout.varchars if self.layout else None,
         )
         return _in_branch([line.lstrip() for line in dispatched])
 

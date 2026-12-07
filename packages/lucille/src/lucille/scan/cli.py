@@ -29,7 +29,12 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "scratch unless --incremental."
         ),
     )
-    parser.add_argument("repo", help="the repository (a directory) to scan")
+    parser.add_argument(
+        "repo",
+        nargs="?",
+        default=".",
+        help="the repository (a directory) to scan (default: the current directory)",
+    )
     parser.add_argument(
         "--db",
         default=DEFAULT_DB,

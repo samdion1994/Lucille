@@ -45,6 +45,7 @@ from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
     FAILED,
+    NESTED_PROGRAM,
     NOT_PARSED,
     PARTIAL,
     ScannedFile,
@@ -212,7 +213,11 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 13: a ``writes_table`` row carries ``write_verb``.
 #: 14: lint findings of COBOL programs and JCL files (``measures["lint"]``),
 #: every dead paragraph and unused field (no longer the first 50).
-EXTRACT_VERSION = 14
+#: 15: nested COBOL programs (``nested_program``), COPY members without a
+#: file extension, free-format COPY, unused fields and paragraphs leave out
+#: USING parameters and THRU range ends, copybook fields by their own
+#: spelling (COPY REPLACING), PL/I include members.
+EXTRACT_VERSION = 15
 
 
 def _members_tag() -> str:
@@ -275,6 +280,8 @@ def _extract_cobol(
     record.parse_status, record.error = found.status, found.error
     record.connections = found.connections
     record.reads = tuple(found.copy_members)
+    if found.nested:
+        record.defines = {NESTED_PROGRAM: tuple(found.nested)}
     record.traits = found.traits
     record.rules = found.rules
     record.measures = found.measures
@@ -520,11 +527,37 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
     except ConfigError as exc:
         logger.warning("wrappers not read: %s", exc)
         return str(exc)[:1000]
-    if ctx.inputs.wrappers:
-        ctx.wrappers_tag = fingerprint.digest(
-            [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
-        )
+    parts = [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
+    settings = _cobol_settings(root)
+    if settings:
+        parts.append(settings)
+    if parts:
+        ctx.wrappers_tag = fingerprint.digest(parts)
     return None
+
+
+def _cobol_settings(root: Path) -> str:
+    """The ``[cobol]`` settings of the config at or above *root* that change
+    what a COBOL program's stored results hold (its copybook folders, source
+    format, ``define`` symbols, debugging lines); ``""`` when none is set.
+
+    Part of every COBOL program's context, so a scan after ``lu init``
+    writes ``copybook_path`` reads every program again instead of carrying
+    the rows stored without their copybooks."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        config = load_project_config(root)
+    except ConfigError:
+        logger.debug("cobol settings not read", exc_info=True)
+        return ""
+    fields = (
+        config.copybook_path,
+        config.source_format,
+        config.define,
+        config.debug_lines,
+    )
+    return "" if not any(fields) else f"cobol:{fields!r}"
 
 
 def _scan_detail(

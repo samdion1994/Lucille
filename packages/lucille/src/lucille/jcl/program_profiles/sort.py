@@ -175,6 +175,20 @@ def _dataset_notes(step: Step, statements: list[ControlStatement]) -> list[str]:
     return notes
 
 
+def sort_output_ddnames(step: Step) -> set[str]:
+    """The DDs a sort *step* writes: ``SORTOUT``, every ``SORTOFnn`` it
+    codes, and each ``OUTFIL``'s ``FNAMES=`` / ``FILES=`` DDs."""
+    raw = _sysin_text(step, card_images=True) or ""
+    _, outputs = _io_ddnames(parse_control_statements(raw, _OPERATIONS))
+    outputs.add("SORTOUT")
+    outputs.update(
+        (dd.name or "").upper()
+        for dd in step.dd_statements
+        if (dd.name or "").upper().startswith("SORTOF")
+    )
+    return outputs
+
+
 class SortProfile(ProgramProfile):
     program_names = frozenset({"SORT", "DFSORT", "ICEMAN", "SORTD", "SYNCSORT"})
 

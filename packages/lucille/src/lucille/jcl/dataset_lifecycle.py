@@ -85,7 +85,7 @@ class DatasetEvent:
 
     step_name: str
     dd_name: str
-    action: str  # "ALLOCATE", "OPEN_EXCLUSIVE", "OPEN_SHARED", "EXTEND", "UNCATALOG", "DELETE"
+    action: str  # "ALLOCATE", "OPEN_EXCLUSIVE", "OPEN_SHARED", "EXTEND", "UNCATALOG", "DELETE"; IDCAMS: "DEFINE", "LOAD", "READ"
     disp_status: str
     disp_normal: str = ""
     disp_abnormal: str = ""
@@ -93,6 +93,9 @@ class DatasetEvent:
     concatenation_member: int = 0
     explicit_volume: bool = False
     path: _Path = ()
+    #: The IDCAMS command that makes the event (``DEFINE CLUSTER``,
+    #: ``DELETE``, ``REPRO OUTFILE``); ``""`` for a DD's DISP.
+    command: str = ""
 
     @property
     def dd_label(self) -> str:
@@ -109,6 +112,8 @@ class DatasetEvent:
 _CATLG_VALUES = frozenset({"CATLG", "CATALOG"})
 _DELETE_VALUES = frozenset({"DELETE"})
 _UNCATLG_VALUES = frozenset({"UNCATLG"})
+#: Actions that create the dataset: a ``NEW`` DD, an IDCAMS ``DEFINE``.
+_CREATING_ACTIONS = frozenset({"ALLOCATE", "DEFINE"})
 
 
 def _names_volume(dd: DDStatement) -> bool:
@@ -124,6 +129,14 @@ def _names_volume(dd: DDStatement) -> bool:
         if "SER=" in text or "REF=" in text:
             return True
     return False
+
+
+def _is_dummy(dd: DDStatement) -> bool:
+    """A ``DD DUMMY``: it allocates no dataset, whatever its ``DSN``."""
+    return any(
+        key.startswith("_pos_") and str(value).upper() == "DUMMY"
+        for key, value in dd.parameters.items()
+    )
 
 
 def _action_from_disp(status: str) -> str:
@@ -211,6 +224,7 @@ def _step_events(
     lifecycle: dict[str, list[DatasetEvent]],
     by_dd: dict[str, str],
     path: _Path,
+    idcams: bool = False,
 ) -> _StepEvents | None:
     """Record *step*'s events into *lifecycle*; ``None`` when it has none."""
     step_name = step.name or ""
@@ -223,7 +237,7 @@ def _step_events(
             owner, member = dd.name, 0
         elif owner:
             member = member + 1 if member else 2
-        if not dd.dataset_name:
+        if not dd.dataset_name or _is_dummy(dd):
             continue
         # A backward reference names the dataset of the DD it points at;
         # NULLFILE and an unresolvable reference name none.
@@ -251,7 +265,50 @@ def _step_events(
         events = lifecycle.setdefault(dsn_key, [])
         step_events.append((dsn_key, len(events), event))
         events.append(event)
+    if idcams and (step.program or "").upper() == "IDCAMS":
+        for dsn_key, event in _idcams_events(step, path):
+            events = lifecycle.setdefault(dsn_key, [])
+            step_events.append((dsn_key, len(events), event))
+            events.append(event)
     return _StepEvents(step_events, path) if step_events else None
+
+
+def _idcams_action(role: str, command: str) -> tuple[str, str, str]:
+    """``(action, status, normal)`` of an IDCAMS command use: a ``DEFINE``
+    (or the new name of an ``ALTER``) catalogs the dataset, ``DELETE``
+    deletes it, the other writes load it and the reads read it."""
+    if role == "delete":
+        return "DELETE", "OLD", "DELETE"
+    if role == "write" and command.startswith(("DEFINE", "ALTER")):
+        return "DEFINE", "NEW", "CATLG"
+    if role == "write":
+        return "LOAD", "OLD", ""
+    return "READ", "SHR", ""
+
+
+def _idcams_events(step: Step, path: _Path) -> list[tuple[str, DatasetEvent]]:
+    """The events of an IDCAMS *step*'s commands, in command order: they run
+    after the step's DDs are allocated."""
+    from .program_profiles.idcams import idcams_command_uses
+
+    found: list[tuple[str, DatasetEvent]] = []
+    for role, dsn, dd_name, command in idcams_command_uses(step):
+        name = dsn.strip().upper()
+        if not name or "&" in name:
+            continue
+        action, status, normal = _idcams_action(role, command)
+        event = DatasetEvent(
+            step_name=step.name or _UNNAMED_STEP,
+            dd_name=dd_name,
+            action=action,
+            disp_status=status,
+            disp_normal=normal,
+            line_number=step.line_number,
+            path=path,
+            command=command,
+        )
+        found.append((name, event))
+    return found
 
 
 def _collect_events(
@@ -259,6 +316,7 @@ def _collect_events(
     lifecycle: dict[str, list[DatasetEvent]],
     by_dd: dict[str, str],
     path: _Path = (),
+    idcams: bool = False,
 ) -> list[_Node]:
     """Record the events of *items* into *lifecycle*, keeping their IF shape.
 
@@ -280,10 +338,18 @@ def _collect_events(
             nodes.append(
                 _Branch(
                     _collect_events(
-                        item.then_steps, lifecycle, by_dd, path + ((branch, True),)
+                        item.then_steps,
+                        lifecycle,
+                        by_dd,
+                        path + ((branch, True),),
+                        idcams,
                     ),
                     _collect_events(
-                        item.else_steps, lifecycle, by_dd, path + ((branch, False),)
+                        item.else_steps,
+                        lifecycle,
+                        by_dd,
+                        path + ((branch, False),),
+                        idcams,
                     ),
                 )
             )
@@ -292,7 +358,7 @@ def _collect_events(
             continue
         bypassable = _cond_may_bypass(item)
         step_path = path + ((id(item), True),) if bypassable else path
-        node = _step_events(item, lifecycle, by_dd, step_path)
+        node = _step_events(item, lifecycle, by_dd, step_path, idcams)
         if node is None:
             continue
         nodes.append(_Branch([node], []) if bypassable else node)
@@ -304,7 +370,9 @@ def _collect_events(
 # ---------------------------------------------------------------------------
 
 
-def analyze_dataset_lifecycle(job: Job) -> dict[str, list[DatasetEvent]]:
+def analyze_dataset_lifecycle(
+    job: Job, *, idcams: bool = False
+) -> dict[str, list[DatasetEvent]]:
     """Build a per-dataset event log for *job*.
 
     Iterates all steps in execution order (flattening conditional branches)
@@ -314,6 +382,10 @@ def analyze_dataset_lifecycle(job: Job) -> dict[str, list[DatasetEvent]]:
 
     Args:
         job: Parsed job to analyse.
+        idcams: Also record what IDCAMS steps' commands do, after the
+            step's DDs: ``DEFINE`` (action ``DEFINE``), ``DELETE``,
+            ``REPRO`` / ``BLDINDEX`` / ``EXPORT`` targets (``LOAD``) and
+            sources (``READ``), each with its :attr:`DatasetEvent.command`.
 
     Returns:
         Dictionary mapping **uppercased dataset name** to an ordered list of
@@ -326,7 +398,7 @@ def analyze_dataset_lifecycle(job: Job) -> dict[str, list[DatasetEvent]]:
             print(dsn, [e.action for e in evts])
     """
     lifecycle: dict[str, list[DatasetEvent]] = {}
-    _collect_events(job.steps, lifecycle, {})
+    _collect_events(job.steps, lifecycle, {}, idcams=idcams)
     return lifecycle
 
 
@@ -432,7 +504,7 @@ class _LifecycleChecker:
         self.deletions: dict[str, list[tuple[int, _Path]]] = {}
         for step in _iter_step_events(nodes):
             for dsn, pos, evt in step.events:
-                if evt.action == "ALLOCATE":
+                if evt.action in _CREATING_ACTIONS:
                     self.allocations.setdefault(dsn, []).append((pos, step.path))
                 elif evt.disp_normal == "DELETE" and evt.disp_status != "NEW":
                     self.deletions.setdefault(dsn, []).append((pos, step.path))
@@ -489,13 +561,19 @@ class _LifecycleChecker:
         is_catlg = (
             evt.disp_normal in _CATLG_VALUES or evt.disp_abnormal in _CATLG_VALUES
         )
-        if evt.action == "ALLOCATE" and is_catlg and cataloged_by is not None:
+        if evt.action in _CREATING_ACTIONS and is_catlg and cataloged_by is not None:
             # Already cataloged and not subsequently deleted/uncataloged.
+            how = (
+                f"defined by IDCAMS {evt.command}"
+                if evt.command
+                else "allocated with DISP=NEW,CATLG"
+            )
+            where = "" if evt.command else f" (DD {evt.dd_label})"
             self._report(
                 dsn,
                 pos,
-                f"Dataset '{dsn}' allocated with DISP=NEW,CATLG in step "
-                f"'{evt.step_name}' (DD {evt.dd_label}) but was already "
+                f"Dataset '{dsn}' {how} in step "
+                f"'{evt.step_name}'{where} but was already "
                 f"cataloged in step '{cataloged_by.step_name}' without "
                 f"an intervening DELETE or UNCATLG",
                 evt,
@@ -648,5 +726,5 @@ def validate_dataset_lifecycle(job: Job) -> list[ValidationError]:
         List of :class:`~lucille.jcl.errors.ValidationError` objects.
     """
     counts: dict[str, int] = {}
-    nodes = _group_by_library(_collect_events(job.steps, {}, {}), counts)
+    nodes = _group_by_library(_collect_events(job.steps, {}, {}, idcams=True), counts)
     return _LifecycleChecker(nodes).errors(counts)

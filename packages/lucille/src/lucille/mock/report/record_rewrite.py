@@ -229,6 +229,7 @@ def build_recording_report(
                     "it is a USAGE POINTER/PROCEDURE-POINTER/INDEX item, "
                     "whose DISPLAY text is an address, not data -- assert it "
                     "by hand if at all (e.g. TO BE NULL)",
+                    final=True,
                 )
             )
             continue
@@ -244,12 +245,15 @@ def build_recording_report(
                     "its PICTURE has P scaling positions, which DISPLAY "
                     "leaves out of the text it prints -- write this EXPECT "
                     "by hand with the scaled value",
+                    final=True,
                 )
             )
             continue
         not_text = _not_text_reason(value)
         if not_text is not None:
-            report.skipped.append(SkippedStub(stub.line, stub.data_name, not_text))
+            report.skipped.append(
+                SkippedStub(stub.line, stub.data_name, not_text, final=True)
+            )
             continue
         report.recorded.append(RecordedExpectation(stub=stub, value=value))
     return report
@@ -337,16 +341,27 @@ def rewrite_cut_text(
     Labels are inserted bottom-up, so every stub's original line number
     stays valid while the earlier ones are rewritten.
 
-    Returns `None` (write nothing) when nothing was recorded -- a command
+    Returns `None` (write nothing) when nothing was recorded and no stub was
+    found unrecordable (`SkippedStub.final`, which becomes a `*> NOT
+    RECORDABLE` note) -- a command
     that recorded zero stubs must not touch the file at all. Lines are
     joined with `cut_text`'s own newline (`\r\n` when it has one), so the
     caller must read without newline translation and write with
     `newline=""`.
     """
-    if not report.recorded and not report.counts:
+    final = [skip for skip in report.skipped if skip.final]
+    if not report.recorded and not report.counts and not final:
         return None
 
     lines = split_source_lines(cut_text)
+    for skip in final:
+        # No run can record it: a note, so later runs stop asking for a
+        # --record-expectations that would skip it again.
+        original = lines[skip.line - 1]
+        indent = original[: len(original) - len(original.lstrip())]
+        lines[skip.line - 1] = (
+            f"{indent}*> NOT RECORDABLE {skip.data_name} -- {skip.reason}"
+        )
     recorded_lines: set[int] = set()
     for counted in report.counts:
         original = lines[counted.stub.line - 1]
