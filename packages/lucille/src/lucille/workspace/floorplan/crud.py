@@ -340,6 +340,8 @@ def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     crud = graph.get("crud") or {}
     members, stores = crud.get("members", []), crud.get("stores", [])
     wanted = item.strip().replace("\\", "/")
+    if not wanted:
+        return {"error": "name a member or store of the CRUD matrix"}
     upper = wanted.upper()
 
     def is_member(m: dict[str, Any]) -> bool:

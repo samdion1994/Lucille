@@ -399,11 +399,34 @@ def test_mcp_floorplan_map(repo: Path, built: Path) -> None:
         tools.floorplan_map("show", id="nope")
     with pytest.raises(ToolError):
         tools.floorplan_map("impact", id="nope")
+    for command in ("impact", "crud"):
+        with pytest.raises(ToolError, match="name a member or store"):
+            tools.floorplan_map(command, id="  ")
     assert "floorplan_map" in select_tools("auto", workspace)
     (built / "graph.json").unlink()
     assert "floorplan_map" not in select_tools("auto", workspace)
     with pytest.raises(ToolError, match="lu floorplan build"):
         tools.floorplan_map("overview")
+
+
+def test_mcp_floorplan_map_crud_takes_limit(tmp_path: Path) -> None:
+    (tmp_path / "floorplan").mkdir()
+    stores = [{"name": f"T{i}", "kind": "table", "ref": ""} for i in range(3)]
+    graph = {
+        "nodes": [],
+        "files": {},
+        "crud": {
+            "members": [{"name": "PGM", "ref": "f:PGM.cbl", "kind": "program"}],
+            "stores": stores,
+            "cells": [[0, i, "R", []] for i in range(3)],
+        },
+    }
+    (tmp_path / "floorplan" / "graph.json").write_text(json.dumps(graph), "utf-8")
+    tools = CobolTools(Workspace(tmp_path, ProjectConfig()))
+    found = tools.floorplan_map("crud", id="PGM", limit=2)
+    assert [s["name"] for s in found["answer"]["stores"]] == ["T0", "T1"]
+    assert found["truncated"] == [{"field": "stores", "shown": 2, "total": 3}]
+    assert len(tools.floorplan_map("crud", id="PGM")["answer"]["stores"]) == 3
 
 
 def test_mcp_floorplan_map_kind_is_checked(repo: Path, built: Path) -> None:

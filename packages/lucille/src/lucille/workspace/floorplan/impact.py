@@ -186,6 +186,8 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     """What a change to *item* (a member path or ``f:`` id or unique name,
     a store's name, ``s:<index>`` or card id) may reach. ``{"error": ...}``
     when the map has no such member or store, or several stores that name."""
+    if not item.strip():
+        return {"error": "name a member or store on the map"}
     ix = _Index(graph)
     path = ix.path_of(item)
     store = ix.store_index(item)
