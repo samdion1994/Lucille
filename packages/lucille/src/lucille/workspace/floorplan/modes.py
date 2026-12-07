@@ -21,7 +21,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from lucille.workspace.floorplan.architect_diagram import build_diagram, online_evidence
-from lucille.workspace.floorplan.scan_data import ScanData, ScanLink
+from lucille.workspace.floorplan.scan_data import ScanData, ScanLink, access_type
 
 #: The modes, the first being the default.
 MODES = ("analyst", "developer", "architect")
@@ -98,15 +98,12 @@ def _program_facts(links: list[ScanLink], paths: dict[int, str]) -> dict[str, An
             target = next((paths[x.target_id] for x in found if x.target_id), "")
             entry: list[Any] = [name, _lines(x.line for x in found), target]
             if cics:
-                via = next(
-                    (
-                        str(x.detail.get("cics_command"))
-                        for x in found
-                        if x.detail.get("cics_command")
-                    ),
-                    "",
-                )
-                entry.append(via)
+                # every kind of call: "CALL/XCTL" when a program both CALLs
+                # and XCTLs to it; "" when every call is a plain CALL
+                kinds = {
+                    str(x.detail.get("cics_command") or "CALL").upper() for x in found
+                }
+                entry.append("" if kinds == {"CALL"} else "/".join(sorted(kinds)))
             out.append(entry)
         return out
 
@@ -183,11 +180,16 @@ def _sides(graph: dict[str, Any], scan: ScanData) -> tuple[set[str], set[str]]:
             and link.source_kind != "transaction"  # a DFHCSDUP DEFINE, not a step
         ):
             run.add(target)
+    batch_run = _closure(run, calls)
     online_start = {
         r["f"] for r in graph.get("routes", []) if kinds.get(r["f"]) == "program"
     }
-    online_start |= {
-        f["p"] for f in graph["files"] if str(f.get("n", "")).startswith("area.")
+    online_start |= {  # an area also holds its jobs and the programs they run
+        f["p"]
+        for f in graph["files"]
+        if str(f.get("n", "")).startswith("area.")
+        and kinds.get(f["p"]) == "program"
+        and f["p"] not in batch_run
     }
     online_start |= {
         p
@@ -196,7 +198,7 @@ def _sides(graph: dict[str, Any], scan: ScanData) -> tuple[set[str], set[str]]:
     }
     online = _closure(online_start, calls)
     jobs = {p for p, k in kinds.items() if k in ("job", "proc")}
-    batch = jobs | _closure(run, calls)
+    batch = jobs | batch_run
     return online, batch
 
 
@@ -274,8 +276,9 @@ def _access_by_member(scan: ScanData) -> dict[str, dict[str, set[str]]]:
     paths = {f.id: f.path for f in scan.files}
     out: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for link in scan.links:
-        if link.type in _READS | _WRITES and link.source_id in paths:
-            out[paths[link.source_id]][link.target_name].add(link.type)
+        kind = access_type(link)
+        if kind in _READS | _WRITES and link.source_id in paths:
+            out[paths[link.source_id]][link.target_name].add(kind)
     return out
 
 

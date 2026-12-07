@@ -33,6 +33,7 @@ from lucille.mock.runtime.broker import (
     RecordedEvent,
     RecordingBrokerHandler,
 )
+from lucille.mock.runtime.cics_recovery import Recoverable, UnitOfWork, ascii_upper
 from lucille.mock.runtime.executor import fixed_now
 from lucille.mock.runtime.vsam_store import VsamResult, VsamStore
 
@@ -64,6 +65,19 @@ HOP_LIMIT_ABEND = "AICA"
 
 #: A file request CICS answers INVREQ (an ENDBR with no browse to end).
 _INVALID_REQUEST = VsamResult("90", message="invalid request")
+#: Commands that change a file or a queue: what a backout may put back.
+_CHANGES = frozenset(
+    {
+        "WRITE",
+        "REWRITE",
+        "DELETE",
+        "WRITEQ TS",
+        "DELETEQ TS",
+        "WRITEQ TD",
+        "READQ TD",
+        "DELETEQ TD",
+    }
+)
 
 
 def _item_index(raw: str, count: int) -> int | None:
@@ -312,6 +326,24 @@ class CicsSession:
         # CSD registries
         self.transid_to_program: dict[str, str] = {}
         self.file_to_dsname: dict[str, str] = {}
+        #: CICS file -> the alternate key it reads its dataset by (a file
+        #: over an alternate index path); a file not here reads by the
+        #: primary key.
+        self.file_key_names: dict[str, str] = {}
+        #: Store file -> the name, in a TESTDATA folder's manifest, of the
+        #: file its records came from (`lu mock screens --save-data`
+        #: writes them back under that name).
+        self.data_sources: dict[str, str] = {}
+        #: What the CSD makes recoverable, and the copies a backout puts
+        #: back (`cics_recovery`).
+        self.recoverable = Recoverable()
+        self.unit_of_work = UnitOfWork()
+        #: How many LINKs deep the running program is (0: the task's first
+        #: level), how many programs the last LINK ran (XCTLs at its
+        #: level), and the COMMAREA a linked program held when it RETURNed.
+        self.link_depth = 0
+        self.link_hops = 0
+        self.link_return: str | None = None
         # BMS registry: (mapset, map_name) -> BmsMap
         self.bms_maps: dict[tuple[str, str], BmsMap] = {}
 
@@ -325,6 +357,8 @@ class CicsSession:
         self.channels: dict[str, dict[str, str]] = {}
         self.tsq: dict[str, list[str]] = {}
         self._tsq_pos: dict[str, int] = {}
+        #: EIBTASKN of the task now running: a LINKed level is the same task.
+        self.task_number = 0
         #: Files with a browse a STARTBR began and no ENDBR has ended.
         self._browsing: set[str] = set()
         #: Programs a LINKed level may XCTL through before it is stopped.
@@ -335,6 +369,11 @@ class CicsSession:
         self.screens: list[CicsScreenState] = []
         self.pending_transition: CicsTransition | None = None
         self._link_runner: Callable[[str], None] | None = None
+
+    @property
+    def can_link(self) -> bool:
+        """Whether a LINK can run its program (a chain runner is running)."""
+        return self._link_runner is not None
 
     @property
     def eibcalen(self) -> int:
@@ -357,6 +396,7 @@ class CicsSession:
             dsname = str(res.attributes.get("DSNAME") or "").upper()
             if res.name and dsname:
                 self.file_to_dsname[res.name.upper()] = dsname
+        self.recoverable.read_csd(parsed.resources)
         return dict(self.transid_to_program)
 
     def load_bms(self, bms_source: str | Path) -> list[tuple[str, str]]:
@@ -408,6 +448,12 @@ class CicsSession:
             return self._program_control(cmd, args)
         if cmd in ("PUT CONTAINER", "GET CONTAINER", "DELETE CONTAINER"):
             return self._container_op(cmd, args)
+        if cmd in _CHANGES:
+            return self._change(cmd, args)
+        if cmd == "READQ TS":
+            name = ascii_upper(args.get("QUEUE", ""))
+            if self.recoverable.ts_queue(name):
+                self.unit_of_work.before_ts_read(self._tsq_pos, name)
         if cmd in ("WRITEQ TS", "READQ TS", "DELETEQ TS"):
             return self._tsq_op(cmd, args)
         if cmd in ("WRITEQ TD", "READQ TD", "DELETEQ TD"):
@@ -573,17 +619,89 @@ class CicsSession:
 
     # -- Program control -----------------------------------------------------
 
+    def _change(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        """Run a command that may change a recoverable resource, keeping a
+        copy first; a refused change (DUPREC, NOTFND, ...) changed nothing,
+        so its copy goes (a DUPKEY change was made)."""
+        held = self.unit_of_work.held()
+        self._before_change(cmd, args)
+        if cmd.endswith(" TS"):
+            resp, out = self._tsq_op(cmd, args)
+        elif cmd.endswith(" TD"):
+            resp, out = self._tdq_op(cmd, args)
+        else:
+            resp, out = self._file_op(cmd, args)
+        if resp not in (RESP_NORMAL, RESP_DUPKEY):
+            self.unit_of_work.forget_since(held)
+        return resp, out
+
+    def _before_change(self, cmd: str, args: dict[str, str]) -> None:
+        """Keep a copy of the recoverable resource `cmd` is about to
+        change, the first time the unit of work changes it."""
+        recoverable = self.recoverable
+        if cmd.endswith(" TS"):
+            name = ascii_upper(args.get("QUEUE", ""))
+            if recoverable.ts_queue(name):
+                self.unit_of_work.before_ts(self.tsq, name, self._tsq_pos)
+        elif cmd.endswith(" TD"):
+            name = ascii_upper(args.get("QUEUE", ""))
+            if name in recoverable.td_queues:
+                self.unit_of_work.before_td(self.tdq, name)
+        elif self.vsam_store is not None:
+            cics_file = args.get("FILE", "").upper()
+            target = self.file_to_dsname.get(cics_file, cics_file)
+            # Recovery belongs to the data set: any CICS file over it that
+            # the CSD makes recoverable makes every one recoverable.
+            over = {cics_file} | {
+                name for name, dsname in self.file_to_dsname.items() if dsname == target
+            }
+            if over & recoverable.files:
+                try:
+                    self.unit_of_work.before_file(self.vsam_store, target)
+                except KeyError:
+                    return  # an unknown file: the command fails on its own
+
+    def commit(self) -> None:
+        """End the unit of work: its changes stay."""
+        self.unit_of_work.commit()
+
+    def backout(self) -> list[str]:
+        """Put back every recoverable resource the unit of work changed, as
+        CICS does when a task abends or rolls back; what was put back."""
+        positions = dict(self.unit_of_work.ts_pos)
+        datasets = set(self.unit_of_work.files)
+        restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+        # Putting a data set back ends its browses in the store; end them
+        # here too, so ENDBR answers INVREQ as for any browse not begun.
+        self._browsing = {
+            cics_file
+            for cics_file in self._browsing
+            if self.file_to_dsname.get(cics_file, cics_file) not in datasets
+        }
+        for name, pos in positions.items():
+            # The read position goes back with the queue; a queue put back to
+            # before it existed is read from its start, as after DELETEQ TS.
+            if pos is None or name not in self.tsq:
+                self._tsq_pos.pop(name, None)
+            else:
+                self._tsq_pos[name] = pos
+        return restored
+
     def _program_control(
         self, cmd: str, args: dict[str, str]
     ) -> tuple[int, dict[str, str]]:
         if cmd == "SYNCPOINT":
             if args.get("ROLLBACK"):
+                self.backout()
                 if self._on_rollback is not None:
                     self._on_rollback()
-            elif self._on_syncpoint is not None:
-                self._on_syncpoint()
+            else:
+                self.commit()
+                if self._on_syncpoint is not None:
+                    self._on_syncpoint()
             return RESP_NORMAL, {}
         if cmd == "ABEND":
+            self.backout()
             code = args.get("ABCODE", "LUAB").upper()
             self.pending_transition = CicsTransition(
                 kind="ABEND",
@@ -611,7 +729,10 @@ class CicsSession:
             return RESP_NORMAL, {"PROGRAM": target}
         if cmd == "LINK":
             return self._do_link(args)
-        # RETURN [TRANSID(...)]
+        # RETURN [TRANSID(...)]: the end of the task, unless a LINKed
+        # program returns to its caller.
+        if self.link_depth == 0:
+            self.commit()
         next_tid = args.get("TRANSID", "").upper() or None
         self.pending_transition = CicsTransition(
             kind="RETURN",
@@ -639,6 +760,8 @@ class CicsSession:
         prev_invoking = self.invoking_program
         self.invoking_program = caller
         self.current_program = target
+        self.link_depth += 1
+        self.link_return = None
         try:
             self.pending_transition = None
             self._link_runner(target)
@@ -659,7 +782,9 @@ class CicsSession:
                 self.invoking_program = self.current_program
                 self.current_program = onward
                 self._link_runner(onward)
+            self.link_hops = hops
         finally:
+            self.link_depth -= 1
             self.current_program = caller
             self.invoking_program = prev_invoking
             # Clear callee's RETURN transition so caller continues cleanly.
@@ -705,7 +830,7 @@ class CicsSession:
     # -- TSQ / TDQ -----------------------------------------------------------
 
     def _tsq_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
-        qname = args.get("QUEUE", "").upper()
+        qname = ascii_upper(args.get("QUEUE", ""))
         if not qname:
             return RESP_QIDERR, {}
         if cmd == "WRITEQ TS":
@@ -751,7 +876,7 @@ class CicsSession:
         }
 
     def _tdq_op(self, cmd: str, args: dict[str, str]) -> tuple[int, dict[str, str]]:
-        qname = args.get("QUEUE", "").upper()
+        qname = ascii_upper(args.get("QUEUE", ""))
         if not qname:
             return RESP_QIDERR, {}
         if cmd == "WRITEQ TD":
@@ -824,8 +949,10 @@ class CicsSession:
             return RESP_FILENOTFOUND, {"ERROR": "no VsamStore attached to CicsSession"}
         cics_file = args.get("FILE", "").upper()
         target = self.file_to_dsname.get(cics_file, cics_file)
+        if cics_file in self.file_key_names and not args.get("KEY_NAME"):
+            args = {**args, "KEY_NAME": self.file_key_names[cics_file]}
         try:
-            res = self._run_vsam_for_cics(cmd, target, args)
+            res = self._run_vsam_for_cics(cmd, target, args, cics_file or target)
         except KeyError:
             return RESP_FILENOTFOUND, {"FILE": cics_file}
         resp = (
@@ -839,7 +966,12 @@ class CicsSession:
             out["RECORD_HEX"] = res.record.hex()
         return resp, out
 
-    def _run_vsam_for_cics(self, cmd: str, target: str, args: dict[str, str]) -> Any:
+    def _run_vsam_for_cics(
+        self, cmd: str, target: str, args: dict[str, str], browse: str
+    ) -> Any:
+        """Run file command `cmd` on store file `target` for CICS file
+        `browse`: each CICS file has its own browse position, also where
+        two (a base cluster and a path over it) share one store file."""
         assert self.vsam_store is not None
         store = self.vsam_store
         if cmd == "ENDBR":
@@ -847,37 +979,61 @@ class CicsSession:
             # with no browse to end the request is invalid (and opens
             # nothing).
             store._spec(target)  # an unknown file is still FILENOTFOUND
-            if target not in self._browsing:
+            if browse not in self._browsing:
                 return _INVALID_REQUEST
-            self._browsing.discard(target)
+            self._browsing.discard(browse)
             return VsamResult("00")
         if target not in store._open_modes:
             store.open(target, "I-O")
         key_bytes = args.get("RIDFLD", "").encode("latin-1")
         key_name = args.get("KEY_NAME") or None
         if cmd == "READ":
-            return store.read_key(target, key_bytes, key_name=key_name)
+            return store.read_key(target, key_bytes, key_name=key_name, browse=browse)
         if cmd == "WRITE":
             return store.write(target, args.get("FROM", "").encode("latin-1"))
         if cmd == "REWRITE":
             return store.rewrite(target, args.get("FROM", "").encode("latin-1"))
         if cmd == "DELETE":
-            return store.delete(target, key_bytes or None)
+            return store.delete(
+                target, key_bytes or None, key_name=key_name, browse=browse
+            )
         if cmd == "STARTBR":
-            return self._start_browse(target, key_bytes, key_name, args)
+            return self._start_browse(target, key_bytes, key_name, args, browse)
         if cmd == "READNEXT":
-            return store.read_next(target)
+            return store.read_next(target, browse=browse)
         if cmd == "READPREV":
-            return store.read_previous(target)
+            return store.read_previous(target, browse=browse)
         return _INVALID_REQUEST
 
+    def record_key(self, cics_file: str, record: bytes) -> bytes | None:
+        """The key of `record` as CICS file `cics_file` reads it: the
+        alternate key of a file over a path, else the primary key."""
+        store = self.vsam_store
+        if store is None:
+            return None
+        name = cics_file.upper()
+        target = self.file_to_dsname.get(name, name)
+        key_name = self.file_key_names.get(name)
+        if key_name is None:
+            return store.key_of(target, record)
+        try:
+            spec = store._spec(target).key_spec(key_name)
+        except KeyError:
+            return None
+        return None if spec is None else spec.extract(record)
+
     def _start_browse(
-        self, target: str, key: bytes, key_name: str | None, args: dict[str, str]
+        self,
+        target: str,
+        key: bytes,
+        key_name: str | None,
+        args: dict[str, str],
+        browse: str,
     ) -> VsamResult:
         assert self.vsam_store is not None
         store = self.vsam_store
         op = "=" if args.get("EQUAL") else ">="
-        started = store.start(target, key, op=op, key_name=key_name)
+        started = store.start(target, key, op=op, key_name=key_name, browse=browse)
         if (
             started.status == "23"
             and op != "="
@@ -887,9 +1043,9 @@ class CicsSession:
             # A key of all X'FF' starts the browse at the end of a file
             # that has records, for a READPREV of the last one; an empty
             # file stays NOTFND.
-            started = store.start_at_end(target, key_name=key_name)
+            started = store.start_at_end(target, key_name=key_name, browse=browse)
         if started.status == "00":
-            self._browsing.add(target)
+            self._browsing.add(browse)
         return started
 
 
@@ -936,6 +1092,8 @@ class CicsChainRunner:
         self.session = session
         self.executor = executor
         self.max_hops_per_turn = max_hops_per_turn
+        #: The programs the running turn has run, LINKed ones included.
+        self._programs: list[str] = []
 
     def run(
         self,
@@ -947,9 +1105,7 @@ class CicsChainRunner:
         recorder = RecordingBrokerHandler(CicsBrokerHandler(self.session))
         self.session.commarea = initial_commarea
         self.session.eibtrnid = initial_transid.upper()
-        self.session._link_runner = lambda prog: self.executor(
-            prog, self.session, recorder
-        )
+        self.session._link_runner = lambda prog: self._run_linked(prog, recorder)
         transcripts: list[CicsTurnTranscript] = []
         next_transid: str | None = initial_transid.upper()
         abend_code: str | None = None
@@ -976,6 +1132,11 @@ class CicsChainRunner:
             recorded_events=tuple(recorder.events),
         )
 
+    def _run_linked(self, program: str, broker: BrokerHandler) -> None:
+        """Run a LINKed program: it is one of the programs the turn ran."""
+        self._programs.append(program)
+        self.executor(program, self.session, broker)
+
     def _run_turn(
         self,
         turn_index: int,
@@ -1001,6 +1162,7 @@ class CicsChainRunner:
                 unknown_abend,
             )
         programs: list[str] = []
+        self._programs = programs
         transitions: list[CicsTransition] = []
         screen_start = len(self.session.screens)
         next_transid: str | None = None
@@ -1033,6 +1195,12 @@ class CicsChainRunner:
                 abend_code = tr.abend_code or "LUAB"
                 break
             break
+        # The task is over: an abend backs out its unit of work, any other
+        # end commits it.
+        if abend_code is not None:
+            self.session.backout()
+        else:
+            self.session.commit()
         turn_screens = tuple(self.session.screens[screen_start:])
         return (
             CicsTurnTranscript(

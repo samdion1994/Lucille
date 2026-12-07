@@ -1,0 +1,69 @@
+*> Add a transaction: COTRN02C checks both dates by CALLing CSUTLDTC, which
+*> runs compiled from CardDemo's own source; its CALL to the Language
+*> Environment service CEEDAYS is Lucille's emulation. The new id is the
+*> highest transaction id in the lu testdata files plus one.
+SCREENS "Transactions: add one"
+PROGRAMS "carddemo/app/cbl"
+COPYBOOKS "carddemo/app/cpy" "carddemo/app/cpy-bms"
+MAPS "carddemo/app/bms"
+RESOURCES "carddemo/app/csd/CARDDEMO.CSD"
+FILE USRSEC FROM "usrsec.txt" RECORD 80 KEY 1 8
+TESTDATA "testdata"
+START CC00
+
+TURN "the sign-on screen"
+    EXPECT MAP COSGN0A
+
+TURN "sign on"
+    TYPE "USER0001" INTO USERID
+    TYPE "PASSWORD" INTO PASSWD
+    PRESS ENTER
+    EXPECT MAP COMEN1A
+
+TURN "option 8 adds a transaction"
+    TYPE "8" INTO OPTION
+    PRESS ENTER
+    EXPECT PROGRAMS COMEN01C COTRN02C
+    EXPECT MAP COTRN2A
+
+TURN "30 February is not a date"
+    TYPE "0000000000000001" INTO CARDNIN
+    TYPE "01" INTO TTYPCD
+    TYPE "0001" INTO TCATCD
+    TYPE "POS TERM" INTO TRNSRC
+    TYPE "COFFEE" INTO TDESC
+    TYPE "+00000012.34" INTO TRNAMT
+    TYPE "2024-02-30" INTO TORIGDT
+    TYPE "2024-03-01" INTO TPROCDT
+    TYPE "000000001" INTO MID
+    TYPE "CAFE" INTO MNAME
+    TYPE "SEATTLE" INTO MCITY
+    TYPE "98101" INTO MZIP
+    PRESS ENTER
+    EXPECT FIELD ERRMSG TO BE "Orig Date - Not a valid date..."
+
+TURN "29 February 2024 is, and the add asks to confirm"
+    TYPE "0000000000000001" INTO CARDNIN
+    TYPE "01" INTO TTYPCD
+    TYPE "0001" INTO TCATCD
+    TYPE "POS TERM" INTO TRNSRC
+    TYPE "COFFEE" INTO TDESC
+    TYPE "+00000012.34" INTO TRNAMT
+    TYPE "2024-02-29" INTO TORIGDT
+    TYPE "2024-03-01" INTO TPROCDT
+    TYPE "000000001" INTO MID
+    TYPE "CAFE" INTO MNAME
+    TYPE "SEATTLE" INTO MCITY
+    TYPE "98101" INTO MZIP
+    PRESS ENTER
+    EXPECT FIELD ERRMSG TO BE "Confirm to add this transaction..."
+
+TURN "Y adds it"
+    TYPE "Y" INTO CONFIRM
+    PRESS ENTER
+    EXPECT FIELD ERRMSG TO CONTAIN "Transaction added successfully."
+
+TURN "PF3 goes back to the menu"
+    PRESS PF3
+    EXPECT PROGRAMS COTRN02C COMEN01C
+    EXPECT MAP COMEN1A

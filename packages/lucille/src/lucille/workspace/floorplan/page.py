@@ -62,8 +62,9 @@ UI_TEXT = {
             "security audit.",
             "We looked for members lucille could not read in full, copybooks and "
             "programs named in the code but not in the repository, CALLs "
-            "through a variable, and (when built with --lint) what lu cobol "
-            "lint reports. It’s a quick check, not a code review.",
+            "through a variable, programs and copybooks nothing uses, and what "
+            "lu cobol lint and lu jcl lint report. It’s a quick check, not a "
+            "code review.",
         )
     ],
     "40-tour.js": [
@@ -416,6 +417,28 @@ VIEWER_TEXT += [
         "body: JSON.stringify({ question, mode, session: mode === 'ask' ? "
         "askState.session : undefined, audience: window.ZL_MODE ? "
         "window.ZL_MODE() : undefined }),",
+    ),
+]
+
+#: Two members that only meet through a dataset (one writes what the other
+#: reads) are linked ``data`` file to file with ``handoff`` set (a program's
+#: link to a table's DDL member is not one). They do not use each other, so a
+#: member's panel lists them under "Shares data with", saying which side
+#: writes, rather than under "Used by" / "Depends on".
+VIEWER_TEXT += [
+    (
+        "    html += listSec('Used by', inL.map((l) => rowL(l, l.a)));\n"
+        "    html += listSec('Depends on', outL.map((l) => rowL(l, l.b)));\n",
+        "    const shared = (l) => l.k === 'data' && l.handoff;\n"
+        "    const via = (l) => h((l.names || []).slice(0, 2).join(', '));\n"
+        "    const shareRow = (other, note) => rowFor(other, note, 'var(--k-data)');\n"
+        "    html += listSec('Used by', inL.filter((l) => !shared(l))"
+        ".map((l) => rowL(l, l.a)));\n"
+        "    html += listSec('Depends on', outL.filter((l) => !shared(l))"
+        ".map((l) => rowL(l, l.b)));\n"
+        "    html += listSec('Shares data with', ["
+        "...inL.filter(shared).map((l) => shareRow(l.a, 'Writes ' + via(l))),"
+        " ...outL.filter(shared).map((l) => shareRow(l.b, 'Reads ' + via(l)))]);\n",
     ),
 ]
 

@@ -4,7 +4,7 @@
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together.
 
-A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs five scenarios over AWS CardDemo (48 turns, 85 checks, 13 of its 17 online programs, about 11 seconds).
+A worked example on a real application: [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) runs eight scenarios over AWS CardDemo (73 turns, 115 checks, all 17 of its online programs, about 30 seconds).
 
 ## `lu mock screens`
 
@@ -112,24 +112,32 @@ Each `TURN "<name>"` is one press of a key.
 | `--show-screens` | off | Print the screen at the end of every turn. |
 | `--signs native\|mainframe` | `native` | `mainframe` when the `FILE` records are z/OS data transcoded to ASCII, with signs such as `{` and `A` to `R` in the last digit. |
 | `--timeout S` | 30 | Seconds one program may run. |
+| `--save-data DIR` | off | After the run, write the `TESTDATA` folder to `DIR` with the files the scenario changed as it left them. See [keeping what the scenario wrote](#keeping-what-the-scenario-wrote). |
 | `--keep-sandbox` | off | Keep the folder with the instrumented sources and binaries. |
 | `--format json` / `--json` | text | The result as JSON: each turn, its checks, the programs that ran and the screen. |
 
 ## What is emulated
 
-`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`; a `STARTBR` key of HIGH-VALUES starts at the end of the file, for a `READPREV` of the last record), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
+`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `LINK`, `ABEND`, `SYNCPOINT` and `SYNCPOINT ROLLBACK`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`; a `STARTBR` key of HIGH-VALUES starts at the end of the file, for a `READPREV` of the last record), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
+
+A static `CALL` runs the called program for real: its source, found under `PROGRAMS` like the online programs, is compiled and linked in, and so is every program it calls in turn. A call of the Language Environment service `CEEDAYS` (a date to a Lilian day number, which CardDemo's `CSUTLDTC` uses to check dates) runs Lucille's own COBOL version of it, which reads the pictures `YYYY`, `YY`, `MM`, `DD` and `DDD` with any separators and returns the condition token z/OS returns for a date that is not valid (message 2507, 2508, 2513, 2517, 2518 or 2520). A `CALL` of anything else is still refused, with the `MOCK CALL` that `lu mock run` would need.
+
+`LINK` runs the program it names, compiled from its source under `PROGRAMS`, as a level of the same task: it starts with the COMMAREA the caller passed (`EIBCALEN` its length), and when it `RETURN`s, the caller goes on with the COMMAREA as the linked program left it, as on CICS where both share the storage. A `RETURN` with `TRANSID` or `COMMAREA` in a linked program answers `INVREQ`, a program with no source answers `PGMIDERR`, and an abend in the linked program ends the whole task. `EXPECT PROGRAMS` lists the linked program after its caller.
+
+An abend and a `SYNCPOINT ROLLBACK` back out what the unit of work changed in a recoverable resource, as CICS does; a `SYNCPOINT`, or the end of the task, commits it. What is recoverable comes from the CSD: a file with `RECOVERY(BACKOUTONLY)` or `RECOVERY(ALL)`, a temporary storage queue whose most specific matching `TSMODEL` (`PREFIX` or `XPREFIX`) says `RECOVERY(YES)`, a transient data queue with `RECOVSTATUS(LOGICAL)`. Anything else keeps its change, which is CICS's default too (`RECOVERY(NONE)`; CardDemo's files are all defined that way), and a container is never backed out.
 
 `RECEIVE MAP` returns what the user typed and every field whose modified tag is on: a field the map defines `FSET`, or one whose attribute byte the program set to a value with the tag (`DFHBMFSE`, for example), comes back with what the screen shows. A dark field (`DRK`, or an attribute byte such as `DFHBMDAR`) is blank on the screen a check reads. `ASKTIME`, `FORMATTIME` and DB2's `CURRENT DATE` read the same clock as the compiled programs: 2026-01-15 10:30 unless `LUCILLE_MOCK_CURRENT_DATE` or `COB_CURRENT_DATE` says otherwise.
 
 A scenario never passes on something Lucille could not run as CICS would. Each of these is listed under `problems:` and fails the scenario:
 
-- a command that is not emulated (`LINK` and `START`, for example);
-- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), an `ABEND` while a change to a file or a queue is uncommitted (CICS backs out recoverable resources; a queue that is not recoverable, such as temporary storage in main storage, would keep the change, but the scenario cannot tell and is strict about every queue), and a `SYNCPOINT ROLLBACK` while a change to a file or a queue (a `READQ TD` included, since it takes the item off the queue) has not been committed by a `SYNCPOINT` or the end of the task (the change is kept; a container is not recoverable under CICS either, so it does not count);
+- a command that is not emulated (`START`, for example);
+- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), in the program itself or in one it `LINK`ed to;
+- a linked program that `XCTL`s on when its caller passed a COMMAREA (what the caller's COMMAREA then holds depends on the storage each `XCTL` passes);
 - a task started with a COMMAREA in a program that declares no `DFHCOMMAREA`;
 - an operand longer than 32,767 bytes (the length the command gives, `FLENGTH` or `LENGTH`, when that is shorter than the data item);
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);
 - a file command on a file with no `FILE` line and no data from the `TESTDATA` folder;
-- a program that cannot be built for a scenario yet. Today that is a program that `CALL`s a subprogram, or one whose paragraph names repeat across SECTIONs.
+- a program that cannot be built for a scenario: one that `CALL`s a program with no source under `PROGRAMS` that Lucille does not emulate, or one that defines a paragraph name twice (in two SECTIONs) and reaches it. The one exception is a name whose every definition holds only a plain `EXIT` or `CONTINUE` and that no `PERFORM` or `GO TO` names, such as CardDemo's two `0000-MAIN-EXIT. EXIT.` in COACTVWC: control only falls into one of them.
 
 A `PROGRAMS`, `COPYBOOKS` or `MAPS` path that is not there, a `FILE` that cannot be read as its line says, and a `TESTDATA` folder that cannot be used stop the scenario before anything is compiled.
 
@@ -153,6 +161,16 @@ The folder's `testdata.json` names each file's dataset, record length and key. T
   data  TRANSACT: 100 records of AWS.M2.CARDDEMO.TRANSACT.VSAM.KSDS from AWS.M2.CARDDEMO.DALYTRAN.PS.INIT (lu testdata)
 ```
 
-On CardDemo the folder answers five of the eight CICS files (accounts, cards, customers, the card cross-reference and transactions). The other three need a `FILE` line: the user file, which no batch program reads, and the two alternate index paths, whose key is not the file's own.
+A CICS file whose DSNAME is an alternate index path is answered from its base cluster's file and read by the alternate key. `lu testdata` finds the path, the index it is over, the base cluster and the key in the IDCAMS `DEFINE PATH` and `DEFINE AIX` commands of the checkout's JCL (`KEYS(length offset)`, and `UNIQUEKEY` or `NONUNIQUEKEY`), and lists them under `paths` in `testdata.json`. Both CICS files read one copy of the records, so a record written through one is read through the other. Each CICS file keeps its own browse position, and a `DELETE` through the path finds the record by the alternate key (by a non-unique one, the first record of that key, with `DUPKEY` when another follows). In a file that has an alternate index, `lu testdata` gives each record a different alternate key while it has enough values: a `READ` through a non-unique path that finds two records answers `DUPKEY`, which a program that reads one record takes as an error.
+
+```text
+  data  CXACAIX: 100 records of AWS.M2.CARDDEMO.CARDXREF.VSAM.KSDS by the non-unique alternate key at 26 for 11 (path AWS.M2.CARDDEMO.CARDXREF.VSAM.AIX.PATH) from AWS.M2.CARDDEMO.CARDXREF.PS (lu testdata)
+```
+
+On CardDemo the folder answers seven of the eight CICS files (accounts, cards and the card path, customers, the card cross-reference and its path, and transactions). The user file needs a `FILE` line: no batch program reads it, so `lu testdata` has no layout for it.
+
+### Keeping what the scenario wrote
+
+`--save-data DIR` writes a copy of the `TESTDATA` folder to `DIR` after the run, with each file the scenario was served as the scenario left it: every record in key order, with what `WRITE`, `REWRITE` and `DELETE` did, and its record count updated in `testdata.json`. The other files are copied as they are, so a batch test, or the next scenario, reads `DIR` as it read the folder. The report adds a line per file (`saved AWS.M2.CARDDEMO.CUSTDATA.PS: 100 records`). Only the files `lu testdata` writes are copied: the ones `testdata.json` names, and `README.md`. It refuses the `TESTDATA` folder itself (the next run would start from this one's data), a folder holding a link or any file the save would not write, and a folder that holds files but is no earlier save (it has neither `testdata.json` nor the `.lu-saving` mark a cut-short save leaves), and it needs a `TESTDATA` line. `testdata.json` is taken out first and written last, so a save cut short leaves a folder no scenario reads; save again to finish it (it also takes out the `.lu-save-` files a cut-short save leaves). A file name in `testdata.json` with a folder part, or one the save keeps for itself (`testdata.json`, names starting `.lu-sav`), is a problem of the `TESTDATA` line. Nothing is saved when the scenario failed (a line in the report says so), so a run with an abend CICS would have backed out never replaces a folder a later run starts from. Two clusters loaded from one file are kept apart; if the scenario leaves them different, the save refuses, since one file cannot hold both. If the folder cannot be written, the scenario's report still comes out, with the error as a problem. A file a `FILE` line names is not written back.
 
 The scenario does not run, and says why, when the folder has no `testdata.json`, was written for z/OS (EBCDIC, the default of `lu testdata`), is used with `--signs mainframe` (its signed fields are GnuCOBOL's), holds a file with no key for a CICS file, or answers no CICS file at all. A file with no CSD entry can still be named on a `FILE` line with `FIXED`, pointing into the folder.

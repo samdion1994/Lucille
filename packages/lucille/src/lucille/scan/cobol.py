@@ -3,7 +3,7 @@
 A program yields ``calls`` (CALL, static or dynamic, and CICS LINK, XCTL and
 LOAD), ``includes`` (COPY and EXEC SQL INCLUDE), ``subroutine`` (each ENTRY
 name), the SQL rows of ``cobol_sql`` and the file, CICS file, IMS and MQ rows
-of ``cobol_data``; a copybook yields the ``includes`` it nests. Confidences follow the LandParty backend's COBOL
+of ``cobol_data`` and the map and transaction rows of ``cobol_screens``; a copybook yields the ``includes`` it nests. Confidences follow the LandParty backend's COBOL
 adapter: 0.9 a static CALL, 0.7 each value a dynamic CALL can take, 0.3 a
 dynamic CALL nothing resolves, 0.85 a CICS PROGRAM literal, 0.95 a COPY.
 """
@@ -18,7 +18,15 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core.wrappers import Wrapper
-from lucille.scan import cobol_data, cobol_sql, measures, rules, traits
+from lucille.scan import (
+    cobol_data,
+    cobol_screens,
+    cobol_sql,
+    findings,
+    measures,
+    rules,
+    traits,
+)
 from lucille.scan.model import (
     CALLS,
     FAILED,
@@ -70,13 +78,14 @@ def normalize(name: object) -> str:
     return str(name).strip().strip("'\"").strip().upper()
 
 
-def clean_values(values: Iterable[object]) -> list[str]:
+def clean_values(values: Iterable[object], digits: bool = False) -> list[str]:
     """The program names among a dynamic CALL's possible values: padding and
-    quotes stripped, upper case, without blanks, numbers and repeats."""
+    quotes stripped, upper case, without blanks, numbers and repeats.
+    *digits* keeps the all-digit values (a CICS transaction id may be one)."""
     out: list[str] = []
     for value in values:
         name = str(value).strip(" \x00\xff'\"").upper()
-        if name and not name.isdigit() and name not in out:
+        if name and (digits or not name.isdigit()) and name not in out:
             out.append(name)
     return out
 
@@ -163,6 +172,13 @@ class _Units:
         for unit in self.units:
             if unit.name == unit_name:
                 return _resolve_variable(unit, variable)
+        return [], True
+
+    def resolve_ids(self, unit_name: str, variable: str) -> tuple[list[str], bool]:
+        """As ``resolve``, all-digit values kept: CICS transaction ids."""
+        for unit in self.units:
+            if unit.name == unit_name:
+                return _resolve_variable(unit, variable, digits=True)
         return [], True
 
 
@@ -262,7 +278,9 @@ def _call_connections(node: Any, units: _Units) -> list[Connection]:
     return _dynamic_call(source, normalize(target), values, incomplete, line)
 
 
-def _resolve_variable(unit: _Unit, variable: str) -> tuple[list[str], bool]:
+def _resolve_variable(
+    unit: _Unit, variable: str, digits: bool = False
+) -> tuple[list[str], bool]:
     if unit.analyzer is None:
         return [], True
     try:
@@ -270,7 +288,7 @@ def _resolve_variable(unit: _Unit, variable: str) -> tuple[list[str], bool]:
     except Exception:  # an unresolvable operand is not an error
         logger.debug("cannot resolve %s", variable, exc_info=True)
         return [], True
-    return clean_values(values or ()), bool(incomplete)
+    return clean_values(values or (), digits), bool(incomplete)
 
 
 def _cics_connections(node: Any, units: _Units) -> list[Connection]:
@@ -434,6 +452,9 @@ def _ast_connections(
     rows.extend(
         cobol_data.cics_file_connections(cics_nodes, units.unit_at, units.resolve)
     )
+    rows.extend(
+        cobol_screens.screen_connections(cics_nodes, units.unit_at, units.resolve_ids)
+    )
     dli_calls = _dli_calls(ast, wrappers)
     rows.extend(cobol_data.ims_connections(dli_calls, units.unit_at))
     try:
@@ -450,12 +471,15 @@ def extract_program(
     stem: str,
     copybook_dirs: Sequence[str] = (),
     wrappers: Wrappers | None = None,
+    path: str | None = None,
 ) -> CobolExtract:
     """Parse the program in *text* (file *rel*, member *stem*) and list its
     names and connections. A parse that fails, or raises, still reports its
     COPYs (and so the incremental context of the members they name).
     *wrappers* are the site's wrapper programs (``[wrappers]`` in
-    ``lucille.toml``): a CALL to one is read like the interface it wraps."""
+    ``lucille.toml``): a CALL to one is read like the interface it wraps.
+    *path* is where the file is on disk (default *rel*), for its lint
+    findings (``measures["lint"]``, ``lucille.scan.findings``)."""
     note: str | None = None
     try:
         result, note = _parse(text, rel, copybook_dirs)
@@ -476,6 +500,7 @@ def extract_program(
         out.connections.extend(rows)
         out.rules = rules.program_rules(result, rel)
         out.measures = measures.program_measures(result, rel)
+        out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text)
     try:  # ENTRY statements need no AST; a failure costs only the traits
         traits.opening_traits(text, out.traits)
     except Exception:

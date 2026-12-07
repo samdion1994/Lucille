@@ -344,3 +344,41 @@ def test_an_ebcdic_checkout_gives_the_same_relations_and_links(
     assert [(x.source, x.target) for x in links] == [
         (x.source, x.target) for x in plan.links
     ]
+
+
+def test_a_path_carries_its_aix_s_alternate_key(repo: Path, plan: planner.Plan) -> None:
+    with closing(sqlite3.connect(repo / "scan.db")) as con:
+        (raw,) = con.execute(
+            "SELECT detail_json FROM connections WHERE type = 'names_dataset' "
+            "AND target_name = 'APP.XREF.AIX' AND detail_json LIKE '%\"keys\"%'"
+        ).fetchone()
+    detail = json.loads(raw)
+    assert detail["keys"] == [4, 14] and detail["unique"] is False
+    assert plan.paths == [
+        planner.AlternatePath("APP.XREF.PATH", "APP.XREF", 14, 4, False)
+    ]
+
+
+def test_an_alternate_key_takes_each_value_once_while_they_last() -> None:
+    import random
+
+    rng = random.Random(3)
+    values = builder._distinct_first(["A", "B", "C"], 5, rng)
+    assert sorted(values[:3]) == ["A", "B", "C"] and len(values) == 5
+    assert builder._distinct_first(["A", "B", "C"], 2, rng) in (
+        [a, b] for a in "ABC" for b in "ABC" if a != b
+    )
+
+
+def test_the_alternate_columns_are_the_fields_at_each_path_s_key() -> None:
+    table = SimpleNamespace(field_at=lambda column: 2 if column.offset == 14 else None)
+    tables: dict[str, object] = {"APP.XREF": table}
+    found = builder._alternate_columns(
+        tables,  # type: ignore[arg-type]
+        [
+            planner.AlternatePath("APP.XREF.PATH", "APP.XREF", 14, 4, False),
+            planner.AlternatePath("APP.X.PATH", "APP.XREF", 0, 4, False),
+            planner.AlternatePath("APP.Y.PATH", "APP.NONE", 0, 4, False),
+        ],
+    )
+    assert found == {("APP.XREF", 2)}

@@ -53,6 +53,7 @@ from .ims import (
     parse_dbd,
     parse_psb,
 )
+from .mfs import MfsDefinitions, MfsField, MfsFormat, MfsMessage, MfsPage, parse_mfs
 
 DefinitionKind = Literal["CSD", "BMS", "DDL", "DBD", "PSB", "ACB"]
 Definitions = (
@@ -189,6 +190,11 @@ __all__ = [
     "ImsFinding",
     "ImsLinks",
     "ImsSegment",
+    "MfsDefinitions",
+    "MfsField",
+    "MfsFormat",
+    "MfsMessage",
+    "MfsPage",
     "ProgramCommunicationBlock",
     "ProgramSpecificationBlock",
     "PsbDefinitions",
@@ -203,5 +209,6 @@ __all__ = [
     "parse_dbd",
     "parse_ddl",
     "parse_definitions",
+    "parse_mfs",
     "parse_psb",
 ]

@@ -2,7 +2,7 @@
 behind it.
 
 A screen is a CICS transaction (from the CSD) whose program is in the
-checkout, or a BMS mapset a program sends (``MAPSET('X')`` in its source)
+checkout, or a BMS mapset a program sends (the scan's ``sends_map`` rows)
 that no transaction reaches (named by its program's header comment, else
 the heading on it). Behind each: the program it starts (``screen``), the BMS members of the mapsets
 that program sends (``part``), the programs it CALLs or LINKs to, two deep
@@ -15,18 +15,28 @@ flow that walks to it from sign-on (``graph.more_flows``).
 
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from lucille.defs.bms import BmsField, BmsMap, parse_bms
-from lucille.defs.mfs import MfsField, MfsPage, parse_mfs
+from lucille.defs.api import (
+    BmsField,
+    BmsMap,
+    MfsField,
+    MfsPage,
+    parse_bms,
+    parse_mfs,
+)
 from lucille.workspace.floorplan.scan_data import ScanData
 
 _MAPSET_LIT = re.compile(r"MAPSET\s*\(\s*['\"]([A-Z0-9@#$]{1,8})", re.IGNORECASE)
 _MAPSET_VAR = re.compile(r"MAPSET\s*\(\s*([A-Z0-9@#$-]+)\s*\)", re.IGNORECASE)
 _COPY_BOOK = re.compile(r"\bCOPY\s+([A-Z0-9@#$]{1,8})\b", re.IGNORECASE)
+#: Folders the MFS fallback walk never enters (dot folders are skipped too).
+_SKIP_DIRS = {"floorplan", "node_modules", "__pycache__"}
 _DATA_PARTS = ("ext.db2.", "ext.ims.", "ext.cics.", "ext.datasets.")
 #: Programs followed from the one a screen starts, in calls.
 CALL_DEPTH = 2
@@ -51,9 +61,16 @@ def _program_mapsets(text: str, defined: dict[str, str]) -> list[str]:
     return sorted(resolved)
 
 
+_MAP_TYPES = ("sends_map", "receives_map")
+
+
 def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
     """Mapset name -> its BMS member's path, and program path -> the mapset
-    names its source sends."""
+    names it sends or receives: the scan's ``sends_map`` / ``receives_map``
+    rows (a mapset a data name holds included). A program the scan could
+    not parse, one in a language with no such rows (PL/I, assembler), or a
+    scan from before those rows, is read instead: a literal ``MAPSET('X')``,
+    a data name's ``VALUE``, else a COPY naming a defined mapset."""
     defined: dict[str, str] = {}
     for f in scan.files:
         if f.kind == "bms":
@@ -61,17 +78,34 @@ def mapsets(scan: ScanData, root: Path) -> tuple[dict[str, str], dict[str, list[
     sends: dict[str, list[str]] = {}
     if not defined:
         return defined, sends
+    by_id = {f.id: f for f in scan.files}
+    stored: dict[str, set[str]] = defaultdict(set)
+    for link in scan.links:
+        source = by_id.get(link.source_id)
+        if (
+            link.type in _MAP_TYPES
+            and source is not None
+            and link.target_kind == "mapset"
+        ):
+            stored[source.path].add(link.target_name.upper())
     for f in scan.files:
         if f.kind != "program":
             continue
-        try:
-            text = (root / f.path).read_text("utf-8", errors="replace")
-        except OSError:
-            continue
-        names = _program_mapsets(text, defined)
-        if names:
-            sends[f.path] = names
+        if f.path in stored:
+            sends[f.path] = sorted(stored[f.path])
+        elif not stored or f.parse_status == "error" or f.language != "cobol":
+            names = _read_mapsets(root / f.path, defined)
+            if names:
+                sends[f.path] = names
     return defined, sends
+
+
+def _read_mapsets(path: Path, defined: dict[str, str]) -> list[str]:
+    try:
+        text = path.read_text("utf-8", errors="replace")
+    except OSError:
+        return []
+    return _program_mapsets(text, defined)
 
 
 class _Behind:
@@ -228,13 +262,15 @@ def _mfs_paths(scan: ScanData, root: Path) -> list[str]:
     if from_scan or not root.is_dir():
         return sorted(set(from_scan))
     found: list[str] = []
-    for p in root.rglob("*"):
-        if not p.is_file() or p.suffix.lower() != ".mfs":
-            continue
-        rel = p.relative_to(root).as_posix()
-        if any(part in {".git", ".cache", "floorplan"} for part in p.parts):
-            continue
-        found.append(rel)
+    for folder, dirs, files in os.walk(root):
+        # prune before descending: .git, caches and the map's own output
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in _SKIP_DIRS]
+        base = Path(folder)
+        found += [
+            (base / name).relative_to(root).as_posix()
+            for name in files
+            if name.lower().endswith(".mfs")
+        ]
     return sorted(found)
 
 
@@ -355,6 +391,51 @@ def _ordered_tags(found: set[str]) -> list[str]:
     return [t for t in _TAG_ORDER if t in found]
 
 
+def _claim_mfs(
+    root: Path,
+    program: str,
+    fw: str,
+    tags: set[str],
+    mfs_fmts: dict[str, list[dict[str, Any]]],
+    mfs_msgs: dict[str, str],
+    claimed: set[str],
+) -> list[dict[str, Any]]:
+    """The MFS pages an IMS *program* names (none for a non-IMS one),
+    marking their formats claimed and tagging the screen ``MFS``."""
+    if fw != "ims" and "IMS" not in tags:
+        return []
+    pages, matched = _program_mfs_maps(root, program, mfs_fmts, mfs_msgs)
+    if pages:
+        claimed.update(matched)
+        tags.add("MFS")
+    return pages
+
+
+def _add_unclaimed_mfs(
+    mfs_fmts: dict[str, list[dict[str, Any]]],
+    mfs_files: dict[str, str],
+    claimed: set[str],
+    titles: dict[str, str],
+    screens: dict[str, dict[str, Any]],
+    add: Callable[..., None],
+) -> None:
+    """An MFS format no program claimed is a screen of its own."""
+    for fmt_name, pages in mfs_fmts.items():
+        if fmt_name in claimed:
+            continue
+        mfs_path = mfs_files[fmt_name]
+        add(
+            f"screen:mfs:{fmt_name}",
+            f"MFS {fmt_name}",
+            mfs_path,
+            titles.get(mfs_path) or f"MFS {fmt_name}",
+            f"IMS MFS format {fmt_name}",
+            fw="ims",
+            extra_tag="MFS",
+        )
+        screens[f"screen:mfs:{fmt_name}"]["bms_maps"] = pages
+
+
 def build_screens(
     graph: dict[str, Any],
     scan: ScanData,
@@ -423,16 +504,8 @@ def build_screens(
             screen["journey"] = journeys[program]
         bms_maps = [
             m for ms_name in sends.get(program, []) for m in layouts.get(ms_name, ())
-        ]
-        if not bms_maps and (fw == "ims" or "IMS" in found_tags):
-            mfs_list, matched_fmts = _program_mfs_maps(
-                root, program, mfs_fmts, mfs_msgs
-            )
-            if mfs_list:
-                bms_maps = mfs_list
-                mfs_claimed.update(matched_fmts)
-                found_tags.add("MFS")
-                screen["tags"] = _ordered_tags(found_tags)
+        ] or _claim_mfs(root, program, fw, found_tags, mfs_fmts, mfs_msgs, mfs_claimed)
+        screen["tags"] = _ordered_tags(found_tags)
         if bms_maps:
             screen["bms_maps"] = bms_maps
         screens[sid] = screen
@@ -469,20 +542,7 @@ def build_screens(
                     extra_tag="BMS",
                 )
     _add_entry_transactions(scan, programs, started, names, purposes, add)
-    for fmt_name, pages in mfs_fmts.items():
-        if fmt_name in mfs_claimed:
-            continue
-        mfs_path = mfs_files[fmt_name]
-        add(
-            f"screen:mfs:{fmt_name}",
-            f"MFS {fmt_name}",
-            mfs_path,
-            titles.get(mfs_path) or f"MFS {fmt_name}",
-            f"IMS MFS format {fmt_name}",
-            fw="ims",
-            extra_tag="MFS",
-        )
-        screens[f"screen:mfs:{fmt_name}"]["bms_maps"] = pages
+    _add_unclaimed_mfs(mfs_fmts, mfs_files, mfs_claimed, titles, screens, add)
     _rename_shared(list(screens.values()), purposes)
     return sorted(screens.values(), key=lambda s: (s["app"], s["name"]))
 
@@ -493,7 +553,7 @@ def _add_entry_transactions(
     started: set[str],
     names: dict[str, dict[str, Any]],
     purposes: dict[str, str],
-    add: Any,
+    add: Callable[..., None],
 ) -> None:
     """Include IMS transaction and MQ listener entry points (API/message
     programs without a BMS screen) in the Transactions menu."""

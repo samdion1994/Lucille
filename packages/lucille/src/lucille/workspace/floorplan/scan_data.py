@@ -12,8 +12,9 @@ from typing import Any
 #: added the ``entry_points`` and ``flow_nodes`` tables, read when present
 #: (a scan whose flows could not be stored has neither); 4 added
 #: ``business_rules`` and ``program_metrics``; 5 added the metrics of
-#: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present.
-SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9)
+#: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present;
+#: 10 added ``lint_findings`` and ``unused_code`` (``lucille.scan.findings``).
+SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10)
 
 
 class ScanDataError(Exception):
@@ -65,6 +66,16 @@ class ScanLink:
     #: What the source names (``transaction`` for a CICS transaction defined
     #: in a CSD member or in a job's in-stream DFHCSDUP input, ...).
     source_kind: str = ""
+
+
+def access_type(link: ScanLink) -> str:
+    """The link's type, except that a DD a utility loads whatever its DISP
+    says (an IDCAMS ``REPRO OUTFILE(dd)`` into a ``DISP=SHR`` cluster, a
+    sort's ``SORTOUT``; the scan marks it ``written_by``) is a
+    ``creates_dataset``: a write, not the read its DISP alone suggests."""
+    if link.type == "depends_on_dataset" and link.detail.get("written_by"):
+        return "creates_dataset"
+    return link.type
 
 
 @dataclass(frozen=True)
@@ -122,6 +133,14 @@ class ScanData:
     #: fields, ``tokens`` to read it whole and ``tests`` (the last result,
     #: ``none`` without a suite).
     metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The stored lint findings (schema 10; None before, or when not
+    #: stored): ``(file id, rule, severity, message, path, line)``, ``path``
+    #: and ``line`` the place the finding is in (a copybook's, when the
+    #: program brought it in).
+    lint: list[tuple[int, str, str, str, str, int | None]] | None = None
+    #: What nothing uses (schema 10; empty before): ``(file id, kind, name,
+    #: line, reason)`` per ``unused_code`` row.
+    unused: list[tuple[int, str, str, int | None, str]] = field(default_factory=list)
 
 
 def _detail(text: str) -> dict[str, Any]:
@@ -200,9 +219,54 @@ def _read(con: sqlite3.Connection, db_path: Path) -> ScanData:
     entries = _entry_points(con) if version >= 3 else []
     rules = _rules(con) if version >= 4 else {}
     metrics = _metrics(con) if version >= 5 else {}
+    lint, unused = _findings(con) if version >= 10 else (None, [])
     return ScanData(
-        repo_root, scanned_at, files, links, entries, rules, version, metrics
+        repo_root,
+        scanned_at,
+        files,
+        links,
+        entries,
+        rules,
+        version,
+        metrics,
+        lint,
+        unused,
     )
+
+
+def _findings(
+    con: sqlite3.Connection,
+) -> tuple[
+    list[tuple[int, str, str, str, str, int | None]] | None,
+    list[tuple[int, str, str, int | None, str]],
+]:
+    """``lint_findings`` and ``unused_code`` (None and [] when the scan
+    could not store them: the tables are missing, or the metrics write
+    failed and left them empty, which ``file_metrics`` empty beside stored
+    files tells)."""
+    try:
+        (failed,) = con.execute(
+            "SELECT EXISTS (SELECT 1 FROM files)"
+            " AND NOT EXISTS (SELECT 1 FROM file_metrics)"
+        ).fetchone()
+        if failed:
+            return None, []
+        lint = [
+            (row[0], row[1], row[2], row[3], row[4], row[5])
+            for row in con.execute(
+                "SELECT file_id, rule, severity, message, path, line"
+                " FROM lint_findings ORDER BY id"
+            )
+        ]
+        unused = [
+            (row[0], row[1], row[2], row[3], row[4])
+            for row in con.execute(
+                "SELECT file_id, kind, name, line, reason FROM unused_code ORDER BY id"
+            )
+        ]
+    except sqlite3.Error:
+        return None, []
+    return lint, unused
 
 
 def _metrics(con: sqlite3.Connection) -> dict[str, dict[str, Any]]:

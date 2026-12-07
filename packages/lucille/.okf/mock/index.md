@@ -108,6 +108,48 @@ and its names reach the report with control characters shown as `?`
 (`_plain`). `screen_chain._stage_testdata`
 defines and stages them in the session's `VsamStore` as FIXED records; a
 `stage_records` error (two records with one key) is a problem of the line.
+Alternate index paths (2026-12-06): a DSNAME that is a path the manifest's
+`paths` lists (`dataset`, `base`, `key` `[offset, length]`, `unique`;
+`_paths`, a malformed entry left out) is served from the base's file
+(`_served_path`; `ServedFile.alternate`, a key past the record is a
+problem). `_stage_testdata` stages each base file once (`_store_names`: under
+the DSNAME of a CICS file reading it by its own key, else the dataset;
+`_stage_base`: the spec carries a `VsamKeySpec` per path, `duplicates` unless
+UNIQUEKEY), points every CICS file over it at that store file, sets
+`session.file_key_names[cics] = PATH` for a path file and
+`session.data_sources[store file] = its name in the manifest`
+(`ServedFile.file`; `path` is where it resolves, an in-folder link followed).
+`save_files(folder, out, store, sources)` is `lu mock screens --save-data
+DIR`: copies the manifest's files and README.md (`_copied_names`: each a plain
+file in the folder, read from the resolved path checked; nothing else),
+writes each served file back under its manifest name from `unload_records`
+(key order) and its count into `testdata.json`; refuses `out` == folder and an
+`out` holding a link or any file the save would not write (`_foreign`, with or
+without a manifest). The manifest goes first and comes back last, and every
+file is written beside its place and renamed over it (`_write_atomic`: a link
+is replaced, never followed), so a save cut short leaves no manifest: no
+scenario reads it, and the next save writes it again (CodeRabbit on PR 120).
+Temporary files start `.lu-save-` (`_TEMPORARY`): `_foreign` accepts them and
+the save takes them out after the manifest. A manifest `file` that is not a
+plain name (`_plain_name`: no folder part, no backslash, not `.`/`..`) is a
+problem of the line, since the save writes under it. Base files are staged
+and grouped by manifest name, not resolved path, so two datasets on one host
+file through a link stay two store files (round 2). A non-empty `out` takes
+the save only when it is an earlier save: it holds `testdata.json` or the
+`.lu-saving` mark (`_SAVING`), written before the manifest goes and taken out
+after it comes back, so a folder whose README.md merely shares a name is
+refused and a save cut short can still be finished (round 3). Round 4: base
+clusters are grouped by `_base_id` (manifest file, base dataset), so two
+clusters loaded from one flat file stay apart; `_unloaded` refuses a save when
+they left that file different. The mark is made in place (`_mark`, no temp
+file, no link followed). `_manifest` refuses any `files` name that is not
+plain, served or not, and `_plain_name` also keeps `testdata.json` and every
+`.lu-sav*` name (`_RESERVED`) for the save itself. Round 5: reserved names are
+compared case-blind; a `files` that is no list is a problem; `_unloaded`
+compares the bytes each cluster left (two layouts of one unchanged file save
+fine) and each manifest entry counts the file by its own record length; the
+CLI's `_save_data` writes nothing when the scenario failed (a data line says
+so), so a run CICS would have backed out never replaces a snapshot.
 The record path is resolved once, and that resolved path is both checked
 (inside the folder) and read.
 
@@ -120,8 +162,11 @@ the EXPECT lines; [cli.md](cli.md)), `splicer/cics_wire.py`
 `model.py` carries the internal `real_cics` flag on `MockTestCase` and
 `MockDirective`; `engine/real_sql.reachable_sites` is shared by both
 expansions; `StaticCheckResult.uses_cics_session` makes `engine/build.py` pass
-`cics_session` to the driver. A scenario fails closed: an abend no `EXPECT ABEND`
-line names, `LINK`, a rollback after a change, a file with no `FILE` line and
+`cics_session` to the driver. A static CALL in a scenario program links the
+callee's source (under PROGRAMS) or Lucille's COBOL for a Language
+Environment service (`runtime/le/`, `screen_chain.LE_SERVICES`: CEEDAYS) as
+a USE REAL CALL (2026-12-06, cli.md; a source that resolves outside PROGRAMS is not copied, one inside is read from its resolved path). A scenario fails closed: an abend no `EXPECT ABEND`
+line names, a command not emulated, a file with no `FILE` line and
 a missing `PROGRAMS`, `COPYBOOKS` or `MAPS` path all fail it; `TaskExecutor`
 calls `CicsTask.ended()` after each program for a COMMAREA it never took.
 

@@ -287,36 +287,60 @@ def test_a_file_the_scenario_does_not_give_is_a_problem_beside_one_it_gives(
     assert "the scenario gives no FILE OTHER" in bank.journal.problems[0]
 
 
-def test_a_rollback_that_would_undo_a_change_is_a_problem(bank: Wire):
+RECOVERABLE_CSD = """\
+DEFINE FILE(USERS) GROUP(BANK) DSNAME(USERS) RECOVERY(BACKOUTONLY)
+DEFINE TDQUEUE(LOGQ) GROUP(BANK) RECOVSTATUS(LOGICAL)
+DEFINE TSMODEL(SAVED) GROUP(BANK) PREFIX(SAV+) RECOVERY(YES)
+"""
+
+
+@pytest.fixture
+def recoverable(bank: Wire) -> Wire:
+    bank.session.load_csd(RECOVERABLE_CSD)
+    return bank
+
+
+def _write_carol(wire: Wire) -> None:
+    wire.put("RIDFLD", b"CAROL   ")
+    wire.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
+    assert wire.command("WRITE", FILE="USERS", HANDLED="1") == 0
+
+
+def _users(wire: Wire) -> list[bytes]:
+    store = wire.session.vsam_store
+    assert store is not None
+    return [record[:8] for record in store.unload_records("USERS")]
+
+
+def test_a_rollback_backs_out_a_recoverable_file(recoverable: Wire):
+    _write_carol(recoverable)
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("DELETE", FILE="USERS", HANDLED="1") == 0
+    assert recoverable.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert _users(recoverable) == [b"ALICE   ", b"BOB     "]
+    assert recoverable.journal.problems == []
+
+
+def test_a_syncpoint_commits_what_came_before(recoverable: Wire):
+    _write_carol(recoverable)
+    assert recoverable.command("SYNCPOINT") == 0
+    assert recoverable.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert _users(recoverable) == [b"ALICE   ", b"BOB     ", b"CAROL   "]
+
+
+def test_a_file_with_no_recovery_keeps_its_change_as_cics_does(bank: Wire):
+    # RECOVERY(NONE) is CICS's default, and CardDemo's.
+    _write_carol(bank)
     assert bank.command("SYNCPOINT", ROLLBACK="1") == 0
-    assert bank.journal.problems == []
-    bank.put("RIDFLD", b"CAROL   ")
-    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
-    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
-    assert (
-        "SYNCPOINT ROLLBACK after a file or queue was changed"
-        in (bank.journal.problems[0])
-    )
-
-
-def test_a_rollback_after_a_syncpoint_has_nothing_to_undo(bank: Wire):
-    bank.put("RIDFLD", b"CAROL   ")
-    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
-    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT") == 0
-    assert bank.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert _users(bank) == [b"ALICE   ", b"BOB     ", b"CAROL   "]
     assert bank.journal.problems == []
 
 
-def test_a_rollback_would_undo_a_file_delete(bank: Wire):
-    bank.put("RIDFLD", b"ALICE   ")
-    assert bank.command("DELETE", FILE="USERS", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
-    assert (
-        "SYNCPOINT ROLLBACK after a file or queue was changed"
-        in (bank.journal.problems[0])
-    )
+def test_an_abend_backs_out_the_unit_of_work(recoverable: Wire):
+    _write_carol(recoverable)
+    recoverable.command("ABEND", ABCODE="ABCD")
+    assert _users(recoverable) == [b"ALICE   ", b"BOB     "]
+    assert recoverable.journal.problems == []
 
 
 def test_a_rollback_keeps_a_container_as_cics_does(bank: Wire):
@@ -327,33 +351,40 @@ def test_a_rollback_keeps_a_container_as_cics_does(bank: Wire):
     assert bank.journal.problems == []
 
 
-def test_a_rollback_would_put_back_what_a_td_read_took(bank: Wire):
-    bank.put("FROM", b"line one")
-    assert bank.command("WRITEQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT") == 0
-    assert bank.command("READQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT", ROLLBACK="1", HANDLED="1") != 0
-    assert (
-        "SYNCPOINT ROLLBACK after a file or queue was changed"
-        in (bank.journal.problems[0])
-    )
+def test_a_rollback_puts_back_what_a_recoverable_td_read_took(recoverable: Wire):
+    recoverable.put("FROM", b"line one")
+    assert recoverable.command("WRITEQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
+    assert recoverable.command("SYNCPOINT") == 0
+    assert recoverable.command("READQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
+    assert recoverable.command("SYNCPOINT", ROLLBACK="1") == 0
+    assert list(recoverable.session.tdq["LOGQ"]) == ["line one"]
 
 
-def test_an_abend_would_back_out_an_uncommitted_change(bank: Wire):
-    bank.put("RIDFLD", b"CAROL   ")
-    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
-    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
-    bank.command("ABEND", ABCODE="ABCD")
-    assert "ABEND after a file or queue was changed" in bank.journal.problems[0]
+def test_a_recoverable_ts_queue_is_put_back_and_a_new_one_removed(
+    recoverable: Wire,
+):
+    recoverable.put("FROM", b"kept")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.put("FROM", b"scratch")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="TEMP", HANDLED="1") == 0
+    assert recoverable.session.backout() == ["TS queue SAVE1"]
+    assert "SAVE1" not in recoverable.session.tsq
+    assert recoverable.session.tsq["TEMP"] == ["scratch"]
 
 
-def test_an_abend_after_a_syncpoint_backs_out_nothing(bank: Wire):
-    bank.put("RIDFLD", b"CAROL   ")
-    bank.put("FROM", b"CAROL   OPEN    Carol Roy".ljust(36))
-    assert bank.command("WRITE", FILE="USERS", HANDLED="1") == 0
-    assert bank.command("SYNCPOINT") == 0
-    bank.command("ABEND", ABCODE="ABCD")
-    assert bank.journal.problems == []
+def test_a_path_over_a_recoverable_file_backs_out_its_base(recoverable: Wire):
+    session = recoverable.session
+    session.file_to_dsname.update({"USERS": "USERS", "USERAIX": "USERS"})
+    recoverable.put("FROM", b"DAVE    OPEN    Dave".ljust(36))
+    assert recoverable.command("WRITE", FILE="USERAIX", HANDLED="1") == 0
+    assert session.backout() == ["file USERS"]
+    assert _users(recoverable) == [b"ALICE   ", b"BOB     "]
+
+
+def test_a_return_of_the_task_commits(recoverable: Wire):
+    _write_carol(recoverable)
+    assert recoverable.command("RETURN") == 0
+    assert recoverable.session.backout() == []
 
 
 def test_a_reply_is_never_longer_than_an_operand(bank: Wire):
@@ -502,3 +533,283 @@ def test_file_writes_preserve_binary_records_and_report_duplicate_keys(bank: Wir
     assert bank.command("READ", **options) == 0
     assert bank.get("INTO", 36) == replacement
     assert bank.journal.problems == []
+
+
+def test_an_abend_backs_out_a_delete_that_said_dupkey(tmp_path: Path):
+    # A DELETE by a non-unique alternate key that answers DUPKEY did delete,
+    # so a backout of a recoverable file puts the record back.
+    from lucille.mock.dsl.screen_script import parse_screens
+    from lucille.mock.engine.screen_chain import build_session
+    from tests.mock.unit.test_screen_testdata import SCENARIO, _path_folder
+
+    base = _path_folder(tmp_path)
+    (base / "data" / "APP.ACCT.PS").write_bytes(
+        b"000001A..........000002C..........000003C.........."
+    )
+    csd = (base / "app.csd").read_text()
+    (base / "app.csd").write_text(
+        csd.replace(
+            "DSNAME(APP.ACCT.KSDS)", "DSNAME(APP.ACCT.KSDS) RECOVERY(BACKOUTONLY)"
+        )
+    )
+    session, problems = build_session(parse_screens(SCENARIO), base)
+    assert problems == []
+    wire = Wire(session)
+    wire.put("RIDFLD", b"C")
+    assert wire.command("DELETE", FILE="ACCTAIX", HANDLED="1") == 15
+    wire.command("ABEND", ABCODE="ABCD")
+    resp, _ = session.execute_command("READ", {"FILE": "ACCTS", "RIDFLD": "000002"})
+    assert resp == 0
+
+
+# -- LINK -------------------------------------------------------------------
+
+
+def _linking(callee) -> Wire:
+    """A caller whose session runs `callee(wire)` as the LINKed program."""
+    caller = Wire()
+    caller.session.commarea = "CALLER-OWN"
+
+    def run(program: str) -> None:
+        callee(Wire(caller.session), program)
+
+    caller.session._link_runner = run
+    return caller
+
+
+def test_a_linked_program_changes_the_callers_commarea():
+    seen: dict[str, object] = {}
+
+    def callee(wire: Wire, program: str) -> None:
+        wire.send("TASK")
+        seen["program"] = program
+        seen["commarea"] = wire.get("COMMAREA")
+        seen["linked"] = wire.number("LINKED")
+        # Its DFHCOMMAREA is longer than what was passed: only that much
+        # goes back.
+        wire.put("LINKAREA", b"DONE!-EXTRA")
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(callee)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="sub") == 0
+    assert seen == {"program": "SUB", "commarea": b"HELLO", "linked": 1}
+    assert caller.get("COMMAREA") == b"DONE!"
+    # The caller's own COMMAREA and level are as they were.
+    assert caller.session.commarea == "CALLER-OWN"
+    assert caller.session.link_depth == 0
+    assert caller.session.pending_transition is None
+    assert caller.journal.problems == []
+
+
+def test_a_task_at_its_first_level_is_not_linked():
+    wire = Wire()
+    wire.send("TASK")
+    assert wire.number("LINKED") == 0
+
+
+def test_a_linked_program_that_sends_nothing_back_leaves_the_commarea():
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(callee)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert caller.get("COMMAREA") == b"HELLO"
+
+
+def test_return_transid_or_commarea_at_a_linked_level_is_invreq():
+    answers: list[int] = []
+
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        answers.append(wire.command("RETURN", TRANSID="MENU", HANDLED="1"))
+        wire.put("COMMAREA", b"x")
+        answers.append(wire.command("RETURN", HANDLED="1"))
+        answers.append(wire.command("RETURN"))
+
+    caller = _linking(callee)
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert answers == [16, 16, 0]
+
+
+def test_an_unknown_program_is_pgmiderr():
+    wire = Wire(program_known=lambda name: False)
+    wire.session._link_runner = lambda program: None
+    assert wire.command("LINK", PROGRAM="NOWHERE", HANDLED="1") == 27
+
+
+def test_a_linked_abend_ends_the_whole_task_and_backs_out():
+    from lucille.mock.runtime.cics_wire import TaskAbended
+
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        wire.put("FROM", b"logged")
+        assert wire.command("WRITEQ", TD="1", QUEUE="LOGQ", HANDLED="1") == 0
+        wire.command("ABEND", ABCODE="SUBX")
+
+    caller = _linking(callee)
+    caller.session.load_csd("DEFINE TDQUEUE(LOGQ) GROUP(G) RECOVSTATUS(LOGICAL)\n")
+    assert caller.command("HANDLE", ABEND="1", LABEL="1") == 0
+    with pytest.raises(TaskAbended):
+        caller.command("LINK", PROGRAM="SUB")
+    assert caller.session.pending_transition.abend_code == "SUBX"
+    assert "LOGQ" not in caller.session.tdq
+    assert "abended with a HANDLE ABEND in effect" in caller.journal.problems[0]
+
+
+def test_a_linked_level_that_xctls_with_a_commarea_is_a_problem():
+    def first(wire: Wire, program: str) -> None:
+        wire.send("TASK")
+        if program == "SUB":
+            assert wire.command("XCTL", PROGRAM="NEXT") == 0
+        else:
+            wire.put("LINKAREA", b"CHANGED")
+            assert wire.command("RETURN") == 0
+
+    caller = _linking(first)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert caller.get("COMMAREA") == b"HELLO"
+    assert "XCTLed on" in caller.journal.problems[0]
+
+
+# -- CodeRabbit round 1 on PR 125 ---------------------------------------------
+
+
+def test_a_queue_a_backout_removes_is_read_from_its_start_again(recoverable: Wire):
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    recoverable.session.backout()
+    recoverable.put("FROM", b"two")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    assert recoverable.get("INTO", 3) == b"two"
+
+
+def test_the_caller_keeps_its_channel_after_a_link():
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        wire.put("FROM", b"from sub")
+        assert wire.command("PUT", CONTAINER="OUT", FLENGTH="8") == 0
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(callee)
+    caller.session.current_channel = "MINE"
+    assert caller.command("LINK", PROGRAM="SUB", CHANNEL="PASSED") == 0
+    assert caller.session.current_channel == "MINE"
+    # What the linked program put in the passed channel stays there.
+    assert caller.command("GET", CONTAINER="OUT", CHANNEL="PASSED") == 0
+    assert caller.get("INTO", 8) == b"from sub"
+
+
+def test_a_linked_program_that_ends_without_return_is_a_problem():
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")  # then GOBACK: no EXEC CICS RETURN
+
+    caller = _linking(callee)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert caller.get("COMMAREA") == b"HELLO"
+    assert "ended without EXEC CICS RETURN" in caller.journal.problems[0]
+
+
+# -- CodeRabbit round 2 on PR 125 ---------------------------------------------
+
+
+def test_a_rollback_puts_the_read_position_of_a_queue_back(recoverable: Wire):
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.session.commit()
+    recoverable.put("FROM", b"two")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", ITEM="2") == 0
+    recoverable.session.backout()
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    assert recoverable.get("INTO", 3) == b"one"
+
+
+def test_an_inner_return_does_not_answer_for_the_program_that_linked():
+    def program(wire: Wire, name: str) -> None:
+        wire.send("TASK")
+        if name == "SUB":
+            wire.put("COMMAREA", b"XY")
+            assert wire.command("LINK", PROGRAM="INNER") == 0
+            return  # then GOBACK: no EXEC CICS RETURN of its own
+        wire.put("LINKAREA", b"IN")
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(program)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert caller.get("COMMAREA") == b"HELLO"
+    assert "SUB, which it LINKed to" in caller.journal.problems[-1]
+    assert "ended without EXEC CICS RETURN" in caller.journal.problems[-1]
+
+
+# -- CodeRabbit round 4 on PR 125 ---------------------------------------------
+
+
+def test_a_backout_ends_the_browses_of_the_file_it_puts_back(recoverable: Wire):
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("STARTBR", FILE="USERS", HANDLED="1") == 0
+    _write_carol(recoverable)
+    recoverable.session.backout()
+    assert recoverable.command("ENDBR", FILE="USERS", HANDLED="1") == 16
+
+
+# -- CodeRabbit round 5 on PR 125 ---------------------------------------------
+
+
+def test_a_queue_named_with_a_character_upper_case_would_double_backs_out(
+    recoverable: Wire,
+):
+    recoverable.session.load_csd(
+        "DEFINE TSMODEL(SZ) GROUP(BANK) XPREFIX(59) RECOVERY(YES)\n"
+    )
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="ß1", HANDLED="1") == 0
+    recoverable.session.backout()
+    assert recoverable.session.tsq == {}
+
+
+def test_a_refused_write_keeps_no_copy_and_leaves_the_browse(recoverable: Wire):
+    recoverable.put("RIDFLD", b"ALICE   ")
+    assert recoverable.command("STARTBR", FILE="USERS", HANDLED="1") == 0
+    recoverable.put("RIDFLD", b"ALICE   ")
+    recoverable.put("FROM", b"ALICE   again".ljust(36))
+    assert recoverable.command("WRITE", FILE="USERS", HANDLED="1") == 14
+    recoverable.session.backout()
+    assert recoverable.command("ENDBR", FILE="USERS", HANDLED="1") == 0
+
+
+def test_a_linked_program_runs_in_its_callers_task():
+    seen: dict[str, int] = {}
+
+    def callee(wire: Wire, _program: str) -> None:
+        wire.send("TASK")
+        seen["callee"] = wire.number("EIBTASKN")
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(callee)
+    caller.send("TASK")
+    seen["caller"] = caller.number("EIBTASKN")
+    assert caller.command("ASKTIME") == 0
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert seen["callee"] == seen["caller"]
+
+
+def test_a_rollback_puts_back_a_read_position_set_before_the_first_change(
+    recoverable: Wire,
+):
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.session.commit()
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", ITEM="1") == 0
+    recoverable.put("FROM", b"two")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.session.backout()
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    assert recoverable.get("INTO", 3) == b"one"

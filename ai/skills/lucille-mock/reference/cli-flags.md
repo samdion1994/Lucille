@@ -957,7 +957,7 @@ Runs one user session at a CICS terminal against the real compiled
 programs: what the user types, the key pressed, what the screen must show
 next. Nothing is mocked; a session answers the programs' `EXEC CICS`
 commands and keeps the screen, the COMMAREA and the files across turns,
-`XCTL` and `RETURN TRANSID` (`LINK` is not emulated yet and fails the scenario). Use it to check that online programs
+`XCTL`, `LINK` and `RETURN TRANSID` (an abend or `SYNCPOINT ROLLBACK` backs out what the CSD makes recoverable). Use it to check that online programs
 work together; use `lu mock run` for one program and one turn.
 
 The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
@@ -965,7 +965,8 @@ The `.screens` file: `SCREENS "<name>"`, then setup lines (`PROGRAMS`,
 <program>`, `FILE <name> FROM "<path>" RECORD <length> KEY <position>
 <length> [FIXED|LINES]`, `TESTDATA "<folder>"` for the folder `lu testdata
 --encoding ascii` wrote (every CICS file whose CSD DSNAME is one of its
-datasets takes its records from it), `START <transaction>`), then `TURN "<name>"` blocks with
+datasets takes its records from it, an alternate index path read from its base
+cluster by the alternate key), `START <transaction>`), then `TURN "<name>"` blocks with
 `TYPE "<text>" INTO <field>`, `PRESS <key>` and `EXPECT MAP | FIELD <f> [NOT]
 TO BE|CONTAIN "<text>" | SCREEN ... | PROGRAMS ... | NEXT TRANSACTION <t> |
 NO NEXT TRANSACTION | ABEND <code> | NO ABEND`. Paths are relative to the file.
@@ -977,6 +978,7 @@ An abend no `EXPECT ABEND <code>` line expects fails its turn.
 | `--show-screens` | off | Print the screen at the end of every turn (a failed turn always does). |
 | `--signs native\|mainframe` | `native` | `mainframe` when the FILE records are transcoded z/OS data. |
 | `--timeout S` | 30 | Seconds one program may run. |
+| `--save-data DIR` | off | After the run, write the TESTDATA folder to DIR with the files the scenario changed as it left them (needs a TESTDATA line; not the folder itself). |
 | `--keep-sandbox` | off | Keep the instrumented sources and binaries. |
 | `--format text\|json` / `--json` | text | The result as JSON: turns, checks, programs, screens. |
 
@@ -1030,7 +1032,7 @@ run in `--root`. Needs lucille's `[mcp]` extra.
 | `job` | yes | `--src`, `--data`, `--expected`, `--record`, `--generate-inputs`, `--rows`, `--copybook-path`, `--proclib`, `--seed`, `--timeout`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--signs`, `--allow-degraded` |
 | `app init` | no (generates mocks) | `--jcl`, `--src`, `--copybook-path`, `--proclib`, `--inputs`, `--expected`, `--rows`, `--seed`, `--no-mocks`, `--random-inputs`, `--no-probes`, `--order`, `--scheduler`, `--scheduler-format`, `--data`, `--signs`, `--mask-pii`, `--subset`, `-o`, `--force` |
 | `datasets` | no | `-o`, `--root`, `--src`, `--copybook-path`, `--proclib`, `--rows`, `--seed`, `--random`, `--force` |
-| `screens` | yes | `--copybook-path`, `--show-screens`, `--signs`, `--timeout`, `--keep-sandbox`, `--format` |
+| `screens` | yes | `--copybook-path`, `--show-screens`, `--signs`, `--timeout`, `--save-data`, `--keep-sandbox`, `--format` |
 | `lu mcp` | per tool | `--root`, `--tools`, `--no-mock`, `--timeout` |
 | `app run` | yes | `--record`, `--job`, `--json-report`, `--work-dir`, `--keep`, `--trace`, `--allow-degraded`, `--quiet` |
 | `app diff` | yes | `--base`, `--inputs`, `--order`, `--all-jobs`, `--json`, `--hook`, `--work-dir`, `--keep`, `--quiet` |

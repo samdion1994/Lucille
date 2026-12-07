@@ -1524,6 +1524,7 @@ html.zl-side-collapsed .zl-map-arrow {
         body: JSON.stringify({ engine: id }),
       }).then((r) => r.json());
       if (res && res.ok) {
+        const changed = res.engine !== SERVER.engine;
         SERVER.engine = res.engine;
         SERVER.want = res.want;
         SERVER.cli = res.cli;
@@ -1531,6 +1532,14 @@ html.zl-side-collapsed .zl-map-arrow {
         // the map's Ask bar reads its own state: start it over on the new
         // provider (and drop the old provider's conversation), then badge it
         SC.refreshEngine?.();
+        // a failure line still open names the old provider: when the provider
+        // changed, say so instead (the question, its diagnostic and any pins
+        // stay as they were, and nothing is retried or copied into the Ask bar)
+        if (changed) {
+          document.querySelectorAll('#ask-sheet:not([hidden]) .err').forEach((err) => {
+            err.textContent = 'This failed with the previous provider. Ask again to try the new one.';
+          });
+        }
         syncEngineBadges();
       } else {
         SC.toast?.(res?.error || 'The provider could not be switched.');
@@ -1633,6 +1642,14 @@ html.zl-side-collapsed .zl-map-arrow {
         <button type="button" class="zl-nav-item" data-view="resources" title="Resources">
           <span class="zl-nav-ico">${ICONS.folder_open}</span>
           <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="crud" title="CRUD matrix">
+          <span class="zl-nav-ico">${ICONS.domain}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">CRUD matrix</span><span class="zl-nav-sub">Who changes which data</span></span>
+        </button>
+        <button type="button" class="zl-nav-item" data-view="impact" title="Impact of a change">
+          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
+          <span class="zl-nav-label"><span class="zl-nav-title">Impact</span><span class="zl-nav-sub">What a change reaches</span></span>
         </button>
         <button type="button" class="zl-nav-item" data-view="screens" title="Screens">
           <span class="zl-nav-ico">${ICONS.screens}</span>
@@ -3818,7 +3835,8 @@ html.zl-side-collapsed .zl-map-arrow {
           label: d.label,
           both: !!d.both,
           users: (d.users || []).length,
-          summary: `${((d.readers?.online?.length || 0) + (d.writers?.online?.length || 0))} online · ${((d.readers?.batch?.length || 0) + (d.writers?.batch?.length || 0))} batch`,
+          // a member that both reads and writes counts once
+          summary: `${new Set([...(d.readers?.online || []), ...(d.writers?.online || [])]).size} online · ${new Set([...(d.readers?.batch || []), ...(d.writers?.batch || [])]).size} batch`,
         }))
       : datasets.map((d) => ({
           ref: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),
@@ -4269,7 +4287,7 @@ html.zl-side-collapsed .zl-map-arrow {
   }
 
   // ---------- View Switching & URL Hash Sync ----------
-  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'transaction', 'screens', 'batch', 'mock', 'map']);
+  const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'crud', 'impact', 'transaction', 'screens', 'batch', 'mock', 'map']);
   let currentView = 'home';
 
   function parseViewHash() {
@@ -4331,7 +4349,12 @@ html.zl-side-collapsed .zl-map-arrow {
     else if (view === 'batch') renderBatch();
     else if (view === 'metrics') renderMetrics();
     else if (view === 'mock') renderMock();
+    else if (window.ZL_EXTRA_VIEWS?.[view]) {
+      // the CRUD matrix and impact views (96-crud-impact.js)
+      window.ZL_EXTRA_VIEWS[view](main, { setView, openInMap, searchBoxHtml, bindSearchBox });
+    }
   }
+  window.ZL_SHOW_VIEW = (view) => setView(view);
 
   // Every entry the shell writes is #view=<name>; any other entry (a map
   // selection, or the map's root, which has no fragment) is the map's.

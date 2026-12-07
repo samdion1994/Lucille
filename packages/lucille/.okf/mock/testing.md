@@ -640,11 +640,53 @@ and found by key, a FILE line keeps its own data, and each thing that makes
 the folder a problem (EBCDIC, another version, no key, a file outside the
 folder, bytes that are not whole records, two records with one key,
 `--signs mainframe`, nothing served), and a FILE line keeping its dataset
-for a second CICS file over the same DSNAME. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
+for a second CICS file over the same DSNAME. Paths (2026-12-06): a path is
+read from its base by the alternate key (`record_key` too), a path over a
+file the folder lacks is not served, a key past the record is a problem, a
+malformed `paths` entry is left out; `save_files` writes what a WRITE left
+and updates the count, leaves the folder alone, refuses the folder itself and
+a foreign folder; `--save-data` with no TESTDATA line and the command's
+`_save_data` report lines. CodeRabbit on PR 120: a path and its base browse
+apart, a DELETE through a path goes by the alternate key (DUPKEY for a
+non-unique one), a saved folder with another file or a link is refused, a
+linked file is saved under its manifest name, files the manifest does not
+name are left out, a save cut short leaves no manifest, and an `OSError`
+while saving keeps the report. Round 2: a manifest name with a folder part
+is a problem, a save takes out a `.lu-save-` leftover, two datasets on one
+linked file are staged apart, a keyless DELETE takes what its own CICS file
+read, and an ABEND after a DELETE that said DUPKEY backs it out (recoverable file)
+(`test_cics_wire_task.py`). Round 3: a folder holding only a README.md is
+refused and kept, a finished save leaves no `.lu-saving` mark, a cut-short
+one does. Round 4: two clusters from one file staged apart (and their
+diverged save refused), reserved manifest names, an unserved nested name, a
+save stopped before any file finished later, a keyless DELETE never taking a
+record another CICS file deleted. Round 5: `files` not a list, reserved
+names in another case, two layouts of one file saved with their own counts,
+a failed scenario not saved. `tests/mock/integration/test_screens_testdata.py` runs `lu testdata
 --encoding ascii` on a small checkout, then a compiled CICS program that
 browses the file through the CSD's DSNAME and shows a zoned key, a packed
 amount, a binary count and a signed zoned field: the screen holds the values
 of the CSV beside the file.
+
+`tests/mock/integration/test_screens_calls.py` (2026-12-06): a CICS program
+CALLs a subprogram under PROGRAMS that CALLs CEEDAYS; the screen holds the
+Lilian day of 2024-02-29 (161210) and message 2508 for 2023-02-29, and with
+the subprogram's source gone the program is refused with the `MOCK CALL` fix.
+`test_screens_command.py` covers `_unmocked_calls` / `_suite_text`;
+`test_ambiguous_paragraph.py` a duplicated name whose bodies are only
+EXIT / CONTINUE (not ambiguous) beside one that is, an inert name a GO TO, PERFORM or THRU names, or that opens a section a jump names (still ambiguous) and a case PERFORMing an inert duplicated name (refused); `test_screens_command.py` a callee linked from outside PROGRAMS (not copied) and one linked inside it (copied from the resolved target); `test_screens_calls.py` a CEEDAYS picture with MMM (2518, not 2520).
+
+LINK and backout (2026-12-06): `tests/mock/integration/test_screens_link.py`
+compiles a caller that WRITEs a record to a `RECOVERY(BACKOUTONLY)` file and
+LINKs to a program that changes the COMMAREA and rolls back (the screen shows
+the changed text and NOTFND), or abends (the turn expects the abend, PROGRAMS
+lists both). `unit/test_cics_wire_task.py` drives LINK with a fake runner
+(COMMAREA cut to what was passed, nothing sent back, RETURN TRANSID /
+COMMAREA INVREQ, PGMIDERR, a linked abend raising `TaskAbended` and backing
+out, XCTL at a linked level) and backout through the CSD (file, TD read, TS
+model prefix, a path over a recoverable base, RECOVERY(NONE) kept, RETURN
+commits); `unit/test_cics_recovery.py` the CSD reading, the alternate index
+order a backout restores, and queue copies.
 
 ## Retired command names
 
@@ -700,3 +742,19 @@ a copy that is not plain names and numbers) and
 reach checks of the branches behind the COMMAREA) cover the 2026-12-04
 COMMAREA fill. `test_exact_counts.py` has the case of a loop-end count on a
 key called from several sites (CardDemo COCRDLIC).
+
+CodeRabbit on PR 125 (round 1): a later CSD definition takes recovery
+away, the most specific TSMODEL decides, trailing `+` of a prefix does not
+count (`test_cics_recovery.py`); a TS queue a backout removes is read from
+its start again, the caller keeps its channel after LINK, a linked program
+ending without RETURN is a problem (`test_cics_wire_task.py`); a linked
+RETURN sends no more than EIBCALEN (`test_cics_wire_splicer.py`).
+Round 2 and 3: XPREFIX (upper-cased) and a redefined TSMODEL (`test_cics_recovery.py`); a
+rollback puts a queue's read position back, an inner RETURN does not answer
+for the program that LINKed (`test_cics_wire_task.py`). Round 4: an XPREFIX
+character `upper` would double stays (`test_cics_recovery.py`); a backout
+ends the browses of a file it puts back (`test_cics_wire_task.py`). Round 5:
+a queue named with ß backs out, a refused write keeps no copy, a linked
+program runs in its caller's task, a rollback puts back a read position set
+before the first change (`test_cics_wire_task.py`); a linked RETURN is bounded
+with no EIB too (`test_cics_wire_splicer.py`).
