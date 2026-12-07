@@ -653,3 +653,63 @@ def test_purg_on_an_alternate_pcb_starts_the_next_message_with_its_spa(
     )
 
     assert received == [b"FIRST ", b"SECOND"]
+
+
+def test_a_call_not_run_as_ims_would_keeps_nothing_the_run_did(session: ImsSession):
+    journal = CicsJournal()
+
+    def acctdep(run: ImsRun) -> None:
+        program = Program(run, "ACCTDEP", (IO, DB), journal)
+        program.call(("F", b"GU  "), (IO, _area(32)), ("IN", _area(30)))
+        _post(program, b"999999999")
+        program.call(("F", b"CHKP"), (IO, _area(32)), ("ID", b"CHKP0001"))
+        program.call(("F", b"ISRT"), (IO, _area(32)), ("OUT", _message(b"KEPT?")))
+        program.call(("F", b"GU  "), (IO, _area(32)), ("IN", _area(30)))
+
+    transcript = session.run_turn(
+        ImsUserTurn(text="ACCTDEP 100002"), _executor({"ACCTDEP": acctdep})
+    )
+
+    assert journal.problems == ["ACCTDEP line 9: DL/I CHKP is not emulated"]
+    assert _balance(session, b"100002") == b"000004250"
+    assert not any("KEPT?" in "".join(s.grid) for s in transcript.screens)
+
+
+def test_a_queued_abend_of_the_same_transaction_keeps_the_conversation(
+    session: ImsSession,
+):
+    session.psbs["ACCTUPD"].pcbs.insert(0, _tp_pcb())
+    runs = []
+
+    def acctupd(run: ImsRun) -> None:
+        runs.append(run)
+        program = Program(run, "ACCTUPD", (IO, ALT, DB))
+        _, back = program.call(("F", b"GU  "), (IO, _area(32)), ("SPA", _area(80)))
+        if len(runs) > 1:
+            program.call(("C", 55), interface="CEE3ABD")
+            return
+        program.call(("F", b"ISRT"), (IO, _area(32)), ("SPA", back["SPA"]))
+        program.call(("F", b"CHNG"), (ALT, _area(12)), ("D", b"ACCTUPD "))
+        program.call(("F", b"ISRT"), (ALT, _area(12)), ("SPA", back["SPA"]))
+
+    transcript = session.run_turn(
+        ImsUserTurn(text="ACCTUPD"), _executor({"ACCTUPD": acctupd})
+    )
+
+    assert transcript.abend_code == "U0055"
+    assert transcript.conversation == "ACCTUPD"
+
+
+def test_a_database_pcb_with_no_senseg_has_no_access(session: ImsSession):
+    db_pcb = next(p for p in session.psbs["ACCTINQ"].pcbs if p.type.upper() == "DB")
+    db_pcb.sensitive_segments.clear()
+    journal = CicsJournal()
+
+    def acctinq(run: ImsRun) -> None:
+        program = Program(run, "ACCTINQ", (IO, ALT, DB), journal)
+        _, back = program.call(("F", b"GU  "), (DB, _area(46)), ("SEG", _area(60)))
+        assert b"100001" not in back["SEG"]  # no account is read
+
+    session.run_turn(ImsUserTurn(text="ACCTINQ"), _executor({"ACCTINQ": acctinq}))
+
+    assert journal.problems[0] == "ACCTINQ: PSB PCB for ACCTDB names no SENSEG"

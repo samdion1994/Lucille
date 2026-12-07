@@ -1290,6 +1290,12 @@ positioned on or holding the removed segment (or a dependent) loses its
 position and hold as after its own DLET, so its next REPL/DLET is DJ. Native zoned
 negatives are `p`..`y`. `ImsTask` resets every DB PCB at an I/O GU (sync
 point) and after ROLB; PURG/CHNG on an alternate PCB clear its SPA marker.
+A run with a journal problem (`ImsTask.ended` sets `ImsRun.failed`)
+commits nothing: its later sync points and its end back out. A DB PCB with
+no SENSEG is a problem and an AD placeholder (never every segment). An
+abend ends the terminal's conversation only when the run took a message
+typed at the terminal (`ImsMessage.from_terminal`), not one queued through
+an alternate PCB for the same transaction.
 `ImsSession.run_turn` reports the conversation still on after any key
 (CLEAR, PA1); an abend ends the terminal conversation only when the
 abended transaction owns it; a system message keeps the screen's dark and
