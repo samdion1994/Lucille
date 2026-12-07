@@ -245,6 +245,50 @@ def _called_by(book: Book, member: Member) -> list[str]:
     return ["## Called by", "", *_table(("Program", "How", "Lines"), rows)]
 
 
+_SCREEN_HOW = {"sends_map": "sends", "receives_map": "receives"}
+
+
+def _all_lines(link: Link) -> str:
+    lines = link.detail.get("lines") or ([link.line] if link.line else [])
+    return ", ".join(str(line) for line in lines)
+
+
+def _screens(book: Book, member: Member) -> list[str]:
+    """The mapsets a CICS program sends and receives, and the transactions
+    it starts next (the scan's ``sends_map``, ``receives_map`` and
+    ``starts_transaction`` rows)."""
+    out: list[str] = []
+    maps = [link for link in book.out[member.id] if link.type in _SCREEN_HOW]
+    rows = [
+        (
+            _target(book, member.page, link),
+            ", ".join(_code(m) for m in link.detail.get("maps") or ()),
+            _SCREEN_HOW[link.type],
+            _all_lines(link),
+        )
+        for link in maps
+    ]
+    if rows:
+        out += ["## Screens", "", *_table(("Mapset", "Maps", "How", "Lines"), rows)]
+    starts = [link for link in book.out[member.id] if link.type == "starts_transaction"]
+    nxt = [
+        (
+            _target(book, member.page, link),
+            f"CICS {link.detail.get('cics_command', '')} TRANSID"
+            + (" (name in a variable)" if link.detail.get("is_dynamic") else ""),
+            _all_lines(link),
+        )
+        for link in starts
+    ]
+    if nxt:
+        out += [
+            "## Next transaction",
+            "",
+            *_table(("Transaction", "How", "Lines"), nxt),
+        ]
+    return out
+
+
 def _see(book: Book, member: Member, page: str, text: str) -> list[str]:
     if page not in book.extra_pages:
         return []
@@ -392,7 +436,15 @@ def program_page(book: Book, member: Member) -> str:
     language = _LANGUAGES.get(member.language, member.language)
     lines = _head(book, member, f"{language} {member.kind}")
     lines += diagrams.program_chart(book, member)
-    for section in (_started, _calls, _called_by, _copybooks, _data, _rules):
+    for section in (
+        _started,
+        _calls,
+        _called_by,
+        _screens,
+        _copybooks,
+        _data,
+        _rules,
+    ):
         lines += section(book, member)
     lines += _measures(book, member)
     return "\n".join(lines + _foot(book, member))
