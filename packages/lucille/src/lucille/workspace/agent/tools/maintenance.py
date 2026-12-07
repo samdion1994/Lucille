@@ -141,11 +141,14 @@ class MaintenanceTools(BaseTools):
         flags: list[str],
         *,
         module: str = "lucille.cobol",
-        timeout: int = COMMAND_TIMEOUT,
+        timeout: int | None = None,
     ) -> tuple[int, str, str]:
         """Run ``python -m *module*`` in short waits, so a cancelled
         request (#59) kills it and gives the workspace lock back at once
-        (#160) instead of holding it for up to *timeout* seconds."""
+        (#160) instead of holding it for up to *timeout* seconds (default
+        :data:`COMMAND_TIMEOUT`, read per call)."""
+        if timeout is None:
+            timeout = COMMAND_TIMEOUT
         name = "lu cobol" if module == "lucille.cobol" else "lu"
         try:
             proc = subprocess.Popen(
