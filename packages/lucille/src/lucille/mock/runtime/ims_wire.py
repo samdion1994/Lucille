@@ -105,6 +105,9 @@ class ImsTask(WireTask):
         super().__init__(program, journal)
         self.run = run
         self.session = run.session
+        #: The journal's problems before this task: one more means a call
+        #: was not run as IMS would, and the run must not commit.
+        self._problems_before = len(journal.problems)
         self.using = [name.upper() for name in using]
         self.pcbs: list[IoPcb | AltPcb | DliPcb] = [IoPcb()]
         self._build_pcbs()
@@ -135,6 +138,14 @@ class ImsTask(WireTask):
                     self.pcbs.append(IoPcb("AD"))
                     continue
                 sensitive = [s.name for s in pcb.sensitive_segments]
+                if not sensitive:
+                    # PSBGEN needs a SENSEG under a DB PCB: none is no access,
+                    # never every segment of the DBD.
+                    self.journal.problem(
+                        f"{self.program}: PSB PCB for {pcb.dbdname} names no SENSEG"
+                    )
+                    self.pcbs.append(IoPcb("AD"))
+                    continue
                 # A SENSEG's own PROCOPT= replaces the PCB's for that segment.
                 options = {
                     s.name.upper(): s.procopt
@@ -154,6 +165,12 @@ class ImsTask(WireTask):
                 self.pcbs.append(IoPcb("AD"))
 
     # -- the wire hooks -----------------------------------------------------------
+
+    def ended(self) -> None:
+        """Before each call and at the end: once a call was not run as IMS
+        would (a journal problem), nothing the run does is committed."""
+        if len(self.journal.problems) > self._problems_before:
+            self.run.failed = True
 
     def _start(self) -> None:
         self._out, self._numbers = {}, {"LINKED": 0}

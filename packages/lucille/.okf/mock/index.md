@@ -162,7 +162,7 @@ PCB names and `_only_entry` skips a paragraph holding only ENTRY.
 `MockTestCase.real_ims` (set by `run_static_checks(real_ims=)` from
 `ProgramBuilder.ims`) is what lets `expand_real_cics` add those CALL
 directives, and keeps it from adding EXEC CICS ones (an IMS session answers
-none, so such a program is refused before it runs); `ims_chain._unknown_fields` refuses a TYPE the screen cannot send.
+none, so such a program is refused before it runs); `ImsExecutor` calls `ImsTask.ended()` once the binary ends (a late journal problem still marks the run failed); `ims_chain._unknown_fields` refuses a TYPE the screen cannot send.
 
 `lu mock screens` (2026-12-05) runs compiled CICS programs as the tasks of one
 `CicsSession`, turn by turn: `dsl/screen_script.py` (the `.screens` file,
