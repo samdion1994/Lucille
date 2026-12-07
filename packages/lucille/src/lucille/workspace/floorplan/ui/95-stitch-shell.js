@@ -2372,9 +2372,9 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.calls}</div>
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
-              ${vsBtn}
               ${mapBtn}
               <button type="button" class="zl-icon-btn" disabled data-prog-test="${i}" title="Coming soon" aria-label="Test (Coming soon)">${ICONS.flask}</button>
+              ${vsBtn}
             </div>
           </div>
         </div>
@@ -2824,8 +2824,8 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-2 zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(r.usage)}">${h(r.usage)}</div>
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
-              <button type="button" class="zl-icon-btn" ${hasLayout ? '' : 'disabled'} data-res-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
               <button type="button" class="zl-icon-btn" data-res-inspect="${i}" title="Inspect fields &amp; usage" aria-label="Inspect fields &amp; usage">${ICONS.search}</button>
+              <button type="button" class="zl-icon-btn" ${hasLayout ? '' : 'disabled'} data-res-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
             </div>
           </div>
         </div>
