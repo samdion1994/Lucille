@@ -8,6 +8,7 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -238,6 +239,7 @@ def test_ascii_files_are_what_gnucobol_reads(
         "record": "ACCOUNT-RECORD",
         "program": "POSTPGM",
     }
+    assert manifest["paths"] == []  # no DEFINE AIX in this checkout
 
 
 def test_the_manifest_of_an_upload_folder_says_ebcdic(
@@ -500,3 +502,22 @@ def test_fields_that_hold_digits_are_listed(
     assert "- APP.TRAN.DAILY: TRAN-ID holds digits (PGM moves it)" in page
     text = cli_module._text(rep)
     assert "fields that hold digits only: 1" in text
+
+
+def test_the_manifest_lists_each_path_over_a_file_it_holds() -> None:
+    from types import SimpleNamespace
+
+    from lucille.workspace.testdata.plan import AlternatePath
+
+    plan: Any = SimpleNamespace(
+        paths=[
+            AlternatePath("APP.X.PATH", "APP.X", 14, 4, False),
+            AlternatePath("APP.Y.PATH", "APP.Y", 0, 8, True),
+        ]
+    )
+    result: Any = SimpleNamespace(
+        tables=[SimpleNamespace(layout=SimpleNamespace(dataset="APP.X"))]
+    )
+    assert cli_module._paths(plan, result) == [
+        {"dataset": "APP.X.PATH", "base": "APP.X", "key": [14, 4], "unique": False}
+    ]

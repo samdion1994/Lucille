@@ -24,13 +24,14 @@ moved to a numeric item of its length) gets digits (:func:`use_digits`).
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.scan.testdata.match import keeps_keys_apart, match_keys
-from lucille.scan.testdata.plan import Column, Layout, Link, Plan
+from lucille.scan.testdata.plan import AlternatePath, Column, Layout, Link, Plan
 
 _Node = tuple[str, int]
 
@@ -232,11 +233,16 @@ def _share(
     rng: random.Random,
     drawn: set[_Node],
     notes: list[str],
+    alternate: frozenset[_Node] = frozenset(),
 ) -> None:
     """Give every column of *group* values of one of them (module doc). A
     field of a file's own key keeps its values when drawing it could give
     two records one key (`match.keeps_keys_apart`; *drawn*: the columns
-    already given values), and a note says so."""
+    already given values), and a note says so. A column that is the key of
+    an alternate index path (*alternate*) takes each value once while the
+    values last: a CICS READ through a path with two records for one key
+    answers DUPKEY, which a program reading one record treats as an
+    error."""
     owners = [n for n in group if tables[n[0]].is_key(n[1])]
     giver = (owners or [n for n in group if n in targets] or group)[0]
     pool = _unique(tables[giver[0]].values(giver[1]))
@@ -257,11 +263,37 @@ def _share(
                 "one key)"
             )
             continue
+        elif (dataset, index) in alternate:
+            values = _distinct_first(pool, len(table.data.rows), rng)
         else:
             values = [rng.choice(pool) for _ in table.data.rows]
         drawn.add((dataset, index))
         for row, value in zip(table.data.rows, values, strict=True):
             row[index] = value
+
+
+def _distinct_first(pool: list[str], count: int, rng: random.Random) -> list[str]:
+    """*count* values of *pool*: each value once, in random order, then
+    random ones when there are more records than values."""
+    first = rng.sample(pool, min(count, len(pool)))
+    return first + [rng.choice(pool) for _ in range(count - len(first))]
+
+
+def _alternate_columns(
+    tables: dict[str, Table], paths: Sequence[AlternatePath]
+) -> frozenset[_Node]:
+    """The fields that are the key of an alternate index path."""
+    found = set()
+    for path in paths:
+        table = tables.get(path.base)
+        index = (
+            table.field_at(Column(path.base, path.offset, path.length))
+            if table
+            else None
+        )
+        if index is not None:
+            found.add((path.base, index))
+    return frozenset(found)
 
 
 def link(
@@ -270,17 +302,20 @@ def link(
     seed: int,
     result: Result,
     rows: int = 0,
+    paths: Sequence[AlternatePath] = (),
 ) -> None:
     """Make linked columns agree, then the keys of several fields as a
     whole (module doc). *rows*: the records asked for per file, which
-    bounds a keyed file rebuilt to hold every combination."""
+    bounds a keyed file rebuilt to hold every combination. *paths*: the
+    alternate index paths, whose keys take distinct values first."""
     pairs = _resolve(tables, links, result)
     targets = {target for _, target in pairs}
     rng = random.Random(seed)
     drawn: set[_Node] = set()
+    alternate = _alternate_columns(tables, paths)
     for group in _groups(pairs):
-        _share(tables, group, targets, rng, drawn, result.notes)
-    match_keys(tables, pairs, rows or _most_rows(tables), seed, result)
+        _share(tables, group, targets, rng, drawn, result.notes, alternate)
+    match_keys(tables, pairs, rows or _most_rows(tables), seed, result, alternate)
 
 
 def _most_rows(tables: dict[str, Table]) -> int:
@@ -431,7 +466,7 @@ def build(
         # as many values as it has records.
         finish(table, charset=charset)
         tables[layout.dataset] = table
-    link(tables, plan.links, seed, result, rows)
+    link(tables, plan.links, seed, result, rows, plan.paths)
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)

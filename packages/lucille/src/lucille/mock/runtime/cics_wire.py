@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.cics_session import (
+    RESP_DUPKEY,
     RESP_FILENOTFOUND,
     RESP_INVREQ,
     RESP_NORMAL,
@@ -308,11 +309,10 @@ class CicsTask:
 
     def _finish(self, command: _Command, resp: int) -> None:
         self.journal.commands.append((self.program, command.line, command.verb, resp))
-        if resp == RESP_NORMAL:
-            if command.verb in ("SYNCPOINT", "RETURN"):
-                self.journal.uncommitted = 0
-            elif self._changes(command):
-                self.journal.uncommitted += 1
+        if resp == RESP_NORMAL and command.verb in ("SYNCPOINT", "RETURN"):
+            self.journal.uncommitted = 0
+        elif self._completed(command, resp) and self._changes(command):
+            self.journal.uncommitted += 1
         if resp != RESP_NORMAL and not command.handled:
             self.journal.problem(
                 f"{self.program} line {command.line}: {command.verb} ended with "
@@ -320,6 +320,14 @@ class CicsTask:
                 f"CICS the task would abend there or take a HANDLE CONDITION "
                 f"label, which is not emulated"
             )
+
+    @staticmethod
+    def _completed(command: _Command, resp: int) -> bool:
+        """Whether `command` did its work: NORMAL, or DUPKEY on a file
+        write or delete (done; another record has the alternate key)."""
+        return resp == RESP_NORMAL or (
+            resp == RESP_DUPKEY and command.verb in ("WRITE", "REWRITE", "DELETE")
+        )
 
     @staticmethod
     def _changes(command: _Command) -> bool:
@@ -574,8 +582,7 @@ class CicsTask:
             self._write("INTO", record, pad=False)
             self._numbers["LENGTH"] = len(record)
             if command.verb in ("READNEXT", "READPREV") and session.vsam_store:
-                target = session.file_to_dsname.get(name, name)
-                key = session.vsam_store.key_of(target, record.encode("latin-1"))
+                key = session.record_key(name, record.encode("latin-1"))
                 if key is not None:
                     self._out["RIDFLD"] = (key, False)
         return resp
