@@ -3638,6 +3638,7 @@ html.zl-side-collapsed .zl-map-arrow {
         steps: steps.length,
         programs: progRefs.size,
         kind: f.id.startsWith('chain.') ? 'chain' : 'job',
+        file: jclFile?.p || '',
       };
     });
     let activeKind = 'all', query = '', page = 1, sortKey = null, sortDir = 'asc';
@@ -3702,7 +3703,12 @@ html.zl-side-collapsed .zl-map-arrow {
       const start = (page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
-      body.innerHTML = slice.map((r) => `
+      body.innerHTML = slice.map((r, i) => {
+        const fInfo = r.file ? fileByPath.get(r.file) : null;
+        const inspectBtn = fInfo
+          ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable">${ICONS.search}</button>`;
+        return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>
           <div class="zl-col-4 zl-cell-title zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
@@ -3710,10 +3716,41 @@ html.zl-side-collapsed .zl-map-arrow {
             ${r.tags.map((t) => `<span class="zl-badge ${t === 'DB2' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('') || '<span class="zl-cell-muted">—</span>'}
           </div>
           <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.steps} ${r.steps === 1 ? 'step' : 'steps'} · ${r.programs} ${r.programs === 1 ? 'prog' : 'progs'}</div>
-          <div class="zl-col-2 zl-right"><button type="button" class="zl-action-btn">Play flow →</button></div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              <button type="button" class="zl-icon-btn" data-batch-map="${i}" title="Trace flow in map" aria-label="Trace flow in map">${ICONS.map}</button>
+              ${inspectBtn}
+            </div>
+          </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       bindRowActivation(body, '.zl-row', (el) => playInMap(el.dataset.flow));
+      body.querySelectorAll('[data-batch-map]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchMap];
+          if (r) playInMap(r.id);
+        });
+      });
+      body.querySelectorAll('[data-batch-inspect]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchInspect];
+          const f = r && r.file ? fileByPath.get(r.file) : null;
+          if (!f) return;
+          renderProgramDetail(
+            {
+              path: f.p,
+              name: f.name || f.p.split('/').pop(),
+              lang: (f.l || f.kind || '').toUpperCase(),
+              desc: f.d || '',
+              loc: f.loc || 0,
+            },
+            renderBatch
+          );
+        });
+      });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} flows` : '0 flows';
       pageEl.textContent = `Page ${page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
