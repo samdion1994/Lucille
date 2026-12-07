@@ -30,9 +30,9 @@ class Recoverable:
 
     #: CICS file names (upper case).
     files: set[str] = field(default_factory=set)
-    #: Every TSMODEL prefix and whether it says RECOVERY(YES); `+` in a
-    #: prefix matches any character, as CICS's own matching does.
-    ts_models: dict[str, bool] = field(default_factory=dict)
+    #: Each TSMODEL by name: its prefix and whether it says RECOVERY(YES).
+    #: `+` in a prefix matches any character, as CICS's own matching does.
+    ts_models: dict[str, tuple[str, bool]] = field(default_factory=dict)
     #: Transient data queue names.
     td_queues: set[str] = field(default_factory=set)
 
@@ -50,8 +50,12 @@ class Recoverable:
             if kind == "FILE":
                 _keep(self.files, name, attributes.get("RECOVERY") in _RECOVERABLE_FILE)
             elif kind == "TSMODEL":
-                prefix = _significant(attributes.get("PREFIX") or name)
-                self.ts_models[prefix] = attributes.get("RECOVERY") == "YES"
+                prefix = _model_prefix(attributes, name)
+                if prefix is None:
+                    self.ts_models.pop(name, None)
+                else:
+                    recoverable = attributes.get("RECOVERY") == "YES"
+                    self.ts_models[name] = (prefix, recoverable)
             elif kind == "TDQUEUE":
                 _keep(self.td_queues, name, attributes.get("RECOVSTATUS") == "LOGICAL")
 
@@ -60,12 +64,16 @@ class Recoverable:
         the models whose prefix matches, the most specific (most exact
         characters, then the longest)."""
         matching = [
-            prefix for prefix in self.ts_models if _prefix_matches(prefix, queue)
+            model
+            for model in self.ts_models.values()
+            if _prefix_matches(model[0], queue)
         ]
         if not matching:
             return False
-        best = max(matching, key=lambda p: (len(p) - p.count("+"), len(p)))
-        return self.ts_models[best]
+        _prefix, recoverable = max(
+            matching, key=lambda m: (len(m[0]) - m[0].count("+"), len(m[0]))
+        )
+        return recoverable
 
 
 def _keep(names: set[str], name: str, recoverable: bool) -> None:
@@ -73,6 +81,18 @@ def _keep(names: set[str], name: str, recoverable: bool) -> None:
         names.add(name)
     else:
         names.discard(name)
+
+
+def _model_prefix(attributes: dict[str, str], name: str) -> str | None:
+    """The prefix a TSMODEL names: PREFIX, or XPREFIX (the prefix in
+    hexadecimal, code page 037); None when XPREFIX is not hexadecimal."""
+    hexed = attributes.get("XPREFIX")
+    if hexed and not attributes.get("PREFIX"):
+        try:
+            return _significant(bytes.fromhex(hexed).decode("cp037"))
+        except ValueError:
+            return None
+    return _significant(attributes.get("PREFIX") or name)
 
 
 def _significant(prefix: str) -> str:
@@ -98,16 +118,24 @@ class UnitOfWork:
 
     files: dict[str, Any] = field(default_factory=dict)
     ts: dict[str, list[str] | None] = field(default_factory=dict)
+    #: Each changed TS queue's sequential read position then (None: unset).
+    ts_pos: dict[str, int | None] = field(default_factory=dict)
     td: dict[str, deque[str] | None] = field(default_factory=dict)
 
     def before_file(self, store: Any, target: str) -> None:
         if target not in self.files:
             self.files[target] = store.save_rows(target)
 
-    def before_ts(self, queues: dict[str, list[str]], name: str) -> None:
+    def before_ts(
+        self,
+        queues: dict[str, list[str]],
+        name: str,
+        positions: dict[str, int] | None = None,
+    ) -> None:
         if name not in self.ts:
             held = queues.get(name)
             self.ts[name] = _ABSENT if held is None else list(held)
+            self.ts_pos[name] = (positions or {}).get(name)
 
     def before_td(self, queues: dict[str, deque[str]], name: str) -> None:
         if name not in self.td:
@@ -117,6 +145,7 @@ class UnitOfWork:
     def commit(self) -> None:
         self.files.clear()
         self.ts.clear()
+        self.ts_pos.clear()
         self.td.clear()
 
     def backout(

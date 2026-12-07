@@ -101,3 +101,26 @@ def test_trailing_generic_characters_of_a_prefix_do_not_count() -> None:
         parse_csd("DEFINE TSMODEL(M1) GROUP(G) PREFIX(SAV++) RECOVERY(YES)\n").resources
     )
     assert found.ts_queue("SAV") and found.ts_queue("SAVXY")
+
+
+def test_xprefix_is_the_prefix_in_hexadecimal() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd(
+            "DEFINE TSMODEL(M) GROUP(G) XPREFIX(E2C1E5) RECOVERY(YES)\n"
+        ).resources
+    )
+    assert found.ts_queue("SAV1")
+    assert not found.ts_queue("M1")
+
+
+def test_a_redefined_tsmodel_drops_its_old_prefix() -> None:
+    found = Recoverable()
+    found.read_csd(
+        parse_csd(
+            "DEFINE TSMODEL(M) GROUP(G) PREFIX(SAV) RECOVERY(YES)\n"
+            "DEFINE TSMODEL(M) GROUP(H) PREFIX(TMP) RECOVERY(NO)\n"
+        ).resources
+    )
+    assert not found.ts_queue("SAV1")
+    assert not found.ts_queue("TMP1")

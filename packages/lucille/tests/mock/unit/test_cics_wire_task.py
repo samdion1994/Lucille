@@ -714,3 +714,36 @@ def test_a_linked_program_that_ends_without_return_is_a_problem():
     assert caller.command("LINK", PROGRAM="SUB") == 0
     assert caller.get("COMMAREA") == b"HELLO"
     assert "ended without EXEC CICS RETURN" in caller.journal.problems[0]
+
+
+# -- CodeRabbit round 2 on PR 125 ---------------------------------------------
+
+
+def test_a_rollback_puts_the_read_position_of_a_queue_back(recoverable: Wire):
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.session.commit()
+    recoverable.put("FROM", b"two")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", ITEM="2") == 0
+    recoverable.session.backout()
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    assert recoverable.get("INTO", 3) == b"one"
+
+
+def test_an_inner_return_does_not_answer_for_the_program_that_linked():
+    def program(wire: Wire, name: str) -> None:
+        wire.send("TASK")
+        if name == "SUB":
+            wire.put("COMMAREA", b"XY")
+            assert wire.command("LINK", PROGRAM="INNER") == 0
+            return  # then GOBACK: no EXEC CICS RETURN of its own
+        wire.put("LINKAREA", b"IN")
+        assert wire.command("RETURN") == 0
+
+    caller = _linking(program)
+    caller.put("COMMAREA", b"HELLO")
+    assert caller.command("LINK", PROGRAM="SUB") == 0
+    assert caller.get("COMMAREA") == b"HELLO"
+    assert "SUB, which it LINKed to" in caller.journal.problems[-1]
+    assert "ended without EXEC CICS RETURN" in caller.journal.problems[-1]

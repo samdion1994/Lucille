@@ -1161,15 +1161,18 @@ len(passed) bytes of it (the rest of what it passed when it sent less). A
 linked level that XCTLed (`session.link_hops` > 1) with a COMMAREA is a
 problem and the COMMAREA goes back as sent; so does a linked program that
 ended with a COMMAREA but without EXEC CICS RETURN (GOBACK, the end of the
-program: `link_return` stays None; a RETURN with no LINKAREA sets ""). A linked abend raises
+program: `link_return` stays None; a RETURN with no LINKAREA sets ""). Each
+`_link` saves the slot and puts it back when its LINK returns, so a RETURN
+two levels down never answers for a program that ended with GOBACK. A linked abend raises
 `TaskAbended` from the caller's handler: `run_brokered_process` kills the
 caller's binary and re-raises, `TaskExecutor` returns, and the session's
 ABEND transition ends the turn (with a HANDLE ABEND in effect in the caller,
 also a problem).
 
 Backout (2026-12-06, `runtime/cics_recovery.py`): `Recoverable.read_csd`
-(from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, every TSMODEL
-prefix with its RECOVERY (`ts_models`; `+` any character, trailing `+`
+(from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, every TSMODEL by
+name with its prefix (PREFIX, or XPREFIX decoded as cp037 hex) and RECOVERY
+(`ts_models`, so a redefined model drops its old prefix; `+` any character, trailing `+`
 ignored; `ts_queue` asks the most specific matching model: most exact
 characters, then longest) and TDQUEUE `RECOVSTATUS(LOGICAL)`; a later
 definition replaces an earlier one, recoverable or not; CICS's defaults (and CardDemo's CSD) recover
@@ -1181,7 +1184,8 @@ non-unique key comes back; a data set is recoverable when any CICS file over
 it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, and `CicsChainRunner` when a
 turn ends in an abend, a linked one included) puts the copies back
 (`restore_rows`, in one SQLite transaction, so a failure leaves the file as
-it was; a queue that did not exist is removed, with its TS read position); `commit()`
+it was; a TS queue's read position goes back to what it was when the unit
+first changed the queue, and a queue that did not exist is removed, with its read position); `commit()`
 (SYNCPOINT, RETURN at link depth 0, any other end of a turn) drops them.
 Neither is a problem any more: what is not recoverable keeps its change, as
 under CICS.

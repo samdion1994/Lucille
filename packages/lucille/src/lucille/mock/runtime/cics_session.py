@@ -620,7 +620,7 @@ class CicsSession:
         if cmd.endswith(" TS"):
             name = args.get("QUEUE", "").upper()
             if recoverable.ts_queue(name):
-                self.unit_of_work.before_ts(self.tsq, name)
+                self.unit_of_work.before_ts(self.tsq, name, self._tsq_pos)
         elif cmd.endswith(" TD"):
             name = args.get("QUEUE", "").upper()
             if name in recoverable.td_queues:
@@ -646,13 +646,15 @@ class CicsSession:
     def backout(self) -> list[str]:
         """Put back every recoverable resource the unit of work changed, as
         CICS does when a task abends or rolls back; what was put back."""
-        queues = list(self.unit_of_work.ts)
+        positions = dict(self.unit_of_work.ts_pos)
         restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
-        for name in queues:
-            # A queue put back to before it existed is read from its start
-            # if the program writes it again, as after DELETEQ TS.
-            if name not in self.tsq:
+        for name, pos in positions.items():
+            # The read position goes back with the queue; a queue put back to
+            # before it existed is read from its start, as after DELETEQ TS.
+            if pos is None or name not in self.tsq:
                 self._tsq_pos.pop(name, None)
+            else:
+                self._tsq_pos[name] = pos
         return restored
 
     def _program_control(

@@ -522,10 +522,14 @@ class CicsTask:
         # The caller goes on with its own COMMAREA and current channel; what
         # the linked program put in the passed channel's containers stays.
         saved, channel = session.commarea, session.current_channel
+        # This level's own RETURN slot: a program it LINKs to fills the slot
+        # for this call only, never for the level that LINKed here.
+        outer_return = session.link_return
         try:
             resp, _ = session.execute_command("LINK", args)
         finally:
             session.commarea, session.current_channel = saved, channel
+            returned, session.link_return = session.link_return, outer_return
         pending = session.pending_transition
         if pending is not None and pending.kind == "ABEND":
             if self._abend_handler:
@@ -545,7 +549,7 @@ class CicsTask:
                     f"sent)"
                 )
                 back = passed
-            elif session.link_return is None:
+            elif returned is None:
                 self.journal.problem(
                     f"{self.program} line {command.line}: {name}, which it "
                     f"LINKed to with a COMMAREA, ended without EXEC CICS "
@@ -555,7 +559,7 @@ class CicsTask:
                 )
                 back = passed
             else:
-                held = session.link_return.encode("latin-1")[: len(passed)]
+                held = returned.encode("latin-1")[: len(passed)]
                 back = held + passed[len(held) :]
             self._out["COMMAREA"] = (back, False)
         return resp
