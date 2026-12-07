@@ -51,7 +51,7 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-xdist>=3.0",
     "pytest-benchmark>=4.0",
-    "coverage[toml]>=7.17.5",
+    "coverage[toml]>=7.18.0",
     "jsonschema>=4.18",
     "hatchling>=1.27",
     "ruff==0.17.6",
