@@ -3154,10 +3154,10 @@ html.zl-side-collapsed .zl-map-arrow {
       empty.hidden = total > 0;
       body.innerHTML = slice.map((r, i) => {
         const mapTip = r.flowId ? 'Trace flow in map' : 'Open in map';
-        const vsUrl = editorHref(r.file);
-        const vsBtn = vsUrl
-          ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-tx-vs="${i}" title="${hk('Open ' + r.file + ' in VS Code')}" aria-label="${hk('Open ' + r.file + ' in VS Code')}">${ICONS.code}</a>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable">${ICONS.code}</button>`;
+        const fInfo = files.find((x) => x.p === r.file);
+        const inspectBtn = fInfo
+          ? `<button type="button" class="zl-icon-btn" data-tx-inspect="${i}" title="${hk('Inspect ' + (r.prog || r.file))}" aria-label="${hk('Inspect ' + (r.prog || r.file))}">${ICONS.search}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Program details unavailable">${ICONS.search}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.flowId)}" data-file="${hk(r.file)}" title="${hk(r.code)} (${hk(r.prog || r.file)}) — Click to ${r.flowId ? 'trace flow' : 'open in map'}">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.code)}">${h(r.code)}</span></div>
@@ -3172,7 +3172,7 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-tx-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
-              ${vsBtn}
+              ${inspectBtn}
             </div>
           </div>
         </div>
@@ -3191,9 +3191,22 @@ html.zl-side-collapsed .zl-map-arrow {
           else openInMap('f:' + r.file);
         });
       });
-      body.querySelectorAll('[data-tx-vs]').forEach((lnk) => {
-        lnk.addEventListener('click', (ev) => {
+      body.querySelectorAll('[data-tx-inspect]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          const r = slice[+btn.dataset.txInspect];
+          const f = r && files.find((x) => x.p === r.file);
+          if (!f) return;
+          renderProgramDetail(
+            {
+              path: f.p,
+              name: f.name || f.p.split('/').pop(),
+              lang: (f.l || f.kind || '').toUpperCase(),
+              desc: f.d || '',
+              loc: f.loc || 0,
+            },
+            renderTransaction
+          );
         });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} transactions` : '0 transactions';
