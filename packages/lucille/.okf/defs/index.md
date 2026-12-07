@@ -32,7 +32,7 @@ report.to_dict()                         # every dict has "kind" and "warnings"
 ```
 
 Or call one parser directly: `parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`,
-`parse_psb`, `parse_acb`. `link_ims(members)` cross-checks IMS reports
+`parse_psb`, `parse_acb`, `parse_mfs`. `link_ims(members)` cross-checks IMS reports
 ([IMS cross-check](#ims-cross-check-link_ims)).
 
 On the command line, `lu defs FILE [--kind csd|bms|ddl|dbd|psb|acb]
@@ -65,6 +65,7 @@ PSB (`analysis/ims_psb_check.py`); see
 - [Assembler statements (BMS, DBD, PSB, CICS tables)](#assembler-statements-bms-dbd-psb-cics-tables)
 - [CSD](#csd)
 - [BMS](#bms)
+- [MFS](#mfs)
 - [DDL](#ddl)
 - [DBD and PSB](#dbd-and-psb)
 - [ACBGEN](#acbgen)
@@ -80,6 +81,7 @@ PSB (`analysis/ims_psb_check.py`); see
 | `_asm.py` | `read_statements`, `AsmStatement`, `parse_operands`, `parse_value` (private helper module) |
 | `csd.py` | `parse_csd`, `CsdDefinitions`, `CsdResource` |
 | `bms.py` | `parse_bms`, `BmsDefinitions`, `BmsMapset`, `BmsMap`, `BmsField`, `DEFAULT_SIZE` (24 x 80, also exported from the package) |
+| `mfs.py` | `parse_mfs`, `MfsDefinitions`, `MfsFormat`, `MfsPage`, `MfsField`, `MfsMessage` (IMS MFS; not routed by `detect_definition_kind`) |
 | `ddl.py` | `parse_ddl`, `DdlDefinitions`, `DdlTable`, `DdlColumn`, `SYSTEM_DEFAULT` |
 | `ims.py` | gathers the IMS names below (the package imports them from here) |
 | `ims_dbd.py` | `parse_dbd`, `DbdDefinitions`, `ImsDatabase`, `ImsDataset`, `ImsSegment`, `ImsField` |
@@ -218,6 +220,18 @@ is no `INITIAL=`. `kind` is `input` (unprotected: an ATTRB given without
 ASKIP or PROT, since DFHMDF assumes UNPROT once any ATTRB is coded, #71),
 `output` (named, protected: no ATTRB means ASKIP) or `constant`. A map's `title` is its top-left non-blank constant.
 Statements out of place (a DFHMDF before any DFHMDI, ...) are warnings.
+
+## MFS
+
+`parse_mfs(source) -> MfsDefinitions(formats, messages, warnings)`, for IMS
+Message Format Service members. `FMT ... FMTEND` is a format (its label is the
+name); `DEV TYPE=(3270,n)` sets the screen size (24 x 80 by default); each
+`DPAGE` is a page and each `DFLD` on it a field at `POS=(row,col)`, with
+`LTH=`, `ATTR=` and `EATTR=` colour. An unnamed `DFLD` is a `constant`, a
+named one `output` when `PROT` or under `DIV TYPE=OUTPUT`, else `input`. `MSG ... SOR=(fmt,...)` is a message
+(MOD/MID) naming its format. The floorplan draws a 3270 preview from it
+(`lucille.workspace.floorplan.screens`). `detect_definition_kind` does not
+return it, so `parse_definitions` and `lu defs` do not read MFS members.
 
 ## DDL
 

@@ -30,6 +30,11 @@ from . import (
     ImsFinding,
     ImsLinks,
     ImsSegment,
+    MfsDefinitions,
+    MfsField,
+    MfsFormat,
+    MfsMessage,
+    MfsPage,
     ProgramCommunicationBlock,
     ProgramSpecificationBlock,
     PsbDefinitions,
@@ -45,6 +50,7 @@ from . import (
     parse_dbd,
     parse_ddl,
     parse_definitions,
+    parse_mfs,
     parse_psb,
 )
 
@@ -72,6 +78,11 @@ __all__ = [
     "ImsFinding",
     "ImsLinks",
     "ImsSegment",
+    "MfsDefinitions",
+    "MfsField",
+    "MfsFormat",
+    "MfsMessage",
+    "MfsPage",
     "ProgramCommunicationBlock",
     "ProgramSpecificationBlock",
     "PsbDefinitions",
@@ -87,5 +98,6 @@ __all__ = [
     "parse_dbd",
     "parse_ddl",
     "parse_definitions",
+    "parse_mfs",
     "parse_psb",
 ]
