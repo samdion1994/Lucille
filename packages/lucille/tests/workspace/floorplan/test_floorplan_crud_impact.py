@@ -453,3 +453,239 @@ def test_a_dataset_and_a_table_of_one_name_keep_their_own_cards() -> None:
     assert crud_of(graph, "DAILY")["member"]["ref"] == "f:j/DAILY.jcl"
     assert "more than one" in impact_of(graph, "ACCOUNT")["error"]
     assert impact_of(graph, "n:ext.datasets.ACCOUNT")["target"]["kind"] == "dataset"
+
+
+def _disp_table(crud: dict[str, Any]) -> dict[tuple[str, str], list[list[Any]]]:
+    return {
+        (crud["members"][m]["name"], crud["stores"][s]["name"]): uses
+        for m, s, uses in crud["disp"]
+    }
+
+
+def test_disp_table_covers_program_and_utility_steps_from_scan() -> None:
+    crud = build_crud({"links": [], "nodes": []}, _scan())
+    assert _cells(crud) == {
+        ("POST", "P.ACCT.KSDS"): "RU",
+        ("POST", "P.TRAN"): "C",
+        ("ONL", "P.ACCT.KSDS"): "RU",
+        ("ONL", "SCH.T1"): "C",
+        ("JOB", "P.ACCT.KSDS"): "CD",
+        ("JOB", "P.ACCT.FLAT"): "R",
+        ("IMSP", "SEGA"): "CR",
+    }
+    disp = _disp_table(crud)
+    assert set(disp) == {("JOB", "P.ACCT.KSDS"), ("JOB", "P.ACCT.FLAT")}
+    assert disp[("JOB", "P.ACCT.KSDS")] == [
+        ["S1", "ACCT", "SHR", "SHR,KEEP,KEEP", 10],
+        ["S2", "", "IDCAMS DELETE", "", 10],
+        ["S2", "", "IDCAMS DEFINE", "", 10],
+        ["S2", "VSAM", "SHR", "SHR,KEEP,KEEP", 10],
+    ]
+    assert disp[("JOB", "P.ACCT.FLAT")] == [
+        ["S2", "FLAT", "SHR", "SHR,KEEP,KEEP", 10],
+    ]
+    # STEPLIB and P.LIB(CARD) are excluded
+    assert all(store not in ("SYS1.LOADLIB", "P.LIB(CARD)") for _, store in disp)
+
+
+def test_program_step_only_dataset_gets_empty_letters_and_disp() -> None:
+    files = [_file(1, "c/POST.cbl", "program"), _file(2, "j/JOB.jcl", "job")]
+    links = [
+        _link(2, "executes", "POST", "program", {"step": "S1"}, to=1),
+        _link(
+            2,
+            "creates_dataset",
+            "P.NEW",
+            "dataset",
+            {"step": "S1", "ddname": "OUT", "disp": "(NEW,CATLG,DELETE)"},
+            line=10,
+        ),
+        _link(1, "COBOL_DATASET_WRITES", "P.NEW", "dataset"),
+    ]
+    graph: dict[str, Any] = {
+        "files": [
+            {"p": "c/POST.cbl", "name": "POST", "kind": "program"},
+            {"p": "j/JOB.jcl", "name": "JOB", "kind": "job"},
+        ],
+        "links": [{"a": "f:j/JOB.jcl", "b": "f:c/POST.cbl", "k": "call"}],
+        "nodes": [],
+    }
+    crud = build_crud(graph, ScanData("/r", "t", files, links))
+    graph["crud"] = crud
+    assert _cells(crud) == {("JOB", "P.NEW"): "", ("POST", "P.NEW"): "C"}
+    assert _disp_table(crud) == {
+        ("JOB", "P.NEW"): [["S1", "OUT", "NEW,CATLG,DELETE", "NEW,CATLG,DELETE", 10]]
+    }
+    # Impact counts POST as writer, not JOB twice
+    impact = _names(impact_of(graph, "P.NEW"))
+    assert impact["writers_store"] == ["POST"]
+    assert impact["jobs"] == ["JOB"]
+
+
+def test_disp_normalization_coded_vs_effective() -> None:
+    files = [_file(1, "j/J.jcl", "job")]
+    links = [
+        _link(1, "executes", "SORT", "program", {"step": "S1"}, resolution="system"),
+        _link(
+            1,
+            "creates_dataset",
+            "P.NODISP",
+            "dataset",
+            {"step": "S1", "ddname": "DD1"},
+            line=11,
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "P.OMITSTAT",
+            "dataset",
+            {"step": "S1", "ddname": "DD2", "disp": "(,CATLG)"},
+            line=12,
+        ),
+        _link(
+            1,
+            "depends_on_dataset",
+            "P.SHR",
+            "dataset",
+            {"step": "S1", "ddname": "DD3", "disp": "SHR"},
+            line=13,
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "P.MOD",
+            "dataset",
+            {"step": "S1", "ddname": "DD4", "disp": "(MOD)"},
+            line=14,
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "P.LIST",
+            "dataset",
+            {"step": "S1", "ddname": "DD5", "disp": ["new", "catlg", ""]},
+            line=15,
+        ),
+    ]
+    disp = _disp_table(
+        build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    )
+    assert disp[("J", "P.NODISP")] == [["S1", "DD1", "", "NEW,DELETE,DELETE", 11]]
+    assert disp[("J", "P.OMITSTAT")] == [["S1", "DD2", ",CATLG", "NEW,CATLG,CATLG", 12]]
+    assert disp[("J", "P.SHR")] == [["S1", "DD3", "SHR", "SHR,KEEP,KEEP", 13]]
+    assert disp[("J", "P.MOD")] == [["S1", "DD4", "MOD", "MOD,KEEP,KEEP", 14]]
+    assert disp[("J", "P.LIST")] == [["S1", "DD5", "NEW,CATLG", "NEW,CATLG,CATLG", 15]]
+
+
+def test_two_steps_two_disps_kept_in_line_order_and_deduplicated() -> None:
+    files = [_file(1, "j/J.jcl", "job")]
+    links = [
+        _link(
+            1,
+            "depends_on_dataset",
+            "P.DATA",
+            "dataset",
+            {"step": "S2", "ddname": "IN", "disp": "SHR"},
+            line=25,
+        ),
+        _link(
+            1,
+            "creates_dataset",
+            "P.DATA",
+            "dataset",
+            {"step": "S1", "ddname": "OUT", "disp": "(NEW,CATLG,DELETE)"},
+            line=12,
+        ),
+        # Duplicate of S1/OUT on the same line appears only once
+        _link(
+            1,
+            "creates_dataset",
+            "P.DATA",
+            "dataset",
+            {"step": "S1", "ddname": "OUT", "disp": "(NEW,CATLG,DELETE)"},
+            line=12,
+        ),
+        _link(
+            1,
+            "names_dataset",
+            "P.DATA",
+            "dataset",
+            {"step": "S3", "command": "IDCAMS DEFINE CLUSTER", "use": "define"},
+            line=30,
+        ),
+    ]
+    disp = _disp_table(
+        build_crud({"links": [], "nodes": []}, ScanData("/r", "t", files, links))
+    )
+    assert disp[("J", "P.DATA")] == [
+        ["S1", "OUT", "NEW,CATLG,DELETE", "NEW,CATLG,DELETE", 12],
+        ["S2", "IN", "SHR", "SHR,KEEP,KEEP", 25],
+        ["S3", "", "IDCAMS DEFINE CLUSTER", "", 30],
+    ]
+
+
+def test_crud_of_adds_disp_only_to_job_entries() -> None:
+    graph: dict[str, Any] = {"links": [], "nodes": []}
+    graph["crud"] = build_crud(graph, _scan())
+
+    job_row = crud_of(graph, "JOB")
+    by_store = {s["name"]: s for s in job_row["stores"]}
+    assert by_store["P.ACCT.KSDS"]["access"] == "CD"
+    assert by_store["P.ACCT.KSDS"]["disp"] == [
+        {
+            "step": "S1",
+            "ddname": "ACCT",
+            "disp": "SHR",
+            "effective": "SHR,KEEP,KEEP",
+            "line": 10,
+        },
+        {
+            "step": "S2",
+            "ddname": "",
+            "disp": "IDCAMS DELETE",
+            "effective": "",
+            "line": 10,
+        },
+        {
+            "step": "S2",
+            "ddname": "",
+            "disp": "IDCAMS DEFINE",
+            "effective": "",
+            "line": 10,
+        },
+        {
+            "step": "S2",
+            "ddname": "VSAM",
+            "disp": "SHR",
+            "effective": "SHR,KEEP,KEEP",
+            "line": 10,
+        },
+    ]
+
+    prog_row = crud_of(graph, "POST")
+    assert all("disp" not in s for s in prog_row["stores"])
+
+    col = crud_of(graph, "P.ACCT.KSDS")
+    by_member = {m["name"]: m for m in col["members"]}
+    assert "disp" in by_member["JOB"]
+    assert "disp" not in by_member["POST"]
+    assert "disp" not in by_member["ONL"]
+
+
+def test_crud_of_tolerates_old_graph_without_disp_key() -> None:
+    graph = _graph()
+    assert "disp" not in graph["crud"]
+    assert crud_of(graph, "A")["stores"][0]["access"] == "CU"
+    assert "disp" not in crud_of(graph, "A")["stores"][0]
+    assert crud_of(graph, "D1")["members"][0]["name"] == "A"
+
+
+def test_the_page_renders_job_disp_chips() -> None:
+    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
+        "utf-8"
+    )
+    assert "function dispChips(" in source
+    assert "crud.disp || []" in source
+    assert "Jobs: the DISP their DDs code (hover for the steps)" in source
+    assert "no DISP coded: the JCL default" in source
+    assert "zl-disp-default" in source
