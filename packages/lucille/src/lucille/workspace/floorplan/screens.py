@@ -303,9 +303,7 @@ def build_screens(
         if program in journeys:
             screen["journey"] = journeys[program]
         bms_maps = [
-            m
-            for ms_name in sends.get(program, [])
-            for m in layouts.get(ms_name, ())
+            m for ms_name in sends.get(program, []) for m in layouts.get(ms_name, ())
         ]
         if bms_maps:
             screen["bms_maps"] = bms_maps
