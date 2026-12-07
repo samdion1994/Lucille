@@ -29,6 +29,8 @@ cannot be left off by accident.
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -211,7 +213,15 @@ WRITE_FLAGS: tuple[str, ...] = (
     "--json-report",
     "--junit-xml",
     "--emit-test",
+    "--summary-file",
 )
+
+#: A long or short option in a ``--help`` options line.
+_OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z0-9][\w-]*)")
+
+#: Each command path's options, as alias groups, read once from its
+#: ``--help`` (:meth:`CommandTools._options`).
+_OPTIONS_CACHE: dict[str, list[frozenset[str]]] = {}
 
 #: The first word of every command (and the flags ``lu`` itself takes).
 _TOP = frozenset(
@@ -259,20 +269,57 @@ def _outside(value: str, root: Path) -> bool:
     return not resolved.is_relative_to(root)
 
 
-def _writes(args: list[str]) -> str | None:
-    """The first argument of *args* that makes a command write a file."""
-    for arg in args:
+def _parse_options(help_text: str) -> list[frozenset[str]]:
+    """The option alias groups of an argparse ``--help`` text: each options
+    line's leading ``-o FILE, --output FILE`` spellings."""
+    groups: list[frozenset[str]] = []
+    for line in help_text.splitlines():
+        stripped = line.lstrip()
+        if not stripped.startswith("-"):
+            continue
+        # The spellings end where two spaces start the help text.
+        head = re.split(r"\s{2,}", stripped, maxsplit=1)[0]
+        names = frozenset(_OPTION.findall(head))
+        if names:
+            groups.append(names)
+    return groups
+
+
+def _before_double_dash(args: list[str]) -> list[str]:
+    """*args* up to ``--``: after it every word is an operand, never an
+    option (a file named ``--help`` is not a help request)."""
+    return args[: args.index("--")] if "--" in args else args
+
+
+def _writes(args: list[str], groups: list[frozenset[str]]) -> str | None:
+    """The first argument of *args* naming an option that writes a file,
+    resolved the way argparse does: an exact option, else the one long option
+    an abbreviation starts (``--o`` is ``--output``, ``--json`` stays
+    ``--json``), and each letter of a ``-xyz`` cluster."""
+    writing = {name for g in groups if g & set(WRITE_FLAGS) for name in g}
+    longs = {name for g in groups for name in g if name.startswith("--")}
+    for arg in _before_double_dash(args):
         if arg.startswith("--"):
             name = arg.partition("=")[0]
-            if len(name) > 3 and any(flag.startswith(name) for flag in WRITE_FLAGS):
+            if name in longs:
+                resolved = {name}
+            else:
+                resolved = {o for o in longs if o.startswith(name)}
+                if not longs:  # no help read: judge by the denylist alone
+                    resolved = {f for f in WRITE_FLAGS if f.startswith(name)}
+            if resolved & writing or (not longs and resolved):
                 return arg
-        elif arg.startswith("-o"):
-            return arg
+        elif arg.startswith("-") and len(arg) > 1:
+            shorts = {f"-{c}" for c in arg[1:]}
+            if shorts & writing or (not groups and "-o" in shorts):
+                return arg
     return None
 
 
 def _help_only(args: list[str]) -> bool:
-    return "--help" in args or "-h" in args
+    """Whether *args* asks for help (before any ``--``)."""
+    head = _before_double_dash(args)
+    return "--help" in head or "-h" in head
 
 
 class CommandTools(MaintenanceTools):
@@ -306,6 +353,18 @@ class CommandTools(MaintenanceTools):
                     f"{arg!r} is outside the workspace root; name files relative to it"
                 )
         return path
+
+    def _options(self, path: str) -> list[frozenset[str]]:
+        """*path*'s options, read once from ``lu PATH --help``."""
+        cached = _OPTIONS_CACHE.get(path)
+        if cached is None:
+            status, out, _ = self._run_child(
+                [*path.split(), "--help"], [], module="lucille", timeout=60
+            )
+            cached = _parse_options(out) if status == 0 else []
+            if cached:
+                _OPTIONS_CACHE[path] = cached
+        return cached
 
     def _listing(self, read_only: bool) -> dict[str, Any]:
         commands = [c for c in COMMANDS if c in READ_COMMANDS or not read_only]
@@ -366,7 +425,7 @@ class CommandTools(MaintenanceTools):
                 raise ToolError(
                     f"lu {path} can write files: call run_write_command for it"
                 )
-            flag = _writes(argv)
+            flag = _writes(argv, self._options(path))
             if flag is not None:
                 raise ToolError(
                     f"{flag!r} writes a file: drop it to read the output here, "
@@ -388,10 +447,12 @@ class CommandTools(MaintenanceTools):
 
     # -- the lu scan database ----------------------------------------------
 
-    def _scan_json(self, argv: list[str], db: str | None) -> Any:
+    def _scan_json(self, argv: list[str], db: str | None, response: Response) -> Any:
         """The JSON ``lu ARGS --format json`` prints over *db* (default: the
         root's ``lucille-connections.db``, scanned first when missing and
-        brought up to date when it is not)."""
+        brought up to date when it is not). What the command warns on
+        stderr (a database it could not bring up to date, an old schema)
+        becomes an ``incomplete-analysis`` caveat in *response*."""
         if db is not None:
             argv = [*argv, "--db", db]
         argv = [*argv, "--format", "json"]
@@ -399,6 +460,8 @@ class CommandTools(MaintenanceTools):
         if db is None and self.workspace.scan_db is not None:
             # Set by whoever started the server: trusted wherever it is.
             argv += ["--db", str(self.workspace.scan_db)]
+        elif db is None:
+            argv += self._foreign_default_db(response)
         status, out, err = self._run_child(argv, [], module="lucille")
         parsed = _json_or_none(out)
         if status != 0 or parsed is None:
@@ -406,7 +469,53 @@ class CommandTools(MaintenanceTools):
                 f"lu {argv[0]} failed (exit {status}): "
                 + (err.strip() or out.strip())[-2000:]
             )
+        if err.strip():
+            response.caveat(
+                "incomplete-analysis",
+                err.strip()[-2000:],
+                "the answer may not reflect the files as they are now",
+            )
         return parsed
+
+    def _foreign_default_db(self, response: Response) -> list[str]:
+        """``--db`` naming the default database when it was scanned from a
+        folder outside the root: named, the CLI reads it as it is instead of
+        bringing it up to date from that folder, which this server must not
+        read. Empty when the database is missing or was scanned from here."""
+        from lucille.scan.api import DEFAULT_DB
+
+        path = self.workspace.root / DEFAULT_DB
+        if not path.is_file():
+            return []
+        try:
+            con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                row = con.execute(
+                    "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error as exc:
+            response.caveat(
+                "incomplete-analysis",
+                f"{DEFAULT_DB} could not be read ({exc}); it is read as it is",
+            )
+            return ["--db", DEFAULT_DB]
+        if row is None or not row[0]:
+            return []
+        try:
+            scanned = Path(row[0]).resolve()
+        except (OSError, RuntimeError):
+            scanned = Path(row[0])
+        if scanned.is_relative_to(self.workspace.root):
+            return []
+        response.caveat(
+            "incomplete-analysis",
+            f"{DEFAULT_DB} was scanned from {row[0]}, outside this root, so it "
+            "is read as it is, not brought up to date",
+            "run_write_command ['scan', '.'] rescans this root",
+        )
+        return ["--db", DEFAULT_DB]
 
     def entry_points(
         self,
@@ -420,8 +529,8 @@ class CommandTools(MaintenanceTools):
         argv = ["entry-points"]
         for k in kind or []:
             argv += ["--kind", k]
-        rows = self._scan_json(argv, db)
         response = Response()
+        rows = self._scan_json(argv, db, response)
         items = rows if isinstance(rows, list) else [rows]
         by_kind: dict[str, int] = {}
         for row in items:
@@ -452,7 +561,8 @@ class CommandTools(MaintenanceTools):
             argv += ["--depth", str(max(1, int(depth)))]
         if summary:
             argv.append("--summary")
-        found = self._scan_json(argv, db)
+        response = Response()
+        found = self._scan_json(argv, db, response)
         trees = found if isinstance(found, list) else [found]
         if summary:
             # The JSON keeps the tree with --summary; the names are the ask.
@@ -462,7 +572,7 @@ class CommandTools(MaintenanceTools):
                 else t
                 for t in trees
             ]
-        return Response().build({"trees": trees})
+        return response.build({"trees": trees})
 
     def metrics(
         self,
@@ -483,9 +593,10 @@ class CommandTools(MaintenanceTools):
             argv += ["--top", str(max(1, int(top)))]
         if fields:
             argv.append("--fields")
-        data = self._scan_json(argv, db)
+        response = Response()
+        data = self._scan_json(argv, db, response)
         answer = data if isinstance(data, dict) else {"items": data}
-        return Response().build(answer)
+        return response.build(answer)
 
 
 def _json_or_none(out: str) -> Any:

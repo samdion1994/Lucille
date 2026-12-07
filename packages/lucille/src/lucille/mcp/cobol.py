@@ -1147,6 +1147,8 @@ def build_server(
 
         def unlocked() -> dict[str, Any]:
             with workspace.cancel_scope(cancel):
+                if cancel.is_set():  # cancelled while queued for a worker
+                    raise Cancelled("the request was cancelled")
                 result = call()
             add_hints(name, result, enabled)
             return fit_budget(result, max_answer_bytes)

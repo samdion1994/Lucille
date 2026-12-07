@@ -1038,12 +1038,14 @@ class Workspace:
 
     def check_cancelled(self) -> None:
         """:class:`Cancelled` when the running call's request was cancelled:
-        the locked call's (:attr:`cancel`), or this thread's unlocked one
-        (:meth:`cancel_scope`)."""
+        this thread's unlocked call (:meth:`cancel_scope`) when there is
+        one, else the locked call's (:attr:`cancel`)."""
         own: threading.Event | None = getattr(self._unlocked_call, "cancel", None)
-        for flag in (self.cancel, own):
-            if flag is not None and flag.is_set():
-                raise Cancelled("the request was cancelled")
+        # A call without the lock sees only its own flag: the locked call's
+        # cancel must not stop a command running beside it.
+        flag = own if own is not None else self.cancel
+        if flag is not None and flag.is_set():
+            raise Cancelled("the request was cancelled")
 
     @contextlib.contextmanager
     def cancel_scope(self, cancel: threading.Event) -> Iterator[None]:

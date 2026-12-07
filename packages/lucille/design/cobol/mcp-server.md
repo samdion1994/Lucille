@@ -331,7 +331,11 @@ plugin's hooks give. `auto` offers them.
 
 These read the `lu scan` database (`lucille-connections.db` in the root,
 scanned first when it is missing and brought up to date when it is
-behind; `db` names another one under the root). `auto` offers them.
+behind; `db` names another one under the root, read as it is). `auto`
+offers them. What the command warns about (a database it could not bring
+up to date, an old schema) is an `incomplete-analysis` caveat. A default
+database scanned from a folder outside the root is read as it is, never
+brought up to date from that folder, with a caveat saying so.
 
 | Tool | Ask it |
 |---|---|
@@ -350,10 +354,13 @@ an MCP client without a tool definition each. `auto` offers both.
   commands, `cobol analyze` / `check` / `parse` / `lint` / `deps` /
   `preprocess` / `tokenize`, `cobol generate decode` / `schema`, `mock lint`
   / `suites` / `explain` / `dependencies`, `ask`, `cache info`, `floorplan
-  query`, and any command's `--help`. It refuses `--output` / `-o`,
-  `--profile-output`, `--write-baseline`, `--coverage-out`, `--json-report`,
-  `--junit-xml` and `--emit-test` (and their abbreviations). It is marked
-  read-only, so a client can let it run without asking each time.
+  query`, and any command's `--help` (before a `--`). It refuses `--output`
+  / `-o`, `--profile-output`, `--write-baseline`, `--summary-file`,
+  `--coverage-out`, `--json-report`, `--junit-xml` and `--emit-test`,
+  resolving each option as argparse does against the command's own options
+  (read once from its `--help`): `--o` is `--output`, while `--json` stays
+  `--json`. It is marked read-only, so a client can let it run without
+  asking each time.
 - `run_write_command` runs every offered command, including those that
   write or delete files: `scan`, `docs`, `testdata`, `defs`, `init`, the
   `mock` runs, `floorplan build`, `cache clear`, `mock clean`. It is marked
@@ -375,7 +382,8 @@ an MCP client without a tool definition each. `auto` offers both.
 
 The `scan` and `cli` tools take no lock: each only runs a child process,
 so a long command (a scan, a test run) leaves the other tools answering
-while it runs. Two of them writing the same file at once is not guarded.
+while it runs. Each sees only its own cancellation, and one cancelled
+while it waited for a worker never starts its child. Two of them writing the same file at once is not guarded.
 
 `tests/workspace/agent/test_run_command.py` fails when a command in
 `tests/cli/golden_commands.tsv` is neither offered nor listed as not

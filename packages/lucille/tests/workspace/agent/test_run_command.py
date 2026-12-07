@@ -161,11 +161,24 @@ class TestRunCommand:
             (["cobol", "lint", "A.cbl", "--write-baseline", "b"], "writes a file"),
             (["jcl", "lint", "J.jcl", "-ox.json"], "writes a file"),
             (["jcl", "lint", "J.jcl", "-o", "x.json"], "writes a file"),
+            # argparse abbreviations, however short.
+            (["cobol", "lint", "A.cbl", "--o=report.txt"], "writes a file"),
+            (["cobol", "lint", "A.cbl", "--summary-file", "s.md"], "writes a file"),
+            (["cobol", "lint", "A.cbl", "--summ", "s.md"], "writes a file"),
+            # A `--help` after `--` is an operand, not a help request.
+            (["scan", "--db", "x.db", "--", "--help"], "run_write_command"),
         ],
     )
     def test_the_read_tool_refuses_writes(self, args: list[str], message: str) -> None:
         with pytest.raises(ToolError, match=message):
             _tools().run_command(args)
+
+    def test_an_exact_read_option_is_not_taken_for_a_write_one(self) -> None:
+        # --json is cache info's own option, not an abbreviation of
+        # --json-report.
+        answer = _tools().run_command(["cache", "info", "--json"])["answer"]
+        assert answer["exit_code"] == 0
+        assert "json" in answer
 
     def test_help_is_read_only_for_any_command(self) -> None:
         answer = _tools().run_command(["scan", "--help"])["answer"]
@@ -292,3 +305,64 @@ def test_cancel_scope_is_seen_on_its_own_thread_only() -> None:
         thread.join()
     assert seen == [False]
     workspace.check_cancelled()
+
+
+def test_parse_options_groups_aliases() -> None:
+    from lucille.workspace.agent.tools.commands import _parse_options, _writes
+
+    groups = _parse_options(
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --output, -o FILE     Write output to FILE\n"
+        "  --json                JSON out\n"
+        "  --json-report FILE    a report file\n"
+        "  -q, --quiet           say less\n"
+    )
+    assert frozenset({"--output", "-o"}) in groups
+    assert _writes(["--json"], groups) is None
+    assert _writes(["--json-r", "x"], groups) == "--json-r"
+    assert _writes(["-qo", "x"], groups) == "-qo"
+    assert _writes(["-q"], groups) is None
+    assert _writes(["--", "--output"], groups) is None
+
+
+def test_a_locked_cancel_does_not_stop_an_unlocked_call() -> None:
+    import threading
+
+    workspace = Workspace(ENTERPRISE, ProjectConfig())
+    locked = threading.Event()
+    locked.set()
+    workspace.cancel = locked
+    with workspace.cancel_scope(threading.Event()):
+        workspace.check_cancelled()  # its own flag is clear
+
+
+class TestScanCaveats:
+    @pytest.fixture
+    def root(self, tmp_path: Path) -> Path:
+        (tmp_path / "HELLO.cbl").write_text(HELLO, encoding="utf-8")
+        (tmp_path / "RUNHELLO.jcl").write_text(JOB, encoding="utf-8")
+        return tmp_path
+
+    def test_the_first_scan_notice_is_a_caveat(self, root: Path) -> None:
+        result = _tools(root).entry_points()
+        assert any("scanning" in c["detail"] for c in result["caveats"]), result[
+            "caveats"
+        ]
+
+    def test_a_database_scanned_elsewhere_is_not_refreshed_from_there(
+        self, root: Path, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        import shutil
+        import sqlite3
+
+        _tools(root).entry_points()
+        elsewhere = tmp_path_factory.mktemp("elsewhere")
+        con = sqlite3.connect(root / "lucille-connections.db")
+        con.execute("UPDATE scans SET repo_root = ?", (str(elsewhere),))
+        con.commit()
+        con.close()
+        shutil.copy(root / "HELLO.cbl", elsewhere / "OTHER.cbl")
+        result = _tools(root).entry_points()
+        assert any("outside this root" in c["detail"] for c in result["caveats"])
+        assert "OTHER" not in json.dumps(result["answer"])
