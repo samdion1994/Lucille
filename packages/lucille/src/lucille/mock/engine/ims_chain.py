@@ -149,6 +149,7 @@ class ImsExecutor:
         for line in (executed.stdout or "").splitlines():
             if "__LUCILLE__" in line and (" FAIL: " in line or " ERROR: " in line):
                 self.journal.problem(f"{program}: {line.split('__LUCILLE__', 1)[1]}")
+        task.ended()
 
 
 def _field_value(outcome: TurnOutcome, name: str) -> str | None:

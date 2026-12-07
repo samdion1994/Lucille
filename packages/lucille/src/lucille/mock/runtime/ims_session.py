@@ -71,6 +71,8 @@ class ImsMessage:
     spa: bytes | None = None
     #: The MOD an output message is formatted with.
     mod: str | None = None
+    #: Typed at the terminal (not queued by a program).
+    from_terminal: bool = False
 
 
 @dataclass
@@ -150,6 +152,10 @@ class ImsRun:
     abend_code: str | None = None
     abend_detail: str = ""
     messages_taken: int = 0
+    #: A call was not run as IMS would (`ImsTask.ended`): nothing commits.
+    failed: bool = False
+    #: Whether a message it took came from the terminal.
+    from_terminal: bool = False
 
     def __post_init__(self) -> None:
         self.snapshots = self.session.snapshot()
@@ -165,9 +171,13 @@ class ImsRun:
         self.spa_given = False
         if message is not None:
             self.messages_taken += 1
+            self.from_terminal = self.from_terminal or message.from_terminal
         return message
 
     def sync_point(self) -> None:
+        if self.failed:
+            self.backout()
+            return
         self.session.commit(self)
         self.pending = []
         self.pending_spa = None
@@ -301,7 +311,7 @@ class ImsSession:
         code = first.split(" ", 1)[0].strip().upper()[:8]
         if self.conversation is not None:
             code = self.conversation[0]
-        return ImsMessage(code, segments), code
+        return ImsMessage(code, segments, from_terminal=True), code
 
     def _formatted_input(self, turn: ImsUserTurn) -> list[bytes]:
         mid = self.messages[self.screen.mid or ""]
@@ -473,6 +483,10 @@ class ImsSession:
             if run.abend_code is not None:
                 self._abended(run, transcript)
                 continue
+            if run.failed:
+                # The journal fails the scenario; the run's work is not kept.
+                run.backout()
+                continue
             run.sync_point()
             self._deliver()
             if run.messages_taken == 0:
@@ -494,16 +508,18 @@ class ImsSession:
         self._deliver()
         if run.messages_taken == 0:
             # It abended before reading its message: IMS dequeues it.
-            self.take(run.transaction.code)
+            taken = self.take(run.transaction.code)
+            run.from_terminal = bool(taken is not None and taken.from_terminal)
         code = run.abend_code or RUNTIME_ABEND
         if transcript.abend_code is None:
             transcript.abend_code = code
-        # IMS ends the conversation of an abended transaction (only its own:
-        # a conversational message it was sent through an alternate PCB
-        # does not end the terminal's conversation with another one).
+        # IMS ends the conversation of an abended transaction (only the
+        # terminal's: a message queued through an alternate PCB, even for the
+        # same transaction, does not end it).
         if (
             self.conversation is not None
             and self.conversation[0] == run.transaction.code
+            and run.from_terminal
         ):
             self.conversation = None
         detail = f"; {run.abend_detail}" if run.abend_detail else ""
