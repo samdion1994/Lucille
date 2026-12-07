@@ -1133,23 +1133,63 @@ folder, whose file commands get that `KEY_NAME` in `_file_op`; else
 `VsamStore.key_of`), WRITEQ /
 READQ / DELETEQ TS and TD, INQUIRE PROGRAM; HANDLE, IGNORE, PUSH and POP are
 accepted and change nothing. `CicsJournal` keeps every command with its RESP
-and the problems: a command not emulated (answered INVREQ; LINK is one, since
-the linked program would have to share the caller's COMMAREA and end the
-caller's task on an abend), a map area with no layout, a file command on a
+and the problems: a command not emulated (answered INVREQ), a map area with no layout, a file command on a
 file the scenario does not give (no store, or FILENOTFOUND), a failed command
 with no RESP or NOHANDLE, an ABEND while a HANDLE ABEND LABEL / PROGRAM is in
 effect (PUSH HANDLE sets the handler aside, POP HANDLE brings it back), a
-SYNCPOINT ROLLBACK after a successful WRITE / REWRITE / DELETE / WRITEQ /
-DELETEQ or READQ TD that no SYNCPOINT or RETURN has committed (`CicsJournal.uncommitted`;
-the store keeps the change; containers do not count; a file WRITE /
-REWRITE / DELETE answering DUPKEY did its work and counts: `_completed`), an ABEND with such
-an uncommitted change (CICS would back it out), a task started with a
+task started with a
 COMMAREA the program never asks for (it declares no DFHCOMMAREA; checked
 before each command and by `CicsTask.ended()` when the program ends), and an
 operand over 32,767 bytes (`PUT ... L=1` from the spliced program, or more
 pieces than that for one operand, which `_put` drops). A
 scenario with a problem fails. FORMATTIME reads ABSTIME, DATESEP and TIMESEP
 (a separator held in a data item arrives as bytes) and writes the rest.
+
+LINK (2026-12-06, `CicsTask._link`): with no runner (`session.can_link`
+false: no chain runner) it is not emulated; an unknown program is PGMIDERR.
+Otherwise `session.execute_command("LINK")` runs the program through
+`_link_runner` (`CicsChainRunner._run_linked`, which also lists it among the
+turn's programs) at `session.link_depth` + 1, the caller's `session.commarea`
+and `current_channel` saved and restored around it (containers the linked
+program put in the passed channel stay). The linked task starts with `LINKED` = 1
+(GETN; the spliced `UT-CICS-TASK-START` reads it into `UT-CICS-LINKED`), so
+its RETURN first sends its DFHCOMMAREA as the `LINKAREA` operand
+(`UT-CICS-RETURN-AREA`, `splicer.cics_wire.LINK_AREA`); `_linked_return`
+keeps it in `session.link_return` and answers RETURN TRANSID or COMMAREA at a
+linked level INVREQ, as CICS does. The caller GETs back the first
+len(passed) bytes of it (the rest of what it passed when it sent less). A
+linked level that XCTLed (`session.link_hops` > 1) with a COMMAREA is a
+problem and the COMMAREA goes back as sent; so does a linked program that
+ended with a COMMAREA but without EXEC CICS RETURN (GOBACK, the end of the
+program: `link_return` stays None; a RETURN with no LINKAREA sets ""). Each
+`_link` saves the slot and puts it back when its LINK returns, so a RETURN
+two levels down never answers for a program that ended with GOBACK. A linked abend raises
+`TaskAbended` from the caller's handler: `run_brokered_process` kills the
+caller's binary and re-raises, `TaskExecutor` returns, and the session's
+ABEND transition ends the turn (a linked level keeps its caller's EIBTASKN,
+`session.task_number`; with a HANDLE ABEND in effect in the caller,
+also a problem).
+
+Backout (2026-12-06, `runtime/cics_recovery.py`): `Recoverable.read_csd`
+(from `load_csd`) takes FILE `RECOVERY(BACKOUTONLY|ALL)`, every TSMODEL by
+name with its prefix (PREFIX, or XPREFIX decoded as cp037 hex; names, prefixes and queue names upper-case only a-z, `ascii_upper`, so ß never turns into SS) and RECOVERY
+(`ts_models`, so a redefined model drops its old prefix; `+` any character, trailing `+`
+ignored; `ts_queue` asks the most specific matching model: most exact
+characters, then longest) and TDQUEUE `RECOVSTATUS(LOGICAL)`; a later
+definition replaces an earlier one, recoverable or not; CICS's defaults (and CardDemo's CSD) recover
+nothing. `CicsSession.execute_command` calls `_before_change` for WRITE /
+REWRITE / DELETE / WRITEQ / DELETEQ / READQ TD: a recoverable resource is
+copied into `UnitOfWork` the first time the unit changes it (`_change`; a refused change, any RESP but NORMAL or DUPKEY, drops the copy it took, `forget_since`) (a file through
+`VsamStore.save_rows`, records and alternate index rows, so the order under a
+non-unique key comes back; a data set is recoverable when any CICS file over
+it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, and `CicsChainRunner` when a
+turn ends in an abend, a linked one included) puts the copies back
+(`restore_rows`, in one SQLite transaction, so a failure leaves the file as
+it was; a TS queue's read position goes back to what it was when the unit
+first read or changed the queue (`before_ts_read`), and a queue that did not exist is removed, with its read position; the session's browses of a put-back data set end, so ENDBR answers INVREQ); `commit()`
+(SYNCPOINT, RETURN at link depth 0, any other end of a turn) drops them.
+Neither is a problem any more: what is not recoverable keeps its change, as
+under CICS.
 
 `CicsSession` gained `send_text` (the screen a SEND TEXT leaves), `clock()`
 (the session's fixed date and time, for the EIB) and the FORMATTIME forms

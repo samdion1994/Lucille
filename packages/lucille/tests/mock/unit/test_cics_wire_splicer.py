@@ -75,3 +75,16 @@ def test_real_cics_splices_reachable_sites_but_preserves_an_explicit_mock(
     assert source.count("SEND|LINE=") == 2
     assert "RECEIVE|LINE=" not in source
     assert "LINK|LINE=" not in source
+
+
+def test_a_linked_return_sends_no_more_than_the_commarea_it_was_given():
+    # CodeRabbit on PR 125: a large DFHCOMMAREA given four bytes sends four.
+    from lucille.mock.splicer.cics_wire import support_paragraphs
+
+    # Round 6: with no EIB in the program too.
+    for eib in (True, False):
+        text = "\n".join(support_paragraphs(eib, "DFHCOMMAREA"))
+        start = text[text.index("UT-CICS-TASK-START.") :]
+        assert "MOVE UT-CICS-NUMV TO UT-CICS-CALEN" in start
+        area = text[text.index("UT-CICS-RETURN-AREA.") :]
+        assert "IF UT-CICS-CALEN >= 0 AND UT-CICS-CALEN < UT-CICS-LEN" in area

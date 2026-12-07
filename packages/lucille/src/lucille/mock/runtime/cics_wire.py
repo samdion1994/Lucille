@@ -25,8 +25,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
+from lucille.mock.runtime.cics_recovery import ascii_upper
 from lucille.mock.runtime.cics_session import (
-    RESP_DUPKEY,
     RESP_FILENOTFOUND,
     RESP_INVREQ,
     RESP_NORMAL,
@@ -82,9 +82,6 @@ _FILE_COMMANDS = frozenset(
     {"READ", "WRITE", "REWRITE", "DELETE", "STARTBR", "READNEXT", "READPREV", "ENDBR"}
 )
 _QUEUE_COMMANDS = frozenset({"WRITEQ", "READQ", "DELETEQ"})
-#: Commands whose success changes a file or a queue: what a SYNCPOINT
-#: ROLLBACK would have to undo.
-_CHANGING_COMMANDS = frozenset({"WRITE", "REWRITE", "DELETE", "WRITEQ", "DELETEQ"})
 _REQUEST_FIELDS = frozenset({"LINE", "HANDLED", "__CASE"})
 #: What FORMATTIME reads; every other operand it writes.
 _FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
@@ -93,6 +90,12 @@ _FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
 MapField = tuple[str, int, int]
 #: The fields of the group a program declares under a data name, or None.
 LayoutLookup = Callable[[str], Sequence[MapField] | None]
+
+
+class TaskAbended(Exception):
+    """A program this task LINKed to abended: under CICS the whole task
+    ends there, so the caller's binary is stopped (the runner catches it
+    and the session's pending ABEND stands)."""
 
 
 def _text(data: bytes) -> str:
@@ -108,8 +111,6 @@ class CicsJournal:
     commands: list[tuple[str, int, str, int]] = field(default_factory=list)
     """(program, source line, command, RESP) per command, in order."""
     problems: list[str] = field(default_factory=list)
-    uncommitted: int = 0
-    """Changes to a file or a queue since the last SYNCPOINT or RETURN."""
 
     def problem(self, text: str) -> None:
         if text not in self.problems:
@@ -136,9 +137,9 @@ class _Command:
         `options` the command has."""
         for option in options:
             if option in self.data:
-                return _text(self.data[option]).strip().upper()
+                return ascii_upper(_text(self.data[option]).strip())
             if option in self.text:
-                return self.text[option].strip().upper()
+                return ascii_upper(self.text[option].strip())
         return ""
 
     def number(self, option: str) -> int | None:
@@ -309,10 +310,6 @@ class CicsTask:
 
     def _finish(self, command: _Command, resp: int) -> None:
         self.journal.commands.append((self.program, command.line, command.verb, resp))
-        if resp == RESP_NORMAL and command.verb in ("SYNCPOINT", "RETURN"):
-            self.journal.uncommitted = 0
-        elif self._completed(command, resp) and self._changes(command):
-            self.journal.uncommitted += 1
         if resp != RESP_NORMAL and not command.handled:
             self.journal.problem(
                 f"{self.program} line {command.line}: {command.verb} ended with "
@@ -320,22 +317,6 @@ class CicsTask:
                 f"CICS the task would abend there or take a HANDLE CONDITION "
                 f"label, which is not emulated"
             )
-
-    @staticmethod
-    def _completed(command: _Command, resp: int) -> bool:
-        """Whether `command` did its work: NORMAL, or DUPKEY on a file
-        write or delete (done; another record has the alternate key)."""
-        return resp == RESP_NORMAL or (
-            resp == RESP_DUPKEY and command.verb in ("WRITE", "REWRITE", "DELETE")
-        )
-
-    @staticmethod
-    def _changes(command: _Command) -> bool:
-        """Whether a rollback would have to undo `command`. A container is
-        not recoverable; reading a TD queue takes the item off it."""
-        if command.verb == "READQ":
-            return command.has("TD")
-        return command.verb in _CHANGING_COMMANDS and not command.has("CONTAINER")
 
     def _handlers(self, command: _Command) -> None:
         """Whether an ABEND would go to a handler, through HANDLE ABEND and
@@ -368,11 +349,17 @@ class CicsTask:
             "EIBTRMID": (b"T001", True),
             "COMMAREA": (commarea, False),
         }
+        if not session.link_depth:
+            session.task_number = len(self.journal.commands) + 1
         self._numbers = {
             "EIBCALEN": len(commarea),
             "EIBDATE": (moment.year - 1900) * 1000 + moment.timetuple().tm_yday,
             "EIBTIME": moment.hour * 10000 + moment.minute * 100 + moment.second,
-            "EIBTASKN": len(self.journal.commands) + 1,
+            # A LINKed program runs in its caller's task.
+            "EIBTASKN": session.task_number,
+            # A linked program sends the COMMAREA it holds when it RETURNs:
+            # its caller's storage under CICS.
+            "LINKED": 1 if session.link_depth else 0,
         }
         self._commarea_waiting = bool(commarea)
         self._commarea_waiting_length = len(commarea)
@@ -385,9 +372,7 @@ class CicsTask:
             self._handlers(command)
             return RESP_NORMAL
         if verb == "LINK":
-            # The linked program would have to share the caller's COMMAREA
-            # and end the caller's task when it abends; neither is done.
-            return self._not_emulated(command, "EXEC CICS LINK")
+            return self._link(command)
         if verb == "SEND":
             return self._send(command)
         if verb == "RECEIVE":
@@ -483,31 +468,21 @@ class CicsTask:
         verb = command.verb
         args: dict[str, str] = {}
         if verb == "SYNCPOINT":
+            # The session backs out or commits what the CSD makes
+            # recoverable (`cics_recovery`).
             if command.has("ROLLBACK"):
                 args["ROLLBACK"] = "1"
-                if self.journal.uncommitted:
-                    return self._not_emulated(
-                        command,
-                        "SYNCPOINT ROLLBACK after a file or queue was changed "
-                        "(the change is kept)",
-                    )
         elif verb == "ABEND":
             if command.has("ABCODE"):
                 args["ABCODE"] = command.name("ABCODE")
-            if self.journal.uncommitted:
-                # CICS backs out what the task changed; the store keeps it.
-                self.journal.uncommitted = 0
-                self.journal.problem(
-                    f"{self.program} line {command.line}: ABEND after a file or "
-                    f"queue was changed: under CICS the change is backed out, "
-                    f"which is not emulated (the change is kept)"
-                )
             if self._abend_handler:
                 self.journal.problem(
                     f"{self.program} line {command.line}: ABEND with a HANDLE "
                     f"ABEND in effect: under CICS control goes to the handler, "
                     f"which is not emulated"
                 )
+        elif verb == "RETURN" and self.session.link_depth:
+            return self._linked_return(command)
         else:
             # With no COMMAREA the next program starts with none: the
             # session must not hand on the one this task was given.
@@ -517,6 +492,80 @@ class CicsTask:
                 if command.has(option):
                     args[option] = command.name(option)
         resp, _ = self.session.execute_command(verb, args)
+        return resp
+
+    def _linked_return(self, command: _Command) -> int:
+        """RETURN from a LINKed program: back to its caller, with the
+        COMMAREA it holds (`LINKAREA`, which the spliced program sends).
+        TRANSID and COMMAREA belong to the task's first level: CICS answers
+        INVREQ."""
+        if command.has("TRANSID") or command.has("COMMAREA"):
+            return RESP_INVREQ
+        held = command.data.get("LINKAREA")
+        # "" (not None): the program RETURNed, holding no COMMAREA to send.
+        self.session.link_return = "" if held is None else held.decode("latin-1")
+        resp, _ = self.session.execute_command("RETURN", {})
+        return resp
+
+    def _link(self, command: _Command) -> int:
+        """LINK: run the program as a level of this task, then go on with
+        the COMMAREA as it left it. Its abend ends the whole task."""
+        session = self.session
+        if not session.can_link:
+            # No runner to start the program: only a scenario has one.
+            return self._not_emulated(command, "EXEC CICS LINK")
+        name = command.name("PROGRAM")
+        if not name or not self._program_known(name):
+            return RESP_PGMIDERR
+        passed = (
+            command.bytes_of("COMMAREA", "LENGTH") if command.has("COMMAREA") else b""
+        )
+        args = {"PROGRAM": name, "COMMAREA": passed.decode("latin-1")}
+        if command.has("CHANNEL"):
+            args["CHANNEL"] = command.name("CHANNEL")
+        # The caller goes on with its own COMMAREA and current channel; what
+        # the linked program put in the passed channel's containers stays.
+        saved, channel = session.commarea, session.current_channel
+        # This level's own RETURN slot: a program it LINKs to fills the slot
+        # for this call only, never for the level that LINKed here.
+        outer_return = session.link_return
+        try:
+            resp, _ = session.execute_command("LINK", args)
+        finally:
+            session.commarea, session.current_channel = saved, channel
+            returned, session.link_return = session.link_return, outer_return
+        pending = session.pending_transition
+        if pending is not None and pending.kind == "ABEND":
+            if self._abend_handler:
+                self.journal.problem(
+                    f"{self.program} line {command.line}: {name}, which it "
+                    f"LINKed to, abended with a HANDLE ABEND in effect: under "
+                    f"CICS control goes to the handler, which is not emulated"
+                )
+            raise TaskAbended(name)
+        if resp == RESP_NORMAL and passed:
+            if session.link_hops > 1:
+                self.journal.problem(
+                    f"{self.program} line {command.line}: {name}, which it "
+                    f"LINKed to with a COMMAREA, XCTLed on: what the caller's "
+                    f"COMMAREA holds then depends on the storage each XCTL "
+                    f"passes, which is not emulated (it was given back as "
+                    f"sent)"
+                )
+                back = passed
+            elif returned is None:
+                self.journal.problem(
+                    f"{self.program} line {command.line}: {name}, which it "
+                    f"LINKed to with a COMMAREA, ended without EXEC CICS "
+                    f"RETURN (GOBACK or the end of the program): the COMMAREA "
+                    f"it then holds does not reach the caller, which is not "
+                    f"emulated (it was given back as sent)"
+                )
+                back = passed
+            else:
+                held = returned.encode("latin-1")[: len(passed)]
+                back = held + passed[len(held) :]
+            self._out["COMMAREA"] = (back, False)
         return resp
 
     def _system(self, command: _Command) -> int:

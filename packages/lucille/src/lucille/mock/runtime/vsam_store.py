@@ -15,6 +15,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 
@@ -167,6 +168,48 @@ class VsamStore:
     def _clear_rows(self, name: str) -> None:
         self._conn.execute("DELETE FROM vsam_records WHERE file = ?", (name,))
         self._conn.execute("DELETE FROM vsam_aix WHERE file = ?", (name,))
+        self._conn.commit()
+        self._drop_cursors(name)
+        self._drop_last(name)
+
+    def save_rows(
+        self, file: str
+    ) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+        """Every stored row of *file*, records and alternate index entries,
+        as :meth:`restore_rows` puts them back (a CICS backout)."""
+        name = self._spec(file).name
+        records = self._conn.execute(
+            "SELECT pk, seq, payload FROM vsam_records WHERE file = ?", (name,)
+        ).fetchall()
+        entries = self._conn.execute(
+            "SELECT key_name, aix_key, pk, seq FROM vsam_aix WHERE file = ?", (name,)
+        ).fetchall()
+        return records, entries
+
+    def restore_rows(
+        self, file: str, saved: tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]
+    ) -> None:
+        """Put *file* back as :meth:`save_rows` found it, the order of
+        records under one alternate key included; a browse is ended."""
+        name = self._spec(file).name
+        records, entries = saved
+        # One transaction: a failure part way leaves the file as it was,
+        # never emptied.
+        try:
+            self._conn.execute("DELETE FROM vsam_records WHERE file = ?", (name,))
+            self._conn.execute("DELETE FROM vsam_aix WHERE file = ?", (name,))
+            self._conn.executemany(
+                "INSERT INTO vsam_records (file, pk, seq, payload) VALUES (?, ?, ?, ?)",
+                [(name, *row) for row in records],
+            )
+            self._conn.executemany(
+                "INSERT INTO vsam_aix (file, key_name, aix_key, pk, seq) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(name, *row) for row in entries],
+            )
+        except BaseException:
+            self._conn.rollback()
+            raise
         self._conn.commit()
         self._drop_cursors(name)
         self._drop_last(name)

@@ -118,16 +118,21 @@ Each `TURN "<name>"` is one press of a key.
 
 ## What is emulated
 
-`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `ABEND`, `SYNCPOINT`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`; a `STARTBR` key of HIGH-VALUES starts at the end of the file, for a `READPREV` of the last record), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
+`SEND MAP`, `SEND TEXT`, `RECEIVE MAP`, `RETURN`, `XCTL`, `LINK`, `ABEND`, `SYNCPOINT` and `SYNCPOINT ROLLBACK`, file control on the `FILE` lines (`READ`, `WRITE`, `REWRITE`, `DELETE`, `STARTBR`, `READNEXT`, `READPREV`, `ENDBR`; a `STARTBR` key of HIGH-VALUES starts at the end of the file, for a `READPREV` of the last record), temporary storage and transient data queues, containers, `ASSIGN`, `ASKTIME`, `FORMATTIME` and `INQUIRE PROGRAM`.
 
 A static `CALL` runs the called program for real: its source, found under `PROGRAMS` like the online programs, is compiled and linked in, and so is every program it calls in turn. A call of the Language Environment service `CEEDAYS` (a date to a Lilian day number, which CardDemo's `CSUTLDTC` uses to check dates) runs Lucille's own COBOL version of it, which reads the pictures `YYYY`, `YY`, `MM`, `DD` and `DDD` with any separators and returns the condition token z/OS returns for a date that is not valid (message 2507, 2508, 2513, 2517, 2518 or 2520). A `CALL` of anything else is still refused, with the `MOCK CALL` that `lu mock run` would need.
+
+`LINK` runs the program it names, compiled from its source under `PROGRAMS`, as a level of the same task: it starts with the COMMAREA the caller passed (`EIBCALEN` its length), and when it `RETURN`s, the caller goes on with the COMMAREA as the linked program left it, as on CICS where both share the storage. A `RETURN` with `TRANSID` or `COMMAREA` in a linked program answers `INVREQ`, a program with no source answers `PGMIDERR`, and an abend in the linked program ends the whole task. `EXPECT PROGRAMS` lists the linked program after its caller.
+
+An abend and a `SYNCPOINT ROLLBACK` back out what the unit of work changed in a recoverable resource, as CICS does; a `SYNCPOINT`, or the end of the task, commits it. What is recoverable comes from the CSD: a file with `RECOVERY(BACKOUTONLY)` or `RECOVERY(ALL)`, a temporary storage queue whose most specific matching `TSMODEL` (`PREFIX` or `XPREFIX`) says `RECOVERY(YES)`, a transient data queue with `RECOVSTATUS(LOGICAL)`. Anything else keeps its change, which is CICS's default too (`RECOVERY(NONE)`; CardDemo's files are all defined that way), and a container is never backed out.
 
 `RECEIVE MAP` returns what the user typed and every field whose modified tag is on: a field the map defines `FSET`, or one whose attribute byte the program set to a value with the tag (`DFHBMFSE`, for example), comes back with what the screen shows. A dark field (`DRK`, or an attribute byte such as `DFHBMDAR`) is blank on the screen a check reads. `ASKTIME`, `FORMATTIME` and DB2's `CURRENT DATE` read the same clock as the compiled programs: 2026-01-15 10:30 unless `LUCILLE_MOCK_CURRENT_DATE` or `COB_CURRENT_DATE` says otherwise.
 
 A scenario never passes on something Lucille could not run as CICS would. Each of these is listed under `problems:` and fails the scenario:
 
-- a command that is not emulated (`LINK` and `START`, for example);
-- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), an `ABEND` while a change to a file or a queue is uncommitted (CICS backs out recoverable resources; a queue that is not recoverable, such as temporary storage in main storage, would keep the change, but the scenario cannot tell and is strict about every queue), and a `SYNCPOINT ROLLBACK` while a change to a file or a queue (a `READQ TD` included, since it takes the item off the queue) has not been committed by a `SYNCPOINT` or the end of the task (the change is kept; a container is not recoverable under CICS either, so it does not count);
+- a command that is not emulated (`START`, for example);
+- an `ABEND` while a `HANDLE ABEND` label or program is in effect (CICS would go to the handler), in the program itself or in one it `LINK`ed to;
+- a linked program that `XCTL`s on when its caller passed a COMMAREA (what the caller's COMMAREA then holds depends on the storage each `XCTL` passes);
 - a task started with a COMMAREA in a program that declares no `DFHCOMMAREA`;
 - an operand longer than 32,767 bytes (the length the command gives, `FLENGTH` or `LENGTH`, when that is shorter than the data item);
 - a command that fails with no `RESP` or `NOHANDLE` on it (under CICS the task would abend or take a `HANDLE CONDITION` label);
