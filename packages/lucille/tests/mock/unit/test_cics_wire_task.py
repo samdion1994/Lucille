@@ -799,3 +799,17 @@ def test_a_linked_program_runs_in_its_callers_task():
     assert caller.command("ASKTIME") == 0
     assert caller.command("LINK", PROGRAM="SUB") == 0
     assert seen["callee"] == seen["caller"]
+
+
+def test_a_rollback_puts_back_a_read_position_set_before_the_first_change(
+    recoverable: Wire,
+):
+    recoverable.put("FROM", b"one")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.session.commit()
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", ITEM="1") == 0
+    recoverable.put("FROM", b"two")
+    assert recoverable.command("WRITEQ", TS="1", QUEUE="SAVE1", HANDLED="1") == 0
+    recoverable.session.backout()
+    assert recoverable.command("READQ", TS="1", QUEUE="SAVE1", NEXT="1") == 0
+    assert recoverable.get("INTO", 3) == b"one"

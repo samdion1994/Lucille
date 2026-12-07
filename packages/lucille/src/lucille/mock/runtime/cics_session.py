@@ -450,6 +450,10 @@ class CicsSession:
             return self._container_op(cmd, args)
         if cmd in _CHANGES:
             return self._change(cmd, args)
+        if cmd == "READQ TS":
+            name = ascii_upper(args.get("QUEUE", ""))
+            if self.recoverable.ts_queue(name):
+                self.unit_of_work.before_ts_read(self._tsq_pos, name)
         if cmd in ("WRITEQ TS", "READQ TS", "DELETEQ TS"):
             return self._tsq_op(cmd, args)
         if cmd in ("WRITEQ TD", "READQ TD", "DELETEQ TD"):

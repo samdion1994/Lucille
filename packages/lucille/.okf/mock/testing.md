@@ -755,4 +755,5 @@ for the program that LINKed (`test_cics_wire_task.py`). Round 4: an XPREFIX
 character `upper` would double stays (`test_cics_recovery.py`); a backout
 ends the browses of a file it puts back (`test_cics_wire_task.py`). Round 5:
 a queue named with ß backs out, a refused write keeps no copy, a linked
-program runs in its caller's task (`test_cics_wire_task.py`).
+program runs in its caller's task, a rollback puts back a read position set
+before the first change (`test_cics_wire_task.py`).

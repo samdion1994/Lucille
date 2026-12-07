@@ -144,26 +144,34 @@ class UnitOfWork:
         if name not in self.ts:
             held = queues.get(name)
             self.ts[name] = _ABSENT if held is None else list(held)
-            self.ts_pos[name] = (positions or {}).get(name)
+        self.before_ts_read(positions or {}, name)
+
+    def before_ts_read(self, positions: dict[str, int], name: str) -> None:
+        """Keep a queue's sequential read position as the unit of work found
+        it: CICS puts a recoverable queue's read pointer back on backout,
+        a READQ TS before any change included."""
+        if name not in self.ts_pos:
+            self.ts_pos[name] = positions.get(name)
 
     def before_td(self, queues: dict[str, deque[str]], name: str) -> None:
         if name not in self.td:
             held = queues.get(name)
             self.td[name] = _ABSENT if held is None else deque(held)
 
-    def held(self) -> tuple[set[str], set[str], set[str]]:
+    def held(self) -> tuple[set[str], set[str], set[str], set[str]]:
         """What the unit of work holds copies of now (see `forget_since`)."""
-        return set(self.files), set(self.ts), set(self.td)
+        return set(self.files), set(self.ts), set(self.ts_pos), set(self.td)
 
-    def forget_since(self, held: tuple[set[str], set[str], set[str]]) -> None:
+    def forget_since(self, held: tuple[set[str], set[str], set[str], set[str]]) -> None:
         """Drop the copies taken since `held`: the change they were taken
         for was refused, so the unit of work changed nothing there."""
-        files, ts, td = held
+        files, ts, ts_pos, td = held
         for name in set(self.files) - files:
             del self.files[name]
         for name in set(self.ts) - ts:
             del self.ts[name]
-            self.ts_pos.pop(name, None)
+        for name in set(self.ts_pos) - ts_pos:
+            del self.ts_pos[name]
         for name in set(self.td) - td:
             del self.td[name]
 

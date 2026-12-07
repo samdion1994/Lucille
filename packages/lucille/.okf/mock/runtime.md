@@ -1186,7 +1186,7 @@ it is). `backout()` (SYNCPOINT ROLLBACK, ABEND, and `CicsChainRunner` when a
 turn ends in an abend, a linked one included) puts the copies back
 (`restore_rows`, in one SQLite transaction, so a failure leaves the file as
 it was; a TS queue's read position goes back to what it was when the unit
-first changed the queue, and a queue that did not exist is removed, with its read position; the session's browses of a put-back data set end, so ENDBR answers INVREQ); `commit()`
+first read or changed the queue (`before_ts_read`), and a queue that did not exist is removed, with its read position; the session's browses of a put-back data set end, so ENDBR answers INVREQ); `commit()`
 (SYNCPOINT, RETURN at link depth 0, any other end of a turn) drops them.
 Neither is a problem any more: what is not recoverable keeps its change, as
 under CICS.
