@@ -274,7 +274,12 @@ def _encode_text(value: str, width: int, justified: bool = False) -> bytes:
     encoded = value.encode(CHARSET)
     pad = b"\\x40" if _EBCDIC else b" "
     if len(encoded) > width:
-        return encoded[-width:] if justified else encoded[:width]
+        kept = encoded.lstrip(pad) if justified else encoded.rstrip(pad)
+        if len(kept) > width:
+            raise ValueError(
+                f"Text {value!r} is longer than its {width}-byte field"
+            )
+        encoded = kept
     return encoded.rjust(width, pad) if justified else encoded.ljust(width, pad)
 
 

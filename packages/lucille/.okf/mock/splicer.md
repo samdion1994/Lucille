@@ -2085,3 +2085,19 @@ bytes they stand for. The CALL directives are added only when the case has
 scenario still refuses an unhandled CALL 'CBLTDLI' before it runs; an IMS
 case gets no EXEC CICS directive, so an EXEC CICS in an IMS program is
 refused (UNMOCKED_CICS) before it runs.
+
+## VARCHAR host variables in the broker dispatch (2026-12-07)
+
+`broker_dispatch_lines(..., varchars=)` (the injector passes
+`self.layout.varchars`): for each VARCHAR group `_send_varchar_lines` sends
+`TEXT(1:FUNCTION MIN(LEN, FUNCTION LENGTH(TEXT)))` and `_receive_varchar_lines`
+moves the returned length (`NAME#L`, `VARCHAR_LENGTH_MARK`) and text into
+the two level-49 items, the length cut to `FUNCTION LENGTH(TEXT)` as the
+text was (inside the length's receive, so no row or a null leaves the length
+as it was; `_receive_field_lines(then=)`); `VARCHAR_FIELD` (`__VARCHAR`) lists them for the
+handler. `DataLayout.varchars` is keyed by the path from the 01 (`REC.V`):
+`_varchar` takes a host variable's qualifiers as groups it must sit in, so
+`:B.V` is never the VARCHAR `A.V` (and a name two VARCHARs share with no
+qualifier to tell them apart is none). A request that sends a VARCHAR ends
+with a `|` (an empty segment the handler skips), so the request's `TRIM
+TRAILING` keeps the last VARCHAR's trailing blanks.

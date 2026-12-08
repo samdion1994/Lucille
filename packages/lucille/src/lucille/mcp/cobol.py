@@ -191,7 +191,7 @@ command only prints (args as a list of words, e.g. ["jcl", "lint",
 exit code and output (json when it prints JSON; add --json or --format json
 where a command takes it). run_write_command runs the commands that write
 or delete files (scan, docs, testdata, mock init / run / screens, floorplan
-build, cache clear) and the --output flags; name paths under the root. Call
+build, mock clean) and the --output flags; name paths under the root. Call
 either with no args for its list of commands, and with [..., "--help"] for
 one command's arguments. Prefer a typed tool where prefer_tool names one.
 """,
@@ -215,7 +215,7 @@ def instructions_for(enabled: set[str]) -> str:
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True)
 #: run_write_command: a command may write files (``scan``, ``docs``,
-#: ``mock init``) or delete them (``cache clear``, ``mock clean``).
+#: ``mock init``) or delete them (``mock clean``).
 _WRITES_FILES = ToolAnnotations(
     readOnlyHint=False, destructiveHint=True, idempotentHint=False
 )
@@ -929,13 +929,17 @@ TOOLS: tuple[ToolSpec, ...] = (
         members (programs, copybooks, jobs, maps) and CICS transactions, as
         named by whoever described the map. command overview lists the parts
         and flows; find searches names and descriptions (query); show gives
-        one item (id: n:<part>, f:<path>, r:<n> or 'TRAN <id>') with what it
-        uses and what uses it; path gives the shortest chain of calls,
-        copies and data from id to to.""",
+        one item (id: n:<part>, f:<path>, r:<n>, 'TRAN <id>' or a member
+        name) with what it uses and what uses it; path gives the shortest
+        chain of calls, copies and data from id to to; impact lists what a
+        change to id reaches; crud gives its row or column of the
+        create/read/update/delete matrix.""",
         (
-            _arg("command", str, "overview, find, show or path"),
+            _arg("command", str, "overview, find, show, path, impact or crud"),
             _arg("query", str | None, "find: the words to look for", default=None),
-            _arg("id", str | None, "show / path: the item", default=None),
+            _arg(
+                "id", str | None, "show / path / impact / crud: the item", default=None
+            ),
             _arg("to", str | None, "path: the item to reach", default=None),
             _arg(
                 "kind",
@@ -1036,10 +1040,11 @@ TOOLS: tuple[ToolSpec, ...] = (
         """Run any lu command in the workspace root, including those that
         write or delete files: scan, docs, testdata, defs, init, mock init /
         run / generate / screens / app / job / datasets / clean, floorplan
-        build, cache clear, and --output flags. Otherwise as run_command
-        (prefer it for a command that only prints). No args: every command
-        offered. Paths must stay under the root; servers that run until
-        stopped are not offered.""",
+        build, and --output flags. Otherwise as run_command (prefer it for a
+        command that only prints). No args: every command offered. Paths
+        must stay under the root; servers that run until stopped and cache
+        clear (it deletes the per-user cache outside the root) are not
+        offered.""",
         _COMMAND_ARGS,
         annotations=_WRITES_FILES,
         locked=False,

@@ -1291,6 +1291,17 @@ failing later with an `AttributeError`. Pinned by
 `tests/unit/analysis/test_io_coverage_reporter.py::test_load_pytest_results_non_object_json_raises_value_error`.
 The artifact is read as UTF-8 (not the platform default, #26).
 
+
+### USING parameters (`in_using`)
+
+`UnusedVariableAnalyzer` marks a LINKAGE item that the `PROCEDURE DIVISION
+USING` or an `ENTRY ... USING` names with `in_using` (`to_dict()` key
+`in_using`, set only when true). The item is named there and holds its place
+in the caller's argument list, so removing it would shift every later
+parameter: `lu scan`'s `unused_code` leaves these items out. Only the
+analysed unit's own `USING` lists count (not those of another program in
+the file, nor a contained program's `ENTRY`).
+
 ## Caveats
 
 Every report here has `caveats` (`data-items` adds one per made-up `<STEM>-RECORD` it grouped a copybook fragment under, offsets and SYNC slack counted from its start, #555, see [../generators/record-data.md](../generators/record-data.md#parsing-a-copybook)). `LinkageChecker` names every CALL it could not check (dynamic, or a target whose source is not in the program tree), with lines; `MoveTypeChecker` turns `unresolved_count` / `unresolved_function_count` into two sentences; `IOLogger` carries unresolved dynamic CALLs; `UnusedVariableAnalyzer` says when copybook variables were asked to be excluded but no provenance was given; the `analyze` CLI notes calls whose `possible_values` may be incomplete; `data-items` lists its `unresolved` notes in `caveats`. The shared shape: [analysis.md](../analysis.md#calling-conventions) ("Honest reports").

@@ -160,7 +160,7 @@ unresolved reference is dropped from the substitution scope, so a statement refe
 blanked with a `job.warnings` entry ("unresolved symbol &A ... resolved to empty string"). Fan-out over
 distinct symbols is capped by the character budget above. `JCLLIB ORDER=` libraries must stay
 inside the loader's base path (checked lexically, so an operator-symlinked library still works):
-an absolute library, or one with any `..` segment (`LINKED/..` would resolve outside the base through the link), is skipped (`lucille.core.paths.library_dir_within`). INCLUDE members (`JCLLIBMemberLoader`) follow the same
+an absolute library, or one with any `..` segment (`LINKED/..` would resolve outside the base through the link), is skipped (`lucille.core.paths.library_dir_within`). INCLUDE members (`JCLLIBMemberLoader`, which keeps the resolved files it returned in `loaded`; a base passed in `contained`, as `load_job_stream` passes the checkout it searches only because it is analysed, must also hold the resolved member, so a library link committed to the checkout cannot reach a file outside it) follow the same
 rule, and the member file must resolve inside its own library directory (#317).
 
 # JOBLIB

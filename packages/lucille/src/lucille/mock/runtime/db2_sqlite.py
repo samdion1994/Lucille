@@ -1125,7 +1125,8 @@ class Db2SqliteEngine:
                 sqlcode=_map_sqlite_error(exc, translated.kind), message=str(exc)
             )
         affected = max(cur.rowcount, 0)
-        if translated.kind in ("UPDATE", "DELETE") and affected == 0:
+        # An INSERT ... SELECT that inserts nothing is "not found" too.
+        if translated.kind in ("UPDATE", "DELETE", "INSERT") and affected == 0:
             return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND, sqlerrd3=0)
         return SqlExecResult(sqlcode=SQLCODE_OK, sqlerrd3=affected)
 
@@ -1173,6 +1174,11 @@ class Db2SqliteBrokerHandler:
             "SQLERRD3": str(result.sqlerrd3),
         }
         fields.update(result.outputs)
+        # A VARCHAR host variable also gets its text's length (the splice
+        # names them, `splicer.broker_splice.VARCHAR_FIELD`).
+        for name in filter(None, request.fields.get("__VARCHAR", "").split(",")):
+            if name in result.outputs:
+                fields[f"{name}#L"] = str(len(result.outputs[name]))
         for ind_name, ind_val in result.indicators.items():
             fields[ind_name] = str(ind_val)
         if result.message:

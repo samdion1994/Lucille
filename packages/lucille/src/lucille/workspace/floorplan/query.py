@@ -58,6 +58,13 @@ def load_graph(path: Path) -> dict[str, Any]:
     return graph
 
 
+def _names(*names: str) -> set[str]:
+    """A member's names (its own and its file's), with and without an
+    extension, upper case."""
+    upper = {n.upper() for n in names if n}
+    return upper | {n.rsplit(".", 1)[0] for n in upper}
+
+
 class GraphQuery:
     """Queries over one graph, as floorplan's ``createGraphQuery``."""
 
@@ -177,9 +184,32 @@ class GraphQuery:
         if m:
             method, path = m.group(1).upper(), m.group(2)
             for i, r in enumerate(self.routes):
-                if r["m"] == method and r["p"] == path:
+                if r["m"] == method and r["p"].upper() == path.upper():
                     return f"r:{i}"
-        return item
+        return self._named(item) or item
+
+    def _named(self, item: str) -> str | None:
+        """The file id of a member named *item* (``CBTRN02C``,
+        ``CBTRN02C.cbl``), as ``impact`` and ``crud`` take names."""
+        wanted = item.upper()
+        found = [
+            path
+            for path, file in self.files.items()
+            if wanted in _names(str(file.get("name") or ""), path.rsplit("/", 1)[-1])
+        ]
+        # two members of one name: the caller must give the path
+        return "f:" + found[0] if len(found) == 1 else None
+
+    def _member_name(self, text: str) -> str:
+        """*text* for ``impact`` / ``crud``: a transaction (``r:<n>`` or
+        ``GET /X``) becomes its program's file id; anything else is passed
+        on as typed, since both take paths, ``f:`` ids, names and stores."""
+        item = self.norm_id(text)
+        if item.startswith("r:"):
+            route = self._route(item)
+            if route and route.get("f"):
+                return "f:" + str(route["f"])
+        return text
 
     def _inside(self, x: str, container: str) -> bool:
         if x == container:
@@ -542,12 +572,12 @@ class GraphQuery:
         if command == "path" and len(args) >= 2:
             return self.path(args[0], args[1])
         if command == "impact" and args:
-            return _found(impact_of(self.g, " ".join(args)))
+            return _found(impact_of(self.g, self._member_name(" ".join(args))))
         if command == "crud" and args:
             # crud.py reads the JCL parser; importing query must not load it
             from lucille.workspace.floorplan.crud import crud_of
 
-            return _found(crud_of(self.g, " ".join(args)))
+            return _found(crud_of(self.g, self._member_name(" ".join(args))))
         raise QueryError(
             'commands: overview | find "<words>" [--kind module|file|endpoint|symbol|external] '
             "| show <id> | path <fromId> <toId> | impact <id or name> | crud <id or name>"

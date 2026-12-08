@@ -410,6 +410,10 @@ TestSuiteResult (this module's parse_stdout)  ─┼─► build_recording_repor
   against a full-width `PIC X` holding that text is TRUE under GnuCOBOL;
   and an all-spaces value renders as `SPACES`, never the zero-length
   `""` IBM Enterprise COBOL rejects.
+  A skip a later run cannot change (`SkippedStub.final`: an address, a
+  P-scaled number, bytes that are not UTF-8 text) becomes `*> NOT
+  RECORDABLE NAME -- reason` in the rewritten file; a value with control
+  bytes (LOW-VALUES) is skipped without that, so a later run records it.
   A stub on a POINTER-family or INDEX item is skipped, not recorded
   (`address_fields`, passed to `build_recording_report`, 2026-10-12): its
   DISPLAY text is an address, and `EXPECT P TO BE "0x..."` does not compile.
@@ -797,4 +801,8 @@ and keeps its comments. `rewrite_cut_text` writes the VERIFY lines (they
 take the `CHARACTERIZATION` label like recorded EXPECTs) and now rewrites
 when only counts were recorded. `build_recording_report` skips a value
 holding control bytes (`_not_text_reason`: LOW-VALUES of a map the program
-cleared), which a quoted value cannot carry.
+cleared), which a quoted value cannot carry. U+FFFD is checked first: packed
+data holds control bytes too (X'0C'), and such a stub is final with the
+"bytes that are not text" reason, except HIGH-VALUES alone (U+FFFD and
+spaces) in an `X`/`A` item or a group (`_high_values_in_text`), a field not
+filled yet that a later run may record.

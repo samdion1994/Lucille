@@ -1185,7 +1185,8 @@ class _SuiteRun:
             )
         )
         _print_assertion_quality(self.cut_text, suite)
-        if risky:
+        if risky and self.stub_scan is None:
+            # A recording run fills the stubs itself: no hint to run it.
             _hint_pending_stubs(self.cut_text, suite, suite_result, risky)
         if executed.stderr:
             print("lu mock run: binary stderr:")

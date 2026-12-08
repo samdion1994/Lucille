@@ -237,3 +237,8 @@ class ScanSummary:
     @property
     def by_resolution(self) -> Counter[str]:
         return Counter(c.resolution or UNRESOLVED for c in self.connections)
+
+
+#: ``ScannedFile.defines`` key of a COBOL file's nested programs: a CALL of
+#: one resolves to the file itself, and only from it.
+NESTED_PROGRAM = "nested_program"

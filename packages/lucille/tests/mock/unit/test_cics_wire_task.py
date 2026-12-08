@@ -115,7 +115,7 @@ def test_send_map_shows_the_fields_and_receive_map_fills_the_area(bank: Wire):
 def test_a_map_area_that_is_no_group_is_a_problem(bank: Wire):
     bank.put("FROM", b"x")
     assert bank.command("SEND", MAP="SIGNMAP", **{"FROM@": "WS-TEXT"}) != 0
-    bank.session.set_turn_input(CicsUserTurn("DFHENTER", {}))
+    bank.session.set_turn_input(CicsUserTurn("DFHENTER", {"USERID": "ALICE"}))
     assert bank.command("RECEIVE", MAP="SIGNMAP", MAPSET="BANKSET") != 0
     assert bank.command("RECEIVE") != 0
     text = "\n".join(bank.journal.problems)
@@ -141,10 +141,12 @@ def test_program_control_hands_the_commarea_on():
     assert wire.session.commarea == "ALICE"
 
     # With no COMMAREA the next program gets none.
+    wire = Wire(wire.session)
     assert wire.command("RETURN", TRANSID="MENU") == 0
     assert wire.session.pending_transition.transid == "MENU"
     assert wire.session.commarea == ""
 
+    wire = Wire(wire.session)
     assert wire.command("ABEND", ABCODE="BANK") == 0
     assert wire.session.pending_transition.abend_code == "BANK"
     assert wire.command("SYNCPOINT", ROLLBACK="1") == 0
@@ -273,6 +275,7 @@ def test_an_abend_a_handler_would_take_is_a_problem():
     assert wire.command("ABEND", ABCODE="A001") == 0
     assert wire.journal.problems == []
 
+    wire = Wire(wire.session)
     assert wire.command("HANDLE", ABEND="1", **{"LABEL@": "ERR-PARA"}) == 0
     assert wire.command("ABEND", ABCODE="A002") == 0
     assert "ABEND with a HANDLE ABEND in effect" in wire.journal.problems[0]
@@ -523,7 +526,7 @@ def test_file_writes_preserve_binary_records_and_report_duplicate_keys(bank: Wir
     bank.put("FROM", key + b"x" * 28)
     assert bank.command("WRITE", **options) == 14  # DUPREC
     bank.put("RIDFLD", key)
-    assert bank.command("READ", **options) == 0
+    assert bank.command("READ", UPDATE="1", **options) == 0
     assert bank.get("INTO", 36) == record
 
     replacement = key + b"\xff" * 28

@@ -7,6 +7,10 @@ through :mod:`.encoding` (ASCII, EBCDIC cp037, COMP-3, COMP/COMP-5, floats).
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import os
+import secrets
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
@@ -25,6 +29,28 @@ def classify_fields(fields: Sequence[FieldSpec]) -> dict[int, PiiCategory]:
         if hit is not None:
             result[idx] = hit[0]
     return result
+
+
+#: Card numbers often key a file or join two: each one gets a stand-in of
+#: its own (the same number, the same stand-in), so masked keys stay unique
+#: and joins between masked files still hold.
+_PSEUDONYMIZED = frozenset({PiiCategory.PAYMENT_CARD})
+
+#: The key of the stand-ins: random per run, so a stand-in cannot be
+#: traced back by hashing guesses; set LUCILLE_MASK_KEY to keep the same
+#: stand-ins across runs (files masked by separate commands that must join).
+_MASK_KEY = os.environ.get("LUCILLE_MASK_KEY", "").encode() or secrets.token_bytes(32)
+
+
+def _pseudonym(value: str, width: int) -> str:
+    """*width* digits standing for *value*: the same for the same value."""
+    digits = ""
+    counter = 0
+    while len(digits) < width:
+        mac = hmac.new(_MASK_KEY, f"{counter}:{value.strip()}".encode(), hashlib.sha256)
+        digits += str(int.from_bytes(mac.digest(), "big"))
+        counter += 1
+    return digits[:width]
 
 
 def _mask_numeric(spec: FieldSpec, category: PiiCategory) -> str:
@@ -63,6 +89,10 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     """Return a format-preserving masked replacement for *value*."""
     if not value and spec.category not in (FieldCategory.NUMERIC, FieldCategory.FLOAT):
         return ""
+    if category in _PSEUDONYMIZED and value.strip():
+        stand_in = _pseudonym_for(spec, value)
+        if stand_in is not None:
+            return stand_in
     if spec.category is FieldCategory.NUMERIC:
         return _mask_numeric(spec, category)
     if spec.category is FieldCategory.FLOAT:
@@ -72,6 +102,24 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
     if spec.category is FieldCategory.ALPHABETIC:
         return "REDACTED"[: spec.size] if spec.size >= 4 else "X" * spec.size
     return _mask_text(spec.size, category)
+
+
+def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
+    """A stand-in for a card number *value* of *spec*: digits in a whole
+    number field; in a text field of 12 or more bytes, digits too, up to 16
+    of them after asterisks for the rest (a CVV and other short fields keep
+    the plain mask). Sixteen digits keep distinct cards distinct keys in
+    practice; eight would collide by the ten thousand."""
+    if spec.category is FieldCategory.NUMERIC:
+        if spec.decimal_digits or spec.integer_digits < 12:
+            return None
+        # trailing P positions hold zeros: 9(12)P keeps 12 digits, then 0
+        zeros = max(spec.scaling_positions, 0)
+        return _pseudonym(value, spec.integer_digits - zeros) + "0" * zeros
+    if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 12:
+        return None
+    width = min(spec.size, 16)
+    return "*" * (spec.size - width) + _pseudonym(value, width)
 
 
 def mask_rows(

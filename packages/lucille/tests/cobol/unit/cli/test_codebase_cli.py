@@ -308,7 +308,7 @@ class TestCodebaseGraph:
             _cmd_codebase_graph(_graph_args([str(tree), str(tree / "MAINPGM.cbl")]))
 
         assert exc.value.code == 2
-        assert "one directory" in capsys.readouterr().err
+        assert "not both" in capsys.readouterr().err
 
     def test_mermaid_output_quotes_hyphenated_names(self, tree, capsys):
         _cmd_codebase_graph(_graph_args([str(tree)], output_format="mermaid"))

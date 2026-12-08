@@ -640,6 +640,36 @@ up to date; a named one read as it is). Exit 2 for a name that matches
 nothing or a database without the metrics tables (one without the
 findings tables is read without them: `unused` and `lint` are null).
 
+
+## Bug hunt fixes (2026-12-07)
+
+- `EXTRACT_VERSION` 15. A COBOL program's context includes the `[cobol]`
+  settings that change its stored results (`copybook_path`, source format,
+  `define`, debugging lines; `runner._cobol_settings`), so a scan after
+  `lu init` writes a copybook path reads every program again instead of
+  carrying rows stored without their copybooks.
+- Free-format `COPY` statements and COPY members without an extension are
+  found; PL/I `%INCLUDE` members (`.inc` and the like) are scanned. A `.pli`
+  is a program when its `name: PROC` header is found with comments removed,
+  or when the header could lie past the bytes read; copybook fields after a
+  `*>` inline comment or a `>>` compiler directive are kept (after
+  `>>SOURCE FORMAT FREE` a line is read whole; lines are physical records,
+  `split_source_lines`, so a form feed in a comment shifts nothing). The stored-results commands get
+  `--copybook-path=DIR` (one word, so a folder named `-cpy` is no option).
+- `unused_code` leaves out LINKAGE items a `USING` names (`in_using`),
+  paragraphs that end a `THRU` range, and judges copybook fields by the
+  spelling the copybook gives (COPY REPLACING); `1 THROUGH 12.` in a
+  condition is no field named THROUGH.
+- A program nested in a file (`defines["nested_program"]`, `NESTED_PROGRAM`)
+  resolves only from that file.
+- `summaries` name a GDG, not a generation (`P.HIST`, not `P.HIST(+1)`,
+  through `jcl.api.dataset_key`). `dataset_touches.mode`: IEFBR14 with a
+  normal disposition DELETE is `delete`, an IDCAMS `DEFINE GDG` is `define`
+  (not a write). `lu testdata`'s plan does not count a DSNTIAUL / DSNUTILB
+  unload as making a dataset.
+- `lu scan` with no folder scans the current one; a checkout with no COBOL
+  prints no `reach` error.
+
 ## Tests
 
 `tests/scan/test_scan.py` (calls, includes, executes, datasets,

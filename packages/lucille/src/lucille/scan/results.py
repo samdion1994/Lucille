@@ -483,7 +483,40 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
     return counts
 
 
-def _commands(db: Path) -> tuple[list[list[str]], list[list[str]]]:
+def _copybook_args(db: Path, root: Path) -> list[str]:
+    """``--copybook-path DIR`` for each folder of the checkout's copybooks,
+    when the project config names none: the scan resolves COPY against them
+    itself, so the stored fields include what the copybooks declare (with
+    no flag the commands expand no copybook at all). Empty when the config
+    names its own folders, which the commands then read as a later question
+    does."""
+    from lucille.cobol.api import ConfigError, load_project_config
+
+    try:
+        if load_project_config(root).copybook_path:
+            return []
+    except ConfigError:
+        log.debug("cobol config not read", exc_info=True)
+        return []
+    try:
+        con = sqlite3.connect(db, timeout=30.0)
+        try:
+            rows = con.execute(
+                "SELECT path FROM files WHERE kind = 'copybook' AND language = 'cobol'"
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        log.debug("copybook folders not read", exc_info=True)
+        return []
+    folders = sorted({Path(rel).parent.as_posix() for (rel,) in rows})
+    # --copybook-path=DIR: a folder named -cpy is not read as an option
+    return [f"--copybook-path={folder}" for folder in folders]
+
+
+def _commands(
+    db: Path, copybooks: list[str] | None = None
+) -> tuple[list[list[str]], list[list[str]]]:
     """The commands whose per-file results the scan stores, run as a user
     would run them from the checkout (so config and paths are the same):
     those started at once, and those started when the last of the first
@@ -491,7 +524,7 @@ def _commands(db: Path) -> tuple[list[list[str]], list[list[str]]]:
     program's call-graph part as it goes, so ``copybook-impact`` after it
     parses only the programs whose part it could not keep."""
     cobol = [sys.executable, "-P", "-m", "lucille", "cobol", "analyze"]
-    cache = ["--cache-dir", str(db.resolve())]
+    cache = ["--cache-dir", str(db.resolve()), *(copybooks or [])]
     return (
         [
             [*cobol, "reach", "--all-paths", FILL_FIELD, ".", *cache],
@@ -576,12 +609,33 @@ class _Fill:
             self.error = f"{' '.join(command[4:7])}: exited {rc}{suffix}"
 
 
+def _has_cobol_programs(db: Path) -> bool:
+    """Whether the scan at *db* found a COBOL program (True when it cannot
+    tell: the commands then say what is wrong)."""
+    try:
+        con = sqlite3.connect(db, timeout=30.0)
+        try:
+            row = con.execute(
+                "SELECT 1 FROM files WHERE language = 'cobol' AND kind = 'program'"
+                " LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        log.debug("programs of %s not read", db, exc_info=True)
+        return True
+    return row is not None
+
+
 def fill(root: Path, db: Path) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
     their cache, then write the plain tables. Returns the rows per table and
     ``error``, why a command could not run (None when all did)."""
-    first, then = _commands(db)
+    if not _has_cobol_programs(db):
+        # Nothing to store: the commands would only report "no COBOL program".
+        return {"data_items": 0, "field_flows": 0, "error": None}
+    first, then = _commands(db, _copybook_args(db, root))
     run = _Fill(root)
     running = run.start(first)
     if running:

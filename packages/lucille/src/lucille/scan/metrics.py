@@ -479,10 +479,13 @@ def _step_programs(
     return found, order
 
 
-def _touch_mode(kind: str, facts: dict[str, Any], opens: set[str]) -> str:
+def _touch_mode(
+    kind: str, facts: dict[str, Any], opens: set[str], program: str = ""
+) -> str:
     """``read``, ``write``, ``update`` (both), ``delete`` (an IDCAMS
-    ``DELETE``) or ``define`` (a GDG base definition) for one use of a
-    dataset by a step. What
+    ``DELETE``, or an IEFBR14 DD whose DISP deletes the dataset) or
+    ``define`` (a GDG base definition: a catalog entry, no data) for one
+    use of a dataset by a step. What
     the step's program does with the DD decides when the scan knows it (its
     OPEN modes, *opens*; a utility's output DD, ``written_by``): a DISP of
     SHR or OLD does not say a dataset is only read, and a VSAM file a
@@ -495,11 +498,22 @@ def _touch_mode(kind: str, facts: dict[str, Any], opens: set[str]) -> str:
         if facts.get("gdg"):
             return "define"
         use = str(facts.get("use", ""))
+        if use == "define" and _defines_gdg(str(facts.get("command", ""))):
+            return "define"
         return "write" if use == "define" else use or "read"
+    disposition = jcl_api.parse_disposition(facts.get("disp"))
+    if program.upper() == "IEFBR14" and (disposition.normal or "").upper() == "DELETE":
+        # IEFBR14 opens nothing: the DD is there to delete the dataset.
+        return "delete"
     if kind == CREATES_DATASET or facts.get("written_by"):
         return "write"
-    status = jcl_api.parse_disposition(facts.get("disp")).status
+    status = disposition.status
     return "write" if status == "MOD" else "read"
+
+
+def _defines_gdg(command: str) -> bool:
+    words = command.upper().split()
+    return any(word in ("GDG", "GENERATIONDATAGROUP") for word in words)
 
 
 def _program_opens(con: sqlite3.Connection) -> dict[tuple[str, str, str], set[str]]:
@@ -551,8 +565,10 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
         step = str(facts.get("step", ""))
         seq = order[file_id].setdefault(step, len(order[file_id]) + 1)
         ddname = str(facts.get("ddname", ""))
-        mode = _touch_mode(kind, facts, opens.get((path, step, ddname.upper()), set()))
         program = programs.get((file_id, step), "")
+        mode = _touch_mode(
+            kind, facts, opens.get((path, step, ddname.upper()), set()), program
+        )
         rows.append(
             (dataset, file_id, job, step, seq, ddname, mode, program, line, generation)
         )

@@ -89,6 +89,10 @@ class SkippedStub:
     line: int
     data_name: str
     reason: str
+    #: No later run can record it either (its value is not text, or not
+    #: the value DISPLAY prints): `rewrite_cut_text` turns the comment into
+    #: a `*> NOT RECORDABLE` note so later runs stop asking for it.
+    final: bool = False
 
 
 @dataclass

@@ -14,6 +14,8 @@ from lucille.core.source_io import decode_source
 #: JCL members: jobs and PROCs alike (the content decides which).
 JCL_SUFFIXES = (".jcl", ".jc", ".job", ".proc", ".prc")
 PL1_SUFFIXES = (".pli", ".pl1")
+#: PL/I ``%INCLUDE`` members (a COBOL copybook saved so is told by content).
+PL1_INCLUDE_SUFFIXES = (".inc", ".incl")
 #: Assembler members; a BMS map, PSB or DBD written in one is a definition.
 ASM_SUFFIXES = (".asm", ".hlasm")
 #: Assembler macro and COPY members (a MACLIB): what COPY and macro calls name.
@@ -47,6 +49,8 @@ def _suffix_table() -> dict[str, tuple[str, str]]:
         table[suffix] = ("jcl", "jcl")
     for suffix in PL1_SUFFIXES:
         table[suffix] = ("pl1", "program")
+    for suffix in PL1_INCLUDE_SUFFIXES:
+        table[suffix] = ("pl1", "copybook")
     for suffix in ASM_SUFFIXES:
         table[suffix] = ("asm", "program")
     for suffix in ASM_COPYBOOK_SUFFIXES:
@@ -67,6 +71,8 @@ _COBOL_HEADER = re.compile(
 _PLI_MAIN = re.compile(
     r"^\s*[A-Z@#$][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE | re.MULTILINE
 )
+#: A PL/I comment, or an unclosed one running to the end of the text read.
+_PLI_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
 _ASM_SECTION = re.compile(
     r"^[A-Z@#$][A-Z0-9@#$_]{0,62}\s+(?:CSECT|RSECT|START|DSECT|AMODE|RMODE)\b",
     re.MULTILINE,
@@ -134,6 +140,31 @@ def _sniff_file(path: Path) -> tuple[str, str] | None:
     return sniff(decode(head))
 
 
+def _pl1_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
+    """*language* and *kind* of a PL/I member, told by its content: a
+    program has a ``name: PROC`` statement, an ``%INCLUDE`` member saved as
+    ``.pli`` does not; an include member that is mostly COBOL data entries
+    is a COBOL copybook."""
+    if language != "pl1":
+        return language, kind
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(SNIFF_BYTES)
+    except OSError:
+        return language, kind
+    # PL/I comments may sit anywhere, `PAYROLL: /* entry */ PROC;` too.
+    text = _PLI_COMMENT.sub(" ", decode(head))
+    if kind == "program":
+        if _PLI_MAIN.search(text) or len(head) >= SNIFF_BYTES:
+            # a header past the bytes read is not known missing
+            return language, kind
+        return "pl1", "copybook"
+    lines = _code_lines(text)
+    if lines and _looks_like_copybook(lines) and not _PLI_MAIN.search(text):
+        return "cobol", "copybook"
+    return language, kind
+
+
 def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
     """Every source file under *root* (hidden directories skipped), sorted by
     path: the files with a known suffix and, with *sniff_extensionless*, the
@@ -143,7 +174,7 @@ def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
     for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
         suffix = path.suffix.lower()
         if suffix in table:
-            language, kind = table[suffix]
+            language, kind = _pl1_kind(path, *table[suffix])
         elif suffix or not (found := _sniff_file(path)):
             continue
         else:

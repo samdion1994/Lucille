@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from lucille.mock.runtime.cics_session import (
     RESP_FILENOTFOUND,
     RESP_INVREQ,
+    RESP_LENGERR,
     RESP_NORMAL,
     RESP_PGMIDERR,
     CicsSession,
@@ -81,8 +82,22 @@ AID_BYTES: dict[str, str] = {
 #: journal problem (see `CicsTask._finish`).
 _ACCEPTED = frozenset({"HANDLE", "IGNORE", "PUSH", "POP"})
 _FILE_COMMANDS = frozenset(
-    {"READ", "WRITE", "REWRITE", "DELETE", "STARTBR", "READNEXT", "READPREV", "ENDBR"}
+    {
+        "READ",
+        "WRITE",
+        "REWRITE",
+        "DELETE",
+        "STARTBR",
+        "READNEXT",
+        "READPREV",
+        "ENDBR",
+        "UNLOCK",
+    }
 )
+#: The flags of a file command the session reads.
+_FILE_FLAGS = ("EQUAL", "GTEQ", "GENERIC", "UPDATE")
+#: Commands that end the program that issues them (at its own level).
+_ENDING = frozenset({"RETURN", "XCTL", "ABEND"})
 _QUEUE_COMMANDS = frozenset({"WRITEQ", "READQ", "DELETEQ"})
 #: What FORMATTIME reads; every other operand it writes.
 _FORMATTIME_READ = frozenset({"ABSTIME", "DATESEP", "TIMESEP"})
@@ -124,6 +139,8 @@ class CicsTask(WireTask):
         #: The task started with a COMMAREA the program has not taken yet.
         self._commarea_waiting = False
         self._commarea_waiting_length = 0
+        #: The RETURN / XCTL / ABEND that ended this program, with its line.
+        self._ended_by: str | None = None
 
     # -- the wire ------------------------------------------------------------
 
@@ -203,6 +220,8 @@ class CicsTask(WireTask):
 
     def _execute(self, command: _Command) -> int:
         verb = command.verb
+        if self._ended_by is not None or verb in _ENDING:
+            return self._end(command)
         if verb in _ACCEPTED:
             self._handlers(command)
             return RESP_NORMAL
@@ -212,7 +231,7 @@ class CicsTask(WireTask):
             return self._send(command)
         if verb == "RECEIVE":
             return self._receive(command)
-        if verb in ("RETURN", "XCTL", "ABEND", "SYNCPOINT"):
+        if verb == "SYNCPOINT":
             return self._control(command)
         if verb in ("ASSIGN", "ASKTIME", "FORMATTIME"):
             return self._system(command)
@@ -226,6 +245,26 @@ class CicsTask(WireTask):
             known = self._program_known(command.name("PROGRAM"))
             return RESP_NORMAL if known else RESP_PGMIDERR
         return self._not_emulated(command, f"EXEC CICS {verb}")
+
+    def _end(self, command: _Command) -> int:
+        """RETURN, XCTL or ABEND, or any command after one of them."""
+        verb = command.verb
+        if self._ended_by is not None:
+            # Under CICS nothing runs after the command that ended the
+            # program; a splice that could not stop it must not let a later
+            # command (a second RETURN with a COMMAREA) change the task.
+            self.journal.problem(
+                f"{self.program} line {command.line}: {verb} ran after "
+                f"{self._ended_by}, which ends the program under CICS; it "
+                f"was ignored"
+            )
+            return RESP_NORMAL
+        resp = self._control(command)
+        # An ABEND a HANDLE ABEND label takes goes on in the program.
+        handled = verb == "ABEND" and self._abend_handler
+        if resp == RESP_NORMAL and not handled:
+            self._ended_by = f"the {verb} at line {command.line}"
+        return resp
 
     def _send(self, command: _Command) -> int:
         if not command.has("MAP"):
@@ -452,8 +491,12 @@ class CicsTask(WireTask):
             "RIDFLD": command.bytes_of("RIDFLD", "KEYLENGTH").decode("latin-1"),
             "FROM": command.bytes_of("FROM", "LENGTH").decode("latin-1"),
         }
-        if command.has("EQUAL"):
-            args["EQUAL"] = "1"
+        for flag in _FILE_FLAGS:
+            if command.has(flag):
+                args[flag] = "1"
+        keylength = command.number("KEYLENGTH")
+        if keylength is not None:
+            args["KEYLENGTH"] = str(keylength)
         resp, out = session.execute_command(command.verb, args)
         if session.vsam_store is None or "ERROR" in out or resp == RESP_FILENOTFOUND:
             self.journal.problem(
@@ -463,12 +506,21 @@ class CicsTask(WireTask):
             )
         record = out.get("INTO")
         if record is not None:
-            self._write("INTO", record, pad=False)
+            room = command.number("LENGTH") if command.has("INTO") else None
+            # A record longer than LENGTH says the area is: CICS fills the
+            # area, sets LENGTH to the record's length and answers LENGERR
+            # (a browse still moves RIDFLD to the record read).
+            # Every record returned is cut to LENGTH, DUPKEY's too; only a
+            # NORMAL answer turns into LENGERR.
+            cut = room is not None and 0 <= room < len(record)
+            self._write("INTO", record[:room] if cut else record, pad=False)
             self._numbers["LENGTH"] = len(record)
             if command.verb in ("READNEXT", "READPREV") and session.vsam_store:
                 key = session.record_key(name, record.encode("latin-1"))
                 if key is not None:
                     self._out["RIDFLD"] = (key, False)
+            if cut and resp == RESP_NORMAL:
+                return RESP_LENGERR
         return resp
 
     def _queue(self, command: _Command) -> int:

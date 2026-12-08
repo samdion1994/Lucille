@@ -46,7 +46,7 @@ def free_format_flags(lines: list[str], indicator_position: int = 6) -> list[boo
     they are *written* in (the one in force before them).  In fixed format a
     directive is looked for from the indicator column (*indicator_position*,
     0-based: 6 for raw records, 0 once columns 1-6 are stripped) to column
-    72; on a free-format line, anywhere.
+    72, or from column 1; on a free-format line, anywhere.
     """
     flags: list[bool] = []
     free = False
@@ -57,6 +57,11 @@ def free_format_flags(lines: list[str], indicator_position: int = 6) -> list[boo
             continue
         text = line if free else line.expandtabs(8)[indicator_position:fixed_end]
         directive = source_format_directive(text)
+        if directive is None and not free:
+            # A directive written from column 1 (``>>SOURCE FORMAT FREE`` as
+            # the first record of a free-format program): no sequence number
+            # spells ``>>SOURCE``, and the compilers accept it there.
+            directive = source_format_directive(line)
         if directive is not None:
             free = directive == "FREE"
     return flags

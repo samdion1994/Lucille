@@ -1016,6 +1016,20 @@ bytes each *record* carries.
   `data_length` a direct caller passes anyway, and `minimum_record_length()`
   only prefers the FD floor when a length was actually drawn.
 
+
+### Masking card numbers and the PII names
+
+`classify_field` also finds `CVV` / `CVC` codes (`CD` is read as `CODE`),
+`EFT-ACCOUNT-ID` / `EFT-ACCT-...`, `GOVT-ISSUED-ID` / `GOVERNMENT-ID` and
+`EMBOSSED-NAME`. A `PAYMENT_CARD` field of 12 or more positions is masked
+to an HMAC pseudonym of its value (digits for a numeric field, its trailing
+P positions kept zero; for text, up to 16 digits, after `*` for the
+rest of a wider field), so two cards stay two keys (eight digits, as
+first written, collide by the ten thousand cards). The key is
+`LUCILLE_MASK_KEY` from the environment, else random for each run. The
+generated Python template's `_encode_text` raises `ValueError` for text
+longer than its field instead of cutting it.
+
 ## Tests
 
 * `tests/cobol/unit/test_copybook_data_generator.py` — flattening, categories,

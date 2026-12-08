@@ -203,6 +203,10 @@ class UnusedVariableItem:
     #: The item's storage is then read or written through that group; only
     #: its own name goes unused, so lint grades it info rather than warning.
     used_group: str | None = None
+    #: A LINKAGE item the PROCEDURE DIVISION (or an ENTRY) receives in its
+    #: ``USING`` list: named there, and holding its place in the caller's
+    #: argument list, so removing it would shift every later parameter.
+    in_using: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -216,6 +220,8 @@ class UnusedVariableItem:
             result["qualified_name"] = self.qualified_name
         if self.used_group:
             result["used_group"] = self.used_group
+        if self.in_using:
+            result["in_using"] = True
         return result
 
 
@@ -731,6 +737,38 @@ def _all_contained_units(ast: CobolProgram) -> list[CobolProgram]:
     return units
 
 
+def _using_names(unit: Any) -> list[str]:
+    """The operands of *unit*'s ``PROCEDURE DIVISION USING`` and of its
+    ``ENTRY ... USING`` statements (a contained program's are its own)."""
+    names: list[str] = []
+    division = unit.get_division("PROCEDURE")
+    if division is not None:
+        names += [str(p) for p in division.get_metadata("using_parameters") or []]
+    # find_all_by_type also walks the contained programs: leave theirs out
+    inner = {
+        id(stmt)
+        for contained in getattr(unit, "contained_programs", None) or []
+        for stmt in contained.find_all_by_type("EntryStatement")
+    }
+    for stmt in unit.find_all_by_type("EntryStatement"):
+        if id(stmt) not in inner:
+            names += [str(p) for p in getattr(stmt, "using_parameters", None) or []]
+    return names
+
+
+def _mark_using_parameters(ast: Any, items: list[UnusedVariableItem]) -> None:
+    """Set :attr:`UnusedVariableItem.in_using` on the LINKAGE items of
+    *items* that a ``PROCEDURE DIVISION USING`` / ``ENTRY USING`` names."""
+    if not any(item.section == "LINKAGE" for item in items):
+        return
+    # the analysed unit's own USING lists: another program of the file
+    # receiving an item of the same name says nothing about this one
+    using = {name.upper() for name in _using_names(ast)}
+    for item in items:
+        if item.section == "LINKAGE" and item.name.upper() in using:
+            item.in_using = True
+
+
 class UnusedVariableAnalyzer:
     """Analyzer for detecting unused (never-referenced) DATA DIVISION items.
 
@@ -827,6 +865,7 @@ class UnusedVariableAnalyzer:
             include_copybook_variables=include_copybook_variables,
             copybook_item_names=copybook_item_names,
         )
+        _mark_using_parameters(ast, report.unused_items)
         provenance = (
             [
                 "copybook variables could not be told apart (no copybook "

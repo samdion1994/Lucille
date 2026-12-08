@@ -937,6 +937,20 @@ error leaves. `docker_toolchain.run_binary(..., broker_handler=)` runs
 `docker exec -i` through the same function, so `USE REAL SQL` answers under
 Docker as well (not exercised without Docker).
 
+
+## USE REAL SQL: VARCHAR and empty INSERT (2026-12-07)
+
+A host variable that is a group of two level-49 items (a binary length, then
+the text) is a VARCHAR (`DataLayout.varchars`): the broker sends the text up
+to its length and receives the length into the first item and the text into
+the second (`__VARCHAR` names them; the handler adds `NAME#L`). An
+`INSERT ... SELECT` inserting no rows sets SQLCODE +100, as DB2 does.
+`--record-expectations` replaces a stub it can never record (an address,
+a P-scaled number, bytes that are not UTF-8 text, as packed or binary data
+print) with `*> NOT RECORDABLE NAME -- reason` and no longer asks for
+another recording run for it; a value with control bytes (LOW-VALUES in a
+field not yet filled) leaves the stub to be recorded by a later run.
+
 # Compiled-binary cache (2026-12-03)
 
 `runtime/binary_cache.py` caches host-native compiled binaries under
@@ -1220,6 +1234,35 @@ what the screen holds only when the same mapset and map are on it
 there, whichever key (`NAME` or `NAMEO`) it uses (`_owner` gives `NAMEO` to
 NAME when the map has a field NAME). A map found without its mapset is on the
 screen under the mapset it was found in, and CLEAR forgets the screen.
+
+
+### CICS file and screen rules (2026-12-07 bug hunt)
+
+- `READ` / `STARTBR` take `GTEQ` and `GENERIC KEYLENGTH(n)`
+  (`VsamStore.read_key(gteq=, generic=)`, `start(generic=)`: a prefix
+  compare of the first *n* key bytes; `KEYLENGTH(0)` with `GTEQ` finds the
+  first record).
+- `READ UPDATE` holds the record for that CICS file (`CicsSession._held`):
+  `REWRITE` without a hold, or one changing the key, is `INVREQ`; `DELETE`
+  with no `RIDFLD` deletes the held record (`INVREQ` with none); `UNLOCK`,
+  `SYNCPOINT` and a backout release it. A keyless `DELETE` after a plain
+  `READ` moved the current record (or a plain `READ` found nothing) still
+  deletes the held one. A hold is the key and `VsamStore.generation` (how
+  often that key was deleted): once any CICS file over the store deletes the
+  record, `REWRITE` is `INVREQ` and a keyless `DELETE` `NOTFND`, even after a
+  new record reuses the key.
+- `READPREV` right after `READNEXT` (or the other way) first turns the browse
+  (`VsamStore.turn`), so the record just read is read again, as CICS does.
+- `READ INTO` with a `LENGTH` shorter than the record is `LENGERR`: the area
+  gets what fits and `LENGTH` the record's length (a `READNEXT` / `READPREV`
+  still moves `RIDFLD`); a record returned with `DUPKEY` is cut the same way
+  and keeps `DUPKEY`.
+- `RECEIVE MAP` with no field sent (ENTER on an untouched screen) is
+  `MAPFAIL` (`_sends_data`).
+- `RETURN`, `XCTL` and an `ABEND` no `HANDLE ABEND` takes end the task
+  (`CicsTask._end`): a later command is ignored with a journal problem, so a
+  second `RETURN` cannot change the COMMAREA (a `RETURN TRANSID` with none
+  gives the next task `EIBCALEN` 0).
 
 ## IMS session tasks (`runtime/wire_task.py`, `ims_wire.py`, `ims_session.py`, `dli_store.py`, 2026-12-07)
 

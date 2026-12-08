@@ -8,6 +8,7 @@ from lucille.jcl import api as jcl_api
 from lucille.scan.model import (
     BUILTIN_PROC,
     EXTERNAL,
+    NESTED_PROGRAM,
     READS_TABLE,
     RESOLVED,
     SPECULATIVE,
@@ -18,7 +19,7 @@ from lucille.scan.model import (
     Connection,
     ScannedFile,
 )
-from lucille.scan.nearest import nearest_files
+from lucille.scan.nearest import SAME_FILE, nearest_files
 from lucille.scan.systems import (
     PRECOMPILER_COPYBOOKS,
     REXX_SYSTEM_ROUTINES,
@@ -251,7 +252,17 @@ def resolve(files: list[ScannedFile]) -> None:
     """Resolve every connection of *files* against *files*."""
     index = build_index(files)
     for scanned in files:
+        nested = set(scanned.defines.get(NESTED_PROGRAM, ()))
         for conn in scanned.connections:
+            if nested and conn.target_kind == "program" and conn.target_name in nested:
+                # A program nested in this file: only its own unit calls it.
+                others, _ = _candidates(conn, index, scanned.language)
+                others = [p for p in others if p != scanned.path]
+                conn.resolution, conn.target_path = RESOLVED, scanned.path
+                if others:
+                    conn.detail["candidates"] = [scanned.path, *others]
+                    conn.detail["candidate_choice"] = SAME_FILE
+                continue
             resolve_connection(conn, index, scanned.path, scanned.language)
         if any(c.detail.get(SPECULATIVE) for c in scanned.connections):
             scanned.connections = [

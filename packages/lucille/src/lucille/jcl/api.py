@@ -222,6 +222,7 @@ from .sql_detector import (
 from .system_symbols import (
     SystemSymbolProvider,
 )
+from .utility_outputs import utility_output_dds
 from .utils import split_source_lines
 from .validators import (
     validate_dataset_name,
@@ -391,6 +392,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "idcams_command_uses",
     "idcams_gdg_definitions",
     "idcams_relations",
+    "utility_output_dds",
     "iehprogm_gdg_indexes",
     "step_launched_programs",
     "TSO_LAUNCHERS",

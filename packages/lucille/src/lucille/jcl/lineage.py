@@ -49,6 +49,7 @@ from typing import Any
 from .dataset_lifecycle import (
     _UNNAMED_STEP,
     DatasetEvent,
+    _is_dummy,
     _on_one_path,
     _Path,
     analyze_dataset_lifecycle,
@@ -57,6 +58,7 @@ from .disposition import disposition_role as _role
 from .errors import JCLParseError
 from .explosion import _job_proc_loader
 from .gdg import gdg_reference
+from .include_loader import JCLLIBMemberLoader
 from .model import DDStatement, Job, Procedure, _dataset_dds, iter_execution_steps
 from .parser import parse_jcl
 from .proc_loader import (
@@ -64,7 +66,7 @@ from .proc_loader import (
     InlineProcedureLoader,
     ProcedureLoader,
 )
-from .utils import ProcBasePath, glob_files
+from .utils import ProcBasePath, glob_files, proc_base_paths
 
 #: Normal dispositions that leave a dataset behind when the job ends.
 _KEEPING_DISPOSITIONS = frozenset({"KEEP", "CATLG", "CATALOG"})
@@ -77,6 +79,17 @@ def dataset_key(dsn: str) -> str:
     clean = dsn.strip().upper()
     ref = gdg_reference(clean)
     return ref.base if ref else clean
+
+
+def _new_generation(dsn: str) -> bool:
+    """True when *dsn* names a relative GDG generation above 0 (``G.H(+1)``).
+
+    Relative generation numbers are fixed when the job starts, so ``(+1)``
+    is a generation this job creates: a job reading it reads its own write,
+    never another job's.
+    """
+    ref = gdg_reference(dsn)
+    return ref is not None and ref.generation.startswith("+")
 
 
 def library_of(key: str) -> str:
@@ -314,6 +327,7 @@ class _StepOrders:
 
 def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> None:
     orders = _StepOrders.of_job(job)
+    outputs = _utility_outputs(job)
     for dsn, events in analyze_dataset_lifecycle(job).items():
         if dsn.startswith("&&"):
             continue
@@ -327,6 +341,17 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
             )
             if role not in ("write", "read"):
                 continue
+            step_order = (
+                evt.step_index
+                if evt.step_index >= 0
+                else orders.get(evt.step_name, evt.line_number)
+            )
+            deletes = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
+            if role == "read" and not deletes:
+                # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
+                # an existing dataset: a write, whatever DISP says.
+                if (step_order, (evt.dd_name or "").upper()) in outputs:
+                    role = "write"
             lineage = datasets.setdefault(key, DatasetLineage(key))
             use = DatasetUse(
                 job=job_id,
@@ -335,14 +360,28 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 dataset=dsn,
                 disp=evt.disp_status,
                 line_number=evt.line_number,
-                deletes=evt.disp_normal == "DELETE" and evt.disp_status != "NEW",
-                step_order=orders.get(evt.step_name, evt.line_number),
+                deletes=deletes,
+                step_order=step_order,
             )
             if role == "write":
                 lineage.writers.append(use)
             else:
                 lineage.readers.append(use)
     _record_idcams_uses(job_id, job, datasets)
+
+
+def _utility_outputs(job: Job) -> set[tuple[int, str]]:
+    """``(step position, DD name)`` of each DD a sort or copy utility writes
+    whatever its DISP (IDCAMS ``REPRO OUTFILE`` is read from its commands
+    by :func:`_record_idcams_uses`)."""
+    from .utility_outputs import utility_output_dds
+
+    found: set[tuple[int, str]] = set()
+    for index, step in enumerate(iter_execution_steps(job.steps)):
+        if (step.program or "").upper() == "IDCAMS":
+            continue
+        found.update((index, name) for name in utility_output_dds(step))
+    return found
 
 
 def _record_idcams_uses(
@@ -445,14 +484,6 @@ def scratch_dds(job: Job) -> list[DDStatement]:
             ):
                 found.append(dd)
     return found
-
-
-def _is_dummy(dd: DDStatement) -> bool:
-    """A ``DD DUMMY``: it allocates no dataset, whatever its ``DSN``."""
-    return any(
-        key.startswith("_pos_") and str(value).upper() == "DUMMY"
-        for key, value in dd.parameters.items()
-    )
 
 
 def _dominates(prefix: _Path, path: _Path) -> bool:
@@ -570,7 +601,11 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
         for written, read in ((w, r) for w in keys for r in keys if _feeds(w, r)):
             # Label the edge with the more specific name (the member).
             label = read if written == library else written
-            consumers = datasets[read].reader_jobs
+            # A read of a new generation (``G(+1)``) is the job's own
+            # write read back, not a read of what another job made.
+            consumers = _unique(
+                u.job for u in datasets[read].readers if not _new_generation(u.dataset)
+            )
             if read == library != written:
                 # A job that writes members of the library and reads the
                 # whole of it (a compile job's BIND of its DBRMLIB) is taken
@@ -705,6 +740,9 @@ class JobStream:
     procedures: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
     warnings: dict[str, str] = field(default_factory=dict)
+    #: Ids of the INCLUDE members found (JOB-less files a job includes);
+    #: last, so positional constructor calls keep their meaning.
+    includes: list[str] = field(default_factory=list)
 
     def lineage(self) -> LineageReport:
         """:func:`build_lineage` over :attr:`jobs`."""
@@ -715,6 +753,7 @@ class JobStream:
             "root": str(self.root),
             "job_names": {k: job.name for k, job in self.jobs.items()},
             "procedures": list(self.procedures),
+            "includes": list(self.includes),
             "errors": dict(self.errors),
             "warnings": dict(self.warnings),
         }
@@ -739,7 +778,9 @@ def _explode(job: Job, job_id: str, stream: JobStream, members: ProcedureLoader)
     try:
         return job.explode(audit=False, loader=loader)
     except JCLParseError as exc:
-        stream.warnings[job_id] = f"not exploded: {exc}"
+        note = f"not exploded: {exc}"
+        earlier = stream.warnings.get(job_id)
+        stream.warnings[job_id] = f"{earlier}; {note}" if earlier else note
         return job
 
 
@@ -794,6 +835,21 @@ def _bare_procedure_member(path: Path) -> Procedure | None:
         return None
 
 
+def _move_included_members(stream: JobStream, loaded: set[Path]) -> None:
+    """A file that fails to parse as a job because it is the INCLUDE member
+    a job read (*loaded*: the resolved files the INCLUDE loader returned) is
+    listed in :attr:`JobStream.includes`. Another file with the member's
+    name that no INCLUDE read keeps its error."""
+    for job_id in list(stream.errors):
+        try:
+            resolved = (stream.root / job_id).resolve()
+        except OSError:
+            continue
+        if resolved in loaded:
+            del stream.errors[job_id]
+            stream.includes.append(job_id)
+
+
 def load_job_stream(
     directory: str | Path,
     pattern: str | Sequence[str] = "*",
@@ -824,6 +880,13 @@ def load_job_stream(
     stream = JobStream(root)
     parsed: dict[str, Job] = {}
     members: dict[str, Procedure] = {}
+    labels: dict[str, Procedure] = {}
+    # INCLUDE members are found in the directory too, as PROC members are.
+    # The checkout is searched only because it is analysed: a member found
+    # through it must stay inside it (a library link there cannot leave it).
+    includes = JCLLIBMemberLoader(
+        base_path=[*proc_base_paths(proc_base_path), root], contained=[root]
+    )
     for path in glob_files(root, pattern, exclude=exclude, extensions=extensions):
         job_id = path.relative_to(root).as_posix()
         try:
@@ -831,6 +894,7 @@ def load_job_stream(
                 path,
                 proc_base_path=proc_base_path,
                 enable_external_procs=proc_base_path is not None,
+                include_loader=includes,
             )
         # OSError too: one unreadable or vanished file is a per-file error,
         # not the end of the directory (#81).
@@ -845,12 +909,21 @@ def load_job_stream(
         if job.is_procedure_member:
             stream.procedures.append(job_id)
             for name, proc in _member_procedures(path, job).items():
-                members.setdefault(name, proc)
+                # A member name wins over another member's PROC label.
+                if name == path.stem.upper():
+                    members.setdefault(name, proc)
+                else:
+                    labels.setdefault(name, proc)
             continue
         parsed[job_id] = job
-    member_loader = _MemberLoader(members)
+        missing = [w for w in job.warnings if "INCLUDE member" in w]
+        if missing:
+            stream.warnings[job_id] = "; ".join(_first_line(w) for w in missing)
+    member_loader = _MemberLoader({**labels, **members})
     for job_id, job in parsed.items():
         stream.jobs[job_id] = (
             _explode(job, job_id, stream, member_loader) if explode else job
         )
+    # after explosion: a cataloged PROC's INCLUDE is read only then
+    _move_included_members(stream, includes.loaded)
     return stream

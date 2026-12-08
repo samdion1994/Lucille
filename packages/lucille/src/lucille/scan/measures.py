@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.lines import split_source_lines
 
 logger = logging.getLogger(__name__)
 
@@ -88,17 +89,58 @@ def text_measures(text: str, size: int, language: str) -> dict[str, int]:
 
 
 _ENTRY = re.compile(r"\s*(\d{1,2})\s+([A-Za-z0-9:][A-Za-z0-9:-]*)")
-_NOT_NAMES = frozenset({"FILLER", "PIC", "PICTURE", "REDEFINES", "OCCURS", "USAGE"})
+_NOT_NAMES = frozenset(
+    {
+        "FILLER",
+        "PIC",
+        "PICTURE",
+        "REDEFINES",
+        "OCCURS",
+        "USAGE",
+        "THROUGH",
+        "THRU",
+        "VALUE",
+        "VALUES",
+    }
+)
+
+
+def _before_inline_comment(code: str) -> str:
+    """*code* up to a ``*>`` inline comment that is not inside a literal."""
+    quote = ""
+    for at, char in enumerate(code):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif code.startswith("*>", at):
+            return code[:at]
+    return code
 
 
 def copybook_fields(text: str) -> list[list[Any]]:
     """The data items a copybook's text declares: ``[name, level, line]``."""
     fields: list[list[Any]] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    # An entry starts only after the one before it ended with its period:
+    # ``88 MONTH VALUE 1`` continued by ``1 THROUGH 12.`` names no item.
+    ended = True
+    free = False  # after >>SOURCE FORMAT FREE: no columns
+    # physical records (split_source_lines), as the scan's line numbers are
+    for number, line in enumerate(split_source_lines(text), 1):
         if _is_comment(line, "cobol"):
             continue
-        fixed = len(line) > 7 and not line[:6].strip(" 0123456789")
-        found = _ENTRY.match(line[6:72] if fixed else line)
+        fixed = not free and len(line) > 7 and not line[:6].strip(" 0123456789")
+        code = line[6:72] if fixed else line
+        directive = code.lstrip().upper()
+        if directive.startswith(">>"):
+            # a compiler directive ends no entry; it may change the format
+            if "FORMAT" in directive:
+                free = "FREE" in directive.split("FORMAT", 1)[1]
+            continue
+        found = _ENTRY.match(code) if ended else None
+        code_part = _before_inline_comment(code)
+        if code_part.strip():
+            ended = code_part.rstrip().endswith(".")
         if not found:
             continue
         level, name = int(found.group(1)), found.group(2).upper().rstrip(".")
@@ -116,6 +158,7 @@ def _copy_fields(
     source_map = getattr(result, "expansion_source_map", None) or {}
     named: dict[str, set[str]] = defaultdict(set)
     grouped: dict[str, set[str]] = defaultdict(set)
+    declared: dict[str, dict[int, str]] = {}
     for item in cobol_api.collect_declared_items(result.ast):
         line = int(getattr(getattr(item, "location", None), "line", 0) or 0)
         origin = source_map.get(line)
@@ -124,11 +167,28 @@ def _copy_fields(
         file = str(origin[0]).replace("\\", "/")
         if file and file != rel and not file.endswith("/" + rel):
             found = grouped if line in unused else named
-            found[Path(file).stem.upper()].add(str(item.name).upper())
+            # The name as the copybook spells it: COPY ... REPLACING turns
+            # ``:TAG:-ID`` into ``WS-ID``, and ``copybook_fields`` lists the
+            # copybook's own text.
+            raw = _copybook_names(str(origin[0]), declared).get(int(origin[1]))
+            found[Path(file).stem.upper()].add(raw or str(item.name).upper())
     return (
         {member: sorted(names) for member, names in sorted(named.items())},
         {member: sorted(names) for member, names in sorted(grouped.items())},
     )
+
+
+def _copybook_names(path: str, cache: dict[str, dict[int, str]]) -> dict[int, str]:
+    """Line -> the item name the copybook at *path* declares there (as
+    :func:`copybook_fields` reads it); ``{}`` when it cannot be read."""
+    if path not in cache:
+        try:
+            text = str(cobol_api.read_program_source(path))
+        except Exception:  # EncodingError, the read failing included
+            logger.debug("cannot read copybook %s", path, exc_info=True)
+            text = ""
+        cache[path] = {line: name for name, _level, line in copybook_fields(text)}
+    return cache[path]
 
 
 def _own(item: dict[str, Any], rel: str) -> bool:
@@ -172,9 +232,14 @@ def _dead_and_unused(result: Any, rel: str) -> dict[str, Any]:
     unused = cobol_api.stamp_report_origins(
         cobol_api.UnusedVariableAnalyzer().analyze(result.ast).to_dict(), source_map
     )
-    items = [i for i in unused.get("unused_variables", []) if not i.get("used_group")]
+    items = [
+        i
+        for i in unused.get("unused_variables", [])
+        if not i.get("used_group") and not i.get("in_using")
+    ]
     own = [i for i in items if _own(i, rel)]
-    dead_items = dead.get("dead_code", [])
+    # A THRU range's end is named by its PERFORM: not deletable code.
+    dead_items = [i for i in dead.get("dead_code", []) if not i.get("thru_end")]
     by_line = {
         int((i.get("location") or {}).get("line") or 0): bool(i.get("used_group"))
         for i in unused.get("unused_variables", [])

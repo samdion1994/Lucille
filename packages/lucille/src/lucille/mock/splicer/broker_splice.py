@@ -25,6 +25,11 @@ NUMERIC_MARK = "#N"
 #: starts with an underscore).
 CASE_FIELD = "__CASE"
 
+#: The request field listing the VARCHAR host variables a response sends
+#: back: the handler adds each one's length under `VARCHAR_LENGTH_MARK`.
+VARCHAR_FIELD = "__VARCHAR"
+VARCHAR_LENGTH_MARK = "#L"
+
 #: Characters of a literal per generated line.
 _LITERAL_CHUNK = 60
 
@@ -60,6 +65,21 @@ def _cobol_ref(name: str) -> str:
     """A host variable as COBOL names it: `:GROUP.FIELD` is FIELD OF GROUP."""
     parts = name.upper().split(".")
     return " OF ".join(reversed(parts))
+
+
+def _varchar(name: str, varchars: dict[str, tuple[str, str]]) -> tuple[str, str] | None:
+    """The (length, text) items of host variable *name* (``:V`` or
+    ``:GROUP.V``) when it is a VARCHAR. *varchars* is keyed by each one's
+    path from its 01 (``REC.V``): a qualifier must be one of the groups it
+    sits in, so ``:B.V`` is not the VARCHAR ``A.V``; a name two VARCHARs
+    share with nothing to tell them apart is none."""
+    *quals, last = name.upper().split(".")
+    found = [
+        parts
+        for path, parts in varchars.items()
+        if path.split(".")[-1] == last and all(q in path.split(".")[:-1] for q in quals)
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 def _is_numeric(name: str, numeric: Collection[str]) -> bool:
@@ -104,10 +124,59 @@ def _send_field_lines(field_name: str, numeric: bool) -> list[str]:
     ]
 
 
-def _receive_field_lines(wire_name: str, target: str, numeric: bool) -> list[str]:
+def _send_varchar_lines(field_name: str, parts: tuple[str, str]) -> list[str]:
+    """Add one `|NAME=text` for a VARCHAR host variable: the first LEN
+    characters of its text (none for a length of 0 or less), never its
+    binary length bytes."""
+    ref = _cobol_ref(field_name)
+    length, text = (f"{part} OF {ref}" for part in parts)
+    return [
+        "           STRING",
+        f'               "|{field_name.upper()}=" DELIMITED BY SIZE',
+        "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+        "           END-STRING",
+        f"           IF {length} > 0",
+        "               STRING",
+        f"                   FUNCTION SUBSTITUTE({text}(1:FUNCTION MIN(",
+        f"                       {length} FUNCTION LENGTH({text})))",
+        f"                       {_ENCODE_OPERANDS})",
+        "                       DELIMITED BY SIZE",
+        "                   INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+        "               END-STRING",
+        "           END-IF",
+    ]
+
+
+def _receive_varchar_lines(field_name: str, parts: tuple[str, str]) -> list[str]:
+    """A VARCHAR host variable gets the column's text in its text item and
+    the text's length, which the handler sends, in its length item; a
+    length past what the text item holds is cut to it, as the text was."""
+    ref = _cobol_ref(field_name)
+    length, text = (f"{part} OF {ref}" for part in parts)
+    wire = field_name.upper()
+    return [
+        *_receive_field_lines(wire, text, False),
+        *_receive_field_lines(
+            f"{wire}{VARCHAR_LENGTH_MARK}",
+            length,
+            True,
+            # only a length the handler sent: no row or a null leaves it
+            then=[
+                f"               IF {length} > FUNCTION LENGTH({text})",
+                f"                   MOVE FUNCTION LENGTH({text}) TO {length}",
+                "               END-IF",
+            ],
+        ),
+    ]
+
+
+def _receive_field_lines(
+    wire_name: str, target: str, numeric: bool, then: Sequence[str] = ()
+) -> list[str]:
     """Assign the response's `|NAME=value` segment to *target*, by name:
     the order the handler sent its fields in does not matter, and a field
-    it did not send (a null's host variable) leaves *target* as it was."""
+    it did not send (a null's host variable) leaves *target* as it was.
+    *then* runs after the assignment, only when the field was sent."""
     assign = (
         [f"               MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO {target}"]
         if numeric
@@ -130,6 +199,7 @@ def _receive_field_lines(wire_name: str, target: str, numeric: bool) -> list[str
         "                   INTO UT-BROKER-PART",
         "               END-UNSTRING",
         *assign,
+        *then,
         "           END-IF",
     ]
 
@@ -145,6 +215,7 @@ def broker_dispatch_lines(
     named_outputs: Sequence[tuple[str, str, bool]] = (),
     case_id: str | None = None,
     no_answer_status: str | None = None,
+    varchars: dict[str, tuple[str, str]] | None = None,
 ) -> list[str]:
     """Emit COBOL lines that send one broker request and unpack the response.
 
@@ -156,11 +227,17 @@ def broker_dispatch_lines(
     COBOL target, numeric)`` assignments for response fields that are not
     host variables (``SQLSTATE``, ``SQLERRD3``). *case_id* tells the handler
     which test case is asking. *no_answer_status* is the status to report
-    when no broker answered.
+    when no broker answered. *varchars* maps a VARCHAR host variable's
+    name (upper case) to its (length, text) items: its text travels, not
+    its bytes.
     """
+    varchars = varchars or {}
     head = f"|{encode_value(category.upper())}|{encode_value(key)}"
     if case_id is not None:
         head += f"|{CASE_FIELD}={encode_value(case_id)}"
+    back = [name.upper() for name in out_fields if _varchar(name, varchars)]
+    if back:
+        head += f"|{VARCHAR_FIELD}={encode_value(','.join(back))}"
     lines = [
         "           ADD 1 TO UT-BROKER-SEQ",
         "           MOVE SPACES TO UT-BROKER-REQ",
@@ -172,8 +249,23 @@ def broker_dispatch_lines(
         "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
         "           END-STRING",
     ]
+    sent_varchar = False
     for field_name in in_fields:
+        parts = _varchar(field_name, varchars)
+        if parts is not None:
+            lines.extend(_send_varchar_lines(field_name, parts))
+            sent_varchar = True
+            continue
         lines.extend(_send_field_lines(field_name, _is_numeric(field_name, numeric)))
+    if sent_varchar:
+        # A closing "|" (an empty segment, which the handler skips) keeps a
+        # VARCHAR's trailing blanks from the request's TRIM TRAILING.
+        lines += [
+            "           STRING",
+            '               "|" DELIMITED BY SIZE',
+            "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+            "           END-STRING",
+        ]
     lines += [
         "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
         "           MOVE SPACES TO UT-BROKER-RES",
@@ -200,6 +292,10 @@ def broker_dispatch_lines(
     for wire_name, target, is_number in named_outputs:
         lines.extend(_receive_field_lines(wire_name, target, is_number))
     for field_name in out_fields:
+        parts = _varchar(field_name, varchars)
+        if parts is not None:
+            lines.extend(_receive_varchar_lines(field_name, parts))
+            continue
         lines.extend(
             _receive_field_lines(
                 field_name, _cobol_ref(field_name), _is_numeric(field_name, numeric)

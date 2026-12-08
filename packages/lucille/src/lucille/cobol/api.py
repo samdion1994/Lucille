@@ -30,7 +30,7 @@ if TYPE_CHECKING:
         sequence_area,
         without_identification_area,
     )
-    from ._suffixes import COPYBOOK_SUFFIXES, SOURCE_SUFFIXES
+    from ._suffixes import COPYBOOK_SUFFIXES, SOURCE_SUFFIXES, copy_member_key
 
     # Site abend routines, the config sections and the copybook data
     # generator, for lucille.workspace's agent tools and their tests (R11).
@@ -305,6 +305,7 @@ _LAZY: dict[str, str] = {
     "strip_compiler_directives": ".preprocess",
     "CopyStatementLexer": ".preprocess.copy_statement_parser",
     "extract_copy_statements": ".preprocess.copy_statement_parser",
+    "copy_member_key": "._suffixes",
     "detect_fixed_format": ".preprocess.source_format",
     "code_area": "._source_text.columns",
     "has_plain_sequence_area": "._source_text.columns",
@@ -446,6 +447,7 @@ __all__ = [
     "detect_fixed_format",
     "CopybookNotFoundError",
     "extract_copy_statements",
+    "copy_member_key",
     "CopyStatementLexer",
     "SYSTEM_COPYBOOK_DIR",
     "with_system_copybooks",

@@ -148,6 +148,18 @@ Line counts as of 2026-10-29 (`wc -l`).
 | Change `parse_jcl()` signature | `parser.py:parse_jcl()`, update `__init__.py` |
 | Version bump | `pyproject.toml`, `src/lucille/jcl/__init__.py:__version__` |
 
+
+# Bug hunt regression tests
+
+`tests/jcl/unit/test_bug_hunt_1207.py` holds one test per JCL finding of the
+2026-12-07 bug hunt (lineage, lint, dataset lifecycle, IDCAMS, paths), and
+for the CodeRabbit review of that PR (IDCAMS command order, EXPORT of a name
+holding TEMP, JOINKEYS on a SORTOFnn DD, the JobStream constructor), and its
+second round (REPRO through a DUMMY or a volume-naming DD, two unnamed calls
+of one PROC, a malformed file sharing an INCLUDE member's name) and its
+third (an INCLUDE read during PROC explosion, a library link out of the
+checkout).
+
 # Citations
 
 [1] [development/workflow.md](workflow.md) — full workflow doc

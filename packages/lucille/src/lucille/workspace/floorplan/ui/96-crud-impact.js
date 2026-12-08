@@ -318,7 +318,8 @@
 .zl-impact-item:hover { background: var(--frappe-surface0, #414559); }
 .zl-impact-item span:last-child { color: var(--frappe-subtext0, #a5adce); font-family: inherit; }
 .zl-impact-pick { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-.zl-impact-pick input { min-width: 320px; }
+.zl-impact-pick input { min-width: min(320px, 100%); }
+.zl-impact-pick [hidden] { display:none !important; }
 `;
   document.head.appendChild(style);
 
@@ -326,7 +327,24 @@
   const crudState = { query: '', kind: 'all', rows: 'all' };
   const impactState = { target: '' };
   const MAX_COLS = 80;
-  const short = (name, kind) => (kind === 'dataset' ? name.split('.').slice(-3).join('.') : name);
+  // column headers: a dataset keeps its last three name parts, more where two
+  // shown columns would otherwise read the same
+  function headers(stores) {
+    const parts = stores.map((s) => (crud.stores[s].kind === 'dataset' ? crud.stores[s].name.split('.') : null));
+    const keep = stores.map(() => 3);
+    const label = (i) => (parts[i] ? parts[i].slice(-keep[i]).join('.') : crud.stores[stores[i]].name);
+    for (let round = 0; round < 64; round += 1) {
+      const seen = new Map();
+      stores.forEach((_, i) => { const k = label(i); seen.set(k, [...(seen.get(k) || []), i]); });
+      let grew = false;
+      for (const same of seen.values()) {
+        if (same.length < 2) continue;
+        for (const i of same) if (parts[i] && keep[i] < parts[i].length) { keep[i] += 1; grew = true; }
+      }
+      if (!grew) break;
+    }
+    return new Map(stores.map((s, i) => [s, label(i)]));
+  }
 
   function filtered() {
     const q = crudState.query.trim().toUpperCase();
@@ -400,13 +418,14 @@
       const { cells, stores } = filtered();
       const shown = stores.slice(0, MAX_COLS);
       const visible = new Set(shown);
+      const heads = headers(shown);
       // a member whose stores are all past the shown columns gets no empty row
       const members = [...new Set(cells.filter((c) => visible.has(c[1])).map((c) => c[0]))].sort((a, b) => a - b);
       const at = new Map(cells.map(([m, s, l, lines]) => [m + ',' + s, [l, lines]]));
       main.querySelector('#zl-crud-empty').hidden = members.length > 0;
       wrap.hidden = !members.length;
       main.querySelector('#zl-crud-count').textContent = `${members.length} ${members.length === 1 ? 'member' : 'members'} · ${stores.length} stores${stores.length > MAX_COLS ? ` (the ${MAX_COLS} most used shown; filter to see the rest)` : ''}`;
-      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" scope="col"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(short(crud.stores[s].name, crud.stores[s].kind))}</button></th>`).join('')}</tr></thead>
+      wrap.innerHTML = `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner">Member</th>${shown.map((s) => `<th class="zl-crud-col" scope="col"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(crud.stores[s].name)} (${SC.hk(crud.stores[s].kind)}): click for the impact of a change">${h(heads.get(s))}</button></th>`).join('')}</tr></thead>
         <tbody>${members.map((m) => `<tr><th scope="row"><button type="button" class="zl-crud-btn" data-member="${m}" title="${SC.hk(crud.members[m].ref.slice(2))}: click for the impact of a change">${h(crud.members[m].name)}${crud.members[m].kind === 'job' ? ' <span class="zl-cell-muted" style="font-size:10px">job</span>' : ''}</button></th>${shown.map((s) => {
           const c = at.get(m + ',' + s);
           if (!c) return '<td></td>';
@@ -430,12 +449,30 @@
   // (by index); a label two share gets its path or a number added
   function choices() {
     const out = [];
-    for (const f of G.files || []) if (MEMBER_KINDS.includes(f.kind)) out.push({ label: `${f.name} (${f.kind})`, more: f.p, target: 'f:' + f.p });
-    crud.stores.forEach((s, i) => out.push({ label: `${s.name} (${s.kind.replace('_', ' ')})`, more: `#${i + 1}`, target: i }));
+    for (const f of G.files || []) if (MEMBER_KINDS.includes(f.kind)) out.push({ label: `${f.name} (${f.kind})`, name: f.name, more: f.p, target: 'f:' + f.p });
+    crud.stores.forEach((s, i) => out.push({ label: `${s.name} (${s.kind.replace('_', ' ')})`, name: s.name, more: `#${i + 1}`, target: i }));
     const seen = new Map();
     for (const o of out) seen.set(o.label, (seen.get(o.label) || 0) + 1);
     for (const o of out) if (seen.get(o.label) > 1) o.label = `${o.label.slice(0, -1)}, ${o.more})`;
     return out;
+  }
+
+  // what was typed: an exact label, else the same label in any case, else a
+  // bare name ("cvact01y" for "CVACT01Y (copybook)") that only one option has
+  function pickOption(options, typed) {
+    const want = typed.trim().toUpperCase();
+    if (!want) return null;
+    const exact = options.find((o) => o.label === typed.trim());
+    if (exact) return exact;
+    // in any case, or by the bare name, only when one option matches: two
+    // labels that differ in case alone, or two programs named B (their
+    // paths in the label), must be picked from the list
+    const unique = (test) => {
+      const hits = options.filter(test);
+      return hits.length === 1 ? hits[0] : null;
+    };
+    return unique((o) => o.label.toUpperCase() === want)
+      || unique((o) => String(o.name).toUpperCase() === want);
   }
 
   function renderImpact(main, api) {
@@ -478,8 +515,13 @@
       mapBtn.onclick = () => { api.setView('map'); showOnMap(result); };
     }
     input.addEventListener('change', () => {
-      const pick = options.find((o) => o.label === input.value.trim());
-      if (pick) { impactState.target = pick.target; draw(); }
+      const pick = pickOption(options, input.value);
+      // no match, or a name several items share: drop the last answer
+      impactState.target = pick ? pick.target : null;
+      draw();
+      if (!pick && input.value.trim()) {
+        out.innerHTML = `<p style="margin-top:16px">No single item is named ${h(input.value.trim())}: pick one from the list.</p>`;
+      }
     });
     draw();
   }

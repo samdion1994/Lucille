@@ -524,6 +524,13 @@ def _decode_zoned(
         magnitude = magnitude * 10 + digit
         negative = negative or byte_negative
         if byte_error and error is None:
+            if (
+                not spec.is_signed
+                and index == len(body) - 1
+                and "sign zone" in byte_error
+            ):
+                # Where a signed field keeps its sign: the field is unsigned.
+                byte_error = "carries a sign zone, but the field is unsigned (no S)"
             error = f"byte {index} ({byte:02X}) {byte_error}"
     return _field_number(magnitude, negative, spec), error
 

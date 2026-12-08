@@ -575,6 +575,19 @@ README example needs no test change unless it names a sample file
 
 `tests/cobol/contracts/test_report_caveats.py` checks every analyzer listed in `test_analyzer_protocol.py` (loaded by path) for a `caveats` list, quiet on a clean program and carrying each gap of `GAPS_SOURCE`; `tests/cobol/contracts/test_cli_report_caveats.py` runs every report subcommand and fails on a subcommand that is neither run nor listed in `NOT_REPORTS`. `tests/cobol/contracts/test_cli_output_format.py` pins `--format` / `--json` on every subcommand, `caveats` in the non-report JSON documents, the generic text layout, and that every report's `--format text` ends with the same caveats as its JSON.
 
+
+## Bug hunt regression tests (2026-12-07)
+
+`tests/cobol/unit/test_bug_hunt_1207.py` (parser and analyzers) and
+`tests/cobol/unit/generators/test_bug_hunt_1207.py` (convert, masking,
+decoding) hold one test per finding of that hunt;
+`tests/cobol/unit/cli/test_codebase_cli.py` pins the several-directory
+`codebase-graph` walk. The review round adds long P-scaled values,
+`JUSTIFIED RIGHT` padding, masked `9(12)P` card numbers, `USING` of another
+program in the file and overlapping folders listed once; the second round
+the character named after `JUSTIFIED RIGHT` padding and 16-digit masked
+text card numbers.
+
 ## See also
 
 * [cli.md](cli.md) -- `tests/cobol/unit/cli/` covers CLI subcommands

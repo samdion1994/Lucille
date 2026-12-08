@@ -138,6 +138,7 @@ class TestRunCommand:
             (["mcp"], "is this server"),
             (["floorplan", "serve", "."], "not offered"),
             (["mock", "dashboard"], "not offered"),
+            (["cache", "clear", "--all"], "not offered"),
             (["rm", "-rf", "."], "unknown command"),
             (["scan", "/"], "outside the workspace root"),
             (["scan", "../.."], "outside the workspace root"),
@@ -155,7 +156,9 @@ class TestRunCommand:
         [
             (["scan", "."], "run_write_command"),
             (["mock", "run", "A.cbl"], "run_write_command"),
-            (["cache", "clear"], "run_write_command"),
+            # outside the workspace root: refused by both tools
+            (["cache", "clear"], "not offered"),
+            (["cache", "clear", "--all"], "not offered"),
             (["cobol", "lint", "A.cbl", "--output", "x.json"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--out=x.json"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--write-baseline", "b"], "writes a file"),

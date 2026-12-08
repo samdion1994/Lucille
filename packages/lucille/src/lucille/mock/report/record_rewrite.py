@@ -229,6 +229,7 @@ def build_recording_report(
                     "it is a USAGE POINTER/PROCEDURE-POINTER/INDEX item, "
                     "whose DISPLAY text is an address, not data -- assert it "
                     "by hand if at all (e.g. TO BE NULL)",
+                    final=True,
                 )
             )
             continue
@@ -244,19 +245,56 @@ def build_recording_report(
                     "its PICTURE has P scaling positions, which DISPLAY "
                     "leaves out of the text it prints -- write this EXPECT "
                     "by hand with the scaled value",
+                    final=True,
                 )
             )
             continue
         not_text = _not_text_reason(value)
         if not_text is not None:
-            report.skipped.append(SkippedStub(stub.line, stub.data_name, not_text))
+            # Bytes that are not UTF-8 (packed or binary data) are what the
+            # field holds by its USAGE, so no later run records it; control
+            # bytes (LOW-VALUES in a field not yet filled), or HIGH-VALUES
+            # alone in a text field, may be text next time, so that stub
+            # stays to be recorded.
+            report.skipped.append(
+                SkippedStub(
+                    stub.line,
+                    stub.data_name,
+                    not_text,
+                    final=not_text == _NOT_TEXT_BYTES
+                    and not _high_values_in_text(
+                        value, picture_for(stub.data_name, pictures)
+                    ),
+                )
+            )
             continue
         report.recorded.append(RecordedExpectation(stub=stub, value=value))
     return report
 
 
+def _high_values_in_text(value: str, picture: str | None) -> bool:
+    """True when *value* is only HIGH-VALUES (each X'FF' printed as U+FFFD)
+    and spaces, in an alphanumeric item (or group, whose picture is
+    ``X(n)``): a field not filled yet, which a later run may find holding
+    text. Packed or binary data mixes other bytes in, and a numeric item
+    prints digits, so either stays final."""
+    return (
+        picture is not None
+        and re.search(r"[XA]", picture.upper()) is not None
+        and not value.strip(" \ufffd")
+    )
+
+
 def _not_text_reason(value: str) -> str | None:
     """Why `value` cannot be written as a quoted EXPECT value, or None."""
+    if "\ufffd" in value:
+        # The run's stdout is decoded with errors="replace", so a byte
+        # that is not UTF-8 (HIGH-VALUES' X'FF', packed data) arrives
+        # as U+FFFD and the real bytes are gone. Quoting the
+        # replacement text wrote a golden that failed the next run
+        # (issue #146): skip it, and say why. Checked first: packed
+        # data holds control bytes too (X'0C'), and it is never text.
+        return _NOT_TEXT_BYTES
     if any(ord(char) < 32 for char in value):
         # LOW-VALUES and other control bytes (a BMS map the program
         # cleared and never filled): a quoted literal cannot hold them.
@@ -265,19 +303,15 @@ def _not_text_reason(value: str) -> str | None:
             "quoted value cannot carry -- write this EXPECT by hand (e.g. "
             "TO BE LOW-VALUES)"
         )
-    if "\ufffd" in value:
-        # The run's stdout is decoded with errors="replace", so a byte
-        # that is not UTF-8 (HIGH-VALUES' X'FF', packed data) arrives
-        # as U+FFFD and the real bytes are gone. Quoting the
-        # replacement text wrote a golden that failed the next run
-        # (issue #146): skip it, and say why.
-        return (
-            "its value holds bytes that are not text (HIGH-VALUES, "
-            "binary or packed data) and the run's output could not "
-            "carry them -- write this EXPECT by hand (e.g. TO BE "
-            "HIGH-VALUES)"
-        )
     return None
+
+
+_NOT_TEXT_BYTES = (
+    "its value holds bytes that are not text (HIGH-VALUES, "
+    "binary or packed data) and the run's output could not "
+    "carry them -- write this EXPECT by hand (e.g. TO BE "
+    "HIGH-VALUES)"
+)
 
 
 def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:
@@ -337,16 +371,27 @@ def rewrite_cut_text(
     Labels are inserted bottom-up, so every stub's original line number
     stays valid while the earlier ones are rewritten.
 
-    Returns `None` (write nothing) when nothing was recorded -- a command
+    Returns `None` (write nothing) when nothing was recorded and no stub was
+    found unrecordable (`SkippedStub.final`, which becomes a `*> NOT
+    RECORDABLE` note) -- a command
     that recorded zero stubs must not touch the file at all. Lines are
     joined with `cut_text`'s own newline (`\r\n` when it has one), so the
     caller must read without newline translation and write with
     `newline=""`.
     """
-    if not report.recorded and not report.counts:
+    final = [skip for skip in report.skipped if skip.final]
+    if not report.recorded and not report.counts and not final:
         return None
 
     lines = split_source_lines(cut_text)
+    for skip in final:
+        # No run can record it: a note, so later runs stop asking for a
+        # --record-expectations that would skip it again.
+        original = lines[skip.line - 1]
+        indent = original[: len(original) - len(original.lstrip())]
+        lines[skip.line - 1] = (
+            f"{indent}*> NOT RECORDABLE {skip.data_name} -- {skip.reason}"
+        )
     recorded_lines: set[int] = set()
     for counted in report.counts:
         original = lines[counted.stub.line - 1]

@@ -361,6 +361,13 @@ class CicsSession:
         self.task_number = 0
         #: Files with a browse a STARTBR began and no ENDBR has ended.
         self._browsing: set[str] = set()
+        #: Browse -> the way its last READNEXT (1) / READPREV (-1) read.
+        self._browse_way: dict[str, int] = {}
+        #: CICS file -> the record a READ UPDATE holds for the REWRITE or
+        #: DELETE that must follow it: its primary key and how often that
+        #: key was deleted then (VsamStore.generation), so a new record
+        #: that reuses the key is not taken for it.
+        self._held: dict[str, tuple[bytes, int]] = {}
         #: Programs a LINKed level may XCTL through before it is stopped.
         self.max_link_hops = 16
         self.tdq: dict[str, deque[str]] = {}
@@ -469,6 +476,7 @@ class CicsSession:
             "READNEXT",
             "READPREV",
             "ENDBR",
+            "UNLOCK",
         ):
             return self._file_op(cmd, args)
         return RESP_INVREQ, {"ERROR": f"unsupported CICS command {cmd!r}"}
@@ -547,6 +555,10 @@ class CicsSession:
         ):
             return RESP_MAPFAIL, {"EIBAID": self.eibaid}
         bms_map = self.bms_maps.get((mapset, map_name))
+        if bms_map is not None and not self._sends_data(bms_map, mapset, map_name):
+            # Nothing typed and no field with its modified tag on: the
+            # terminal sends no data, whatever key was pressed.
+            return RESP_MAPFAIL, {"EIBAID": self.eibaid}
         out: dict[str, str] = {"EIBAID": self.eibaid}
         if bms_map is not None:
             on_screen = self._shows(mapset, map_name)
@@ -571,6 +583,19 @@ class CicsSession:
                 out.setdefault(f"{key}I", val)
                 out.setdefault(f"{key}L", str(len(val)))
         return RESP_NORMAL, out
+
+    def _sends_data(self, bms_map: BmsMap, mapset: str, map_name: str) -> bool:
+        """Whether the terminal sends any field of *bms_map*: one the user
+        typed in, or one whose modified tag is on (FSET, or an attribute
+        byte the program set)."""
+        if self._active_inputs:
+            return True
+        shown = self._shown_fields(mapset, map_name)
+        return any(
+            fld.name
+            and _modified_tag(fld.attributes, shown.get(f"{fld.name.upper()}A"))
+            for fld in bms_map.fields
+        )
 
     def _received_value(
         self, fld: BmsField, shown: Mapping[str, str], on_screen: bool
@@ -662,12 +687,15 @@ class CicsSession:
                     return  # an unknown file: the command fails on its own
 
     def commit(self) -> None:
-        """End the unit of work: its changes stay."""
+        """End the unit of work: its changes stay, and the records READ
+        UPDATE held are let go."""
         self.unit_of_work.commit()
+        self._held.clear()
 
     def backout(self) -> list[str]:
         """Put back every recoverable resource the unit of work changed, as
         CICS does when a task abends or rolls back; what was put back."""
+        self._held.clear()
         positions = dict(self.unit_of_work.ts_pos)
         datasets = set(self.unit_of_work.files)
         restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
@@ -988,22 +1016,94 @@ class CicsSession:
         key_bytes = args.get("RIDFLD", "").encode("latin-1")
         key_name = args.get("KEY_NAME") or None
         if cmd == "READ":
-            return store.read_key(target, key_bytes, key_name=key_name, browse=browse)
+            return self._read(target, key_bytes, key_name, args, browse)
         if cmd == "WRITE":
             return store.write(target, args.get("FROM", "").encode("latin-1"))
         if cmd == "REWRITE":
-            return store.rewrite(target, args.get("FROM", "").encode("latin-1"))
+            return self._rewrite(target, args.get("FROM", "").encode("latin-1"), browse)
         if cmd == "DELETE":
-            return store.delete(
-                target, key_bytes or None, key_name=key_name, browse=browse
-            )
+            return self._delete(target, key_bytes, key_name, browse)
         if cmd == "STARTBR":
+            self._browse_way.pop(browse, None)
             return self._start_browse(target, key_bytes, key_name, args, browse)
-        if cmd == "READNEXT":
-            return store.read_next(target, browse=browse)
-        if cmd == "READPREV":
-            return store.read_previous(target, browse=browse)
+        if cmd in ("READNEXT", "READPREV"):
+            return self._read_on(target, 1 if cmd == "READNEXT" else -1, browse)
+        if cmd == "UNLOCK":
+            self._held.pop(browse, None)
+            return VsamResult("00")
         return _INVALID_REQUEST
+
+    def _delete(
+        self, target: str, key: bytes, key_name: str | None, browse: str
+    ) -> Any:
+        """DELETE [RIDFLD]: with no RIDFLD, the record a READ UPDATE holds;
+        with none held the request is invalid."""
+        assert self.vsam_store is not None
+        held = self._held.pop(browse, None)
+        if key:
+            return self.vsam_store.delete(target, key, key_name=key_name, browse=browse)
+        if held is None:
+            return _INVALID_REQUEST
+        pk, generation = held
+        if self.vsam_store.generation(target, pk) != generation:
+            # deleted since, through this file or another over the store:
+            # a new record with its key is not the one held
+            return VsamResult("23", message="the held record was deleted")
+        # the hold is the target, whatever a later plain READ moved to
+        return self.vsam_store.delete(target, pk, key_name=None, browse=browse)
+
+    def _read_on(self, target: str, way: int, browse: str) -> Any:
+        """READNEXT (*way* 1) or READPREV (-1); a change of direction first
+        turns the browse, so the record just read is read again."""
+        assert self.vsam_store is not None
+        store = self.vsam_store
+        if self._browse_way.get(browse, way) != way:
+            store.turn(target, browse=browse)
+        self._browse_way[browse] = way
+        if way > 0:
+            return store.read_next(target, browse=browse)
+        return store.read_previous(target, browse=browse)
+
+    def _read(
+        self,
+        target: str,
+        key: bytes,
+        key_name: str | None,
+        args: dict[str, str],
+        browse: str,
+    ) -> Any:
+        """READ [GTEQ] [GENERIC KEYLENGTH(n)] [UPDATE]."""
+        assert self.vsam_store is not None
+        store = self.vsam_store
+        result = store.read_key(
+            target,
+            key,
+            key_name=key_name,
+            browse=browse,
+            gteq="GTEQ" in args,
+            generic=_generic_length(args),
+        )
+        if "UPDATE" in args and result.record is not None:
+            pk = store.key_of(target, result.record)
+            if pk is not None:
+                self._held[browse] = (pk, store.generation(target, pk))
+        return result
+
+    def _rewrite(self, target: str, record: bytes, browse: str) -> Any:
+        """REWRITE: only of the record a READ UPDATE holds, and with its
+        key unchanged; anything else is INVREQ, as under CICS."""
+        assert self.vsam_store is not None
+        store = self.vsam_store
+        held = self._held.get(browse)
+        if held is None or store.generation(target, held[0]) != held[1]:
+            # none held, or the held record was deleted since (a new record
+            # with its key is not it)
+            return _INVALID_REQUEST
+        spec = store._spec(target)
+        if store.key_of(target, record.ljust(spec.record_length, b" ")) != held[0]:
+            return _INVALID_REQUEST
+        del self._held[browse]
+        return store.rewrite(target, record)
 
     def record_key(self, cics_file: str, record: bytes) -> bytes | None:
         """The key of `record` as CICS file `cics_file` reads it: the
@@ -1033,7 +1133,14 @@ class CicsSession:
         assert self.vsam_store is not None
         store = self.vsam_store
         op = "=" if args.get("EQUAL") else ">="
-        started = store.start(target, key, op=op, key_name=key_name, browse=browse)
+        started = store.start(
+            target,
+            key,
+            op=op,
+            key_name=key_name,
+            browse=browse,
+            generic=_generic_length(args),
+        )
         if (
             started.status == "23"
             and op != "="
@@ -1047,6 +1154,16 @@ class CicsSession:
         if started.status == "00":
             self._browsing.add(browse)
         return started
+
+
+def _generic_length(args: Mapping[str, str]) -> int | None:
+    """KEYLENGTH of a GENERIC request, else None (the whole key)."""
+    if "GENERIC" not in args:
+        return None
+    try:
+        return int(args.get("KEYLENGTH", ""))
+    except ValueError:
+        return len(args.get("RIDFLD", "")) or None
 
 
 def _all_high(key: bytes) -> bool:

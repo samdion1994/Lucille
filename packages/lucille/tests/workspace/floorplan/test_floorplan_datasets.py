@@ -93,7 +93,8 @@ def _named(graph: dict, name: str) -> dict:
 
 def test_a_dataset_gets_the_copybook_and_layout_of_its_fd(graph: dict) -> None:
     master = _named(graph, "PROD.CUST.MASTER")
-    assert master["readers"] == ["cbl/CUSTUPD.cbl", "jcl/CUSTJOB.jcl"]
+    # the job's step runs CUSTUPD, whose own read is already listed
+    assert master["readers"] == ["cbl/CUSTUPD.cbl"]
     (layout,) = master["layouts"]
     assert (layout["program"], layout["fd"], layout["dd"]) == (
         "cbl/CUSTUPD.cbl",

@@ -11,7 +11,7 @@ import csv
 import io
 import json
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,8 @@ from ...layout.errors import CopybookLayoutError
 from ...layout.fields import FieldCategory, FieldSpec, is_initial_value
 from .decoding import RecordDecoder, RecordDecodingError
 from .encoding import (
+    EBCDIC_CODEC,
+    Charset,
     EncodingOptions,
     RecordEncodingError,
     _normalized_usage,
@@ -179,9 +181,14 @@ def _read_record_rows(
     caveats.extend(decoded.caveats)
     rows: list[dict[str, str]] = []
     lengths: list[int | None] = []
+    fillers = {
+        pf.spec.column for pf in decoder.resolve_view(view).fields if pf.spec.is_filler
+    }
+    lost: dict[str, int] = {}
     for rec in decoded.records:
         row: dict[str, str] = {}
         for fld in rec.fields:
+            _count_lost_bytes(fld, fld.name in fillers, in_opts, lost)
             row[fld.name] = fld.value
             if fld.error:
                 cat = masked_cols.get(fld.name)
@@ -206,7 +213,43 @@ def _read_record_rows(
             lengths.append(len(rec.raw))
         else:
             lengths.append(None)
+    caveats.extend(_lost_caveats(lost))
     return rows, lengths, len(decoded.trailing)
+
+
+def _count_lost_bytes(
+    fld: Any, filler: bool, opts: EncodingOptions, lost: dict[str, int]
+) -> None:
+    """Count a field whose bytes the text output cannot give back: a FILLER
+    that is not spaces (FILLER is no column) or text holding LOW-VALUES
+    (read as blanks, written back as spaces)."""
+    raw = bytes(getattr(fld, "raw", b"") or b"")
+    if not raw:
+        return
+    if filler:
+        if raw.count(opts.space) != len(raw):
+            lost["filler"] = lost.get("filler", 0) + 1
+        return
+    category = getattr(fld, "category", None)
+    text = category in (FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC)
+    if text and b"\x00" in raw:
+        lost["low-values"] = lost.get("low-values", 0) + 1
+
+
+def _lost_caveats(lost: dict[str, int]) -> list[str]:
+    out: list[str] = []
+    if lost.get("filler"):
+        out.append(
+            f"{lost['filler']} FILLER value(s) are not spaces: FILLER is not a "
+            f"column, so converting the output back to a record writes spaces "
+            f"there"
+        )
+    if lost.get("low-values"):
+        out.append(
+            f"{lost['low-values']} text value(s) hold LOW-VALUES (X'00'), read "
+            f"as blanks: converting the output back to a record writes spaces"
+        )
+    return out
 
 
 def _default_cell(spec: FieldSpec) -> str:
@@ -260,6 +303,24 @@ def _canonicalize_rows(
     return out
 
 
+def _unknown_columns(
+    specs: list[FieldSpec], rows: list[dict[str, str]]
+) -> list[tuple[int, str]]:
+    """(first record, column) for each input column that names no field:
+    its values would be dropped and the field written blank."""
+    known: set[str] = set()
+    for spec in specs:
+        known.update(
+            name.upper() for name in (spec.column, spec.name, spec.qualified_name)
+        )
+    found: dict[str, int] = {}
+    for idx, row in enumerate(rows):
+        for key in row:
+            if key.upper() not in known and key not in found:
+                found[key] = idx
+    return [(idx, key) for key, idx in found.items()]
+
+
 def _is_fixed_point(spec: FieldSpec) -> bool:
     """Zoned, packed or binary: a field whose bytes are digits of a number."""
     if spec.is_filler or spec.category is not FieldCategory.NUMERIC:
@@ -282,6 +343,10 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
     text = (cell or "").strip()
     if not text:
         return None
+    if not text.isascii():
+        # Decimal reads any script's digits (Arabic-Indic ١٢٣ is 123): in a
+        # file meant for a mainframe that is a mistake, not a number.
+        return "is not a number (it holds characters other than ASCII)"
     try:
         value = Decimal(text)
     except (InvalidOperation, ValueError):
@@ -290,8 +355,14 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
         return "is not a number"
     if value < 0 and not spec.is_signed:
         return "is negative and the field is unsigned"
+    bounds = spec.odo_counter_bounds
+    if bounds is not None and not bounds[0] <= value <= bounds[1]:
+        return (
+            f"is outside OCCURS {bounds[0]} TO {bounds[1]}, the table this field counts"
+        )
     if spec.scaling_positions:
-        return None  # P scaling: the digits are not the value's own
+        # copy_abs: abs() rounds to the decimal context (28 digits)
+        return _scaled_misfit(spec, value.copy_abs())
     # A binary field holds what its bytes hold (S9(4) COMP takes -32768);
     # `encode_record` refuses a value past them.
     binary = _normalized_usage(spec) in BINARY_USAGES
@@ -309,13 +380,74 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
     return None
 
 
+def _scaled_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
+    """Why a value cannot sit in a field with P positions (trailing ones
+    drop low-order digits, leading ones keep the first places zero)."""
+    if spec.scaling_positions > 0:
+        return _trailing_p_misfit(spec, magnitude)
+    if magnitude >= Decimal(10) ** spec.scaling_positions:
+        return (
+            f"is not below {Decimal(10) ** spec.scaling_positions}: the field's "
+            f"first {-spec.scaling_positions} decimal place(s) are always zero"
+        )
+    return None
+
+
+def _trailing_p_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
+    """Why a value cannot sit in a field with trailing P positions, which
+    stores only its high-order digits (``9(3)PP`` holds 12300, not 12345)."""
+    # Read off the digits, not % and /: those round past 28 digits and
+    # raise InvalidOperation on a long value.
+    unit = Decimal(10) ** spec.scaling_positions
+    if not magnitude:
+        return None
+    exact = Context(prec=len(magnitude.as_tuple().digits) + 1)
+    _, digits, exponent = magnitude.normalize(exact).as_tuple()
+    if int(exponent) < spec.scaling_positions:
+        return f"is not a whole multiple of {unit}, which the field's P positions need"
+    if len(digits) + int(exponent) - spec.scaling_positions > spec.stored_digits:
+        return f"has more than {spec.stored_digits} digit(s) before the P positions"
+    return None
+
+
+_TEXT_CATEGORIES = (FieldCategory.ALPHANUMERIC, FieldCategory.ALPHABETIC)
+
+
+def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | None:
+    """Why *cell* cannot be stored in text field *spec* as it is, or None:
+    a character the code page has no byte for, or more bytes than the
+    field holds (a COBOL MOVE truncates; a converted file must not)."""
+    if (
+        spec.is_filler
+        or spec.category not in _TEXT_CATEGORIES
+        or _normalized_usage(spec) != "DISPLAY"
+        or is_initial_value(cell)
+        or type(cell) is not str  # a hex literal names bytes, not text
+    ):
+        return None
+    codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
+    # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
+    text = cell.lstrip(" ") if spec.justified else cell.rstrip(" ")
+    try:
+        data = text.encode(codec)
+    except UnicodeEncodeError as exc:
+        return f"holds {text[exc.start]!r}, which code page {codec} has no byte for"
+    if len(data) > spec.storage_size:
+        return f"is {len(data)} characters long and the field holds {spec.storage_size}"
+    return None
+
+
 def _row_misfits(
-    specs: list[FieldSpec], cells: list[str], *, show_values: bool
+    specs: list[FieldSpec],
+    cells: list[str],
+    *,
+    show_values: bool,
+    opts: EncodingOptions,
 ) -> list[tuple[str, str]]:
-    """(field, message) for every numeric cell of a row that does not fit."""
+    """(field, message) for every cell of a row that does not fit."""
     out: list[tuple[str, str]] = []
     for spec, cell in zip(specs, cells, strict=True):
-        reason = _numeric_misfit(spec, cell)
+        reason = _numeric_misfit(spec, cell) or _text_misfit(spec, cell, opts)
         if reason is None:
             continue
         shown = str(cell).strip()
@@ -346,7 +478,9 @@ def _encode_rows(
         cells = [_lookup_cell(row, upper_map, spec) for spec in specs]
         rec_len = data_lengths[idx] if idx < len(data_lengths) else None
         effective_len = rec_len if rec_len is not None else default_varying_len
-        misfits = _row_misfits(specs, cells, show_values=not sanitize_errors)
+        misfits = _row_misfits(
+            specs, cells, show_values=not sanitize_errors, opts=out_opts
+        )
         if misfits:
             errors.extend(
                 FieldConversionError(record_index=idx, field=name, message=msg)
@@ -469,6 +603,18 @@ def convert_bytes(
     except RecordDecodingError as exc:
         raise ConversionError(str(exc)) from exc
 
+    if source_format is not ConvertFormat.RECORD:
+        errors.extend(
+            FieldConversionError(
+                record_index=idx,
+                field=key,
+                message=(
+                    f"column {key!r} names no field of {decoder.views.record_name}; "
+                    f"its values were not written"
+                ),
+            )
+            for idx, key in _unknown_columns(specs, rows)
+        )
     rows = _canonicalize_rows(specs, rows)
 
     masked_map: dict[str, str] = {}

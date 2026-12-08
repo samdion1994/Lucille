@@ -50,30 +50,10 @@ def _disp_text(disposition: object) -> str | None:
     return None if disposition is None else str(disposition)
 
 
-#: The DDs a utility writes whatever their DISP says: an existing dataset
-#: (a VSAM cluster, a preallocated file) is coded SHR or OLD and still loaded.
-_SORTS = frozenset({"SORT", "DFSORT", "ICEMAN", "SYNCSORT"})
-_COPIES = frozenset({"IEBGENER", "ICEGENER"})
-
-
 def utility_output_dds(step: Any) -> dict[str, str]:
-    """DD name -> what writes it, for the DDs the utility *step* runs writes
-    by its own rules: a sort's ``SORTOUT`` / ``SORTOFnn``, IEBGENER's
-    ``SYSUT2``, the DD an IDCAMS ``REPRO OUTFILE(dd)`` names. Empty for a
-    program that is none of these."""
-    program = (getattr(step, "program", None) or "").strip().upper()
-    names = [(dd.name or "").upper() for dd in step.dd_statements]
-    if program in _SORTS:
-        return {n: program for n in names if n.startswith(("SORTOUT", "SORTOF"))}
-    if program in _COPIES:
-        return {n: program for n in names if n == "SYSUT2"}
-    if program == "IDCAMS":
-        return {
-            dd.upper(): "IDCAMS REPRO OUTFILE"
-            for role, _, dd, _ in jcl_api.idcams_command_uses(step)
-            if role == "write" and dd.upper() != "SYSIN"
-        }
-    return {}
+    """DD name -> what writes it whatever its DISP (see
+    :func:`lucille.jcl.api.utility_output_dds`)."""
+    return jcl_api.utility_output_dds(step)
 
 
 def _gdg_detail(defn: jcl_api.GdgDefinition) -> dict[str, Any]:
