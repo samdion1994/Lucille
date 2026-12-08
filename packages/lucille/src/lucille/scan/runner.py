@@ -223,7 +223,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: and ``DD DUMMY,DSN=...`` produces no dataset row.
 #: 18: qualified DD overrides and concatenations on unexpanded PROC calls emit
 #: dataset rows (``step = STEP.PROCSTEP``, ``disp_inherited: True`` when no DISP).
-EXTRACT_VERSION = 18
+#: 19: job-internal scratch DDs carry ``scratch: True`` (from ``scratch_dds``),
+#: copied onto derived ``COBOL_DATASET_*`` rows.
+EXTRACT_VERSION = 19
 
 
 def _members_tag() -> str:

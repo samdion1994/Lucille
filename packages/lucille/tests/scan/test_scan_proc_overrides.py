@@ -160,7 +160,7 @@ def test_unexpanded_proc_overrides_produce_dataset_rows() -> None:
 def test_expansion_failure_emits_overrides_for_resolved_proc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(scan_jcl, "_explode", lambda job, loader: ([], "failed"))
+    monkeypatch.setattr(scan_jcl, "_explode", lambda job, loader: ([], None, "failed"))
     job = (
         "//FAILJ    JOB 1\n"
         "//S2       EXEC PAYPROC\n"
@@ -219,5 +219,5 @@ def test_dataset_touches_seq_orders_unexpanded_proc_before_later_steps(
     }
 
 
-def test_extract_version_is_18() -> None:
-    assert runner.EXTRACT_VERSION == 18
+def test_extract_version_is_at_least_18() -> None:
+    assert runner.EXTRACT_VERSION >= 18

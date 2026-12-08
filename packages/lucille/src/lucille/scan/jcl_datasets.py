@@ -188,10 +188,33 @@ def _disp_inherited(step: Any) -> bool:
     return bool(getattr(step, "procedure", None)) and not getattr(step, "program", None)
 
 
+def dd_labels(step: Any, step_name: str) -> list[tuple[Any, str, str, str]]:
+    """Each DD of *step* that names a dataset, as ``(dd, step, ddname, dsn)``:
+    concatenation owner carried forward, ``PROCSTEP.DD`` split onto
+    ``step = STEP.PROCSTEP`` and bare ``ddname``, ``dsn`` upper-cased with
+    spare symbol delimiters dropped."""
+    out: list[tuple[Any, str, str, str]] = []
+    previous = ""
+    for dd in jcl_api.dataset_dds(step):
+        full_name = dd.name or previous
+        previous = full_name
+        procstep, _, ddname = full_name.rpartition(".")
+        dsn = symbol_text((dd.dataset_name or "").strip().upper())
+        if _names_no_dataset(dd, dsn):
+            continue
+        eff_step = (
+            f"{step_name}.{procstep}"
+            if procstep and step_name
+            else (procstep or step_name)
+        )
+        out.append((dd, eff_step, ddname, dsn))
+    return out
+
+
 def _dd_detail(
     dd: Any,
     base: dict[str, Any],
-    procstep: str,
+    eff_step: str,
     ddname: str,
     dsn: str,
     written: dict[str, str],
@@ -202,9 +225,8 @@ def _dd_detail(
         "ddname": ddname,
         "disp": _disp_text(dd.disposition),
     }
-    if procstep:
-        prefix = base.get("step")
-        detail["step"] = f"{prefix}.{procstep}" if prefix else procstep
+    if eff_step:
+        detail["step"] = eff_step
     if not dd.disposition:
         detail["disp_inherited" if inherited else "disp_defaulted"] = True
     if dsn.startswith("&&"):
@@ -233,17 +255,11 @@ def dataset_connections(
     (marked ``disp_inherited`` and kept ``depends_on_dataset``). *line*
     overrides the DD's own line (for expanded PROC steps)."""
     rows = []
-    previous = ""
     written = utility_output_dds(step)
     inherited = _disp_inherited(step)
-    for dd in jcl_api.dataset_dds(step):
-        full_name = dd.name or previous
-        previous = full_name
-        procstep, _, ddname = full_name.rpartition(".")
-        dsn = symbol_text((dd.dataset_name or "").strip().upper())
-        if _names_no_dataset(dd, dsn):
-            continue
-        detail = _dd_detail(dd, base, procstep, ddname, dsn, written, inherited)
+    base_step = str(base.get("step") or "")
+    for dd, eff_step, ddname, dsn in dd_labels(step, base_step):
+        detail = _dd_detail(dd, base, eff_step, ddname, dsn, written, inherited)
         kind = (
             CREATES_DATASET
             if not (inherited and not dd.disposition) and _is_output(dd.disposition)
