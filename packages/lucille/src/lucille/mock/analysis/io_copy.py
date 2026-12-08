@@ -126,9 +126,13 @@ def longest_record_per_file(items: Any) -> list[Any]:
     return [item for _, item in best.values()]
 
 
-def _collect_varchars(item: Any, varchars: dict[str, tuple[str, str]]) -> None:
+def _collect_varchars(
+    item: Any, varchars: dict[str, tuple[str, str]], path: str = ""
+) -> None:
     """Record every VARCHAR host variable under *item* (itself included): a
-    group whose children are two level-49 items, a number then the text."""
+    group whose children are two level-49 items, a number then the text,
+    keyed by its path from the 01 (``REC.V``), so a qualified host
+    variable finds only its own."""
     children = [
         child
         for child in getattr(item, "children", [])
@@ -144,10 +148,11 @@ def _collect_varchars(item: Any, varchars: dict[str, tuple[str, str]]) -> None:
     ):
         length, text = (str(getattr(c, "name", "") or "").upper() for c in children)
         if length and text:
-            varchars[name] = (length, text)
+            varchars[f"{path}.{name}" if path else name] = (length, text)
         return
+    inner = f"{path}.{name}" if path and name else name or path
     for child in children:
-        _collect_varchars(child, varchars)
+        _collect_varchars(child, varchars, inner)
 
 
 def _collect_subtree(

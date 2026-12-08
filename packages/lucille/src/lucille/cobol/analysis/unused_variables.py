@@ -744,8 +744,15 @@ def _using_names(unit: Any) -> list[str]:
     division = unit.get_division("PROCEDURE")
     if division is not None:
         names += [str(p) for p in division.get_metadata("using_parameters") or []]
+    # find_all_by_type also walks the contained programs: leave theirs out
+    inner = {
+        id(stmt)
+        for contained in getattr(unit, "contained_programs", None) or []
+        for stmt in contained.find_all_by_type("EntryStatement")
+    }
     for stmt in unit.find_all_by_type("EntryStatement"):
-        names += [str(p) for p in getattr(stmt, "using_parameters", None) or []]
+        if id(stmt) not in inner:
+            names += [str(p) for p in getattr(stmt, "using_parameters", None) or []]
     return names
 
 
@@ -754,9 +761,9 @@ def _mark_using_parameters(ast: Any, items: list[UnusedVariableItem]) -> None:
     *items* that a ``PROCEDURE DIVISION USING`` / ``ENTRY USING`` names."""
     if not any(item.section == "LINKAGE" for item in items):
         return
-    using = {
-        name.upper() for unit in ast.program_units() for name in _using_names(unit)
-    }
+    # the analysed unit's own USING lists: another program of the file
+    # receiving an item of the same name says nothing about this one
+    using = {name.upper() for name in _using_names(ast)}
     for item in items:
         if item.section == "LINKAGE" and item.name.upper() in using:
             item.in_using = True

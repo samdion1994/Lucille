@@ -510,7 +510,8 @@ def _copybook_args(db: Path, root: Path) -> list[str]:
         log.debug("copybook folders not read", exc_info=True)
         return []
     folders = sorted({Path(rel).parent.as_posix() for (rel,) in rows})
-    return [arg for folder in folders for arg in ("--copybook-path", folder)]
+    # --copybook-path=DIR: a folder named -cpy is not read as an option
+    return [f"--copybook-path={folder}" for folder in folders]
 
 
 def _commands(

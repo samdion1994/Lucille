@@ -68,10 +68,15 @@ Input (string / file / IO)
   `--validate` add the events of an IDCAMS step's commands after its DDs
   (`DEFINE` creates, `DELETE` deletes, `REPRO OUTFILE` loads, reads read), so
   IEFBR14 `(MOD,DELETE)`, then `DEFINE CLUSTER`, then a REPRO into a `SHR` DD
-  is no "opened after being deleted". A `DD DUMMY` allocates nothing, whatever
-  its `DSN` and `DISP`.
+  is no "opened after being deleted". An IDCAMS command takes effect at once
+  (a `DELETE` then a `DEFINE` of one name in one step is no duplicate), the
+  step's DD dispositions at step end; an IDCAMS read or load of a dataset an
+  earlier step deleted is reported ("used by IDCAMS ..."). A `DD DUMMY`
+  allocates nothing, whatever its `DSN` and `DISP`.
 - **Lineage.** A read of a new generation (`G(+1)`) the same job wrote is
-  that job's own write; utility output DDs coded `SHR`/`OLD` are writes;
+  that job's own write; utility output DDs coded `SHR`/`OLD` are writes (a
+  `SORTOFnn` DD a `JOINKEYS` names stays an input); `EXPORT` deletes its
+  entry unless a bare `TEMPORARY` operand follows it;
   INCLUDE members are found in the directory as PROC members are (and a
   missing one is warned about); IDCAMS `DEFINE PATH`, `BLDINDEX`, `EXPORT`,
   `IMPORT` and `ALTER NEWNAME` are recorded; a member name wins over another

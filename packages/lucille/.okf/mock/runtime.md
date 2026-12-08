@@ -946,8 +946,10 @@ to its length and receives the length into the first item and the text into
 the second (`__VARCHAR` names them; the handler adds `NAME#L`). An
 `INSERT ... SELECT` inserting no rows sets SQLCODE +100, as DB2 does.
 `--record-expectations` replaces a stub it can never record (an address,
-a P-scaled number, bytes that are not text) with `*> NOT RECORDABLE NAME --
-reason` and no longer asks for another recording run for it.
+a P-scaled number, bytes that are not UTF-8 text, as packed or binary data
+print) with `*> NOT RECORDABLE NAME -- reason` and no longer asks for
+another recording run for it; a value with control bytes (LOW-VALUES in a
+field not yet filled) leaves the stub to be recorded by a later run.
 
 # Compiled-binary cache (2026-12-03)
 
@@ -1242,11 +1244,15 @@ screen under the mapset it was found in, and CLEAR forgets the screen.
 - `READ UPDATE` holds the record for that CICS file (`CicsSession._held`):
   `REWRITE` without a hold, or one changing the key, is `INVREQ`; `DELETE`
   with no `RIDFLD` deletes the held record (`INVREQ` with none); `UNLOCK`,
-  `SYNCPOINT` and a backout release it.
+  `SYNCPOINT` and a backout release it. A keyless `DELETE` after a plain
+  `READ` moved the current record still deletes the held one
+  (`VsamStore.current_key`); one deleted since (a new record may reuse its
+  key) is not found.
 - `READPREV` right after `READNEXT` (or the other way) first turns the browse
   (`VsamStore.turn`), so the record just read is read again, as CICS does.
 - `READ INTO` with a `LENGTH` shorter than the record is `LENGERR`: the area
-  gets what fits and `LENGTH` the record's length.
+  gets what fits and `LENGTH` the record's length (a `READNEXT` / `READPREV`
+  still moves `RIDFLD`).
 - `RECEIVE MAP` with no field sent (ENTER on an untouched screen) is
   `MAPFAIL` (`_sends_data`).
 - `RETURN`, `XCTL` and an `ABEND` no `HANDLE ABEND` takes end the task

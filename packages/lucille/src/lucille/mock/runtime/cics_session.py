@@ -1037,12 +1037,18 @@ class CicsSession:
         """DELETE [RIDFLD]: with no RIDFLD, the record a READ UPDATE holds;
         with none held the request is invalid."""
         assert self.vsam_store is not None
-        if not key and browse not in self._held:
+        held = self._held.pop(browse, None)
+        if key:
+            return self.vsam_store.delete(target, key, key_name=key_name, browse=browse)
+        if held is None:
             return _INVALID_REQUEST
-        self._held.pop(browse, None)
-        return self.vsam_store.delete(
-            target, key or None, key_name=key_name, browse=browse
-        )
+        current = self.vsam_store.current_key(target, browse)
+        if current is None or current == held:
+            # the record read is the one held, or it was deleted since (a
+            # new record with its key is not it): the store answers
+            return self.vsam_store.delete(target, None, browse=browse)
+        # a later plain READ moved the current record: the hold is the target
+        return self.vsam_store.delete(target, held, key_name=None, browse=browse)
 
     def _read_on(self, target: str, way: int, browse: str) -> Any:
         """READNEXT (*way* 1) or READPREV (-1); a change of direction first

@@ -507,19 +507,18 @@ class CicsTask(WireTask):
         record = out.get("INTO")
         if record is not None:
             room = command.number("LENGTH") if command.has("INTO") else None
-            if room is not None and 0 <= room < len(record) and resp == RESP_NORMAL:
-                # The record is longer than LENGTH says the area is: CICS
-                # fills the area, sets LENGTH to the record's length and
-                # answers LENGERR.
-                self._write("INTO", record[:room], pad=False)
-                self._numbers["LENGTH"] = len(record)
-                return RESP_LENGERR
-            self._write("INTO", record, pad=False)
+            # A record longer than LENGTH says the area is: CICS fills the
+            # area, sets LENGTH to the record's length and answers LENGERR
+            # (a browse still moves RIDFLD to the record read).
+            cut = room is not None and 0 <= room < len(record) and resp == RESP_NORMAL
+            self._write("INTO", record[:room] if cut else record, pad=False)
             self._numbers["LENGTH"] = len(record)
             if command.verb in ("READNEXT", "READPREV") and session.vsam_store:
                 key = session.record_key(name, record.encode("latin-1"))
                 if key is not None:
                     self._out["RIDFLD"] = (key, False)
+            if cut:
+                return RESP_LENGERR
         return resp
 
     def _queue(self, command: _Command) -> int:

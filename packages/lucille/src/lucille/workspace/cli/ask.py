@@ -430,16 +430,36 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     """For a question naming nothing the COBOL source declares: ``lu
     call-tree T`` for each CICS transaction and ``lu metrics P`` for each
     assembler or PL/I program the scan database knows by a name it
-    gives."""
+    gives. The database must be a file under *root* (not a link out of
+    it); one scanned from another folder is named with ``--db``, so the
+    command reads it as it is instead of bringing it up to date from
+    there."""
     # Imported here: lucille.scan takes most of a second to load, and the
     # prompt hook runs ask on every prompt.
     from lucille.scan.api import DEFAULT_DB
 
+    top = Path(root).resolve()
     db = Path(root) / DEFAULT_DB
-    if not words or not db.is_file():
+    if not words or db.is_symlink() or not db.is_file():
         return []
+    if not db.resolve().is_relative_to(top):
+        return []
+    found = _scan_db_names(db)
+    if found is None:
+        return []
+    transactions, programs, scanned = found
+    pin = [] if scanned is None or scanned.is_relative_to(top) else ["--db", DEFAULT_DB]
+    return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
+        [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
+    ]
+
+
+def _scan_db_names(db: Path) -> tuple[set[str], set[str], Path | None] | None:
+    """The CICS transactions, the non-COBOL programs and the folder of the
+    last scan of database *db*; None when it cannot be read."""
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        # as_uri: a '#' or '?' in the path would end a raw file: URI.
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
         try:
             transactions = {
                 str(name).upper()
@@ -454,14 +474,30 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
                     " AND language <> 'cobol'"
                 )
             }
+            row = _last_scan_root(con)
         finally:
             con.close()
     except sqlite3.Error:
         logger.debug("cannot read the scan database %s", db, exc_info=True)
-        return []
-    return [[LU, "call-tree", name] for name in sorted(words & transactions)] + [
-        [LU, "metrics", name] for name in sorted(words & programs - transactions)
-    ]
+        return None
+    return transactions, programs, row
+
+
+def _last_scan_root(con: sqlite3.Connection) -> Path | None:
+    """The folder the last scan read, resolved; None when not recorded."""
+    try:
+        row = con.execute(
+            "SELECT repo_root FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error:
+        logger.debug("no scans table", exc_info=True)
+        return None
+    if row is None or not row[0]:
+        return None
+    try:
+        return Path(row[0]).resolve()
+    except (OSError, RuntimeError):
+        return Path(row[0])
 
 
 def _dataset_plan(question: str, checkout: Checkout) -> list[list[str]]:

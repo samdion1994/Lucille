@@ -782,7 +782,15 @@ def _program_files(args: argparse.Namespace) -> list[str]:
             for filename in sorted(filenames):
                 if os.path.splitext(filename)[1].lower() in wanted:
                     found.append(os.path.join(dirpath, filename))
-    return found
+    # overlapping folders (src and src/nested) list a file once
+    seen: set[str] = set()
+    unique = []
+    for path in found:
+        key = os.path.normcase(os.path.realpath(path))
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
 
 
 def _cmd_call_check(args: argparse.Namespace) -> None:

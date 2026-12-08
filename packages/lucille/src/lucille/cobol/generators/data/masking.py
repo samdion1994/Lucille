@@ -111,7 +111,9 @@ def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
     if spec.category is FieldCategory.NUMERIC:
         if spec.decimal_digits or spec.integer_digits < 12:
             return None
-        return _pseudonym(value, spec.integer_digits)
+        # trailing P positions hold zeros: 9(12)P keeps 12 digits, then 0
+        zeros = max(spec.scaling_positions, 0)
+        return _pseudonym(value, spec.integer_digits - zeros) + "0" * zeros
     if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 12:
         return None
     return "*" * (spec.size - 8) + _pseudonym(value, 8)

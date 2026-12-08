@@ -11,7 +11,7 @@ import csv
 import io
 import json
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -361,7 +361,8 @@ def _numeric_misfit(spec: FieldSpec, cell: str) -> str | None:
             f"is outside OCCURS {bounds[0]} TO {bounds[1]}, the table this field counts"
         )
     if spec.scaling_positions:
-        return _scaled_misfit(spec, abs(value))
+        # copy_abs: abs() rounds to the decimal context (28 digits)
+        return _scaled_misfit(spec, value.copy_abs())
     # A binary field holds what its bytes hold (S9(4) COMP takes -32768);
     # `encode_record` refuses a value past them.
     binary = _normalized_usage(spec) in BINARY_USAGES
@@ -395,10 +396,16 @@ def _scaled_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
 def _trailing_p_misfit(spec: FieldSpec, magnitude: Decimal) -> str | None:
     """Why a value cannot sit in a field with trailing P positions, which
     stores only its high-order digits (``9(3)PP`` holds 12300, not 12345)."""
+    # Read off the digits, not % and /: those round past 28 digits and
+    # raise InvalidOperation on a long value.
     unit = Decimal(10) ** spec.scaling_positions
-    if magnitude % unit:
+    if not magnitude:
+        return None
+    exact = Context(prec=len(magnitude.as_tuple().digits) + 1)
+    _, digits, exponent = magnitude.normalize(exact).as_tuple()
+    if int(exponent) < spec.scaling_positions:
         return f"is not a whole multiple of {unit}, which the field's P positions need"
-    if magnitude / unit >= Decimal(10) ** spec.stored_digits:
+    if len(digits) + int(exponent) - spec.scaling_positions > spec.stored_digits:
         return f"has more than {spec.stored_digits} digit(s) before the P positions"
     return None
 
@@ -420,7 +427,9 @@ def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | Non
         return None
     codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
     try:
-        data = cell.rstrip(" ").encode(codec)
+        # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
+        text = cell.lstrip(" ") if spec.justified else cell.rstrip(" ")
+        data = text.encode(codec)
     except UnicodeEncodeError as exc:
         return f"holds {cell[exc.start]!r}, which code page {codec} has no byte for"
     if len(data) > spec.storage_size:

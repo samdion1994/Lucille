@@ -669,6 +669,9 @@ refuse `REAL_SQL_DDL_NOT_FOUND`, `REAL_SQL_SEED_NOT_FOUND`, or
   count is over.
 * **`io_copy.py` (`DataLayout.numeric`)**: the host variables that hold a
   number, which the broker splice sends and receives as numbers.
+  `DataLayout.varchars`: each VARCHAR host variable (a group of two level-49
+  items, a number then the text) keyed by its path from the 01 (`REC.V`),
+  mapped to its (length, text) item names.
 * **`refusal/_gates.py` and session tasks (2026-12-05)**: a directive with
   `real_cics` (`engine/real_cics.py`, `lu mock screens`) matches its EXEC CICS
   site by exact normalized text, as a `real_sql` one does, and an explicit

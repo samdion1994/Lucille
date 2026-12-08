@@ -104,6 +104,8 @@ def test_the_impact_view_takes_a_typed_name_and_hides_its_button() -> None:
     # a bare or lower-case name finds "CVACT01Y (copybook)"
     assert "function pickOption(options, typed)" in source
     assert "pickOption(options, input.value)" in source
+    # a bare name two options share picks neither
+    assert "return bare.length === 1 ? bare[0] : null;" in source
     # [hidden] wins over the button class's display
     assert ".zl-impact-pick [hidden] { display:none !important; }" in source
     # the picker fits a narrow box

@@ -208,3 +208,73 @@ def test_if_run_of_a_step_always_bypassed_is_unreachable() -> None:
     )
     report = compute_feasible_paths(job)
     assert report.unreachable_steps == ["S3"]
+
+
+# -- CodeRabbit review on PR 133 ---------------------------------------------
+
+
+def _lifecycle_messages(text: str) -> list[str]:
+    from lucille.jcl import validate_dataset_lifecycle
+
+    return [e.message for e in validate_dataset_lifecycle(parse_jcl(text))]
+
+
+def test_delete_then_define_in_one_idcams_step_is_no_second_creation() -> None:
+    made = "//J JOB 1\n//S0 EXEC PGM=X\n//O DD DSN=A.KSDS,DISP=(NEW,CATLG)\n"
+    step = "//S1 EXEC PGM=IDCAMS\n//SYSIN DD *\n{}/*\n"
+    redefine = made + step.format(
+        "  DELETE A.KSDS CLUSTER\n  DEFINE CLUSTER (NAME(A.KSDS) INDEXED)\n"
+    )
+    assert not any("already cataloged" in m for m in _lifecycle_messages(redefine))
+    twice = made + step.format("  DEFINE CLUSTER (NAME(A.KSDS) INDEXED)\n")
+    assert any("already cataloged" in m for m in _lifecycle_messages(twice))
+
+
+def test_an_idcams_read_after_a_delete_is_reported() -> None:
+    text = (
+        "//J JOB 1\n//S1 EXEC PGM=IEFBR14\n//D DD DSN=A.DS,DISP=(OLD,DELETE)\n"
+        "//S2 EXEC PGM=IDCAMS\n//SYSIN DD *\n"
+        "  REPRO INDATASET(A.DS) OUTDATASET(B.DS)\n/*\n"
+    )
+    assert any(
+        "used by IDCAMS" in m and "after being deleted" in m
+        for m in _lifecycle_messages(text)
+    )
+
+
+def test_export_of_a_name_holding_temp_deletes_it() -> None:
+    from lucille.jcl.program_profiles.idcams import idcams_command_uses
+
+    def roles(sysin: str) -> dict[str, str]:
+        job = parse_jcl(
+            "//J JOB 1\n//S1 EXEC PGM=IDCAMS\n//EXP DD DSN=E.X,DISP=(NEW,CATLG)\n"
+            f"//SYSIN DD *\n{sysin}/*\n"
+        )
+        step = job.steps[0]
+        return {dsn: role for role, dsn, _dd, cmd in idcams_command_uses(step)}
+
+    assert roles("  EXPORT APP.TEMP.DATA OUTFILE(EXP)\n")["APP.TEMP.DATA"] == "delete"
+    assert roles("  EXPORT APP.DATA OUTFILE(EXP) TEMPORARY\n")["APP.DATA"] == "read"
+
+
+def test_a_joinkeys_input_named_sortof_stays_an_input() -> None:
+    from lucille.jcl.program_profiles.sort import sort_output_ddnames
+
+    job = parse_jcl(
+        "//J JOB 1\n//S1 EXEC PGM=SORT\n//SORTOF1 DD DSN=APP.INPUT,DISP=SHR\n"
+        "//SORTJNF2 DD DSN=APP.OTHER,DISP=SHR\n//SORTOUT DD DSN=APP.OUT,DISP=OLD\n"
+        "//SORTOF2 DD DSN=APP.SPLIT,DISP=OLD\n//SYSIN DD *\n"
+        "  JOINKEYS F1=SORTOF1,FIELDS=(1,10,A)\n"
+        "  JOINKEYS FILE=F2,FIELDS=(1,10,A)\n  SORT FIELDS=COPY\n/*\n"
+    )
+    outputs = sort_output_ddnames(job.steps[0])
+    assert "SORTOF1" not in outputs
+    assert {"SORTOUT", "SORTOF2"} <= outputs
+
+
+def test_job_stream_keeps_its_positional_constructor() -> None:
+    from lucille.jcl.lineage import JobStream
+
+    stream = JobStream(Path("."), {}, [], {"a": "bad"}, {"b": "warn"})
+    assert stream.errors == {"a": "bad"} and stream.warnings == {"b": "warn"}
+    assert stream.includes == []

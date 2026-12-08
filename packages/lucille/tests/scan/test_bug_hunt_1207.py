@@ -247,3 +247,52 @@ def test_a_db2_unload_does_not_make_the_file_a_job_loads(monkeypatch) -> None:
     testdata_plan._loads(con, _Plan())  # type: ignore[arg-type]
     assert (layout.load_from, layout.load_job) == ("APP.TRANCATG.PS", "TRANCATG")
     assert layout.writers == []
+
+
+# -- CodeRabbit review on PR 133 ---------------------------------------------
+
+
+def test_a_pli_procedure_header_with_a_comment_is_a_program(tmp_path: Path) -> None:
+    from lucille.scan.discover import SNIFF_BYTES, _pl1_kind
+
+    program = tmp_path / "PAYROLL.pli"
+    program.write_text("PAYROLL: /* entry */ PROC OPTIONS(MAIN);\nEND PAYROLL;\n")
+    assert _pl1_kind(program, "pl1", "program") == ("pl1", "program")
+    member = tmp_path / "DECLS.pli"
+    member.write_text("DCL X FIXED BIN(31);\n")
+    assert _pl1_kind(member, "pl1", "program") == ("pl1", "copybook")
+    # a header past the bytes read is not taken as missing
+    late = tmp_path / "LATE.pli"
+    late.write_text(" " * SNIFF_BYTES + "LATE: PROC;\nEND LATE;\n")
+    assert _pl1_kind(late, "pl1", "program") == ("pl1", "program")
+
+
+def test_an_inline_comment_does_not_hide_the_next_field() -> None:
+    from lucille.scan.measures import copybook_fields
+
+    text = (
+        "       01 REC.\n"
+        "          05 A PIC X. *> explanation\n"
+        "          05 B PIC X.\n"
+        "          05 C PIC X(4) VALUE '*>'.\n"
+        "          05 D PIC X.\n"
+    )
+    assert [name for name, _level, _line in copybook_fields(text)] == [
+        "REC",
+        "A",
+        "B",
+        "C",
+        "D",
+    ]
+
+
+def test_copybook_folders_are_passed_as_one_word(tmp_path: Path) -> None:
+    from lucille.scan import results
+
+    db = tmp_path / "x.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE files (path TEXT, kind TEXT, language TEXT)")
+    con.execute("INSERT INTO files VALUES ('-cpy/CUST.cpy', 'copybook', 'cobol')")
+    con.commit()
+    con.close()
+    assert results._copybook_args(db, tmp_path) == ["--copybook-path=-cpy"]

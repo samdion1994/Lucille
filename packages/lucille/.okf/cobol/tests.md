@@ -582,7 +582,9 @@ README example needs no test change unless it names a sample file
 `tests/cobol/unit/generators/test_bug_hunt_1207.py` (convert, masking,
 decoding) hold one test per finding of that hunt;
 `tests/cobol/unit/cli/test_codebase_cli.py` pins the several-directory
-`codebase-graph` walk.
+`codebase-graph` walk. The review round adds long P-scaled values,
+`JUSTIFIED RIGHT` padding, masked `9(12)P` card numbers, `USING` of another
+program in the file and overlapping folders listed once.
 
 ## See also
 

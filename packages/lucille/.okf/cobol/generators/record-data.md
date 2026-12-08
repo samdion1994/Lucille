@@ -1022,7 +1022,8 @@ bytes each *record* carries.
 `classify_field` also finds `CVV` / `CVC` codes (`CD` is read as `CODE`),
 `EFT-ACCOUNT-ID` / `EFT-ACCT-...`, `GOVT-ISSUED-ID` / `GOVERNMENT-ID` and
 `EMBOSSED-NAME`. A `PAYMENT_CARD` field of 12 or more positions is masked
-to an HMAC pseudonym of its value (digits for a numeric field; for text,
+to an HMAC pseudonym of its value (digits for a numeric field, its trailing
+P positions kept zero; for text,
 `*` then 8 digits), so two cards stay two keys. The key is
 `LUCILLE_MASK_KEY` from the environment, else random for each run. The
 generated Python template's `_encode_text` raises `ValueError` for text

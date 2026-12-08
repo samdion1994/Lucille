@@ -273,7 +273,10 @@ def _other_command_uses(step: Step, line: str) -> list[tuple[str, str, str, str]
         ]
         entry = copying.group(2)
         if verb == "EXPORT" and entry and not _RE_REPRO_OPERAND.match(entry):
-            role = "read" if _RE_TEMPORARY.search(line) else "delete"
+            # TEMPORARY as an operand of its own, not inside the entry's
+            # name (APP.TEMP.DATA) or a parenthesised value
+            operands = re.sub(r"\([^)]*\)", "", line[copying.end() :])
+            role = "read" if _RE_TEMPORARY.search(operands) else "delete"
             uses.insert(0, (role, _strip_quotes(entry), "SYSIN", "EXPORT"))
         return uses
     alter = _RE_ALTER.match(line)

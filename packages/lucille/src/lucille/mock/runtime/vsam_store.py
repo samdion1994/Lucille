@@ -221,6 +221,13 @@ class VsamStore:
             raise KeyError(f"VSAM file {name!r} is not defined")
         return spec
 
+    def current_key(self, file: str, browse: str | None = None) -> bytes | None:
+        """The primary key of the record last read through *browse* (a
+        keyless DELETE's target); None when there is none, or it was
+        deleted since."""
+        found = self._last_pk.get(self._cursor_id(self._spec(file), browse))
+        return None if found is None else bytes(found)
+
     def key_of(self, file: str, record: bytes) -> bytes | None:
         """*record*'s primary key in *file*, None for a file not defined."""
         spec = self._specs.get(file.upper())

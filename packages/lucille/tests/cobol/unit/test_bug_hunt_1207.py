@@ -53,3 +53,50 @@ def test_using_parameters_and_thru_ends_are_flagged() -> None:
     assert dead == {"A-EXIT": True}
     redundancy = RedundancyAnalyzer().analyze(ast)
     assert [i.name for i in redundancy.unused_items] == ["LK-SPARE"]
+
+
+TWO_UNITS = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P1.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       01  LK-SPARE   PIC X.
+       PROCEDURE DIVISION.
+           GOBACK.
+       END PROGRAM P1.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P2.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       01  LK-SPARE   PIC X.
+       PROCEDURE DIVISION USING LK-SPARE.
+           GOBACK.
+       END PROGRAM P2.
+"""
+
+
+def test_using_of_another_program_does_not_hide_an_unused_item() -> None:
+    # CodeRabbit on PR 133: USING names were collected from every unit.
+    first, second = parse_cobol(TWO_UNITS).ast.program_units()
+    [p1] = UnusedVariableAnalyzer().analyze(first).unused_items
+    assert (p1.name, p1.in_using) == ("LK-SPARE", False)
+    [p2] = UnusedVariableAnalyzer().analyze(second).unused_items
+    assert (p2.name, p2.in_using) == ("LK-SPARE", True)
+
+
+def test_overlapping_folders_list_each_program_once(tmp_path) -> None:
+    # CodeRabbit on PR 133: `check calls src src/nested` read nested twice.
+    import argparse
+
+    from lucille.cobol.cli.commands.codebase import _program_files
+
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "TOP.cbl").write_text("")
+    (tmp_path / "nested" / "LOW.cbl").write_text("")
+    args = argparse.Namespace(
+        paths=[str(tmp_path), str(tmp_path / "nested")], extensions=None
+    )
+    found = sorted(
+        p.replace("\\", "/").rsplit("/", 1)[-1] for p in _program_files(args)
+    )
+    assert found == ["LOW.cbl", "TOP.cbl"]

@@ -740,10 +740,11 @@ class JobStream:
     root: Path
     jobs: dict[str, Job] = field(default_factory=dict)
     procedures: list[str] = field(default_factory=list)
-    #: Ids of the INCLUDE members found (JOB-less files a job includes).
-    includes: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
     warnings: dict[str, str] = field(default_factory=dict)
+    #: Ids of the INCLUDE members found (JOB-less files a job includes);
+    #: last, so positional constructor calls keep their meaning.
+    includes: list[str] = field(default_factory=list)
 
     def lineage(self) -> LineageReport:
         """:func:`build_lineage` over :attr:`jobs`."""

@@ -780,4 +780,8 @@ GENERIC, READ UPDATE, LENGERR, READPREV after READNEXT), MAPFAIL, commands
 after RETURN, VARCHAR host variables, the empty `INSERT ... SELECT` and
 `--record-expectations` on bytes it cannot record. `test_cics_wire_task.py`
 now starts a new task after a RETURN or ABEND and reads with UPDATE before
-a REWRITE. None of this was run under GnuCOBOL in the cloud.
+a REWRITE. The review round adds a keyless DELETE of the held record after
+a plain READ, qualified VARCHAR host variables, the closing `|` that keeps a
+last VARCHAR's trailing blanks, LOW-VALUES leaving a stub to record, and
+RIDFLD after a LENGERR on a browse. None of this was run under GnuCOBOL in
+the cloud.

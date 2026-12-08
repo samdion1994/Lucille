@@ -649,7 +649,11 @@ findings tables is read without them: `unused` and `lint` are null).
   `lu init` writes a copybook path reads every program again instead of
   carrying rows stored without their copybooks.
 - Free-format `COPY` statements and COPY members without an extension are
-  found; PL/I `%INCLUDE` members (`.inc` and the like) are scanned.
+  found; PL/I `%INCLUDE` members (`.inc` and the like) are scanned. A `.pli`
+  is a program when its `name: PROC` header is found with comments removed,
+  or when the header could lie past the bytes read; copybook fields after a
+  `*>` inline comment are kept. The stored-results commands get
+  `--copybook-path=DIR` (one word, so a folder named `-cpy` is no option).
 - `unused_code` leaves out LINKAGE items a `USING` names (`in_using`),
   paragraphs that end a `THRU` range, and judges copybook fields by the
   spelling the copybook gives (COPY REPLACING); `1 THROUGH 12.` in a

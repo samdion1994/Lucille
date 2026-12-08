@@ -179,12 +179,13 @@ def sort_output_ddnames(step: Step) -> set[str]:
     """The DDs a sort *step* writes: ``SORTOUT``, every ``SORTOFnn`` it
     codes, and each ``OUTFIL``'s ``FNAMES=`` / ``FILES=`` DDs."""
     raw = _sysin_text(step, card_images=True) or ""
-    _, outputs = _io_ddnames(parse_control_statements(raw, _OPERATIONS))
+    inputs, outputs = _io_ddnames(parse_control_statements(raw, _OPERATIONS))
     outputs.add("SORTOUT")
+    # a SORTOFnn DD a JOINKEYS names (F1=SORTOF1) is read, not written
     outputs.update(
-        (dd.name or "").upper()
-        for dd in step.dd_statements
-        if (dd.name or "").upper().startswith("SORTOF")
+        name
+        for name in ((dd.name or "").upper() for dd in step.dd_statements)
+        if name.startswith("SORTOF") and name not in inputs
     )
     return outputs
 

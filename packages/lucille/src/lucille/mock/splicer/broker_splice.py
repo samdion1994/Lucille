@@ -68,7 +68,18 @@ def _cobol_ref(name: str) -> str:
 
 
 def _varchar(name: str, varchars: dict[str, tuple[str, str]]) -> tuple[str, str] | None:
-    return varchars.get(name.upper().rpartition(".")[2])
+    """The (length, text) items of host variable *name* (``:V`` or
+    ``:GROUP.V``) when it is a VARCHAR. *varchars* is keyed by each one's
+    path from its 01 (``REC.V``): a qualifier must be one of the groups it
+    sits in, so ``:B.V`` is not the VARCHAR ``A.V``; a name two VARCHARs
+    share with nothing to tell them apart is none."""
+    *quals, last = name.upper().split(".")
+    found = [
+        parts
+        for path, parts in varchars.items()
+        if path.split(".")[-1] == last and all(q in path.split(".")[:-1] for q in quals)
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 def _is_numeric(name: str, numeric: Collection[str]) -> bool:
@@ -223,12 +234,23 @@ def broker_dispatch_lines(
         "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
         "           END-STRING",
     ]
+    sent_varchar = False
     for field_name in in_fields:
         parts = _varchar(field_name, varchars)
         if parts is not None:
             lines.extend(_send_varchar_lines(field_name, parts))
+            sent_varchar = True
             continue
         lines.extend(_send_field_lines(field_name, _is_numeric(field_name, numeric)))
+    if sent_varchar:
+        # A closing "|" (an empty segment, which the handler skips) keeps a
+        # VARCHAR's trailing blanks from the request's TRIM TRAILING.
+        lines += [
+            "           STRING",
+            '               "|" DELIMITED BY SIZE',
+            "               INTO UT-BROKER-REQ WITH POINTER UT-BROKER-PTR",
+            "           END-STRING",
+        ]
     lines += [
         "           DISPLAY FUNCTION TRIM(UT-BROKER-REQ TRAILING)",
         "           MOVE SPACES TO UT-BROKER-RES",

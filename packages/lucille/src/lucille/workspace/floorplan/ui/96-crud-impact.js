@@ -458,14 +458,17 @@
   }
 
   // what was typed: an exact label, else the same label in any case, else a
-  // bare name ("cvact01y" for "CVACT01Y (copybook)"), members before stores
+  // bare name ("cvact01y" for "CVACT01Y (copybook)") that only one option has
   function pickOption(options, typed) {
     const want = typed.trim().toUpperCase();
     if (!want) return null;
-    return options.find((o) => o.label === typed.trim())
-      || options.find((o) => o.label.toUpperCase() === want)
-      || options.find((o) => o.label.replace(/ \([^()]*\)$/, '').toUpperCase() === want)
-      || null;
+    const exact = options.find((o) => o.label === typed.trim())
+      || options.find((o) => o.label.toUpperCase() === want);
+    if (exact) return exact;
+    // a bare name only when one option has it: two programs named B keep
+    // their paths in the label, and the user must pick one of those
+    const bare = options.filter((o) => o.label.replace(/ \([^()]*\)$/, '').toUpperCase() === want);
+    return bare.length === 1 ? bare[0] : null;
   }
 
   function renderImpact(main, api) {

@@ -84,8 +84,11 @@ def test_the_routing_block_without_folders_points_at_the_top(tmp_path: Path) -> 
     assert "src/" not in block and "jcl/" not in block and "copy/" not in block
 
 
-def _scan_db(root: Path) -> None:
+def _scan_db(root: Path, scanned: str | None = None) -> None:
     con = sqlite3.connect(root / "lucille-connections.db")
+    if scanned is not None:
+        con.execute("CREATE TABLE scans (id INTEGER PRIMARY KEY, repo_root TEXT)")
+        con.execute("INSERT INTO scans (repo_root) VALUES (?)", (scanned,))
     con.execute("CREATE TABLE entry_points (name TEXT, kind TEXT)")
     con.execute("CREATE TABLE files (name TEXT, path TEXT, kind TEXT, language TEXT)")
     con.execute("INSERT INTO entry_points VALUES ('CT00', 'cics_transaction')")
@@ -121,3 +124,50 @@ def test_init_takes_the_checkout_as_an_operand(
     assert "CLAUDE.md" in capsys.readouterr().out
     assert lucille_main(["init", str(split), "--root", str(split / "a")]) == 2
     assert "give the checkout once" in capsys.readouterr().err
+
+
+# -- CodeRabbit review on PR 133 ---------------------------------------------
+
+
+def test_a_database_scanned_elsewhere_is_named_so_it_is_not_refreshed(
+    split: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    elsewhere = tmp_path_factory.mktemp("private")
+    _scan_db(split, scanned=str(elsewhere))
+    assert agent.plan("What does transaction CT00 run?", _checkout(split)) == [
+        [agent.LU, "call-tree", "CT00", "--db", "lucille-connections.db"]
+    ]
+
+
+def test_a_database_scanned_here_is_not_pinned(split: Path) -> None:
+    _scan_db(split, scanned=str(split))
+    assert agent.plan("What does transaction CT00 run?", _checkout(split)) == [
+        [agent.LU, "call-tree", "CT00"]
+    ]
+
+
+def test_a_database_link_out_of_the_checkout_is_not_read(
+    split: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    _scan_db(outside)
+    try:
+        (split / "lucille-connections.db").symlink_to(
+            outside / "lucille-connections.db"
+        )
+    except OSError:
+        pytest.skip("no symbolic links here")
+    assert agent.plan("What does transaction CT00 run?", _checkout(split)) == []
+
+
+def test_a_checkout_path_with_a_hash_still_reads_its_database(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "team#1?x"
+    root.mkdir()
+    (root / "a").mkdir()
+    (root / "a" / "STAGE1.cbl").write_text(PROGRAM.replace("COPY INREC.", ""))
+    _scan_db(root)
+    assert agent.plan("What does transaction CT00 run?", _checkout(root)) == [
+        [agent.LU, "call-tree", "CT00"]
+    ]

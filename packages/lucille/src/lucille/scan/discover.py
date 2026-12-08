@@ -71,6 +71,8 @@ _COBOL_HEADER = re.compile(
 _PLI_MAIN = re.compile(
     r"^\s*[A-Z@#$][\w@#$]*\s*:\s*PROC(?:EDURE)?\b", re.IGNORECASE | re.MULTILINE
 )
+#: A PL/I comment, or an unclosed one running to the end of the text read.
+_PLI_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
 _ASM_SECTION = re.compile(
     r"^[A-Z@#$][A-Z0-9@#$_]{0,62}\s+(?:CSECT|RSECT|START|DSECT|AMODE|RMODE)\b",
     re.MULTILINE,
@@ -147,11 +149,16 @@ def _pl1_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
         return language, kind
     try:
         with path.open("rb") as handle:
-            text = decode(handle.read(SNIFF_BYTES))
+            head = handle.read(SNIFF_BYTES)
     except OSError:
         return language, kind
+    # PL/I comments may sit anywhere, `PAYROLL: /* entry */ PROC;` too.
+    text = _PLI_COMMENT.sub(" ", decode(head))
     if kind == "program":
-        return (language, kind) if _PLI_MAIN.search(text) else ("pl1", "copybook")
+        if _PLI_MAIN.search(text) or len(head) >= SNIFF_BYTES:
+            # a header past the bytes read is not known missing
+            return language, kind
+        return "pl1", "copybook"
     lines = _code_lines(text)
     if lines and _looks_like_copybook(lines) and not _PLI_MAIN.search(text):
         return "cobol", "copybook"

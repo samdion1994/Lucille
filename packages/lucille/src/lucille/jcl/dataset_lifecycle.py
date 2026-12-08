@@ -581,6 +581,9 @@ class _LifecycleChecker:
 
         if evt.action in ("OPEN_EXCLUSIVE", "OPEN_SHARED"):
             self._check_open(dsn, pos, evt, state, path)
+        elif evt.action in ("READ", "LOAD"):
+            # an IDCAMS REPRO / PRINT of a dataset an earlier step deleted
+            self._report_use_after_removal(dsn, pos, evt, state)
 
         # Only a normal-termination CATLG leaves the dataset cataloged for
         # the steps that follow: an abnormal one (DISP=(NEW,PASS,CATLG),
@@ -636,11 +639,13 @@ class _LifecycleChecker:
         if not deleted and evt.explicit_volume:
             return
         verb = "deleted" if deleted else "uncataloged"
+        how = f"used by IDCAMS {evt.command}" if evt.command else "opened"
+        where = "" if evt.command else f" (DD {evt.dd_label})"
         self._report(
             dsn,
             pos,
-            f"Dataset '{dsn}' opened in step '{evt.step_name}' "
-            f"(DD {evt.dd_label}) after being {verb} in step "
+            f"Dataset '{dsn}' {how} in step '{evt.step_name}'"
+            f"{where} after being {verb} in step "
             f"'{removed_by.step_name}'",
             evt,
         )
@@ -675,15 +680,24 @@ class _LifecycleChecker:
                 continue
             # Skip temporary datasets — handled by validate_data_dependencies
             events = [e for e in node.events if not e[0].startswith("&&")]
+            dds = [e for e in events if not e[2].command]
             # Dispositions take effect when the step ends, so a DD that
             # follows DISP=(OLD,DELETE) of the same dataset in the same step
             # still finds it there: check every DD first ...
-            for dsn, pos, evt in events:
+            for dsn, pos, evt in dds:
                 state[dsn] = self._check(
                     dsn, pos, evt, state.get(dsn, (None, None)), node.path
                 )
-            # ... then apply the dispositions, in DD order.
-            for dsn, _pos, evt in events:
+            # ... an IDCAMS command takes effect at once, so a DELETE then a
+            # DEFINE of one name in one step is no second creation ...
+            for dsn, pos, evt in events:
+                if evt.command:
+                    held = self._check(
+                        dsn, pos, evt, state.get(dsn, (None, None)), node.path
+                    )
+                    state[dsn] = self._dispose(evt, held)
+            # ... then apply the DD dispositions, in DD order.
+            for dsn, _pos, evt in dds:
                 state[dsn] = self._dispose(evt, state[dsn])
         return state
 

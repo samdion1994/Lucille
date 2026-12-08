@@ -251,8 +251,14 @@ def build_recording_report(
             continue
         not_text = _not_text_reason(value)
         if not_text is not None:
+            # Bytes that are not UTF-8 (packed or binary data) are what the
+            # field holds by its USAGE, so no later run records it; control
+            # bytes (LOW-VALUES in a field not yet filled) may be text next
+            # time, so that stub stays to be recorded.
             report.skipped.append(
-                SkippedStub(stub.line, stub.data_name, not_text, final=True)
+                SkippedStub(
+                    stub.line, stub.data_name, not_text, final="\ufffd" in value
+                )
             )
             continue
         report.recorded.append(RecordedExpectation(stub=stub, value=value))

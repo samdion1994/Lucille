@@ -361,8 +361,12 @@ longer than its field ("is N characters long and the field holds M") or
 holding a character the code page cannot encode; a number with non-ASCII
 digits, an ODO counter outside its `OCCURS m TO n`, a value a P-scaled field
 cannot store exactly (trailing P drops low-order digits, leading P keeps the
-first places zero); and a CSV or JSON column that names no field of the
-record. It exits 1 when it wrote fewer records than it read, with or without
+first places zero, checked on the digits so a long value cannot overflow the
+decimal context); text is measured without its padding on the side the field
+pads (`JUSTIFIED RIGHT`: the left). A CSV or JSON column that names no field
+of the record is a conversion error ("its values were not written"): reported
+on stderr, the record still written without it, and `--strict` refuses the
+file. It exits 1 when it wrote fewer records than it read, with or without
 `--strict`. A decoded record whose FILLER holds more than spaces, or whose
 text holds LOW-VALUES, gets a caveat (printed as `note:`): the round trip
 through text would lose those bytes. A sign zone in the last byte of an

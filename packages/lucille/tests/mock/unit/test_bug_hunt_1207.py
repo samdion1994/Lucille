@@ -241,3 +241,96 @@ def test_a_stub_that_can_never_be_recorded_stops_asking():
     assert "*> NOT RECORDABLE WS-PACKED -- " in rewritten
     assert "STUB EXPECT" not in rewritten
     assert scan_stub_expectations(rewritten, parse_cut(rewritten)).stubs == []
+
+
+# -- CodeRabbit review on PR 133 ---------------------------------------------
+
+
+def test_a_keyless_delete_takes_the_held_record_after_a_plain_read():
+    session = _accounts()
+    assert _read(session, "AB0001", UPDATE="1")[0] == 0
+    assert _read(session, "CD0001")[0] == 0  # moves the current record
+    assert session.execute_command("DELETE", {"FILE": "ACCTS"})[0] == 0
+    assert _read(session, "AB0001")[0] == 13
+    assert _read(session, "CD0001")[0] == 0
+
+
+QUALIFIED_CBL = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. VQ.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  A.
+           05  V.
+               49 VL   PIC S9(4) COMP.
+               49 VT   PIC X(20).
+       01  B.
+           05  V       PIC X(20).
+       PROCEDURE DIVISION.
+           GOBACK.
+"""
+
+
+def test_a_qualified_host_variable_finds_only_its_own_varchar():
+    layout = data_layout(parse(QUALIFIED_CBL, recovery=FAIL_FAST).ast)
+    assert layout.varchars == {"A.V": ("VL", "VT")}
+
+    def sent(name: str) -> str:
+        return "\n".join(
+            broker_dispatch_lines(
+                "SQL",
+                f"INSERT INTO T (C) VALUES (:{name})",
+                in_fields=[name],
+                out_fields=[],
+                numeric=layout.numeric,
+                varchars=layout.varchars,
+            )
+        )
+
+    assert "VT OF V OF A(1:FUNCTION MIN(" in sent("A.V")
+    plain = sent("B.V")
+    assert "VT OF" not in plain and "FUNCTION TRIM(V OF B TRAILING)" in plain
+
+
+def test_a_varchar_sent_last_keeps_its_trailing_blanks():
+    layout = data_layout(parse(VARCHAR_CBL, recovery=FAIL_FAST).ast)
+    lines = broker_dispatch_lines(
+        "SQL",
+        "INSERT INTO ACCOUNT (CUST_NAME) VALUES (:WS-VNAME)",
+        in_fields=["WS-VNAME"],
+        out_fields=[],
+        numeric=layout.numeric,
+        varchars=layout.varchars,
+    )
+    display = next(i for i, line in enumerate(lines) if "DISPLAY" in line)
+    # a closing "|" after the text, before the request is trimmed
+    assert lines[display - 3] == '               "|" DELIMITED BY SIZE'
+    from lucille.mock.runtime.broker import parse_request
+
+    request = parse_request("__LUCILLE_REQ__|1|SQL|K|WS-VNAME=BOB |")
+    assert request is not None and request.fields == {"WS-VNAME": "BOB "}
+
+
+def test_low_values_leave_the_stub_to_record_next_time():
+    scan = scan_stub_expectations(CUT, parse_cut(CUT))
+    suite_result = _TestSuiteResult(
+        suite_name="S",
+        results=[
+            _TestResult(
+                case_id="001", case_name="export", recorded=[("WS-PACKED", "\x00\x00")]
+            )
+        ],
+    )
+    report = build_recording_report(scan, suite_result)
+    assert report.skipped and not report.skipped[0].final
+    assert rewrite_cut_text(CUT, report) is None
+
+
+def test_lengerr_on_a_browse_still_moves_ridfld():
+    wire = _bank()
+    wire.put("RIDFLD", b"ALICE   ")
+    assert wire.command("STARTBR", FILE="USERS", HANDLED="1") == 0
+    wire.put("RIDFLD", b"        ")
+    resp = wire.command("READNEXT", FILE="USERS", LENGTH="10", INTO="1", HANDLED="1")
+    assert resp == 22
+    assert wire.get("RIDFLD") == b"ALICE   "

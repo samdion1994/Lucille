@@ -2093,4 +2093,9 @@ refused (UNMOCKED_CICS) before it runs.
 `TEXT(1:FUNCTION MIN(LEN, FUNCTION LENGTH(TEXT)))` and `_receive_varchar_lines`
 moves the returned length (`NAME#L`, `VARCHAR_LENGTH_MARK`) and text into
 the two level-49 items; `VARCHAR_FIELD` (`__VARCHAR`) lists them for the
-handler.
+handler. `DataLayout.varchars` is keyed by the path from the 01 (`REC.V`):
+`_varchar` takes a host variable's qualifiers as groups it must sit in, so
+`:B.V` is never the VARCHAR `A.V` (and a name two VARCHARs share with no
+qualifier to tell them apart is none). A request that sends a VARCHAR ends
+with a `|` (an empty segment the handler skips), so the request's `TRIM
+TRAILING` keeps the last VARCHAR's trailing blanks.

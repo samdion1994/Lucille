@@ -1306,14 +1306,18 @@ flags, `lucille.toml` handling and output formats are unchanged.
 
 On a checkout with several folders: `analyze codebase-graph` and
 `copybook-impact` walk every directory given (a mix of directories and files
-is the only usage error, "not both"); the stored graph parts are reused only
+is the only usage error, "not both"; a file under two of the folders given
+is listed once); the stored graph parts are reused only
 for a single directory. `lu ask` gives `reach` one `--jcl DIR` flag per JCL
 folder. `lu init` takes the checkout as an operand (`lu init DIR`, same as
 `--root DIR`; both with different values is a usage error), and its routing
 block replaces the help's `src/`, `jcl/` and `copy/` placeholders with the
 checkout's folders (`.` when it has none, `--copybook-path DIR/` per
 copybook folder). When the question names nothing the COBOL source declares,
-`ask` reads the scan database at the root (if there is one): a CICS
+`ask` reads the scan database at the root (if there is one, as a file under
+the root: a link out of it is not read; opened through `Path.as_uri()`, so a
+`#` or `?` in the path is no URI syntax; a database last scanned from
+another folder is named with `--db` so the command reads it as it is): a CICS
 transaction it names becomes `lu call-tree T`, an assembler or PL/I program
 `lu metrics P` (planned as `["@lu", ...]`, run as `python -m lucille ...`
 without the config flags).

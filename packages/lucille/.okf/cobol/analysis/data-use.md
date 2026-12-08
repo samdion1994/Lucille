@@ -1298,7 +1298,9 @@ The artifact is read as UTF-8 (not the platform default, #26).
 USING` or an `ENTRY ... USING` names with `in_using` (`to_dict()` key
 `in_using`, set only when true). The item is named there and holds its place
 in the caller's argument list, so removing it would shift every later
-parameter: `lu scan`'s `unused_code` leaves these items out.
+parameter: `lu scan`'s `unused_code` leaves these items out. Only the
+analysed unit's own `USING` lists count (not those of another program in
+the file, nor a contained program's `ENTRY`).
 
 ## Caveats
 

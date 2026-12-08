@@ -198,3 +198,49 @@ def test_generated_python_codec_refuses_text_too_long():
     with pytest.raises(ValueError, match="longer than"):
         ns["_encode_text"]("toolong", 4)
     assert ns["_encode_text"]("ok  ", 2) == "ok".encode(ns["CHARSET"])
+
+
+# -- CodeRabbit review on PR 133 ---------------------------------------------
+
+
+def test_a_long_value_in_a_p_scaled_field_is_checked_not_raised():
+    cpy = """\
+       01  W-REC.
+           05  W1  PIC 9(29)PP.
+           05  W2  PIC 9(3)PP.
+"""
+    out, report = _convert(
+        cpy,
+        '{"W1":"1234567890123456789012345678900","W2":"12300"}\n'
+        '{"W1":"1234567890123456789012345678901","W2":"12345"}\n',
+    )
+    found = _errors(report)
+    assert (0, "W1") not in found and (0, "W2") not in found
+    assert "multiple of 100" in found[(1, "W1")]
+    assert "multiple of 100" in found[(1, "W2")]
+    assert report.records_written == 1
+
+
+def test_justified_right_text_drops_its_left_padding():
+    cpy = """\
+       01  J-REC.
+           05  JR  PIC X(3) JUSTIFIED RIGHT.
+"""
+    _, report = _convert(cpy, '{"JR":"   ABC"}\n')
+    assert report.ok, report.errors
+    _, long = _convert(cpy, '{"JR":"ABCD"}\n')
+    assert "is 4 characters long" in _errors(long)[(0, "JR")]
+
+
+def test_a_masked_card_number_keeps_its_trailing_p_zero():
+    cpy = """\
+       01  C-REC.
+           05  CARD-NUM  PIC 9(12)P.
+"""
+    out, report = _convert(
+        cpy, '{"CARD-NUM":"4111111111110"}\n', target=ConvertFormat.JSONL, mask_pii=True
+    )
+    assert report.ok, report.errors
+    masked = out.decode()
+    assert "4111111111110" not in masked
+    assert '0"' in masked  # the P position stays zero, so the record fits

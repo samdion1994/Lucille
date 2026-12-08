@@ -104,6 +104,19 @@ _NOT_NAMES = frozenset(
 )
 
 
+def _before_inline_comment(code: str) -> str:
+    """*code* up to a ``*>`` inline comment that is not inside a literal."""
+    quote = ""
+    for at, char in enumerate(code):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif code.startswith("*>", at):
+            return code[:at]
+    return code
+
+
 def copybook_fields(text: str) -> list[list[Any]]:
     """The data items a copybook's text declares: ``[name, level, line]``."""
     fields: list[list[Any]] = []
@@ -116,8 +129,9 @@ def copybook_fields(text: str) -> list[list[Any]]:
         fixed = len(line) > 7 and not line[:6].strip(" 0123456789")
         code = line[6:72] if fixed else line
         found = _ENTRY.match(code) if ended else None
-        if code.strip():
-            ended = code.rstrip().endswith(".")
+        code_part = _before_inline_comment(code)
+        if code_part.strip():
+            ended = code_part.rstrip().endswith(".")
         if not found:
             continue
         level, name = int(found.group(1)), found.group(2).upper().rstrip(".")
