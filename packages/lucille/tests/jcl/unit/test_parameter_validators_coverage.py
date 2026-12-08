@@ -23,12 +23,11 @@ class TestDISPValidatorCoverage:
         result = DISPValidator.validate("")
         assert result.is_valid is True
 
-    def test_disp_extra_parameters_warning(self):
-        """DISP with >3 parameters produces a warning (lines 104-107)."""
+    def test_disp_extra_parameters_error(self):
+        """DISP with >3 subparameters is an error: z/OS rejects it."""
         result = DISPValidator.validate("NEW,CATLG,DELETE,EXTRA")
-        assert result.is_valid is True  # Not an error, just a warning
-        assert len(result.warnings) > 0
-        assert any("4 parameters" in w for w in result.warnings)
+        assert result.is_valid is False
+        assert any("4 subparameters" in e for e in result.errors)
 
     def test_disp_new_pass_warning(self):
         """DISP=(NEW,PASS) produces a warning (lines 91-94)."""

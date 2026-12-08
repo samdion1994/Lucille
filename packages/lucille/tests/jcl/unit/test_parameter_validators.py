@@ -81,8 +81,9 @@ class TestDISPValidator:
         """Test DISP with too many parameters."""
         result = DISPValidator.validate("NEW,CATLG,DELETE,EXTRA")
 
-        assert result.is_valid is True  # Valid but with warning
-        assert len(result.warnings) > 0
+        # z/OS rejects a fourth subparameter (2026-12-08 bug hunt)
+        assert result.is_valid is False
+        assert any("4 subparameters" in e for e in result.errors)
 
 
 class TestDatasetNameValidator:

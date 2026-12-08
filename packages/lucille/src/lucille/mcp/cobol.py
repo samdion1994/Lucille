@@ -933,12 +933,21 @@ TOOLS: tuple[ToolSpec, ...] = (
         name) with what it uses and what uses it; path gives the shortest
         chain of calls, copies and data from id to to; impact lists what a
         change to id reaches; crud gives its row or column of the
-        create/read/update/delete matrix.""",
+        create/read/update/delete matrix; facts gives what the map's scan
+        database records about id (or each name in query).""",
         (
-            _arg("command", str, "overview, find, show, path, impact or crud"),
-            _arg("query", str | None, "find: the words to look for", default=None),
+            _arg("command", str, "overview, find, show, path, impact, crud or facts"),
             _arg(
-                "id", str | None, "show / path / impact / crud: the item", default=None
+                "query",
+                str | None,
+                "find: the words to look for; facts: names",
+                default=None,
+            ),
+            _arg(
+                "id",
+                str | None,
+                "show / path / impact / crud / facts: the item",
+                default=None,
             ),
             _arg("to", str | None, "path: the item to reach", default=None),
             _arg(

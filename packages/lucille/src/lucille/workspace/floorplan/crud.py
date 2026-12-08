@@ -133,6 +133,9 @@ def _dd_letter(link: ScanLink) -> str:
         return "C"
     parsed = parse_disposition(str(link.detail.get("disp") or "").strip())
     letters = ""
+    if parsed.status == "MOD" and parsed.normal == "DELETE":
+        # (MOD,DELETE): the clean-up idiom, allocate if missing to delete it
+        return "D"
     if link.type == "creates_dataset":
         letters = "U" if parsed.status == "MOD" else "C"
     if parsed.normal == "DELETE":  # deleted at step end (not only on failure)

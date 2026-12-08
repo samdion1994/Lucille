@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from lucille.workspace.floorplan.cli import query_facts
 from lucille.workspace.floorplan.query import GraphQuery, QueryError, load_graph
 
 from ..envelope import Response, ToolError, clamp_limit
@@ -31,8 +32,9 @@ class MapTools(BaseTools):
     ) -> dict[str, Any]:
         """The map's parts, members and transactions: overview (the parts
         and flows), find (by name and description: *query*), show (one item
-        by *id*: what it uses, what uses it) or path (the shortest chain of
-        calls, copies and data from *id* to *to*)."""
+        by *id*: what it uses, what uses it), path (the shortest chain of
+        calls, copies and data from *id* to *to*) or facts (what the map's
+        scan database records about *id*, or the names in *query*)."""
         file = map_path(self.workspace.root)
         if not file.is_file():
             raise ToolError(
@@ -46,6 +48,13 @@ class MapTools(BaseTools):
             "crud": [id or ""],
         }
         response = Response()
+        if command == "facts":
+            names = [n for n in ((query or "").split() or [id or ""]) if n]
+            try:
+                facts = query_facts(load_graph(file), file, None, names)
+            except QueryError as exc:
+                raise ToolError(str(exc)) from exc
+            return response.build({"items": response.cap(facts, clamp_limit(limit), "items")})
         try:
             graph = GraphQuery(load_graph(file))
             result = graph.run(command, args.get(command, []), kind, clamp_limit(limit))

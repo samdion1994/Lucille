@@ -1327,6 +1327,11 @@ _SAFE_PICKLE_STDLIB: dict[str, frozenset[str]] = {
     "pathlib": frozenset(
         {"PosixPath", "PurePosixPath", "PureWindowsPath", "WindowsPath"}
     ),
+    # Python 3.13 moved the path classes to pathlib._local; a cache written
+    # there names them so, and refusing them meant the cache was never reused
+    "pathlib._local": frozenset(
+        {"PosixPath", "PurePosixPath", "PureWindowsPath", "WindowsPath"}
+    ),
 }
 
 

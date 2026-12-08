@@ -419,6 +419,23 @@ def _data_items(con: sqlite3.Connection, name: str) -> list[dict[str, Any]]:
     return items
 
 
+def _nested_owner(con: sqlite3.Connection, upper: str) -> list[dict[str, Any]]:
+    """The file a program nested in another is compiled in: its name is no
+    file name, so a lookup by name found nothing."""
+    return [
+        row
+        for row in _rows(
+            con,
+            "SELECT id, path, language, kind, name, parse_status,"
+            " COALESCE(error, '') AS error, defines_json FROM files"
+            " WHERE language = 'cobol' AND defines_json LIKE ? ORDER BY path",
+            f"%{upper}%",
+        )
+        if upper
+        in (json.loads(row.pop("defines_json") or "{}").get("nested_program") or [])
+    ]
+
+
 def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
     """What *raw* names: files (by name or path), a dataset, copybook
     fields (``COPYBOOK.FIELD`` or the bare field name)."""
@@ -432,6 +449,8 @@ def find_items(con: sqlite3.Connection, raw: str) -> list[dict[str, Any]]:
         upper,
         name,
     )
+    if not files:
+        files = _nested_owner(con, upper)
     items = [_file_item(con, row) for row in files]
     # a GDG generation is stored under its base: APP.HIST(+1) is APP.HIST
     upper = jcl_api.dataset_key(upper) or upper

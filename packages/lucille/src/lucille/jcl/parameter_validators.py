@@ -116,10 +116,11 @@ class DISPValidator:
                 f"Invalid DISP abnormal termination: {parts[2]}. Valid values: {cls._VALID_ABNORMAL_TERM_STR}"
             )
 
-        # Too many parameters
+        # Too many parameters: z/OS JCL rejects the statement (IEFC009I)
         if len(parts) > 3:
-            warnings.append(
-                f"DISP has {len(parts)} parameters, expected 1-3. Extra parameters will be ignored."
+            errors.append(
+                f"DISP has {len(parts)} subparameters, expected 1-3: status,"
+                " normal and abnormal termination"
             )
 
         return ValidationResult.from_errors(errors, warnings)

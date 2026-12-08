@@ -400,6 +400,35 @@ def _is_program_source(path: str) -> bool:
     return _PROGRAM_START_RE.search(head) is not None
 
 
+_PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
+
+
+_DATA_ENTRY_RE = re.compile(
+    r"^[^*\n]{0,7}\s*(?:0?[1-9]|[1-4][0-9]|66|77|88)\s+[A-Z0-9][A-Z0-9-]*[\s.]",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def may_be_program(path: str) -> bool:
+    """Whether a member found by a directory walk may be a program: it has
+    an ``IDENTIFICATION DIVISION`` header or a ``PROGRAM-ID`` in its first
+    64 KB (or is longer, so one may come later). A member with neither is a
+    copybook saved under a program suffix (exports often give every member
+    ``.cbl``): parsing it as a program only fails."""
+    try:
+        with open(path, encoding="latin-1") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return True  # the parse says what is wrong
+    if len(head) >= 65536 or not head.strip():
+        return True
+    if _PROGRAM_START_RE.search(head) or _PROGRAM_ID_RE.search(head):
+        return True
+    # no program header: a copybook when it holds data entries (01 X ...);
+    # anything else is left to the parse, which reports what it is
+    return not _DATA_ENTRY_RE.search(head)
+
+
 def find_copybook_file(
     member_name: str,
     search_config: CopybookSearchPath,
@@ -518,6 +547,12 @@ def find_copybook_file(
     )
 
 
+def _dir_parts(directory: str) -> tuple[str, ...]:
+    return tuple(
+        p for p in os.path.normcase(directory).replace("\\", "/").split("/") if p
+    )
+
+
 class PathResolver:
     """
     Wrapper class for path resolution functionality.
@@ -553,6 +588,7 @@ class PathResolver:
         # resolver's lifetime, like the caches above.
         self._real_paths: dict[str, str] = {}
         self._contained: set[str] = set()
+        self._nearest = os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest"
 
     def _build_directory_index(self) -> dict[str, list[str]]:
         """Build an index of all copybook files across search directories.
@@ -606,6 +642,28 @@ class PathResolver:
             if os.path.abspath(search_dir) == parent:
                 return rank
         return len(self.search_config.directories)
+
+    def _nearness(self, hit: str, exclude: Collection[str]) -> tuple[int, int]:
+        """How far *hit*'s directory is from the program being expanded
+        (the first file of *exclude*, the expansion stack), smaller is
+        nearer, when ``LUCILLE_COPYBOOK_ORDER=nearest``; ``(0, 0)`` (no
+        effect: configured order) otherwise. The scan sets it, because it
+        passes every copybook folder it found, in no meaningful order, and
+        a program's member is the one nearest it, as its ``includes`` row
+        says, not the first folder's namesake."""
+        if not self._nearest or not isinstance(exclude, Sequence) or not exclude:
+            return (0, 0)
+        origin = exclude[0]
+        if not isinstance(origin, str) or origin.startswith("<"):
+            return (0, 0)
+        origin_parts = _dir_parts(os.path.dirname(os.path.abspath(origin)))
+        hit_parts = _dir_parts(os.path.dirname(hit))
+        depth = 0
+        for a, b in zip(origin_parts, hit_parts, strict=False):
+            if a != b:
+                break
+            depth += 1
+        return (-depth, len(hit_parts) - depth)
 
     def _real_path(self, path: str) -> str:
         real = self._real_paths.get(path)
@@ -697,6 +755,8 @@ class PathResolver:
         """
         # Tier 1: Resolution cache (exact match from prior call)
         cache_key = f"{member_name}::{library_qualifier or ''}"
+        if self._nearest and isinstance(exclude, Sequence) and exclude:
+            cache_key += "::" + os.path.dirname(os.path.abspath(str(exclude[0])))
         excluded = self._excluded(exclude)
         cached = self._resolution_cache.get(cache_key)
         if cached is not None and self._key(cached) not in excluded:
@@ -774,23 +834,21 @@ class PathResolver:
                 key = name if self.search_config.case_sensitive else name.upper()
                 if key not in candidates:
                     candidates.append(key)
-            best: tuple[int, int, str] | None = None
+            best: tuple[int, int, int, int, str] | None = None
             for order, key in enumerate(candidates):
-                hit = next(
-                    (
-                        path
-                        for path in self._dir_index.get(key, ())
-                        if self._key(path) not in excluded
-                    ),
-                    None,
-                )
-                if hit is None:
-                    continue
-                ranked = (self._directory_rank(hit), order, hit)
-                if best is None or ranked < best:
-                    best = ranked
+                for hit in self._dir_index.get(key, ()):
+                    if self._key(hit) in excluded:
+                        continue
+                    ranked = (
+                        *self._nearness(hit, exclude),
+                        self._directory_rank(hit),
+                        order,
+                        hit,
+                    )
+                    if best is None or ranked < best:
+                        best = ranked
             if best is not None:
-                result = best[2]
+                result = best[-1]
                 self._validate_indexed_result(result)
                 file_size = os.path.getsize(result)
                 if file_size > self.search_config.max_file_size:

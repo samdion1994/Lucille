@@ -158,6 +158,8 @@ class _Uses:
 
     def __init__(self) -> None:
         self.calls: set[str] = set()
+        #: the programs an EXEC CICS XCTL passes control to
+        self.transfers: set[str] = set()
         self.runs: list[str] = []
         self.utilities: list[str] = []
         self.reads: set[str] = set()
@@ -200,11 +202,17 @@ class _Uses:
 
 def _uses(con: sqlite3.Connection) -> dict[int, _Uses]:
     found: dict[int, _Uses] = defaultdict(_Uses)
-    for file_id, detail, *row in con.execute(
-        "SELECT source_file_id, detail_json, source_name, type, target_name,"
-        " target_kind, resolution, derived FROM connections"
+    for file_id, target_id, detail, *row in con.execute(
+        "SELECT source_file_id, target_file_id, detail_json, source_name, type,"
+        " target_name, target_kind, resolution, derived FROM connections"
         " ORDER BY source_file_id, line, id"
     ):
+        if row[1] == CALLS and target_id == file_id:
+            continue  # a program nested in the same file: compiled with it
+        if row[1] == CALLS and '"XCTL"' in detail:
+            if json.loads(detail).get("cics_command") == "XCTL" and row[4] != SYSTEM:
+                found[file_id].transfers.add(row[2])
+                continue
         step = str(json.loads(detail).get("step", "")) if row[1] == EXECUTES else ""
         found[file_id].add((*row, step))
     for file_id, step, dataset, mode in con.execute(
@@ -279,6 +287,10 @@ def _program_text(row: sqlite3.Row, uses: _Uses, starters: list[str]) -> str:
         parts.append(f"Started by {listed(starters)}.")
     if uses.calls:
         parts.append(f"Calls {listed(sorted(uses.calls))}.")
+    if uses.transfers - uses.calls:
+        parts.append(
+            f"Passes control (XCTL) to {listed(sorted(uses.transfers - uses.calls))}."
+        )
     parts.extend(_reads_writes(uses))
     parts.extend(_screen_parts(uses, starters))
     if row["validations"] or row["calculations"]:

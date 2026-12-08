@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 import zlib
 from collections.abc import Iterable
@@ -70,12 +71,51 @@ def is_database(directory: str | Path) -> bool:
     return path.suffix == ".db" and not path.is_dir()
 
 
+#: Entries of a directory that are never a COPY member: the scan database
+#: and SQLite's files beside it, and what ``lu init`` writes. A directory's
+#: stamp leaves them out, so writing the database into the checkout root
+#: (where copybooks may sit) does not make every stored result stale.
+_NOT_MEMBER_SUFFIXES = (
+    ".db",
+    ".db-journal",
+    ".db-wal",
+    ".db-shm",
+    ".md",
+    ".toml",
+    ".json",
+    ".pickle",
+    ".lock",
+    ".tmp",
+)
+
+
+def _listing_stamp(path: str) -> Stamp:
+    """A directory's stamp: a digest of the names in it that could be a
+    COPY member (hidden entries and :data:`_NOT_MEMBER_SUFFIXES` left out),
+    and how many there are. A member added, removed or renamed changes it;
+    a database written beside the members does not."""
+    try:
+        names = sorted(
+            entry.name
+            for entry in os.scandir(path)
+            if not entry.name.startswith(".")
+            and not entry.name.lower().endswith(_NOT_MEMBER_SUFFIXES)
+        )
+    except OSError:
+        return None
+    digest = hashlib.sha256("\0".join(names).encode("utf-8")).digest()
+    return (int.from_bytes(digest[:7], "big"), len(names))
+
+
 def stamp(path: str) -> Stamp:
-    """``(mtime_ns, size)`` of *path*, or None when it does not exist."""
+    """``(mtime_ns, size)`` of *path*, or None when it does not exist; for
+    a directory, :func:`_listing_stamp`."""
     try:
         info = os.stat(path)
     except OSError:
         return None
+    if stat.S_ISDIR(info.st_mode):
+        return _listing_stamp(path)
     return (info.st_mtime_ns, info.st_size)
 
 

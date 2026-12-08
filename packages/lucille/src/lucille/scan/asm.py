@@ -15,10 +15,12 @@ table rows as COBOL's.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from lucille.asm import api as asm_api
+from lucille.core.lines import split_source_lines
 from lucille.scan.cobol_sql import text_sql_connections
 from lucille.scan.model import (
     ACCESSES_DATABASE,
@@ -131,7 +133,8 @@ def _logical_lines(text: str) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     pending: list[str] = []
     start = 0
-    for number, raw in enumerate(text.splitlines(), 1):
+    # physical records: str.splitlines also breaks at a form feed
+    for number, raw in enumerate(split_source_lines(text), 1):
         if not pending and (raw.startswith("*") or raw.startswith(".*")):
             continue
         body = raw[:71] if not pending else raw[15:71]
@@ -255,11 +258,17 @@ def _local_calls(out: AsmExtract, rel: str) -> None:
             conn.detail["local_csect"] = True
 
 
-def extract_program(text: str, rel: str, stem: str) -> AsmExtract:
+def extract_program(
+    text: str, rel: str, stem: str, macro_paths: Sequence[str] = ()
+) -> AsmExtract:
     """Parse the assembler program in *text* and list its names and
-    connections."""
+    connections; *macro_paths* is the macro library (none: the parser's
+    default, ``$HLASM_MACLIB_PATH``)."""
     result = asm_api.parse_hlasm(
-        text, filename=rel, recovery_mode=asm_api.ErrorRecoveryMode.COLLECT_ALL
+        text,
+        filename=rel,
+        recovery_mode=asm_api.ErrorRecoveryMode.COLLECT_ALL,
+        macro_paths=list(macro_paths) or None,
     )
     ast = getattr(result, "ast", None)
     names, csects = _local_names(ast, stem)

@@ -37,7 +37,7 @@ def test_hash_and_at_in_db2_names_parse_and_round_trip():
         + "           STOP RUN.\n"
     )
     assert text == (
-        "SELECT ACCT#, @ADDR, C#1, X$Y INTO:WS-A FROM T#TAB WHERE K# = 1 "
+        "SELECT ACCT#, @ADDR, C#1, X$Y INTO :WS-A FROM T#TAB WHERE K# = 1 "
         "AND B = 'X # Y'"
     )
 

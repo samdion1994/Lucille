@@ -173,7 +173,9 @@ def test_stale_descriptions(repo: Path, built: Path) -> None:
         {"files": {"cbl/ORDCALC.cbl": {"name": "Calc", "d": "Works out totals."}}},
     )
     assert main(["build", str(repo), "--no-progress"]) == 0  # records it
-    (repo / "cbl" / "ORDCALC.cbl").write_text("      * changed\n")
+    # changed, still a program (a member with no PROGRAM-ID is a copybook)
+    calc = repo / "cbl" / "ORDCALC.cbl"
+    calc.write_text(calc.read_text() + "      * changed\n")
     warnings: list[str] = []
     out = built
     found = {"cbl/ORDCALC.cbl": {"name": "Calc", "d": "Works out totals."}}

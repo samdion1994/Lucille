@@ -1987,6 +1987,18 @@ def _abutting_pair(
     return next_loc.column == loc.column + len(token.value or "")
 
 
+def _spaced_colon(prev: Token | None, token: Token) -> bool:
+    """True for a ``:`` the source separates from the token before it."""
+    if prev is None or token.type != TokenType.COLON:
+        return False
+    loc, prev_loc = token.location, prev.location
+    if loc is None or prev_loc is None:
+        return False
+    if loc.line != prev_loc.line:
+        return True
+    return loc.column > prev_loc.column + len(prev.value or "")
+
+
 def _is_end_exec(token: Token) -> bool:
     return token.type == TokenType.END_EXEC or bool(
         token.type == TokenType.IDENTIFIER
@@ -2114,7 +2126,13 @@ def collect_exec_sql_text(
             )
             no_space_before = (
                 prev_was_colon
-                or token.type in _EXEC_SQL_NO_SPACE_BEFORE
+                or (
+                    token.type in _EXEC_SQL_NO_SPACE_BEFORE
+                    # SQL keeps the space the program wrote before a host
+                    # variable (`SET :X`, `INTO :X`): a MOCK SQL key and
+                    # a message quote the statement as written
+                    and not (sql and _spaced_colon(prev_token, token))
+                )
                 or _is_split_relational_operator(prev_token, token)
                 or _follows_qualifier_period(prev_token, token)
             )

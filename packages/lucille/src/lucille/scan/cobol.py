@@ -363,7 +363,9 @@ def copy_connections(
     member names, as written, are appended to *members* when given.
     """
     rows = []
-    for stmt in cobol_api.extract_copy_statements(text, rel, sql_include=True):
+    for stmt in cobol_api.extract_copy_statements(
+        text, rel, sql_include=True, active_only=True
+    ):
         if members is not None and stmt.member_name:
             members.append(stmt.member_name)
         name = cobol_api.copy_member_key(stmt.member_name)

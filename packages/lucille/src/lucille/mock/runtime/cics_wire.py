@@ -357,6 +357,10 @@ class CicsTask(WireTask):
                 )
         elif verb == "RETURN" and self.session.link_depth:
             return self._linked_return(command)
+        elif verb == "XCTL" and not self._program_known(command.name("PROGRAM")):
+            # As LINK: a program CICS cannot find is PGMIDERR, which the
+            # program gets back (with RESP) instead of the task abending
+            return RESP_PGMIDERR
         else:
             # With no COMMAREA the next program starts with none: the
             # session must not hand on the one this task was given.
@@ -521,6 +525,8 @@ class CicsTask(WireTask):
                     self._out["RIDFLD"] = (key, False)
             if cut and resp == RESP_NORMAL:
                 return RESP_LENGERR
+        if "NUMREC" in out and command.has("NUMREC"):
+            self._numbers["NUMREC"] = int(out["NUMREC"])
         return resp
 
     def _queue(self, command: _Command) -> int:
@@ -536,12 +542,19 @@ class CicsTask(WireTask):
         resp, out = self.session.execute_command(f"{command.verb} {kind}", args)
         if resp != RESP_NORMAL:
             return resp
-        if "INTO" in out:
-            self._write("INTO", out["INTO"], pad=False)
-            self._numbers["LENGTH"] = len(out["INTO"])
         for option in ("ITEM", "NUMITEMS"):
             if option in out:
                 self._numbers[option] = int(out[option])
+        if "INTO" in out:
+            item = out["INTO"]
+            # An item longer than LENGTH says the area is: CICS fills the
+            # area, sets LENGTH to the item's length and answers LENGERR.
+            room = command.number("LENGTH") if command.has("LENGTH") else None
+            cut = room is not None and 0 <= room < len(item)
+            self._write("INTO", item[:room] if cut else item, pad=False)
+            self._numbers["LENGTH"] = len(item)
+            if cut:
+                return RESP_LENGERR
         return resp
 
 

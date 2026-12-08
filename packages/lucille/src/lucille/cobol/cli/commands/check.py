@@ -212,6 +212,18 @@ def _posix_rel(path: str, root: str) -> str:
     return os.path.relpath(path, root).replace(os.sep, "/")
 
 
+def _declares_program(path: str) -> bool:
+    """Whether the file at *path* has a PROGRAM-ID: a program kept in (or
+    below) a folder that also holds copybooks is still a program, and only a
+    member with none is a copybook saved under a program suffix."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return False
+    return _PROGRAM_ID.search(head) is not None
+
+
 def _under(path: str, directories: Iterable[str]) -> bool:
     for directory in directories:
         rel = os.path.relpath(path, directory)
@@ -298,7 +310,11 @@ def discover_layout(
     if not layout.copybook_dirs:
         layout.copybook_dirs = sorted(copy_dirs)
         layout.discovered.append("copybook path")
-    layout.programs = [p for p in found_programs if not _under(p, layout.copybook_dirs)]
+    layout.programs = [
+        p
+        for p in found_programs
+        if not _under(p, layout.copybook_dirs) or _declares_program(p)
+    ]
     for path in layout.programs:
         program_dirs.add(os.path.dirname(path))
     if not layout.callee_dirs:

@@ -78,6 +78,10 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
     proc.communicate()
 
 
+#: Set in a child's environment when a read-only tool started it.
+READ_ONLY_ENV = "LUCILLE_READ_ONLY"
+
+
 class MaintenanceTools(BaseTools):
     """``check_changes``, ``unused_code``, ``ask``."""
 
@@ -142,6 +146,7 @@ class MaintenanceTools(BaseTools):
         *,
         module: str = "lucille.cobol",
         timeout: int | None = None,
+        read_only: bool = False,
     ) -> tuple[int, str, str]:
         """Run ``python -m *module*`` in short waits, so a cancelled
         request (#59) kills it and gives the workspace lock back at once
@@ -163,7 +168,14 @@ class MaintenanceTools(BaseTools):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                env={
+                    **os.environ,
+                    "PYTHONIOENCODING": "utf-8",
+                    # read_only: a command run for run_command reads the
+                    # scan database as it is (`lu ask` then routes to
+                    # `lu metrics --db`), never brings it up to date
+                    **({READ_ONLY_ENV: "1"} if read_only else {}),
+                },
                 **_new_process_group(),
             )
         except OSError as exc:

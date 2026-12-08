@@ -339,6 +339,8 @@ class _SiteDispatch:
     sqlcode: bool
     dibstat: bool
     sqlerrd: bool = False
+    #: The program has SQLWARN0 and SQLWARN1 (an SQLCA).
+    sqlwarn: bool = False
     #: Cursor name -> the (host variable, indicator) pairs of its DECLARE,
     #: for the cursors a `USE REAL SQL` case opens.
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
@@ -420,6 +422,8 @@ class _SiteDispatch:
             named.append(("SQLSTATE", "SQLSTATE", False))
         if self.sqlerrd:
             named.append(("SQLERRD3", "SQLERRD(3)", True))
+        if self.sqlwarn:  # a string cut to fit its host variable warns
+            named += [("SQLWARN0", "SQLWARN0", False), ("SQLWARN1", "SQLWARN1", False)]
         dispatched = broker_dispatch_lines(
             "SQL",
             raw_sql,
@@ -431,6 +435,7 @@ class _SiteDispatch:
             case_id=case_id,
             no_answer_status="-901",
             varchars=self.layout.varchars if self.layout else None,
+            shapes=self.layout.shapes if self.layout else None,
         )
         return _in_branch([line.lstrip() for line in dispatched])
 
@@ -816,6 +821,7 @@ def build_site_dispatch(
     dibstat: bool = False,
     sqlerrd: bool = False,
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None,
+    sqlwarn: bool = False,
 ) -> list[str]:
     """EVALUATE block replacing one mocked boundary statement.
 
@@ -950,6 +956,7 @@ def build_site_dispatch(
         dibstat=dibstat,
         sqlerrd=sqlerrd,
         real_cursors=real_cursors,
+        sqlwarn=sqlwarn,
     )
     lines = []
     if lifted_clauses:

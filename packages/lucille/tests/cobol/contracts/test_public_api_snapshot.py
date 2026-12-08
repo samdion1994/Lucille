@@ -136,6 +136,7 @@ API = [
     "encode_record",
     "expand_copybooks",
     "extract_copy_statements",
+    "facts_stamp",
     "file_io_facts",
     "filter_by_severity",
     "flag_record_layout",

@@ -64,7 +64,7 @@ def header_comments(text: str) -> list[str]:
     for line in text.splitlines()[:HEAD_LINES]:
         stripped = line.rstrip()
         if stripped.startswith("//*"):
-            body = stripped[3:]
+            body = stripped[3:].rstrip("/")  # a boxed comment ends ``*//``
         elif len(stripped) > 6 and stripped[6] in "*/" and stripped[:6].strip() == "":
             body = stripped[7:72]
         elif stripped.startswith(("*", "/*")):

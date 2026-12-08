@@ -361,6 +361,11 @@ class CicsSession:
         self.task_number = 0
         #: Files with a browse a STARTBR began and no ENDBR has ended.
         self._browsing: set[str] = set()
+        #: Browse -> the key its STARTBR gave or its last read returned
+        #: (a READNEXT with another RIDFLD skips to that one).
+        self._browse_key: dict[str, bytes | None] = {}
+        #: How many records the last DELETE GENERIC deleted.
+        self.numrec: int | None = None
         #: Browse -> the way its last READNEXT (1) / READPREV (-1) read.
         self._browse_way: dict[str, int] = {}
         #: CICS file -> the record a READ UPDATE holds for the REWRITE or
@@ -992,6 +997,9 @@ class CicsSession:
         if res.record is not None:
             out["INTO"] = res.record.decode("latin-1")
             out["RECORD_HEX"] = res.record.hex()
+        if self.numrec is not None:
+            out["NUMREC"] = str(self.numrec)
+            self.numrec = None
         return resp, out
 
     def _run_vsam_for_cics(
@@ -1022,12 +1030,25 @@ class CicsSession:
         if cmd == "REWRITE":
             return self._rewrite(target, args.get("FROM", "").encode("latin-1"), browse)
         if cmd == "DELETE":
+            generic = _generic_length(args)
+            if generic is not None and key_bytes:
+                return self._delete_generic(target, key_bytes, key_name, generic)
             return self._delete(target, key_bytes, key_name, browse)
         if cmd == "STARTBR":
             self._browse_way.pop(browse, None)
             return self._start_browse(target, key_bytes, key_name, args, browse)
         if cmd in ("READNEXT", "READPREV"):
-            return self._read_on(target, 1 if cmd == "READNEXT" else -1, browse)
+            if cmd == "READNEXT" and self._moved(browse, key_bytes):
+                # skip-sequential: the program changed RIDFLD during the
+                # browse, so CICS goes on from the record at or after it
+                moved = store.start(target, key_bytes, key_name=key_name, browse=browse)
+                self._browse_way.pop(browse, None)
+                if moved.status != "00":
+                    return VsamResult("10", message="no record at or after RIDFLD")
+            result = self._read_on(target, 1 if cmd == "READNEXT" else -1, browse)
+            if result.record is not None:
+                self._browse_key[browse] = self.record_key(browse, result.record)
+            return result
         if cmd == "UNLOCK":
             self._held.pop(browse, None)
             return VsamResult("00")
@@ -1153,7 +1174,37 @@ class CicsSession:
             started = store.start_at_end(target, key_name=key_name, browse=browse)
         if started.status == "00":
             self._browsing.add(browse)
+            self._browse_key[browse] = key
         return started
+
+    def _moved(self, browse: str, given: bytes) -> bool:
+        """The RIDFLD a READNEXT sends is not the key the browse last
+        started at or read (the program moved a new key into it)."""
+        last = self._browse_key.get(browse)
+        if not given or last is None:
+            return False
+        return given.rstrip(b" \x00") != last.rstrip(b" \x00")
+
+    def _delete_generic(
+        self, target: str, key: bytes, key_name: str | None, length: int
+    ) -> VsamResult:
+        """DELETE RIDFLD KEYLENGTH(n) GENERIC: every record whose key starts
+        with the first *n* bytes; NUMREC says how many. None is NOTFND."""
+        assert self.vsam_store is not None
+        store = self.vsam_store
+        count = 0
+        while True:
+            found = store.read_key(target, key, key_name=key_name, generic=length)
+            if found.record is None:
+                break
+            pk = store.key_of(target, found.record)
+            if pk is None or store.delete(target, pk).status != "00":
+                break
+            count += 1
+        self.numrec = count
+        if count == 0:
+            return VsamResult("23", message="no record has the generic key")
+        return VsamResult("00")
 
 
 def _generic_length(args: Mapping[str, str]) -> int | None:

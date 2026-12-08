@@ -9,6 +9,7 @@ from pathlib import Path
 
 from lucille.cobol import api as cobol_api
 from lucille.core.discovery import iter_sources
+from lucille.core.lines import split_source_lines
 from lucille.core.source_io import decode_source
 
 #: JCL members: jobs and PROCs alike (the content decides which).
@@ -95,7 +96,7 @@ _JCL_STATEMENT = re.compile(
 
 
 def _code_lines(text: str) -> list[str]:
-    lines = [line for line in text.splitlines()[:_SNIFF_LINES] if line.strip()]
+    lines = [line for line in split_source_lines(text)[:_SNIFF_LINES] if line.strip()]
     return [line for line in lines if not _COBOL_COMMENT.match(line)]
 
 
@@ -165,6 +166,28 @@ def _pl1_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
     return language, kind
 
 
+_PROGRAM_ID = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)
+
+
+def _cobol_kind(path: Path, language: str, kind: str) -> tuple[str, str]:
+    """*language* and *kind* of a COBOL member, told by its content: an
+    export often gives every member ``.cbl``, and a member with no
+    PROGRAM-ID (and no division header) is a copybook, not a program."""
+    if language != "cobol" or kind != "program":
+        return language, kind
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(SNIFF_BYTES)
+    except OSError:
+        return language, kind
+    if len(head) >= SNIFF_BYTES:
+        return language, kind  # a header past the bytes read is not known missing
+    text = decode(head)
+    if not text.strip() or _PROGRAM_ID.search(text) or _COBOL_HEADER.search(text):
+        return language, kind
+    return "cobol", "copybook"
+
+
 def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
     """Every source file under *root* (hidden directories skipped), sorted by
     path: the files with a known suffix and, with *sniff_extensionless*, the
@@ -174,7 +197,7 @@ def discover(root: Path, *, sniff_extensionless: bool = True) -> list[Source]:
     for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
         suffix = path.suffix.lower()
         if suffix in table:
-            language, kind = _pl1_kind(path, *table[suffix])
+            language, kind = _cobol_kind(path, *_pl1_kind(path, *table[suffix]))
         elif suffix or not (found := _sniff_file(path)):
             continue
         else:

@@ -29,6 +29,12 @@ from typing import Any
 
 from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
+from lucille.mock.runtime.db2_functions import (
+    digits,
+    register_date_functions,
+    rewrite_durations,
+    rewrite_syntax,
+)
 from lucille.mock.runtime.db2_exact import (
     FLOAT_DIGITS,
     float_decimal,
@@ -42,6 +48,7 @@ SQLCODE_OK = 0
 SQLCODE_NOT_FOUND = 100
 SQLCODE_NO_SUCH_TABLE = -204
 SQLCODE_NO_SUCH_COLUMN = -206
+SQLCODE_OUT_OF_RANGE = -304
 SQLCODE_NULL_WITHOUT_INDICATOR = -305
 SQLCODE_NUMERIC_RANGE = -406
 SQLCODE_NOT_NULL = -407
@@ -60,6 +67,7 @@ SQLSTATE_BY_SQLCODE: dict[int, str] = {
     SQLCODE_NOT_FOUND: "02000",
     SQLCODE_NO_SUCH_TABLE: "42704",
     SQLCODE_NO_SUCH_COLUMN: "42703",
+    SQLCODE_OUT_OF_RANGE: "22003",
     SQLCODE_NULL_WITHOUT_INDICATOR: "22002",
     SQLCODE_NUMERIC_RANGE: "22003",
     SQLCODE_NOT_NULL: "23502",
@@ -86,6 +94,7 @@ _SUPPORTED_VERBS = frozenset(
         "COMMIT",
         "ROLLBACK",
         "VALUES",
+        "SET",
     }
 )
 
@@ -173,6 +182,11 @@ _SELECT_INTO_RE = re.compile(
     r"^SELECT\s+(?P<select>.+?)\s+INTO\s*(?P<into>:.+?)\s+FROM\s+(?P<rest>.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+_SET_HOST_RE = re.compile(
+    r"^SET\s*(?P<into>:[A-Za-z][A-Za-z0-9_.-]*(?:\s*(?:INDICATOR\s*)?:[A-Za-z][A-Za-z0-9_.-]*)?)"
+    r"\s*=\s*(?P<expr>.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
 _VALUES_INTO_RE = re.compile(
     r"^VALUES\s*\(?(?P<expr>.+?)\)?\s+INTO\s*(?P<into>:.+)$",
     re.IGNORECASE | re.DOTALL,
@@ -220,6 +234,28 @@ class SqlExecResult:
     outputs: dict[str, str] = field(default_factory=dict)
     indicators: dict[str, int] = field(default_factory=dict)
     message: str = ""
+    #: SQLWARN1: "W" when a string was cut to fit its host variable.
+    sqlwarn1: str = ""
+
+
+#: A host variable's room, as the splice sends it: ``("N", whole digits,
+#: decimals)`` for a number, ``("X", length)`` for text.
+Shape = tuple[Any, ...]
+
+
+def parse_shapes(text: str) -> dict[str, Shape]:
+    """``NAME:N:3:2,NAME2:X:5`` (the splice's ``__SHAPES`` field) as a map."""
+    out: dict[str, Shape] = {}
+    for part in filter(None, text.split(",")):
+        name, *rest = part.split(":")
+        try:
+            if rest[:1] == ["N"] and len(rest) == 3:
+                out[name.upper()] = ("N", int(rest[1]), int(rest[2]))
+            elif rest[:1] == ["X"] and len(rest) == 2:
+                out[name.upper()] = ("X", int(rest[1]))
+        except ValueError:
+            continue
+    return out
 
 
 def _strip_sql_comments(sql_text: str) -> str:
@@ -286,6 +322,12 @@ def validate_db2_sql(sql_text: str) -> SqlValidationIssue | None:
             reason=f"SQL verb {verb!r} is outside the supported DB2 core",
             suggestion=_suggest_mock_sql(cleaned),
         )
+    if verb == "SET" and not _SET_HOST_RE.match(masked):
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason="only SET :host-variable = expression is supported",
+            suggestion=_suggest_mock_sql(cleaned),
+        )
     if verb == "DECLARE" and not _DECLARE_CURSOR_RE.match(masked):
         return SqlValidationIssue(
             code="UNTRANSLATABLE_SQL",
@@ -323,6 +365,7 @@ def _rewrite_db2_idioms(
     masked = _CURRENT_TS_RE.sub("__LU_CURRENT_TIMESTAMP()", masked)
     masked = _CURRENT_DATE_RE.sub("__LU_CURRENT_DATE()", masked)
     masked = _CURRENT_TIME_RE.sub("__LU_CURRENT_TIME()", masked)
+    masked = rewrite_syntax(masked, literals)
     if schema_map:
         for qual in sorted(schema_map, key=len, reverse=True):
             target = schema_map[qual]
@@ -340,7 +383,8 @@ def _rewrite_db2_idioms(
         in_vars.append((var, ind))
         return "?"
 
-    masked = rewrite_arithmetic(_HOST_VAR_RE.sub(_replace_host, masked))
+    masked = _HOST_VAR_RE.sub(_replace_host, masked)
+    masked = rewrite_arithmetic(rewrite_durations(masked, literals))
     return _unmask_string_literals(" ".join(masked.split()), literals), tuple(in_vars)
 
 
@@ -388,6 +432,14 @@ def translate_db2_sql(
     if (m := _SELECT_INTO_RE.match(shape)) is not None:
         select_sql = f"SELECT {text(m.group('select'))} FROM {text(m.group('rest'))}"
         sql, in_vars = _rewrite_db2_idioms(select_sql, schema_map)
+        return TranslatedSql(
+            kind="SELECT_INTO",
+            sql=sql,
+            in_vars=in_vars,
+            out_vars=_parse_into_targets(m.group("into")),
+        )
+    if (m := _SET_HOST_RE.match(shape)) is not None:  # SET :HV = expression
+        sql, in_vars = _rewrite_db2_idioms(f"SELECT {text(m.group('expr'))}", schema_map)
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
@@ -528,6 +580,18 @@ def _decimal_shape(db2_type: str) -> tuple[int, int] | None:
     if shape is None:
         return 5, 0
     return int(shape.group(1)), int(shape.group(2) or 0)
+
+
+_INTEGER_DIGITS = {"SMALLINT": 5, "INTEGER": 10, "INT": 10, "BIGINT": 19}
+
+
+def _column_shape(db2_type: str) -> tuple[int, int] | None:
+    """(whole digits, decimals) of a numeric column, for DIGITS."""
+    shape = _decimal_shape(db2_type)
+    if shape is not None:
+        return shape[0] - shape[1], shape[1]
+    base = db2_type.upper().split("(", 1)[0].strip()
+    return (_INTEGER_DIGITS[base], 0) if base in _INTEGER_DIGITS else None
 
 
 def _decimal_check(col: DdlColumn) -> str:
@@ -738,6 +802,7 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
         lambda s, n: None if s is None else str(s)[-int(n) :] if int(n) > 0 else "",
     )
     conn.create_function("CHAR", 1, lambda v: None if v is None else str(v))
+    register_date_functions(conn)
     conn.create_function("__LU_TO_SCALE", 3, _to_scale, deterministic=True)
     register_exact_arithmetic(conn)
     conn.create_function("DEC", 1, _exact_number)
@@ -838,15 +903,48 @@ def _is_negative_indicator(raw: Any) -> bool:
         return False
 
 
+def _whole_digits(value: Any) -> int:
+    try:
+        number = abs(Decimal(str(value).strip()))
+    except ArithmeticError:
+        return 0
+    return len(str(int(number))) if number >= 1 else 0
+
+
+def _fit(var: str, ind: str | None, val: Any, shape: Shape | None, out: _Sink) -> SqlExecResult | None:
+    """Db2's assignment to a host variable of *shape*: a number with more
+    whole digits than it holds is SQLCODE -304 (nothing assigned); a string
+    longer than it is cut, its indicator set to the full length and SQLWARN1
+    to 'W'. None when it fits."""
+    if shape is None:
+        return None
+    if shape[0] == "N" and not isinstance(val, str | bytes):
+        if _whole_digits(val) > shape[1]:
+            return SqlExecResult(
+                sqlcode=SQLCODE_OUT_OF_RANGE,
+                message=f"{_format_cell(val)} does not fit host variable {var}",
+            )
+    elif shape[0] == "X" and isinstance(val, str) and len(val) > shape[1]:
+        if ind is not None:
+            out.indicators[ind] = len(val)
+        return SqlExecResult(sqlcode=SQLCODE_OK, sqlwarn1="W")
+    return None
+
+
 def _unpack_row(
-    row: Sequence[Any], out_vars: Sequence[tuple[str, str | None]]
+    row: Sequence[Any],
+    out_vars: Sequence[tuple[str, str | None]],
+    shapes: Mapping[str, Shape] | None = None,
 ) -> SqlExecResult:
     """One row into its host variables, as Db2 hands a null over: the
     indicator goes to -1 and the host variable is left as it was (no value
     is sent for it), and a null with no indicator to carry it is SQLCODE
-    -305 with nothing assigned."""
+    -305 with nothing assigned. With the host variables' *shapes*, a value
+    too big for one is -304 and a string cut short warns (`_fit`)."""
     outputs: dict[str, str] = {}
     indicators: dict[str, int] = {}
+    shapes = shapes or {}
+    warned = ""
     for idx, (var, ind) in enumerate(out_vars):
         val = row[idx] if idx < len(row) else None
         if val is None:
@@ -857,12 +955,28 @@ def _unpack_row(
                 )
             indicators[ind] = -1
             continue
-        outputs[var] = _format_cell(val)
         if ind is not None:
             indicators[ind] = 0
+        fit = _fit(var, ind, val, shapes.get(var.rpartition(".")[2]), _Sink(indicators))
+        if fit is not None and fit.sqlcode != SQLCODE_OK:
+            return fit
+        if fit is not None:
+            warned = fit.sqlwarn1
+        outputs[var] = _format_cell(val)
     return SqlExecResult(
-        sqlcode=SQLCODE_OK, sqlerrd3=1, outputs=outputs, indicators=indicators
+        sqlcode=SQLCODE_OK,
+        sqlerrd3=1,
+        outputs=outputs,
+        indicators=indicators,
+        sqlwarn1=warned,
     )
+
+
+@dataclass
+class _Sink:
+    """Where `_fit` sets an indicator."""
+
+    indicators: dict[str, int]
 
 
 class Db2SqliteEngine:
@@ -877,13 +991,44 @@ class Db2SqliteEngine:
         self._conn = sqlite3.connect(str(db_path), isolation_level=None)
         self._conn.execute("PRAGMA foreign_keys = ON")
         _register_db2_functions(self._conn, current_date)
+        self._conn.create_function("__LU_DIGITS", 2, self._digits)
         self.schema_map: dict[str, str] = {}
+        #: Fixed-point and integer columns -> (whole digits, decimals).
+        self._column_shapes: dict[str, tuple[int, int]] = {}
+        #: The host variables' shapes the statement running now was sent.
+        self._shapes: dict[str, Shape] = {}
         self._in_txn = False
         self._declared_cursors: dict[str, _DeclaredCursor] = {}
         self._open_cursors: dict[str, _OpenCursor] = {}
 
     def close(self) -> None:
         self._conn.close()
+
+    def _digits(self, value: Any, name: Any) -> str | None:
+        """DIGITS of a host variable or column: as many digits as it holds
+        (its precision), leading zeros included."""
+        key = str(name).upper().rpartition(".")[2]
+        shape = self._shapes.get(key)
+        if shape is not None and shape[0] == "N":
+            return digits(value, shape[1] + shape[2], shape[2])
+        if key in self._column_shapes:
+            whole, scale = self._column_shapes[key]
+            return digits(value, whole + scale, scale)
+        if value is None:
+            return None
+        return re.sub(r"[^0-9]", "", str(value))
+
+    def _dummy_table(self) -> None:
+        """SYSIBM.SYSDUMMY1, the one-row table Db2 always has, unless the
+        DDL defines it."""
+        if "SYSIBM.SYSDUMMY1" in self.schema_map:
+            return
+        name = _table_sqlite_name("SYSIBM.SYSDUMMY1", set(self.schema_map.values()))
+        self._conn.execute(f'CREATE TABLE IF NOT EXISTS "{name}" ("IBMREQD" TEXT)')
+        if not self._conn.execute(f'SELECT 1 FROM "{name}"').fetchone():
+            self._conn.execute(f"INSERT INTO \"{name}\" VALUES ('Y')")
+        self.schema_map["SYSIBM.SYSDUMMY1"] = name
+        self.schema_map.setdefault("SYSDUMMY1", name)
 
     def _ensure_txn(self) -> None:
         if not self._in_txn:
@@ -918,6 +1063,12 @@ class Db2SqliteEngine:
                 self._conn.execute(trigger)
             created.append(sqlite_name)
         self._create_indexes(parsed.indexes)
+        for table in parsed.tables:
+            for col in table.columns:
+                shape = _column_shape(col.data_type)
+                if shape is not None:
+                    self._column_shapes[col.name.upper()] = shape
+        self._dummy_table()
         return created
 
     def _create_indexes(self, indexes: Sequence[Mapping[str, Any]]) -> None:
@@ -983,10 +1134,18 @@ class Db2SqliteEngine:
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
     def execute_sql(
-        self, sql_text: str, host_vars: Mapping[str, Any] | None = None
+        self,
+        sql_text: str,
+        host_vars: Mapping[str, Any] | None = None,
+        shapes: Mapping[str, Shape] | None = None,
     ) -> SqlExecResult:
-        """Execute one DB2 ``EXEC SQL`` statement and return a :class:`SqlExecResult`."""
+        """Execute one DB2 ``EXEC SQL`` statement and return a
+        :class:`SqlExecResult`. *shapes* (host variable -> `Shape`) lets the
+        answer check what each output fits (-304, SQLWARN1)."""
         vars_map = host_vars or {}
+        self._shapes = {k.upper(): v for k, v in (shapes or {}).items()}
+        if not self.schema_map:
+            self._dummy_table()
         issue = validate_db2_sql(sql_text)
         if issue is not None:
             return SqlExecResult(sqlcode=SQLCODE_UNTRANSLATABLE, message=issue.reason)
@@ -1081,7 +1240,7 @@ class Db2SqliteEngine:
             return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND)
         row = open_cur.rows[open_cur.position]
         open_cur.position += 1
-        return _unpack_row(row, out_vars)
+        return _unpack_row(row, out_vars, self._shapes)
 
     def _do_close(self, cursor_name: str) -> SqlExecResult:
         if cursor_name not in self._open_cursors:
@@ -1111,7 +1270,7 @@ class Db2SqliteEngine:
                 sqlcode=SQLCODE_CARDINALITY,
                 message="SELECT INTO returned more than one row",
             )
-        return _unpack_row(rows[0], translated.out_vars)
+        return _unpack_row(rows[0], translated.out_vars, self._shapes)
 
     def _do_dml(
         self, translated: TranslatedSql, host_vars: Mapping[str, Any]
@@ -1130,6 +1289,9 @@ class Db2SqliteEngine:
             return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND, sqlerrd3=0)
         return SqlExecResult(sqlcode=SQLCODE_OK, sqlerrd3=affected)
 
+
+#: The request field naming the host variables' shapes (`parse_shapes`).
+SHAPES_FIELD = "__SHAPES"
 
 #: The mark `splicer.broker_splice` puts on a numeric field's name.
 _NUMERIC_MARK = "#N"
@@ -1165,13 +1327,17 @@ class Db2SqliteBrokerHandler:
             for k, v in request.fields.items()
             if k.upper() != "SQL" and not k.startswith("__")
         )
-        result = self.engine.execute_sql(sql_text, host_vars)
+        shapes = parse_shapes(request.fields.get(SHAPES_FIELD, ""))
+        result = self.engine.execute_sql(sql_text, host_vars, shapes)
         fields: dict[str, str] = {
             "SQLCODE": str(result.sqlcode),
             "SQLSTATE": SQLSTATE_BY_SQLCODE.get(
                 result.sqlcode, "00000" if result.sqlcode >= 0 else "58004"
             ),
             "SQLERRD3": str(result.sqlerrd3),
+            # Every statement sets the warnings afresh, as Db2 does.
+            "SQLWARN0": result.sqlwarn1 or " ",
+            "SQLWARN1": result.sqlwarn1 or " ",
         }
         fields.update(result.outputs)
         # A VARCHAR host variable also gets its text's length (the splice

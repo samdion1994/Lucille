@@ -385,3 +385,17 @@ def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
                 )
             )
     return list(entries.values())
+
+
+def map_scan_db(out: Path) -> Path:
+    """The scan database the map in *out* was built from: its own
+    ``.cache/scan.db``, else the checkout's ``lucille-connections.db``
+    (``lu floorplan build`` reads that one, up to date, when ``lu scan``
+    wrote it, instead of keeping a second database)."""
+    own = out / ".cache" / "scan.db"
+    if own.is_file():
+        return own
+    checkout = out.resolve().parent / "lucille-connections.db"
+    if checkout.is_file() and not checkout.is_symlink():
+        return checkout
+    return own

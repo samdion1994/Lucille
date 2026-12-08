@@ -279,6 +279,8 @@ def _collect(
         reads = kind in (_READS, _JCL_READS)
         step = str(link.detail.get("step") or "")
         if kind in (_JCL_READS, _JCL_WRITES) and source.kind == "job":
+            if not reads and _deletes(link.detail):  # a pre-delete step
+                continue
             steps.append((name, source.path, step, reads, source.path))
             continue
         if link.detail.get("jcl_file"):
@@ -291,6 +293,13 @@ def _collect(
             ds = found[name]
             ds.add(ds.readers if reads else ds.writers, path)
     return found
+
+
+def _deletes(detail: dict[str, Any]) -> bool:
+    """A DD whose normal disposition is DELETE (``DISP=(MOD,DELETE)``, the
+    pre-delete step): the step clears the dataset, it writes no records."""
+    parts = str(detail.get("disp") or "").strip("()").upper().split(",")
+    return len(parts) > 1 and parts[1].strip() == "DELETE"
 
 
 def _bind_fd(ds: _Dataset, program: str, detail: dict[str, Any]) -> None:
@@ -516,6 +525,9 @@ def build_datasets(
     if gdg:
         for name in gdg:
             collected.setdefault(name, _Dataset(name))
+    defined: dict[str, list[str]] = {}
+    for file, dataset in cics_datasets(scan, normalize).items():
+        defined.setdefault(dataset, []).append(file)
     out = []
     budget, dropped = MAX_TOTAL_FIELDS, 0
     for ds in sorted(collected.values(), key=lambda d: d.name):
@@ -533,6 +545,8 @@ def build_datasets(
             "writers": ds.writers,
             "layouts": found,
         }
+        if ds.name in defined:  # a CICS file (CSD DEFINE FILE) names it
+            entry["cics_files"] = sorted(defined[ds.name])
         if gdg and ds.name in gdg:
             entry["gdg"] = gdg[ds.name]
             entry["uses"] = gdg_uses.get(ds.name, [])

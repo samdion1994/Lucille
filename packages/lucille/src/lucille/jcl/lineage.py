@@ -92,6 +92,12 @@ def _new_generation(dsn: str) -> bool:
     return ref is not None and ref.generation.startswith("+")
 
 
+def _names_generation(dsn: str) -> bool:
+    """True when *dsn* names one GDG generation (relative or absolute), not
+    the whole GDG: deleting it deletes no other job's input."""
+    return gdg_reference(dsn.strip().upper()) is not None
+
+
 def library_of(key: str) -> str:
     """The library part of a :func:`dataset_key`: ``P.L(M)`` -> ``P.L``."""
     return key.split("(", 1)[0]
@@ -346,7 +352,12 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
                 if evt.step_index >= 0
                 else orders.get(evt.step_name, evt.line_number)
             )
-            deletes = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
+            deletes = (
+                evt.disp_normal == "DELETE"
+                and evt.disp_status != "NEW"
+                # deleting one generation (G(-2), G.G0001V00) leaves the GDG
+                and not _names_generation(dsn)
+            )
             if role == "read" and not deletes:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
                 # an existing dataset: a write, whatever DISP says.
@@ -396,14 +407,29 @@ def _record_idcams_uses(
     command's position (``command_order``), so ``DELETE X`` then ``DEFINE
     ... NAME(X)`` in one step ends with the write (#183).
     """
+    from .backward_refs import counted_dataset_name
     from .program_profiles.idcams import idcams_command_uses
 
+    seen: dict[str, str] = {}
     for index, step in enumerate(iter_execution_steps(job.steps)):
+        step_name = (step.name or _UNNAMED_STEP).upper()
+        for dd in step.dd_statements:
+            dsn = dd.dataset_name
+            if dd.name and isinstance(dsn, str) and dsn:
+                found = counted_dataset_name(dsn, step_name, seen)
+                if found is not None:
+                    seen[f"{step_name}.{dd.name.upper()}"] = found
         if (step.program or "").upper() != "IDCAMS":
             continue
         uses = idcams_command_uses(step)
-        for position, (role, dsn, dd_name, command) in enumerate(uses, start=1):
-            if dsn.startswith("&&") or "&" in dsn:
+        for position, (role, raw, dd_name, command) in enumerate(uses, start=1):
+            # a DD coded DSN=*.STEP.DD names the dataset of the DD it points at
+            dsn = (
+                counted_dataset_name(raw, step_name, seen) or ""
+                if raw.startswith("*")
+                else raw
+            )
+            if not dsn or dsn.startswith("&&") or "&" in dsn:
                 continue
             key = dataset_key(dsn)
             lineage = datasets.setdefault(key, DatasetLineage(key))
@@ -414,17 +440,21 @@ def _record_idcams_uses(
                 dataset=dsn,
                 disp=_coded_status(step.get_dd(dd_name), dd_name),
                 line_number=step.line_number,
-                deletes=role == "delete",
+                deletes=role == "delete" and not _names_generation(dsn),
                 step_order=index,
                 command_order=position,
                 command=command,
             )
             # The step's own DISP use of the DD, found by position: several
             # unnamed steps share one name (#218).
+            # A command naming the dataset in SYSIN has no DD of its own:
+            # it must not take back the step's earlier commands.
             same_dd = [
                 u
                 for u in lineage.readers
                 if (u.job, u.step_order, u.dd) == (job_id, index, dd_name)
+                and dd_name != "SYSIN"
+                and u.command_order == 0
             ]
             if role == "write":
                 for reader in same_dd:
@@ -604,7 +634,10 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
             # A read of a new generation (``G(+1)``) is the job's own
             # write read back, not a read of what another job made.
             consumers = _unique(
-                u.job for u in datasets[read].readers if not _new_generation(u.dataset)
+                u.job
+                for u in datasets[read].readers
+                if not _new_generation(u.dataset)
+                and not _reads_own_write(u, datasets[written])
             )
             if read == library != written:
                 # A job that writes members of the library and reads the
@@ -622,6 +655,22 @@ def _dependencies(datasets: Mapping[str, DatasetLineage]) -> list[JobDependency]
         JobDependency(producer, consumer, tuple(sorted(keys)))
         for (producer, consumer), keys in sorted(edges.items())
     ]
+
+
+def _reads_own_write(use: DatasetUse, written: DatasetLineage) -> bool:
+    """True when *use* reads back what its own job wrote earlier, or
+    deletes what its own job then makes again (a work file deleted, made
+    again and read in later steps): that use needs no other job's write."""
+    position = _use_position(use)
+    for w in written.writers:
+        if w.job != use.job:
+            continue
+        if _use_position(w) < position:
+            return True
+        if use.deletes and _use_position(w) > position:
+            # clearing its own previous copy before making it again (#183)
+            return True
+    return False
 
 
 def _add_delete_edges(

@@ -436,14 +436,18 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
 
 
 def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
-    """Every COBOL source file under *root* matching *extensions*."""
+    """Every COBOL source file under *root* matching *extensions* (a member
+    with no division header and no PROGRAM-ID is a copybook, left out)."""
+    from ...preprocess.path_resolver import may_be_program
+
     wanted = {(ext if ext.startswith(".") else f".{ext}").lower() for ext in extensions}
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(Path(root)):
         dirnames.sort()
         for filename in sorted(filenames):
-            if Path(filename).suffix.lower() in wanted:
-                found.append(str(Path(dirpath) / filename))
+            path = str(Path(dirpath) / filename)
+            if Path(filename).suffix.lower() in wanted and may_be_program(path):
+                found.append(path)
     return found
 
 
@@ -762,6 +766,7 @@ def _program_files(args: argparse.Namespace) -> list[str]:
     """The source files named on the command line: the files given, or every
     program under the one directory given (the codebase-graph rule)."""
     from ...analysis.codebase import DEFAULT_PROGRAM_EXTENSIONS
+    from ...preprocess.path_resolver import may_be_program
 
     directories = [p for p in args.paths if os.path.isdir(p)]
     if directories and len(directories) != len(args.paths):
@@ -780,8 +785,11 @@ def _program_files(args: argparse.Namespace) -> list[str]:
         for dirpath, dirnames, filenames in os.walk(directory):
             dirnames.sort()
             for filename in sorted(filenames):
-                if os.path.splitext(filename)[1].lower() in wanted:
-                    found.append(os.path.join(dirpath, filename))
+                path = os.path.join(dirpath, filename)
+                if os.path.splitext(filename)[1].lower() in wanted and may_be_program(
+                    path
+                ):
+                    found.append(path)
     # overlapping folders (src and src/nested) list a file once
     seen: set[str] = set()
     unique = []

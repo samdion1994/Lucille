@@ -103,7 +103,7 @@ from ..preprocess._system_copybooks import (
 from ..preprocess.copy_statement_parser import extract_copy_statements
 from ..preprocess.copybook_expander import read_program_source
 from ..preprocess.models import CopybookSearchPath
-from ..preprocess.path_resolver import PathResolver
+from ..preprocess.path_resolver import PathResolver, may_be_program
 from ._names import callee_names
 from .caveats import error_caveats, merge_caveats
 from .language_env_analyzer import function_references
@@ -1344,7 +1344,7 @@ class CodebaseGraphBuilder:
             for filename in sorted(filenames):
                 if Path(filename).suffix.lower() in wanted:
                     found.append(str(Path(dirpath) / filename))
-        return self.build(found)
+        return self.build([p for p in found if may_be_program(p)])
 
     # -- internals --------------------------------------------------------
 

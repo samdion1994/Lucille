@@ -64,13 +64,15 @@ _CODE = re.compile(
     re.IGNORECASE,
 )
 _BANNER = re.compile(r"^[\s*=\-#+/_.]*$")
+_JCL_BOX_END = re.compile(r"\s*\*+/*\s*$")
 
 
 def _comment(line: str, language: str) -> str | None:
     """The text of a comment line, '' for a blank comment, None for code."""
     if language == "jcl":
         if line.startswith("//*"):
-            return line[3:72].strip()
+            # a boxed comment closes each line with ``*//``: not text
+            return _JCL_BOX_END.sub("", line[3:72]).strip()
         return None
     if language == "asm":
         return line[1:72].strip() if line.startswith("*") else None

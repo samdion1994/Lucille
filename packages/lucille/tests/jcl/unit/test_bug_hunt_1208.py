@@ -1,0 +1,152 @@
+"""Regression tests for the JCL findings of the 2026-12-08 bug hunt."""
+
+from __future__ import annotations
+
+import pytest
+
+from lucille.jcl import build_lineage, parse_jcl
+from lucille.jcl.parameter_validators import DISPValidator
+
+pytestmark = pytest.mark.unit
+
+
+def _edges(report) -> list[tuple[str, str]]:
+    return [(d.producer, d.consumer) for d in report.dependencies]
+
+
+def _lineage(**jobs: str):
+    return build_lineage({name: parse_jcl(text) for name, text in jobs.items()})
+
+
+def test_deleting_an_old_generation_is_no_whole_gdg_delete() -> None:
+    # 1: a roll job deleting (-2) became a deleter of the GDG: a cycle.
+    roll = (
+        "//ROLL JOB 1\n//S1 EXEC PGM=ROLLPGM\n"
+        "//OLDM DD DSN=PROD.MASTER.GDG(-2),DISP=(OLD,DELETE)\n"
+        "//NEWM DD DSN=PROD.MASTER.GDG(+1),DISP=(NEW,CATLG)\n"
+    )
+    rpt = "//RPT JOB 1\n//S1 EXEC PGM=RPTPGM\n//IN DD DSN=PROD.MASTER.GDG(0),DISP=SHR\n"
+    report = _lineage(ROLL=roll, RPT=rpt)
+    assert _edges(report) == [("ROLL", "RPT")]
+    assert report.cycles == []
+    idcams = (
+        "//ROLL JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        "  DELETE PROD.MASTER.GDG.G0001V00\n/*\n"
+        "//S2 EXEC PGM=X\n//NEWM DD DSN=PROD.MASTER.GDG(+1),DISP=(NEW,CATLG)\n"
+    )
+    assert _lineage(ROLL=idcams, RPT=rpt).cycles == []
+
+
+def test_idcams_define_keeps_the_steps_earlier_reads() -> None:
+    # 2: DEFINE X erased REPRO IDS(X) and DELETE X before it (all on SYSIN).
+    load = (
+        "//LOAD JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        "  DEFINE CLUSTER (NAME(APP.CUST.KSDS) INDEXED KEYS(8 0))\n"
+        "  REPRO IDS(APP.CUST.SEQ) ODS(APP.CUST.KSDS)\n/*\n"
+    )
+    reorg = (
+        "//REORG JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        "  REPRO IDS(APP.CUST.KSDS) ODS(APP.CUST.UNLOAD)\n"
+        "  DELETE APP.CUST.KSDS CLUSTER\n"
+        "  DEFINE CLUSTER (NAME(APP.CUST.KSDS) INDEXED KEYS(8 0))\n"
+        "  REPRO IDS(APP.CUST.UNLOAD) ODS(APP.CUST.KSDS)\n/*\n"
+    )
+    assert ("LOAD", "REORG") in _edges(_lineage(LOAD=load, REORG=reorg))
+
+
+UTILS = """\
+//UTILS    JOB 1
+//COPY1    EXEC PGM=IEBCOPY
+//INLIB    DD DSN=SRC.LOADLIB,DISP=SHR
+//OUTLIB   DD DSN=PROD.LOADLIB,DISP=OLD
+//SYSIN    DD *
+  COPY OUTDD=OUTLIB,INDD=INLIB
+/*
+//TOOL1    EXEC PGM=ICETOOL
+//IN1      DD DSN=SRC.DATA,DISP=SHR
+//OUT1     DD DSN=PROD.VSAM.KSDS,DISP=OLD
+//TOOLIN   DD *
+  COPY FROM(IN1) TO(OUT1)
+/*
+//UPD      EXEC PGM=IEBUPDTE,PARM=MOD
+//SYSUT1   DD DSN=PROD.PARMLIB,DISP=OLD
+//SYSUT2   DD DSN=PROD.PARMLIB,DISP=OLD
+//SYSIN    DD DATA
+./ ADD NAME=MEMB
+./ ENDUP
+/*
+//DSS      EXEC PGM=ADRDSSU
+//TAPE     DD DSN=PROD.BACKUP.DUMP,DISP=OLD
+//SYSIN    DD *
+  DUMP DATASET(INCLUDE(PROD.DATA.**)) OUTDDNAME(TAPE)
+/*
+"""
+
+
+@pytest.mark.parametrize(
+    "dataset", ["PROD.LOADLIB", "PROD.VSAM.KSDS", "PROD.PARMLIB", "PROD.BACKUP.DUMP"]
+)
+def test_utility_output_dds_coded_old_are_writes(dataset: str) -> None:
+    # 3: IEBCOPY OUTDD, ICETOOL TO(), IEBUPDTE SYSUT2, ADRDSSU OUTDDNAME.
+    reader = f"//READER JOB 1\n//S1 EXEC PGM=R\n//D DD DSN={dataset},DISP=SHR\n"
+    report = _lineage(UTILS=UTILS, READER=reader)
+    assert ("UTILS", "READER") in _edges(report)
+    assert ("READER", "UTILS") not in _edges(report)
+
+
+def test_repro_through_a_backward_reference_and_print() -> None:
+    # 4 and 6: REPRO INFILE(IN) with IN coded DSN=*.S1.NEWDD made a phantom
+    # dataset; PRINT INDATASET(X) was no read of X.
+    bkref = (
+        "//BKREF JOB 1\n//S1 EXEC PGM=IEFBR14\n"
+        "//NEWDD DD DSN=PROD.MASTER.FILE,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+        "//S2 EXEC PGM=IDCAMS\n//IN DD DSN=*.S1.NEWDD,DISP=SHR\n"
+        "//OUT DD DSN=PROD.COPY.FILE,DISP=SHR\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        "  REPRO INFILE(IN) OUTFILE(OUT)\n  PRINT INDATASET(PROD.OTHER.FILE)\n/*\n"
+    )
+    deljob = (
+        "//DELJOB JOB 1\n//S1 EXEC PGM=IDCAMS\n//SYSPRINT DD SYSOUT=*\n//SYSIN DD *\n"
+        "  DELETE PROD.OTHER.FILE\n/*\n"
+    )
+    report = _lineage(BKREF=bkref, DELJOB=deljob)
+    assert not any(k.startswith("*") for k in report.datasets)
+    assert ("BKREF", "DELJOB") in _edges(report)
+    readers = report.datasets["PROD.OTHER.FILE"].reader_jobs
+    assert "BKREF" in readers
+
+
+def test_same_job_rebuild_and_read_back_is_no_cycle() -> None:
+    # 5: two jobs that each delete, recreate and read back a work file.
+    def job(name: str) -> str:
+        return (
+            f"//{name} JOB 1\n//DEL EXEC PGM=IEFBR14\n"
+            "//DD1 DD DSN=WORK.EXTRACT,DISP=(MOD,DELETE),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//EXT EXEC PGM=EXTRACT\n"
+            "//OUT DD DSN=WORK.EXTRACT,DISP=(NEW,CATLG),UNIT=SYSDA,SPACE=(TRK,1)\n"
+            "//RPT EXEC PGM=REPORT\n//IN DD DSN=WORK.EXTRACT,DISP=SHR\n"
+        )
+
+    report = _lineage(A=job("A"), B=job("B"))
+    assert report.cycles == []
+    assert _edges(report) == []
+
+
+def test_utilities_query_word_and_disp_validation() -> None:
+    # 8 and 9
+    from lucille.jcl.validators import validate_dd_statement
+
+    assert not DISPValidator.validate("(SHR,CATLG,DELETE,EXTRA)").is_valid
+    job = parse_jcl("//J JOB 1\n//S1 EXEC PGM=X\n//D DD DSN=A.B,DISP=(BOGUS,KEEP)\n")
+    dd = job.steps[0].dd_statements[0]
+    messages = [e.message for e in validate_dd_statement(dd)]
+    assert any("'(BOGUS,KEEP)'" in m for m in messages), messages
+
+
+def test_file_utilities_query(tmp_path, capsys) -> None:
+    # 8: `lu jcl analyze FILE utilities` said no step or DD named UTILITIES.
+    from lucille.jcl.cli import main
+
+    path = tmp_path / "UTILS.jcl"
+    path.write_text(UTILS)
+    assert main([str(path), "utilities"]) == 0
+    assert "IEBCOPY" in capsys.readouterr().out

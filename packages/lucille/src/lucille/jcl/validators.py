@@ -575,9 +575,12 @@ def validate_dd_statement(
         and "&" not in jcl_value_text(dd.disposition)
         and not validate_disposition(dd.disposition)
     ):
+        coded = dd.disposition
+        if isinstance(coded, list):
+            coded = "(" + ",".join(str(part) for part in coded) + ")"
         errors.append(
             ValidationError(
-                f"Invalid DISP parameter '{dd.disposition}' on DD {name}",
+                f"Invalid DISP parameter '{coded}' on DD {name}",
                 ErrorType.VALIDATION_ERROR,
                 line_number=dd.line_number,
             )

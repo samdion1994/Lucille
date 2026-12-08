@@ -27,7 +27,12 @@ from lucille.workspace.floorplan.query import (
     QueryError,
     load_graph,
 )
-from lucille.workspace.floorplan.scan_data import ScanData, ScanDataError, load_scan
+from lucille.workspace.floorplan.scan_data import (
+    ScanData,
+    ScanDataError,
+    load_scan,
+    map_scan_db,
+)
 from lucille.workspace.floorplan.scan_facts import (
     ScanError,
     ScanFacts,
@@ -222,11 +227,15 @@ def _serve_verb(verbs: Any) -> None:
     )
 
 
-def _scan(repo: Path, db: Path, prog: str, progress: bool) -> None:
+def _scan(
+    repo: Path, db: Path, prog: str, progress: bool, *, results: bool = False
+) -> None:
     db.parent.mkdir(parents=True, exist_ok=True)
     line = scan_api.ProgressLine(prog=prog) if progress else None
     try:
-        scan_api.scan_repository(repo, db, incremental=True, progress=line)
+        scan_api.scan_repository(
+            repo, db, incremental=True, progress=line, store_results=results
+        )
     finally:
         if line is not None:
             line.close()
@@ -282,10 +291,24 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
     out = Path(args.out) if args.out else repo / MAP_DIR
-    db = Path(args.db) if args.db else out / CACHE_DB
+    db = Path(args.db) if args.db else _checkout_db(repo) or out / CACHE_DB
     if not args.db:
-        _scan(repo, db, prog, not args.no_progress)
+        # the checkout's own `lu scan` database, brought up to date, is the
+        # one the questions read: one database to keep fresh, not two
+        _scan(repo, db, prog, not args.no_progress, results=db.parent == repo)
+        stale = out / CACHE_DB
+        if db != stale and stale.is_file():
+            stale.unlink()  # a cache of an earlier build: readers take the checkout's
     return repo, out, load_scan(db)
+
+
+def _checkout_db(repo: Path) -> Path | None:
+    """The checkout's ``lucille-connections.db`` when ``lu scan`` wrote one
+    there (a file in the checkout, not a link out of it)."""
+    db = repo / scan_api.DEFAULT_DB
+    if db.is_symlink() or not db.is_file():
+        return None
+    return db
 
 
 def _build(args: argparse.Namespace, prog: str) -> str:
@@ -347,13 +370,13 @@ def _describe(args: argparse.Namespace, prog: str) -> str:
 def _query(args: argparse.Namespace, prog: str) -> str:
     graph = load_graph(Path(args.map))
     if args.command == "facts":
-        result: Any = _facts(graph, Path(args.map), args.db, args.args)
+        result: Any = query_facts(graph, Path(args.map), args.db, args.args)
     else:
         result = GraphQuery(graph).run(args.command, args.args, args.kind, args.limit)
     return json.dumps(result, indent=1, ensure_ascii=False)
 
 
-def _facts(
+def query_facts(
     graph: dict[str, Any], where: Path, db: str | None, names: list[str]
 ) -> list[dict[str, Any]]:
     """``query facts``: each name's scan facts, with the map's ids."""
@@ -361,7 +384,7 @@ def _facts(
         raise QueryError("facts needs one or more names")
     folder = where if where.is_dir() else where.parent
     try:
-        scan = ScanFacts(Path(db) if db else folder / ".cache" / "scan.db")
+        scan = ScanFacts(Path(db) if db else map_scan_db(folder))
     except ScanError as exc:
         raise QueryError(str(exc)) from exc
     try:

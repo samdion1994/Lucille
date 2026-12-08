@@ -233,7 +233,9 @@ def members(text: str, rel: str) -> list[str]:
     """The member names the COPY and EXEC SQL INCLUDE statements of *text*
     name, as written."""
     try:
-        stmts = cobol_api.extract_copy_statements(text, rel, sql_include=True)
+        stmts = cobol_api.extract_copy_statements(
+            text, rel, sql_include=True, active_only=True
+        )
     except Exception:  # an unreadable member names nothing
         logger.debug("cannot read COPY statements of %s", rel, exc_info=True)
         return []

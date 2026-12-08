@@ -39,7 +39,7 @@ from lucille.scan.model import (
     WRITES_FILE,
     Connection,
 )
-from lucille.scan.systems import STANDARD_ENTRIES, SYSTEM_CALLS
+from lucille.scan.systems import PRECOMPILER_COPYBOOKS, STANDARD_ENTRIES, SYSTEM_CALLS
 
 _EXEC_SQL = re.compile(r"\bEXEC\s+SQL\b", re.IGNORECASE)
 _DLI_ROUTINES = frozenset({"PLITDLI", "CBLTDLI", "AIBTDLI", "CEETDLI"})
@@ -344,6 +344,36 @@ def extract_program(text: str, rel: str, stem: str) -> Pl1Extract:
         if errors:
             out.status, out.error = PARTIAL, str(errors[0])[:1000]
         out.connections.extend(_ast_rows(ast, name, out.names))
-    out.connections.extend(text_sql_connections(sql_statements(text), name))
+    statements = sql_statements(text)
+    out.connections.extend(text_sql_connections(statements, name))
+    out.connections.extend(_sql_include_rows(statements, name, out.connections))
     out.connections.extend(text_rows(text, name))
+    return out
+
+
+_SQL_INCLUDE = re.compile(r"INCLUDE\s+['\"]?([A-Z0-9@#$_]+)['\"]?\s*;?\s*$", re.I)
+
+
+def _sql_include_rows(
+    statements: list[tuple[str, int]], name: str, rows: list[Connection]
+) -> list[Connection]:
+    """``includes`` rows for ``EXEC SQL INCLUDE member;`` (a DCLGEN, most
+    often), as for COBOL; SQLCA and SQLDA are the precompiler's."""
+    have = {(r.target_name, r.line) for r in rows if r.type == INCLUDES}
+    out = []
+    for text, line in statements:
+        found = _SQL_INCLUDE.match(text)
+        if found is None:
+            continue
+        member = found.group(1).upper()
+        if (member, line) in have:
+            continue
+        detail: dict[str, Any] = {"copybook_name": member, "sql_include": True}
+        if member in PRECOMPILER_COPYBOOKS:
+            detail["precompiler_supplied"] = True
+        out.append(
+            Connection(
+                name, "program", INCLUDES, member, "copybook", 0.95, line, detail
+            )
+        )
     return out

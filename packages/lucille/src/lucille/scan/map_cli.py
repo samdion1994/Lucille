@@ -345,7 +345,8 @@ def _select(
 
 
 def _label(node: Node) -> str:
-    parts = [f"{node.via} " if node.via else "", node.name, f" [{node.kind}]"]
+    via = "xctl" if node.detail.get("cics_command") == "XCTL" else node.via
+    parts = [f"{via} " if via else "", node.name, f" [{node.kind}]"]
     if node.resolution != "resolved":
         parts.append(f" {node.resolution}")
     if node.path and node.via:

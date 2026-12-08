@@ -47,9 +47,12 @@ jobs:
     permissions:
       contents: write        # the release commit, tag and GitHub release
       pull-requests: write   # the release PR it keeps up to date
+    # The package lives at packages/lucille, not the root, so the action
+    # prefixes its outputs with that path (`packages/lucille--release_created`);
+    # the bare `release_created` is never set and every later job skipped.
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      release_created: ${{ steps.release.outputs['packages/lucille--release_created'] }}
+      tag_name: ${{ steps.release.outputs['packages/lucille--tag_name'] }}
     steps:
       # Pinned to a commit, not a moving tag: this job holds a write token.
       - id: release

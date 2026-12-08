@@ -61,6 +61,7 @@ class _Index:
         self.graph = graph
         self.files = {f["p"]: f for f in graph.get("files", [])}
         self.callers: dict[str, set[str]] = defaultdict(set)
+        self.callees: dict[str, set[str]] = defaultdict(set)
         self.includers: dict[str, set[str]] = defaultdict(set)
         moves = _moves_only(graph)
         for link in graph.get("links", []):
@@ -69,6 +70,7 @@ class _Index:
                 continue
             if link["k"] == "call" and (a[2:], b[2:]) not in moves:
                 self.callers[b[2:]].add(a[2:])
+                self.callees[a[2:]].add(b[2:])
             elif link["k"] == "import":
                 self.includers[b[2:]].add(a[2:])
         crud = graph.get("crud") or {}
@@ -115,6 +117,17 @@ class _Index:
             i for i, s in enumerate(self.stores) if s["ref"] and s["ref"] == wanted
         ]
         return by_ref[0] if len(by_ref) == 1 else None
+
+    def route_program(self, item: str) -> str | None:
+        """The program of the one transaction whose id is *item* (with or
+        without ``TRAN``), when it is on the map."""
+        wanted = item.strip().upper().removeprefix("TRAN ").strip()
+        found = {
+            str(r.get("f"))
+            for r in self.graph.get("routes", [])
+            if str(r.get("p", "")).upper() == wanted and r.get("f") in self.files
+        }
+        return found.pop() if len(found) == 1 else None
 
     def path_of(self, item: str) -> str | None:
         wanted = item.strip().replace("\\", "/").removeprefix("f:")
@@ -198,6 +211,9 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     if store == -1:
         return {"error": f"more than one store named {item!r}: use s:<index>"}
     if path is None and store is None:
+        # a bare transaction id (CAUP): its program, as ``TRAN CAUP`` gives
+        path = ix.route_program(item)
+    if path is None and store is None:
         return {"error": f"no member or store named {item!r} on the map"}
     groups: dict[str, list[dict[str, str]]] = {}
     if path is not None:
@@ -233,11 +249,17 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     groups["transactions"] = [_item(ix, r) for r in _transactions(ix, programs)]
     if path is not None and ix.kind(path) != "copybook":
         # a copybook's own data is not known: its copiers write many files
+        # a job or PROC changes what the programs its steps run change
+        runs = {
+            p
+            for p in ix.closure({path}, ix.callees)
+            if ix.kind(p) == "program" and ix.kind(path) in ("job", "proc")
+        }
         touched = set().union(
-            *(ix.changes.get(p, set()) for p in changed | changed_members)
+            *(ix.changes.get(p, set()) for p in changed | changed_members | runs)
         )
         groups["changes"] = [_store_item(ix, s) for s in sorted(touched)]
-        moved = programs | changed_members
+        moved = programs | changed_members | runs
         nxt = {r for s in touched for r in ix.readers.get(s, set())} - moved
         groups["read_next"] = [_item(ix, "f:" + p) for p in nxt]
     shaped = [_group(k, groups[k]) for k, _ in _GROUPS if groups.get(k)]

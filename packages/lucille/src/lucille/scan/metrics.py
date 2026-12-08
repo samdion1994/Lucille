@@ -283,6 +283,19 @@ def _post_order(children: dict[int, set[int]], nodes: list[int]) -> list[int]:
     return order
 
 
+def _hands_control(detail_json: str) -> bool:
+    """Whether a ``calls`` row is an ``EXEC CICS XCTL``: control passes to
+    the other program, which runs none of the caller's code, so a change
+    to it reaches no caller (as the floorplan's Impact view says). The
+    menu's return XCTLs otherwise link every screen to every other one."""
+    if '"XCTL"' not in detail_json:
+        return False
+    try:
+        return str(json.loads(detail_json).get("cics_command", "")).upper() == "XCTL"
+    except ValueError:
+        return False
+
+
 def load_graph(con: sqlite3.Connection) -> Graph:
     """The files and the dependency rows of the database in *con*."""
     files = {
@@ -291,13 +304,14 @@ def load_graph(con: sqlite3.Connection) -> Graph:
     }
     graph = Graph(files)
     marks = ", ".join("?" for _ in DEPENDS)
-    for source, target, name, resolution in con.execute(
-        "SELECT source_file_id, target_file_id, target_name, resolution"
-        f" FROM connections WHERE type IN ({marks})",
+    for source, target, name, resolution, detail in con.execute(
+        "SELECT source_file_id, target_file_id, target_name, resolution,"
+        f" detail_json FROM connections WHERE type IN ({marks})",
         DEPENDS,
     ):
         if target is not None and target != source:
-            graph.dependents[target].add(source)
+            if not _hands_control(detail):
+                graph.dependents[target].add(source)
             graph.targets[source].add(target)
         elif target is None and resolution != SYSTEM:
             graph.targets[source].add(name)
@@ -490,10 +504,14 @@ def _touch_mode(
     OPEN modes, *opens*; a utility's output DD, ``written_by``): a DISP of
     SHR or OLD does not say a dataset is only read, and a VSAM file a
     program writes is nearly always coded SHR. Else the DISP decides."""
+    disposition = jcl_api.parse_disposition(facts.get("disp"))
+    deletes = (disposition.normal or "").upper() == "DELETE"
     if opens:
         if opens >= {"read", "write"}:
             return "update"
-        return "write" if "write" in opens else "read"
+        if "write" in opens:
+            return "write"
+        return "delete" if deletes and disposition.status != "NEW" else "read"
     if kind == NAMES_DATASET:
         if facts.get("gdg"):
             return "define"
@@ -501,13 +519,21 @@ def _touch_mode(
         if use == "define" and _defines_gdg(str(facts.get("command", ""))):
             return "define"
         return "write" if use == "define" else use or "read"
-    disposition = jcl_api.parse_disposition(facts.get("disp"))
-    if program.upper() == "IEFBR14" and (disposition.normal or "").upper() == "DELETE":
+    if program.upper() == "IEFBR14" and deletes:
         # IEFBR14 opens nothing: the DD is there to delete the dataset.
         return "delete"
-    if kind == CREATES_DATASET or facts.get("written_by"):
+    if facts.get("written_by"):
         return "write"
     status = disposition.status
+    if deletes and status == "NEW":
+        # (NEW,DELETE): a scratch dataset, gone when the step ends; the
+        # JCL lineage counts no lasting use either
+        return "scratch"
+    if kind == CREATES_DATASET:
+        return "write"
+    if deletes:
+        # (OLD,DELETE) / (SHR,DELETE): read, then deleted at step end
+        return "delete"
     return "write" if status == "MOD" else "read"
 
 
@@ -569,6 +595,8 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
         mode = _touch_mode(
             kind, facts, opens.get((path, step, ddname.upper()), set()), program
         )
+        if mode == "scratch":
+            continue
         rows.append(
             (dataset, file_id, job, step, seq, ddname, mode, program, line, generation)
         )
@@ -661,10 +689,15 @@ def _mock_rows(con: sqlite3.Connection, graph: Graph) -> list[tuple[Any, ...]]:
     name no program or file (SEND, RECEIVE, RETURN...) come from the
     program's traits."""
     needs: dict[tuple[int, str, str], int] = defaultdict(int)
-    for file_id, kind, name, target_kind, detail_json in con.execute(
-        "SELECT source_file_id, type, target_name, target_kind, detail_json"
-        " FROM connections WHERE source_kind = 'program' AND derived = 0"
+    for file_id, kind, name, target_kind, detail_json, target_id in con.execute(
+        "SELECT source_file_id, type, target_name, target_kind, detail_json,"
+        " target_file_id FROM connections WHERE source_kind = 'program'"
+        " AND derived = 0"
     ):
+        if kind == CALLS and target_id == file_id:
+            # a program nested in the same file is compiled with it: no
+            # boundary to stand in for
+            continue
         detail = json.loads(detail_json)
         need = _need(kind, target_kind, detail)
         if need is not None:

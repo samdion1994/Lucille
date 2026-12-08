@@ -74,6 +74,7 @@ from lucille.workspace.floorplan.query import (
     flow_instructions,
     load_graph,
 )
+from lucille.workspace.floorplan.scan_data import map_scan_db
 from lucille.workspace.floorplan.scan_facts import (
     Names,
     ScanFacts,
@@ -149,9 +150,10 @@ class MapServer:
             # the startup command counts as given: a switch back finds it
             self.given[engine] = _program(cli)
         #: The scan database answers are checked against.
-        self.db = db or out / SCAN_DB
-        #: ``--db`` as given (None: the map's own), what each agent is made with.
-        self._db_given = db
+        self.db = db or map_scan_db(out)
+        #: ``--db`` as given (None: the map's own), what each agent is made
+        #: with; the checkout's database a build read counts as given.
+        self._db_given = db if db or self.db == out / SCAN_DB else self.db
         #: Saved answers (None: every question is asked).
         self.cache = AnswerCache(out) if cache else None
         #: The scan's names, read once per database (its mtime).
