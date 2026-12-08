@@ -24,6 +24,17 @@ From the scan's connection rows, one letter per kind of access:
   ...), ``&&`` temporaries and library members (``LIB(MEMBER)``) are left
   out.
 
+Beside ``cells``, ``graph.crud["disp"]`` carries every job/PROC DD cross
+reference ``[member index, store index, uses]`` where each use is
+``[step, ddname, coded, effective, line]``, covering program steps as well as
+utility steps (program-step-only pairs get an empty ``letters`` string in
+``cells`` so impact does not count the job twice). Coded DISPs are normalized
+(upper case, outer parentheses and spaces stripped, trailing commas dropped;
+``""`` when omitted, while ``effective`` holds ``effective_disposition``'s
+``status,normal,abnormal``). IDCAMS ``names_dataset`` control cards carry their
+command (e.g. ``IDCAMS DELETE``) with empty ``ddname`` and ``effective``; the
+same library/control DD, temporary, library-member, GDG and CSD filters apply.
+
 A store's ``ref`` is its card on the map (from the ``data`` links' names, a
 dataset and a table of the same name each keeping its own), else empty. A
 job row is named by its JCL member, as on the map.
@@ -36,7 +47,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 from typing import Any
 
-from lucille.jcl.api import parse_disposition
+from lucille.jcl.api import effective_disposition, parse_disposition
 from lucille.workspace.floorplan.batch import _CONTROL_DDS, _LIBRARY_DDS
 from lucille.workspace.floorplan.datasets import cics_datasets
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
@@ -127,10 +138,33 @@ def _dd_letter(link: ScanLink) -> str:
     return letters or "R"
 
 
+_Use = tuple[str, str, str, str, int | None]
+
+
+def _disp_text(raw: object) -> str:
+    """Normalize a coded DISP: upper case, outer parentheses and blanks
+    removed, trailing commas dropped. ``""`` when none was coded."""
+    if not raw:
+        return ""
+    if isinstance(raw, (list, tuple)):
+        parts = [str(p).strip().upper() for p in raw]
+    else:
+        text = str(raw).strip()
+        if not text:
+            return ""
+        if text.startswith("(") and text.endswith(")"):
+            text = text[1:-1]
+        parts = [p.strip().upper() for p in text.split(",")]
+    while parts and not parts[-1]:
+        parts.pop()
+    return ",".join(parts)
+
+
 class _Matrix:
     def __init__(self) -> None:
         self.cells: dict[tuple[str, tuple[str, str]], set[str]] = defaultdict(set)
         self.lines: dict[tuple[str, tuple[str, str]], set[int]] = defaultdict(set)
+        self.uses: dict[tuple[str, tuple[str, str]], list[_Use]] = defaultdict(list)
 
     def add(
         self, member: str, store: tuple[str, str], letters: str, line: int | None
@@ -139,6 +173,13 @@ class _Matrix:
         self.cells[key].update(letters)
         if line:
             self.lines[key].add(line)
+
+    def use(self, member: str, store: tuple[str, str], entry: _Use) -> None:
+        key = (member, store)
+        self.cells[key]
+        self.uses[key].append(entry)
+        if entry[4]:
+            self.lines[key].add(entry[4])
 
 
 def _fd_modes(links: list[ScanLink]) -> dict[tuple[int, str], set[str]]:
@@ -198,25 +239,56 @@ def _program_access(
     return None
 
 
-def _job_access(
-    link: ScanLink, utility: set[tuple[int, str]]
-) -> tuple[tuple[str, str], str] | None:
+def _job_store(link: ScanLink) -> tuple[str, str] | None:
+    """The dataset store a job/PROC link applies to, or None when skipped."""
     if link.target_kind != "dataset":
         return None
     name = _dataset(link.target_name)
     if name is None:
         return None
     if link.type == "names_dataset":
-        return (name, "dataset"), _IDCAMS.get(str(link.detail.get("use")), "R")
+        return (name, "dataset")
     if link.type not in ("creates_dataset", "depends_on_dataset"):
         return None
     if link.detail.get("definition") == "CSD":
         return None
     dd = str(link.detail.get("ddname") or "").upper()
-    step = str(link.detail.get("step") or "")
-    if dd in _SKIP_DDS or (link.source_id, step) not in utility:
+    if dd in _SKIP_DDS:
         return None
-    return (name, "dataset"), _dd_letter(link)
+    return (name, "dataset")
+
+
+def _job_access(
+    link: ScanLink, utility: set[tuple[int, str]]
+) -> tuple[tuple[str, str], str] | None:
+    store = _job_store(link)
+    if store is None:
+        return None
+    if link.type == "names_dataset":
+        return store, _IDCAMS.get(str(link.detail.get("use")), "R")
+    step = str(link.detail.get("step") or "")
+    if (link.source_id, step) not in utility:
+        return None
+    return store, _dd_letter(link)
+
+
+def _job_disp(link: ScanLink) -> tuple[tuple[str, str], _Use] | None:
+    """The dataset store and DISP (or IDCAMS control-card) use of a job/PROC link."""
+    store = _job_store(link)
+    if store is None:
+        return None
+    step = str(link.detail.get("step") or "")
+    if link.type == "names_dataset":
+        cmd = str(link.detail.get("command") or "").strip().upper()
+        if not cmd:
+            use = str(link.detail.get("use") or "USE").strip().upper()
+            cmd = f"IDCAMS {use}"
+        return store, (step, "", cmd, "", link.line)
+    dd = str(link.detail.get("ddname") or "").upper()
+    raw = link.detail.get("disp")
+    coded = _disp_text(raw)
+    effective = ",".join(effective_disposition(raw))
+    return store, (step, dd, coded, effective, link.line)
 
 
 #: The store kind a card holds: by outside part, or by the defining member.
@@ -265,11 +337,26 @@ def _member_name(file: ScanFile) -> str:
     return file.name
 
 
+def _add_job(
+    matrix: _Matrix,
+    link: ScanLink,
+    path: str,
+    utility: set[tuple[int, str]],
+) -> None:
+    found = _job_access(link, utility)
+    if found is not None:
+        matrix.add(path, found[0], found[1], link.line)
+    disp = _job_disp(link)
+    if disp is not None:
+        matrix.use(path, disp[0], disp[1])
+
+
 def build_crud(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
     """``graph.crud``: ``stores`` (``ref``, ``name``, ``kind``), ``members``
-    (``ref``, ``name``, ``kind``: program or job) and ``cells``
-    (``[member index, store index, letters, lines]``), stores and members
-    in name order."""
+    (``ref``, ``name``, ``kind``: program or job), ``cells``
+    (``[member index, store index, letters, lines]``), and ``disp``
+    (``[member index, store index, [[step, ddname, coded, effective, line]]]``
+    for job/PROC rows), stores and members in name order."""
     by_id: dict[int, ScanFile] = {f.id: f for f in scan.files}
     kinds = {f.id: f.kind for f in scan.files}
     cics = cics_datasets(scan, _dataset)
@@ -280,14 +367,26 @@ def build_crud(graph: dict[str, Any], scan: ScanData) -> dict[str, Any]:
         source = by_id.get(link.source_id)
         if source is None:
             continue
-        found = None
         if source.kind == "program":
             found = _program_access(link, cics, fd_modes)
+            if found is not None:
+                matrix.add(source.path, found[0], found[1], link.line)
         elif source.kind in ("job", "proc"):
-            found = _job_access(link, utility)
-        if found is not None:
-            matrix.add(source.path, found[0], found[1], link.line)
+            _add_job(matrix, link, source.path, utility)
     return _shape(graph, by_id, matrix)
+
+
+def _dedupe_uses(entries: list[_Use]) -> list[list[Any]]:
+    ordered = sorted(entries, key=lambda u: (u[4] or 0, u[0], u[1]))
+    seen: set[tuple[str, str, str, int | None]] = set()
+    out: list[list[Any]] = []
+    for step, dd, coded, effective, line in ordered:
+        sig = (step, dd, coded, line)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append([step, dd, coded, effective, line])
+    return out
 
 
 def _shape(
@@ -312,6 +411,12 @@ def _shape(
             matrix.cells.items(), key=lambda kv: (m_index[kv[0][0]], s_index[kv[0][1]])
         )
     ]
+    disp = [
+        [m_index[m], s_index[s], _dedupe_uses(entries)]
+        for (m, s), entries in sorted(
+            matrix.uses.items(), key=lambda kv: (m_index[kv[0][0]], s_index[kv[0][1]])
+        )
+    ]
     return {
         "stores": [
             {
@@ -330,15 +435,46 @@ def _shape(
             for p in members
         ],
         "cells": cells,
+        "disp": disp,
     }
+
+
+def _disp_map(crud: dict[str, Any]) -> dict[tuple[int, int], list[dict[str, Any]]]:
+    out: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    for m, s, uses in crud.get("disp", []):
+        out[(m, s)] = [
+            {
+                "step": step,
+                "ddname": ddname,
+                "disp": coded,
+                "effective": effective,
+                "line": line,
+            }
+            for step, ddname, coded, effective, line in uses
+        ]
+    return out
+
+
+def _entry(
+    base: dict[str, Any],
+    letters: str,
+    lines: list[int],
+    uses: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    row = {**base, "access": letters, "lines": lines}
+    if uses is not None:
+        row["disp"] = uses
+    return row
 
 
 def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
     """One row or column of ``graph.crud``: for a member (path, ``f:`` id
     or unique name) the stores it touches, for a store (name or card id)
-    the members that touch it, each with its letters and lines."""
+    the members that touch it, each with its letters and lines (and ``disp``
+    entries for job/PROC rows)."""
     crud = graph.get("crud") or {}
     members, stores = crud.get("members", []), crud.get("stores", [])
+    disp = _disp_map(crud)
     wanted = item.strip().replace("\\", "/")
     if not wanted:
         return {"error": "name a member or store of the CRUD matrix"}
@@ -357,7 +493,7 @@ def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         return {
             "member": members[m],
             "stores": [
-                {**stores[s], "access": letters, "lines": lines}
+                _entry(stores[s], letters, lines, disp.get((mi, s)))
                 for mi, s, letters, lines in crud.get("cells", [])
                 if mi == m
             ],
@@ -368,7 +504,7 @@ def crud_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         return {
             "store": stores[s],
             "members": [
-                {**members[mi], "access": letters, "lines": lines}
+                _entry(members[mi], letters, lines, disp.get((mi, si)))
                 for mi, si, letters, lines in crud.get("cells", [])
                 if si == s
             ],
