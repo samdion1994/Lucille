@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.jcl.api import effective_disposition
+
 #: The scan schemas this reader understands (``PRAGMA user_version``): 3
 #: added the ``entry_points`` and ``flow_nodes`` tables, read when present
 #: (a scan whose flows could not be stored has neither); 4 added
@@ -78,6 +80,19 @@ def access_type(link: ScanLink) -> str:
     if link.type == "depends_on_dataset" and link.detail.get("written_by"):
         return "creates_dataset"
     return link.type
+
+
+def is_scratch(link: ScanLink) -> bool:
+    """True when a dataset row (JCL DD or derived ``COBOL_DATASET_*``) is bound
+    to a DD that z/OS deletes at step end (``DISP=NEW``, ``DISP=(NEW,DELETE)``,
+    or omitted DISP marked ``disp_defaulted``). False when neither ``disp`` nor
+    ``disp_defaulted`` is present (literal DSN, older scan database, or
+    unexpanded PROC override)."""
+    disp = link.detail.get("disp")
+    if not disp and not link.detail.get("disp_defaulted"):
+        return False
+    eff = effective_disposition(disp, temporary=bool(link.detail.get("temporary")))
+    return eff.status == "NEW" and eff.normal == "DELETE"
 
 
 @dataclass(frozen=True)

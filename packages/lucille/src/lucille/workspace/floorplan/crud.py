@@ -129,13 +129,19 @@ def _dli_letter(link: ScanLink) -> str:
 
 def _dd_letter(link: ScanLink) -> str:
     """A utility step's DD: what its DISP (or the utility) does to it."""
-    if link.detail.get("written_by"):
-        return "C"
-    parsed = parse_disposition(str(link.detail.get("disp") or "").strip())
+    raw = str(link.detail.get("disp") or "").strip()
+    if raw or link.detail.get("disp_defaulted"):
+        disp = effective_disposition(
+            raw or None, temporary=bool(link.detail.get("temporary"))
+        )
+    else:
+        disp = parse_disposition(raw)
     letters = ""
-    if link.type == "creates_dataset":
-        letters = "U" if parsed.status == "MOD" else "C"
-    if parsed.normal == "DELETE":  # deleted at step end (not only on failure)
+    if link.detail.get("written_by"):
+        letters = "C"
+    elif link.type == "creates_dataset":
+        letters = "U" if disp.status == "MOD" else "C"
+    if disp.normal == "DELETE":  # deleted at step end (not only on failure)
         letters += "D"
     return letters or "R"
 

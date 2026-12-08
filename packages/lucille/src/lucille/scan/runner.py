@@ -219,7 +219,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: file extension, free-format COPY, unused fields and paragraphs leave out
 #: USING parameters and THRU range ends, copybook fields by their own
 #: spelling (COPY REPLACING), PL/I include members.
-EXTRACT_VERSION = 16
+#: 17: omitted-DISP DDs become ``creates_dataset`` with ``disp_defaulted: True``,
+#: and ``DD DUMMY,DSN=...`` produces no dataset row.
+EXTRACT_VERSION = 17
 
 
 def _members_tag() -> str:

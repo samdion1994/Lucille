@@ -517,15 +517,20 @@ class DDStatement:
             return "NEW"
         return None
 
+    @property
+    def is_dummy(self) -> bool:
+        """True when this DD codes positional ``DUMMY`` (allocates no dataset)."""
+        return any(
+            key.startswith("_pos_") and str(value).upper() == "DUMMY"
+            for key, value in self.parameters.items()
+        )
+
     def _defaults_to_new(self) -> bool:
         """True if this DD, coded without DISP, defines a new dataset."""
         dsn = self.dataset_name
         if not dsn or dsn.startswith("*") or dsn.upper() == "NULLFILE":
             return False
-        return not any(
-            key.startswith("_pos_") and str(value).upper() == "DUMMY"
-            for key, value in self.parameters.items()
-        )
+        return not self.is_dummy
 
     def is_input(self) -> bool:
         """True if this DD defines input data (DISP status is OLD or SHR).
