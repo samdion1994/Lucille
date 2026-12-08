@@ -76,6 +76,32 @@ def utility_output_dds(step: Any) -> dict[str, str]:
     return {}
 
 
+def _gdg_detail(defn: jcl_api.GdgDefinition) -> dict[str, Any]:
+    return {"limit": defn.limit, "empty": defn.empty, "scratch": defn.scratch}
+
+
+def _idcams_detail(
+    base: dict[str, Any],
+    name: str,
+    command: str,
+    use: str,
+    over: dict[tuple[str, str], str],
+    keys: dict[str, tuple[int, int, bool]],
+    gdgs: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    detail: dict[str, Any] = {**base, "command": command, "use": use}
+    relate = over.get((name, command))
+    if relate and "&" not in relate:
+        detail["relate"] = relate
+    if command == "IDCAMS DEFINE AIX" and name in keys:
+        length, offset, unique = keys[name]
+        detail["keys"] = [length, offset]
+        detail["unique"] = unique
+    if command == "IDCAMS DEFINE GDG" and name in gdgs:
+        detail["gdg"] = gdgs[name]
+    return detail
+
+
 def idcams_named_rows(
     step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
 ) -> list[Connection]:
@@ -85,8 +111,9 @@ def idcams_named_rows(
     ``command`` (``IDCAMS DELETE``) and the ``use`` (``define``, ``delete``,
     ``read``, ``write``); a ``DEFINE AIX`` or ``DEFINE PATH`` (a row of its
     own) also ``relate``, what it stands over (``RELATE`` / ``PATHENTRY``),
-    and a ``DEFINE AIX`` its ``keys`` ``[length, offset]`` and whether they
-    are ``unique``.
+    a ``DEFINE AIX`` its ``keys`` ``[length, offset]`` and whether they
+    are ``unique``, and a ``DEFINE GDG`` its ``gdg`` attributes
+    (``limit``, ``empty``, ``scratch``).
     A name with a symbol left in is skipped. A type
     of its own: the DD rows keep meaning a DD."""
     if (getattr(step, "program", None) or "").strip().upper() != "IDCAMS":
@@ -98,6 +125,10 @@ def idcams_named_rows(
     keys = {
         name.strip().upper(): (length, offset, unique)
         for name, length, offset, unique in jcl_api.idcams_aix_keys(step)
+    }
+    gdgs = {
+        d.name.strip().upper(): _gdg_detail(d)
+        for d in jcl_api.idcams_gdg_definitions(step)
     }
     uses = [*jcl_api.idcams_command_uses(step)]
     # A path is no dataset of its own (lineage leaves it out), but what it
@@ -117,14 +148,42 @@ def idcams_named_rows(
             continue
         seen.add((name, command))
         use = "define" if " DEFINE" in command else role
-        detail = {**base, "command": command, "use": use}
-        relate = over.get((name, command))
-        if relate and "&" not in relate:
-            detail["relate"] = relate
-        if command == "IDCAMS DEFINE AIX" and name in keys:
-            length, offset, unique = keys[name]
-            detail["keys"] = [length, offset]
-            detail["unique"] = unique
+        detail = _idcams_detail(base, name, command, use, over, keys, gdgs)
+        rows.append(
+            Connection(
+                source,
+                source_kind,
+                NAMES_DATASET,
+                name,
+                "dataset",
+                0.8,
+                line if line is not None else step.line_number or None,
+                detail,
+                resolution=EXTERNAL,
+            )
+        )
+    return rows
+
+
+def iehprogm_named_rows(
+    step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
+) -> list[Connection]:
+    """``names_dataset`` for each GDG base an IEHPROGM ``BLDG`` statement defines."""
+    if (getattr(step, "program", None) or "").strip().upper() != "IEHPROGM":
+        return []
+    rows = []
+    seen: set[str] = set()
+    for defn in jcl_api.iehprogm_gdg_indexes(step):
+        name = defn.name.strip().upper()
+        if not name or "&" in name or name in seen:
+            continue
+        seen.add(name)
+        detail = {
+            **base,
+            "command": defn.command,
+            "use": "define",
+            "gdg": _gdg_detail(defn),
+        }
         rows.append(
             Connection(
                 source,
@@ -169,6 +228,11 @@ def dataset_connections(
         }
         if dsn.startswith("&&"):
             detail["temporary"] = True
+        else:
+            gdg = jcl_api.gdg_reference(dsn)
+            if gdg is not None:
+                detail["gdg_base"] = gdg.base
+                detail["generation"] = gdg.generation
         if dd.coded_dataset_name:
             detail["coded_dataset_name"] = dd.coded_dataset_name
         if ddname.upper() in written:
@@ -209,6 +273,7 @@ def dataset_connections(
             )
     named = {**base, "step": base.get("step", getattr(step, "name", None))}
     rows.extend(idcams_named_rows(step, source, source_kind, line, named))
+    rows.extend(iehprogm_named_rows(step, source, source_kind, line, named))
     return rows
 
 

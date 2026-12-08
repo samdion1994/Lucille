@@ -139,13 +139,47 @@
     return `<div class="sec"><h3>Mock data</h3>${form}<div class="ds-out">${out || sample}</div></div>`;
   }
 
+  function gdgSummaryLine(gdg) {
+    const parts = ['Generation data group'];
+    if (gdg.limit != null) parts.push(`LIMIT ${gdg.limit}`);
+    if (gdg.scratch) parts.push('SCRATCH');
+    else if (gdg.scratch === false) parts.push('NOSCRATCH');
+    if (gdg.empty) parts.push('EMPTY');
+    if (gdg.defined_in) parts.push(`defined in ${fileName(gdg.defined_in).replace(/\.[^.]+$/, '')}`);
+    return `<p class="pd">${h(parts.join(' · '))}</p>`;
+  }
+
+  function gdgUsers(uses) {
+    const byMember = new Map();
+    for (const u of uses) {
+      let item = byMember.get(u.member);
+      if (!item) { item = { write: [], read: [], define: false }; byMember.set(u.member, item); }
+      if (u.mode === 'define') { item.define = true; continue; }
+      const label = u.generation || 'every generation';
+      const bucket = u.mode === 'write' ? item.write : item.read;
+      if (!bucket.includes(label)) bucket.push(label);
+    }
+    const rows = [];
+    for (const [member, item] of byMember) {
+      const parts = [];
+      if (item.write.length) parts.push(`writes ${item.write.join(', ')}`);
+      if (item.read.length) parts.push(`reads ${item.read.join(', ')}`);
+      if (item.define && !parts.length) parts.push('defines it');
+      rows.push(fileRow(member, parts.join('; ')));
+    }
+    return rows;
+  }
+
   function render() {
     const d = view.d;
     const l = d.layouts[view.layout];
     const head = `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--n-data)">${SC.icon('data')}</span><span class="kindlabel">Dataset</span></div><h2 class="pt" style="font-family:var(--mono);font-size:17px;word-break:break-all">${h(d.name)}</h2>
+      ${d.gdg ? gdgSummaryLine(d.gdg) : ''}
       <p class="pd">${l ? `Laid out by ${h(l.source.member ? 'copybook ' + l.source.member : 'FD ' + l.fd + ' in ' + fileName(l.program))}, as ${h(fileName(l.program))} reads it${l.dd ? ` through DD ${h(l.dd)}` : ''}.` : 'No COBOL program on the map describes its records, so there is no layout to show.'}</p>
       ${d.layouts.length > 1 ? `<div class="ds-tabs">${d.layouts.map((x, i) => `<button data-ds-lay="${i}" class="${i === view.layout ? 'on' : ''}">${h(fileName(x.program))} · ${h(x.fd)}</button>`).join('')}</div>` : ''}</div>`;
-    const users = [...d.writers.map((p) => fileRow(p, 'writes')), ...d.readers.filter((p) => !d.writers.includes(p)).map((p) => fileRow(p, 'reads'))];
+    const users = d.gdg && d.uses?.length
+      ? gdgUsers(d.uses)
+      : [...d.writers.map((p) => fileRow(p, 'writes')), ...d.readers.filter((p) => !d.writers.includes(p)).map((p) => fileRow(p, 'reads'))];
     const usersSec = users.length ? `<div class="sec"><h3>Used by <span class="c">${users.length}</span></h3><div class="list">${users.slice(0, 20).join('')}</div></div>` : '';
     const html = head + (l ? sourceSec(l) + layoutSec(l) + mockSec(l) : '') + usersSec;
     SC.showPanel(html, bind);
