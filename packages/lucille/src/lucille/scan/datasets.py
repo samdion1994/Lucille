@@ -148,6 +148,10 @@ def _lookup(
                 "step": step,
                 **{k: v for k, v in extra.items() if k != "method"},
             }
+            if "gdg_base" in ds.detail:
+                detail["gdg_base"] = ds.detail["gdg_base"]
+            if "generation" in ds.detail:
+                detail["generation"] = ds.detail["generation"]
             confidence = 0.6 if "call_path" in extra else 0.75
             out.append(_row(row, kind, ds.target_name, confidence, detail))
     return out

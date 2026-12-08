@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..dataset_lifecycle import DatasetEvent
+from ..gdg import GdgDefinition
 from ._control import ControlStatement, parse_control_statements, split_operands
 from .base import ProgramAnalysis, ProgramProfile, _sysin_text
 
@@ -60,6 +61,40 @@ def _note(operation: str, dsn: str, statement: ControlStatement) -> str:
     if operation == "RENAME" and newname:
         note += f" -> {dsn}({newname})" if member else f" -> {newname}"
     return note
+
+
+def iehprogm_gdg_indexes(step: Step) -> list[GdgDefinition]:
+    """Each ``BLDG`` (build GDG index) control statement in an IEHPROGM *step*.
+
+    Extracts ``INDEX=`` (base name), ``ENTRIES=`` (limit, or ``None``), and
+    the bare flags ``EMPTY`` and ``DELETE`` (mapped to ``scratch``).
+    """
+    text = _sysin_text(step, card_images=True) or ""
+    found: list[GdgDefinition] = []
+    for statement in parse_control_statements(text, _OPERATIONS):
+        if statement.operation != "BLDG":
+            continue
+        index = _keyword(statement, "INDEX")
+        if not index:
+            continue
+        name = index.strip().strip("'").upper()
+        entries = _keyword(statement, "ENTRIES")
+        limit = int(entries) if entries and entries.isdigit() else None
+        flags = {
+            op.strip().upper()
+            for op in split_operands(statement.operands)
+            if "=" not in op
+        }
+        found.append(
+            GdgDefinition(
+                name,
+                "IEHPROGM BLDG",
+                limit,
+                "EMPTY" in flags,
+                "DELETE" in flags,
+            )
+        )
+    return found
 
 
 class IEHPROGMProfile(ProgramProfile):

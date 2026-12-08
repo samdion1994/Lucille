@@ -213,11 +213,13 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 13: a ``writes_table`` row carries ``write_verb``.
 #: 14: lint findings of COBOL programs and JCL files (``measures["lint"]``),
 #: every dead paragraph and unused field (no longer the first 50).
-#: 15: nested COBOL programs (``nested_program``), COPY members without a
+#: 15: GDG rows: ``gdg_base`` / ``generation`` on dataset rows, ``gdg``
+#: attributes on IDCAMS DEFINE GDG rows, an IEHPROGM BLDG ``names_dataset`` row.
+#: 16: nested COBOL programs (``nested_program``), COPY members without a
 #: file extension, free-format COPY, unused fields and paragraphs leave out
 #: USING parameters and THRU range ends, copybook fields by their own
 #: spelling (COPY REPLACING), PL/I include members.
-EXTRACT_VERSION = 15
+EXTRACT_VERSION = 16
 
 
 def _members_tag() -> str:

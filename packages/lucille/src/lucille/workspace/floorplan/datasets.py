@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.jcl.api import gdg_reference
 from lucille.scan.api import MockDataError as MockDataError
 from lucille.workspace.floorplan.scan_data import (
     ScanData,
@@ -427,21 +428,97 @@ def _shown_first(layout: dict[str, Any]) -> tuple[bool, int]:
     return (not copybook, -fields)
 
 
+def _gdg_use_row(link: ScanLink, source: ScanFile) -> dict[str, Any] | None:
+    if link.type == "names_dataset" and isinstance(link.detail.get("gdg"), dict):
+        return {
+            "member": source.path,
+            "step": str(link.detail.get("step") or ""),
+            "dd": "",
+            "generation": "",
+            "mode": "define",
+            "line": link.line,
+        }
+    kind = access_type(link)
+    if kind not in (_READS, _WRITES, _JCL_READS, _JCL_WRITES):
+        return None
+    if link.detail.get("definition") == "CSD":
+        return None
+    mode = "read" if kind in (_READS, _JCL_READS) else "write"
+    gen = str(link.detail.get("generation") or "")
+    if not gen:
+        ref = gdg_reference(link.target_name)
+        gen = ref.generation if ref is not None else ""
+    dd = str(link.detail.get("ddname") or link.detail.get("dd_name") or "").upper()
+    return {
+        "member": source.path,
+        "step": str(link.detail.get("step") or ""),
+        "dd": dd,
+        "generation": gen,
+        "mode": mode,
+        "line": link.line,
+    }
+
+
+def _gdg_uses(
+    scan: ScanData,
+    by_id: dict[int, ScanFile],
+    normalize: Callable[[str], str | None],
+    gdg: dict[str, dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Generation-level uses for each GDG base in *gdg*, sorted by member and line."""
+    raw: dict[str, list[dict[str, Any]]] = {}
+    seen: dict[str, set[tuple[Any, ...]]] = {}
+    for link in scan.links:
+        source = by_id.get(link.source_id)
+        name = normalize(link.target_name)
+        if source is None or not name or name not in gdg:
+            continue
+        row = _gdg_use_row(link, source)
+        if row is None:
+            continue
+        sig = (
+            row["member"],
+            row["step"],
+            row["dd"],
+            row["generation"],
+            row["mode"],
+            row["line"],
+        )
+        bucket = seen.setdefault(name, set())
+        if sig not in bucket:
+            bucket.add(sig)
+            raw.setdefault(name, []).append(row)
+    return {
+        name: sorted(
+            items,
+            key=lambda u: (u["member"], u["line"] or 0, u["step"], u["dd"]),
+        )
+        for name, items in raw.items()
+    }
+
+
 def build_datasets(
     scan: ScanData,
     root: Path,
     by_id: dict[int, ScanFile],
     normalize: Callable[[str], str | None],
     warnings: list[str],
+    *,
+    gdg: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The graph's ``datasets``: each dataset the programs and jobs read or
     write, with the layouts of the FDs bound to it (see the module
     docstring), a copybook's and the fullest first. Those with a layout come
-    first."""
+    first. GDG entries also carry ``gdg`` and generation-level ``uses``."""
     layouts = _Layouts(scan, root)
+    collected = _collect(scan, by_id, normalize)
+    gdg_uses = _gdg_uses(scan, by_id, normalize, gdg) if gdg else {}
+    if gdg:
+        for name in gdg:
+            collected.setdefault(name, _Dataset(name))
     out = []
     budget, dropped = MAX_TOTAL_FIELDS, 0
-    for ds in sorted(_collect(scan, by_id, normalize).values(), key=lambda d: d.name):
+    for ds in sorted(collected.values(), key=lambda d: d.name):
         found = []
         for layout in _unique(ds, layouts):
             size = sum(len(v["fields"]) for r in layout["records"] for v in r["views"])
@@ -450,14 +527,16 @@ def build_datasets(
                 continue
             budget -= size
             found.append(layout)
-        out.append(
-            {
-                "name": ds.name,
-                "readers": ds.readers,
-                "writers": ds.writers,
-                "layouts": found,
-            }
-        )
+        entry: dict[str, Any] = {
+            "name": ds.name,
+            "readers": ds.readers,
+            "writers": ds.writers,
+            "layouts": found,
+        }
+        if gdg and ds.name in gdg:
+            entry["gdg"] = gdg[ds.name]
+            entry["uses"] = gdg_uses.get(ds.name, [])
+        out.append(entry)
     out.sort(key=lambda d: (not d["layouts"], d["name"]))
     if dropped:
         warnings.append(

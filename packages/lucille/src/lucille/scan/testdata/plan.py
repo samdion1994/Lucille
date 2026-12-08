@@ -40,7 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-_GDG = re.compile(r"\([+-]?\d+\)$")
+from lucille.jcl import api as jcl_api
+
 _DSN = re.compile(r"^[A-Z0-9@#$][A-Z0-9@#$.\-]*$")
 _REPRO = re.compile(
     r"\bREPRO\s+(?:-\s*)?INFILE\s*\(\s*(\w+)\s*\)\s*(?:-\s*)?"
@@ -259,7 +260,10 @@ class _Program:
 def dataset_name(name: str) -> str | None:
     """A dataset name without its GDG generation; None for a temporary or
     symbolic name and for a member of a library."""
-    clean = _GDG.sub("", name.strip().upper())
+    clean = name.strip().upper()
+    ref = jcl_api.gdg_reference(clean)
+    if ref is not None:
+        clean = ref.base
     return clean if _DSN.match(clean) else None
 
 

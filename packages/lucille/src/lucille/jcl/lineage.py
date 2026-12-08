@@ -41,7 +41,6 @@ datasets it names, as a ``DISP=(...,DELETE)`` DD does.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +57,7 @@ from .dataset_lifecycle import (
 from .disposition import disposition_role as _role
 from .errors import JCLParseError
 from .explosion import _job_proc_loader
+from .gdg import gdg_reference
 from .include_loader import JCLLIBMemberLoader
 from .model import DDStatement, Job, Procedure, _dataset_dds, iter_execution_steps
 from .parser import parse_jcl
@@ -70,19 +70,15 @@ from .utils import ProcBasePath, glob_files, proc_base_paths
 
 #: Normal dispositions that leave a dataset behind when the job ends.
 _KEEPING_DISPOSITIONS = frozenset({"KEEP", "CATLG", "CATALOG"})
-_RE_PAREN_SUFFIX = re.compile(r"^(?P<base>[^(]+)\((?P<inner>.*)\)$")
-_RE_GDG_GENERATION = re.compile(r"^[+-]?\d+$")
 
 
 def dataset_key(dsn: str) -> str:
-    """The name lineage matches *dsn* by: uppercased, a relative GDG
-    generation dropped (``G.H(+1)`` is ``G.H``), a PDS member kept
-    (``P.L(M)`` stays ``P.L(M)``; see :func:`library_of`)."""
-    dsn = dsn.strip().upper()
-    match = _RE_PAREN_SUFFIX.match(dsn)
-    if match and _RE_GDG_GENERATION.match(match.group("inner").strip()):
-        return match.group("base")
-    return dsn
+    """The name lineage matches *dsn* by: uppercased, a relative or absolute
+    GDG generation dropped (``G.H(+1)`` and ``G.H.G0001V00`` are ``G.H``),
+    a PDS member kept (``P.L(M)`` stays ``P.L(M)``; see :func:`library_of`)."""
+    clean = dsn.strip().upper()
+    ref = gdg_reference(clean)
+    return ref.base if ref else clean
 
 
 def _new_generation(dsn: str) -> bool:
@@ -92,10 +88,8 @@ def _new_generation(dsn: str) -> bool:
     is a generation this job creates: a job reading it reads its own write,
     never another job's.
     """
-    match = _RE_PAREN_SUFFIX.match(dsn.strip())
-    if not match or not _RE_GDG_GENERATION.match(match.group("inner").strip()):
-        return False
-    return int(match.group("inner")) > 0
+    ref = gdg_reference(dsn)
+    return ref is not None and ref.generation.startswith("+")
 
 
 def library_of(key: str) -> str:

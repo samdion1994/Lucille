@@ -47,14 +47,13 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 from typing import Any
 
-from lucille.jcl.api import effective_disposition, parse_disposition
+from lucille.jcl.api import effective_disposition, gdg_reference, parse_disposition
 from lucille.workspace.floorplan.batch import _CONTROL_DDS, _LIBRARY_DDS
 from lucille.workspace.floorplan.datasets import cics_datasets
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
 
 #: The order letters are shown in.
 LETTERS = "CRUD"
-_GDG = re.compile(r"\([+-]?\d+\)$")
 _FILE_MODES = {"INPUT": "R", "OUTPUT": "C", "I-O": "RU", "EXTEND": "U"}
 _CICS = {
     "READ": "R",
@@ -88,7 +87,10 @@ def _dataset(name: str) -> str | None:
     """A dataset name without its GDG generation; None for a temporary
     (``&&``), a blank name or a library member (``LIB(MEMBER)``: a load
     module, a control card or a compile listing, no application data)."""
-    clean = _GDG.sub("", name.strip().upper())
+    clean = name.strip().upper()
+    ref = gdg_reference(clean)
+    if ref is not None:
+        clean = ref.base
     if not clean or clean.startswith("&") or clean.endswith(")"):
         return None
     return clean
@@ -265,6 +267,8 @@ def _job_access(
     if store is None:
         return None
     if link.type == "names_dataset":
+        if link.detail.get("gdg"):
+            return None  # a GDG definition catalogs a base, it creates no data
         return store, _IDCAMS.get(str(link.detail.get("use")), "R")
     step = str(link.detail.get("step") or "")
     if (link.source_id, step) not in utility:

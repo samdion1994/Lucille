@@ -25,14 +25,19 @@ the graph or parsing a program again:
   everything depending on them). ``programs = 0 AND via_group = 0``: no
   scanned program uses it.
 - ``dataset_metrics`` and ``dataset_touches``: per dataset, the programs
-  reading and writing it and the jobs touching it; and each touch of a job
-  step in order (``seq`` within the job), with the program the step runs
-  and its ``mode``: ``read``, ``write``, ``update`` (both) or ``delete``,
+  reading and writing it and the jobs touching it (plus ``gdg`` and
+  ``gdg_limit`` when the dataset is a GDG); and each touch of a job
+  step in order (``seq`` within the job), with the program the step runs,
+  the GDG ``generation`` it codes (``+1``, ``0``, ``-1``, ``G0001V00``, or
+  ``''`` for the whole dataset), and its ``mode``: ``read``, ``write``,
+  ``update`` (both), ``delete``, or ``define`` (a GDG base definition, which
+  counts toward ``jobs`` but not read/write steps),
   from what the step's program does with the DD where the scan knows it (a
   COBOL program's OPEN modes, a sort's SORTOUT, IEBGENER's SYSUT2, an
   IDCAMS command), else from the DISP. A dataset is named without its
-  relative GDG generation (``X(+1)`` and ``X(0)`` are ``X``), so the step
-  that writes a generation and the one that reads it meet.
+  relative or absolute GDG generation (``X(+1)``, ``X(0)`` and
+  ``X.G0001V00`` are ``X``), so the step that writes a generation and the
+  one that reads it meet.
 - ``mock_needs``: what a test of a program has to stand in for: its CALLs,
   files, SQL tables, CICS commands and files, IMS segments (``kind``,
   ``name``, ``uses``).
@@ -121,7 +126,9 @@ CREATE TABLE dataset_metrics (
     writing_programs INTEGER NOT NULL,
     jobs INTEGER NOT NULL,
     read_steps INTEGER NOT NULL,
-    write_steps INTEGER NOT NULL
+    write_steps INTEGER NOT NULL,
+    gdg INTEGER NOT NULL DEFAULT 0,
+    gdg_limit INTEGER
 );
 CREATE TABLE dataset_touches (
     id INTEGER PRIMARY KEY,
@@ -133,7 +140,8 @@ CREATE TABLE dataset_touches (
     ddname TEXT NOT NULL,
     mode TEXT NOT NULL,
     program TEXT NOT NULL DEFAULT '',
-    line INTEGER
+    line INTEGER,
+    generation TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE mock_needs (
     file_id INTEGER NOT NULL REFERENCES files(id),
@@ -476,7 +484,7 @@ def _touch_mode(
 ) -> str:
     """``read``, ``write``, ``update`` (both), ``delete`` (an IDCAMS
     ``DELETE``, or an IEFBR14 DD whose DISP deletes the dataset) or
-    ``define`` (an IDCAMS ``DEFINE GDG``: a catalog entry, no data) for one
+    ``define`` (a GDG base definition: a catalog entry, no data) for one
     use of a dataset by a step. What
     the step's program does with the DD decides when the scan knows it (its
     OPEN modes, *opens*; a utility's output DD, ``written_by``): a DISP of
@@ -487,6 +495,8 @@ def _touch_mode(
             return "update"
         return "write" if "write" in opens else "read"
     if kind == NAMES_DATASET:
+        if facts.get("gdg"):
+            return "define"
         use = str(facts.get("use", ""))
         if use == "define" and _defines_gdg(str(facts.get("command", ""))):
             return "define"
@@ -545,8 +555,13 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
     ):
         if not _is_dataset(dataset):
             continue
-        dataset = jcl_api.dataset_key(dataset)
         facts = json.loads(detail)
+        generation = str(facts.get("generation") or "")
+        if not generation:
+            ref = jcl_api.gdg_reference(dataset)
+            if ref is not None:
+                generation = ref.generation
+        dataset = jcl_api.dataset_key(dataset)
         step = str(facts.get("step", ""))
         seq = order[file_id].setdefault(step, len(order[file_id]) + 1)
         ddname = str(facts.get("ddname", ""))
@@ -554,8 +569,43 @@ def _touch_rows(con: sqlite3.Connection) -> list[tuple[Any, ...]]:
         mode = _touch_mode(
             kind, facts, opens.get((path, step, ddname.upper()), set()), program
         )
-        rows.append((dataset, file_id, job, step, seq, ddname, mode, program, line))
+        rows.append(
+            (dataset, file_id, job, step, seq, ddname, mode, program, line, generation)
+        )
     return rows
+
+
+def _gdg_datasets(con: sqlite3.Connection) -> tuple[set[str], dict[str, int | None]]:
+    """Every GDG base name seen in the scan (defined by IDCAMS/IEHPROGM or
+    referenced with a relative/absolute generation) and its ``LIMIT``/``ENTRIES``.
+    When two definitions of the same GDG disagree, the first by ``(path, line)``
+    wins."""
+    gdg_names: set[str] = set()
+    gdg_limits: dict[str, int | None] = {}
+    for kind, target_name, detail_json in con.execute(
+        "SELECT c.type, c.target_name, c.detail_json FROM connections c"
+        " JOIN files f ON f.id = c.source_file_id"
+        " WHERE c.target_kind = 'dataset' ORDER BY f.path, c.line, c.id"
+    ):
+        facts = json.loads(detail_json)
+        gdg = facts.get("gdg") if kind == NAMES_DATASET else None
+        if isinstance(gdg, dict):
+            base = jcl_api.dataset_key(target_name)
+            gdg_names.add(base)
+            limit = gdg.get("limit")
+            if base not in gdg_limits or (
+                gdg_limits[base] is None and isinstance(limit, int)
+            ):
+                gdg_limits[base] = limit if isinstance(limit, int) else None
+            continue
+        ref = jcl_api.gdg_reference(target_name)
+        if facts.get("generation") or ref is not None:
+            base = str(
+                facts.get("gdg_base")
+                or (ref.base if ref is not None else jcl_api.dataset_key(target_name))
+            )
+            gdg_names.add(base)
+    return gdg_names, gdg_limits
 
 
 def _dataset_rows(
@@ -572,10 +622,11 @@ def _dataset_rows(
         (readers if kind == COBOL_DATASET_READS else writers)[name].add(file_id)
     jobs: dict[str, set[int]] = defaultdict(set)
     steps: dict[tuple[str, str], set[tuple[int, str]]] = defaultdict(set)
-    for dataset, file_id, _, step, _, _, mode, _, _ in touches:
+    for dataset, file_id, _, step, _, _, mode, _, _, _ in touches:
         jobs[dataset].add(file_id)
         for how in ("read", "write") if mode == "update" else (mode,):
             steps[(dataset, how)].add((file_id, step))
+    gdg_names, gdg_limits = _gdg_datasets(con)
     names = sorted({*readers, *writers, *jobs})
     return [
         (
@@ -585,6 +636,8 @@ def _dataset_rows(
             len(jobs.get(name, ())),
             len(steps.get((name, "read"), ())),
             len(steps.get((name, "write"), ())),
+            1 if name in gdg_names else 0,
+            gdg_limits.get(name),
         )
         for name in names
         if _is_dataset(name)
