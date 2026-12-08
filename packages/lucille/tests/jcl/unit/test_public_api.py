@@ -43,6 +43,7 @@ EXPECTED = {
     "ConditionalBlock",
     "Procedure",
     "iter_execution_steps",
+    "dataset_dds",
     "explode_job",
     "SymbolScope",
     "ParserConfig",

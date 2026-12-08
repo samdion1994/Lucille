@@ -45,6 +45,9 @@ Will not be removed or signature-broken without a major version bump.
 `iter_execution_steps(job.steps)` yields every `Step`, flattening `// IF` blocks: `job.steps`
 is `list[Step | ConditionalBlock]`, so code that needs every execution step must use it
 (re-exported with `ConditionalBlock`, #99).
+`dataset_dds(step)` (re-exporting `model._dataset_dds`) returns every DD of *step* that can
+name a dataset in source order: `step.dd_statements`, plus on an unexploded PROC call its
+`//PROCSTEP.DD` `dd_overrides` and `dd_override_concatenations`.
 `Job.is_procedure_member` is `True` for the synthetic `Job(name="")` returned for a JOB-less
 PROC member; `job.validate()` and the JOB-card lint rules skip the JOB-statement checks for it
 (issue #98).

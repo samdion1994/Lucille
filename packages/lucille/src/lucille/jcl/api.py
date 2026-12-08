@@ -150,6 +150,9 @@ from .model import (
     Step,
     iter_execution_steps,
 )
+from .model import (
+    _dataset_dds as dataset_dds,
+)
 from .parser import parse_jcl, validate_jcl
 from .plugins import (
     ParserConfig,
@@ -260,6 +263,7 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "ConditionalBlock",
     "Procedure",
     "iter_execution_steps",
+    "dataset_dds",
     "JCLParseError",
     "JCLSyntaxError",
     "JCLValidationError",

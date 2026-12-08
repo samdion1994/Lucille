@@ -221,7 +221,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: spelling (COPY REPLACING), PL/I include members.
 #: 17: omitted-DISP DDs become ``creates_dataset`` with ``disp_defaulted: True``,
 #: and ``DD DUMMY,DSN=...`` produces no dataset row.
-EXTRACT_VERSION = 17
+#: 18: qualified DD overrides and concatenations on unexpanded PROC calls emit
+#: dataset rows (``step = STEP.PROCSTEP``, ``disp_inherited: True`` when no DISP).
+EXTRACT_VERSION = 18
 
 
 def _members_tag() -> str:

@@ -188,42 +188,62 @@ def _disp_inherited(step: Any) -> bool:
     return bool(getattr(step, "procedure", None)) and not getattr(step, "program", None)
 
 
+def _dd_detail(
+    dd: Any,
+    base: dict[str, Any],
+    procstep: str,
+    ddname: str,
+    dsn: str,
+    written: dict[str, str],
+    inherited: bool,
+) -> dict[str, Any]:
+    detail: dict[str, Any] = {
+        **base,
+        "ddname": ddname,
+        "disp": _disp_text(dd.disposition),
+    }
+    if procstep:
+        prefix = base.get("step")
+        detail["step"] = f"{prefix}.{procstep}" if prefix else procstep
+    if not dd.disposition:
+        detail["disp_inherited" if inherited else "disp_defaulted"] = True
+    if dsn.startswith("&&"):
+        detail["temporary"] = True
+    else:
+        gdg = jcl_api.gdg_reference(dsn)
+        if gdg is not None:
+            detail["gdg_base"] = gdg.base
+            detail["generation"] = gdg.generation
+    if dd.coded_dataset_name:
+        detail["coded_dataset_name"] = dd.coded_dataset_name
+    if ddname.upper() in written:
+        detail["written_by"] = written[ddname.upper()]
+    return detail
+
+
 def dataset_connections(
     step: Any, source: str, source_kind: str, line: int | None, base: dict[str, Any]
 ) -> list[Connection]:
     """``creates_dataset`` / ``depends_on_dataset`` for each DD of *step* that
     names a dataset (SYSOUT, DUMMY, in-stream data and back references name
-    none). No DISP is NEW (z/OS's default), marked ``disp_defaulted``, unless
-    *step* is an unexpanded EXEC PROC whose DD overrides inherit the PROC DD's
-    DISP. *line* overrides the DD's own line (for expanded PROC steps)."""
+    none), including ``//PROCSTEP.DD`` overrides and their concatenations on an
+    unexpanded EXEC PROC step (``detail["step"]`` becomes ``STEP.PROCSTEP``).
+    No DISP is NEW (z/OS's default), marked ``disp_defaulted``, unless *step*
+    is an unexpanded EXEC PROC whose DD overrides inherit the PROC DD's DISP
+    (marked ``disp_inherited`` and kept ``depends_on_dataset``). *line*
+    overrides the DD's own line (for expanded PROC steps)."""
     rows = []
     previous = ""
     written = utility_output_dds(step)
     inherited = _disp_inherited(step)
-    for dd in step.dd_statements:
-        ddname = dd.name or previous
-        previous = ddname
+    for dd in jcl_api.dataset_dds(step):
+        full_name = dd.name or previous
+        previous = full_name
+        procstep, _, ddname = full_name.rpartition(".")
         dsn = symbol_text((dd.dataset_name or "").strip().upper())
         if _names_no_dataset(dd, dsn):
             continue
-        detail: dict[str, Any] = {
-            **base,
-            "ddname": ddname,
-            "disp": _disp_text(dd.disposition),
-        }
-        if not dd.disposition and not inherited:
-            detail["disp_defaulted"] = True
-        if dsn.startswith("&&"):
-            detail["temporary"] = True
-        else:
-            gdg = jcl_api.gdg_reference(dsn)
-            if gdg is not None:
-                detail["gdg_base"] = gdg.base
-                detail["generation"] = gdg.generation
-        if dd.coded_dataset_name:
-            detail["coded_dataset_name"] = dd.coded_dataset_name
-        if ddname.upper() in written:
-            detail["written_by"] = written[ddname.upper()]
+        detail = _dd_detail(dd, base, procstep, ddname, dsn, written, inherited)
         kind = (
             CREATES_DATASET
             if not (inherited and not dd.disposition) and _is_output(dd.disposition)
