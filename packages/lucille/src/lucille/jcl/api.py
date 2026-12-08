@@ -80,6 +80,11 @@ from .explosion import (
     SymbolScope,
     explode_job,
 )
+from .gdg import (
+    GdgDefinition,
+    GdgReference,
+    gdg_reference,
+)
 from .include_loader import (
     DictMemberLoader,
     IncludeMemberLoader,
@@ -188,7 +193,11 @@ from .program_profiles._launched import (
 from .program_profiles.idcams import (
     idcams_aix_keys,
     idcams_command_uses,
+    idcams_gdg_definitions,
     idcams_relations,
+)
+from .program_profiles.iehprogm import (
+    iehprogm_gdg_indexes,
 )
 from .rc_analysis import (
     DEFAULT_RC_DOMAIN,
@@ -325,6 +334,9 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "load_job_stream",
     "build_lineage",
     "dataset_key",
+    "GdgReference",
+    "gdg_reference",
+    "GdgDefinition",
     "JobStream",
     "LineageReport",
     "DatasetLineage",
@@ -377,7 +389,9 @@ __all__ = [  # noqa: RUF022 — grouped by API tier, not alphabetically
     "launched_programs",
     "idcams_aix_keys",
     "idcams_command_uses",
+    "idcams_gdg_definitions",
     "idcams_relations",
+    "iehprogm_gdg_indexes",
     "step_launched_programs",
     "TSO_LAUNCHERS",
     "IMS_LAUNCHERS",

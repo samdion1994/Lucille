@@ -20,6 +20,7 @@ import re
 from typing import TYPE_CHECKING
 
 from ..dataset_lifecycle import DatasetEvent
+from ..gdg import GdgDefinition
 from ._invoked import _normalize_control_text
 from .base import ProgramAnalysis, ProgramProfile, _sysin_text
 
@@ -215,6 +216,51 @@ def idcams_aix_keys(step: Step) -> list[tuple[str, int, int, bool]]:
             "UNQK",
         )
         found.append((_strip_quotes(name.group(1)), length, offset, is_unique))
+    return found
+
+
+_RE_LIMIT = re.compile(r"\b(?:LIMIT|LIM)\s*\(\s*(\d+)\s*\)", re.IGNORECASE)
+_RE_EMPTY = re.compile(r"\b(NOEMPTY|NEMPT|EMPTY|EMPT)\b", re.IGNORECASE)
+_RE_SCRATCH = re.compile(r"\b(NOSCRATCH|NSCR|SCRATCH|SCR)\b", re.IGNORECASE)
+
+
+def _last_flag(pattern: re.Pattern[str], text: str, positive: frozenset[str]) -> bool:
+    matches = pattern.findall(text)
+    return bool(matches) and matches[-1].upper() in positive
+
+
+def idcams_gdg_definitions(step: Step) -> list[GdgDefinition]:
+    """Each ``DEFINE GDG`` / ``DEFINE GENERATIONDATAGROUP`` an IDCAMS *step* codes.
+
+    Returns :class:`~lucille.jcl.gdg.GdgDefinition` entries in command order
+    with ``LIMIT(n)`` (or ``None``), ``EMPTY`` / ``NOEMPTY`` (default
+    ``NOEMPTY``), and ``SCRATCH`` / ``NOSCRATCH`` (default ``NOSCRATCH``);
+    when repeated on one command, the last flag wins.
+    """
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    found: list[GdgDefinition] = []
+    for line in text.splitlines():
+        define = _RE_DEFINE.match(line)
+        if define is None or _DEFINE_KINDS[define.group(1).upper()] != "GDG":
+            continue
+        rest = line[define.end() :]
+        name = _RE_NAME_PARAM.search(rest)
+        if name is None:
+            continue
+        params = _RE_DATASET_VALUE.sub(" ", rest)
+        lim = _RE_LIMIT.search(params)
+        limit = int(lim.group(1)) if lim else None
+        empty = _last_flag(_RE_EMPTY, params, frozenset({"EMPTY", "EMPT"}))
+        scratch = _last_flag(_RE_SCRATCH, params, frozenset({"SCRATCH", "SCR"}))
+        found.append(
+            GdgDefinition(
+                _strip_quotes(name.group(1)),
+                "IDCAMS DEFINE GDG",
+                limit,
+                empty,
+                scratch,
+            )
+        )
     return found
 
 

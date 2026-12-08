@@ -240,10 +240,10 @@ def test_dataset_touches_follow_the_job(db: Path) -> None:
         ("PROD.CUST.BKUP", "JOB1", "STEP2", 2, "SYSUT2", "write", "IEBGENER"),
     ]
     by_name = {row[0]: row[1:] for row in _all(db, "SELECT * FROM dataset_metrics")}
-    # reading programs, writing programs, jobs, read steps, write steps
-    assert by_name["PROD.CUST.OUT"] == (0, 1, 1, 1, 1)
-    assert by_name["PROD.CUST.IN"] == (1, 0, 1, 1, 0)
-    assert by_name["PROD.CUST.BKUP"] == (0, 0, 1, 0, 1)
+    # reading programs, writing programs, jobs, read steps, write steps, gdg, gdg_limit
+    assert by_name["PROD.CUST.OUT"] == (0, 1, 1, 1, 1, 0, None)
+    assert by_name["PROD.CUST.IN"] == (1, 0, 1, 1, 0, 0, None)
+    assert by_name["PROD.CUST.BKUP"] == (0, 0, 1, 0, 1, 0, None)
 
 
 def test_what_a_test_has_to_mock(db: Path) -> None:
@@ -651,10 +651,10 @@ def test_a_touch_is_what_the_step_does_not_what_disp_says(shr_db: Path) -> None:
         ("LOAD", 5, "VSAM", "APP.LOADED.KSDS", "write"),
     ]
     by_name = {row[0]: row[1:] for row in _all(shr_db, "SELECT * FROM dataset_metrics")}
-    # reading programs, writing programs, jobs, read steps, write steps
-    assert by_name["APP.BALANCE.KSDS"] == (1, 1, 1, 1, 1)
-    assert by_name["APP.MASTER.KSDS"] == (0, 1, 1, 1, 1)
-    assert by_name["APP.LOADED.KSDS"] == (0, 0, 1, 0, 1)
+    # reading programs, writing programs, jobs, read steps, write steps, gdg, gdg_limit
+    assert by_name["APP.BALANCE.KSDS"] == (1, 1, 1, 1, 1, 0, None)
+    assert by_name["APP.MASTER.KSDS"] == (0, 1, 1, 1, 1, 0, None)
+    assert by_name["APP.LOADED.KSDS"] == (0, 0, 1, 0, 1, 0, None)
 
 
 def test_a_job_summary_counts_every_step_and_names_what_it_writes(
@@ -747,7 +747,7 @@ def test_a_dataset_a_control_card_names_is_in_the_scan(gdg_db: Path) -> None:
     ]
     by_name = {row[0]: row[1:] for row in _all(gdg_db, "SELECT * FROM dataset_metrics")}
     # a delete is neither a read step nor a write step
-    assert by_name["APP.NEW.KSDS"] == (0, 0, 1, 0, 1)
+    assert by_name["APP.NEW.KSDS"] == (0, 0, 1, 0, 1, 0, None)
 
 
 def test_gdg_generations_are_one_dataset(gdg_db: Path) -> None:
@@ -764,7 +764,7 @@ def test_gdg_generations_are_one_dataset(gdg_db: Path) -> None:
         ("APP.LIB(MEMBER)", "READ", "write"),
     ]
     by_name = {row[0]: row[1:] for row in _all(gdg_db, "SELECT * FROM dataset_metrics")}
-    assert by_name["APP.HIST"] == (0, 0, 1, 1, 1)
+    assert by_name["APP.HIST"] == (0, 0, 1, 1, 1, 1, None)
     assert "APP.HIST(+1)" not in by_name
 
 

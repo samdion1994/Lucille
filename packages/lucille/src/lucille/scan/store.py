@@ -10,7 +10,9 @@ and its complexity, from ``lucille.scan.rules``; 5 added the metrics of
 use, what a test mocks, test status, risk and summaries; 6 added the
 results of ``lucille.scan.results``: each COBOL program's analysis results,
 its data items and its field flows; 9 added ``data_items.picture``; 10
-added ``lint_findings`` and ``unused_code``, ``lucille.scan.findings``). Each file keeps its extraction
+added ``lint_findings`` and ``unused_code``, ``lucille.scan.findings``; 11
+added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
+``gdg_limit``). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -43,7 +45,7 @@ from typing import Any
 from lucille.scan import flows, metrics, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _COLUMNS = (
     "source_file_id, source_name, source_kind, type, target_name, target_kind,"

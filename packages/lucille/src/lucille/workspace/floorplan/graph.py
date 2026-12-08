@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille import __version__
+from lucille.jcl.api import gdg_reference
 from lucille.workspace.floorplan.architecture import (
     Architecture,
     ArchitectureError,
@@ -206,7 +207,6 @@ _DATA_TARGETS = {
 }
 _WRITES = {"creates_dataset", "COBOL_DATASET_WRITES"}
 _READS = {"depends_on_dataset", "COBOL_DATASET_READS"}
-_GDG = re.compile(r"\([+-]?\d+\)$")
 #: Outside parts whose stores get a card each.
 _STORE_PARTS = {"ext.datasets", "ext.db2", "ext.ims", "ext.cics"}
 #: Store cards one box holds before they are grouped (by qualifier).
@@ -380,8 +380,47 @@ def _defines(link: ScanLink, source: ScanFile) -> bool:
 def _dataset(name: str) -> str | None:
     """A dataset name with any GDG generation removed; None for a
     temporary (``&&``) dataset or a blank name."""
-    clean = _GDG.sub("", name.strip().upper())
+    clean = name.strip().upper()
+    ref = gdg_reference(clean)
+    if ref is not None:
+        clean = ref.base
     return None if not clean or clean.startswith("&") else clean
+
+
+def _collect_gdg(
+    scan: ScanData, by_id: dict[int, ScanFile]
+) -> dict[str, dict[str, Any]]:
+    """GDG base name -> attributes from IDCAMS/IEHPROGM definitions or ``{}``
+    when only referenced by generation. First definition by ``(path, line)``
+    wins."""
+    defs: list[tuple[str, int, str, dict[str, Any]]] = []
+    seen_gen: set[str] = set()
+    for link in scan.links:
+        if link.target_kind != "dataset":
+            continue
+        source = by_id.get(link.source_id)
+        if link.type == "names_dataset" and isinstance(link.detail.get("gdg"), dict):
+            base = _dataset(link.target_name)
+            if base and source is not None:
+                info = dict(link.detail["gdg"])
+                info["defined_in"] = source.path
+                info["line"] = link.line
+                defs.append((source.path, link.line or 0, base, info))
+            continue
+        ref = gdg_reference(link.target_name)
+        if link.detail.get("generation") or ref is not None:
+            base = str(
+                link.detail.get("gdg_base")
+                or (ref.base if ref is not None else _dataset(link.target_name) or "")
+            )
+            if base and not base.startswith("&"):
+                seen_gen.add(base)
+    out: dict[str, dict[str, Any]] = {}
+    for _, _, base, info in sorted(defs, key=lambda item: (item[0], item[1], item[2])):
+        out.setdefault(base, info)
+    for base in sorted(seen_gen):
+        out.setdefault(base, {})
+    return out
 
 
 @dataclass
@@ -550,8 +589,28 @@ _STORE_WORD = {
 }
 
 
+def _store_summary(
+    part: str, name: str, users: list[str], gdg_info: dict[str, Any] | None
+) -> str:
+    more = f" and {len(users) - 4} more" if len(users) > 4 else ""
+    who = ", ".join(users[:4]) + more
+    used = f" Used by {who}." if who else ""
+    if part == "ext.datasets" and gdg_info is not None:
+        limit = gdg_info.get("limit")
+        head = (
+            f"Generation data group (GDG), LIMIT {limit}."
+            if limit is not None
+            else "Generation data group (GDG)."
+        )
+        return f"{head} {name}.{used}"
+    return f"{_STORE_WORD[part]} {name}.{used}"
+
+
 def _store_nodes(
-    part: str, builder: _Builder, model: BatchModel
+    part: str,
+    builder: _Builder,
+    model: BatchModel,
+    gdg: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """A card per store of outside part *part*, saying who reads and who
     changes it; grouped by qualifier when there are many."""
@@ -582,16 +641,15 @@ def _store_nodes(
         for name in names:
             node_id = found[name]
             users = sorted(readers.get(node_id, ()))
-            more = f" and {len(users) - 4} more" if len(users) > 4 else ""
-            who = ", ".join(users[:4]) + more
-            summary = f"{_STORE_WORD[part]} {name}." + (
-                f" Used by {who}." if who else ""
-            )
+            gdg_info = gdg.get(name) if (part == "ext.datasets" and gdg) else None
+            summary = _store_summary(part, name, users, gdg_info)
             node = _node(
                 node_id, parent, model.short(name), "external", summary, dict(_NO_STATS)
             )
             if part == "ext.datasets":
                 node["dataset"] = name
+                if gdg_info is not None:
+                    node["gdg"] = gdg_info
             out.append(node)
     return out
 
@@ -981,13 +1039,14 @@ def build_graph(
     ]
     if arch is None:
         _add_tech_stats(nodes, scan.files, loc, lang)
+    gdg = _collect_gdg(scan, builder.by_id)
     used = builder.links.ends()
     for ext_id, (label, summary) in OUTSIDE.items():
         if f"n:{ext_id}" in used or builder.stores.get(ext_id):
             nodes.append(
                 _node(ext_id, None, label, "external", summary, _stats([], loc, lang))
             )
-            nodes += _store_nodes(ext_id, builder, model)
+            nodes += _store_nodes(ext_id, builder, model, gdg)
     meta = _meta(scan, base, len(scan.files), sum(loc.values()))
     meta["counts"]["unassigned"] = sum(1 for o in owner.values() if o == "unassigned")
     routes = _routes(builder, words)
@@ -1019,7 +1078,9 @@ def build_graph(
     if arch is None or not arch.tour:
         graph["tour"] = _tour(graph)
     if datasets:
-        graph["datasets"] = build_datasets(scan, base, builder.by_id, _dataset, notes)
+        graph["datasets"] = build_datasets(
+            scan, base, builder.by_id, _dataset, notes, gdg=gdg
+        )
     graph["meta"]["mode"] = default_mode(mode, arch.audience if arch else None)
     graph["code"] = build_code(scan)
     graph["devres"] = _devres(scan, base)

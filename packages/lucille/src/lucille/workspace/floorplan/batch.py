@@ -27,11 +27,10 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from lucille.jcl.api import parse_disposition
+from lucille.jcl.api import gdg_reference, parse_disposition
 from lucille.workspace.floorplan.scan_data import ScanData, ScanFile, ScanLink
 from lucille.workspace.floorplan.schedules import ScheduledChain
 
-_GDG = re.compile(r"\(([+-]?\d+)\)$")
 _MEMBER = re.compile(r"\([A-Z0-9@#$]{1,8}\)$")
 #: DD names that name libraries and control input, never data.
 _CONTROL_DDS = {
@@ -195,21 +194,25 @@ class BatchModel:
 
 
 def split_dsn(name: str) -> tuple[str, int | None] | None:
-    """(name without its GDG generation, the generation); None for a
-    temporary (``&&``), a blank name, a library member or a library."""
+    """(name without its GDG generation, the relative generation or None);
+    None for a temporary (``&&``), a blank name, a library member or a
+    library."""
     clean = name.strip().upper()
     if not clean or clean.startswith("&") or _library(clean):
         return None
-    gdg = _GDG.search(clean)
-    if gdg:
-        return clean[: gdg.start()], int(gdg.group(1))
+    ref = gdg_reference(clean)
+    if ref is not None:
+        gen = None if ref.generation.startswith("G") else int(ref.generation)
+        return ref.base, gen
     if _MEMBER.search(clean):
         return None
     return clean, None
 
 
 def _library(name: str) -> bool:
-    last = _GDG.sub("", name).rsplit(".", 1)[-1]
+    ref = gdg_reference(name)
+    base = ref.base if ref is not None else name
+    last = base.rsplit(".", 1)[-1]
     return last.endswith("LIB") or last.startswith(("SDFS", "SCEE", "SDSN"))
 
 

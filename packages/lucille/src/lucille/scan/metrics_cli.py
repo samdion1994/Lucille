@@ -334,14 +334,20 @@ def _file_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _dataset_item(con: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(dataset_touches)")}
+    gen_col = "t.generation" if "generation" in cols else "'' AS generation"
     touches = _rows(
         con,
-        "SELECT t.job, t.seq, t.step, t.program, t.ddname, t.mode, f.path, t.line"
+        f"SELECT t.job, t.seq, t.step, t.program, t.ddname, t.mode, f.path,"
+        f" t.line, {gen_col}"
         " FROM dataset_touches t JOIN files f ON f.id = t.file_id"
         " WHERE t.dataset = ? ORDER BY t.job, t.seq, t.id",
         row["name"],
     )
-    return {"type": "dataset", **row, "touches": touches}
+    out = {"type": "dataset", **row, "touches": touches}
+    out["gdg"] = bool(row.get("gdg", 0))
+    out["gdg_limit"] = row.get("gdg_limit")
+    return out
 
 
 #: The kinds of data a program names that are no JCL dataset.
@@ -611,15 +617,28 @@ def _file_findings_lines(item: dict[str, Any], every: bool) -> list[str]:
     return lines
 
 
-def _where(touch: dict[str, Any]) -> str:
+def _where(touch: dict[str, Any], *, is_gdg: bool = False) -> str:
     """The DD a touch is made through; an IDCAMS command that names the
     dataset itself has none."""
-    return f"DD {touch['ddname']}" if touch["ddname"] else "in its control cards"
+    if not touch["ddname"]:
+        return "in its control cards"
+    gen = touch.get("generation") or ""
+    if gen:
+        return f"DD {touch['ddname']} ({gen})"
+    if is_gdg:
+        return f"DD {touch['ddname']} (all generations)"
+    return f"DD {touch['ddname']}"
 
 
 def _dataset_text(item: dict[str, Any]) -> str:
+    is_gdg = bool(item.get("gdg"))
+    if is_gdg:
+        limit = item.get("gdg_limit")
+        tag = f"dataset, GDG, LIMIT {limit}" if limit is not None else "dataset, GDG"
+    else:
+        tag = "dataset"
     lines = [
-        f"{item['name']}  (dataset)",
+        f"{item['name']}  ({tag})",
         f"programs   {item['reading_programs']} read it, {item['writing_programs']} write it",
         f"jobs       {item['jobs']} touch it: {item['read_steps']} steps read, "
         f"{item['write_steps']} write",
@@ -627,7 +646,7 @@ def _dataset_text(item: dict[str, Any]) -> str:
     for t in item["touches"]:
         lines.append(
             f"  {t['job']:<8} step {t['seq']:>2} {t['step']:<16} {t['mode']:<6} "
-            f"{t['program'] or '-':<8} {_where(t)}  ({t['path']}:{t['line']})"
+            f"{t['program'] or '-':<8} {_where(t, is_gdg=is_gdg)}  ({t['path']}:{t['line']})"
         )
     online = {u["program"] for c in item.get("cics_files", ()) for u in c["uses"]}
     if online:

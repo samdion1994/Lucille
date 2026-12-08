@@ -212,7 +212,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 13: a ``writes_table`` row carries ``write_verb``.
 #: 14: lint findings of COBOL programs and JCL files (``measures["lint"]``),
 #: every dead paragraph and unused field (no longer the first 50).
-EXTRACT_VERSION = 14
+#: 15: GDG rows: ``gdg_base`` / ``generation`` on dataset rows, ``gdg``
+#: attributes on IDCAMS DEFINE GDG rows, an IEHPROGM BLDG ``names_dataset`` row.
+EXTRACT_VERSION = 15
 
 
 def _members_tag() -> str:
