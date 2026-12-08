@@ -786,5 +786,6 @@ last VARCHAR's trailing blanks, LOW-VALUES leaving a stub to record, and
 RIDFLD after a LENGERR on a browse. The second round adds holds on a record
 another file deleted, a failed plain READ, DUPKEY with LENGTH, the received
 VARCHAR length and packed bytes with control bytes; the third the cap on an
-absent VARCHAR, KEYLENGTH(0) GTEQ and HIGH-VALUES in a text field. None of this was run under GnuCOBOL in
+absent VARCHAR, KEYLENGTH(0) GTEQ and HIGH-VALUES in a text field (the
+stale-hold test runs DELETE and REWRITE apart, each meeting the hold). None of this was run under GnuCOBOL in
 the cloud.

@@ -341,19 +341,23 @@ def test_lengerr_on_a_browse_still_moves_ridfld():
 # -- CodeRabbit review round 2 on PR 133 -------------------------------------
 
 
-def test_a_hold_on_a_record_another_file_deleted_takes_no_replacement():
+@pytest.mark.parametrize(
+    ("verb", "args"),
+    [("DELETE", {}), ("REWRITE", {"FROM": "AB0001XXXX"})],
+)
+def test_a_hold_on_a_record_another_file_deleted_takes_no_replacement(
+    verb: str, args: dict[str, str]
+):
     session = _accounts()
     session.file_to_dsname["OTHER"] = "ACCTS"
     run = session.execute_command
     assert _read(session, "AB0001", UPDATE="1")[0] == 0
     assert run("DELETE", {"FILE": "OTHER", "RIDFLD": "AB0001"})[0] == 0
-    assert (
-        run("WRITE", {"FILE": "OTHER", "RIDFLD": "AB0001", "FROM": "AB0001NEW!"})[0]
-        == 0
-    )
+    replacement = {"FILE": "OTHER", "RIDFLD": "AB0001", "FROM": "AB0001NEW!"}
+    assert run("WRITE", replacement)[0] == 0
     assert _read(session, "CD0001")[0] == 0  # moves the current record
-    assert run("DELETE", {"FILE": "ACCTS"})[0] != 0
-    assert run("REWRITE", {"FILE": "ACCTS", "FROM": "AB0001XXXX"})[0] != 0
+    # each command meets the stale hold itself
+    assert run(verb, {"FILE": "ACCTS", **args})[0] != 0
     assert _read(session, "AB0001")[1]["INTO"].startswith("AB0001NEW!")
 
 
