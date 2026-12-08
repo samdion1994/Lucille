@@ -144,10 +144,7 @@ def _names_volume(dd: DDStatement) -> bool:
 
 def _is_dummy(dd: DDStatement) -> bool:
     """A ``DD DUMMY``: it allocates no dataset, whatever its ``DSN``."""
-    return any(
-        key.startswith("_pos_") and str(value).upper() == "DUMMY"
-        for key, value in dd.parameters.items()
-    )
+    return dd.is_dummy
 
 
 def _action_from_disp(status: str) -> str:
