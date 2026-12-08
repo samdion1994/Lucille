@@ -331,3 +331,36 @@ def test_a_malformed_file_sharing_an_include_members_name_keeps_its_error(
     stream = load_job_stream(tmp_path, "**/*.jcl")
     assert stream.includes == ["common.jcl"]
     assert "sub/common.jcl" in stream.errors
+
+
+# -- CodeRabbit review round 3 on PR 133 -------------------------------------
+
+
+def test_an_include_a_cataloged_proc_reads_is_no_parse_error(tmp_path: Path) -> None:
+    (tmp_path / "job.jcl").write_text("//J JOB 1\n//S EXEC MYPROC\n")
+    (tmp_path / "myproc.prc").write_text(
+        "//MYPROC PROC\n//P1 EXEC PGM=X\n// INCLUDE MEMBER=COMMON\n"
+    )
+    (tmp_path / "common.jcl").write_text("//O DD DSN=INC.OUT,DISP=(NEW,CATLG)\n")
+    stream = load_job_stream(tmp_path)
+    assert stream.errors == {}
+    assert stream.includes == ["common.jcl"]
+
+
+def test_a_library_link_out_of_the_checkout_is_not_followed(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    root = tmp_path_factory.mktemp("checkout")
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "SECRET.jcl").write_text("//O DD DSN=OUT.SIDE,DISP=SHR\n")
+    try:
+        (root / "MY.LIB").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    (root / "job.jcl").write_text(
+        "//J JOB 1\n//L JCLLIB ORDER=MY.LIB\n//S1 EXEC PGM=X\n// INCLUDE MEMBER=SECRET\n"
+    )
+    stream = load_job_stream(root, "*.jcl")
+    steps = stream.jobs["job.jcl"].steps
+    assert all(dd.dataset_name != "OUT.SIDE" for dd in steps[0].dd_statements)
+    assert "SECRET" in stream.warnings["job.jcl"]

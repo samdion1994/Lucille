@@ -126,10 +126,18 @@ class JCLLIBMemberLoader(IncludeMemberLoader):
     Args:
         base_path: Root directory to search for library subdirectories, or
             several searched in order.
+        contained: Bases (among *base_path*) whose members must resolve
+            inside the base itself, not only inside their library folder:
+            a checkout searched because it was analysed, not because the
+            operator chose it, so a library link committed to it cannot
+            reach a file outside it.
     """
 
-    def __init__(self, base_path: ProcBasePath = None) -> None:
+    def __init__(
+        self, base_path: ProcBasePath = None, contained: Sequence[Path] = ()
+    ) -> None:
         self._bases: tuple[Path, ...] = proc_base_paths(base_path)
+        self._contained: tuple[Path, ...] = tuple(Path(b) for b in contained)
         #: The files :meth:`load_member` returned, resolved: which file
         #: an INCLUDE read, when several share its member name.
         self.loaded: set[Path] = set()
@@ -144,7 +152,9 @@ class JCLLIBMemberLoader(IncludeMemberLoader):
         for directory, path in candidates:
             # The member name comes from the JCL: the file (after symlinks)
             # must stay inside the directory it was looked up in.
-            if not is_within_directory(path, directory):
+            if not is_within_directory(path, directory) or self._escapes(
+                directory, path
+            ):
                 continue
             try:
                 resolved = path.resolve()
@@ -159,6 +169,14 @@ class JCLLIBMemberLoader(IncludeMemberLoader):
                     logger.warning("INCLUDE member %r not read: %s", member_name, exc)
                 continue
         return None
+
+    def _escapes(self, directory: Path, path: Path) -> bool:
+        """True when *directory* lies in a contained base and *path* (after
+        symlinks) does not."""
+        return any(
+            directory.is_relative_to(base) and not is_within_directory(path, base)
+            for base in self._contained
+        )
 
     def _candidate_paths(
         self,

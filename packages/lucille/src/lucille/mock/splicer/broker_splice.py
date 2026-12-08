@@ -156,17 +156,27 @@ def _receive_varchar_lines(field_name: str, parts: tuple[str, str]) -> list[str]
     wire = field_name.upper()
     return [
         *_receive_field_lines(wire, text, False),
-        *_receive_field_lines(f"{wire}{VARCHAR_LENGTH_MARK}", length, True),
-        f"           IF {length} > FUNCTION LENGTH({text})",
-        f"               MOVE FUNCTION LENGTH({text}) TO {length}",
-        "           END-IF",
+        *_receive_field_lines(
+            f"{wire}{VARCHAR_LENGTH_MARK}",
+            length,
+            True,
+            # only a length the handler sent: no row or a null leaves it
+            then=[
+                f"               IF {length} > FUNCTION LENGTH({text})",
+                f"                   MOVE FUNCTION LENGTH({text}) TO {length}",
+                "               END-IF",
+            ],
+        ),
     ]
 
 
-def _receive_field_lines(wire_name: str, target: str, numeric: bool) -> list[str]:
+def _receive_field_lines(
+    wire_name: str, target: str, numeric: bool, then: Sequence[str] = ()
+) -> list[str]:
     """Assign the response's `|NAME=value` segment to *target*, by name:
     the order the handler sent its fields in does not matter, and a field
-    it did not send (a null's host variable) leaves *target* as it was."""
+    it did not send (a null's host variable) leaves *target* as it was.
+    *then* runs after the assignment, only when the field was sent."""
     assign = (
         [f"               MOVE FUNCTION NUMVAL(UT-BROKER-PART) TO {target}"]
         if numeric
@@ -189,6 +199,7 @@ def _receive_field_lines(wire_name: str, target: str, numeric: bool) -> list[str
         "                   INTO UT-BROKER-PART",
         "               END-UNSTRING",
         *assign,
+        *then,
         "           END-IF",
     ]
 

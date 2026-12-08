@@ -803,4 +803,6 @@ when only counts were recorded. `build_recording_report` skips a value
 holding control bytes (`_not_text_reason`: LOW-VALUES of a map the program
 cleared), which a quoted value cannot carry. U+FFFD is checked first: packed
 data holds control bytes too (X'0C'), and such a stub is final with the
-"bytes that are not text" reason.
+"bytes that are not text" reason, except HIGH-VALUES alone (U+FFFD and
+spaces) in an `X`/`A` item or a group (`_high_values_in_text`), a field not
+filled yet that a later run may record.

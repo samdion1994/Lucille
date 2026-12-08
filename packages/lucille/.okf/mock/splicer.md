@@ -2093,7 +2093,8 @@ refused (UNMOCKED_CICS) before it runs.
 `TEXT(1:FUNCTION MIN(LEN, FUNCTION LENGTH(TEXT)))` and `_receive_varchar_lines`
 moves the returned length (`NAME#L`, `VARCHAR_LENGTH_MARK`) and text into
 the two level-49 items, the length cut to `FUNCTION LENGTH(TEXT)` as the
-text was; `VARCHAR_FIELD` (`__VARCHAR`) lists them for the
+text was (inside the length's receive, so no row or a null leaves the length
+as it was; `_receive_field_lines(then=)`); `VARCHAR_FIELD` (`__VARCHAR`) lists them for the
 handler. `DataLayout.varchars` is keyed by the path from the 01 (`REC.V`):
 `_varchar` takes a host variable's qualifiers as groups it must sit in, so
 `:B.V` is never the VARCHAR `A.V` (and a name two VARCHARs share with no

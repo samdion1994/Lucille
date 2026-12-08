@@ -306,3 +306,25 @@ def test_a_compiler_directive_does_not_hide_the_next_field() -> None:
 
     text = "       >>SOURCE FORMAT FIXED\n       01 REC PIC X.\n"
     assert [name for name, _level, _line in copybook_fields(text)] == ["REC"]
+
+
+# -- CodeRabbit review round 3 on PR 133 -------------------------------------
+
+
+def test_free_format_fields_past_column_72_end_their_entry() -> None:
+    from lucille.scan.measures import copybook_fields
+
+    long = "       01 REC.\n" + " " * 60 + "05 A PIC X(10) VALUE 'ABCDEFGHIJ'.\n"
+    text = ">>SOURCE FORMAT FREE\n" + long + "       05 B PIC X.\n"
+    assert [name for name, _level, _line in copybook_fields(text)] == [
+        "REC",
+        "A",
+        "B",
+    ]
+
+
+def test_a_form_feed_in_a_comment_does_not_shift_field_lines() -> None:
+    from lucille.scan.measures import copybook_fields
+
+    text = "      * page\x0cbreak\n       01 REC.\n          05 A PIC X.\n"
+    assert copybook_fields(text) == [["REC", 1, 2], ["A", 5, 3]]

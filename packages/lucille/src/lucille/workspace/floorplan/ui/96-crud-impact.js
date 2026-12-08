@@ -449,8 +449,8 @@
   // (by index); a label two share gets its path or a number added
   function choices() {
     const out = [];
-    for (const f of G.files || []) if (MEMBER_KINDS.includes(f.kind)) out.push({ label: `${f.name} (${f.kind})`, more: f.p, target: 'f:' + f.p });
-    crud.stores.forEach((s, i) => out.push({ label: `${s.name} (${s.kind.replace('_', ' ')})`, more: `#${i + 1}`, target: i }));
+    for (const f of G.files || []) if (MEMBER_KINDS.includes(f.kind)) out.push({ label: `${f.name} (${f.kind})`, name: f.name, more: f.p, target: 'f:' + f.p });
+    crud.stores.forEach((s, i) => out.push({ label: `${s.name} (${s.kind.replace('_', ' ')})`, name: s.name, more: `#${i + 1}`, target: i }));
     const seen = new Map();
     for (const o of out) seen.set(o.label, (seen.get(o.label) || 0) + 1);
     for (const o of out) if (seen.get(o.label) > 1) o.label = `${o.label.slice(0, -1)}, ${o.more})`;
@@ -462,13 +462,17 @@
   function pickOption(options, typed) {
     const want = typed.trim().toUpperCase();
     if (!want) return null;
-    const exact = options.find((o) => o.label === typed.trim())
-      || options.find((o) => o.label.toUpperCase() === want);
+    const exact = options.find((o) => o.label === typed.trim());
     if (exact) return exact;
-    // a bare name only when one option has it: two programs named B keep
-    // their paths in the label, and the user must pick one of those
-    const bare = options.filter((o) => o.label.replace(/ \([^()]*\)$/, '').toUpperCase() === want);
-    return bare.length === 1 ? bare[0] : null;
+    // in any case, or by the bare name, only when one option matches: two
+    // labels that differ in case alone, or two programs named B (their
+    // paths in the label), must be picked from the list
+    const unique = (test) => {
+      const hits = options.filter(test);
+      return hits.length === 1 ? hits[0] : null;
+    };
+    return unique((o) => o.label.toUpperCase() === want)
+      || unique((o) => String(o.name).toUpperCase() === want);
   }
 
   function renderImpact(main, api) {

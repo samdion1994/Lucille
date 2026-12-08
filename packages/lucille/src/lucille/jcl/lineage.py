@@ -882,7 +882,11 @@ def load_job_stream(
     members: dict[str, Procedure] = {}
     labels: dict[str, Procedure] = {}
     # INCLUDE members are found in the directory too, as PROC members are.
-    includes = JCLLIBMemberLoader(base_path=[*proc_base_paths(proc_base_path), root])
+    # The checkout is searched only because it is analysed: a member found
+    # through it must stay inside it (a library link there cannot leave it).
+    includes = JCLLIBMemberLoader(
+        base_path=[*proc_base_paths(proc_base_path), root], contained=[root]
+    )
     for path in glob_files(root, pattern, exclude=exclude, extensions=extensions):
         job_id = path.relative_to(root).as_posix()
         try:
@@ -915,10 +919,11 @@ def load_job_stream(
         missing = [w for w in job.warnings if "INCLUDE member" in w]
         if missing:
             stream.warnings[job_id] = "; ".join(_first_line(w) for w in missing)
-    _move_included_members(stream, includes.loaded)
     member_loader = _MemberLoader({**labels, **members})
     for job_id, job in parsed.items():
         stream.jobs[job_id] = (
             _explode(job, job_id, stream, member_loader) if explode else job
         )
+    # after explosion: a cataloged PROC's INCLUDE is read only then
+    _move_included_members(stream, includes.loaded)
     return stream

@@ -704,8 +704,9 @@ def _search_key(
     key_value: bytes, length: int, generic: int | None
 ) -> tuple[bytes, int | None]:
     """The key to search for and how many leading bytes of each key to
-    compare (None: all of it)."""
-    if generic is not None and 0 < generic < length:
+    compare (None: all of it). A KEYLENGTH(0) GTEQ compares no bytes, so it
+    finds the first record, as CICS does."""
+    if generic is not None and 0 <= generic < length:
         return key_value[:generic].ljust(generic, b" "), generic
     return _fit_record(key_value, length), None
 

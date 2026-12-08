@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core.lines import split_source_lines
 
 logger = logging.getLogger(__name__)
 
@@ -123,13 +124,19 @@ def copybook_fields(text: str) -> list[list[Any]]:
     # An entry starts only after the one before it ended with its period:
     # ``88 MONTH VALUE 1`` continued by ``1 THROUGH 12.`` names no item.
     ended = True
-    for number, line in enumerate(text.splitlines(), 1):
+    free = False  # after >>SOURCE FORMAT FREE: no columns
+    # physical records (split_source_lines), as the scan's line numbers are
+    for number, line in enumerate(split_source_lines(text), 1):
         if _is_comment(line, "cobol"):
             continue
-        fixed = len(line) > 7 and not line[:6].strip(" 0123456789")
+        fixed = not free and len(line) > 7 and not line[:6].strip(" 0123456789")
         code = line[6:72] if fixed else line
-        if code.lstrip().startswith(">>"):
-            continue  # a compiler directive (>>SOURCE FORMAT) ends no entry
+        directive = code.lstrip().upper()
+        if directive.startswith(">>"):
+            # a compiler directive ends no entry; it may change the format
+            if "FORMAT" in directive:
+                free = "FREE" in directive.split("FORMAT", 1)[1]
+            continue
         found = _ENTRY.match(code) if ended else None
         code_part = _before_inline_comment(code)
         if code_part.strip():

@@ -156,7 +156,9 @@ Line counts as of 2026-10-29 (`wc -l`).
 for the CodeRabbit review of that PR (IDCAMS command order, EXPORT of a name
 holding TEMP, JOINKEYS on a SORTOFnn DD, the JobStream constructor), and its
 second round (REPRO through a DUMMY or a volume-naming DD, two unnamed calls
-of one PROC, a malformed file sharing an INCLUDE member's name).
+of one PROC, a malformed file sharing an INCLUDE member's name) and its
+third (an INCLUDE read during PROC explosion, a library link out of the
+checkout).
 
 # Citations
 

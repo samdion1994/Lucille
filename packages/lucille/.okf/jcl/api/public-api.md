@@ -94,7 +94,8 @@ Stable but may evolve. Key groups:
   written before it keeps its meaning. A file is an INCLUDE member only when
   it is the file the loader read (`JCLLIBMemberLoader.loaded`, resolved
   paths): `sub/COMMON.jcl` that fails to parse keeps its error when the
-  INCLUDE read `COMMON.jcl`.
+  INCLUDE read `COMMON.jcl`. This is settled after the jobs are exploded,
+  so a member only a cataloged PROC includes counts too.
 - `DatasetEvent.step_index`: the step's position among
   `iter_execution_steps` (`-1` when unknown); lineage takes a use's
   `step_order` from it, so two unnamed calls of one PROC (both `PROC.P1`,

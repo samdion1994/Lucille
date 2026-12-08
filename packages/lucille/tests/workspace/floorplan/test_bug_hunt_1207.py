@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 
@@ -104,11 +106,51 @@ def test_the_impact_view_takes_a_typed_name_and_hides_its_button() -> None:
     # a bare or lower-case name finds "CVACT01Y (copybook)"
     assert "function pickOption(options, typed)" in source
     assert "pickOption(options, input.value)" in source
-    # a bare name two options share picks neither
-    assert "return bare.length === 1 ? bare[0] : null;" in source
+    # a bare name two options share picks neither (run in node below)
+    assert "hits.length === 1 ? hits[0] : null" in source
     # [hidden] wins over the button class's display
     assert ".zl-impact-pick [hidden] { display:none !important; }" in source
     # the picker fits a narrow box
     assert "min-width: min(320px, 100%)" in source
     # CRUD headers grow until two columns differ
     assert "const heads = headers(shown);" in source
+
+
+# -- CodeRabbit review round 3 on PR 133 -------------------------------------
+
+
+def _pick(options: list[dict[str, str]], typed: str) -> str | None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node here")
+    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
+        "utf-8"
+    )
+    start = source.index("  function pickOption(options, typed)")
+    end = source.index("\n  }\n", start) + 4
+    script = (
+        source[start:end]
+        + f"\nconst hit = pickOption({json.dumps(options)}, {json.dumps(typed)});"
+        + "\nprocess.stdout.write(JSON.stringify(hit ? hit.target : null));"
+    )
+    done = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True
+    )
+    return json.loads(done.stdout)
+
+
+def test_the_impact_picker_refuses_names_and_cases_two_options_share() -> None:
+    two_b = [
+        {"label": "B (copybook, one/B.cpy)", "name": "B", "target": "f:one/B.cpy"},
+        {"label": "B (copybook, two (old)/B.cpy)", "name": "B", "target": "f:two"},
+    ]
+    assert _pick(two_b, "B") is None  # a ( ) in the path hid the second
+    assert _pick(two_b, "B (copybook, one/B.cpy)") == "f:one/B.cpy"
+    cases = [
+        {"label": "B (copybook, lib/B.cpy)", "name": "B", "target": "f:lib/B.cpy"},
+        {"label": "b (copybook, lib/b.cpy)", "name": "b", "target": "f:lib/b.cpy"},
+    ]
+    assert _pick(cases, "B (COPYBOOK, LIB/B.CPY)") is None
+    assert _pick(cases, "b (copybook, lib/b.cpy)") == "f:lib/b.cpy"
+    one = [{"label": "CVACT01Y (copybook)", "name": "CVACT01Y", "target": "f:c"}]
+    assert _pick(one, "cvact01y") == "f:c"

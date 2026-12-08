@@ -1240,7 +1240,8 @@ screen under the mapset it was found in, and CLEAR forgets the screen.
 
 - `READ` / `STARTBR` take `GTEQ` and `GENERIC KEYLENGTH(n)`
   (`VsamStore.read_key(gteq=, generic=)`, `start(generic=)`: a prefix
-  compare of the first *n* key bytes).
+  compare of the first *n* key bytes; `KEYLENGTH(0)` with `GTEQ` finds the
+  first record).
 - `READ UPDATE` holds the record for that CICS file (`CicsSession._held`):
   `REWRITE` without a hold, or one changing the key, is `INVREQ`; `DELETE`
   with no `RIDFLD` deletes the held record (`INVREQ` with none); `UNLOCK`,

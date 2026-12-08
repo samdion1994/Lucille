@@ -253,19 +253,36 @@ def build_recording_report(
         if not_text is not None:
             # Bytes that are not UTF-8 (packed or binary data) are what the
             # field holds by its USAGE, so no later run records it; control
-            # bytes (LOW-VALUES in a field not yet filled) may be text next
-            # time, so that stub stays to be recorded.
+            # bytes (LOW-VALUES in a field not yet filled), or HIGH-VALUES
+            # alone in a text field, may be text next time, so that stub
+            # stays to be recorded.
             report.skipped.append(
                 SkippedStub(
                     stub.line,
                     stub.data_name,
                     not_text,
-                    final=not_text == _NOT_TEXT_BYTES,
+                    final=not_text == _NOT_TEXT_BYTES
+                    and not _high_values_in_text(
+                        value, picture_for(stub.data_name, pictures)
+                    ),
                 )
             )
             continue
         report.recorded.append(RecordedExpectation(stub=stub, value=value))
     return report
+
+
+def _high_values_in_text(value: str, picture: str | None) -> bool:
+    """True when *value* is only HIGH-VALUES (each X'FF' printed as U+FFFD)
+    and spaces, in an alphanumeric item (or group, whose picture is
+    ``X(n)``): a field not filled yet, which a later run may find holding
+    text. Packed or binary data mixes other bytes in, and a numeric item
+    prints digits, so either stays final."""
+    return (
+        picture is not None
+        and re.search(r"[XA]", picture.upper()) is not None
+        and not value.strip(" \ufffd")
+    )
 
 
 def _not_text_reason(value: str) -> str | None:

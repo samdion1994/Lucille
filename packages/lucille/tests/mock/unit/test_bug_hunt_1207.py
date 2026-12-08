@@ -416,3 +416,51 @@ def test_control_bytes_beside_bytes_lost_give_the_reason_that_is_final():
     # packed data holds control bytes too: the reason and finality agree
     skipped = report.skipped[0]
     assert skipped.final and "bytes that are not text" in skipped.reason
+
+
+# -- CodeRabbit review round 3 on PR 133 -------------------------------------
+
+
+def test_the_varchar_length_cap_runs_only_when_a_length_came_back():
+    layout = data_layout(parse(VARCHAR_CBL, recovery=FAIL_FAST).ast)
+    lines = broker_dispatch_lines(
+        "SQL",
+        "SELECT CUST_NAME INTO :WS-VNAME FROM ACCOUNT",
+        in_fields=[],
+        out_fields=["WS-VNAME"],
+        numeric=layout.numeric,
+        varchars=layout.varchars,
+    )
+    cap = next(i for i, line in enumerate(lines) if "> FUNCTION LENGTH(" in line)
+    # inside the `IF UT-BROKER-CNT > 1` of the length's receive, before its END-IF
+    assert lines[cap].startswith("               IF ")
+    assert lines[cap + 3] == "           END-IF"
+
+
+def test_keylength_zero_gteq_finds_the_first_record():
+    store = VsamStore()
+    store.define_file(VsamFileSpec("KEYS", 4, VsamKeySpec("PRIMARY", 0, 2)))
+    store.stage_records("KEYS", [b"\x00\x01xx", b"AAyy"])
+    session = CicsSession()
+    session.vsam_store = store
+    resp, out = session.execute_command(
+        "READ",
+        {"FILE": "KEYS", "RIDFLD": "", "GENERIC": "1", "GTEQ": "1", "KEYLENGTH": "0"},
+    )
+    assert resp == 0 and out["INTO"].startswith("\x00\x01")
+
+
+def test_high_values_alone_in_a_text_field_leave_the_stub():
+    scan = scan_stub_expectations(CUT, parse_cut(CUT))
+    suite_result = _TestSuiteResult(
+        suite_name="S",
+        results=[
+            _TestResult(
+                case_id="001", case_name="export", recorded=[("WS-PACKED", "�" * 4)]
+            )
+        ],
+    )
+    text = build_recording_report(scan, suite_result, pictures={"WS-PACKED": "X(4)"})
+    assert text.skipped and not text.skipped[0].final
+    packed = build_recording_report(scan, suite_result, pictures={"WS-PACKED": "S9(7)"})
+    assert packed.skipped[0].final
