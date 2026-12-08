@@ -426,12 +426,12 @@ def _text_misfit(spec: FieldSpec, cell: str, opts: EncodingOptions) -> str | Non
     ):
         return None
     codec = EBCDIC_CODEC if opts.charset is Charset.EBCDIC else "latin-1"
+    # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
+    text = cell.lstrip(" ") if spec.justified else cell.rstrip(" ")
     try:
-        # padding is dropped on the side the field pads (JUSTIFIED RIGHT: left)
-        text = cell.lstrip(" ") if spec.justified else cell.rstrip(" ")
         data = text.encode(codec)
     except UnicodeEncodeError as exc:
-        return f"holds {cell[exc.start]!r}, which code page {codec} has no byte for"
+        return f"holds {text[exc.start]!r}, which code page {codec} has no byte for"
     if len(data) > spec.storage_size:
         return f"is {len(data)} characters long and the field holds {spec.storage_size}"
     return None

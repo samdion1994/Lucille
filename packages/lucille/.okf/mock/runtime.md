@@ -1245,14 +1245,17 @@ screen under the mapset it was found in, and CLEAR forgets the screen.
   `REWRITE` without a hold, or one changing the key, is `INVREQ`; `DELETE`
   with no `RIDFLD` deletes the held record (`INVREQ` with none); `UNLOCK`,
   `SYNCPOINT` and a backout release it. A keyless `DELETE` after a plain
-  `READ` moved the current record still deletes the held one
-  (`VsamStore.current_key`); one deleted since (a new record may reuse its
-  key) is not found.
+  `READ` moved the current record (or a plain `READ` found nothing) still
+  deletes the held one. A hold is the key and `VsamStore.generation` (how
+  often that key was deleted): once any CICS file over the store deletes the
+  record, `REWRITE` is `INVREQ` and a keyless `DELETE` `NOTFND`, even after a
+  new record reuses the key.
 - `READPREV` right after `READNEXT` (or the other way) first turns the browse
   (`VsamStore.turn`), so the record just read is read again, as CICS does.
 - `READ INTO` with a `LENGTH` shorter than the record is `LENGERR`: the area
   gets what fits and `LENGTH` the record's length (a `READNEXT` / `READPREV`
-  still moves `RIDFLD`).
+  still moves `RIDFLD`); a record returned with `DUPKEY` is cut the same way
+  and keeps `DUPKEY`.
 - `RECEIVE MAP` with no field sent (ENTER on an untouched screen) is
   `MAPFAIL` (`_sends_data`).
 - `RETURN`, `XCTL` and an `ABEND` no `HANDLE ABEND` takes end the task

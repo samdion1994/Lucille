@@ -128,6 +128,8 @@ def copybook_fields(text: str) -> list[list[Any]]:
             continue
         fixed = len(line) > 7 and not line[:6].strip(" 0123456789")
         code = line[6:72] if fixed else line
+        if code.lstrip().startswith(">>"):
+            continue  # a compiler directive (>>SOURCE FORMAT) ends no entry
         found = _ENTRY.match(code) if ended else None
         code_part = _before_inline_comment(code)
         if code_part.strip():

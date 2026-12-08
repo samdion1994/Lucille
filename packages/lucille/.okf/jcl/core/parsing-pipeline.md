@@ -72,7 +72,9 @@ Input (string / file / IO)
   (a `DELETE` then a `DEFINE` of one name in one step is no duplicate), the
   step's DD dispositions at step end; an IDCAMS read or load of a dataset an
   earlier step deleted is reported ("used by IDCAMS ..."). A `DD DUMMY`
-  allocates nothing, whatever its `DSN` and `DISP`.
+  allocates nothing, whatever its `DSN` and `DISP`, so a `REPRO INFILE(dd)`
+  of one reads nothing; a command reading through a DD that names its
+  volume keeps the DD's exemption from use-after-uncatalog.
 - **Lineage.** A read of a new generation (`G(+1)`) the same job wrote is
   that job's own write; utility output DDs coded `SHR`/`OLD` are writes (a
   `SORTOFnn` DD a `JOINKEYS` names stays an input); `EXPORT` deletes its

@@ -363,9 +363,11 @@ class CicsSession:
         self._browsing: set[str] = set()
         #: Browse -> the way its last READNEXT (1) / READPREV (-1) read.
         self._browse_way: dict[str, int] = {}
-        #: CICS file -> the primary key of the record a READ UPDATE holds
-        #: for the REWRITE or DELETE that must follow it.
-        self._held: dict[str, bytes] = {}
+        #: CICS file -> the record a READ UPDATE holds for the REWRITE or
+        #: DELETE that must follow it: its primary key and how often that
+        #: key was deleted then (VsamStore.generation), so a new record
+        #: that reuses the key is not taken for it.
+        self._held: dict[str, tuple[bytes, int]] = {}
         #: Programs a LINKed level may XCTL through before it is stopped.
         self.max_link_hops = 16
         self.tdq: dict[str, deque[str]] = {}
@@ -1042,13 +1044,13 @@ class CicsSession:
             return self.vsam_store.delete(target, key, key_name=key_name, browse=browse)
         if held is None:
             return _INVALID_REQUEST
-        current = self.vsam_store.current_key(target, browse)
-        if current is None or current == held:
-            # the record read is the one held, or it was deleted since (a
-            # new record with its key is not it): the store answers
-            return self.vsam_store.delete(target, None, browse=browse)
-        # a later plain READ moved the current record: the hold is the target
-        return self.vsam_store.delete(target, held, key_name=None, browse=browse)
+        pk, generation = held
+        if self.vsam_store.generation(target, pk) != generation:
+            # deleted since, through this file or another over the store:
+            # a new record with its key is not the one held
+            return VsamResult("23", message="the held record was deleted")
+        # the hold is the target, whatever a later plain READ moved to
+        return self.vsam_store.delete(target, pk, key_name=None, browse=browse)
 
     def _read_on(self, target: str, way: int, browse: str) -> Any:
         """READNEXT (*way* 1) or READPREV (-1); a change of direction first
@@ -1084,7 +1086,7 @@ class CicsSession:
         if "UPDATE" in args and result.record is not None:
             pk = store.key_of(target, result.record)
             if pk is not None:
-                self._held[browse] = pk
+                self._held[browse] = (pk, store.generation(target, pk))
         return result
 
     def _rewrite(self, target: str, record: bytes, browse: str) -> Any:
@@ -1093,10 +1095,12 @@ class CicsSession:
         assert self.vsam_store is not None
         store = self.vsam_store
         held = self._held.get(browse)
-        if held is None:
+        if held is None or store.generation(target, held[0]) != held[1]:
+            # none held, or the held record was deleted since (a new record
+            # with its key is not it)
             return _INVALID_REQUEST
         spec = store._spec(target)
-        if store.key_of(target, record.ljust(spec.record_length, b" ")) != held:
+        if store.key_of(target, record.ljust(spec.record_length, b" ")) != held[0]:
             return _INVALID_REQUEST
         del self._held[browse]
         return store.rewrite(target, record)

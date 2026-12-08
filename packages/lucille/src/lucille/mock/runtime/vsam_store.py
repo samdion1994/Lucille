@@ -136,6 +136,9 @@ class VsamStore:
         self._cursors: dict[tuple[str, str], _CursorPos] = {}
         # The record a keyless DELETE takes, per (file, browse) too.
         self._last_pk: dict[tuple[str, str], bytes | None] = {}
+        #: How often each ``(file, primary key)`` was deleted: a new record
+        #: that reuses a deleted key is not the record a hold was taken on.
+        self._deletions: dict[tuple[str, bytes], int] = {}
         self._seq = 0
 
     def close_store(self) -> None:
@@ -227,6 +230,11 @@ class VsamStore:
         deleted since."""
         found = self._last_pk.get(self._cursor_id(self._spec(file), browse))
         return None if found is None else bytes(found)
+
+    def generation(self, file: str, pk: bytes) -> int:
+        """How many times the record with primary key *pk* in *file* was
+        deleted: a hold names a record by its key and this number."""
+        return self._deletions.get((self._spec(file).name, bytes(pk)), 0)
 
     def key_of(self, file: str, record: bytes) -> bytes | None:
         """*record*'s primary key in *file*, None for a file not defined."""
@@ -586,6 +594,8 @@ class VsamStore:
             (spec.name, pk),
         )
         self._conn.commit()
+        deleted = (spec.name, bytes(pk))
+        self._deletions[deleted] = self._deletions.get(deleted, 0) + 1
         # No CICS file over this store may take the record again with a
         # keyless DELETE, even after a new record reuses its key.
         for last_id, last in list(self._last_pk.items()):

@@ -512,7 +512,12 @@
     }
     input.addEventListener('change', () => {
       const pick = pickOption(options, input.value);
-      if (pick) { impactState.target = pick.target; draw(); }
+      // no match, or a name several items share: drop the last answer
+      impactState.target = pick ? pick.target : null;
+      draw();
+      if (!pick && input.value.trim()) {
+        out.innerHTML = `<p style="margin-top:16px">No single item is named ${h(input.value.trim())}: pick one from the list.</p>`;
+      }
     });
     draw();
   }

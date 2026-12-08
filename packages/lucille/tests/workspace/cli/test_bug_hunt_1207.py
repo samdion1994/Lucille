@@ -4,6 +4,7 @@ the routing block on a checkout with several program and JCL folders."""
 from __future__ import annotations
 
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,10 +161,13 @@ def test_a_database_link_out_of_the_checkout_is_not_read(
     assert agent.plan("What does transaction CT00 run?", _checkout(split)) == []
 
 
+@pytest.mark.parametrize("name", ["team#1", "team#1?x"])
 def test_a_checkout_path_with_a_hash_still_reads_its_database(
-    tmp_path: Path,
+    tmp_path: Path, name: str
 ) -> None:
-    root = tmp_path / "team#1?x"
+    if "?" in name and sys.platform == "win32":
+        pytest.skip("Windows reserves ? in file names")
+    root = tmp_path / name
     root.mkdir()
     (root / "a").mkdir()
     (root / "a" / "STAGE1.cbl").write_text(PROGRAM.replace("COPY INREC.", ""))

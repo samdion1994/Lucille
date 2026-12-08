@@ -257,7 +257,10 @@ def build_recording_report(
             # time, so that stub stays to be recorded.
             report.skipped.append(
                 SkippedStub(
-                    stub.line, stub.data_name, not_text, final="\ufffd" in value
+                    stub.line,
+                    stub.data_name,
+                    not_text,
+                    final=not_text == _NOT_TEXT_BYTES,
                 )
             )
             continue
@@ -267,6 +270,14 @@ def build_recording_report(
 
 def _not_text_reason(value: str) -> str | None:
     """Why `value` cannot be written as a quoted EXPECT value, or None."""
+    if "\ufffd" in value:
+        # The run's stdout is decoded with errors="replace", so a byte
+        # that is not UTF-8 (HIGH-VALUES' X'FF', packed data) arrives
+        # as U+FFFD and the real bytes are gone. Quoting the
+        # replacement text wrote a golden that failed the next run
+        # (issue #146): skip it, and say why. Checked first: packed
+        # data holds control bytes too (X'0C'), and it is never text.
+        return _NOT_TEXT_BYTES
     if any(ord(char) < 32 for char in value):
         # LOW-VALUES and other control bytes (a BMS map the program
         # cleared and never filled): a quoted literal cannot hold them.
@@ -275,19 +286,15 @@ def _not_text_reason(value: str) -> str | None:
             "quoted value cannot carry -- write this EXPECT by hand (e.g. "
             "TO BE LOW-VALUES)"
         )
-    if "\ufffd" in value:
-        # The run's stdout is decoded with errors="replace", so a byte
-        # that is not UTF-8 (HIGH-VALUES' X'FF', packed data) arrives
-        # as U+FFFD and the real bytes are gone. Quoting the
-        # replacement text wrote a golden that failed the next run
-        # (issue #146): skip it, and say why.
-        return (
-            "its value holds bytes that are not text (HIGH-VALUES, "
-            "binary or packed data) and the run's output could not "
-            "carry them -- write this EXPECT by hand (e.g. TO BE "
-            "HIGH-VALUES)"
-        )
     return None
+
+
+_NOT_TEXT_BYTES = (
+    "its value holds bytes that are not text (HIGH-VALUES, "
+    "binary or packed data) and the run's output could not "
+    "carry them -- write this EXPECT by hand (e.g. TO BE "
+    "HIGH-VALUES)"
+)
 
 
 def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:

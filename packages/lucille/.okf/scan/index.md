@@ -652,7 +652,7 @@ findings tables is read without them: `unused` and `lint` are null).
   found; PL/I `%INCLUDE` members (`.inc` and the like) are scanned. A `.pli`
   is a program when its `name: PROC` header is found with comments removed,
   or when the header could lie past the bytes read; copybook fields after a
-  `*>` inline comment are kept. The stored-results commands get
+  `*>` inline comment or a `>>` compiler directive are kept. The stored-results commands get
   `--copybook-path=DIR` (one word, so a folder named `-cpy` is no option).
 - `unused_code` leaves out LINKAGE items a `USING` names (`in_using`),
   paragraphs that end a `THRU` range, and judges copybook fields by the

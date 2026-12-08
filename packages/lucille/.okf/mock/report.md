@@ -801,4 +801,6 @@ and keeps its comments. `rewrite_cut_text` writes the VERIFY lines (they
 take the `CHARACTERIZATION` label like recorded EXPECTs) and now rewrites
 when only counts were recorded. `build_recording_report` skips a value
 holding control bytes (`_not_text_reason`: LOW-VALUES of a map the program
-cleared), which a quoted value cannot carry.
+cleared), which a quoted value cannot carry. U+FFFD is checked first: packed
+data holds control bytes too (X'0C'), and such a stub is final with the
+"bytes that are not text" reason.

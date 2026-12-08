@@ -130,6 +130,9 @@ class JCLLIBMemberLoader(IncludeMemberLoader):
 
     def __init__(self, base_path: ProcBasePath = None) -> None:
         self._bases: tuple[Path, ...] = proc_base_paths(base_path)
+        #: The files :meth:`load_member` returned, resolved: which file
+        #: an INCLUDE read, when several share its member name.
+        self.loaded: set[Path] = set()
 
     def load_member(
         self,
@@ -146,9 +149,11 @@ class JCLLIBMemberLoader(IncludeMemberLoader):
             try:
                 resolved = path.resolve()
                 if resolved.is_file():
-                    return _read_file_with_fallback(
+                    text = _read_file_with_fallback(
                         resolved, max_bytes=MAX_LIBRARY_MEMBER_BYTES
                     )
+                    self.loaded.add(resolved)
+                    return text
             except OSError as exc:
                 if exc.errno == errno.EFBIG:
                     logger.warning("INCLUDE member %r not read: %s", member_name, exc)

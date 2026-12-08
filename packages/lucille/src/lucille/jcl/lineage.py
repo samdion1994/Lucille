@@ -347,7 +347,11 @@ def _record_uses(job_id: str, job: Job, datasets: dict[str, DatasetLineage]) -> 
             )
             if role not in ("write", "read"):
                 continue
-            step_order = orders.get(evt.step_name, evt.line_number)
+            step_order = (
+                evt.step_index
+                if evt.step_index >= 0
+                else orders.get(evt.step_name, evt.line_number)
+            )
             deletes = evt.disp_normal == "DELETE" and evt.disp_status != "NEW"
             if role == "read" and not deletes:
                 # A sort's SORTOUT, IEBGENER's SYSUT2 coded SHR / OLD load
@@ -837,12 +841,17 @@ def _bare_procedure_member(path: Path) -> Procedure | None:
         return None
 
 
-def _move_included_members(stream: JobStream, parsed: Mapping[str, Job]) -> None:
-    """A file that fails to parse as a job because it is an INCLUDE member
-    one of the jobs includes is listed in :attr:`JobStream.includes`."""
-    included = {m.upper() for job in parsed.values() for m in job.includes}
+def _move_included_members(stream: JobStream, loaded: set[Path]) -> None:
+    """A file that fails to parse as a job because it is the INCLUDE member
+    a job read (*loaded*: the resolved files the INCLUDE loader returned) is
+    listed in :attr:`JobStream.includes`. Another file with the member's
+    name that no INCLUDE read keeps its error."""
     for job_id in list(stream.errors):
-        if Path(job_id).stem.upper() in included:
+        try:
+            resolved = (stream.root / job_id).resolve()
+        except OSError:
+            continue
+        if resolved in loaded:
             del stream.errors[job_id]
             stream.includes.append(job_id)
 
@@ -912,7 +921,7 @@ def load_job_stream(
         missing = [w for w in job.warnings if "INCLUDE member" in w]
         if missing:
             stream.warnings[job_id] = "; ".join(_first_line(w) for w in missing)
-    _move_included_members(stream, parsed)
+    _move_included_members(stream, includes.loaded)
     member_loader = _MemberLoader({**labels, **members})
     for job_id, job in parsed.items():
         stream.jobs[job_id] = (

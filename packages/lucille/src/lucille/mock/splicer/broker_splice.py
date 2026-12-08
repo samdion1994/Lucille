@@ -149,13 +149,17 @@ def _send_varchar_lines(field_name: str, parts: tuple[str, str]) -> list[str]:
 
 def _receive_varchar_lines(field_name: str, parts: tuple[str, str]) -> list[str]:
     """A VARCHAR host variable gets the column's text in its text item and
-    the text's length, which the handler sends, in its length item."""
+    the text's length, which the handler sends, in its length item; a
+    length past what the text item holds is cut to it, as the text was."""
     ref = _cobol_ref(field_name)
     length, text = (f"{part} OF {ref}" for part in parts)
     wire = field_name.upper()
     return [
         *_receive_field_lines(wire, text, False),
         *_receive_field_lines(f"{wire}{VARCHAR_LENGTH_MARK}", length, True),
+        f"           IF {length} > FUNCTION LENGTH({text})",
+        f"               MOVE FUNCTION LENGTH({text}) TO {length}",
+        "           END-IF",
     ]
 
 

@@ -278,3 +278,56 @@ def test_job_stream_keeps_its_positional_constructor() -> None:
     stream = JobStream(Path("."), {}, [], {"a": "bad"}, {"b": "warn"})
     assert stream.errors == {"a": "bad"} and stream.warnings == {"b": "warn"}
     assert stream.includes == []
+
+
+# -- CodeRabbit review round 2 on PR 133 -------------------------------------
+
+
+def test_repro_from_a_dummy_dd_reads_no_deleted_dataset() -> None:
+    text = (
+        "//J JOB 1\n//S1 EXEC PGM=IEFBR14\n//D DD DSN=APP.X,DISP=(OLD,DELETE)\n"
+        "//S2 EXEC PGM=IDCAMS\n//IN DD DUMMY,DSN=APP.X\n"
+        "//OUT DD DSN=APP.Y,DISP=SHR\n//SYSIN DD *\n"
+        "  REPRO INFILE(IN) OUTFILE(OUT)\n/*\n"
+    )
+    assert not any("APP.X" in m for m in _lifecycle_messages(text))
+
+
+def test_repro_through_a_dd_naming_its_volume_reads_an_uncataloged_dataset() -> None:
+    text = (
+        "//J JOB 1\n//S1 EXEC PGM=IEFBR14\n//D DD DSN=APP.X,DISP=(OLD,UNCATLG)\n"
+        "//S2 EXEC PGM=IDCAMS\n//IN DD DSN=APP.X,DISP=SHR,VOL=SER=V1\n"
+        "//OUT DD DSN=APP.Y,DISP=SHR\n//SYSIN DD *\n"
+        "  REPRO INFILE(IN) OUTFILE(OUT)\n/*\n"
+    )
+    assert not any("APP.X" in m for m in _lifecycle_messages(text))
+    direct = text.replace("INFILE(IN)", "INDATASET(APP.X)")
+    assert any("used by IDCAMS" in m for m in _lifecycle_messages(direct))
+
+
+def test_two_unnamed_calls_of_one_proc_keep_their_own_utility_outputs() -> None:
+    # both PROC steps are PROC.P1 with SYSUT2 on one line: IEBGENER's writes,
+    # MYREADER's only reads
+    writer = parse_jcl(
+        "//W JOB 1\n"
+        "//P PROC PG=X\n//P1 EXEC PGM=&PG\n//SYSUT1 DD DSN=IN.DS,DISP=SHR\n"
+        "//SYSUT2 DD DSN=OUT.DS,DISP=SHR\n//SYSIN DD DUMMY\n// PEND\n"
+        "// EXEC P,PG=IEBGENER\n// EXEC P,PG=MYREADER\n"
+    ).explode()
+    out = build_lineage({"W": writer}).datasets["OUT.DS"]
+    assert [u.step_order for u in out.writers] == [0]
+    assert [u.step_order for u in out.readers] == [1]
+
+
+def test_a_malformed_file_sharing_an_include_members_name_keeps_its_error(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "joba.jcl").write_text(
+        "//JOBA JOB 1\n//S1 EXEC PGM=X\n// INCLUDE MEMBER=COMMON\n"
+    )
+    (tmp_path / "common.jcl").write_text("//O DD DSN=INC.OUT,DISP=(NEW,CATLG)\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "common.jcl").write_text("//BROKEN DD DSN=\n")
+    stream = load_job_stream(tmp_path, "**/*.jcl")
+    assert stream.includes == ["common.jcl"]
+    assert "sub/common.jcl" in stream.errors

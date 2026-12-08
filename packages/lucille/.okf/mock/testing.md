@@ -783,5 +783,7 @@ now starts a new task after a RETURN or ABEND and reads with UPDATE before
 a REWRITE. The review round adds a keyless DELETE of the held record after
 a plain READ, qualified VARCHAR host variables, the closing `|` that keeps a
 last VARCHAR's trailing blanks, LOW-VALUES leaving a stub to record, and
-RIDFLD after a LENGERR on a browse. None of this was run under GnuCOBOL in
+RIDFLD after a LENGERR on a browse. The second round adds holds on a record
+another file deleted, a failed plain READ, DUPKEY with LENGTH, the received
+VARCHAR length and packed bytes with control bytes. None of this was run under GnuCOBOL in
 the cloud.

@@ -510,14 +510,16 @@ class CicsTask(WireTask):
             # A record longer than LENGTH says the area is: CICS fills the
             # area, sets LENGTH to the record's length and answers LENGERR
             # (a browse still moves RIDFLD to the record read).
-            cut = room is not None and 0 <= room < len(record) and resp == RESP_NORMAL
+            # Every record returned is cut to LENGTH, DUPKEY's too; only a
+            # NORMAL answer turns into LENGERR.
+            cut = room is not None and 0 <= room < len(record)
             self._write("INTO", record[:room] if cut else record, pad=False)
             self._numbers["LENGTH"] = len(record)
             if command.verb in ("READNEXT", "READPREV") and session.vsam_store:
                 key = session.record_key(name, record.encode("latin-1"))
                 if key is not None:
                     self._out["RIDFLD"] = (key, False)
-            if cut:
+            if cut and resp == RESP_NORMAL:
                 return RESP_LENGERR
         return resp
 

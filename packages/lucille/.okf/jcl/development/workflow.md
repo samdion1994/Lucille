@@ -154,7 +154,9 @@ Line counts as of 2026-10-29 (`wc -l`).
 `tests/jcl/unit/test_bug_hunt_1207.py` holds one test per JCL finding of the
 2026-12-07 bug hunt (lineage, lint, dataset lifecycle, IDCAMS, paths), and
 for the CodeRabbit review of that PR (IDCAMS command order, EXPORT of a name
-holding TEMP, JOINKEYS on a SORTOFnn DD, the JobStream constructor).
+holding TEMP, JOINKEYS on a SORTOFnn DD, the JobStream constructor), and its
+second round (REPRO through a DUMMY or a volume-naming DD, two unnamed calls
+of one PROC, a malformed file sharing an INCLUDE member's name).
 
 # Citations
 

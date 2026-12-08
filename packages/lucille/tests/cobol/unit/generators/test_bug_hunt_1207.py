@@ -3,6 +3,7 @@ bug hunt (`lu cobol convert`, masking, the generated Python codec)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -244,3 +245,31 @@ def test_a_masked_card_number_keeps_its_trailing_p_zero():
     masked = out.decode()
     assert "4111111111110" not in masked
     assert '0"' in masked  # the P position stays zero, so the record fits
+
+
+# -- CodeRabbit review round 2 on PR 133 -------------------------------------
+
+
+def test_an_unencodable_character_after_padding_is_the_one_named():
+    cpy = """\
+       01  J-REC.
+           05  JR  PIC X(3) JUSTIFIED RIGHT.
+"""
+    _, report = _convert(cpy, '{"JR":"  \\u20acA"}\n')
+    assert "holds '\u20ac'" in _errors(report)[(0, "JR")]
+
+
+def test_a_masked_text_card_number_has_sixteen_digits():
+    # eight digits collide by the ten thousand cards
+    cpy = """\
+       01  C-REC.
+           05  CARD-NUM  PIC X(20).
+"""
+    out, _ = _convert(
+        cpy,
+        '{"CARD-NUM":"4111111111111111"}\n',
+        target=ConvertFormat.JSONL,
+        mask_pii=True,
+    )
+    masked = json.loads(out.decode())["CARD-NUM"]
+    assert masked[:4] == "****" and masked[4:].isdigit() and len(masked) == 20

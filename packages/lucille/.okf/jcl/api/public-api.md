@@ -91,7 +91,14 @@ Stable but may evolve. Key groups:
 
 - `JobStream(root, jobs, procedures, errors, warnings, includes)`: `includes`
   (the INCLUDE members found) is the last field, so a positional call
-  written before it keeps its meaning.
+  written before it keeps its meaning. A file is an INCLUDE member only when
+  it is the file the loader read (`JCLLIBMemberLoader.loaded`, resolved
+  paths): `sub/COMMON.jcl` that fails to parse keeps its error when the
+  INCLUDE read `COMMON.jcl`.
+- `DatasetEvent.step_index`: the step's position among
+  `iter_execution_steps` (`-1` when unknown); lineage takes a use's
+  `step_order` from it, so two unnamed calls of one PROC (both `PROC.P1`,
+  the same DD line) keep their own utility outputs.
 - `utility_output_dds(step)` (`utility_outputs.py`): DD name -> what writes
   it, for the DDs a sort (`SORTOUT`, `SORTOFnn`, `OUTFIL FNAMES=`/`FILES=`),
   a copy utility (`IEBGENER` `SYSUT2`) or IDCAMS `OUTFILE(dd)` writes,

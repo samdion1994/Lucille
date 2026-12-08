@@ -408,7 +408,7 @@ def test_masking_all_categories_and_storage_shapes() -> None:
     # the same number masks the same way (bug hunt 2026-12-07).
     card = _spec("WS-CARD-NUM", FieldCategory.ALPHANUMERIC, 16)
     masked = mask_value(card, "4111111111111234", PiiCategory.PAYMENT_CARD)
-    assert masked.startswith("********") and masked[8:].isdigit()
+    assert len(masked) == 16 and masked.isdigit()
     assert masked == mask_value(card, "4111111111111234", PiiCategory.PAYMENT_CARD)
     assert masked != mask_value(card, "4111111111115678", PiiCategory.PAYMENT_CARD)
     assert (

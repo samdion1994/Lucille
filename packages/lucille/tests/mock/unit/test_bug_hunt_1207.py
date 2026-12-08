@@ -3,6 +3,8 @@
 Driven without a compiler: the CICS session and its wire, the USE REAL SQL
 engine and splice lines, and the --record-expectations rewrite."""
 
+import pytest
+
 from lucille.mock.analysis.io_copy import data_layout
 from lucille.mock.dsl.parser import parse_cut
 from lucille.mock.dsl.stub_expectations import scan_stub_expectations
@@ -334,3 +336,83 @@ def test_lengerr_on_a_browse_still_moves_ridfld():
     resp = wire.command("READNEXT", FILE="USERS", LENGTH="10", INTO="1", HANDLED="1")
     assert resp == 22
     assert wire.get("RIDFLD") == b"ALICE   "
+
+
+# -- CodeRabbit review round 2 on PR 133 -------------------------------------
+
+
+def test_a_hold_on_a_record_another_file_deleted_takes_no_replacement():
+    session = _accounts()
+    session.file_to_dsname["OTHER"] = "ACCTS"
+    run = session.execute_command
+    assert _read(session, "AB0001", UPDATE="1")[0] == 0
+    assert run("DELETE", {"FILE": "OTHER", "RIDFLD": "AB0001"})[0] == 0
+    assert (
+        run("WRITE", {"FILE": "OTHER", "RIDFLD": "AB0001", "FROM": "AB0001NEW!"})[0]
+        == 0
+    )
+    assert _read(session, "CD0001")[0] == 0  # moves the current record
+    assert run("DELETE", {"FILE": "ACCTS"})[0] != 0
+    assert run("REWRITE", {"FILE": "ACCTS", "FROM": "AB0001XXXX"})[0] != 0
+    assert _read(session, "AB0001")[1]["INTO"].startswith("AB0001NEW!")
+
+
+def test_a_failed_plain_read_keeps_the_hold_for_a_keyless_delete():
+    session = _accounts()
+    assert _read(session, "AB0001", UPDATE="1")[0] == 0
+    assert _read(session, "ZZ9999")[0] == 13  # NOTFND clears the current record
+    assert session.execute_command("DELETE", {"FILE": "ACCTS"})[0] == 0
+    assert _read(session, "AB0001")[0] == 13
+
+
+def test_a_record_returned_with_dupkey_is_cut_to_length(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lucille.mock.runtime.cics_session import RESP_DUPKEY
+
+    wire = _bank()
+    record = "ALICE   SESAME  Alice Martin        "
+    # a non-unique alternate key: the first record of the key, and DUPKEY
+    monkeypatch.setattr(
+        wire.session,
+        "execute_command",
+        lambda verb, args: (RESP_DUPKEY, {"INTO": record}),
+    )
+    wire.put("RIDFLD", b"ALICE   ")
+    resp = wire.command("READ", FILE="USERS", LENGTH="10", INTO="1", HANDLED="1")
+    assert resp == RESP_DUPKEY
+    assert wire.get("INTO") == b"ALICE   SE"
+    assert wire.number("LENGTH") == 36
+
+
+def test_a_received_varchar_length_is_cut_to_its_text():
+    layout = data_layout(parse(VARCHAR_CBL, recovery=FAIL_FAST).ast)
+    lines = "\n".join(
+        broker_dispatch_lines(
+            "SQL",
+            "SELECT CUST_NAME INTO :WS-VNAME FROM ACCOUNT",
+            in_fields=[],
+            out_fields=["WS-VNAME"],
+            numeric=layout.numeric,
+            varchars=layout.varchars,
+        )
+    )
+    assert "IF WS-VNAME-LEN OF WS-VNAME > FUNCTION LENGTH(" in lines
+
+
+def test_control_bytes_beside_bytes_lost_give_the_reason_that_is_final():
+    scan = scan_stub_expectations(CUT, parse_cut(CUT))
+    suite_result = _TestSuiteResult(
+        suite_name="S",
+        results=[
+            _TestResult(
+                case_id="001",
+                case_name="export",
+                recorded=[("WS-PACKED", "\x00�")],
+            )
+        ],
+    )
+    report = build_recording_report(scan, suite_result)
+    # packed data holds control bytes too: the reason and finality agree
+    skipped = report.skipped[0]
+    assert skipped.final and "bytes that are not text" in skipped.reason

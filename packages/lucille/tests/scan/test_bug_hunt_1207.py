@@ -296,3 +296,13 @@ def test_copybook_folders_are_passed_as_one_word(tmp_path: Path) -> None:
     con.commit()
     con.close()
     assert results._copybook_args(db, tmp_path) == ["--copybook-path=-cpy"]
+
+
+# -- CodeRabbit review round 2 on PR 133 -------------------------------------
+
+
+def test_a_compiler_directive_does_not_hide_the_next_field() -> None:
+    from lucille.scan.measures import copybook_fields
+
+    text = "       >>SOURCE FORMAT FIXED\n       01 REC PIC X.\n"
+    assert [name for name, _level, _line in copybook_fields(text)] == ["REC"]

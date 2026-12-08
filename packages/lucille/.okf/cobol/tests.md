@@ -584,7 +584,9 @@ decoding) hold one test per finding of that hunt;
 `tests/cobol/unit/cli/test_codebase_cli.py` pins the several-directory
 `codebase-graph` walk. The review round adds long P-scaled values,
 `JUSTIFIED RIGHT` padding, masked `9(12)P` card numbers, `USING` of another
-program in the file and overlapping folders listed once.
+program in the file and overlapping folders listed once; the second round
+the character named after `JUSTIFIED RIGHT` padding and 16-digit masked
+text card numbers.
 
 ## See also
 

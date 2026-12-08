@@ -43,7 +43,14 @@ from dataclasses import dataclass
 from .backward_refs import counted_dataset_name
 from .disposition import parse_disposition
 from .errors import ErrorType, Severity, ValidationError
-from .model import ConditionalBlock, DDStatement, Job, Step, _dataset_dds
+from .model import (
+    ConditionalBlock,
+    DDStatement,
+    Job,
+    Step,
+    _dataset_dds,
+    iter_execution_steps,
+)
 
 #: The step name an event of a step whose EXEC has no name carries.
 _UNNAMED_STEP = "(unnamed)"
@@ -96,6 +103,10 @@ class DatasetEvent:
     #: The IDCAMS command that makes the event (``DEFINE CLUSTER``,
     #: ``DELETE``, ``REPRO OUTFILE``); ``""`` for a DD's DISP.
     command: str = ""
+    #: The step's position among the job's execution steps
+    #: (:func:`~lucille.jcl.model.iter_execution_steps`); ``-1`` when unknown.
+    #: Unlike the step name it tells apart two calls of one PROC.
+    step_index: int = -1
 
     @property
     def dd_label(self) -> str:
@@ -225,6 +236,7 @@ def _step_events(
     by_dd: dict[str, str],
     path: _Path,
     idcams: bool = False,
+    step_index: int = -1,
 ) -> _StepEvents | None:
     """Record *step*'s events into *lifecycle*; ``None`` when it has none."""
     step_name = step.name or ""
@@ -261,12 +273,13 @@ def _step_events(
             concatenation_member=0 if dd.name else member,
             explicit_volume=_names_volume(dd),
             path=path,
+            step_index=step_index,
         )
         events = lifecycle.setdefault(dsn_key, [])
         step_events.append((dsn_key, len(events), event))
         events.append(event)
     if idcams and (step.program or "").upper() == "IDCAMS":
-        for dsn_key, event in _idcams_events(step, path):
+        for dsn_key, event in _idcams_events(step, path, step_index):
             events = lifecycle.setdefault(dsn_key, [])
             step_events.append((dsn_key, len(events), event))
             events.append(event)
@@ -286,7 +299,9 @@ def _idcams_action(role: str, command: str) -> tuple[str, str, str]:
     return "READ", "SHR", ""
 
 
-def _idcams_events(step: Step, path: _Path) -> list[tuple[str, DatasetEvent]]:
+def _idcams_events(
+    step: Step, path: _Path, step_index: int = -1
+) -> list[tuple[str, DatasetEvent]]:
     """The events of an IDCAMS *step*'s commands, in command order: they run
     after the step's DDs are allocated."""
     from .program_profiles.idcams import idcams_command_uses
@@ -296,6 +311,9 @@ def _idcams_events(step: Step, path: _Path) -> list[tuple[str, DatasetEvent]]:
         name = dsn.strip().upper()
         if not name or "&" in name:
             continue
+        dd = step.get_dd(dd_name) if dd_name != "SYSIN" else None
+        if dd is not None and _is_dummy(dd):
+            continue  # INFILE(dd) of a DD DUMMY reads no dataset
         action, status, normal = _idcams_action(role, command)
         event = DatasetEvent(
             step_name=step.name or _UNNAMED_STEP,
@@ -306,6 +324,8 @@ def _idcams_events(step: Step, path: _Path) -> list[tuple[str, DatasetEvent]]:
             line_number=step.line_number,
             path=path,
             command=command,
+            explicit_volume=dd is not None and _names_volume(dd),
+            step_index=step_index,
         )
         found.append((name, event))
     return found
@@ -317,6 +337,7 @@ def _collect_events(
     by_dd: dict[str, str],
     path: _Path = (),
     idcams: bool = False,
+    orders: dict[int, int] | None = None,
 ) -> list[_Node]:
     """Record the events of *items* into *lifecycle*, keeping their IF shape.
 
@@ -343,6 +364,7 @@ def _collect_events(
                         by_dd,
                         path + ((branch, True),),
                         idcams,
+                        orders,
                     ),
                     _collect_events(
                         item.else_steps,
@@ -350,6 +372,7 @@ def _collect_events(
                         by_dd,
                         path + ((branch, False),),
                         idcams,
+                        orders,
                     ),
                 )
             )
@@ -358,7 +381,8 @@ def _collect_events(
             continue
         bypassable = _cond_may_bypass(item)
         step_path = path + ((id(item), True),) if bypassable else path
-        node = _step_events(item, lifecycle, by_dd, step_path, idcams)
+        index = (orders or {}).get(id(item), -1)
+        node = _step_events(item, lifecycle, by_dd, step_path, idcams, index)
         if node is None:
             continue
         nodes.append(_Branch([node], []) if bypassable else node)
@@ -398,7 +422,8 @@ def analyze_dataset_lifecycle(
             print(dsn, [e.action for e in evts])
     """
     lifecycle: dict[str, list[DatasetEvent]] = {}
-    _collect_events(job.steps, lifecycle, {}, idcams=idcams)
+    orders = {id(step): i for i, step in enumerate(iter_execution_steps(job.steps))}
+    _collect_events(job.steps, lifecycle, {}, idcams=idcams, orders=orders)
     return lifecycle
 
 

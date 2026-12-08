@@ -106,8 +106,10 @@ def mask_value(spec: FieldSpec, value: str, category: PiiCategory) -> str:
 
 def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
     """A stand-in for a card number *value* of *spec*: digits in a whole
-    number field; in a text field of 12 or more bytes, asterisks then eight
-    digits (a CVV and other short fields keep the plain mask)."""
+    number field; in a text field of 12 or more bytes, digits too, up to 16
+    of them after asterisks for the rest (a CVV and other short fields keep
+    the plain mask). Sixteen digits keep distinct cards distinct keys in
+    practice; eight would collide by the ten thousand."""
     if spec.category is FieldCategory.NUMERIC:
         if spec.decimal_digits or spec.integer_digits < 12:
             return None
@@ -116,7 +118,8 @@ def _pseudonym_for(spec: FieldSpec, value: str) -> str | None:
         return _pseudonym(value, spec.integer_digits - zeros) + "0" * zeros
     if spec.category is not FieldCategory.ALPHANUMERIC or spec.size < 12:
         return None
-    return "*" * (spec.size - 8) + _pseudonym(value, 8)
+    width = min(spec.size, 16)
+    return "*" * (spec.size - width) + _pseudonym(value, width)
 
 
 def mask_rows(
