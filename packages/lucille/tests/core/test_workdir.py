@@ -117,6 +117,23 @@ def test_a_failed_move_puts_the_moved_journal_back(
     assert not (tmp_path / ".lucille" / "lucille-connections.db-wal").exists()
 
 
+def test_a_journal_that_cannot_be_put_back_stops_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "lucille-connections.db").write_bytes(b"db")
+    (tmp_path / "lucille-connections.db-wal").write_bytes(b"wal")
+    real = workdir.os.replace
+
+    def only_forward(source: object, target: object) -> None:
+        if str(source).endswith(".db") or ".lucille" in str(source):
+            raise OSError("busy")  # the database, and every move back
+        real(source, target)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(workdir.os, "replace", only_forward)
+    with pytest.raises(OSError, match="move them back by hand"):
+        workdir.default_db(tmp_path)
+
+
 def test_an_old_floorplan_map_is_moved_in(tmp_path: Path) -> None:
     old = tmp_path / "floorplan"
     old.mkdir()

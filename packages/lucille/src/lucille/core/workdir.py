@@ -123,7 +123,14 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
     except OSError as exc:
         # SQLite needs a journal or WAL beside its database: put back the
         # ones already moved before reading the old one where it is
-        _put_back(moved)
+        stuck = _put_back(moved)
+        if stuck:
+            # the old database without its journal or WAL must not be read
+            raise OSError(
+                f"lucille: moving {old} to {new} failed ({exc}), and "
+                + ", ".join(str(target) for target in stuck)
+                + " could not be put back beside it: move them back by hand"
+            ) from exc
         print(
             f"lucille: could not move {old} to {new} ({exc}); reading it where it is",
             file=sys.stderr,
@@ -154,12 +161,15 @@ def _safe_target(root: str | Path) -> bool:
         return False
 
 
-def _put_back(moved: list[tuple[Path, Path]]) -> None:
+def _put_back(moved: list[tuple[Path, Path]]) -> list[Path]:
+    """Move each moved sidecar back; the ones that could not be."""
+    stuck = []
     for source, target in reversed(moved):
         try:
             os.replace(target, source)
-        except OSError as exc:
-            print(f"lucille: could not put {target} back: {exc}", file=sys.stderr)
+        except OSError:
+            stuck.append(target)
+    return stuck
 
 
 def floorplan_dir(root: str | Path, *, migrate: bool = True) -> Path:
