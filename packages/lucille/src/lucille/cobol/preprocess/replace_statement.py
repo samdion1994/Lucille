@@ -232,15 +232,25 @@ class _ReplaceStatement:
     """A parsed ``REPLACE`` compiler-directing statement occupying
     ``source[start:end]``. ``pairs`` is empty for ``REPLACE OFF.``."""
 
-    __slots__ = ("start", "end", "pairs", "is_off")
+    __slots__ = ("start", "end", "pairs", "is_off", "also", "last")
 
     def __init__(
-        self, start: int, end: int, pairs: list[_ReplacePair], is_off: bool
+        self,
+        start: int,
+        end: int,
+        pairs: list[_ReplacePair],
+        is_off: bool,
+        also: bool = False,
+        last: bool = False,
     ) -> None:
         self.start = start
         self.end = end
         self.pairs = pairs
         self.is_off = is_off
+        # ``REPLACE ALSO ...`` pushes its set onto the active ones and
+        # ``REPLACE LAST OFF`` pops the latest (COBOL 2002, GnuCOBOL).
+        self.also = also
+        self.last = last
 
 
 # ``EXEC SQL ... END-EXEC`` (or CICS, DLI, ...): the text between is not
@@ -432,12 +442,23 @@ class _ReplaceScanner:
         of the ``R`` in ``REPLACE``. Returns the statement or ``None`` when the
         text is not a well-formed REPLACE (leaving ``self.pos`` unchanged is the
         caller's responsibility)."""
+        save = self.pos
+        if self._match_word("LAST"):
+            if not self._match_word("OFF"):
+                self.pos = save
+                return None
+            self._skip_separators()
+            if self._peek() == ".":
+                self.pos += 1
+                return _ReplaceStatement(start, self.pos, [], is_off=True, last=True)
+            return None
         if self._match_word("OFF"):
             self._skip_separators()
             if self._peek() == ".":
                 self.pos += 1
                 return _ReplaceStatement(start, self.pos, [], is_off=True)
             return None
+        also = self._match_word("ALSO")
 
         pairs: list[_ReplacePair] = []
         while True:
@@ -464,7 +485,9 @@ class _ReplaceScanner:
             self._skip_separators()
             if self._peek() == ".":
                 self.pos += 1
-                return _ReplaceStatement(start, self.pos, pairs, is_off=False)
+                return _ReplaceStatement(
+                    start, self.pos, pairs, is_off=False, also=also
+                )
             # Otherwise another operand pair must follow (its opening ``==``,
             # possibly qualified by LEADING / TRAILING).
             if not (self._peek() == "=" and self._peek(1) == "="):
@@ -671,6 +694,7 @@ def apply_replace_statements(source: str, warnings: list[str] | None = None) -> 
     out: list[str] = []
     cursor = 0
     active: list[_ReplacePair] = []
+    stack: list[list[_ReplacePair]] = []
     for stmt in statements:
         # Emit the segment before this REPLACE statement with the currently
         # active substitutions applied.
@@ -678,7 +702,9 @@ def apply_replace_statements(source: str, warnings: list[str] | None = None) -> 
         out.append(_apply_pairs_to_segment(segment, active))
         # Remove the REPLACE statement itself (preserving its newlines).
         out.append(_blank_span(source[stmt.start : stmt.end]))
-        active = [] if stmt.is_off else list(stmt.pairs)
+        _update_replace_stack(stack, stmt)
+        # The latest set is searched first.
+        active = [pair for pairs in reversed(stack) for pair in pairs]
         cursor = stmt.end
 
     out.append(_apply_pairs_to_segment(source[cursor:], active))
@@ -688,6 +714,22 @@ def apply_replace_statements(source: str, warnings: list[str] | None = None) -> 
             "(no closing 'REPLACE OFF.'); substitutions applied through EOF"
         )
     return "".join(out)
+
+
+def _update_replace_stack(
+    stack: list[list[_ReplacePair]], stmt: _ReplaceStatement
+) -> None:
+    """Apply one REPLACE statement to the stack of active sets."""
+    if stmt.is_off:
+        if stmt.last:
+            if stack:
+                stack.pop()
+        else:
+            stack.clear()
+    elif stmt.also:
+        stack.append(list(stmt.pairs))
+    else:
+        stack[:] = [list(stmt.pairs)]
 
 
 def find_replace_statement_spans(source: str) -> list[tuple[int, int]]:

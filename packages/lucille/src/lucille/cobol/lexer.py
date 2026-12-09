@@ -2022,6 +2022,15 @@ class CobolLexer:
             TokenType.EXHIBIT,
             TokenType.EXAMINE,
             TokenType.TRANSFORM,
+            # Verb-shaped words IBM Enterprise COBOL does not reserve (or
+            # reserves only for the communication feature): a program that
+            # declares one as a data name means the data name.
+            TokenType.EXECUTE,
+            TokenType.RECOVER,
+            TokenType.COMMIT,
+            TokenType.ROLLBACK,
+            TokenType.ENTER,
+            TokenType.SEND,
         }
     )
     _LAYOUT_TYPES = frozenset(

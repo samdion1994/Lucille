@@ -1,0 +1,5 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. UTIL.
+       PROCEDURE DIVISION.
+           CALL 'LEAFapp2'
+           GOBACK.

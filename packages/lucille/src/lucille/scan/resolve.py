@@ -67,6 +67,8 @@ def _index_kind(target_kind: str, scanned: ScannedFile, position: int) -> str:
         return "proc:label"
     if target_kind == "copybook" and scanned.language == "asm":
         return "copybook:asm"
+    if target_kind == "copybook" and scanned.language == "pl1":
+        return "copybook:pl1"
     return target_kind
 
 
@@ -76,7 +78,8 @@ def build_index(files: Iterable[ScannedFile]) -> Index:
     name) go under ``proc:label``: a procedure library finds a PROC by
     member name, so a label answers only where no member has the name. An
     assembler copybook (a ``.mac`` member) goes under ``copybook:asm``, so a
-    COBOL COPY never resolves to it."""
+    COBOL COPY never resolves to it; a PL/I include member (``.inc``) under
+    ``copybook:pl1``, likewise."""
     index: Index = {kind: {} for kind in _TARGETS}
     for scanned in files:
         for target_kind, file_kinds in _TARGETS.items():
@@ -129,8 +132,13 @@ def _copybook_members(index: Index, name: str, language: str | None) -> list[str
     assembler source its macro library first, then the other members;
     anything else never an assembler member."""
     found = index["copybook"].get(name, [])
+    pl1 = index.get("copybook:pl1", {}).get(name, [])
     if language == "asm":
-        return index.get("copybook:asm", {}).get(name) or found
+        return index.get("copybook:asm", {}).get(name) or found or pl1
+    if language == "pl1":
+        # A PL/I %INCLUDE takes a PL/I member over a COBOL copybook of the
+        # same name (a shop often has both DCLGENs under one member name).
+        return pl1 or found
     return found
 
 
@@ -237,6 +245,12 @@ def resolve_connection(
         if len(candidates) > 1 and source_path is not None:
             candidates, choice = nearest_files(source_path, candidates)
             conn.detail["candidate_choice"] = choice
+            library = conn.detail.get("library") if conn.target_kind == "copybook" else None
+            in_library = _in_library(candidates, library)
+            if in_library and in_library[0] != candidates[0]:
+                # ``COPY X OF LIB``: the member in a folder named LIB.
+                candidates = in_library + [c for c in candidates if c not in in_library]
+                conn.detail["candidate_choice"] = "library"
         conn.resolution, conn.target_path = RESOLVED, candidates[0]
         if conn.target_kind == "copybook" and not _copybook_members(
             index, conn.target_name, language
@@ -246,6 +260,16 @@ def resolve_connection(
             conn.detail["candidates"] = list(candidates)
         return
     conn.resolution = _fallback(conn)
+
+
+def _in_library(candidates: list[str], library: object) -> list[str]:
+    """The *candidates* in a folder named like *library* (any depth)."""
+    if not library:
+        return []
+    wanted = str(library).upper()
+    return [
+        c for c in candidates if wanted in (p.upper() for p in c.split("/")[:-1])
+    ]
 
 
 def resolve(files: list[ScannedFile]) -> None:

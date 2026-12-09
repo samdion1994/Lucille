@@ -201,25 +201,55 @@ class _Units:
 _NOT_EXPANDED = ("the COPY was left as written", "was not expanded")
 
 
-def _parse(text: str, rel: str, copybook_dirs: Sequence[str]) -> tuple[Any, str | None]:
+@dataclass(frozen=True)
+class CobolSettings:
+    """The ``[cobol.project]`` settings of ``lucille.toml`` that change how
+    a program reads: its ``define`` symbols, free format and debugging
+    lines. The fill commands read them; the scan's own parse and its COPY
+    rows must read them the same way."""
+
+    define: Mapping[str, str] = field(default_factory=dict)
+    free_form: bool = False
+    debug_lines: bool = False
+
+
+def _parse(
+    text: str,
+    rel: str,
+    copybook_dirs: Sequence[str],
+    settings: CobolSettings | None = None,
+) -> tuple[Any, str | None]:
     """The parse result, and why it may lack copybook text (a member not
     found, or an expansion that failed and fell back to a plain parse)."""
     mode = cobol_api.ErrorRecoveryMode.COLLECT_ALL
+    settings = settings or CobolSettings()
+    options: dict[str, Any] = {}
+    if settings.free_form:
+        options["free_form"] = True
+    if settings.debug_lines:
+        options["debug_lines"] = True
     if copybook_dirs:
+        # The CICS copybooks lucille ships (DFHAID, DFHBMSCA) complete the
+        # path last, as the fill commands' parse has them.
+        dirs = cobol_api.with_system_copybooks(list(copybook_dirs))
         try:
             result = cobol_api.parse_cobol_with_expansion(
                 text,
                 rel,
-                list(copybook_dirs),
+                dirs,
                 skip_missing_copybooks=True,
+                defined_symbols=dict(settings.define) or None,
                 error_recovery=mode,
+                **options,
             )
         except Exception as exc:  # the plain parse below still runs
             note = (
                 f"copybook expansion failed ({type(exc).__name__}: {exc}); "
                 "parsed without copybooks"
             )
-            plain = cobol_api.parse_cobol(text, filename=rel, error_recovery=mode)
+            plain = cobol_api.parse_cobol(
+                text, filename=rel, error_recovery=mode, **options
+            )
             return plain, note[:1000]
         warnings = [str(w) for w in getattr(result, "warnings", None) or ()]
         missing = [w for w in warnings if any(m in w for m in _NOT_EXPANDED)]
@@ -227,7 +257,8 @@ def _parse(text: str, rel: str, copybook_dirs: Sequence[str]) -> tuple[Any, str 
             return result, None
         more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
         return result, f"{missing[0]}{more}"[:1000]
-    return cobol_api.parse_cobol(text, filename=rel, error_recovery=mode), None
+    plain = cobol_api.parse_cobol(text, filename=rel, error_recovery=mode, **options)
+    return plain, None
 
 
 def _static_call(source: str, target: str, line: int | None) -> list[Connection]:
@@ -357,6 +388,7 @@ def copy_connections(
     source_kind: str,
     members: list[str] | None = None,
     define: Mapping[str, str] | None = None,
+    settings: CobolSettings | None = None,
 ) -> list[Connection]:
     """``includes`` rows for every COPY and EXEC SQL INCLUDE in *text*.
 
@@ -366,6 +398,7 @@ def copy_connections(
     define``) for a program's ``>>IF`` branches.
     """
     rows = []
+    settings = settings or CobolSettings(define=define or {})
     # A program's >>IF branches, with its own and the config's symbols,
     # decide its COPYs. A copybook read alone does not know the symbols its
     # includer defines, so it keeps every branch's COPY.
@@ -374,7 +407,9 @@ def copy_connections(
         rel,
         sql_include=True,
         active_only=source_kind == "program",
-        defined_symbols=define,
+        defined_symbols=settings.define or define,
+        free_form=settings.free_form,
+        debug_lines=settings.debug_lines,
     ):
         if members is not None and stmt.member_name:
             members.append(stmt.member_name)
@@ -500,6 +535,7 @@ def extract_program(
     wrappers: Wrappers | None = None,
     path: str | None = None,
     define: Mapping[str, str] | None = None,
+    settings: CobolSettings | None = None,
 ) -> CobolExtract:
     """Parse the program in *text* (file *rel*, member *stem*) and list its
     names and connections. A parse that fails, or raises, still reports its
@@ -510,8 +546,9 @@ def extract_program(
     findings (``measures["lint"]``, ``lucille.scan.findings``). *define*
     holds the config's conditional-compilation symbols, for its COPY rows."""
     note: str | None = None
+    settings = settings or CobolSettings(define=define or {})
     try:
-        result, note = _parse(text, rel, copybook_dirs)
+        result, note = _parse(text, rel, copybook_dirs, settings)
         crash = None
     except Exception as exc:  # the COPY rows below do not need the AST
         result, crash = None, f"{type(exc).__name__}: {exc}"[:1000]
@@ -543,7 +580,7 @@ def extract_program(
             lambda line: units.at(line).name,
             "program",
             out.copy_members,
-            define,
+            settings=settings,
         )
     )
     if not copybook_dirs:

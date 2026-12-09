@@ -1,0 +1,3 @@
+[cobol.project]
+copybook_path = ["cpy"]
+debug_lines = true

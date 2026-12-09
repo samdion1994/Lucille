@@ -41,11 +41,21 @@ class StopStatementParser(IStatementParser):
         if not token_stream.is_empty():
             next_token = token_stream.peek()
             if next_token and next_token.value:
-                if next_token.value.upper() == "RUN":
+                if (
+                    next_token.value.upper() == "RUN"
+                    and next_token.type.name != "STRING_LITERAL"
+                ):
                     stmt.stop_type = "RUN"
                     token_stream.consume()  # consume RUN
+                elif next_token.type.name == "STRING_LITERAL":
+                    # A literal keeps its text, but ``STOP 'RUN'`` must not
+                    # read as the STOP RUN keyword (it displays and goes on):
+                    # that one keeps its quotes.
+                    value = next_token.value
+                    quoted = value.upper() == "RUN"
+                    stmt.stop_type = f'"{value}"' if quoted else value
+                    token_stream.consume()  # consume the literal
                 elif next_token.type.name in (
-                    "STRING_LITERAL",
                     "NUMERIC_LITERAL",
                     # 1-49 lex as LEVEL_NUMBER: ``STOP 12`` is a literal too.
                     "LEVEL_NUMBER",

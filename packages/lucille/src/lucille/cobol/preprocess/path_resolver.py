@@ -7,6 +7,7 @@ paths to prevent security vulnerabilities like path traversal attacks,
 and providing fuzzy matching suggestions for misspelled copybook names.
 """
 
+import functools
 import os
 import re
 import sys
@@ -441,6 +442,50 @@ def may_be_program(path: str) -> bool:
     return not _DATA_ENTRY_RE.search(head)
 
 
+_PROGRAM_ID_RE = re.compile(r"(?<![\w-])PROGRAM-ID(?![\w-])", re.IGNORECASE)
+_PROGRAM_SUFFIXES = (".cbl", ".cob", ".cobol")
+
+
+@functools.lru_cache(maxsize=4096)
+def _program_source_cached(path: str, mtime_ns: int) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(65536)
+    except OSError:
+        return False
+    text = head.decode("latin-1")
+    for line in text.splitlines():
+        # A comment line (``*`` or ``/`` in column 7) says nothing.
+        if len(line) > 6 and line[6] in "*/":
+            continue
+        if _PROGRAM_ID_RE.search(line.split("*>", 1)[0]):
+            return True
+    return False
+
+
+def is_program_source(path: str) -> bool:
+    """True when *path*, a ``.cbl`` / ``.cob`` file, is a program (it has a
+    PROGRAM-ID), not a copybook stored under a program suffix. ``COPY X``
+    with no copybook X used to inline the program ``X.cbl`` whole."""
+    if not path.lower().endswith(_PROGRAM_SUFFIXES):
+        return False
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        return False
+    return _program_source_cached(path, mtime)
+
+
+def _library_first(dirs: Sequence[str], library: str | None) -> list[str]:
+    """*dirs* with the folders named like *library* first (``COPY X OF
+    LIBB`` takes ``LIBB/X.cpy`` over ``LIBA/X.cpy``)."""
+    if not library:
+        return list(dirs)
+    wanted = library.strip("'\"").upper()
+    named = [d for d in dirs if os.path.basename(os.path.normpath(d)).upper() == wanted]
+    return named + [d for d in dirs if d not in named]
+
+
 def find_copybook_file(
     member_name: str,
     search_config: CopybookSearchPath,
@@ -496,8 +541,8 @@ def find_copybook_file(
                     if name_with_ext not in possible_names:
                         possible_names.append(name_with_ext)
 
-    # Search in each directory
-    for configured_dir in search_dirs:
+    # Search in each directory (a folder named like the library first)
+    for configured_dir in _library_first(search_dirs, library_qualifier):
         # Joined and validated in absolute form: a *configured* directory
         # may legitimately be spelled with ".." (`--copybook-path
         # ../copybooks`, or a lucille.toml entry resolved against the config
@@ -528,6 +573,7 @@ def find_copybook_file(
                 if (
                     os.path.isfile(file_path)
                     and _path_key(file_path) not in excluded
+                    and not is_program_source(file_path)
                     and (
                         not search_config.case_sensitive
                         or _spelled_as_on_disk(file_path, search_dir)
@@ -546,7 +592,11 @@ def find_copybook_file(
                     return _on_disk_casing(os.path.abspath(file_path))
 
     folded_hit = _find_case_variant(member_name, search_config, library_qualifier)
-    if folded_hit is not None and _path_key(folded_hit) not in excluded:
+    if (
+        folded_hit is not None
+        and _path_key(folded_hit) not in excluded
+        and not is_program_source(folded_hit)
+    ):
         return folded_hit
 
     # Copybook not found - get suggestions
@@ -854,7 +904,7 @@ class PathResolver:
             best: tuple[int, int, int, int, str] | None = None
             for order, key in enumerate(candidates):
                 for hit in self._dir_index.get(key, ()):
-                    if self._key(hit) in excluded:
+                    if self._key(hit) in excluded or is_program_source(hit):
                         continue
                     ranked = (
                         *self._nearness(hit, exclude),

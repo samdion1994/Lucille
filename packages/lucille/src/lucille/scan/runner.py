@@ -45,10 +45,13 @@ from lucille.scan import (
 from lucille.scan import context as fingerprint
 from lucille.scan.discover import Source, decode, discover
 from lucille.scan.model import (
+    EXTERNAL,
     FAILED,
+    INCLUDES,
     NESTED_PROGRAM,
     NOT_PARSED,
     PARTIAL,
+    UNRESOLVED,
     ScannedFile,
     ScanSummary,
 )
@@ -95,6 +98,12 @@ class _Inputs:
     #: (``[cobol.project] define``): a program's ``>>IF`` branches pick
     #: its COPY rows with them, as the parse picks its text.
     cobol_define: dict[str, str] = field(default_factory=dict)
+    #: The rest of ``[cobol.project]`` that changes how a program reads
+    #: (free format, debugging lines), with *cobol_define*.
+    cobol_settings: cobol.CobolSettings = field(default_factory=cobol.CobolSettings)
+    #: The config's ``copybook_path`` folders outside the checkout (a shared
+    #: library): searched after the checkout's own, nearest first.
+    external_copybook_dirs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -234,7 +243,8 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
     found = inputs.nearest.get(origin)
     if found is None:
         found = inputs.nearest[origin] = nearest_dirs(origin, inputs.copybook_dirs)
-    return list(found)
+    extra = [d for d in inputs.external_copybook_dirs if d not in found]
+    return [*found, *extra]
 
 
 #: The extractors' version: raised when an extractor yields different rows
@@ -273,7 +283,10 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: 20: assembler library macros found in the checkout's macro folders,
 #: assembler line numbers after a form feed, COBOL ``++INCLUDE`` / ``-INC``,
 #: PL/I ``EXEC SQL INCLUDE``, no COPY row inside an inactive ``>>IF``.
-EXTRACT_VERSION = 20
+#: 21: the config's source_format / debug_lines read for COPY rows and the
+#: scan's parse, its copybook folders outside the checkout searched, the
+#: CICS copybooks lucille ships expanded.
+EXTRACT_VERSION = 21
 
 
 def _members_tag() -> str:
@@ -337,6 +350,7 @@ def _extract_cobol(
         inputs.wrappers,
         str(source.path),
         inputs.cobol_define,
+        inputs.cobol_settings,
     )
     record.name, record.names = found.name, tuple(found.names)
     record.parse_status, record.error = found.status, found.error
@@ -598,9 +612,15 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
         return str(exc)[:1000]
     parts = [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
     ctx.inputs.cobol_define = _cobol_define(root)
+    ctx.inputs.cobol_settings = _cobol_project_settings(root, ctx.inputs.cobol_define)
     settings = _cobol_settings(root)
     if settings:
         parts.append(settings)
+    ctx.inputs.external_copybook_dirs = _external_copybook_dirs(root)
+    if ctx.inputs.external_copybook_dirs:
+        # Their members are no scanned file, so an edit there must change
+        # every program's context (a full rebuild carried the old fields).
+        parts.append(_members_digest(ctx.inputs.external_copybook_dirs))
     if parts:
         ctx.wrappers_tag = fingerprint.digest(parts)
     return None
@@ -621,6 +641,111 @@ def _cobol_define(root: Path) -> dict[str, str]:
         key, _, value = item.partition("=")
         symbols[key.strip()] = value.strip() if _ else "TRUE"
     return symbols
+
+
+def _cobol_config_error(root: Path) -> str | None:
+    """Why the ``[cobol]`` config at or above *root* cannot be read, if it
+    cannot: every COBOL setting is then ignored and no field is stored."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        load_project_config(root)
+    except ConfigError as exc:
+        return str(exc)[:1000]
+    return None
+
+
+def _external_copybook_dirs(root: Path) -> list[str]:
+    """The config's ``copybook_path`` folders that exist outside *root*."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        configured = load_project_config(root).copybook_path
+    except ConfigError:
+        logger.debug("cobol copybook_path not read", exc_info=True)
+        return []
+    found = []
+    for entry in configured:
+        path = Path(entry)
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if not resolved.is_dir() or resolved.is_relative_to(root):
+            continue
+        found.append(str(resolved))
+    return found
+
+
+def _members_digest(dirs: list[str]) -> str:
+    """The name, size and modification time of every file in *dirs*."""
+    parts = []
+    for folder in dirs:
+        try:
+            entries = sorted(Path(folder).iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                info = entry.stat()
+            except OSError:
+                continue
+            if entry.is_file():
+                parts.append(f"{entry}:{info.st_size}:{info.st_mtime_ns}")
+    return "external:" + fingerprint.digest(parts)
+
+
+def _external_members(dirs: list[str]) -> dict[str, str]:
+    """Member name (upper case, no extension) -> path, first folder first."""
+    from lucille.cobol.api import COPYBOOK_SUFFIXES
+
+    found: dict[str, str] = {}
+    for folder in dirs:
+        try:
+            entries = sorted(Path(folder).iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            suffix = entry.suffix.lower()
+            if entry.is_file() and (not suffix or suffix in COPYBOOK_SUFFIXES):
+                found.setdefault(entry.stem.upper(), str(entry))
+    return found
+
+
+def _mark_external_copybooks(files: list[ScannedFile], dirs: list[str]) -> None:
+    """An ``includes`` row no scanned copybook answers, whose member is in
+    a configured folder outside the checkout, is ``external`` (with that
+    member's path), not unresolved."""
+    if not dirs:
+        return
+    members = _external_members(dirs)
+    for record in files:
+        for row in record.connections:
+            if (
+                row.type == INCLUDES
+                and row.resolution in (None, UNRESOLVED)
+                and row.target_name.upper() in members
+            ):
+                row.resolution = EXTERNAL
+                row.detail = {**(row.detail or {}), "path": members[row.target_name.upper()]}
+
+
+def _cobol_project_settings(
+    root: Path, define: dict[str, str]
+) -> cobol.CobolSettings:
+    """How the config at or above *root* says programs read."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        config = load_project_config(root)
+    except ConfigError:
+        logger.debug("cobol settings not read", exc_info=True)
+        return cobol.CobolSettings(define=define)
+    return cobol.CobolSettings(
+        define=define,
+        free_form=(config.source_format or "").lower() == "free",
+        debug_lines=bool(config.debug_lines),
+    )
 
 
 def _cobol_settings(root: Path) -> str:
@@ -713,12 +838,16 @@ def scan_repository(
     )
     report(RESOLVE, 0, 1)
     resolve(files)
+    _mark_external_copybooks(files, ctx.inputs.external_copybook_dirs)
     datasets.resolve_datasets(files)
     detail = _scan_detail(stats, incremental, reason, root)
     if ctx.inputs.wrappers:
         detail["wrappers"] = sorted(ctx.inputs.wrappers)
     if wrappers_error:
         detail["wrappers_error"] = wrappers_error
+    config_error = _cobol_config_error(root)
+    if config_error:
+        detail["config_error"] = config_error
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
     flows = store.write_database(

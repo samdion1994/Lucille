@@ -68,6 +68,7 @@ from .legacy_verb_parsers import (
     ChainStatementParser,
     EnterStatementParser,
     ExamineStatementParser,
+    OnStatementParser,
     ExhibitStatementParser,
     NoteStatementParser,
     ServiceStatementParser,
@@ -177,6 +178,7 @@ __all__ = [
     # Legacy / compiler-directing
     "ExhibitStatementParser",
     "ExamineStatementParser",
+    "OnStatementParser",
     "TransformStatementParser",
     "EnterStatementParser",
     "NoteStatementParser",

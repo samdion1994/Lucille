@@ -33,6 +33,7 @@ from lucille.cobol.parsers.statements import (
     EntryStatementParser,
     EvaluateStatementParser,
     ExamineStatementParser,
+    OnStatementParser,
     ExecCicsStatementParser,
     ExecImsStatementParser,
     ExecSqlStatementParser,
@@ -190,6 +191,7 @@ def create_statement_registry() -> StatementParserRegistry:
     # two-word lookahead (READY TRACE, SERVICE LABEL, TITLE "...").
     registry.register(ExhibitStatementParser())
     registry.register(ExamineStatementParser())
+    registry.register(OnStatementParser())
     registry.register(TransformStatementParser())
     registry.register(EnterStatementParser())
     registry.register(NoteStatementParser())

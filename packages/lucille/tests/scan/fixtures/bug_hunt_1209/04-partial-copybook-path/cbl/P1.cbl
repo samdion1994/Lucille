@@ -1,0 +1,9 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. P1.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY RA.
+       COPY RB.
+       PROCEDURE DIVISION.
+           MOVE 'A' TO A-1 B-1
+           GOBACK.

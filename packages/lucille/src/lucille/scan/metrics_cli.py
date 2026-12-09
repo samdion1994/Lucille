@@ -780,8 +780,24 @@ def _named(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     if args.format == "json":
         print(json.dumps(items, indent=2))
     elif items:
+        for note in _shared_name_notes(items):
+            print(note)
         print("\n\n".join(item_text(item, args.fields) for item in items))
     return 2 if missing else 0
+
+
+def _shared_name_notes(items: list[dict[str, Any]]) -> list[str]:
+    """A line for each name several scanned files share, so the reader
+    knows the answer covers more than one member."""
+    paths: dict[str, list[str]] = {}
+    for item in items:
+        if item.get("type") not in ("dataset", "data", "field") and item.get("path"):
+            paths.setdefault(str(item.get("name")), []).append(str(item["path"]))
+    return [
+        f"note: {len(found)} files are named {name}: {', '.join(found)}"
+        for name, found in paths.items()
+        if len(found) > 1
+    ]
 
 
 def _missing_rank(con: sqlite3.Connection, by: str) -> str | None:

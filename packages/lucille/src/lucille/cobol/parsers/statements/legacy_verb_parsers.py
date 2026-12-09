@@ -18,6 +18,7 @@ from ...models.statements import (
     ExamineStatement,
     ExhibitStatement,
     NoteStatement,
+    OnStatement,
     ServiceStatement,
     TitleStatement,
     TraceStatement,
@@ -34,6 +35,7 @@ from ._utils import (
     skip_whitespace,
     token_column,
     token_location,
+    try_parse_nested_statement,
 )
 
 
@@ -130,6 +132,93 @@ class ExamineStatementParser(IStatementParser):
 
         skip_whitespace(token_stream)
         consume_period(token_stream)
+        return stmt
+
+
+#: Words after ON that belong to another statement's phrase, never a count.
+_ON_PHRASE_WORDS = frozenset(
+    {"SIZE", "EXCEPTION", "OVERFLOW", "ESCAPE", "ERROR", "INPUT", "OUTPUT"}
+)
+
+
+def _last_consumed_is_period(stream: ITokenStream) -> bool:
+    """True when the last non-layout token consumed is the sentence's period
+    (a nested statement takes the period that ends the sentence)."""
+    offset = -1
+    while True:
+        token = stream.peek(offset)
+        if token is None:
+            return False
+        if token.type.name not in ("WHITESPACE", "COMMENT", "NEWLINE", "CONTINUATION"):
+            return bool(token.type == TokenType.PERIOD)
+        offset -= 1
+
+
+class OnStatementParser(IStatementParser):
+    """Parser for the OS/VS COBOL ``ON`` statement::
+
+        ON integer-1 [AND EVERY integer-2] [UNTIL integer-3]
+            {statement ... | NEXT SENTENCE}
+            [{ELSE | OTHERWISE} {statement ... | NEXT SENTENCE}] .
+
+    It used to be dropped with a warning, and the statement it guards was
+    kept as if it ran every time.
+    """
+
+    def matches(self, token_stream: ITokenStream) -> bool:
+        token = peek_token(token_stream)
+        if token is None or token.type != TokenType.ON:
+            return False
+        nxt, _ = peek_past_noise(token_stream, 1)
+        if nxt is None or not nxt.value:
+            return False
+        if nxt.type.name in ("NUMERIC_LITERAL", "LEVEL_NUMBER"):
+            return True
+        return (
+            nxt.type == TokenType.IDENTIFIER
+            and nxt.value.upper() not in _ON_PHRASE_WORDS
+        )
+
+    def parse(
+        self, token_stream: ITokenStream, context: Any | None = None
+    ) -> OnStatement:
+        start = token_stream.consume()
+        stmt = OnStatement(token_location(start))
+        stmt.on_count = _consume_one_operand(token_stream)
+        skip_whitespace(token_stream)
+        if peek_value_upper(token_stream) == "AND":
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            if peek_value_upper(token_stream) == "EVERY":
+                token_stream.consume()
+            stmt.every = _consume_one_operand(token_stream)
+            skip_whitespace(token_stream)
+        if peek_value_upper(token_stream) == "UNTIL":
+            token_stream.consume()
+            stmt.until = _consume_one_operand(token_stream)
+        in_else = False
+        while not token_stream.is_empty():
+            skip_whitespace(token_stream)
+            word = peek_value_upper(token_stream)
+            token = peek_token(token_stream)
+            if token is None or token.type == TokenType.EOF:
+                break
+            if token.type == TokenType.PERIOD:
+                token_stream.consume()
+                break
+            if word in ("ELSE", "OTHERWISE") and not in_else:
+                token_stream.consume()
+                in_else = True
+                continue
+            nested = try_parse_nested_statement(token_stream)
+            if nested is None:
+                break
+            if in_else:
+                stmt.add_else_statement(nested)
+            else:
+                stmt.add_then_statement(nested)
+            if _last_consumed_is_period(token_stream):
+                break
         return stmt
 
 
@@ -360,6 +449,7 @@ class TitleStatementParser(IStatementParser):
 __all__ = [
     "ExhibitStatementParser",
     "ExamineStatementParser",
+    "OnStatementParser",
     "TransformStatementParser",
     "EnterStatementParser",
     "NoteStatementParser",

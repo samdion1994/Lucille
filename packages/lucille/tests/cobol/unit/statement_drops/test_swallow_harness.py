@@ -315,6 +315,9 @@ FIXTURES: dict[str, Fixture] = {
     "ExamineStatementParser": Fixture(
         "ExamineStatement", "    EXAMINE WS-VAR TALLYING ALL 'A' REPLACING BY 'B'"
     ),
+    # OS/VS ON has no scope terminator: only a period (or ELSE) ends it, so
+    # the marker after it is rightly one of its statements (PERIOD_SCOPED).
+    "OnStatementParser": Fixture("OnStatement", "    ON 3 DISPLAY WS-VAR"),
     "TransformStatementParser": Fixture(
         "TransformStatement", "    TRANSFORM WS-VAR CHARACTERS FROM 'a' TO 'b'"
     ),
@@ -363,6 +366,11 @@ def _is_marker_display(stmt) -> bool:
     )
 
 
+#: Statements whose grammar has no scope terminator (only a period ends
+#: them): the marker after them belongs inside, which is checked instead.
+PERIOD_SCOPED = frozenset({"OnStatementParser"})
+
+
 class TestFixtureTableCompleteness:
     """Guards the fixture table itself, not the parser."""
 
@@ -405,6 +413,10 @@ def test_marker_survives_after(parser_cls, fixture):
     """
     source = _program(fixture)
     result = parse(source, recovery=FAIL_FAST, filename="swallow_sweep.cbl")
+    if parser_cls in PERIOD_SCOPED:
+        inner = _test_paragraph(result.ast).statements[-1].then_statements
+        assert any(_is_marker_display(s) for s in inner)
+        return
 
     assert result.ast is not None, (
         f"{parser_cls}: program failed to produce an AST at all "

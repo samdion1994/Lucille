@@ -483,17 +483,17 @@ def write_tables(db: Path, root: Path) -> dict[str, int]:
 
 
 def _copybook_args(db: Path, root: Path) -> list[str]:
-    """``--copybook-path DIR`` for each folder of the checkout's copybooks,
-    when the project config names none: the scan resolves COPY against them
-    itself, so the stored fields include what the copybooks declare (with
-    no flag the commands expand no copybook at all). Empty when the config
-    names its own folders, which the commands then read as a later question
-    does."""
+    """``--copybook-path DIR`` for each folder of the checkout's copybooks:
+    the scan resolves COPY against them itself, so the stored fields include
+    what the copybooks declare (with no flag the commands expand no copybook
+    at all). When the project config names its own folders they come first,
+    in their order, and the checkout's other copybook folders follow: a
+    folder added after ``lu init`` wrote the list used to be left out, and
+    its copybooks' fields with it."""
     from lucille.cobol.api import ConfigError, load_project_config
 
     try:
-        if load_project_config(root).copybook_path:
-            return []
+        configured = list(load_project_config(root).copybook_path)
     except ConfigError:
         log.debug("cobol config not read", exc_info=True)
         return []
@@ -509,8 +509,23 @@ def _copybook_args(db: Path, root: Path) -> list[str]:
         log.debug("copybook folders not read", exc_info=True)
         return []
     folders = sorted({Path(rel).parent.as_posix() for (rel,) in rows})
+    if configured:
+        seen = {_same_dir(root, entry) for entry in configured}
+        extra = [f for f in folders if _same_dir(root, f) not in seen]
+        if not extra:
+            return []
+        folders = [*configured, *extra]
     # --copybook-path=DIR: a folder named -cpy is not read as an option
     return [f"--copybook-path={folder}" for folder in folders]
+
+
+def _same_dir(root: Path, entry: str) -> str:
+    """*entry* (relative to *root*, or absolute) as a comparable path."""
+    path = Path(entry)
+    try:
+        return str((path if path.is_absolute() else root / path).resolve())
+    except OSError:
+        return str(path)
 
 
 def _commands(
