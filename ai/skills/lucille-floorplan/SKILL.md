@@ -13,14 +13,14 @@ the commands and flags it names against the real `lu` CLI.
 
 # Mapping a checkout with lu floorplan
 
-`lu floorplan` turns a checkout into `floorplan/index.html`, a zoomable
+`lu floorplan` turns a checkout into `.lucille/floorplan/index.html`, a zoomable
 map you open in a browser. lucille does the parsing: it scans every program,
 copybook, job, PROC and definition member, and draws the calls, COPY
 includes, job steps, DB2 tables, IMS segments and datasets between them.
 Your job is the part only a reader can do: deciding what the parts of the
 system *are* and naming them so someone new understands them.
 
-You write two kinds of file in `floorplan/` (the folder ignores itself in
+You write two kinds of file in `.lucille/floorplan/` (the folder ignores itself in
 git, so nothing is committed):
 
 - `architecture.json`: the parts, their files, flows and a tour.
@@ -51,7 +51,7 @@ git, so nothing is committed):
    (AR*, GL*, PAY*); the default map already splits big folders by
    two-letter prefix, which is a good hint.
 
-3. **Write `floorplan/architecture.json`.** Aim for 3 to 9 top-level parts
+3. **Write `.lucille/floorplan/architecture.json`.** Aim for 3 to 9 top-level parts
    named after what the business sees ("Billing", "Nightly settlement"),
    each with 3 to 12 children where it helps, globs covering over 90% of
    the members, 1 to 3 flows and a tour of 3 to 8 stops:
@@ -97,10 +97,10 @@ git, so nothing is committed):
    count is small.
 
 5. **Describe every member.** `lu floorplan describe .` writes a
-   worksheet per part in `floorplan/.cache/worksheets/` (each member's
+   worksheet per part in `.lucille/floorplan/.cache/worksheets/` (each member's
    kind, size, header comments, what it calls, copies, runs and reads, and
    who calls or runs it) and empty entries in
-   `floorplan/descriptions/<part>.json`. Fill each `"name"` (2 to 5 words)
+   `.lucille/floorplan/descriptions/<part>.json`. Fill each `"name"` (2 to 5 words)
    and `"d"` (one sentence on what it does today, from the worksheet; say
    so plainly when it is a stub or test program). Keep the keys as they
    are. With many members, split the worksheets across helpers if you have
@@ -109,7 +109,7 @@ git, so nothing is committed):
 
 6. **Build again and show it.** `lu floorplan build .` reports
    `descriptions: files X/Y, transactions X/Y`; get both to 100%. Then
-   give the person the path to `floorplan/index.html` with the shape of
+   give the person the path to `.lucille/floorplan/index.html` with the shape of
    the system in 3 to 5 lines.
 
 ## Updating the map
@@ -122,7 +122,7 @@ folders landed in Unassigned, and `lu floorplan build .`. The build
 reports how many described members changed, and the map's Recent work shows
 the members new or changed since the previous build.
 
-When you changed the code yourself, write `floorplan/recent-work.json` so
+When you changed the code yourself, write `.lucille/floorplan/recent-work.json` so
 the map highlights what you did against what was asked:
 
 ```json
@@ -143,8 +143,8 @@ the next free one) and opens it. Served, the map's Ask bar answers questions
 and draws requested flows through the Claude Code CLI or the GitHub Copilot
 CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
 by default Claude Code answers when installed, else Copilot); flows saved there and Health issues marked "not a
-problem" go into `floorplan/custom-flows.json` and
-`floorplan/health-dismissed.json`, which the next build keeps. Open tabs
+problem" go into `.lucille/floorplan/custom-flows.json` and
+`.lucille/floorplan/health-dismissed.json`, which the next build keeps. Open tabs
 reload when the map is built again. Start it in the background (it runs
 until stopped), give the person the URL it prints, and stop it with
 `lu floorplan serve . --stop`. Answers lean on the scan: the names a
@@ -153,10 +153,10 @@ its facts the scan confirms, and the same question on the same map gets its
 saved answer (`--no-cache` asks again).
 
 To answer a question about the codebase from the map yourself:
-`lu floorplan query floorplan overview`, `... find "<words>"`,
+`lu floorplan query .lucille/floorplan overview`, `... find "<words>"`,
 `... show <id>` and `... path <from> <to>` print JSON with ids (`n:<part>`,
 `f:<path>`, `r:<n>`, or a bare path, part id or `TRAN <id>`).
-`lu floorplan query floorplan facts <NAME>...` prints what the scan
+`lu floorplan query .lucille/floorplan facts <NAME>...` prints what the scan
 database says about a program, job, transaction, file, dataset or table: who
 writes, reads, uses, calls, copies or runs it, and what it does, each with
 member and line. Base lists of programs or jobs on it rather than on a grep.
@@ -192,7 +192,7 @@ command (with the copybook flags you gave); drop the ones to mock.
 
 ## Flags
 
-- `--out DIR`: the map folder (default `floorplan/` in the checkout).
+- `--out DIR`: the map folder (default `.lucille/floorplan/` in the checkout).
 - `--db FILE`: use an existing `lu scan` database instead of scanning.
 - `--no-progress`: no progress line on stderr.
 - `--port N`, `--no-open`, `--stop` (serve only): where to serve, whether

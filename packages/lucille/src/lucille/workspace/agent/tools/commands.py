@@ -37,6 +37,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
+
 from ..envelope import Response, ToolError, clamp_limit
 from .maintenance import COMMAND_TIMEOUT, MaintenanceTools
 
@@ -263,6 +265,27 @@ def _command_path(args: list[str]) -> str:
         if path in NOT_SERVED or path in COMMANDS:
             return path
     return words[0] if words else ""
+
+
+#: What the commands write in the root's ``.lucille`` without being told:
+#: the folder itself, the scan database, the map, the pages, the test data.
+_GENERATED: tuple[tuple[str, ...], ...] = (
+    (),
+    (workdir.SCAN_DB_NAME,),
+    (workdir.FLOORPLAN,),
+    ("docs",),
+    ("testdata",),
+)
+
+
+def _resolves_under(path: Path, root: Path) -> bool:
+    """Whether *path*, its links followed (a missing file too: a ``.lucille``
+    linked out of the root would take the database the CLI creates there),
+    stays under *root*."""
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return False
 
 
 def _outside(value: str, root: Path) -> bool:
@@ -661,6 +684,15 @@ class CommandTools(MaintenanceTools):
         if path in NOT_SERVED:
             raise ToolError(f"lu {path} is not offered here: it {NOT_SERVED[path]}")
         root = self.workspace.root
+        if not all(
+            _resolves_under(workdir.path(root, *part), root) for part in _GENERATED
+        ):
+            # the commands write their database, map and pages there unasked
+            raise ToolError(
+                f"{workdir.DIR} (or the database, map, pages or test data in "
+                "it) leads outside the "
+                "workspace root; remove the link"
+            )
         for arg in args:
             if arg.startswith("--"):
                 values = [arg.partition("=")[2]]
@@ -783,7 +815,7 @@ class CommandTools(MaintenanceTools):
 
     def _scan_json(self, argv: list[str], db: str | None, response: Response) -> Any:
         """The JSON ``lu ARGS --format json`` prints over *db* (default: the
-        root's ``lucille-connections.db``, scanned first when missing and
+        root's ``.lucille/lucille-connections.db``, scanned first when missing and
         brought up to date when it is not). What the command warns on
         stderr (a database it could not bring up to date, an old schema)
         becomes an ``incomplete-analysis`` caveat in *response*."""
@@ -822,13 +854,18 @@ class CommandTools(MaintenanceTools):
         folder outside the root: named, the CLI reads it as it is instead of
         bringing it up to date from that folder, which this server must not
         read. Empty when the database is missing or was scanned from here."""
-        from lucille.scan.api import DEFAULT_DB
+        from lucille.core import workdir
 
-        path = self.workspace.root / DEFAULT_DB
-        if _outside(DEFAULT_DB, self.workspace.root):
+        # an older version's database at the root is named where it is:
+        # this lookup moves nothing
+        path = workdir.default_db(self.workspace.root, migrate=False)
+        name = path.relative_to(self.workspace.root).as_posix()
+        if _outside(name, self.workspace.root) or not _resolves_under(
+            path, self.workspace.root
+        ):
             # A link out of the root: the CLI would read and refresh its target.
             raise ToolError(
-                f"{DEFAULT_DB} leads outside the workspace root; remove the "
+                f"{name} leads outside the workspace root; remove the "
                 "link or name a db under the root"
             )
         if not path.is_file():
@@ -844,9 +881,9 @@ class CommandTools(MaintenanceTools):
         except sqlite3.Error as exc:
             response.caveat(
                 "incomplete-analysis",
-                f"{DEFAULT_DB} could not be read ({exc}); it is read as it is",
+                f"{name} could not be read ({exc}); it is read as it is",
             )
-            return ["--db", DEFAULT_DB]
+            return ["--db", name]
         if row is None or not row[0]:
             return []
         try:
@@ -857,11 +894,11 @@ class CommandTools(MaintenanceTools):
             return []
         response.caveat(
             "incomplete-analysis",
-            f"{DEFAULT_DB} was scanned from {row[0]}, outside this root, so it "
+            f"{name} was scanned from {row[0]}, outside this root, so it "
             "is read as it is, not brought up to date",
             "run_write_command ['scan', '.'] rescans this root",
         )
-        return ["--db", DEFAULT_DB]
+        return ["--db", name]
 
     def entry_points(
         self,

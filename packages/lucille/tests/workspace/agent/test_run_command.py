@@ -261,7 +261,7 @@ class TestScanDatabaseTools:
         self, tools: CobolTools, tmp_path: Path
     ) -> None:
         answer = tools.entry_points()["answer"]
-        assert (tmp_path / "lucille-connections.db").is_file()
+        assert (tmp_path / ".lucille" / "lucille-connections.db").is_file()
         assert "RUNHELLO" in json.dumps(answer["entry_points"])
         assert answer["count"] == len(answer["entry_points"])
         assert sum(answer["by_kind"].values()) == answer["count"]
@@ -314,10 +314,59 @@ class TestScanDatabaseTools:
     ) -> None:
         outside = tmp_path.parent / f"{tmp_path.name}-elsewhere.db"
         outside.write_bytes(b"")
-        (tmp_path / "lucille-connections.db").symlink_to(outside)
+        (tmp_path / ".lucille").mkdir(exist_ok=True)
+        (tmp_path / ".lucille" / "lucille-connections.db").symlink_to(outside)
         with pytest.raises(ToolError, match="leads outside the workspace root"):
             tools.entry_points()
         assert outside.read_bytes() == b""
+
+    def test_a_dot_lucille_linked_out_of_the_root_is_refused(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        # no database yet: the CLI would create it through the link
+        outside = tmp_path.parent / f"{tmp_path.name}-elsewhere"
+        outside.mkdir()
+        (tmp_path / ".lucille").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.entry_points()
+        assert list(outside.iterdir()) == []
+
+    def test_any_command_is_refused_while_dot_lucille_leads_out(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        outside = tmp_path.parent / f"{tmp_path.name}-away"
+        outside.mkdir()
+        (tmp_path / ".lucille").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.run_write_command(["scan", "."])
+        assert list(outside.iterdir()) == []
+
+    def test_any_command_is_refused_while_the_default_db_leads_out(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        # a real .lucille, the database in it a link: a scan would replace
+        # the file outside
+        outside = tmp_path.parent / f"{tmp_path.name}-target.db"
+        outside.write_bytes(b"keep")
+        (tmp_path / ".lucille").mkdir(exist_ok=True)
+        (tmp_path / ".lucille" / "lucille-connections.db").symlink_to(outside)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.run_write_command(["scan", "."])
+        assert outside.read_bytes() == b"keep"
+
+    def test_any_command_is_refused_while_the_map_folder_leads_out(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        # a real .lucille with no database yet, the map folder a link
+        outside = tmp_path.parent / f"{tmp_path.name}-map"
+        outside.mkdir()
+        (tmp_path / ".lucille").mkdir(exist_ok=True)
+        (tmp_path / ".lucille" / "floorplan").symlink_to(
+            outside, target_is_directory=True
+        )
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.run_write_command(["floorplan", "build", "."])
+        assert list(outside.iterdir()) == []
 
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
@@ -428,7 +477,8 @@ class TestScanCaveats:
 
         _tools(root).entry_points()
         elsewhere = tmp_path_factory.mktemp("elsewhere")
-        con = sqlite3.connect(root / "lucille-connections.db")
+        (root / ".lucille").mkdir(exist_ok=True)
+        con = sqlite3.connect(root / ".lucille" / "lucille-connections.db")
         con.execute("UPDATE scans SET repo_root = ?", (str(elsewhere),))
         con.commit()
         con.close()

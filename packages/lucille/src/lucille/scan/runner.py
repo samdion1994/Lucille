@@ -26,6 +26,7 @@ from typing import Any
 
 from lucille import __version__
 from lucille.asm import DirectoryMacroLibrary
+from lucille.core import workdir
 from lucille.core.config import ConfigError
 from lucille.core.isolated import iter_isolated
 from lucille.core.wrappers import Wrapper, load_wrappers
@@ -904,6 +905,10 @@ def scan_repository(
     report = progress or _quiet
     root = Path(repo).resolve()
     db = Path(db_path).resolve()
+    if db.parent.name == workdir.DIR:
+        # the default .lucille/ database: the folder and its .gitignore (which
+        # lu mock, writing its reports there first, does not make)
+        workdir.ensure_dir(db.parent.parent)
     started = time.monotonic()
     started_at = _now()
     report(DISCOVER, 0, 1)

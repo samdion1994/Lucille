@@ -224,12 +224,116 @@ def test_command_writes_the_map(repo: Path, capsys: pytest.CaptureFixture[str]) 
     assert lucille_main(["floorplan", "build", str(repo), "--no-progress"]) == 0
     out = capsys.readouterr().out
     assert "transactions: 1, flows: 3" in out
-    assert (repo / "floorplan" / "index.html").is_file()
-    assert (repo / "floorplan" / ".gitignore").read_text().endswith("*\n")
-    graph = json.loads((repo / "floorplan" / "graph.json").read_text())
+    assert (repo / ".lucille" / "floorplan" / "index.html").is_file()
+    assert (repo / ".lucille" / "floorplan" / ".gitignore").read_text().endswith("*\n")
+    graph = json.loads((repo / ".lucille" / "floorplan" / "graph.json").read_text())
     assert graph["schema"] == "floorplan/graph@1"
     # a second build scans incrementally and keeps the .gitignore
     assert main(["build", str(repo), "--no-progress"]) == 0
+
+
+def test_build_moves_an_old_map_folder_into_dot_lucille(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert (
+        main(["build", str(repo), "--no-progress", "--out", str(repo / "floorplan")])
+        == 0
+    )
+    (repo / "floorplan" / "saved.json").write_text("{}", "utf-8")
+    capsys.readouterr()
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    assert "moved" in capsys.readouterr().err
+    assert not (repo / "floorplan").exists()
+    assert (repo / ".lucille" / "floorplan" / "saved.json").is_file()
+    assert (repo / ".lucille" / "floorplan" / "graph.json").is_file()
+
+
+def test_build_leaves_an_old_map_alone_while_its_server_runs(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.floorplan import serve
+
+    assert (
+        main(["build", str(repo), "--no-progress", "--out", str(repo / "floorplan")])
+        == 0
+    )
+    (repo / "floorplan" / ".cache").mkdir(exist_ok=True)
+    (repo / "floorplan" / ".cache" / "server.json").write_text('{"port": 1}', "utf-8")
+    monkeypatch.setattr(serve, "_serving", lambda state: True)
+    capsys.readouterr()
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    assert "while its server runs" in capsys.readouterr().err
+    assert (repo / "floorplan" / "graph.json").is_file()
+    assert not (repo / ".lucille" / "floorplan").exists()
+
+
+def test_a_map_finds_the_checkout_database_in_either_layout(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    new_map, old_map = tmp_path / ".lucille" / "floorplan", tmp_path / "floorplan"
+    new_map.mkdir(parents=True)
+    old_map.mkdir()
+    old_db = tmp_path / "lucille-connections.db"
+    old_db.write_bytes(b"")
+    assert map_scan_db(new_map) == old_db  # map moved, database not yet
+    new_db = tmp_path / ".lucille" / "lucille-connections.db"
+    old_db.rename(new_db)
+    assert map_scan_db(old_map) == new_db  # database moved, map not yet
+    assert map_scan_db(new_map) == new_db
+    (new_map / ".cache").mkdir()
+    (new_map / ".cache" / "scan.db").write_bytes(b"")
+    assert map_scan_db(new_map) == new_map / ".cache" / "scan.db"
+
+
+def test_a_map_does_not_follow_a_linked_dot_lucille(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    repo, away = tmp_path / "repo", tmp_path / "away"
+    (repo / "floorplan").mkdir(parents=True)
+    away.mkdir()
+    (away / "lucille-connections.db").write_bytes(b"")
+    (repo / ".lucille").symlink_to(away, target_is_directory=True)
+    found = map_scan_db(repo / "floorplan")
+    assert found == repo / "floorplan" / ".cache" / "scan.db"
+
+
+def test_a_map_inside_a_linked_dot_lucille_reads_no_checkout_database(
+    tmp_path: Path,
+) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    repo, away = tmp_path / "repo", tmp_path / "away"
+    repo.mkdir()
+    (away / "floorplan").mkdir(parents=True)
+    (away / "lucille-connections.db").write_bytes(b"")
+    (repo / ".lucille").symlink_to(away, target_is_directory=True)
+    out = repo / ".lucille" / "floorplan"
+    assert map_scan_db(out) == out / ".cache" / "scan.db"
+
+
+def test_a_map_refuses_an_old_database_split_from_its_journal(
+    tmp_path: Path,
+) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    (tmp_path / "floorplan").mkdir()
+    (tmp_path / "lucille-connections.db").write_bytes(b"")
+    (tmp_path / ".lucille").mkdir()
+    (tmp_path / ".lucille" / "lucille-connections.db-wal").write_bytes(b"w")
+    with pytest.raises(OSError, match="move them back by hand"):
+        map_scan_db(tmp_path / "floorplan")
+
+
+def test_a_link_to_the_map_folder_finds_the_checkout_database(tmp_path: Path) -> None:
+    from lucille.workspace.floorplan.scan_data import map_scan_db
+
+    (tmp_path / ".lucille" / "floorplan").mkdir(parents=True)
+    db = tmp_path / ".lucille" / "lucille-connections.db"
+    db.write_bytes(b"")
+    (tmp_path / "maps").mkdir()
+    alias = tmp_path / "maps" / "current"
+    alias.symlink_to(tmp_path / ".lucille" / "floorplan", target_is_directory=True)
+    assert map_scan_db(alias).resolve() == db.resolve()
 
 
 def test_command_with_progress_and_db(
@@ -239,6 +343,21 @@ def test_command_with_progress_and_db(
     assert main(["build", str(repo), "--db", str(db), "--out", str(out)]) == 0
     assert (out / "index.html").is_file()
     assert main(["build", str(repo), "--out", str(tmp_path / "m2")]) == 0
+
+
+def test_a_named_old_database_is_not_moved(
+    repo: Path, db: Path, tmp_path: Path
+) -> None:
+    import shutil
+
+    checkout = tmp_path / "checkout"
+    shutil.copytree(repo, checkout)
+    old = checkout / "lucille-connections.db"
+    shutil.copyfile(db, old)
+    assert main(["build", str(checkout), "--db", str(old), "--no-progress"]) == 0
+    assert old.is_file()
+    assert not (checkout / ".lucille" / "lucille-connections.db").exists()
+    assert (checkout / ".lucille" / "floorplan" / "index.html").is_file()
 
 
 def test_command_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

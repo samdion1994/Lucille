@@ -567,7 +567,7 @@ class Workspace:
         #: The per-file facts the cross-program indexes are assembled from
         #: (:class:`.facts.FactsStore`); made on first use when not set.
         self.facts_store: Any = None
-        #: Explicit scan database path (overrides ``root / DEFAULT_DB`` when set).
+        #: Explicit scan database path (overrides ``.lucille/lucille-connections.db`` when set).
         self.scan_db: Path | None = None
         #: A program larger than this on disk is never read or parsed: a
         #: tool call on it fails, and the indexes record it as failed (#42).

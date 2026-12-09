@@ -1,7 +1,7 @@
 """``lu docs [--out DIR] [--db FILE] [--repo DIR] [--format text|json]``.
 
 Writes the pages of :mod:`lucille.workspace.docs.pages` under ``--out``
-(default ``./lucille-docs``). The database is found as ``lu metrics`` finds
+(default ``./.lucille/docs``). The database is found as ``lu metrics`` finds
 it: the default one is scanned when missing and brought up to date
 otherwise, a named one is read as it is.
 
@@ -23,11 +23,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
 from lucille.scan import api as scan_api
 from lucille.workspace.docs import book as book_module
 from lucille.workspace.docs import pages as pages_module
 
-DEFAULT_OUT = "lucille-docs"
+DEFAULT_OUT = f"{workdir.DIR}/docs"
+#: Where an older version wrote by default: left as it is, with a note.
+OLD_OUT = "lucille-docs"
 
 
 def _parser(prog: str) -> argparse.ArgumentParser:
@@ -146,6 +149,8 @@ def _run(con: sqlite3.Connection, args: argparse.Namespace, prog: str) -> int:
     book = book_module.load(con)
     pages = pages_module.build(book)
     out = Path(args.out)
+    if args.out == DEFAULT_OUT:
+        workdir.note_old_output(OLD_OUT, out, prog)
     blocked = in_the_way(out, pages)
     if blocked:
         shown = ", ".join(blocked[:5]) + (" ..." if len(blocked) > 5 else "")

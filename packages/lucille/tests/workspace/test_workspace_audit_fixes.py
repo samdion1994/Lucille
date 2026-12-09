@@ -57,7 +57,7 @@ def test_claude_and_copilot_agents_use_equals_form_and_validate_session(
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "repo"
-    out = repo / "floorplan"
+    out = repo / ".lucille" / "floorplan"
     out.mkdir(parents=True)
 
     valid = Ask(question="q", instructions="i", schema={}, session="sess-1")
@@ -85,7 +85,7 @@ def test_floorplan_serve_api_ask_returns_400_on_invalid_session(
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "repo"
-    out = repo / "floorplan"
+    out = repo / ".lucille" / "floorplan"
     out.mkdir(parents=True)
     graph = {
         "project": {"name": "demo"},

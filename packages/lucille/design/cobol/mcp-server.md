@@ -73,7 +73,7 @@ instead, and can pass `"--root", "${workspaceFolder}"`.
 |---|---|---|
 | `--root DIR` | `.` | The directory the server answers about. Paths outside it, and outside its copybook directories, are refused; see [What the server can read](#what-the-server-can-read). |
 | `--cache-size N` | 32 | Parsed programs kept in memory. A program is parsed again when it, a copybook it expanded, or a copybook directory changes on disk (so a member added after a "COPY not expanded" caveat is picked up). |
-| `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core`, `edit`, `scan` and `cli` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`, and the `map` group when it holds a built `floorplan/graph.json`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`, `map`: `floorplan_map`, `scan`: `entry_points`, `call_tree`, `metrics`, `cli`: `run_command` and `run_write_command`, which run any other `lu` command) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
+| `--tools SPEC` | `auto` | Which tools to offer. `auto` is the `core`, `edit`, `scan` and `cli` groups, plus the `jcl` group when the root holds a `.jcl` / `.job` / `.prc` / `.proc` file or `lucille.toml` names a `proc_path`, and the `map` group when it holds a built `.lucille/floorplan/graph.json`. `all` offers every tool; otherwise give a comma-separated list of groups (`core`: the reading tools, `data`: `decode_record`, `gen_fixtures`, `diff_programs`, `jcl`: the JCL tools, `edit`: `check_changes`, `unused_code`, `ask`, `map`: `floorplan_map`, `scan`: `entry_points`, `call_tree`, `metrics`, `cli`: `run_command` and `run_write_command`, which run any other `lu` command) and tool names. Each tool's definition is sent to the model on every turn, so a smaller set costs fewer input tokens. |
 | `--max-answer-bytes N` | 24000 | Size budget of one tool result; `0` turns it off. See [Reading an answer](#reading-an-answer). |
 | `--workers N` | CPUs, at most 8 | Processes that parse the root for the cross-program answers; `1` parses in the server itself. |
 | `--cache-dir DIR` | the facts folder of the per-user state layout (`lu cache info` lists it) | Where what each program gave is kept between starts, one SQLite file per root, written a row per changed file. It is only ever read from a directory you chose, never from under the root. |
@@ -329,7 +329,7 @@ plugin's hooks give. `auto` offers them.
 
 ### The scan database (the `scan` group)
 
-These read the `lu scan` database (`lucille-connections.db` in the root,
+These read the `lu scan` database (`.lucille/lucille-connections.db` in the root,
 scanned first when it is missing and brought up to date when it is
 behind; `db` names another existing one under the root, read as it is:
 a `db` that does not exist is refused rather than created). A name in

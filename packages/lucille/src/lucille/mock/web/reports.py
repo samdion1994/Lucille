@@ -57,7 +57,9 @@ def find_reports(root: Path) -> tuple[list[ReportFile], bool]:
     for dirpath, dirnames, filenames in os.walk(root):
         current = Path(dirpath)
         depth = len(current.relative_to(root).parts)
-        if depth >= MAX_DEPTH:
+        if depth >= MAX_DEPTH or current.name == ARTIFACT_DIR:
+            # a .lucille/ holds reports directly; its folders (the checkout
+            # root's floorplan, docs, test data) hold none
             dirnames[:] = []
         else:
             dirnames[:] = sorted(

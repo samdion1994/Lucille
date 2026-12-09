@@ -11,7 +11,7 @@ size, complexity, dead code, reach, what a test has to mock, test status,
 risk, whether nothing uses it, and its lint findings.
 
 It reads the database ``lu scan`` writes, as ``lu entry-points`` does: the
-default ``./lucille-connections.db`` is scanned from ``--repo`` when it
+default ``./.lucille/lucille-connections.db`` is scanned from ``--repo`` when it
 does not exist and brought up to date otherwise; a named ``--db`` is read
 as it is, and the files that changed since its scan are listed. Exit
 codes: 0 done, 2 a usage error, an unreadable database, one from before
@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from lucille.jcl import api as jcl_api
+from lucille.scan import cli as scan_cli
 from lucille.scan import findings, map_cli
 from lucille.scan.metrics import TABLES
 
@@ -74,7 +75,7 @@ def open_database(db: str | None, repo: str) -> sqlite3.Connection | str:
     """A read-only connection to the database (the default one scanned or
     brought up to date first), or why it cannot be read."""
     named = db is not None
-    path = Path(db or map_cli.DEFAULT_DB)
+    path = Path(db) if db else scan_cli.default_db()
     if named and not path.is_file():
         # a named database is read as it is: a typo must not scan the
         # folder into a new file
@@ -785,7 +786,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         default=None,
         metavar="FILE",
         help=f"the database `lu scan` wrote, read as it is (default: "
-        f"./{map_cli.DEFAULT_DB}, scanned from --repo when missing and "
+        f"./{scan_cli.DEFAULT_DB}, scanned from --repo when missing and "
         "brought up to date otherwise)",
     )
     parser.add_argument(

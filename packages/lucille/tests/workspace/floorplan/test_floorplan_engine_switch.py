@@ -46,7 +46,12 @@ def state(repo: Path, clis: dict[str, str]) -> serve.MapServer:
     assert main(["build", str(repo), "--no-progress"]) == 0
     command = agents.find_cli("copilot", clis["copilot"])
     return serve.MapServer(
-        repo, repo / "floorplan", command, None, "copilot", given=dict(clis)
+        repo,
+        repo / ".lucille" / "floorplan",
+        command,
+        None,
+        "copilot",
+        given=dict(clis),
     )
 
 
@@ -109,7 +114,9 @@ def test_a_missing_cli_never_replaces_a_working_one(
 ) -> None:
     assert main(["build", str(repo), "--no-progress"]) == 0
     command = agents.find_cli("copilot", clis["copilot"])
-    state = serve.MapServer(repo, repo / "floorplan", command, None, "copilot")
+    state = serve.MapServer(
+        repo, repo / ".lucille" / "floorplan", command, None, "copilot"
+    )
     page, agent = state.page, state.agent
     result = state.set_engine("claude")  # no --claude, nothing on the PATH
     assert not result["ok"] and result["code"] == "cli_missing"
@@ -135,7 +142,7 @@ def test_the_wrapper_is_replaced_whole_never_through_a_link(
 
 
 def test_each_scan_database_has_its_own_wrapper(repo: Path, tmp_path: Path) -> None:
-    out = repo / "floorplan"
+    out = repo / ".lucille" / "floorplan"
     plain = agents.CopilotAgent(["copilot"], repo, out, None, None)
     one = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "a.db")
     two = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "b.db")
@@ -161,7 +168,9 @@ def test_a_repointed_database_link_keeps_the_wrapper_name(
         link.symlink_to(tmp_path / "a.db")
     except OSError:
         pytest.skip("no symlink privilege")
-    agent = agents.CopilotAgent(["copilot"], repo, repo / "floorplan", None, link)
+    agent = agents.CopilotAgent(
+        ["copilot"], repo, repo / ".lucille" / "floorplan", None, link
+    )
     before = agent.wrapper()
     link.unlink()
     link.symlink_to(tmp_path / "b.db")
@@ -189,7 +198,7 @@ def test_a_dotdot_through_a_link_is_not_the_same_wrapper(
         link.symlink_to(tmp_path / "outside" / "child", target_is_directory=True)
     except OSError:
         pytest.skip("no symlink privilege")
-    out = repo / "floorplan"
+    out = repo / ".lucille" / "floorplan"
     via = agents.CopilotAgent(["copilot"], repo, out, None, link / ".." / "scan.db")
     direct = agents.CopilotAgent(["copilot"], repo, out, None, tmp_path / "scan.db")
     assert via.wrapper() != direct.wrapper()

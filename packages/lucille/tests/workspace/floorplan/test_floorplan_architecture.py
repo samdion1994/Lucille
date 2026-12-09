@@ -200,8 +200,8 @@ def test_header_comments() -> None:
 
 
 def test_named_map_end_to_end(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
-    out = repo / "floorplan"
-    out.mkdir()
+    out = repo / ".lucille" / "floorplan"
+    out.mkdir(parents=True)
     arch = _arch(
         audience="developers",
         edges=[{"from": "layouts", "to": "ext.missing", "kind": "data", "label": "x"}],
@@ -265,7 +265,7 @@ def test_named_map_end_to_end(repo: Path, capsys: pytest.CaptureFixture[str]) ->
 
 def test_every_member_described(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
     assert main(["describe", str(repo), "--no-progress"]) == 0
-    out = repo / "floorplan" / "descriptions"
+    out = repo / ".lucille" / "floorplan" / "descriptions"
     for path in out.glob("*.json"):
         data = json.loads(path.read_text())
         for section in data.values():
@@ -280,8 +280,8 @@ def test_every_member_described(repo: Path, capsys: pytest.CaptureFixture[str]) 
 def test_bad_references_stop_the_build(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:  # noqa: F811
-    out = repo / "floorplan"
-    out.mkdir()
+    out = repo / ".lucille" / "floorplan"
+    out.mkdir(parents=True)
     arch = _arch(
         edges=[{"from": "nowhere", "to": "orders", "kind": "call", "label": ""}],
         flows=[

@@ -73,7 +73,7 @@ def _reach(root: Path, *extra: str) -> subprocess.CompletedProcess[str]:
 @pytest.fixture(scope="module")
 def scanned(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     root = _checkout(tmp_path_factory.mktemp("results"))
-    db = root / "lucille-connections.db"
+    db = root / ".lucille" / "lucille-connections.db"
     summary = runner.scan_repository(root, db, jobs=1, store_results=True)
     assert summary.results["error"] is None
     assert summary.results["data_items"] and summary.results["field_flows"]
@@ -126,7 +126,7 @@ def test_an_incremental_scan_keeps_the_rows_of_unchanged_programs(
     tmp_path: Path,
 ) -> None:
     root = _checkout(tmp_path)
-    db = root / "lucille-connections.db"
+    db = root / ".lucille" / "lucille-connections.db"
     runner.scan_repository(root, db, jobs=1, store_results=True)
     changed = root / "src" / "PROGB.cbl"
     changed.write_text(changed.read_text().replace("WS-COPY", "WS-OTHER"))
@@ -213,7 +213,7 @@ def test_no_results_leaves_the_tables_empty(
     from lucille.scan.cli import main
 
     root = _checkout(tmp_path)
-    db = root / "lucille-connections.db"
+    db = root / ".lucille" / "lucille-connections.db"
     assert main([str(root), "--db", str(db), "--no-progress", "--no-results"]) == 0
     assert "results:" not in capsys.readouterr().out
     assert _rows(db, "SELECT count(*) FROM field_flows") == [(0,)]

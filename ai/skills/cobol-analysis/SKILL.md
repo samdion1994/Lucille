@@ -74,7 +74,7 @@ program-scoped: `--program NAME` picks one (default: the outermost).
 | What business rules does it implement? | `lu cobol analyze business-rules FILE [--format text]` |
 | Where does this field's value come from / go? | `lu cobol analyze lineage FILE --field NAME` |
 | This field is being widened: which lines refer to it, which records change length, which programs to recompile? | `lu cobol analyze change-scope FIELD [--root DIR]` (one call answers all three) |
-| What breaks if I change this field, across programs and JCL? | `lu cobol analyze reach --all-paths FIELD PATH... [--jcl JOB.jcl]` (run `lu scan .` once first: it stores every program's field flows in `lucille-connections.db`, and this then reads them instead of parsing every program) |
+| What breaks if I change this field, across programs and JCL? | `lu cobol analyze reach --all-paths FIELD PATH... [--jcl JOB.jcl]` (run `lu scan .` once first: it stores every program's field flows in `.lucille/lucille-connections.db`, and this then reads them instead of parsing every program) |
 | If this input field changes, which output fields and datasets change, step after step of the job? | `lu cobol analyze reach FIELD PATH... --program PGM [--jcl DIR]` |
 | ...across every job that reads this dataset? | `lu cobol analyze reach FIELD PATH... --dataset DSN --jcl DIR` |
 | How bad is this program / this estate? | `lu cobol analyze FILE`, `lu cobol analyze --tree --glob 'src/**/*.cbl'` |

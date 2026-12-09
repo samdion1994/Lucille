@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
 from lucille.jcl.api import effective_disposition
 
 #: The scan schemas this reader understands (``PRAGMA user_version``): 3
@@ -408,13 +410,29 @@ def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
 
 def map_scan_db(out: Path) -> Path:
     """The scan database the map in *out* was built from: its own
-    ``.cache/scan.db``, else the checkout's ``lucille-connections.db``
-    (``lu floorplan build`` reads that one, up to date, when ``lu scan``
-    wrote it, instead of keeping a second database)."""
+    ``.cache/scan.db``, else the checkout's database beside the map folder,
+    ``.lucille/lucille-connections.db`` (``lu floorplan build`` reads that
+    one, up to date, when ``lu scan`` wrote it, instead of keeping a second
+    database)."""
     own = out / ".cache" / "scan.db"
     if own.is_file():
         return own
-    checkout = out.resolve().parent / "lucille-connections.db"
+    # the map folder's parent as written, links not followed: a linked
+    # .lucille must not pick a database outside the checkout
+    written = Path(os.path.abspath(out)).parent
+    if written.name == workdir.DIR and written.is_symlink():
+        return own
+    # then the map's real place: a link to the map folder (maps/current ->
+    # .lucille/floorplan) still finds the checkout it belongs to
+    beside = out.resolve().parent
+    root = beside.parent if beside.name == workdir.DIR else beside
+    if workdir.path(root).is_symlink():
+        return own
+    # the checkout's database in either layout: a map moved into .lucille/
+    # before its root database was, or a map still at the root whose
+    # database a scan already moved; default_db moves nothing here and
+    # refuses an old database whose journal a failed move left in .lucille/
+    checkout = workdir.default_db(root, migrate=False)
     if checkout.is_file() and not checkout.is_symlink():
         return checkout
     return own

@@ -74,7 +74,7 @@ def shop(repo: Path) -> Path:
         "DEFINE TRANSACTION(CUS1) GROUP(SHOP) PROGRAM(CUSTUPD)\n"
     )
     assert main(["build", str(repo), "--no-progress"]) == 0
-    return repo / "floorplan"
+    return repo / ".lucille" / "floorplan"
 
 
 @pytest.fixture

@@ -139,7 +139,7 @@ def test_full_benchmark_is_read_only_and_covers_all_stages(tmp_path: Path) -> No
 
     # Strictly read-only on <repo>.
     assert _snapshot_tree(repo) == before
-    assert not (repo / "floorplan").exists()
+    assert not (repo / ".lucille" / "floorplan").exists()
 
     assert report.schema_version == SCHEMA_VERSION
     assert report.redacted is False

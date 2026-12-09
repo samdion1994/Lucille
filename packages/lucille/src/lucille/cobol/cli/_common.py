@@ -907,9 +907,9 @@ def _fail(message: str) -> NoReturn:
     sys.exit(USAGE)
 
 
-#: The scan database's file name (``lu scan`` writes it in the folder it is
-#: run from). It holds the ``file_results`` rows the cache below reads.
-SCAN_DATABASE = "lucille-connections.db"
+#: The scan database (``lu scan`` writes it in the ``.lucille/`` of the folder
+#: it is run from). It holds the ``file_results`` rows the cache below reads.
+SCAN_DATABASE = ".lucille/lucille-connections.db"
 
 
 def _add_cache_args(p: argparse.ArgumentParser) -> None:
@@ -960,8 +960,10 @@ def _cache_dir(args: argparse.Namespace) -> str | None:
     chosen = getattr(args, "cache_dir", None)
     if chosen:
         return str(chosen)
-    if os.path.isfile(SCAN_DATABASE) and _keeps_results(SCAN_DATABASE):
-        return os.path.abspath(SCAN_DATABASE)
-    from lucille.core import state
+    from lucille.core import state, workdir
+
+    database = str(workdir.default_db("."))
+    if os.path.isfile(database) and _keeps_results(database):
+        return os.path.abspath(database)
 
     return str(state.area_dir("facts"))

@@ -543,7 +543,7 @@ def test_command_scans_the_repo_when_there_is_no_database(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     assert docs_main(["--repo", str(repo)]) == 0
-    assert (tmp_path / "lucille-docs" / "index.md").is_file()
+    assert (tmp_path / ".lucille" / "docs" / "index.md").is_file()
     assert "scanning" in capsys.readouterr().err
 
 

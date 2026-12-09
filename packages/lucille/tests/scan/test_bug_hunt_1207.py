@@ -42,7 +42,7 @@ def test_copybook_fields_are_stored_without_config_and_after_init(
     (tmp_path / "cpy" / "CPYB.cpy").write_text(
         "           05  B-ID    PIC 9(4).\n           05  B-NAME  PIC X(10).\n"
     )
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     sql = "SELECT qualified_name, length FROM data_items ORDER BY 1"
     runner.scan_repository(tmp_path, db, jobs=1, store_results=True)
     assert ("WS-B", 14) in _rows(db, sql)
@@ -91,7 +91,7 @@ def test_unused_code_leaves_out_using_params_thru_exits_and_replaced_fields(
         "           05  :TAG:-AMT  PIC 9(4).\n"
         "           05  :TAG:-NOPE PIC 9(4).\n"
     )
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     runner.scan_repository(tmp_path, db, jobs=1)
     unused = set(_rows(db, "SELECT kind, name FROM unused_code"))
     assert ("field", "LK-IOPCB") not in unused
@@ -127,7 +127,7 @@ def test_free_format_copy_is_an_include(tmp_path: Path) -> None:
     (tmp_path / "cpy").mkdir()
     (tmp_path / "cbl" / "F4.cbl").write_text(text)
     (tmp_path / "cpy" / "CPYQ.cpy").write_text("       01  Q-REC PIC X(4).\n")
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     runner.scan_repository(tmp_path, db, jobs=1)
     assert ("CPYQ",) in _rows(
         db, "SELECT target_name FROM connections WHERE type = 'includes'"
@@ -144,7 +144,7 @@ def test_pli_include_members_are_scanned(tmp_path: Path) -> None:
     )
     (tmp_path / "INCA.inc").write_text(" DCL X CHAR(4);\n")
     (tmp_path / "INCB.pli").write_text(" DCL Y FIXED;\n")
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     summary = runner.scan_repository(tmp_path, db, jobs=1, store_results=True)
     kinds = dict(_rows(db, "SELECT path, kind FROM files"))
     assert kinds == {
@@ -173,7 +173,7 @@ def test_a_nested_program_is_not_callable_from_another_file(tmp_path: Path) -> N
         "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. OTHER.\n"
         "       PROCEDURE DIVISION.\n           CALL 'INNER1'\n           GOBACK.\n"
     )
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     runner.scan_repository(tmp_path, db, jobs=1)
     calls = dict(
         _rows(
@@ -212,7 +212,7 @@ def test_iefbr14_delete_and_gdg_define_are_no_writes(tmp_path: Path) -> None:
     (tmp_path / "jcl").mkdir()
     (tmp_path / "jcl" / "TRANEXTR.jcl").write_text(TRANEXTR)
     (tmp_path / "jcl" / "DALYREJS.jcl").write_text(DEFGDG)
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     runner.scan_repository(tmp_path, db, jobs=1, store_results=True)
     modes = set(_rows(db, "SELECT job, step, program, mode FROM dataset_touches"))
     assert ("TRANEXTR", "STEP30", "IEFBR14", "delete") in modes

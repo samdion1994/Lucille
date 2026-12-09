@@ -686,6 +686,7 @@ def test_a_database_without_the_tables_is_left_alone(
     from lucille.scan.api import DEFAULT_DB
     from lucille.workspace.agent import scope_store
 
+    (shop / DEFAULT_DB).parent.mkdir(exist_ok=True)
     sqlite3.connect(shop / DEFAULT_DB).close()
     tools = _stored(shop, tmp_path / "facts")
     assert scope_store.open_for(tools.workspace, "key") is None

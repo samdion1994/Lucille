@@ -163,7 +163,7 @@ def languages_block(
         "The whole checkout, every language together:\n\n"
         "```\n"
         "  What do the jobs, programs, datasets and tables connect to?\n"
-        "      lu scan .                     (writes lucille-connections.db)\n"
+        "      lu scan .                     (writes .lucille/lucille-connections.db)\n"
         "      lu entry-points --repo .\n"
         "      lu call-tree NAME --repo .    (a job, TRANSID or program)\n"
         "```\n\n",

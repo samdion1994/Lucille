@@ -1,15 +1,17 @@
 # Scan SQLite database
 
-`lu scan` parses a checkout (COBOL, copybooks, JCL, PL/I, HLASM, REXX, and CICS/DB2/IMS definitions) and writes a structured SQLite database (default: `./lucille-connections.db`, or `--db FILE`).
+`lu scan` parses a checkout (COBOL, copybooks, JCL, PL/I, HLASM, REXX, and CICS/DB2/IMS definitions) and writes a structured SQLite database (default: `./.lucille/lucille-connections.db`, or `--db FILE`).
 
 [Back to the Top-level commands index](README.md) · [`lu scan` command](commands.md#lu-scan) · [All commands](../README.md)
 
 Commands like `lu floorplan`, `lu entry-points`, `lu call-tree`, `lu metrics`, and `lu docs` read this database, and you can also query it directly with `sqlite3` or any SQLite client without needing Lucille installed.
 
 ```bash
-lu scan . --db lucille-connections.db
-sqlite3 lucille-connections.db ".tables"
+lu scan .
+sqlite3 .lucille/lucille-connections.db ".tables"
 ```
+
+Open the file `lu scan` names on its `database:` line. That is `.lucille/lucille-connections.db` unless `--db` names another, or an older version's `./lucille-connections.db` could not be moved into `.lucille/` (the scan then says so and writes that one).
 
 - **Incremental updates:** `lu scan . --incremental` reuses extracted data for unchanged files and only reparses modified or new files.
 - **Atomic writes:** The database is built in a temporary file beside the target and renamed over it only when complete.

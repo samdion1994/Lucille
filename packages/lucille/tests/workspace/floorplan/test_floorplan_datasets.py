@@ -222,7 +222,7 @@ def test_generate_refuses(bank: Path, change: dict, message: str) -> None:
 
 def test_the_server_generates_only_for_layouts_on_the_map(bank: Path) -> None:
     assert main(["build", str(bank), "--no-progress"]) == 0
-    state = serve.MapServer(bank, bank / "floorplan", None)
+    state = serve.MapServer(bank, bank / ".lucille" / "floorplan", None)
     ok = state.mockdata(
         {
             "program": "cbl/CUSTUPD.cbl",
@@ -268,7 +268,7 @@ def test_build_without_programs_to_read(
 
 def test_mockdata_over_http(bank: Path) -> None:
     assert main(["build", str(bank), "--no-progress"]) == 0
-    state = serve.MapServer(bank, bank / "floorplan", None)
+    state = serve.MapServer(bank, bank / ".lucille" / "floorplan", None)
     http = serve.start(state, 0)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:

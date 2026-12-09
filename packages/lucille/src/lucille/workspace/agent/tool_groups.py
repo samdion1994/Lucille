@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from lucille.core import workdir
+
 if TYPE_CHECKING:
     from .workspace import Workspace
 
@@ -48,7 +50,8 @@ def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
     *spec* is ``all``, ``auto`` (the default: ``core``, ``edit``, ``scan`` and
     ``cli``, plus
     ``jcl`` when the root holds JCL and ``map`` when it holds a built
-    ``floorplan/graph.json``), or a comma-separated list of group and tool names.
+    ``.lucille/floorplan/graph.json``), or a comma-separated list of group
+    and tool names.
     Every tool definition is sent to the model on every turn, so a tool the
     workspace cannot use is tokens spent for nothing.
     """
@@ -64,7 +67,8 @@ def select_tools(spec: str | None, workspace: Workspace) -> set[str]:
         )
         if workspace.has_jcl():
             enabled |= set(TOOL_GROUPS["jcl"])
-        if (workspace.root / "floorplan" / "graph.json").is_file():
+        map_dir = workdir.floorplan_dir(workspace.root, migrate=False)
+        if (map_dir / "graph.json").is_file():
             enabled |= set(TOOL_GROUPS["map"])
         return enabled
     enabled = set()

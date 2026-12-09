@@ -9,13 +9,21 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from lucille.core import workdir
 from lucille.scan.entry_points import KINDS as ENTRY_KINDS
 from lucille.scan.model import RESOLUTIONS, ScanSummary
 from lucille.scan.nearest import TIE
 from lucille.scan.progress import ProgressLine
 from lucille.scan.runner import scan_repository
 
-DEFAULT_DB = "lucille-connections.db"
+#: The default database, relative to the current directory: its ``.lucille/``.
+DEFAULT_DB = workdir.DEFAULT_DB
+
+
+def default_db() -> Path:
+    """The default database (``./.lucille/lucille-connections.db``), an older
+    version's ``./lucille-connections.db`` moved there first."""
+    return workdir.default_db(".")
 
 
 def _parser(prog: str) -> argparse.ArgumentParser:
@@ -37,7 +45,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--db",
-        default=DEFAULT_DB,
+        default=None,
         metavar="FILE",
         help=f"the database to write (default: ./{DEFAULT_DB}); replaced if it exists",
     )
@@ -196,6 +204,8 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     if not repo.is_dir():
         print(f"{prog}: error: {repo} is not a directory", file=sys.stderr)
         return 2
+    if args.db is None:
+        args.db = str(default_db())
     line = None if args.no_progress else ProgressLine(prog=prog)
     try:
         summary = scan_repository(

@@ -81,7 +81,9 @@ def built(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
         (root / folder).mkdir(parents=True, exist_ok=True)
         (root / folder / name).write_text(text)
     assert main(["build", str(root), "--no-progress"]) == 0
-    graph = json.loads((root / "floorplan" / "graph.json").read_text("utf-8"))
+    graph = json.loads(
+        (root / ".lucille" / "floorplan" / "graph.json").read_text("utf-8")
+    )
     return root, graph
 
 
@@ -125,7 +127,7 @@ def test_an_export_keeps_the_datasets_without_their_source_lines(
     monkeypatch.setattr(
         serve, "render_page", lambda g, *_a, **_k: seen.append(g) or "page"
     )
-    state = serve.MapServer(root, root / "floorplan", None, cache=False)
+    state = serve.MapServer(root, root / ".lucille" / "floorplan", None, cache=False)
     seen.clear()
     state.export({"include": ["flows"]})
     [exported] = seen
