@@ -155,8 +155,6 @@ src/lucille/cobol/models/data_items.py::PictureClause._parse_pattern 27
 src/lucille/cobol/models/data_items.py::PictureClause._validate_pattern 13
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements 17
 src/lucille/cobol/models/program.py::CobolProgram.get_all_statements.<locals>.traverse 13
-src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._determine_sql_type 19
-src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._extract_tables 14
 src/lucille/cobol/models/sql_statements.py::ExecSQLStatement._parse_sql_statement 16
 src/lucille/cobol/models/sql_statements.py::_extract_tables_tokenized 19
 src/lucille/cobol/parser.py::CobolParser.parse_program 20
@@ -263,14 +261,13 @@ src/lucille/mock/dsl/generator/bundle.py::_bundle_directive_for 27
 src/lucille/mock/dsl/generator/bundle.py::_bundle_mock_directives 24
 src/lucille/mock/dsl/generator/bundle.py::_dli_rows_directive 17
 src/lucille/mock/dsl/generator/directives.py::_directive_for 16
-src/lucille/mock/dsl/generator/ims.py::_dli_end_lines_by_function 13
 src/lucille/mock/dsl/generator/normalize.py::_with_site_lines 15
 src/lucille/mock/dsl/generator/scaffold.py::_scaffold_with_bundle 29
 src/lucille/mock/dsl/module_suite.py::link_real_programs 21
 src/lucille/mock/dsl/real_file_suite.py::make_real_file_suite 22
 src/lucille/mock/dsl/real_file_suite.py::plan_real_files 23
 src/lucille/mock/dsl/stub_expectations.py::scan_stub_expectations 22
-src/lucille/mock/engine/checks.py::expand_real_files 33
+src/lucille/mock/engine/checks.py::expand_real_files 31
 src/lucille/mock/engine/csv_rows.py::cobol_value 17
 src/lucille/mock/engine/csv_rows.py::read_csv_rows 15
 src/lucille/mock/engine/mainframe_export.py::wrap_long_display_lines 14

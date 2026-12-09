@@ -42,7 +42,7 @@ datasets it names, as a ``DISP=(...,DELETE)`` DD does.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -1111,48 +1111,68 @@ def _add_submitted_jobs(
 def _cyclic_jobs(jobs: list[str], producers: dict[str, set[str]]) -> set[str]:
     """The jobs in a dependency cycle: strongly connected components of two
     or more jobs, or a job feeding itself (Tarjan's algorithm, iterative)."""
-    index: dict[str, int] = {}
-    low: dict[str, int] = {}
-    stack: list[str] = []
-    on_stack: set[str] = set()
-    cyclic: set[str] = set()
     consumers: dict[str, list[str]] = {job: [] for job in jobs}
     for job, feeding in producers.items():
         for producer in feeding:
             consumers[producer].append(job)
+    walk = _Tarjan(consumers)
     for root in jobs:
-        if root in index:
-            continue
-        work = [(root, iter(consumers[root]))]
-        index[root] = low[root] = len(index)
-        stack.append(root)
-        on_stack.add(root)
+        if root not in walk.index:
+            walk.run(root)
+    return {
+        job
+        for component in walk.components
+        for job in component
+        if len(component) > 1 or component[0] in producers[component[0]]
+    }
+
+
+class _Tarjan:
+    """Tarjan's strongly connected components over *consumers*, iterative."""
+
+    def __init__(self, consumers: dict[str, list[str]]) -> None:
+        self.consumers = consumers
+        self.index: dict[str, int] = {}
+        self.low: dict[str, int] = {}
+        self.stack: list[str] = []
+        self.on_stack: set[str] = set()
+        self.components: list[list[str]] = []
+
+    def _enter(self, job: str) -> tuple[str, Iterator[str]]:
+        self.index[job] = self.low[job] = len(self.index)
+        self.stack.append(job)
+        self.on_stack.add(job)
+        return job, iter(self.consumers[job])
+
+    def run(self, root: str) -> None:
+        work = [self._enter(root)]
         while work:
             job, children = work[-1]
             child = next(children, None)
             if child is not None:
-                if child not in index:
-                    index[child] = low[child] = len(index)
-                    stack.append(child)
-                    on_stack.add(child)
-                    work.append((child, iter(consumers[child])))
-                elif child in on_stack:
-                    low[job] = min(low[job], index[child])
+                if child not in self.index:
+                    work.append(self._enter(child))
+                elif child in self.on_stack:
+                    self.low[job] = min(self.low[job], self.index[child])
                 continue
             work.pop()
             if work:
-                low[work[-1][0]] = min(low[work[-1][0]], low[job])
-            if low[job] == index[job]:
-                component = []
-                while True:
-                    member = stack.pop()
-                    on_stack.discard(member)
-                    component.append(member)
-                    if member == job:
-                        break
-                if len(component) > 1 or job in producers[job]:
-                    cyclic.update(component)
-    return cyclic
+                parent = work[-1][0]
+                self.low[parent] = min(self.low[parent], self.low[job])
+            if self.low[job] == self.index[job]:
+                self._pop(job)
+
+    def _pop(self, job: str) -> None:
+        component = []
+        while True:
+            member = self.stack.pop()
+            self.on_stack.discard(member)
+            component.append(member)
+            if member == job:
+                break
+        # the job that closed the component first: a single job's own loop
+        component.reverse()
+        self.components.append(component)
 
 
 def _run_order(

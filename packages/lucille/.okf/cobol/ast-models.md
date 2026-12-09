@@ -891,3 +891,5 @@ Fields that are easy to miss, grouped by node.
 The root `CobolProgram.to_dict()` starts with `schema_version` (`models/schema.py` `AST_SCHEMA_VERSION`, "1"); a contained unit's dict does not carry it. `AST_JSON_SCHEMA` there (in `lucille.cobol.api`) pins the top level, the root's `node_type` and the `location` shape (optional: absent without `include_source_locations`); `tests/test_ast_schemas.py` validates the samples against it.
 
 2026-12-09 (bug hunt 1209): `StopStatement` keeps a literal operand (`STOP 'RUN'` displays the text and goes on) apart from `STOP RUN`, so the next paragraph is not dead.
+
+Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `ExecSQLStatement` types statements from `_SQL_PREFIX_TYPES` and takes each type's table patterns from `_TABLE_PATTERNS`.

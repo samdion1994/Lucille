@@ -941,16 +941,7 @@ class FieldWideningAnalyzer:
             new_losses = [x for x in lost if x not in carried_old.losses(last)]
             pre_existing = not new_losses
             derived = hit.derived
-            if pre_existing and any(h.confidence == "overlap" for h in hit.path):
-                # Reached through bytes a group MOVE / READ INTO / WRITE FROM
-                # lays over other fields, and the old value overran it too:
-                # the record's layout (the ``layout`` finding), not a value
-                # the change now cuts.
-                continue
-            if pre_existing and derived:
-                # A computed value the old PICTURE already overflowed is the
-                # arithmetic's business (a rate, a running total), not the
-                # change's.
+            if pre_existing and _not_the_changes(hit):
                 continue
             line, statement = self._at(hit.path)
             if pre_existing:
@@ -1393,3 +1384,12 @@ class FieldWideningAnalyzer:
                     )
                 )
         return found
+
+
+def _not_the_changes(hit: Any) -> bool:
+    """Whether a pre-existing truncation at *hit* is left out: a computed
+    value the old PICTURE already overflowed is the arithmetic's business (a
+    rate, a running total), and a field reached through bytes a group MOVE /
+    READ INTO / WRITE FROM lays over other fields is the record's layout
+    (the ``layout`` finding), not a value the change now cuts."""
+    return bool(hit.derived) or any(h.confidence == "overlap" for h in hit.path)

@@ -599,3 +599,5 @@ Second 2026-12-09 bug hunt (tests/cobol/unit/test_bug_hunt_1209b_widening.py): a
 reached through an `overlap` hop (bytes a group MOVE / READ INTO / WRITE FROM lays over other
 fields) is left out; the `layout` finding already says the record moves. CardDemo
 `ACCT-CURR-BAL --to 9(11)V99` went from 328 to 124 lines.
+
+Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): the pre-existing-truncation skips moved into `_not_the_changes`.

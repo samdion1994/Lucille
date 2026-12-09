@@ -152,3 +152,5 @@ CodeRabbit on PR 140 (2026-12-09): Multi-job decks: `lu jcl lint` on a folder li
 CodeRabbit on PR 140, second review (2026-12-09): Folder lint groups deck jobs by `JobStream.deck_jobs` (not by a '#' in the key, so `PAY#1.jcl` is one job); `validate --format sarif` on a deck merges each job's rule table and remaps `ruleIndex`, with deck lines and the deck's URI.
 
 CodeRabbit on PR 140, third review (2026-12-09): Folder lint of a deck lints the preamble PROC bodies only with the first job (offset 0); later jobs skip them (`JobStream.deck_preambles`), so a preamble finding is reported once, at its deck line.
+
+Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `_print_lineage` prints the run order through `_print_run_order`.

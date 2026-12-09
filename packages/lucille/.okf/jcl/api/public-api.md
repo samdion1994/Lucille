@@ -160,3 +160,5 @@ CodeRabbit on PR 140 (2026-12-09): Lineage: steps that can never run (`always_by
 CodeRabbit on PR 140, second review (2026-12-09): `JobStream.deck_jobs` maps each stream key of a multi-job deck to its job id; lineage parses decks with `parse_deck` (PROC options and include loader passed) and turns a job's entry error into `stream.errors`.
 
 CodeRabbit on PR 140, third review (2026-12-09): Lineage keys deck jobs by the upper-case JOB name, as `deck_parts` does (the job keeps its name as coded), and records `JobStream.deck_preambles` (key -> preamble PROC names given to that job).
+
+Second 2026-12-09 bug hunt, complexity ratchet (refactor only, no behaviour change): `_cyclic_jobs` runs Tarjan's walk through the `_Tarjan` helper class.

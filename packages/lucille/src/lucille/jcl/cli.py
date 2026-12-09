@@ -870,6 +870,17 @@ LINEAGE_NOTE = (
 )
 
 
+def _print_run_order(report: LineageReport) -> None:
+    print("Run order: " + (" -> ".join(report.run_order) or "(none)"))
+    if report.cycles:
+        print("Not orderable (dependency cycle): " + ", ".join(report.cycles))
+    if report.blocked:
+        print(
+            "Waiting behind that cycle (ordered as if it ran): "
+            + ", ".join(report.blocked)
+        )
+
+
 def _print_lineage(stream: JobStream, report: LineageReport) -> None:
     print(f"Jobs: {len(stream.jobs)}  (directory {stream.root})")
     for job_id, job in stream.jobs.items():
@@ -882,14 +893,7 @@ def _print_lineage(stream: JobStream, report: LineageReport) -> None:
         for job_id, message in entries.items():
             print(f"{label}: {job_id}: {message}")
     print()
-    print("Run order: " + (" -> ".join(report.run_order) or "(none)"))
-    if report.cycles:
-        print("Not orderable (dependency cycle): " + ", ".join(report.cycles))
-    if report.blocked:
-        print(
-            "Waiting behind that cycle (ordered as if it ran): "
-            + ", ".join(report.blocked)
-        )
+    _print_run_order(report)
     print()
     print("Dependencies:")
     for dep in report.dependencies:
