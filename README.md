@@ -193,10 +193,7 @@ Contributions, bug reports and parser edge cases are welcome!
 
 ## License
 
-Lucille is dual-licensed:
-
-- **Open source:** Licensed under the **GNU Affero General Public License v3.0 or later** ([LICENSE](LICENSE)). Running `lu` locally or in CI to analyze, lint, document or test your own COBOL, JCL, PL/I or Assembler codebase does **not** relicense your source code or its outputs.
-- **Commercial licensing:** If your organization cannot adopt AGPL-3.0 or wants to embed Lucille in a proprietary or hosted service without AGPL obligations, a commercial license is available. Contact [`@samdion1994`](https://github.com/samdion1994) or open a GitHub issue/discussion to inquire.
+Licensed under the **GNU Affero General Public License v3.0 or later** ([LICENSE](LICENSE)). Running `lu` locally or in CI to analyze, lint, document or test your own COBOL, JCL, PL/I or Assembler codebase does **not** relicense your source code or its outputs.
 
 Third-party test corpora and optional toolchain notices are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
