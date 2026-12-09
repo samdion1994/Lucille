@@ -153,10 +153,10 @@ its facts the scan confirms, and the same question on the same map gets its
 saved answer (`--no-cache` asks again).
 
 To answer a question about the codebase from the map yourself:
-`lu floorplan query floorplan overview`, `... find "<words>"`,
+`lu floorplan query .lucille/floorplan overview`, `... find "<words>"`,
 `... show <id>` and `... path <from> <to>` print JSON with ids (`n:<part>`,
 `f:<path>`, `r:<n>`, or a bare path, part id or `TRAN <id>`).
-`lu floorplan query floorplan facts <NAME>...` prints what the scan
+`lu floorplan query .lucille/floorplan facts <NAME>...` prints what the scan
 database says about a program, job, transaction, file, dataset or table: who
 writes, reads, uses, calls, copies or runs it, and what it does, each with
 member and line. Base lists of programs or jobs on it rather than on a grep.

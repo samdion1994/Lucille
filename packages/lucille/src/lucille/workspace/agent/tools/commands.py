@@ -35,6 +35,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
+
 from ..envelope import Response, ToolError, clamp_limit
 from .maintenance import COMMAND_TIMEOUT, MaintenanceTools
 
@@ -402,6 +404,11 @@ class CommandTools(MaintenanceTools):
         if path in NOT_SERVED:
             raise ToolError(f"lu {path} is not offered here: it {NOT_SERVED[path]}")
         root = self.workspace.root
+        if not _resolves_under(workdir.path(root), root):
+            # the commands write their database, map and pages there unasked
+            raise ToolError(
+                f"{workdir.DIR} leads outside the workspace root; remove the link"
+            )
         for arg in args:
             if arg.startswith("--"):
                 values = [arg.partition("=")[2]]

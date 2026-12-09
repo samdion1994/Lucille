@@ -443,12 +443,12 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
     from lucille.workspace.floorplan import agents, serve
 
     repo = Path(args.repo)
+    # serve moves nothing: a server started before the map moved keeps its
+    # record, and a running one its saved state, where they were (the next
+    # build moves the map)
+    out = Path(args.out) if args.out else workdir.floorplan_dir(repo, migrate=False)
     if args.stop:
-        # a server started before the map moved keeps its record where it was
-        return serve.stop(
-            Path(args.out) if args.out else workdir.floorplan_dir(repo, migrate=False)
-        )
-    out = Path(args.out) if args.out else workdir.floorplan_dir(repo)
+        return serve.stop(out)
     if not (out / "graph.json").is_file():
         raise ScanDataError(
             f"no map in {out}: build it first with lu floorplan build {repo}"

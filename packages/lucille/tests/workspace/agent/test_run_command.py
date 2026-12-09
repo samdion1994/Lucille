@@ -331,6 +331,16 @@ class TestScanDatabaseTools:
             tools.entry_points()
         assert list(outside.iterdir()) == []
 
+    def test_any_command_is_refused_while_dot_lucille_leads_out(
+        self, tools: CobolTools, tmp_path: Path
+    ) -> None:
+        outside = tmp_path.parent / f"{tmp_path.name}-away"
+        outside.mkdir()
+        (tmp_path / ".lucille").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(ToolError, match="leads outside the workspace root"):
+            tools.run_write_command(["scan", "."])
+        assert list(outside.iterdir()) == []
+
     def test_a_failure_is_a_tool_error(self, tools: CobolTools) -> None:
         with pytest.raises(ToolError, match="lu metrics failed"):
             tools.metrics(by="no-such-ranking")

@@ -53,6 +53,25 @@ def test_an_old_database_link_is_not_moved(tmp_path: Path) -> None:
     assert (tmp_path / "lucille-connections.db").is_symlink()
 
 
+def test_a_read_only_tool_moves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUCILLE_READ_ONLY", "1")
+    (tmp_path / "lucille-connections.db").write_bytes(b"db")
+    assert workdir.default_db(tmp_path) == tmp_path / "lucille-connections.db"
+    assert not (tmp_path / ".lucille").exists()
+
+
+def test_ensure_dir_never_writes_through_a_dangling_gitignore_link(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".lucille").mkdir()
+    target = tmp_path / "outside-ignore"
+    (tmp_path / ".lucille" / ".gitignore").symlink_to(target)
+    workdir.ensure_dir(tmp_path)
+    assert not target.exists()
+
+
 def test_nothing_moves_into_a_linked_dot_lucille(tmp_path: Path) -> None:
     root, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
     root.mkdir()

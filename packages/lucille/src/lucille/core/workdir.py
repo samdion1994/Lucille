@@ -84,7 +84,8 @@ def ensure_dir(root: str | Path) -> Path:
     folder = path(root)
     folder.mkdir(parents=True, exist_ok=True)
     ignore = folder / ".gitignore"
-    if not ignore.exists():
+    # a dangling link "does not exist" too: never write through one
+    if not ignore.exists() and not ignore.is_symlink():
         try:
             ignore.write_text(_GITIGNORE, encoding="utf-8")
         except OSError as exc:
@@ -97,9 +98,11 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
 
     When it does not exist and an older version's ``<root>/lucille-connections.db``
     does (a regular file, not a link), that one is moved here first, with a
-    note on stderr (*migrate* False: only looked at). If it cannot be moved,
-    the old path is returned, so its results are still read.
+    note on stderr (*migrate* False, or ``LUCILLE_READ_ONLY=1`` set by a
+    read-only tool: only looked at). If it cannot be moved, the old path is
+    returned, so its results are still read.
     """
+    migrate = migrate and not _read_only()
     new = path(root, SCAN_DB_NAME)
     if new.exists() or new.is_symlink():
         return new
@@ -128,6 +131,12 @@ def default_db(root: str | Path, *, migrate: bool = True) -> Path:
         return old if old.is_file() else new
     print(f"lucille: moved {old} to {new}", file=sys.stderr)
     return new
+
+
+def _read_only() -> bool:
+    """Whether a read-only tool started this process (the MCP server's
+    ``run_command`` sets ``LUCILLE_READ_ONLY=1``): it moves nothing."""
+    return os.environ.get("LUCILLE_READ_ONLY") == "1"
 
 
 def _safe_target(root: str | Path) -> bool:
@@ -159,9 +168,10 @@ def floorplan_dir(root: str | Path, *, migrate: bool = True) -> Path:
     When it does not exist and an older version's ``<root>/floorplan`` does
     (one ``lu floorplan build`` wrote: its ``.gitignore`` opens with
     :data:`FLOORPLAN_MARK`), that folder is moved here first, with a note on
-    stderr (*migrate* False: only looked at). If it cannot be moved, the old
-    folder is returned.
+    stderr (*migrate* False, or ``LUCILLE_READ_ONLY=1``: only looked at). If
+    it cannot be moved, the old folder is returned.
     """
+    migrate = migrate and not _read_only()
     new = path(root, FLOORPLAN)
     old = Path(root, FLOORPLAN)
     if new.exists() or not _is_old_map(old):
