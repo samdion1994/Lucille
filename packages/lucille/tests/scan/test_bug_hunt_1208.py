@@ -38,7 +38,7 @@ def test_copybooks_in_the_checkout_root_still_store_fields(tmp_path: Path) -> No
     # database write changed, so no program's fields were stored.
     (tmp_path / "T1.cbl").write_text(T1)
     (tmp_path / "CPYA.cpy").write_text(CPYA)
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     runner.scan_repository(tmp_path, db, jobs=1, store_results=True)
     sql = "SELECT qualified_name, length FROM data_items ORDER BY 1"
     assert ("WS-A.A-NAME", 10) in _rows(db, sql)
@@ -83,7 +83,7 @@ def test_duplicate_copybook_names_take_the_nearest(tmp_path: Path) -> None:
     (tmp_path / "sub" / "cpy2" / "RECX.cpy").write_text(
         "           05  WS-TWO  PIC X(9).\n           05  WS-THREE PIC 9(3).\n"
     )
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     runner.scan_repository(tmp_path, db, jobs=1, store_results=True)
     rows = _rows(db, "SELECT program, qualified_name, length FROM data_items")
     assert ("PB", "WS-REC", 12) in rows
@@ -164,7 +164,7 @@ def test_copybook_saved_as_cbl_is_a_copybook(tmp_path: Path) -> None:
     (tmp_path / "copylib").mkdir()
     (tmp_path / "cbl" / "PP.cbl").write_text(_program("PP", "CUSTREC"))
     (tmp_path / "copylib" / "CUSTREC.cbl").write_text("           05  C-ID PIC 9(4).\n")
-    db = tmp_path / "lucille-connections.db"
+    db = tmp_path / ".lucille" / "lucille-connections.db"
     report = runner.scan_repository(tmp_path, db, jobs=1, store_results=True)
     kinds = dict(_rows(db, "SELECT path, kind FROM files"))
     assert kinds["copylib/CUSTREC.cbl"] == "copybook"

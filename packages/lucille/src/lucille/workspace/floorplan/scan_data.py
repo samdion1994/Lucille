@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
 from lucille.jcl.api import effective_disposition
 
 #: The scan schemas this reader understands (``PRAGMA user_version``): 3
@@ -408,13 +409,14 @@ def _entry_points(con: sqlite3.Connection) -> list[EntryPoint]:
 
 def map_scan_db(out: Path) -> Path:
     """The scan database the map in *out* was built from: its own
-    ``.cache/scan.db``, else the checkout's ``lucille-connections.db``
-    (``lu floorplan build`` reads that one, up to date, when ``lu scan``
-    wrote it, instead of keeping a second database)."""
+    ``.cache/scan.db``, else the checkout's database beside the map folder,
+    ``.lucille/lucille-connections.db`` (``lu floorplan build`` reads that
+    one, up to date, when ``lu scan`` wrote it, instead of keeping a second
+    database)."""
     own = out / ".cache" / "scan.db"
     if own.is_file():
         return own
-    checkout = out.resolve().parent / "lucille-connections.db"
+    checkout = out.resolve().parent / workdir.SCAN_DB_NAME
     if checkout.is_file() and not checkout.is_symlink():
         return checkout
     return own

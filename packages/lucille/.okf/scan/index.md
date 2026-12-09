@@ -16,7 +16,7 @@ confidences follow its extractors, so the backend can read the rows as they
 are.
 
 ```text
-lu scan <repo> [--db FILE]               # default ./lucille-connections.db, rebuilt
+lu scan <repo> [--db FILE]               # default ./.lucille/lucille-connections.db, rebuilt
 lu scan <repo> [--db FILE] --incremental # re-extract only what changed
 lu scan <repo> --jobs N                  # N extraction processes (default: CPUs, max 16)
 lu scan <repo> --suffix-only             # skip extensionless members
@@ -324,7 +324,7 @@ lu entry-points [--db FILE] [--repo DIR] [--kind K]... [--format text|json]
 lu call-tree NAME... | --all [--kind K]... [--db FILE] [--repo DIR] [--depth N] [--summary] [--format text|json]
 ```
 
-With no `--db`, both read `./lucille-connections.db`: when it does not
+With no `--db`, both read `./.lucille/lucille-connections.db`: when it does not
 exist they scan `--repo` (default `.`) into it first (`map_cli._scan_first`,
 a full `scan_repository`), saying so on stderr; when it does, they bring it
 up to date first with an incremental scan of the repository it was last
@@ -341,7 +341,7 @@ rescanned.
 `lu scan` stores the entry points and their trees itself (`entry_points`,
 `flow_nodes`, `entry_point_members` above). The two commands print them,
 computed again from the files and connections of the database `lu scan`
-wrote (default `./lucille-connections.db`) with the same functions; they never
+wrote (default `./.lucille/lucille-connections.db`) with the same functions; they never
 scan. They port the LandParty backend's
 `src/utils/entry_point_detector.py` (which programs are entry points) and
 `src/services/load_modules/load_module_builder.py` (the transitive closure
@@ -402,7 +402,7 @@ program parse nothing afterwards:
   lineage report (`reach --all-paths`, `field-impact`, `widen-check`),
   `graph` its part of the codebase graph (`codebase-graph`,
   `copybook-impact`, `unused`). Those commands default their `--cache-dir`
-  to `./lucille-connections.db`, so their answers are the ones a parse
+  to `./.lucille/lucille-connections.db`, so their answers are the ones a parse
   gives.
 * `data_items(file_id, program, qualified_name, name, level, is_group,
   record, offset, length, usage, picture)`: every data item of every

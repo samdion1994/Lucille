@@ -62,7 +62,7 @@ end(0)
 @pytest.fixture
 def built(repo: Path) -> Path:
     assert main(["build", str(repo), "--no-progress"]) == 0
-    return repo / "floorplan"
+    return repo / ".lucille" / "floorplan"
 
 
 @pytest.fixture
@@ -146,10 +146,12 @@ def test_copilot_limits(copilot: serve.MapServer, built: Path) -> None:
     for path in agents.SECRET_PATHS:
         assert f"--deny-tool=read({home}/{path})" in args
     allowed = [a for a in args if a.startswith("--allow-tool=")]
-    assert allowed == ["--allow-tool=shell(floorplan/.cache/floorplan-query:*)"]
+    assert allowed == [
+        "--allow-tool=shell(.lucille/floorplan/.cache/floorplan-query:*)"
+    ]
     assert not any("allow-all" in a or "yolo" in a for a in args)
     prompt = next(a for a in args if a.startswith("--prompt="))
-    assert "floorplan/.cache/floorplan-query overview" in prompt
+    assert ".lucille/floorplan/.cache/floorplan-query overview" in prompt
     assert '"followups"' in prompt and prompt.endswith("Question: q")
     flow = copilot.ask_args({"question": "q", "mode": "flow", "session": "c0"})
     assert not any(a.startswith("--resume") for a in flow)

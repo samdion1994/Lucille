@@ -44,21 +44,27 @@ def _clean_candidates(target: Path, include_journal: bool) -> list[Path]:
         return sorted(set(found))
     found = []
     journal_suffix = "." + KINDS["journal"]
+    kinds = tuple("." + kind for kind in KINDS.values())
     for dirpath, dirnames, filenames in os.walk(target):
         current = Path(dirpath)
+        if current.name == ARTIFACT_DIR:
+            # Only lu mock's own files: the checkout root's .lucille/ also
+            # holds the scan database, the floorplan map, docs and test data
+            # (lucille.core.workdir), which are not clean's to remove.
+            dirnames[:] = []
+            found += [
+                current / name
+                for name in filenames
+                if name.endswith(kinds)
+                and (include_journal or not name.endswith(journal_suffix))
+            ]
+            continue
         dirnames[:] = sorted(
             d
             for d in dirnames
             if d not in _CLEAN_SKIPPED_DIRS
             and (not d.startswith(".") or d == ARTIFACT_DIR)
         )
-        if current.name == ARTIFACT_DIR:
-            found += [
-                current / name
-                for name in filenames
-                if include_journal or not name.endswith(journal_suffix)
-            ]
-            continue
         stems = {
             Path(name).stem
             for name in filenames

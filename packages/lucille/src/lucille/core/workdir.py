@@ -1,0 +1,175 @@
+"""The ``.lucille/`` folder: where lucille writes what it generates in a checkout.
+
+Everything a command derives from a checkout and keeps in it goes under
+``<root>/.lucille/``, so the checkout's own files stay the ones its people
+wrote::
+
+    .lucille/lucille-connections.db   lu scan (and what reads it: ask, metrics, ...)
+    .lucille/floorplan/               lu floorplan build
+    .lucille/docs/                    lu docs
+    .lucille/testdata/                lu testdata
+
+``lu mock`` keeps its reports in a ``.lucille/`` beside each ``.cut``, the
+same name. What other tools read where they look for it stays there:
+``lucille.toml``, ``AGENTS.md`` / ``CLAUDE.md`` and ``.claude/settings.json``
+(``lu init``), a suite's ``.cut`` and an app's ``app.toml``.
+
+Before this folder the scan database was ``<root>/lucille-connections.db``.
+:func:`default_db` moves such a database (and the files SQLite keeps beside
+it) into ``.lucille/`` the first time a command looks for it, so a checkout
+scanned by an older version keeps its stored results; a move that fails
+leaves the old file to be read where it is.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+__all__ = [
+    "DEFAULT_DB",
+    "DIR",
+    "FLOORPLAN",
+    "FLOORPLAN_MARK",
+    "SCAN_DB_NAME",
+    "default_db",
+    "ensure_dir",
+    "floorplan_dir",
+    "legacy_db",
+    "note_old_output",
+    "path",
+]
+
+#: The folder's name, at the checkout root (and beside each ``.cut``).
+DIR = ".lucille"
+#: The scan database's file name.
+SCAN_DB_NAME = "lucille-connections.db"
+#: The scan database, relative to the checkout root (for messages and
+#: argument defaults; ``/`` works on Windows too).
+DEFAULT_DB = f"{DIR}/{SCAN_DB_NAME}"
+
+#: ``lu floorplan build``'s map folder, under ``.lucille/``.
+FLOORPLAN = "floorplan"
+#: The first line of the ``.gitignore`` ``lu floorplan build`` writes in its
+#: map folder: how an older version's ``<root>/floorplan`` is told from a
+#: folder of the checkout's own with that name.
+FLOORPLAN_MARK = "# lu floorplan output"
+
+#: What SQLite may keep beside a database while or after it writes.
+_SIDECARS = ("-journal", "-wal", "-shm")
+
+#: The ``.gitignore`` :func:`ensure_dir` writes: the database and its
+#: temporaries are a derived index (megabytes, rebuilt by ``lu scan``);
+#: generated pages and test data are left for the team to commit or not.
+_GITIGNORE = (
+    "# written by lucille: the scan database is rebuilt by `lu scan`\n"
+    f"{SCAN_DB_NAME}\n{SCAN_DB_NAME}-*\n{SCAN_DB_NAME}.*.tmp\n"
+)
+
+
+def path(root: str | Path, *parts: str) -> Path:
+    """``<root>/.lucille/<parts...>`` (nothing created)."""
+    return Path(root, DIR, *parts)
+
+
+def legacy_db(root: str | Path) -> Path:
+    """Where the scan database was before ``.lucille/``: the root itself."""
+    return Path(root, SCAN_DB_NAME)
+
+
+def ensure_dir(root: str | Path) -> Path:
+    """Create ``<root>/.lucille/`` (and its ``.gitignore`` when the folder
+    has none) and return it."""
+    folder = path(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    ignore = folder / ".gitignore"
+    if not ignore.exists():
+        try:
+            ignore.write_text(_GITIGNORE, encoding="utf-8")
+        except OSError as exc:
+            print(f"lucille: could not write {ignore}: {exc}", file=sys.stderr)
+    return folder
+
+
+def default_db(root: str | Path, *, migrate: bool = True) -> Path:
+    """The checkout's scan database, ``<root>/.lucille/lucille-connections.db``.
+
+    When it does not exist and an older version's ``<root>/lucille-connections.db``
+    does (a regular file, not a link), that one is moved here first, with a
+    note on stderr (*migrate* False: only looked at). If it cannot be moved,
+    the old path is returned, so its results are still read.
+    """
+    new = path(root, SCAN_DB_NAME)
+    if new.exists() or new.is_symlink():
+        return new
+    old = legacy_db(root)
+    if old.is_symlink() or not old.is_file():
+        return new
+    if not migrate:
+        return old
+    try:
+        ensure_dir(root)
+        for suffix in _SIDECARS:
+            side = Path(f"{old}{suffix}")
+            if side.is_file() and not side.is_symlink():
+                os.replace(side, f"{new}{suffix}")
+        os.replace(old, new)
+    except OSError as exc:
+        print(
+            f"lucille: could not move {old} to {new} ({exc}); reading it where it is",
+            file=sys.stderr,
+        )
+        return old if old.is_file() else new
+    print(f"lucille: moved {old} to {new}", file=sys.stderr)
+    return new
+
+
+def floorplan_dir(root: str | Path, *, migrate: bool = True) -> Path:
+    """``<root>/.lucille/floorplan``, the map folder.
+
+    When it does not exist and an older version's ``<root>/floorplan`` does
+    (one ``lu floorplan build`` wrote: its ``.gitignore`` opens with
+    :data:`FLOORPLAN_MARK`), that folder is moved here first, with a note on
+    stderr (*migrate* False: only looked at). If it cannot be moved, the old
+    folder is returned.
+    """
+    new = path(root, FLOORPLAN)
+    old = Path(root, FLOORPLAN)
+    if new.exists() or not _is_old_map(old):
+        return new
+    if not migrate:
+        return old
+    try:
+        ensure_dir(root)
+        os.replace(old, new)
+    except OSError as exc:
+        print(
+            f"lucille: could not move {old} to {new} ({exc}); using it where it is",
+            file=sys.stderr,
+        )
+        return old
+    print(f"lucille: moved {old} to {new}", file=sys.stderr)
+    return new
+
+
+def _is_old_map(folder: Path) -> bool:
+    if folder.is_symlink() or not folder.is_dir():
+        return False
+    try:
+        head = (folder / ".gitignore").read_text("utf-8").splitlines()[:1]
+    except (OSError, UnicodeDecodeError):
+        return False
+    return head == [FLOORPLAN_MARK]
+
+
+def note_old_output(old: str | Path, new: str | Path, prog: str) -> None:
+    """Say on stderr that *old*, where an older version wrote this command's
+    output by default, is left as it is now that it goes to *new* (once: not
+    when *new* already exists)."""
+    if Path(old).is_dir() and not Path(new).exists():
+        print(
+            f"{prog}: note: the output now goes to {new}; {old}, written by an "
+            "older version, is left as it is (delete it when done with it)",
+            file=sys.stderr,
+        )

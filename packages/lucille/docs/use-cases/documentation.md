@@ -13,8 +13,8 @@ entry points: 60 (batch_job 38, cics_transaction 5, cics_program 17)
 metrics: 31 programs scored, 69 summaries (`lu metrics`)
 results: 11201 data items, 18679 field flows
 ...
-wrote 31 program pages and 38 job pages to lucille-docs (72 pages: 72 written, 0 unchanged, 0 removed)
-start at lucille-docs/index.md
+wrote 31 program pages and 38 job pages to .lucille/docs (72 pages: 72 written, 0 unchanged, 0 removed)
+start at .lucille/docs/index.md
 ...
 ```
 
@@ -57,5 +57,5 @@ $ lu floorplan build .
 parts: 14 (Accounts, Customers, Cards, Users, Reports, Sign-on and menus, Posts, Batch jobs, Programs, Copybooks, Datasets, CICS files, IBM and vendor programs, Not in the repository), 83 smaller
 files: 118, links: 539, transactions: 5, flows: 7
 ...
-map: floorplan/index.html
+map: .lucille/floorplan/index.html
 ```

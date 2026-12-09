@@ -47,7 +47,7 @@ print(json.dumps({"type": "result", "session_id": "s1", "result": "```json\\n"
 @pytest.fixture
 def built(repo: Path) -> Path:
     assert main(["build", str(repo), "--no-progress"]) == 0
-    return repo / "floorplan"
+    return repo / ".lucille" / "floorplan"
 
 
 def test_queries(built: Path) -> None:
@@ -292,7 +292,10 @@ def test_served_flows_dismissals_and_export(server: serve.MapServer) -> None:
 def test_served_asks(server: serve.MapServer) -> None:
     args = server.ask_args({"question": "q", "session": "s0"})
     assert "--resume=s0" in args and args[args.index("--model") + 1] == "m1"
-    assert any(a.startswith("Bash(") and "floorplan query floorplan" in a for a in args)
+    assert any(
+        a.startswith("Bash(") and "floorplan query .lucille/floorplan" in a
+        for a in args
+    )
     # credentials under the home folder stay unreadable whatever the repo says
     denied = args[
         args.index("--disallowedTools") + 1 : args.index("--strict-mcp-config")
@@ -414,7 +417,7 @@ def test_mcp_floorplan_map(repo: Path, built: Path) -> None:
 
 
 def test_mcp_floorplan_map_crud_takes_limit(tmp_path: Path) -> None:
-    (tmp_path / "floorplan").mkdir()
+    (tmp_path / ".lucille" / "floorplan").mkdir(parents=True)
     stores = [{"name": f"T{i}", "kind": "table", "ref": ""} for i in range(3)]
     graph = {
         "nodes": [],
@@ -425,7 +428,9 @@ def test_mcp_floorplan_map_crud_takes_limit(tmp_path: Path) -> None:
             "cells": [[0, i, "R", []] for i in range(3)],
         },
     }
-    (tmp_path / "floorplan" / "graph.json").write_text(json.dumps(graph), "utf-8")
+    (tmp_path / ".lucille" / "floorplan" / "graph.json").write_text(
+        json.dumps(graph), "utf-8"
+    )
     tools = CobolTools(Workspace(tmp_path, ProjectConfig()))
     found = tools.floorplan_map("crud", id="PGM", limit=2)
     assert [s["name"] for s in found["answer"]["stores"]] == ["T0", "T1"]

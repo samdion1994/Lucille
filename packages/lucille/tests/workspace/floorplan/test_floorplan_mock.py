@@ -40,12 +40,12 @@ def built(repo: Path) -> Path:
 
 @pytest.fixture
 def graph(built: Path) -> dict[str, Any]:
-    return load_graph(built / "floorplan" / "graph.json")
+    return load_graph(built / ".lucille" / "floorplan" / "graph.json")
 
 
 @pytest.fixture
 def server(built: Path) -> Iterator[serve.MapServer]:
-    state = serve.MapServer(built, built / "floorplan", None)
+    state = serve.MapServer(built, built / ".lucille" / "floorplan", None)
     http = serve.start(state, 0)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:

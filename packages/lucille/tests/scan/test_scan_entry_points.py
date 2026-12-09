@@ -1235,7 +1235,8 @@ def test_the_default_database_follows_an_edit(
     # A database named with --db is read as it is.
     path.write_text(text)
     code, named, _ = _run(
-        ["entry-points", "--db", "lucille-connections.db", "--format", "json"], capsys
+        ["entry-points", "--db", ".lucille/lucille-connections.db", "--format", "json"],
+        capsys,
     )
     assert job["name"] not in {e["name"] for e in json.loads(named)}
     code, default, _ = _run(["entry-points", "--format", "json"], capsys)
@@ -1252,7 +1253,9 @@ def test_a_database_whose_repository_is_gone_is_read_with_a_warning(
     root = _repo(tmp_path)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    runner.scan_repository(root, elsewhere / "lucille-connections.db", jobs=1)
+    runner.scan_repository(
+        root, elsewhere / ".lucille" / "lucille-connections.db", jobs=1
+    )
     shutil.rmtree(root)
     monkeypatch.chdir(elsewhere)
     code, out, err = _run(["entry-points"], capsys)
@@ -1304,7 +1307,8 @@ def test_an_unreadable_default_database_is_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "lucille-connections.db").write_text("not a database")
+    (tmp_path / ".lucille").mkdir(exist_ok=True)
+    (tmp_path / ".lucille" / "lucille-connections.db").write_text("not a database")
     code, _, err = _run(["entry-points"], capsys)
     assert code == 2
     assert "cannot read" in err

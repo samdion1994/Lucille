@@ -61,6 +61,7 @@ recording/replay, live subprocess IPC + timeout, splicer broker codegen + hybrid
 route-minimized `lu mock carve` `.cut` round-trip + `FROM CSV` spilling + `CHARACTERIZATION`
 labels, compiled-binary cache LRU/eviction/`compile_source`/`clean --cache`, and
 `affected --watch`),
+`test_cli_clean.py` (journals kept unless `--all`, dry runs, every suite of a program, and the checkout root's own `.lucille/` files left alone),
 `test_sqlca.py`, `test_sandbox.py`, `test_source_map.py`, `test_stub_writer.py`,
 `test_naming.py`, `test_reset.py`, `test_report.py`, `test_driver.py`,
 `test_docker_toolchain.py`, `test_cli_docker.py`, `test_smoke.py`,

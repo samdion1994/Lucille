@@ -453,10 +453,12 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     there."""
     # Imported here: lucille.scan takes most of a second to load, and the
     # prompt hook runs ask on every prompt.
-    from lucille.scan.api import DEFAULT_DB
+    from lucille.core import workdir
 
+    read_only = os.environ.get("LUCILLE_READ_ONLY") == "1"
     top = Path(root).resolve()
-    db = Path(root) / DEFAULT_DB
+    db = workdir.default_db(root, migrate=not read_only)
+    name = db.relative_to(root).as_posix()
     if not words or db.is_symlink() or not db.is_file():
         return []
     if not db.resolve().is_relative_to(top):
@@ -465,10 +467,10 @@ def _scan_db_plan(words: set[str], root: str) -> list[list[str]]:
     if found is None:
         return []
     transactions, programs, scanned = found
-    pin = [] if scanned is None or scanned.is_relative_to(top) else ["--db", DEFAULT_DB]
-    if os.environ.get("LUCILLE_READ_ONLY") == "1":
+    pin = [] if scanned is None or scanned.is_relative_to(top) else ["--db", name]
+    if read_only:
         # started by a read-only tool: read the database as it is
-        pin = ["--db", DEFAULT_DB]
+        pin = ["--db", name]
     return [[LU, "call-tree", name, *pin] for name in sorted(words & transactions)] + [
         [LU, "metrics", name, *pin] for name in sorted(words & programs - transactions)
     ]

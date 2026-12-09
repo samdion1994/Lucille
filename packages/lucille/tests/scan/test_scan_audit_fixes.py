@@ -55,7 +55,7 @@ def test_fill_passes_custom_db_to_change_scope_and_populates_scope_tables(
 
     summary = runner.scan_repository(root, custom_db, jobs=1, store_results=True)
     assert summary.results["error"] is None
-    assert not (root / "lucille-connections.db").exists()
+    assert not (root / ".lucille" / "lucille-connections.db").exists()
 
     con = sqlite3.connect(custom_db)
     try:
@@ -127,7 +127,7 @@ def test_carry_and_write_tables_do_not_repopulate_stale_rows_after_edit(
     tmp_path: Path,
 ) -> None:
     root = _make_checkout(tmp_path)
-    db = root / "lucille-connections.db"
+    db = root / ".lucille" / "lucille-connections.db"
     runner.scan_repository(root, db, jobs=1, store_results=True)
 
     changed = root / "src" / "PROGB.cbl"
@@ -347,7 +347,7 @@ def test_copybook_files_rejects_toctou_escaping_symlink_after_construction(
 
 def test_up_to_date_invalidates_on_cut_artifacts_and_config(tmp_path: Path) -> None:
     root = _make_checkout(tmp_path)
-    db = root / "lucille-connections.db"
+    db = root / ".lucille" / "lucille-connections.db"
     runner.scan_repository(root, db, jobs=1, store_results=False)
     assert map_cli._up_to_date(db, root) is True
 
@@ -392,7 +392,7 @@ def test_up_to_date_invalidates_on_deleted_artifacts_and_config_without_suites(
     tmp_path: Path,
 ) -> None:
     root = _make_checkout(tmp_path)
-    db = root / "lucille-connections.db"
+    db = root / ".lucille" / "lucille-connections.db"
 
     # With no .cut suites present, deleting a recorded .run.json or .lucille/
     # directory must still invalidate _up_to_date().

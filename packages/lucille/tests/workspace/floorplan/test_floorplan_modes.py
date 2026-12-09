@@ -542,7 +542,9 @@ def test_the_served_map_passes_the_mode_to_the_agent(
     fake = tmp_path / "claude.py"
     fake.write_text("import sys\nprint('2.0.0 (Claude Code)')\n")
     command = agents.find_cli("claude", str(fake))
-    state = serve.MapServer(repo, repo / "floorplan", command, None, "claude")
+    state = serve.MapServer(
+        repo, repo / ".lucille" / "floorplan", command, None, "claude"
+    )
     ask = state._ask({"question": "who writes it?", "audience": "developer"})
     assert READERS["developer"] in ask.instructions
     flow = state._ask({"question": "x", "mode": "flow", "audience": "developer"})

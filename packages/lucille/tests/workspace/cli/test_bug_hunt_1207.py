@@ -86,7 +86,8 @@ def test_the_routing_block_without_folders_points_at_the_top(tmp_path: Path) -> 
 
 
 def _scan_db(root: Path, scanned: str | None = None) -> None:
-    con = sqlite3.connect(root / "lucille-connections.db")
+    (root / ".lucille").mkdir(exist_ok=True)
+    con = sqlite3.connect(root / ".lucille" / "lucille-connections.db")
     if scanned is not None:
         con.execute("CREATE TABLE scans (id INTEGER PRIMARY KEY, repo_root TEXT)")
         con.execute("INSERT INTO scans (repo_root) VALUES (?)", (scanned,))
@@ -136,7 +137,7 @@ def test_a_database_scanned_elsewhere_is_named_so_it_is_not_refreshed(
     elsewhere = tmp_path_factory.mktemp("private")
     _scan_db(split, scanned=str(elsewhere))
     assert agent.plan("What does transaction CT00 run?", _checkout(split)) == [
-        [agent.LU, "call-tree", "CT00", "--db", "lucille-connections.db"]
+        [agent.LU, "call-tree", "CT00", "--db", ".lucille/lucille-connections.db"]
     ]
 
 
@@ -153,8 +154,9 @@ def test_a_database_link_out_of_the_checkout_is_not_read(
     outside = tmp_path_factory.mktemp("outside")
     _scan_db(outside)
     try:
-        (split / "lucille-connections.db").symlink_to(
-            outside / "lucille-connections.db"
+        (split / ".lucille").mkdir(exist_ok=True)
+        (split / ".lucille" / "lucille-connections.db").symlink_to(
+            outside / ".lucille" / "lucille-connections.db"
         )
     except OSError:
         pytest.skip("no symbolic links here")

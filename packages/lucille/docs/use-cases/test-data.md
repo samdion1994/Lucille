@@ -8,7 +8,7 @@ You type this one yourself, in the checkout, after `lu init`. `lu init` also put
 
 ```console
 $ lu testdata
-wrote 11 files to lucille-testdata
+wrote 11 files to .lucille/testdata
   AWS.M2.CARDDEMO.ACCTDATA.PS: 100 records of 300 bytes, key bytes 1 to 11, from ACCOUNT-RECORD in CBACT01C
   AWS.M2.CARDDEMO.CARDDATA.PS: 100 records of 150 bytes, key bytes 1 to 16, from CARD-RECORD in CBACT02C
   AWS.M2.CARDDEMO.CARDXREF.PS: 100 records of 50 bytes, key bytes 1 to 16, from CARD-XREF-RECORD in CBACT03C
@@ -24,7 +24,7 @@ fields that take their values from another file: 13
 not generated: AWS.M2.CARDDEMO.DATEPARM: FD-DATEPARM-REC in CBTRN03C is mostly one field (FD-DATEPARM-REC, 80 of 80 bytes) of the file's own record
 ...
 code page: IBM-037
-where each file goes and how to upload it: lucille-testdata/README.md
+where each file goes and how to upload it: .lucille/testdata/README.md
 ```
 
 One file per dataset a COBOL program reads through a job's DD, built from the record the program reads it into. Each file is what z/OS holds: EBCDIC code page 037, fixed-length records with no separators, packed and binary fields in their own form. Three things make the files usable together and not only one by one:
@@ -51,10 +51,10 @@ put AWS.M2.CARDDEMO.ACCTDATA.PS 'AWS.M2.CARDDEMO.ACCTDATA.PS'
 ...
 ```
 
-`lucille-testdata/readable/` holds the same records as CSV. To read a file back from its bytes, give `lu cobol generate decode` the copybook:
+`.lucille/testdata/readable/` holds the same records as CSV. To read a file back from its bytes, give `lu cobol generate decode` the copybook:
 
 ```console
-$ lu cobol generate decode lucille-testdata/AWS.M2.CARDDEMO.CARDXREF.PS --copybook copy/CVACT03Y.cpy --charset ebcdic --max-records 3
+$ lu cobol generate decode .lucille/testdata/AWS.M2.CARDDEMO.CARDXREF.PS --copybook copy/CVACT03Y.cpy --charset ebcdic --max-records 3
 XREF-CARD-NUM,XREF-CUST-ID,XREF-ACCT-ID,FILLER
 AFICVWWMFZCLW4GZ,42857,103116,
 AGT7Y94GKFHMZ4HR,785782,751131,

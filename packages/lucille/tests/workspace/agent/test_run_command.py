@@ -261,7 +261,7 @@ class TestScanDatabaseTools:
         self, tools: CobolTools, tmp_path: Path
     ) -> None:
         answer = tools.entry_points()["answer"]
-        assert (tmp_path / "lucille-connections.db").is_file()
+        assert (tmp_path / ".lucille" / "lucille-connections.db").is_file()
         assert "RUNHELLO" in json.dumps(answer["entry_points"])
         assert answer["count"] == len(answer["entry_points"])
         assert sum(answer["by_kind"].values()) == answer["count"]
@@ -314,7 +314,8 @@ class TestScanDatabaseTools:
     ) -> None:
         outside = tmp_path.parent / f"{tmp_path.name}-elsewhere.db"
         outside.write_bytes(b"")
-        (tmp_path / "lucille-connections.db").symlink_to(outside)
+        (tmp_path / ".lucille").mkdir(exist_ok=True)
+        (tmp_path / ".lucille" / "lucille-connections.db").symlink_to(outside)
         with pytest.raises(ToolError, match="leads outside the workspace root"):
             tools.entry_points()
         assert outside.read_bytes() == b""
@@ -428,7 +429,8 @@ class TestScanCaveats:
 
         _tools(root).entry_points()
         elsewhere = tmp_path_factory.mktemp("elsewhere")
-        con = sqlite3.connect(root / "lucille-connections.db")
+        (root / ".lucille").mkdir(exist_ok=True)
+        con = sqlite3.connect(root / ".lucille" / "lucille-connections.db")
         con.execute("UPDATE scans SET repo_root = ?", (str(elsewhere),))
         con.commit()
         con.close()

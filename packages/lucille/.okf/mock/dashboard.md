@@ -45,7 +45,8 @@ panel is a new render function plus a new key in the payload.
 
 ```
 GET  /api/reports           -> web/reports.py reports_payload(root)
-GET  /reports/<path>        -> one *.report.html under root, .lucille/ included (CSP sandbox)
+GET  /reports/<path>        -> one *.report.html under root, .lucille/ included (CSP sandbox;
+                               find_reports reads a .lucille/ itself, not its folders)
 GET  /api/plugin            -> web/plugin.py verify()
 POST /api/plugin/install    -> web/plugin.py install(force)
 ```

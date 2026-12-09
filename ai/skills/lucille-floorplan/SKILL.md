@@ -13,7 +13,7 @@ the commands and flags it names against the real `lu` CLI.
 
 # Mapping a checkout with lu floorplan
 
-`lu floorplan` turns a checkout into `floorplan/index.html`, a zoomable
+`lu floorplan` turns a checkout into `.lucille/floorplan/index.html`, a zoomable
 map you open in a browser. lucille does the parsing: it scans every program,
 copybook, job, PROC and definition member, and draws the calls, COPY
 includes, job steps, DB2 tables, IMS segments and datasets between them.
@@ -109,7 +109,7 @@ git, so nothing is committed):
 
 6. **Build again and show it.** `lu floorplan build .` reports
    `descriptions: files X/Y, transactions X/Y`; get both to 100%. Then
-   give the person the path to `floorplan/index.html` with the shape of
+   give the person the path to `.lucille/floorplan/index.html` with the shape of
    the system in 3 to 5 lines.
 
 ## Updating the map

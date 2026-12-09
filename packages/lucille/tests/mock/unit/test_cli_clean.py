@@ -146,3 +146,20 @@ def test_a_manifest_in_the_old_locale_encoding_is_unreadable_not_a_crash(tmp_pat
     manifest_path(staged).write_bytes("C:\\Users\\José\\src\\A.cpy\n".encode("cp1252"))
     (tmp_path / "mine").mkdir()
     assert staged_directories_for([tmp_path / "mine"]) == [staged]
+
+
+def test_clean_leaves_the_checkouts_own_lucille_files(tmp_path):
+    # The checkout root's .lucille/ also holds what lu scan, floorplan, docs
+    # and testdata write (lucille.core.workdir): clean removes only its own.
+    folder = _suite(tmp_path)
+    (folder / "lucille-connections.db").write_bytes(b"db")
+    (folder / ".gitignore").write_text("x\n", encoding="utf-8")
+    (folder / "floorplan").mkdir()
+    (folder / "floorplan" / "X.report.html").write_text("", encoding="utf-8")
+    assert main(["clean", str(tmp_path), "--all"]) == 0
+    assert sorted(p.name for p in folder.iterdir()) == [
+        ".gitignore",
+        "floorplan",
+        "lucille-connections.db",
+    ]
+    assert (folder / "floorplan" / "X.report.html").exists()

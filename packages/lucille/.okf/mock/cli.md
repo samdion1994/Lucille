@@ -39,7 +39,9 @@ lu mock skills    -> skills_cmd (install: no Docker, no parsing -- a copytree)
                        project.ai_mode (mode: reads/writes the config file's ai_mode key)
 lu mock report    -> report.test_report.build_report (parse + lucille.cobol analyzers + engine.checks; --execute/--mutate re-invoke run/mutate as subprocesses) -> report.html_report
 lu mock journal   -> report.journal.append_entry only  (no Docker, no parsing)
-lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results)
+lu mock clean     -> report.artifacts (removes .lucille/ reports and saved results: in a .lucille/ only
+                     files ending in a report.artifacts.KINDS suffix, and not its folders, so the
+                     checkout root's scan database, floorplan, docs and test data stay)
 lu mcp       -> lucille.mcp.mock (MCP SDK, stdio) -> each tool a child `lu mock <cmd>` run in --root; plus lucille.mcp.cobol's tools in-process
 lu mock runner    -> runner.jobs.serve (claims LegacyLens oracle and integration-test jobs, runs `run --record-baseline/--baseline` or `--record-expectations` + `--json-report` per suite as child processes)
 ```

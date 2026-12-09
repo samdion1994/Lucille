@@ -224,12 +224,28 @@ def test_command_writes_the_map(repo: Path, capsys: pytest.CaptureFixture[str]) 
     assert lucille_main(["floorplan", "build", str(repo), "--no-progress"]) == 0
     out = capsys.readouterr().out
     assert "transactions: 1, flows: 3" in out
-    assert (repo / "floorplan" / "index.html").is_file()
-    assert (repo / "floorplan" / ".gitignore").read_text().endswith("*\n")
-    graph = json.loads((repo / "floorplan" / "graph.json").read_text())
+    assert (repo / ".lucille" / "floorplan" / "index.html").is_file()
+    assert (repo / ".lucille" / "floorplan" / ".gitignore").read_text().endswith("*\n")
+    graph = json.loads((repo / ".lucille" / "floorplan" / "graph.json").read_text())
     assert graph["schema"] == "floorplan/graph@1"
     # a second build scans incrementally and keeps the .gitignore
     assert main(["build", str(repo), "--no-progress"]) == 0
+
+
+def test_build_moves_an_old_map_folder_into_dot_lucille(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert (
+        main(["build", str(repo), "--no-progress", "--out", str(repo / "floorplan")])
+        == 0
+    )
+    (repo / "floorplan" / "saved.json").write_text("{}", "utf-8")
+    capsys.readouterr()
+    assert main(["build", str(repo), "--no-progress"]) == 0
+    assert "moved" in capsys.readouterr().err
+    assert not (repo / "floorplan").exists()
+    assert (repo / ".lucille" / "floorplan" / "saved.json").is_file()
+    assert (repo / ".lucille" / "floorplan" / "graph.json").is_file()
 
 
 def test_command_with_progress_and_db(

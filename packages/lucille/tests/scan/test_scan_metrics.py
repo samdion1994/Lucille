@@ -522,7 +522,7 @@ def test_the_default_database_is_scanned_first(
     captured = capsys.readouterr()
     assert "scanning . into it first" in captured.err
     assert "JOB1: batch job, 2 steps." in captured.out
-    assert (repo / "lucille-connections.db").is_file()
+    assert (repo / ".lucille" / "lucille-connections.db").is_file()
 
 
 def test_a_database_from_before_the_metrics(

@@ -696,10 +696,27 @@ def test_cli_scans_into_the_default_database(
     monkeypatch.chdir(tmp_path)
     assert main([str(repo)]) == 0
     out = capsys.readouterr().out
-    assert (tmp_path / "lucille-connections.db").is_file()
+    assert (tmp_path / ".lucille" / "lucille-connections.db").is_file()
     assert "scanned 9 files" in out
     assert "connections:" in out and "by type:" in out
     assert "database:" in out
+
+
+def test_cli_moves_an_old_root_database_into_dot_lucille(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A checkout an older version scanned keeps its database: the next
+    scan moves ``./lucille-connections.db`` into ``.lucille/`` and reuses it."""
+    monkeypatch.chdir(repo)
+    assert main(["--db", "lucille-connections.db"]) == 0
+    capsys.readouterr()
+    assert main(["--incremental"]) == 0
+    out, err = capsys.readouterr()
+    assert "moved" in err
+    assert not (repo / "lucille-connections.db").exists()
+    assert (repo / ".lucille" / "lucille-connections.db").is_file()
+    assert "incremental (9 reused" in out
+    assert "lucille-connections.db" in (repo / ".lucille" / ".gitignore").read_text()
 
 
 def test_cli_reports_failed_files(
@@ -730,7 +747,7 @@ def test_cli_scans_the_current_folder_by_default(
     """``lu scan`` with no folder scans the current one (bug hunt 2026-12-07)."""
     monkeypatch.chdir(repo)
     assert main([]) == 0
-    assert (repo / "lucille-connections.db").is_file()
+    assert (repo / ".lucille" / "lucille-connections.db").is_file()
 
 
 def test_cli_database_error(

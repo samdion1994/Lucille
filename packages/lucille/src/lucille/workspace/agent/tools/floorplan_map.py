@@ -1,22 +1,25 @@
 """``floorplan_map``: look things up in the map ``lu floorplan build``
-wrote (``<root>/floorplan/graph.json``), as the map's own Ask bar does."""
+wrote (``<root>/.lucille/floorplan/graph.json``), as the map's own Ask bar does."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
 from lucille.workspace.floorplan.query import GraphQuery, QueryError, load_graph
 
 from ..envelope import Response, ToolError, clamp_limit
 from .common import BaseTools
 
 #: The map folder under the root, as ``lu floorplan build`` writes it.
-MAP_DIR = "floorplan"
+MAP_DIR = f"{workdir.DIR}/{workdir.FLOORPLAN}"
 
 
 def map_path(root: Path) -> Path:
-    return root / MAP_DIR / "graph.json"
+    """The map's graph.json (an older version's ``<root>/floorplan`` is
+    read where it is: a lookup moves nothing)."""
+    return workdir.floorplan_dir(root, migrate=False) / "graph.json"
 
 
 class MapTools(BaseTools):

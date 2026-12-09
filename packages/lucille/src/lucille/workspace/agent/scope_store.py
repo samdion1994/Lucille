@@ -1,6 +1,6 @@
 """``change_scope``'s facts, kept in the scan database.
 
-``lu scan`` writes ``lucille-connections.db`` in the checkout. When it has
+``lu scan`` writes ``.lucille/lucille-connections.db`` in the checkout. When it has
 the tables below (``lucille.scan.results``), what ``change_scope`` needs of
 each program file is kept there as rows, not in the per-user facts store:
 
@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.scan.api import DEFAULT_DB
+from lucille.core import workdir
 
 from . import facts_json
 from .envelope import Caveat
@@ -655,7 +655,7 @@ def _has_facts_db(
         has_facts = (facts_dir / f"facts-{root_hash}.sqlite").is_file()
     except OSError:
         facts_dir = None
-    has_scan = (resolved_root / DEFAULT_DB).is_file()
+    has_scan = workdir.default_db(resolved_root, migrate=False).is_file()
     return (has_facts or has_scan), facts_dir
 
 
@@ -768,7 +768,11 @@ def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
     """The scope tables of *workspace*'s scan database, or None when it has
     no scan database or one from before the tables as they are now."""
     custom = getattr(workspace, "scan_db", None)
-    path = Path(custom) if custom is not None else Path(workspace.root) / DEFAULT_DB
+    path = (
+        Path(custom)
+        if custom is not None
+        else workdir.default_db(workspace.root, migrate=False)
+    )
     if not path.is_file():
         return None
     try:

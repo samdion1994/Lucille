@@ -2,7 +2,7 @@
 transactions a scan database records, and everything each one reaches.
 
 Both read the database ``lu scan`` writes (``--db``, default
-``./lucille-connections.db``). When there is none, they scan ``--repo``
+``./.lucille/lucille-connections.db``). When there is none, they scan ``--repo``
 (default: the current directory) into it first, as ``lu scan`` would. The
 default database, when it exists, is first brought up to date by an
 incremental scan of the repository it was scanned from, so an answer never
@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from lucille.scan.call_tree import MAX_DEPTH, CallTree, Node, build_tree
+from lucille.scan.cli import DEFAULT_DB, default_db
 from lucille.scan.entry_points import (
     BATCH_JOB,
     KINDS,
@@ -30,7 +31,6 @@ from lucille.scan.entry_points import (
     load_graph,
 )
 
-DEFAULT_DB = "lucille-connections.db"
 #: The schema version that added the program traits (``files.traits_json``).
 TRAITS_VERSION = 3
 #: The kind of a call tree asked for by the name of a program that is no
@@ -237,7 +237,7 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
     *db* named, the default one: scanned from *repo* first when there is
     none, else brought up to date with the files that changed since."""
     named = db is not None
-    db = db or DEFAULT_DB
+    db = db or str(default_db())
     path = Path(db)
     if not path.is_file():
         problem = _scan_first(db, repo)

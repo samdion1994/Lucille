@@ -86,7 +86,7 @@ def shop(tmp_path: Path) -> Path:
 def built(shop: Path) -> dict[str, Any]:
     assert main(["build", str(shop), "--no-progress"]) == 0
     graph: dict[str, Any] = json.loads(
-        (shop / "floorplan" / "graph.json").read_text("utf-8")
+        (shop / ".lucille" / "floorplan" / "graph.json").read_text("utf-8")
     )
     return graph
 
@@ -97,7 +97,7 @@ def test_the_call_tree_names_xctl_and_leaves_out_the_load_library(
     # 4 and 14: an XCTL target is a transfer, STEPLIB is not a dataset.
     from lucille.cli import main as lucille_main
 
-    db = shop / "lucille-connections.db"
+    db = shop / ".lucille" / "lucille-connections.db"
     scan_repository(shop, db, jobs=1)
     capsys.readouterr()
     assert lucille_main(["call-tree", "WRTJOB", "--db", str(db), "--summary"]) == 0
@@ -150,12 +150,12 @@ def test_build_reads_the_checkouts_scan_database(
 ) -> None:
     # 12: build scanned again into .cache/scan.db although lu scan had
     # written lucille-connections.db.
-    db = shop / "lucille-connections.db"
+    db = shop / ".lucille" / "lucille-connections.db"
     scan_repository(shop, db, jobs=1, store_results=True)
     assert main(["build", str(shop), "--no-progress"]) == 0
-    assert not (shop / "floorplan" / ".cache" / "scan.db").exists()
+    assert not (shop / ".lucille" / "floorplan" / ".cache" / "scan.db").exists()
     capsys.readouterr()
-    assert main(["query", str(shop / "floorplan"), "facts", "PGMA"]) == 0
+    assert main(["query", str(shop / ".lucille" / "floorplan"), "facts", "PGMA"]) == 0
     assert "PGMA" in capsys.readouterr().out
 
 
@@ -185,7 +185,7 @@ def test_the_mcp_map_tool_answers_facts(shop: Path, built: dict[str, Any]) -> No
 def test_a_map_outside_the_checkout_root_keeps_its_own_database(
     shop: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    scan_repository(shop, shop / "lucille-connections.db", jobs=1)
+    scan_repository(shop, shop / ".lucille" / "lucille-connections.db", jobs=1)
     out = shop / "docs" / "map"
     assert main(["build", str(shop), "--out", str(out), "--no-progress"]) == 0
     assert (out / ".cache" / "scan.db").is_file()
@@ -224,7 +224,9 @@ def test_a_utility_load_coded_delete_still_writes(tmp_path: Path) -> None:
     (root / "jcl").mkdir(parents=True)
     (root / "jcl" / "SORTJOB.jcl").write_text(SORTJOB)
     assert main(["build", str(root), "--no-progress"]) == 0
-    graph = json.loads((root / "floorplan" / "graph.json").read_text("utf-8"))
+    graph = json.loads(
+        (root / ".lucille" / "floorplan" / "graph.json").read_text("utf-8")
+    )
     by_name = {d["name"]: d for d in graph["datasets"]}
     assert by_name["P.TMPOUT"]["writers"] == ["jcl/SORTJOB.jcl"]
 
@@ -241,7 +243,7 @@ def test_mcp_facts_refuses_a_scan_database_outside_the_root(
         Workspace,
     )
 
-    cache = shop / "floorplan" / ".cache"
+    cache = shop / ".lucille" / "floorplan" / ".cache"
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     (cache / "scan.db").rename(elsewhere / "scan.db")
@@ -261,8 +263,12 @@ def test_a_file_id_takes_the_members_program_id(tmp_path: Path) -> None:
         WRT.replace("PROGRAM-ID. WRT.", "PROGRAM-ID. PGMX.")
     )
     assert main(["build", str(root), "--no-progress"]) == 0
-    graph = json.loads((root / "floorplan" / "graph.json").read_text("utf-8"))
-    (facts,) = query_facts(graph, root / "floorplan", None, ["f:cbl/MEMBER.cbl"])
+    graph = json.loads(
+        (root / ".lucille" / "floorplan" / "graph.json").read_text("utf-8")
+    )
+    (facts,) = query_facts(
+        graph, root / ".lucille" / "floorplan", None, ["f:cbl/MEMBER.cbl"]
+    )
     assert facts.get("found") is not False
     assert "PGMX" in json.dumps(facts)
 
@@ -274,10 +280,10 @@ def test_a_running_server_follows_the_maps_database_when_it_moves(
     # moved to the checkout's database left it checking against nothing.
     from lucille.workspace.floorplan import serve
 
-    out = shop / "floorplan"
+    out = shop / ".lucille" / "floorplan"
     state = serve.MapServer(shop, out, None, cache=False)
     assert state.db == out / ".cache" / "scan.db"
-    (out / ".cache" / "scan.db").rename(shop / "lucille-connections.db")
+    (out / ".cache" / "scan.db").rename(shop / ".lucille" / "lucille-connections.db")
     scan = state.open_scan()
     assert scan is not None
     scan.close()
@@ -291,8 +297,8 @@ def test_agents_follow_the_maps_database_unless_db_names_one(
     # agents with that path; a rebuild that removed it broke their facts.
     from lucille.workspace.floorplan import serve
 
-    out = shop / "floorplan"
-    (out / ".cache" / "scan.db").rename(shop / "lucille-connections.db")
+    out = shop / ".lucille" / "floorplan"
+    (out / ".cache" / "scan.db").rename(shop / ".lucille" / "lucille-connections.db")
     state = serve.MapServer(shop, out, None, cache=False)
     assert state.db.name == "lucille-connections.db"
     assert state._db_given is None
@@ -319,12 +325,12 @@ def test_build_leaves_a_checkout_database_of_another_root_alone(
     other = tmp_path / "other"
     (other / "cbl").mkdir(parents=True)
     (other / "cbl" / "PGMA.cbl").write_text(PGMA)
-    db = shop / "lucille-connections.db"
+    db = shop / ".lucille" / "lucille-connections.db"
     scan_repository(other, db)
     before = _last_root(db)
     assert main(["build", str(shop), "--no-progress"]) == 0
     assert _last_root(db) == before
-    assert (shop / "floorplan" / ".cache" / "scan.db").is_file()
+    assert (shop / ".lucille" / "floorplan" / ".cache" / "scan.db").is_file()
 
 
 def test_a_running_server_takes_a_cache_that_appears_beside_the_checkouts(
@@ -334,12 +340,12 @@ def test_a_running_server_takes_a_cache_that_appears_beside_the_checkouts(
     # queries followed map_scan_db to a newly restored map-local cache.
     from lucille.workspace.floorplan import serve
 
-    out = shop / "floorplan"
+    out = shop / ".lucille" / "floorplan"
     cache = out / ".cache" / "scan.db"
-    cache.rename(shop / "lucille-connections.db")
+    cache.rename(shop / ".lucille" / "lucille-connections.db")
     state = serve.MapServer(shop, out, None, cache=False)
     assert state.db.name == "lucille-connections.db"
-    cache.write_bytes((shop / "lucille-connections.db").read_bytes())
+    cache.write_bytes((shop / ".lucille" / "lucille-connections.db").read_bytes())
     scan = state.open_scan()
     assert scan is not None
     scan.close()

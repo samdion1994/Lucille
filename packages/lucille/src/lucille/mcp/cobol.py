@@ -181,7 +181,7 @@ entry_points lists the batch jobs and online transactions; call_tree maps
 everything a job, transaction or program reaches (summary=True for the
 names only); metrics ranks the programs by risk (or by blast radius,
 complexity, tokens, fan-in, dead code, lint) and, given names, shows each
-one's measures. The first call scans the root into lucille-connections.db
+one's measures. The first call scans the root into .lucille/lucille-connections.db
 when it is missing; later calls bring it up to date.
 """,
     "cli": """\
@@ -222,7 +222,7 @@ _WRITES_FILES = ToolAnnotations(
 #: run_command: only commands that print; not idempotent in general (a
 #: command reads the tree as it is now), so only read-only is promised.
 _READS_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=False)
-#: The scan database tools write lucille-connections.db (a derived index
+#: The scan database tools write .lucille/lucille-connections.db (a derived index
 #: of the root) when it is missing or behind, and nothing else.
 _UPDATES_SCAN_DB = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, idempotentHint=True
@@ -343,7 +343,7 @@ def _arg(
 _ScanDb = _arg(
     "db",
     str | None,
-    "Scan database under the root (default lucille-connections.db, "
+    "Scan database under the root (default .lucille/lucille-connections.db, "
     "scanned when missing, updated when behind)",
     default=None,
 )
@@ -965,7 +965,7 @@ TOOLS: tuple[ToolSpec, ...] = (
         transactions (CSD transactions, CICS programs, IMS message programs,
         MQ listeners) the lu scan database records, each with its programs;
         by_kind counts them. The root is scanned into
-        lucille-connections.db first when it is missing.""",
+        .lucille/lucille-connections.db first when it is missing.""",
         (
             _arg(
                 "kind",

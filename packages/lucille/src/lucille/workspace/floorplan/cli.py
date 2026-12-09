@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from lucille.core import workdir
 from lucille.scan import api as scan_api
 from lucille.workspace.floorplan import saved
 from lucille.workspace.floorplan.architecture import (
@@ -40,8 +41,8 @@ from lucille.workspace.floorplan.scan_facts import (
     map_ids,
 )
 
-#: The map folder, at the repository root unless --out names another.
-MAP_DIR = "floorplan"
+#: The map folder, in the repository's .lucille/ unless --out names another.
+MAP_DIR = f"{workdir.DIR}/{workdir.FLOORPLAN}"
 #: The scan database kept in the map folder between builds.
 CACHE_DB = Path(".cache") / "scan.db"
 
@@ -84,7 +85,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     verbs = parser.add_subparsers(dest="verb", metavar="<verb>")
     build = verbs.add_parser(
         "build",
-        help="Scan the checkout and write floorplan/index.html and graph.json",
+        help="Scan the checkout and write .lucille/floorplan/index.html and graph.json",
         description=(
             "Scan the checkout (incrementally, keeping the database in "
             "<out>/.cache/scan.db) unless --db names an existing scan, then "
@@ -245,7 +246,7 @@ def _write(out: Path, graph: dict[str, Any]) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     ignore = out / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("# lu floorplan output\n*\n", "utf-8")
+        ignore.write_text(f"{workdir.FLOORPLAN_MARK}\n*\n", "utf-8")
     (out / "graph.json").write_text(
         json.dumps(graph, ensure_ascii=False, separators=(",", ":")), "utf-8"
     )
@@ -290,11 +291,12 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     repo = Path(args.repo)
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
-    out = Path(args.out) if args.out else repo / MAP_DIR
+    out = Path(args.out) if args.out else workdir.floorplan_dir(repo)
     # The checkout's database only when the map sits directly in the
-    # checkout: readers (query, serve, the MCP tool) look for it beside the
-    # map folder (`map_scan_db`), so any other --out keeps its own cache.
-    beside = out.resolve().parent == repo.resolve()
+    # checkout's .lucille/: readers (query, serve, the MCP tool) look for it
+    # beside the map folder (`map_scan_db`), so any other --out keeps its own
+    # cache.
+    beside = out.resolve().parent == workdir.path(repo).resolve()
     checkout_db = _checkout_db(repo) if beside else None
     db = Path(args.db) if args.db else checkout_db or out / CACHE_DB
     if not args.db:
@@ -308,11 +310,11 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
 
 
 def _checkout_db(repo: Path) -> Path | None:
-    """The checkout's ``lucille-connections.db`` when ``lu scan`` wrote one
+    """The checkout's ``.lucille/lucille-connections.db`` when ``lu scan`` wrote one
     there for this checkout (a file in it, not a link out of it, whose last
     scan was of *repo*: a database another root's scan left here is not
     refreshed from this one)."""
-    db = repo / scan_api.DEFAULT_DB
+    db = workdir.default_db(repo)
     if db.is_symlink() or not db.is_file():
         return None
     root = _scanned_root(db)
@@ -441,7 +443,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
     from lucille.workspace.floorplan import agents, serve
 
     repo = Path(args.repo)
-    out = Path(args.out) if args.out else repo / MAP_DIR
+    out = Path(args.out) if args.out else workdir.floorplan_dir(repo)
     if args.stop:
         return serve.stop(out)
     if not (out / "graph.json").is_file():

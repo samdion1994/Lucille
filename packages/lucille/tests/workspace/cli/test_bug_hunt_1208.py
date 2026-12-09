@@ -80,7 +80,7 @@ def test_a_read_only_ask_does_not_refresh_the_scan_database(
     (shop / "csd" / "APP.csd").write_text(
         "DEFINE TRANSACTION(TRN1) GROUP(APP) PROGRAM(STAGE1)\n"
     )
-    db = shop / "lucille-connections.db"
+    db = shop / ".lucille" / "lucille-connections.db"
     scan_repository(shop, db, jobs=1)
     con = sqlite3.connect(db)
     con.execute("UPDATE scans SET repo_root = ?", (str(shop),))
@@ -90,7 +90,7 @@ def test_a_read_only_ask_does_not_refresh_the_scan_database(
     planned = agent._scan_db_plan({"TRN1"}, str(shop))
     # scanned here, so normally not pinned: read-only pins it (no refresh)
     assert planned == [
-        [agent.LU, "call-tree", "TRN1", "--db", "lucille-connections.db"]
+        [agent.LU, "call-tree", "TRN1", "--db", ".lucille/lucille-connections.db"]
     ]
 
 

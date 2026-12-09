@@ -7,7 +7,7 @@ package itself; every other module is internal.
 from __future__ import annotations
 
 from lucille.scan.call_tree import CallTree, Node, build_tree
-from lucille.scan.cli import DEFAULT_DB, main
+from lucille.scan.cli import DEFAULT_DB, default_db, main
 from lucille.scan.discover import Source, discover
 from lucille.scan.entry_points import (
     EntryPoint,
@@ -54,6 +54,7 @@ from lucille.scan.testdata.plan import load as load_testdata_plan
 __all__ = [
     "CONNECTION_TYPES",
     "DEFAULT_DB",
+    "default_db",
     "RESOLUTIONS",
     "TESTDATA_CODE_PAGE",
     "TESTDATA_INVARIANT",

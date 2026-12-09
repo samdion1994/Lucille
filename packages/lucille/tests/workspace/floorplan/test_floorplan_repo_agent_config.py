@@ -33,7 +33,7 @@ def _repo(root: Path) -> Path:
 
 def test_claude_loads_only_the_users_settings(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
-    args = ClaudeAgent(["claude"], repo, repo / "floorplan").args(ASK)
+    args = ClaudeAgent(["claude"], repo, repo / ".lucille" / "floorplan").args(ASK)
     at = args.index("--setting-sources")
     assert args[at + 1] == "user"
     assert args.count("--setting-sources") == 1
@@ -44,7 +44,9 @@ def test_claude_loads_only_the_users_settings(tmp_path: Path) -> None:
 def test_claude_follow_up_loads_only_the_users_settings(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
     follow_up = Ask(question="q", instructions="i", schema={}, session="s1")
-    args = ClaudeAgent(["claude"], repo, repo / "floorplan").args(follow_up)
+    args = ClaudeAgent(["claude"], repo, repo / ".lucille" / "floorplan").args(
+        follow_up
+    )
     assert "--resume=s1" in args
     assert args[args.index("--setting-sources") + 1] == "user"
 
@@ -72,7 +74,7 @@ def test_copilot_trust_variables_are_not_passed_on(
 
 def test_copilot_does_not_trust_the_folder(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
-    args = CopilotAgent(["copilot"], repo, repo / "floorplan").args(ASK)
+    args = CopilotAgent(["copilot"], repo, repo / ".lucille" / "floorplan").args(ASK)
     assert not any(a in ("--trust-folder", "--allow-all", "--yolo") for a in args)
 
 
@@ -98,7 +100,9 @@ def test_real_claude_does_not_run_the_repositorys_hooks(tmp_path: Path) -> None:
     if claude is None:
         pytest.skip("Claude Code is not installed")
     repo = _repo(tmp_path / "repo")
-    agent = ClaudeAgent([claude], repo, repo / "floorplan", model="haiku", max_turns=1)
+    agent = ClaudeAgent(
+        [claude], repo, repo / ".lucille" / "floorplan", model="haiku", max_turns=1
+    )
     args = agent.args(ASK)
     assert not _run(args, repo)
     # the same run with the repository's settings loaded does run the hook,
