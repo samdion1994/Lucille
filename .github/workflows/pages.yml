@@ -10,6 +10,7 @@ on:
       - "site/**"
       - "assets/logo/**"
       - "assets/bench/**"
+      - "assets/lucille/**"
       - "packages/lucille/src/lucille/workspace/floorplan/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -46,8 +47,11 @@ jobs:
         run: |
           mkdir -p _site/assets
           cp site/index.html _site/index.html
+          cp site/style.css _site/style.css
+          cp -r site/media _site/media
           cp -r assets/logo _site/assets/logo
           cp -r assets/bench _site/assets/bench
+          cp -r assets/lucille _site/assets/lucille
           .venv/bin/lu floorplan build --lint --no-progress --out _site/demo /tmp/carddemo
           rm -rf _site/demo/.cache _site/demo/.gitignore
           touch _site/.nojekyll
