@@ -563,12 +563,9 @@ def _check_walk(pattern: str, root: Path, budget: _Budget) -> tuple[list[Path], 
 def _matches(folders: list[Path], last: str, budget: _Budget) -> Iterator[Path]:
     """The entries of *folders* the last pattern part *last* may match, the
     deadline checked at each entry read: a literal names one entry; a
-    wildcard matches as ``fnmatch`` does, letter case ignored (a superset of
-    ``glob``), hidden names only when *last* starts with a dot."""
-    import fnmatch
-
+    wildcard matches as ``glob`` does, or with letter case ignored
+    (:func:`_glob_match`)."""
     wild = any(ch in last for ch in "*?[")
-    hidden = last.startswith(".")
     for folder in folders:
         budget.count()
         if not wild:
@@ -579,34 +576,41 @@ def _matches(folders: list[Path], last: str, budget: _Budget) -> Iterator[Path]:
             with os.scandir(folder) as entries:
                 for entry in entries:
                     _check_deadline(budget.pattern, budget.deadline)
-                    name = entry.name
-                    if (hidden or not name.startswith(".")) and fnmatch.fnmatch(
-                        name.lower(), last.lower()
-                    ):
-                        yield folder / name
+                    if _glob_match(entry.name, last):
+                        yield folder / entry.name
         except OSError:
             logger.debug("cannot list %s", folder, exc_info=True)
 
 
 def _matching(folder: Path, part: str, budget: _Budget) -> list[Path]:
-    """The folders under *folder* that the pattern part *part* names."""
-    import fnmatch
-
+    """The folders under *folder* that the pattern part *part* names, the
+    deadline checked at each entry read."""
     if not any(ch in part for ch in "*?["):
         child = folder / part
         return [child] if child.is_dir() else []
     budget.count()
+    found: list[Path] = []
     try:
         with os.scandir(folder) as entries:
-            names = [e.name for e in entries if e.is_dir()]
+            for entry in entries:
+                _check_deadline(budget.pattern, budget.deadline)
+                if _glob_match(entry.name, part) and entry.is_dir():
+                    found.append(folder / entry.name)
     except OSError:
-        return []
-    hidden = part.startswith(".")
-    return [
-        folder / name
-        for name in names
-        if (hidden or not name.startswith(".")) and fnmatch.fnmatch(name, part)
-    ]
+        logger.debug("cannot list %s", folder, exc_info=True)
+    return found
+
+
+def _glob_match(name: str, part: str) -> bool:
+    """Whether the wildcard pattern part *part* may match *name*: as
+    ``glob`` matches (``fnmatch``, hidden names only for a part starting
+    with a dot), or with letter case ignored, so never fewer names than
+    ``glob``."""
+    import fnmatch
+
+    if name.startswith(".") and not part.startswith("."):
+        return False
+    return fnmatch.fnmatch(name, part) or fnmatch.fnmatch(name.lower(), part.lower())
 
 
 def _walk_tree(base: Path, budget: _Budget) -> list[Path]:

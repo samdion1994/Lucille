@@ -535,3 +535,38 @@ def test_a_slow_listing_with_no_match_hits_the_deadline(
     monkeypatch.setattr(time, "monotonic", lambda: float(next(clock)))
     with pytest.raises(ToolError, match="seconds to check"):
         _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*.none"])
+
+
+def test_a_folder_wildcard_listing_hits_the_deadline_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit on PR 140 (eleventh reply): ``*/missing.none`` listed a
+    large folder of files for its folder part with no deadline check."""
+    import itertools
+    import time
+
+    from lucille.workspace.agent.tools import commands
+
+    for n in range(100):
+        (tmp_path / f"F{n}.txt").write_text("")
+    clock = itertools.count()
+    monkeypatch.setattr(commands, "_GLOB_SECONDS", 50.0)
+    monkeypatch.setattr(time, "monotonic", lambda: float(next(clock)))
+    with pytest.raises(ToolError, match="seconds to check"):
+        _tools(tmp_path).run_command(["cobol", "lint", "--glob", "*/missing.none"])
+
+
+def test_a_link_out_glob_matches_by_its_own_rules_is_refused(tmp_path: Path) -> None:
+    """CodeRabbit on PR 140 (eleventh reply): lowercasing alone missed
+    ``İ.cbl`` for ``?.cbl`` (it lowercases to two characters); the check
+    matches as glob does too, so the link out is refused."""
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside.cbl"
+    outside.write_text(PROGRAM)
+    try:
+        os.symlink(outside, root / "İ.cbl")
+    except (OSError, UnicodeError):
+        pytest.skip("no such link here")
+    with pytest.raises(ToolError, match="leads outside the workspace root"):
+        _tools(root).run_command(["cobol", "lint", "--glob", "?.cbl"])
