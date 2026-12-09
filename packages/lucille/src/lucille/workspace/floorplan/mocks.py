@@ -53,12 +53,19 @@ def copybook_dirs(graph: dict[str, Any], program: str) -> list[str]:
     them: passed as ``--extra-copybook-path`` so the child finds what the
     scan found (a program's own folder is not searched by default)."""
     dirs: dict[str, None] = {}
+    kinds = {
+        str(f.get("p")): f.get("kind")
+        for f in saved.as_list(graph.get("files"))
+        if isinstance(f, dict)
+    }
     for link in saved.as_list(graph.get("links")):
         if (
             isinstance(link, dict)
             and link.get("k") == "import"
             and link.get("a") == f"f:{program}"
             and str(link.get("b", "")).startswith("f:")
+            # a BMS map or a PROC is imported too, but holds no copybook
+            and kinds.get(str(link["b"])[2:], "copybook") == "copybook"
         ):
             folder = PurePosixPath(str(link["b"])[2:]).parent.as_posix()
             if _inside(folder):

@@ -30,7 +30,10 @@ from typing import Any
 #: Items one group lists, at most (``total`` keeps the full count).
 MAX_ITEMS = 200
 
-_MEMBER_KINDS = ("program", "copybook", "job", "proc")
+_MEMBER_KINDS = ("program", "copybook", "bms", "job", "proc")
+#: Kinds a program copies in (a BMS map: its symbolic map), so a change
+#: reaches every program that copies it.
+_COPIED_KINDS = ("copybook", "bms")
 
 _GROUPS = (
     ("copied_by", "Copy it"),
@@ -69,6 +72,10 @@ class _Index:
             if not (a.startswith("f:") and b.startswith("f:")) or a == b:
                 continue
             if link["k"] == "call" and (a[2:], b[2:]) not in moves:
+                self.callers[b[2:]].add(a[2:])
+                self.callees[a[2:]].add(b[2:])
+            elif link["k"] == "import" and self.kind(b[2:]) == "proc":
+                # `EXEC PROC=P` (an import link): the job runs the PROC
                 self.callers[b[2:]].add(a[2:])
                 self.callees[a[2:]].add(b[2:])
             elif link["k"] == "import":
@@ -147,7 +154,7 @@ class _Index:
 
 def _programs_reached(ix: _Index, path: str) -> tuple[set[str], set[str]]:
     """(the members that copy *path*, the programs changed with it)."""
-    if ix.kind(path) == "copybook":
+    if ix.kind(path) in _COPIED_KINDS:
         copied = ix.closure({path}, ix.includers)
         return copied, {p for p in copied if ix.kind(p) == "program"}
     return set(), {path} if ix.kind(path) == "program" else set()
@@ -258,7 +265,7 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
         for p in _run_by(ix, programs, changed_members) - changed_members
     ]
     groups["transactions"] = [_item(ix, r) for r in _transactions(ix, programs)]
-    if path is not None and ix.kind(path) != "copybook":
+    if path is not None and ix.kind(path) not in _COPIED_KINDS:
         # a copybook's own data is not known: its copiers write many files
         # a job or PROC changes what the programs its steps run change
         runs = {
@@ -270,7 +277,7 @@ def impact_of(graph: dict[str, Any], item: str) -> dict[str, Any]:
             *(ix.changes.get(p, set()) for p in changed | changed_members | runs)
         )
         groups["changes"] = [_store_item(ix, s) for s in sorted(touched)]
-        moved = programs | changed_members | runs
+        moved = programs | changed_members | runs | ix.closure({path}, ix.callees)
         nxt = {r for s in touched for r in ix.readers.get(s, set())} - moved
         groups["read_next"] = [_item(ix, "f:" + p) for p in nxt]
     shaped = [_group(k, groups[k]) for k, _ in _GROUPS if groups.get(k)]

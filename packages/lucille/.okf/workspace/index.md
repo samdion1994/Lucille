@@ -501,3 +501,14 @@ CodeRabbit on PR 140, tenth reply (2026-12-09): regression test for a slow no-ma
 CodeRabbit on PR 140, eleventh reply (2026-12-09): regression tests for folder-wildcard deadlines and glob-rule matching are in tests/workspace/cli/test_bug_hunt_1209.py.
 
 CodeRabbit on PR 140, twelfth reply (2026-12-09): regression test for the recursive walk deadline is in tests/workspace/cli/test_bug_hunt_1209.py.
+
+Second 2026-12-09 floorplan bug hunt (tests/workspace/floorplan/test_bug_hunt_1209b.py):
+- Impact (impact.py and the browser copy in ui/96-crud-impact.js) treats a BMS map like a
+  copybook: the programs importing it are reached. An import link to a PROC (EXEC PROC=)
+  counts as a run, so a PROC's impact names its jobs and a job's covers what its PROCs write.
+- The viewer shows the program -> BMS import link by default; `copybook_dirs` passes only
+  copybook folders to `lu mock` (not the BMS or PROC folder); crud names a PROC member "proc".
+- An export with Health folds in `health-dismissed.json` as the page does (dismissals saved
+  since the last build are kept, summary recounted).
+- The 3270 preview draws on the terminal (24x80 at least, LINE=/COLUMN= offsets inside it),
+  repeats OCCURS fields one attribute byte apart and wraps a field past column 80.

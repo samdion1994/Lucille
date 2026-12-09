@@ -991,7 +991,11 @@ class Workspace:
                 path = Path(directory, name).resolve()
             except (OSError, RuntimeError):
                 continue
-            if sniff and suffix in self._program_suffixes() and not _has_program_id(path):
+            if (
+                sniff
+                and suffix in self._program_suffixes()
+                and not _has_program_id(path)
+            ):
                 continue  # a copybook saved with a program suffix
             resolved.append(path)
         if stamp is not None and time.time_ns() - stamp[0] > _SETTLED_NS:

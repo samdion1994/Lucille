@@ -805,6 +805,10 @@ const nodes = new Map(G.nodes.map((n) => [n.id, n]));
 const mappedDatasets = new Set((G.datasets || []).filter((d) => d && d.layouts && d.layouts.length).map((d) => d.name));
 const isMappedDataset = (n) => (n.dataset && mappedDatasets.has(n.dataset)) || (n.id === 'ext.datasets' && mappedDatasets.size > 0);
 const files = new Map(G.files.map((f) => [f.p, f]));
+// A program's link to its BMS map is an `import` (it copies the symbolic
+// map), but it is the screen-to-program line: shown even where copies are off.
+const screenLink = (l) => l.k === 'import' && ((files.get(String(l.b).slice(2)) || {}).kind === 'bms');
+const linkShown = (l, kind) => state.kinds[kind] || screenLink(l);
 const routes = G.routes || [];
 const parentOf = new Map();
 const kids = new Map();
@@ -1195,7 +1199,7 @@ function buildAnswerView() {
     if (vis.has(l.a) && vis.has(l.b)) add(l.a, l.b, l, l.w || 1);
   }
   for (const l of G.links) {
-    if (!state.kinds[effKind(l.k)]) continue;
+    if (!linkShown(l, effKind(l.k))) continue;
     let srcs = proj(l.a), dsts = proj(l.b, l.names);
     if (!srcs.length && l.k === 'http' && l.a.startsWith('f:') && dsts.length) srcs = viaHidden(l.a);
     if (l.calls?.length) {
@@ -1251,12 +1255,12 @@ function buildView(container) {
   if (container === 'n:ims_databases' || container === 'n:db2_databases') {
     for (const v of visible) {
       for (const u of devresUsers.get(v) || []) {
-        if (state.kinds[effKind(u.l.k)]) add(conn('in', u.a), v, u.l, u.l.w);
+        if (linkShown(u.l, effKind(u.l.k))) add(conn('in', u.a), v, u.l, u.l.w);
       }
     }
   }
   for (const l of G.links) {
-    if (!state.kinds[effKind(l.k)]) continue;
+    if (!linkShown(l, effKind(l.k))) continue;
     if (isFile) {
       const fid = container, f = files.get(fid.slice(2));
       if (l.b === fid && l.a !== fid) {
